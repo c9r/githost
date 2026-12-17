@@ -182,10 +182,13 @@ interface TimelineEvent {
 }
 /** An event of GET …/events (GitHub's): `actor` is an object. */
 type V3Event = Omit<RepoEvent, "actor"> & { actor: { login: string } };
+/** An event's actor as a login, whichever shape it came in. */
+const actorLogin = (actor: RepoEvent["actor"]): string | null =>
+  typeof actor === "string" || actor === null ? actor : actor.login;
 /** An event of GET /api/events (docs/api/events.md): GitHub's `type` and `payload` where it has one. */
 interface RepoEvent {
   type: string;
-  /** docs/api/events.md says a login; the system sends the account's shape. */
+  /** A login (docs/api/events.md); the system serve has answered the account's shape. */
   actor: string | { login: string } | null;
   payload: {
     action?: string;
@@ -200,9 +203,6 @@ interface RepoEvent {
   };
 }
 
-/** The login of a feed event's actor, in either of its shapes. */
-const actorLogin = (a: RepoEvent["actor"]): string | null =>
-  typeof a === "string" || a === null ? a : a.login;
 interface PullEventPayload {
   action: string;
   number: number;

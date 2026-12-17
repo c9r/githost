@@ -3,9 +3,9 @@
 // push to main may change it. The program's workflows that belong to the record are in
 // githost/program's .githost/register.ts; this file keeps to what happens to githost's code.
 //
-// It runs in githost's mod sandbox, which hands it untyped `on`, `$` and `e` (mods.md has their
-// shapes), so the repository's type-aware lint has nothing to check it against.
-/* oxlint-disable */
+// It runs in githost's mod sandbox as plain JavaScript (register.js, no type stripping), which hands it
+// untyped `on`, `$` and `e` (mods.md has their shapes): the repository's type-aware lint has nothing to
+// check it against, so .oxlintrc.json leaves .githost/ out, as tsconfig does.
 
 /** People told by name, each with their own branches and paths; everyone past them shares one notice. */
 const NAMED = 4;

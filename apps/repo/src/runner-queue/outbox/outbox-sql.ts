@@ -3,6 +3,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/runner-queue/outbox/0001-outbox.sql";
 import migration0002 from "../../../migrations/runner-queue/outbox/0002-until.sql";
+import migration0003 from "../../../migrations/runner-queue/outbox/0003-remote-control.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "../runner-queue.ts";
 import { readKept } from "../stored.ts";
@@ -10,6 +11,12 @@ import { readKept } from "../stored.ts";
 const outboxMigrations: readonly Migration[] = [
   { aspect: "outbox", version: 1, name: "outbox", sql: migration0001 },
   { aspect: "outbox", version: 2, name: "until", sql: migration0002 },
+  {
+    aspect: "outbox",
+    version: 3,
+    name: "remote-control",
+    sql: migration0003,
+  },
 ];
 
 /** A move as the outbox holds it, before the runner's id is added on the way out. */
@@ -24,6 +31,8 @@ interface OutboxMove {
   readonly kept: readonly RunnerQueue.KeptWork[] | null;
   /** Asleep on its owner's Claude limit until then (ms); null otherwise. */
   readonly until: number | null;
+  /** Its Remote Control link as of the move; null without one. */
+  readonly remoteControlUrl: string | null;
 }
 
 type OutboxRow = {
@@ -36,16 +45,19 @@ type OutboxRow = {
   readonly workdir: string | null;
   readonly kept: string | null;
   readonly until: number | null;
+  /** Its Remote Control link as of the move; null without one. */
+  readonly remoteControlUrl: string | null;
 };
 
 const COLUMNS =
-  "seq, session, agent_id AS agentId, state, why, native_id AS nativeId, workdir, kept, until";
+  "seq, session, agent_id AS agentId, state, why, native_id AS nativeId, workdir, kept, until, " +
+  "remote_control_url AS remoteControlUrl";
 
 function insertMove(sql: SqlStorage, move: Omit<OutboxMove, "seq">): number {
   return sql
     .exec<{ readonly seq: number }>(
-      "INSERT INTO outbox (session, agent_id, state, why, native_id, workdir, kept, until) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+      "INSERT INTO outbox (session, agent_id, state, why, native_id, workdir, kept, until, remote_control_url) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
       move.session,
       move.agentId,
       move.state,
@@ -56,6 +68,7 @@ function insertMove(sql: SqlStorage, move: Omit<OutboxMove, "seq">): number {
         ? JSON.stringify(move.kept)
         : null,
       move.until,
+      move.remoteControlUrl,
     )
     .one().seq;
 }

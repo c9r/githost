@@ -54,6 +54,12 @@ struct CoverReq {
 struct CoverFlight {
     prefix: String,
     size: u64,
+    /// The packs' objects and bytes as RepoDomain counted them (EngineDomain sends the job's): the
+    /// flight is admitted by them before its fill, when the disk can't say yet. 0: unknown.
+    #[serde(default)]
+    objects: u64,
+    #[serde(default)]
+    bytes: u64,
     /// Some: re-headed from these stored packs (rehead.rs), oldest first, rather than counted and
     /// built. RepoDomain names them when every visible pack is clean (cover-ops.ts `reheadDeclined`).
     #[serde(default)]
@@ -292,24 +298,40 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
         return reheaded(cfg, repo, r, fl);
     }
     let t = std::time::Instant::now();
-    let _using = ensure_packs(cfg, repo, &r.packs)?;
-    crate::verify_filled(cfg, repo, &r.packs)?;
-    let db = odb(cfg, repo)?;
-    let filled = t.elapsed();
+    // Begun before the fill, so the clones told to follow it hear the flight (and its keepalives)
+    // while a cold engine fills, rather than give up on a flight not yet known and build their own
+    // (cover-flight.md, the cold first wave). Weighed by RepoDomain's count, or the disk's if larger.
     let pack_dir = crate::objects_dir(cfg, repo).join("pack");
-    let start = flight::begin(flight::Plan {
+    // The disk it needs counts the fill not yet on disk as well as the flight's own file: begin's
+    // check runs before the fill now (rev-eng). Room made for both first; short of it, the job fails
+    // before its flight (unflown), and its followers fall back at once rather than meet a full disk.
+    let on_disk = flight::pack_bytes(&pack_dir);
+    let missing = fl.bytes.saturating_sub(on_disk);
+    let bytes = fl.bytes.max(on_disk);
+    crate::evict::make_room_to(cfg, repo, Some(flight::room_for(bytes) + missing));
+    // The fill is the flight's prepare (flight.rs begin_after): run once the flight is registered,
+    // so followers find it and hear its keepalives, and before the build's permit is taken, since
+    // a fill takes index permits of its own and holding one through it could deadlock (eng-flight).
+    let mut using = None;
+    let mut filled = std::time::Duration::ZERO;
+    let start = flight::begin_after(flight::Plan {
         repo: repo.to_owned(),
         key: Some(fl.prefix.clone()),
         r2: true,
-        weight: flight::build_weight(flight::objects_in(&pack_dir)),
-        bytes: flight::pack_bytes(&pack_dir),
+        weight: flight::build_weight(fl.objects.max(flight::objects_in(&pack_dir))),
+        bytes: bytes + missing,
         // The clone it builds for, admitted as one: a job's longer cap would hold every clone of
         // every repository behind it at the front of the builds queue (rev-eng). Busy fails it, and
         // its followers fall back to the engine.
         cap: flight::WAIT_CAP,
         fetch: false,
-    })
-    .map_err(|b| b.to_string())?;
+    }, || {
+        using = Some(ensure_packs(cfg, repo, &r.packs)?);
+        crate::verify_filled(cfg, repo, &r.packs)?;
+        filled = t.elapsed();
+        Ok(())
+    })?;
+    let _using = using;
     let admitted = t.elapsed();
     match &start {
         Start::Lead(..) => {}
@@ -322,6 +344,7 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     let mut built = crate::Built::default();
     let mut made: Option<(ObjectId, Vec<u8>, u64)> = None;
     let spec = spec_of(wants.clone(), Vec::new());
+    let db = odb(cfg, repo)?;
     start.fly(&crate::GatewayParts(cfg, Some(&fl.prefix)), fl.size, |w| {
         let mut tee = Tee { inner: w, head: Vec::new(), total: 0 };
         let checksum = write_pack_with(&db, &spec, None, None, None, &mut tee, &mut built)?;
@@ -345,7 +368,7 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     Ok(serde_json::json!({
         "key": fl.prefix, "parted": {"prefix": fl.prefix, "parts": parts, "total": total},
         "objects": objects, "bytes": total,
-        "ms": {"fill": ms(filled), "wait": ms(admitted - filled), "build": ms(t.elapsed() - admitted)},
+        "ms": {"fill": ms(filled), "wait": ms(admitted.saturating_sub(filled)), "build": ms(t.elapsed() - admitted)},
     }))
 }
 

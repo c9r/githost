@@ -27,6 +27,8 @@ const VIEW: Session.View = {
   unheardAt: null,
   wakeRefused: null,
   waitsUntil: null,
+  remoteControl: false,
+  remoteControlUrl: null,
   failed: null,
   goalSetAt: 1000,
   goalSetBy: 101,
