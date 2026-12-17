@@ -1364,6 +1364,7 @@ describe("membership", () => {
     ).toEqual({
       members: [A.member],
       owners: [A.member],
+      caller: null,
     });
   });
 
@@ -3688,6 +3689,97 @@ describe("roles for an Inbox's settle", () => {
   });
 });
 
+describe("an agent reading an org's people (#64)", () => {
+  beforeEach(buildWorld);
+  const t = (): string => tenantName("org");
+  const grantOf = (home: string, accountId: number, grant: object) =>
+    runInDurableObject(
+      env.TenantDomain.getByName(home),
+      (_i: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql
+          .exec(
+            "UPDATE agent_grants SET limits = ? WHERE account_id = ?",
+            JSON.stringify(grant),
+            accountId,
+          )
+          .toArray();
+      },
+    );
+  /** Not a member by a row of its own, whether or not the world made it one. */
+  const notAMember = async (id: number) => {
+    const res = await call(
+      t(),
+      "DELETE",
+      "/reach/members/" + String(id),
+      as("person"),
+    );
+    expect([204, 404]).toContain(res.status);
+    await res.text();
+  };
+  /** What a caller is answered, whole: an outsider's must be the same, byte for byte. */
+  const answer = async (caller: Caller) => {
+    const members = await call(t(), "GET", "/reach/members", caller);
+    const which = await call(t(), "POST", "/reach/members/which", caller, {
+      ids: [A.person],
+    });
+    return {
+      members: [members.status, await members.text()],
+      which: [which.status, await which.text()],
+    };
+  };
+  const reads = { scopes: { metadata: "read" }, repos: "all" } as const;
+
+  it("lets the org's own agent read as a member does, with no member row of its own", async () => {
+    // Its grant reads every repository; the org owns it. Whoever made it needn't still be here.
+    await notAMember(A.orgAgent);
+    await ok(t(), "GET", "/reach/members", as("orgAgent"));
+    expect(
+      await ok(t(), "POST", "/reach/members/which", as("orgAgent"), {
+        ids: [A.person, A.orgAgent],
+      }),
+    ).toEqual({ members: [A.person], owners: [A.person], caller: "member" });
+    // It reads a member's view: owner-only reads stay an owner's.
+    const change = await call(
+      t(),
+      "PUT",
+      "/reach/members/" + String(A.member),
+      as("orgAgent"),
+      { role: "owner" },
+    );
+    expect(change.status).toBe(403);
+    await change.text();
+  });
+
+  it("answers an agent outside exactly as a stranger: narrowed, its person gone, or retired", async () => {
+    await notAMember(A.orgAgent);
+    await notAMember(A.agent);
+    const stranger = await answer(as("stranger"));
+    expect(stranger.members[0]).toBe(404);
+    // A grant narrowed to some repositories doesn't read who's here.
+    await grantOf(t(), A.orgAgent, {
+      ...ORG_AGENT_GRANT,
+      repos: [REPOS.orgRepo],
+    });
+    expect(await answer(as("orgAgent"))).toEqual(stranger);
+    // Retired or revoked: its home holds a grant of nothing.
+    await grantOf(t(), A.orgAgent, {
+      ...ORG_AGENT_GRANT,
+      repos: [],
+      scopes: {},
+    });
+    expect(await answer(as("orgAgent"))).toEqual(stranger);
+    // A member's agent reads while its person is a member, and not once they've left.
+    await grantOf(tenantName("person"), A.agent, { ...AGENT_GRANT, ...reads });
+    expect((await answer(as("agent"))).members[0]).toBe(200);
+    // The person leaves: another owner first, as an org keeps one.
+    await ok(t(), "PUT", "/reach/members/" + String(A.member), as("person"), {
+      role: "owner",
+    });
+    await ok(t(), "DELETE", "/reach/members/" + String(A.person), as("member"));
+    expect(await answer(as("agent"))).toEqual(stranger);
+  });
+});
+
 describe("roles for api's reach read", () => {
   beforeEach(buildWorld);
 
@@ -3779,7 +3871,7 @@ describe("an ownerless organization", () => {
       await ok(t, "POST", "/reach/members/which", auth("members"), {
         ids: [A.person],
       }),
-    ).toEqual({ members: [], owners: [] });
+    ).toEqual({ members: [], owners: [], caller: null });
     const add = await call(
       t,
       "PUT",
@@ -4908,6 +5000,7 @@ describe("a site administrator's org people and teams (S(api, admin), backup.ts'
     expect(await which([A.stranger])).toEqual({
       members: [A.stranger],
       owners: [],
+      caller: null,
     });
     const open = await ok(
       t(),
@@ -4925,6 +5018,7 @@ describe("a site administrator's org people and teams (S(api, admin), backup.ts'
     expect(await which([A.stranger])).toEqual({
       members: [A.stranger],
       owners: [A.stranger],
+      caller: null,
     });
   });
 
@@ -9229,8 +9323,20 @@ describe("the feed and reviews, as a reader sees them", () => {
 
   it("tells an org's agent with a grant for some repositories where the agents it reads stand", async () => {
     const org = tenantName("org");
-    // The whole feed stays the members': its grant doesn't read every repository (and this 404 is
-    // what MCP's `agents` read as no session known, for every agent).
+    await runInDurableObject(
+      env.TenantDomain.getByName(org),
+      (_i: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql
+          .exec(
+            "UPDATE agent_grants SET limits = ? WHERE account_id = ?",
+            JSON.stringify({ ...ORG_AGENT_GRANT, repos: [REPOS.orgRepo] }),
+            A.orgAgent,
+          )
+          .toArray();
+      },
+    );
+    // The whole feed stays those inside's: its grant doesn't read every repository (and this 404
+    // is what MCP's `agents` read as no session known, for every agent).
     const feed = await call(
       org,
       "GET",
@@ -10159,11 +10265,11 @@ describe("a person's agent in their organization, on its own seal", () => {
       grantEvent(2, mine, 0, null),
     ]);
     await ok(org, "PUT", "/reach/base", as("person"), { base: "read" });
-    // Its person is a member; it isn't yet.
-    expect([await status(people), await status(repo)]).toEqual([404, 404]);
+    // Its person is a member, so it reads who's here (#64); it isn't one, so not the repository.
+    expect([await status(people), await status(repo)]).toEqual([200, 404]);
     await ok(org, "PUT", member(mine), as("person"), { role: "member" });
     expect([await status(people), await status(repo)]).toEqual([200, 200]);
-    // Someone in its chain who isn't a member.
+    // A person in its chain who isn't a member.
     const through = [A.stranger, A.person];
     expect([
       await status(people, through),
