@@ -1,10 +1,12 @@
 // A fetch streamed from stored packs is one Worker request, whose CPU grows with its bytes: past
 // MAX_STREAM_BYTES the plan answers undefined and the engine builds the pack instead.
 import { describe, expect, it } from "vitest";
-import { MAX_STREAM_BYTES } from "@githost/engine/contract";
+import { MAX_CONCAT_GETS, MAX_STREAM_BYTES } from "@githost/engine/contract";
 import {
+  MAX_CLONE_PACKS,
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
+  cloneDeclined,
   planClone,
   planStream,
   reheadDeclined,
@@ -117,5 +119,44 @@ describe("stream plans", () => {
   it("an incremental fetch past MAX_STREAM_BYTES goes to the engine", () => {
     const packs = [pack("r/1", half, A, B), pack("r/2", half + 1, B, C)];
     expect(planStream(packs, [C], [A])).toBeUndefined();
+  });
+});
+
+describe("a cold clone of the packs as they're stored", () => {
+  /** `n` packs pushed in steps, each on the last: a large repository pushed a piece at a time. */
+  const steps = (n: number): PacksSql.Val[] =>
+    Array.from({ length: n }, (_, i) =>
+      pack(
+        `r/${String(i)}.pack`,
+        1000,
+        String(i).padStart(40, "0"),
+        String(i + 1).padStart(40, "0"),
+      ),
+    );
+
+  it("streams as many packs as one concat reads, one get each, within the concat route's declared subrequests", () => {
+    // The concat's route (engine routes.ts) declares MAX_CONCAT_GETS, one get a key: a clone of the
+    // stored packs alone takes no cover parts, so it may read that many, and no more.
+    expect(MAX_CLONE_PACKS).toBe(MAX_CONCAT_GETS);
+    expect(MAX_CLONE_PACKS).toBeGreaterThan(MAX_STREAM_PACKS);
+    const packs = steps(MAX_CLONE_PACKS);
+    expect(planClone(packs)?.packs).toEqual(packs);
+    expect(planClone(steps(30))?.packs).toHaveLength(30);
+  });
+
+  it("names the next reason past the cap, so a merge's worth shows", () => {
+    const many = steps(MAX_CLONE_PACKS + 1);
+    expect(cloneDeclined(many)).toBe(
+      `${String(MAX_CLONE_PACKS + 1)} packs, more than ${String(MAX_CLONE_PACKS)}`,
+    );
+    const dup = many.map((p, i) => (i === 3 ? { ...p, duplicates: 2 } : p));
+    expect(cloneDeclined(dup)).toBe(
+      `${String(MAX_CLONE_PACKS + 1)} packs, more than ${String(MAX_CLONE_PACKS)}; and 1 packs hold duplicates (r/3.pack)`,
+    );
+    expect(
+      planClone(
+        steps(30).map((p, i) => (i === 3 ? { ...p, duplicates: 2 } : p)),
+      ),
+    ).toBeUndefined();
   });
 });

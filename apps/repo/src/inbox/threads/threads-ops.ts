@@ -378,6 +378,7 @@ function readKeys(
 
 export type { Reachable };
 export {
+  MAX_TEXT,
   noOne,
   deliver,
   deliverIn,
