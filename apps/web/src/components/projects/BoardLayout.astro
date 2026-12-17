@@ -70,7 +70,7 @@ const over = (c: GridColumn): boolean => c.limit !== null && c.count > c.limit;
                 </H>
                 {c.description !== null && c.description !== "" && gi === 0 && <p class="pj-col-desc small muted">{c.description}</p>}
                 {rows.length === 0 ? (
-                  <p class="small muted pj-none">None</p>
+                  <div class="pj-none" aria-hidden="true"></div>
                 ) : (
                   <ol class="pj-list" aria-labelledby={named}>
                     {rows.map((r, ri) => (
@@ -135,6 +135,7 @@ const over = (c: GridColumn): boolean => c.limit !== null && c.count > c.limit;
   .pj-lane { border-top: 1px solid var(--border-muted); padding-top: var(--space-2); }
   .pj-lane-h { display: flex; align-items: center; min-height: 32px; margin: 0 0 var(--space-2) var(--space-1); font-size: var(--text-body); font-weight: var(--fw-semibold); }
   .laned .pj-col { min-height: 3rem; }
+  .pj-none { min-height: 3rem; }
   @media (min-width: 720px) {
     .laned .pj-lane + .pj-lane .pj-col-h { min-height: 24px; font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
     .laned .pj-lane + .pj-lane .pj-col:has(.pj-none) { background: transparent; min-height: 2.5rem; }

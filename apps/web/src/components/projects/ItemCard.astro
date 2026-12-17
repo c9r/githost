@@ -33,22 +33,30 @@ const values = r.values.filter((v) => !omit.includes(v.fieldId) && fields.has(v.
 const progress = r.subIssues.total > 0 ? r.subIssues : null;
 const people = r.assignees;
 const names = people.map((p) => p.login).join(", ");
+// A draft (or a single-repository issue with no type) has nothing beside its state, so its state
+// sits before its title rather than on a line of its own.
+const meta = ref !== "" || r.issueType !== null;
 const facts = values.length > 0 || progress !== null || r.labels.length > 0 || people.length > 0;
 ---
 <li class="pj-card" data-item={r.itemId}>
   {r.parent !== null && (
     <p class="pj-card-top small muted">Part of {r.parent.title ?? `#${r.parent.number}`}</p>
   )}
-  {href !== undefined ? (
-    <a class="pj-card-t" href={href}><TitleText text={r.title} /></a>
-  ) : (
-    <span class="pj-card-t pj-card-draft" tabindex="0"><TitleText text={r.title} /></span>
+  <div class="pj-card-head">
+    {!meta && <ItemState row={r} />}
+    {href !== undefined ? (
+      <a class="pj-card-t" href={href}><TitleText text={r.title} /></a>
+    ) : (
+      <span class="pj-card-t pj-card-draft" tabindex="0"><TitleText text={r.title} /></span>
+    )}
+  </div>
+  {meta && (
+    <p class="pj-card-m small muted">
+      <ItemState row={r} />
+      {ref !== "" && <span>{ref}</span>}
+      {r.issueType !== null && <span class="pj-card-type">{r.issueType}</span>}
+    </p>
   )}
-  <p class="pj-card-m small muted">
-    <ItemState row={r} />
-    {ref !== "" && <span>{ref}</span>}
-    {r.issueType !== null && <span class="pj-card-type">{r.issueType}</span>}
-  </p>
   {facts && (
     <div class="pj-card-f">
       <p class="pj-card-facts small">
@@ -73,6 +81,8 @@ const facts = values.length > 0 || progress !== null || r.labels.length > 0 || p
 </li>
 <style>
   .pj-card { position: relative; display: grid; gap: var(--space-2); padding: var(--space-3) var(--sheet-inset); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); }
+  .pj-card-head { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
+  .pj-card-head > :global(.pj-state) { margin-block-start: 0.1em; }
   .pj-card-top { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   .pj-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: clip; }
   a.pj-card-t::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
