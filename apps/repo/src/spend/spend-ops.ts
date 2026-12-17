@@ -231,11 +231,12 @@ function parseList(params: URLSearchParams): ListQuery | null {
   return { limit: bounded, issue: undefined };
 }
 
-/** The issue a kept key names ("#12" or ":path"). */
-function issueOf(key: string): Spend.Issue {
-  return key.startsWith("#")
-    ? { number: Number(key.slice(1)) }
-    : { path: key.slice(1) };
+/** The issue a kept key names ("#12" or ":path"): an issue file by its path, from `files`. */
+function issueOf(key: string, files: ReadonlyMap<number, string>): Spend.Issue {
+  if (!key.startsWith("#")) return { path: key.slice(1) };
+  const number = Number(key.slice(1));
+  const path = files.get(number);
+  return path === undefined ? { number } : { path };
 }
 
 /** The paths now of the issue files among `keys` that are kept by the number they hold (one read). */
@@ -274,9 +275,16 @@ function listSpend(access: Repo.ContextAccess, q: ListQuery): Spend.Rows {
     rows =
       key === undefined ? [] : SpendSql.selectSubject(sql, key, q.limit + 1);
   }
+  const kept = rows.slice(0, q.limit);
+  // An issue file is kept by the number it holds, and answered by its path now: a page knows its
+  // board's cards by path, and a renamed file keeps its number.
+  const files = filesOf(
+    context,
+    kept.map((r) => r.subject),
+  );
   return {
-    rows: rows.slice(0, q.limit).map((r) => ({
-      issue: issueOf(r.issue),
+    rows: kept.map((r) => ({
+      issue: issueOf(r.issue, files),
       agentId: r.agentId,
       ownerId: r.ownerId,
       microUsd: r.microUsd,

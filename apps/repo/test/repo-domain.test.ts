@@ -1557,6 +1557,13 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
       state.storage.sql.exec(
         "INSERT INTO costs (subject, agent_id, budget_id, owner_id, micro_usd, at) VALUES ('mod/stale', 6, 5, 40, 5000, 8), ('#1', 7, 5, 40, 0, 8)",
       );
+      // Issue 2 is an issue file's: kept by its number, answered by its path.
+      state.storage.sql.exec(
+        "INSERT INTO issue_numbers (number, kind, path, at) VALUES (2, 'file', 'issues/held.md', 1)",
+      );
+      state.storage.sql.exec(
+        "INSERT INTO costs (subject, agent_id, budget_id, owner_id, micro_usd, at) VALUES ('#2', 6, 5, 40, 20, 6)",
+      );
     });
     const read = async (
       query: string,
@@ -1607,7 +1614,12 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
       },
     });
     expect((await read("", OWNER)).body).toMatchObject({
-      rows: [{}, {}, { issue: { path: "issues/x.md" }, microUsd: 50 }],
+      rows: [
+        {},
+        {},
+        { issue: { path: "issues/x.md" }, microUsd: 50 },
+        { issue: { path: "issues/held.md" }, microUsd: 20 },
+      ],
       more: false,
     });
     // No issue numbered 7 here: nothing, rather than another issue's rows.

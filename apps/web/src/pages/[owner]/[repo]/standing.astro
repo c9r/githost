@@ -55,7 +55,7 @@ const inOrder = orderWords(rows.length, rows.length + unranked);
 const by = putBy === null || putBy.who === null ? null : putByViewer ? "You" : putBy.who.login;
 const ready = pulls.length;
 /** The board's open cards, keyed as the Repo keeps what was spent on each. */
-const spendCards = rows.map((r) => ({ key: r.card.number !== null ? `#${r.card.number}` : `:${r.card.path}`, title: r.card.title, path: r.card.path }));
+const spendCards = rows.map((r) => ({ key: `:${r.card.path}`, title: r.card.title, path: r.card.path }));
 const signedIn = Astro.locals.services.viewerId !== null;
 const nothing = rows.length === 0 && also.length === 0 && quiet.length === 0 && revoked.length === 0 && ready === 0;
 /** Where a status's issue is read, and what to call it; null when the viewer can't read it. */
