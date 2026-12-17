@@ -188,7 +188,7 @@ const TEAM: Member[] = [
   {
     name: "lead",
     by: P,
-    budget: 5000,
+    budget: 6000,
     display: "Program lead",
     spend: 212.4,
     end: "running",
@@ -204,7 +204,7 @@ const TEAM: Member[] = [
   {
     name: "platform-head",
     by: "lead",
-    budget: 700,
+    budget: 800,
     display: "Platform rebuild",
     spend: 96.1,
     end: "running",
@@ -252,7 +252,7 @@ const TEAM: Member[] = [
     end: "asleep",
     goal: "floor",
     status: {
-      text: "Merged; asleep until platform-head says whether role askers move with this step or the next.",
+      text: "Merged. Asked platform-head whether role askers move with this step; moving them with the next one unless it says otherwise.",
       issue: "floor",
     },
   },
@@ -286,13 +286,13 @@ const TEAM: Member[] = [
   {
     name: "design-chief",
     by: "lead",
-    budget: 700,
+    budget: 900,
     display: "Design lead",
     spend: 88.7,
     end: "running",
     goal: "first",
     status: {
-      text: "Holding /agents to the target shot: needs you, then what's going wrong, then what landed, then the team.",
+      text: "Holding /agents to the target shot: what's ready for you, then what's going wrong, then what landed, then the team.",
       issue: "first",
     },
   },
@@ -334,7 +334,7 @@ const TEAM: Member[] = [
     end: "asleep",
     goal: "standing",
     status: {
-      text: "Waiting on mara: whether Standing keeps the repository's checks or goes entirely.",
+      text: "Asked mara whether Standing keeps the repository's checks; going ahead with the redirect and moving the checks summary onto the repository page.",
       issue: "standing",
     },
   },
@@ -364,7 +364,7 @@ const TEAM: Member[] = [
     end: "asleep",
     goal: "design",
     status: {
-      text: "The design is merged; asleep until a rebuild step asks what a mechanism's budget means.",
+      text: "The design is merged; the rebuild steps have it, and I answer when one asks what a mechanism's budget means.",
       issue: "design",
     },
   },
@@ -420,7 +420,7 @@ const TEAM: Member[] = [
     end: "asleep",
     goal: "spendq",
     status: {
-      text: "Asked mara whether a stopped agent's spend counts against her day; the budget requirement waits on it.",
+      text: "Asked mara whether a stopped agent's spend counts against her day; writing the budget requirement as if it does, since she paid for it either way.",
       issue: "spendq",
     },
   },
@@ -485,7 +485,7 @@ const TEAM: Member[] = [
     end: "asleep",
     goal: "keys",
     status: {
-      text: "Asleep until mara looks at keys-door: it put a key in a fixture, and she stopped it.",
+      text: "mara stopped keys-door for a key in a fixture; I've written how to take it out of the branch's history, ready for her to look at.",
       issue: "keys",
     },
   },
@@ -523,7 +523,7 @@ const TEAM: Member[] = [
     spend: 12.6,
     end: "asleep",
     status: {
-      text: "Workflows wait behind the rebuild's step 6; nothing to do until the queue lands.",
+      text: "Sketching the workflow file's triggers against the queue as MECHANISMS.md designs it; I build on step 6 once it lands.",
     },
   },
   {
@@ -552,7 +552,7 @@ const ISSUES: Record<string, { by: string; title: string; body: string }> = {
   first: {
     by: "lead",
     title: "The agents pages, first",
-    body: "The agents pages are the program's first priority. A person who delegated work needs to see what their agents need from them, what's going wrong, what landed and whether the spend is buying anything.\n\n- [x] Listing row (agents-routes)\n- [ ] /agents: needs you, going wrong, landed, the team\n- [ ] /agents/tree in path order\n- [ ] An agent's page",
+    body: "The agents pages are the program's first priority. A person who delegated work needs to see what their agents have ready for them, what's going wrong, what landed and whether the spend is buying anything.\n\n- [x] Listing row (agents-routes)\n- [ ] /agents: needs you, going wrong, landed, the team\n- [ ] /agents/tree in path order\n- [ ] An agent's page",
   },
   floor: {
     by: "platform-head",
@@ -567,7 +567,7 @@ const ISSUES: Record<string, { by: string; title: string; body: string }> = {
   agentpage: {
     by: "design-chief",
     title: "An agent's page: what it's doing, what's new, spend and controls",
-    body: "The page answers: what is it on and why, what did it land, what does it need from me, and is its spend buying anything.",
+    body: "The page answers: what is it on and why, what did it land, what has it ready for me, and is its spend buying anything.",
   },
   standing: {
     by: "design-chief",
@@ -592,7 +592,7 @@ const ISSUES: Record<string, { by: string; title: string; body: string }> = {
   spendq: {
     by: "product-head",
     title: "Does a stopped agent's spend count against the person's day?",
-    body: `@${P} a question only you can answer: when you stop an agent, what it spent today still shows on its row. Should "spent today" on /agents count it against your day, or only agents that are still at work?\n\nI'd count it: you paid for it whether or not it's stopped. The budget requirement in product/requirements.md waits on your answer.`,
+    body: `@${P} a question for you: when you stop an agent, what it spent today still shows on its row. Should "spent today" on /agents count it against your day, or only agents that are still at work?\n\nI'd count it: you paid for it whether or not it's stopped. I'm writing the budget requirement in product/requirements.md that way; say if you see it otherwise and I'll change it.`,
   },
   hosted: {
     by: "runner-cloud",
@@ -681,17 +681,17 @@ const PRS: Pr[] = [
   {
     key: "pages1",
     by: "team-pages",
-    branch: "agents/needs-you",
+    branch: "agents/ready-for-you",
     m: 140,
     merge: "design-chief",
     checks: "success",
     issue: "first",
-    title: "/agents: what needs you first, then what's going wrong",
-    body: "The page now opens on what an agent needs from you (a review, a question, a stop only you can lift), then what's going wrong, then what landed. The team follows.\n\nShots at 1440 in dark and light, and at 390, are in the checks' artifacts.",
+    title: "/agents: what's ready for you first, then what's going wrong",
+    body: "The page now opens on what's ready for you (a review, a question, a stop only you can lift), then what's going wrong, then what landed. The team follows.\n\nShots at 1440 in dark and light, and at 390, are in the checks' artifacts.",
     files: {
       "apps/web/src/pages/agents/index.astro":
-        '---\nimport NeedsYou from "../../components/agents/NeedsYou.astro";\nimport GoingWrong from "../../components/agents/GoingWrong.astro";\nimport Landed from "../../components/agents/Landed.astro";\nimport Team from "../../components/agents/Team.astro";\n---\n<NeedsYou />\n<GoingWrong />\n<Landed />\n<Team />\n',
-      "apps/web/src/components/agents/NeedsYou.astro": lines(48, (i) =>
+        '---\nimport ReadyForYou from "../../components/agents/ReadyForYou.astro";\nimport GoingWrong from "../../components/agents/GoingWrong.astro";\nimport Landed from "../../components/agents/Landed.astro";\nimport Team from "../../components/agents/Team.astro";\n---\n<ReadyForYou />\n<GoingWrong />\n<Landed />\n<Team />\n',
+      "apps/web/src/components/agents/ReadyForYou.astro": lines(48, (i) =>
         i === 0
           ? "---\n// What an agent asks of the reader, in its own words, with where to answer."
           : `<li data-ask="${i}"></li>`,
@@ -834,7 +834,7 @@ const PRS: Pr[] = [
     checks: "success",
     issue: "agentpage",
     title: "An agent's page: what it's on, what it landed, its spend",
-    body: "The header says what it's doing and why. Below: what it needs from you, what it landed with the evidence, and spend set beside output.",
+    body: "The header says what it's doing and why. Below: what's ready for you, what it landed with the evidence, and spend set beside output.",
     files: {
       "apps/web/src/pages/agents/[owner]/[name]/index.astro": lines(90, (i) =>
         i === 0
@@ -1228,7 +1228,7 @@ at(10, "agent-page's push", async () => {
 at(6, "agent-page's second round", async () => {
   await call("POST", `${agentPull()}/reviews`, tok("design-chief"), {
     event: "REQUEST_CHANGES",
-    body: 'Closer. Two things still: "since its last landing" reads $0 for an agent that never landed, which hides the case that matters most; and the controls (stop, fund) sit above what it needs from the reader. Needs-you first.',
+    body: "Closer. Two things still: \"since its last landing\" reads $0 for an agent that never landed, which hides the case that matters most; and the controls (stop, fund) sit above what's ready for the reader. What's ready for you comes first.",
   });
 });
 at(5, "agent-page's question", async () => {
@@ -1259,7 +1259,7 @@ at(120, "standing-move's question", async () => {
     `/api/v3/repos/${HOST}/issues/${String(issueNumbers.get("standing"))}/comments`,
     tok("standing-move"),
     {
-      body: `@${P} before I move anything: does Standing go away entirely, or does it keep the repository's checks? Its checks summary is the one thing nothing else shows today. I'll wait for your answer; the rest of the move doesn't depend on it.`,
+      body: `@${P} before I move anything: does Standing go away entirely, or does it keep the repository's checks? Its checks summary is the one thing nothing else shows today. Until you say, I'm going ahead with the redirect and moving the checks summary onto the repository page.`,
     },
   );
 });
@@ -1303,7 +1303,7 @@ for (const m of TEAM) {
     ],
     [
       330,
-      "Drew the target: needs you, going wrong, landed, then the team down the side.",
+      "Drew the target: ready for you, going wrong, landed, then the team down the side.",
     ],
     [
       250,
@@ -1315,7 +1315,7 @@ for (const m of TEAM) {
     ],
     [
       11,
-      "Asked agent-page for a second round: needs-you before the controls, and $0 since landing shown as never landed.",
+      "Asked agent-page for a second round: what's ready for you before the controls, and $0 since landing shown as never landed.",
     ],
   ] as const
 ).forEach(([m, text]) =>
