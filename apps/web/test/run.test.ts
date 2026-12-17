@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  notNowWords,
   runOf,
   speaksNow,
   type Moment,
@@ -121,4 +122,28 @@ void test("its own session's word is newer than an older one's elsewhere", () =>
       kind: "at-work",
     },
   );
+});
+
+void test('what happened to it, after its name or as "It"', () => {
+  const failed = {
+    kind: "over",
+    words: "its last turn failed",
+    at: 0,
+    detail: undefined,
+  } as const;
+  assert.equal(notNowWords("tiler", failed), "tiler's last turn failed");
+  assert.equal(notNowWords("It", failed), "Its last turn failed");
+  assert.equal(
+    notNowWords("It", { ...failed, words: "stopped" }),
+    "It was stopped",
+  );
+  assert.equal(
+    notNowWords("It", { ...failed, words: "out of budget" }),
+    "It is out of budget",
+  );
+  assert.equal(
+    notNowWords("pricer", { kind: "back", at: 0 }),
+    "pricer is at work again without saying on what",
+  );
+  assert.equal(notNowWords("router", { kind: "at-work" }), undefined);
 });

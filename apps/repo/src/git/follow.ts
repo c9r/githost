@@ -27,7 +27,6 @@ import {
   FOLLOW_CAP_MS,
   FOLLOW_OPENS,
   PART_LOOKS,
-  PART_MAX_BYTES,
   PARTS_MAX,
 } from "@githost/engine/flights";
 import { Lines } from "./git-lines.ts";
@@ -470,11 +469,8 @@ async function* follow(
             `part ${String(next)} holds ${String(got.size)} bytes, not the ${String(planned)} it should`,
           );
         }
-        if (
-          next !== end.parts - 1 ||
-          got.size !== end.total - relayed ||
-          got.size > PART_MAX_BYTES
-        ) {
+        // The last part may be any size: a large one is one multipart object (flight-bounds.ts).
+        if (next !== end.parts - 1 || got.size !== end.total - relayed) {
           await got.body.cancel().catch(() => undefined);
           throw new FollowError(
             `part ${String(next)} holds ${String(got.size)} bytes, not the ${String(next === end.parts - 1 ? end.total - relayed : planned)} it should`,
