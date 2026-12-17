@@ -1637,6 +1637,48 @@ describe("reclaim", () => {
     });
   });
 
+  it("scans again a minute after a scan that couldn't clear the marks made while it ran", async () => {
+    const started: JobRequest[] = [];
+    const [p0] = await repository(9212, 1, started);
+    if (p0 === undefined) throw new Error("a pack");
+    // A force push marks the packs; the repository was never scanned, so the scan starts at once.
+    await inRepo(9212, (c) => {
+      c.storage.transactionSync(() => {
+        ReclaimOps.noteHidden(c.sql, { kept: true, moved: false }, Date.now());
+      });
+    });
+    await step(9212);
+    const scan = started[0];
+    if (scan?.job.kind !== "scan") throw new Error("no scan started");
+    // A deletion while it runs marks them again: its roots don't vouch for that.
+    await inRepo(9212, (c) => {
+      c.storage.transactionSync(() => {
+        ReclaimOps.noteHidden(c.sql, { kept: true, moved: false }, Date.now());
+      });
+    });
+    const swapped = Date.now();
+    await reportAndSwap(9212, scan, {
+      ok: true,
+      kind: "scan",
+      value: {
+        packs: [
+          { key: p0, bytes: 1000, live: 1000, unreachable: 0, duplicates: 0 },
+        ],
+        reachable: 1,
+        missing: 0,
+      },
+    });
+    await inRepo(9212, (c) => {
+      // Still marked, and the next scan a minute on: not at once (back to back), nor on the stray
+      // cadence ten minutes on, while every clone is the engine's to build.
+      const due = PacksSql.selectWork(c.sql, "reclaim");
+      expect(due).toBeGreaterThanOrEqual(
+        swapped + ReclaimOps.RECLAIM_COLLECT_MS,
+      );
+      expect(due).toBeLessThan(swapped + ReclaimOps.RECLAIM_STRAY_MS);
+    });
+  });
+
   it("waits for a running job, and in a fork network rewrites only its own packs", async () => {
     const started: JobRequest[] = [];
     await repository(9204, 9, started);
