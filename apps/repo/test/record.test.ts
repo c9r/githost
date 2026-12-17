@@ -13,9 +13,10 @@ import type {
   Granted,
 } from "@githost/engine/contract";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import { AGENT_IDS } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import migration0007 from "../migrations/record/0007-parent.sql";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
@@ -39,6 +40,7 @@ import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { T0, queued, withCollab } from "./fixtures/collab-world.ts";
+import { recorded } from "../src/repo/acting.ts";
 
 const ZERO = "0".repeat(40);
 const A = "a".repeat(40);
@@ -192,7 +194,6 @@ function full(
     branches: [],
     branches_total: 1,
     activity: [],
-    for_you: [],
     issues,
   };
 }
@@ -219,6 +220,105 @@ function push(
     ),
   );
 }
+
+describe("record: reading a write at once", () => {
+  it("answers past SETTLE_MS when the engine doesn't, and leaves the armed pass queued", async () => {
+    vi.useFakeTimers();
+    try {
+      const out = await withCollab(async (plain) => {
+        const asked: CodeAction[] = [];
+        const stuck: Engine.Port = {
+          ...noEngine,
+          code<T>(_g: Granted, action: CodeAction): Promise<Engine.Answer<T>> {
+            asked.push(action);
+            return new Promise<Engine.Answer<T>>(() => undefined);
+          },
+        };
+        const access = withEngine(plain, stuck);
+        push(access, ZERO, A, T0);
+        let settled = false;
+        const settling = RecordOps.settle(access, T0).then(() => {
+          settled = true;
+        });
+        await vi.advanceTimersByTimeAsync(2_900);
+        const early = settled;
+        await vi.advanceTimersByTimeAsync(200);
+        await settling;
+        return {
+          early,
+          settled,
+          asked,
+          armed: queued(access).filter((m) => m.type === "record/compute")
+            .length,
+        };
+      });
+      expect(out).toEqual({
+        early: false,
+        settled: true,
+        asked: ["record"],
+        armed: 1,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("record: two passes out at once", () => {
+  it("applies the first answer and drops the second, whose base the first moved, arming a pass instead", async () => {
+    const out = await withCollab(async (plain) => {
+      const pending: ((a: CodeRecordAnswer) => void)[] = [];
+      const answers: CodeRecordAnswer[] = [full(A, index(A, []))];
+      const engine: Engine.Port = {
+        ...noEngine,
+        code<T>(_g: Granted, action: CodeAction): Promise<Engine.Answer<T>> {
+          if (action !== "record")
+            return Promise.reject(new Error("unexpected " + action));
+          const now = answers.shift();
+          if (now !== undefined)
+            return Promise.resolve({ ok: true, value: now as T });
+          return new Promise<Engine.Answer<T>>((resolve) => {
+            pending.push((a) => {
+              resolve({ ok: true, value: a as T });
+            });
+          });
+        },
+      };
+      const access = withEngine(plain, engine);
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      push(access, A, B, T0 + 2_000);
+      access.context.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'record/compute'",
+      );
+      // A write's settle and the armed pass, both asking from A.
+      const first = RecordOps.compute(access, T0 + 3_500);
+      const second = RecordOps.compute(access, T0 + 3_600);
+      await vi.waitFor(() => {
+        expect(pending.length).toBe(2);
+      });
+      pending[0]?.(full(B, index(B, [issue("issues/wrap.md")], "diff")));
+      await first;
+      pending[1]?.(full(B, index(B, [issue("issues/other.md")], "diff")));
+      await second;
+      return {
+        paths: RecordOps.files(access, {
+          kind: "issue",
+          project: "",
+          state: null,
+          is: null,
+          label: null,
+          assignee: null,
+          author: null,
+          after: "",
+          limit: 30,
+        }).items.map((f) => f.path),
+        armed: queued(access).filter((m) => m.type === "record/compute").length,
+      };
+    });
+    expect(out).toEqual({ paths: ["issues/wrap.md"], armed: 1 });
+  });
+});
 
 describe("record: keeping the index", () => {
   it("builds first at the first push's tips, so an issue filed right after is the next pass's diff", async () => {
@@ -741,6 +841,8 @@ describe("record: whom a diff tells", () => {
     erin: 14,
     // The owner's agent named bob: a bare @bob in the owner's repository is this agent.
     "acme/bob": 90,
+    // An agent by its id's range (directory isAgentId): its mentions are kept, and heard.
+    "acme/scout": AGENT_IDS + 5,
   };
   const directory = (_owner: number, names: readonly string[]) =>
     Promise.resolve({
@@ -831,6 +933,48 @@ describe("record: whom a diff tells", () => {
         { 14: { was: { top: "1" }, now: { top: "1" } } },
       ],
     ]);
+  });
+
+  it("doesn't tell an agent of its own edit when it commits as <name>@agents.invalid", async () => {
+    const out = await withCollab(async (plain) => {
+      // Assigned to the owner's agent bob (90) and to Carol; bob edits the body under its bare name.
+      const task = (body: string, sha: string): CodeRecordFile =>
+        issue("issues/task.md", {
+          front: { state: "todo", assignees: ["bob", "carol"] },
+          body,
+          ...(sha === B
+            ? { added_by: commit(B, SECOND, "7+alice@noreply.127.0.0.1") }
+            : {}),
+          changed_by: commit(
+            sha,
+            SECOND,
+            sha === B ? "7+alice@noreply.127.0.0.1" : "bob@agents.invalid",
+          ),
+        });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(B, index(B, [task("First.", B)], "diff")),
+            full(C, index(C, [task("Second.", C)], "diff")),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 3; i += 1) await RecordOps.compute(access, T0 + i);
+      return access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell)
+        .at(-1);
+    });
+    // Carol hears of the edit; bob, whose edit it is, doesn't.
+    expect(out).toEqual([{ accountId: 12, reason: "assign" }]);
   });
 
   it("tells a closed issue's confirmer (its filer, else its parent's first assignee) goal_closed, a reopen state_change, a column change no one", async () => {
@@ -1397,6 +1541,90 @@ describe("record: whom a diff tells", () => {
       "mention",
       "File",
       "issues/wrap.md",
+    ]);
+  });
+  it("keeps on an issue file's comment the agents it mentions, heard when they hear the push's tell (program#379)", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  issue("issues/wrap.md", {
+                    front: { state: "open" },
+                    body: "Wrap it up.",
+                    added_by: commit(B, SECOND),
+                    changed_by: commit(B, SECOND),
+                  }),
+                ],
+                "diff",
+              ),
+            ),
+            full(
+              C,
+              index(
+                C,
+                [
+                  {
+                    path: "issues/wrap/2026-12-17-carol.md",
+                    project: "",
+                    kind: "comment",
+                    issue: "issues/wrap.md",
+                    title: "",
+                    front: {},
+                    body: "@acme/scout and @erin, can you take it?",
+                    body_truncated: false,
+                    oid: C,
+                    added_by: commit(C, SECOND, "12+carol@noreply.127.0.0.1"),
+                    changed_by: commit(C, SECOND, "12+carol@noreply.127.0.0.1"),
+                  },
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 3; i += 1) await RecordOps.compute(access, T0 + i);
+      const sql = access.context.sql;
+      const commentId =
+        RecordSql.selectListed(sql, "issues/wrap/2026-12-17-carol.md")
+          ?.comment_id ?? null;
+      const told = sql
+        .exec<{ seq: number }>(
+          "SELECT seq FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq DESC LIMIT 1",
+        )
+        .one().seq;
+      const before = IssuesSql.selectMentionsHeard(
+        sql,
+        commentId === null ? [] : [commentId],
+      );
+      const kept = IssuesSql.insertMentionsHeard(sql, [
+        { seq: told, accountId: AGENT_IDS + 5, at: T0 + 9, session: "s-9" },
+      ]);
+      const after = IssuesSql.selectMentionsHeard(
+        sql,
+        commentId === null ? [] : [commentId],
+      );
+      return { commentId, before, kept, after };
+    });
+    expect(out.commentId).not.toBeNull();
+    const id = out.commentId ?? 0;
+    // The agent only: erin, a person, reads the thread.
+    expect(out.before.get(id)).toEqual([
+      { accountId: AGENT_IDS + 5, heard: null },
+    ]);
+    expect(out.kept).toBe(1);
+    expect(out.after.get(id)).toEqual([
+      { accountId: AGENT_IDS + 5, heard: { at: T0 + 9, session: "s-9" } },
     ]);
   });
 });
@@ -3948,16 +4176,6 @@ describe("record: the summary a page reads", () => {
         },
       ],
       branches_total: 4,
-      for_you: [
-        {
-          path: "a/STATUS.md",
-          branch: "refs/heads/main",
-          project: "a",
-          line: 3,
-          text: "Decide the wrap width.",
-          last: null,
-        },
-      ],
     };
     const calls: RecordParams[] = [];
     const out = await withCollab(async (plain) => {
@@ -4195,10 +4413,6 @@ describe("record: the summary a page reads", () => {
     // The root holds a, which holds b: two below the root, one below a.
     expect(out.root.project?.below).toBe(2);
     expect(out.root.projects).toMatchObject([{ path: "a", below: 1 }]);
-    expect(out.root.forYou).toHaveLength(1);
-    expect(out.rootReader.forYou).toEqual([]);
-    expect(out.a.forYou).toHaveLength(1);
-    expect(out.b.forYou).toEqual([]);
     // a's page: its 20 and b's 15, the shared commit once, newest first: 34, a page of 30 and more.
     expect(out.a.projectActivity).toHaveLength(30);
     expect(out.a.activityMore).toBe(true);
@@ -4238,9 +4452,9 @@ describe("record: the summary a page reads", () => {
       "a/b/record/decisions/fonts.md",
     ]);
     // Assigned: open ones only, the viewer's, under the page.
-    expect(paths(out.mona.issues?.forYou)).toEqual(["a/issues/wrap.md"]);
-    expect(paths(out.root.issues?.forYou)).toEqual(["a/b/issues/kern.md"]);
-    expect(out.anonymous.issues).toEqual({ forYou: [], forYouMore: false });
+    expect(paths(out.mona.issues?.assigned)).toEqual(["a/issues/wrap.md"]);
+    expect(paths(out.root.issues?.assigned)).toEqual(["a/b/issues/kern.md"]);
+    expect(out.anonymous.issues).toEqual({ assigned: [], assignedMore: false });
     expect(out.anonymous.decisions?.forYou).toEqual([]);
     // Projects: every one, the root first; after a cursor; under one, itself first.
     expect(out.all.projects.map((p) => [p.path, p.below])).toEqual([
@@ -4743,7 +4957,7 @@ describe("record: what web's issue page and overview read", () => {
         schema: talk.schema,
         soonOid: RecordOps.conversation(access, "issues/soon.md", "admin").file
           .oid,
-        forYou: [...(page.issues?.forYou ?? [])]
+        assigned: [...(page.issues?.assigned ?? [])]
           .sort((x, y) => x.path.localeCompare(y.path))
           .map((f) => [f.path, f.column, f.due, f.pastDue]),
       };
@@ -4756,7 +4970,7 @@ describe("record: what web's issue page and overview read", () => {
       parent: "parent",
       rank: "rank",
     });
-    expect(out.forYou).toEqual([
+    expect(out.assigned).toEqual([
       ["issues/late.md", "todo", "2000-01-02", true],
       ["issues/soon.md", "review", "2999-01-02", false],
       ["issues/vague.md", "todo", "1 week", false],
@@ -5200,6 +5414,32 @@ describe("how sessions' transcripts are kept (GET /record/transcripts)", () => {
 });
 
 describe("a role's guide (GET /record/guide)", () => {
+  it("is checked without the engine, as a start asks before it's recorded: a role's name, a branch with commits (GET /record/guide/check)", async () => {
+    const said = (f: () => void): string => {
+      try {
+        f();
+        return "ok";
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    };
+    const out = await withCollab((access) => {
+      // collab-world's engine answers nothing: a check that read a file would fail otherwise.
+      const empty = said(() => RecordGuide.checkGuide(access, "lead"));
+      push(access, ZERO, A, T0);
+      return {
+        empty,
+        named: said(() => RecordGuide.checkGuide(access, "lead")),
+        bad: said(() => RecordGuide.checkGuide(access, "../lead")),
+      };
+    });
+    expect(out).toEqual({
+      empty: "its repository has no commits yet",
+      named: "ok",
+      bad: "role: a file's name in the roles folder",
+    });
+  });
+
   it("reads roles: as a plain relative folder, else the convention's", () => {
     const folder = (roles: unknown): string | null =>
       RecordConfig.rolesOf({ keys: { roles }, warnings: [] });

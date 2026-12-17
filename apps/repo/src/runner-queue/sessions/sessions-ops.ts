@@ -17,6 +17,8 @@ interface MoveOptions {
   readonly quiet?: boolean | undefined;
   /** Ending: what the runner kept of its work. */
   readonly kept?: readonly RunnerQueue.KeptWork[] | undefined;
+  /** Asleep on its owner's Claude limit until then (ms): told to the agent's Account. */
+  readonly until?: number | undefined;
 }
 
 function tellOf(
@@ -35,6 +37,7 @@ function tellOf(
       nativeId: s.nativeId,
       workdir: o.workdir ?? null,
       kept: o.kept ?? null,
+      until: o.until ?? null,
     },
     now,
   );
@@ -77,15 +80,38 @@ function moveSession(
   return SessionsSql.view(after);
 }
 
+/** Claude Code's words for its owner's usage limit, in a failed turn's why. */
+/**
+ * Claude Code's words for its owner's usage limit, in a failed turn's why: "You've hit your (weekly)
+ * limit", "Claude usage limit reached", "5-hour limit reached". Narrow, so a failure that only
+ * mentions a limit (a prompt too long, a context limit) stays a failure.
+ */
+const LIMIT_WORDS =
+  /\bhit your (?:[\w-]+ )?limit\b|\busage limit\b|\b(?:5-hour|weekly|daily|session|opus|sonnet) limit reached\b/i;
+
+/** How long a session asleep on a limit that named no reset waits before it's woken to try again. */
+const LIMIT_RETRY_MS = 3_600_000;
+
+/**
+ * Waits on the limit in a row after which it isn't woken to try again: its maker hears it's still
+ * waiting (as a refused wake, once), rather than hourly wakes failing unseen for ever.
+ */
+const LIMIT_WAITS_MAX = 24;
+
 /**
  * `PUT /sessions/:id/state`: only a live session sleeps or wakes. 404 for an unknown session. One
  * asleep because its last turn failed says why, as a wake that couldn't start does, and isn't woken
- * for it: what failed for good would fail again.
+ * for it: what failed for good would fail again. One asleep on its owner's Claude limit says until
+ * when (`until`, with no why), and the agent's Account holds its wakes till then. A why that is
+ * that limit in words (LIMIT_WORDS: a githostd from before it told the limit apart, still running
+ * in a container started then) is taken as a wait of LIMIT_RETRY_MS: never a failure for good,
+ * which nothing would wake, and whose notice ("couldn't be woken") isn't true. LIMIT_WAITS_MAX
+ * such waits in a row end the waiting, said to its maker once.
  */
 function sessionState(
   context: Ctx.Context,
   id: string,
-  { state, why }: RunnerQueue.StateBody,
+  { state, why, until }: RunnerQueue.StateBody,
   now: number,
 ): {
   readonly found: boolean;
@@ -97,6 +123,13 @@ function sessionState(
     return { found: true, moved: undefined };
   // It finished what it was doing: whatever cut it off before is over.
   if (state === "asleep" && s.cuts > 0) SessionsSql.setCuts(context.sql, id, 0);
+  const limit =
+    state === "asleep" &&
+    (why !== undefined ? LIMIT_WORDS.test(why) : until !== undefined);
+  // Waits on the limit in a row; anything else it sleeps for starts the count again.
+  const waits = limit ? s.limitWaits + 1 : 0;
+  if (state === "asleep" && waits !== s.limitWaits)
+    SessionsSql.setLimitWaits(context.sql, id, waits);
   return {
     found: true,
     moved: moveSession(
@@ -104,8 +137,55 @@ function sessionState(
       id,
       state,
       now,
-      state === "asleep" && why !== undefined ? { why: "failed: " + why } : {},
+      state === "asleep" ? asleepAs(why, until, waits, now) : {},
     ),
+  };
+}
+
+/**
+ * When a limit said in words resets: "resets 2am (UTC)", "resets 3:30pm (UTC)", as Claude Code
+ * writes it, with no date, so the next such time after `now` (ms). Undefined when it doesn't say.
+ */
+function resetsAt(words: string, now: number): number | undefined {
+  const m = /\bresets (\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(UTC\)/i.exec(words);
+  if (m === null) return undefined;
+  const hour = Number(m[1]);
+  const minute = m[2] === undefined ? 0 : Number(m[2]);
+  if (hour < 1 || hour > 12 || minute > 59) return undefined;
+  const h24 = (hour % 12) + (m[3]?.toLowerCase() === "pm" ? 12 : 0);
+  const day = new Date(now);
+  const at = Date.UTC(
+    day.getUTCFullYear(),
+    day.getUTCMonth(),
+    day.getUTCDate(),
+    h24,
+    minute,
+  );
+  return at > now ? at : at + 86_400_000;
+}
+
+/** How a session reported asleep sleeps: plainly, until a limit resets, or failed. */
+function asleepAs(
+  why: string | undefined,
+  until: number | undefined,
+  limitWaits: number,
+  now: number,
+): MoveOptions {
+  if (limitWaits >= LIMIT_WAITS_MAX)
+    return {
+      why:
+        "failed: still on its owner's Claude usage limit after " +
+        String(limitWaits) +
+        " waits in a row, so it isn't woken again until someone does" +
+        (why === undefined ? "" : " (" + why + ")"),
+    };
+  if (why !== undefined && limitWaits === 0) return { why: "failed: " + why };
+  return {
+    until:
+      until ??
+      (why !== undefined
+        ? (resetsAt(why, now) ?? now + LIMIT_RETRY_MS)
+        : undefined),
   };
 }
 

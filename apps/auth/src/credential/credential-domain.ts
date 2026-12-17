@@ -8,6 +8,7 @@ import * as AccountOps from "../account/account-ops.ts";
 import * as AuditActs from "../audit/audit-acts.ts";
 import * as CredentialOps from "./credential-ops.ts";
 import * as EndingOps from "./ending-ops.ts";
+import * as LeakedOps from "./leaked-ops.ts";
 import * as EndingSql from "./ending-sql.ts";
 import * as CredentialSql from "./credential-sql.ts";
 
@@ -103,6 +104,34 @@ async function postSessionsOidc(
     });
   return AccountOps.json(
     await CredentialOps.openSession(access.context, null, Date.now()),
+    201,
+  );
+}
+
+/** POST /browser/code: a one-time code for the agent's own session to sign its browser in with. */
+async function postBrowserCode(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = CredentialOps.parseBrowserCodeBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await CredentialOps.mintBrowserCode(access, body, Date.now()),
+    201,
+  );
+}
+
+/** POST /browser/sessions: auth's sign-in trades a browser code for the page cookie's session. */
+async function postBrowserSessions(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = CredentialOps.parseBrowserSignInBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await CredentialOps.openBrowser(access.context, body, Date.now()),
     201,
   );
 }
@@ -255,6 +284,80 @@ async function deleteToken(
   )
     await AgentsOps.deliverGrantChange(access, "The token is revoked");
   return new Response(null, { status: 204 });
+}
+
+/**
+ * POST /tokens/:tokenId/exported `{repository}`: an export a backup token (program#375) started, in
+ * the audit log, as this account's own act through that token. Only api, acting for this account
+ * (exportTokenReader confirmed it's a site administrator); the token must be a live backup token of
+ * its, or nothing is written (404). No subrequests.
+ */
+function postTokenExported(
+  access: Account.ContextAccess,
+  tokenId: string,
+  body: unknown,
+): Response {
+  const { caller, context } = access;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.acting.kind !== "for" ||
+    caller.opened.claims.acting.id !== context.entity.accountId
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only api, acting for this account, records its exports",
+    });
+  const repository: unknown = AccountOps.isRecord(body)
+    ? body["repository"]
+    : undefined;
+  if (
+    repository !== null &&
+    (typeof repository !== "number" ||
+      !Number.isSafeInteger(repository) ||
+      repository <= 0)
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "repository: a repository's id, or null for the accounts",
+    });
+  CredentialOps.recordExport(context, tokenId, repository, Date.now());
+  return new Response(null, { status: 204 });
+}
+
+/**
+ * POST /credential/leaked `{hashes, where}`: the live credentials of this account they name end, and
+ * its people hear where they were found (leaked-ops.ts). S(auth|repo, leaked) for this account only.
+ */
+async function postLeaked(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { caller, context } = access;
+  const forId =
+    caller.kind === "claims" &&
+    caller.opened.claims.kind === "service" &&
+    caller.opened.claims.purpose === "leaked" &&
+    caller.opened.claims.acting.kind === "for"
+      ? caller.opened.claims.acting.id
+      : undefined;
+  if (forId !== context.entity.accountId)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Leaked credentials are ended at the account they belong to",
+    });
+  const body = LeakedOps.parseLeakedBody(await AccountOps.readJson(request));
+  const { revoked, unknown, grantChanged } = LeakedOps.revokeLeaked(
+    context,
+    body,
+    Date.now(),
+  );
+  if (grantChanged)
+    await AgentsOps.deliverGrantChange(access, "The leaked token is revoked");
+  return AccountOps.json({ revoked, unknown });
 }
 
 /**
@@ -538,6 +641,9 @@ async function postTokenRotate(
 }
 
 export {
+  postLeaked,
+  postBrowserCode,
+  postBrowserSessions,
   deleteCredentials,
   deleteSessionCurrent,
   deleteToken,
@@ -548,6 +654,7 @@ export {
   postTokenRunner,
   postSessions,
   postSessionsOidc,
+  postTokenExported,
   postTokenRotate,
   postTokens,
   deleteTokensEnding,

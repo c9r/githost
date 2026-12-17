@@ -1,0 +1,118 @@
+/* The views' design system: each view's own stylesheet comes after it. The host's theme variables
+   (ext-apps' --color-*, --font-*, --border-radius-*) lead; githost's own warm palette stands in where
+   a host sets none. */
+:root {
+  color-scheme: light dark;
+  --bg: var(--color-background-primary, light-dark(#fbf8f3, #15171c));
+  --surface: var(--color-background-secondary, light-dark(#fffdf9, #1c1f26));
+  --fg: var(--color-text-primary, light-dark(#1d1b18, #ece6dc));
+  --muted: var(--color-text-secondary, light-dark(#5f5850, #a59d91));
+  --line: var(--color-border-primary, light-dark(#d9d1c4, #3a3d45));
+  --link: var(--color-text-info, light-dark(#19648c, #8fe3ff));
+  --radius: var(--border-radius-md, 8px);
+  --sans: var(
+    --font-sans,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif
+  );
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 15px/1.45 var(--sans);
+}
+#app {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+h1 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.2;
+  font-weight: 650;
+  text-wrap: balance;
+}
+h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+p {
+  margin: 0;
+}
+.small {
+  font-size: 13px;
+}
+.muted {
+  color: var(--muted);
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+}
+.tag {
+  font-weight: 600;
+  color: var(--muted);
+}
+a,
+.link {
+  color: var(--link);
+}
+.btn {
+  font: inherit;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+.btn:focus-visible,
+.more:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+.btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.more {
+  min-height: 34px;
+  text-align: start;
+  padding: 4px 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--link);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

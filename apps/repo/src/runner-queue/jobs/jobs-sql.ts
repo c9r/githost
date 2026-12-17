@@ -14,6 +14,13 @@ const jobsMigrations: readonly Migration[] = [
 const LEASE_MS = 120_000;
 /** Leases a job may lapse before it fails, as the runner's answer would. */
 const MAX_TRIES = 10;
+/**
+ * How long past its lease a taken job may go unanswered before it fails, however few times it was
+ * taken. A runner holding a job it's still working on doesn't take it again, so a hung one would be
+ * held forever, and every job of its agent's after it (a stop) behind it. Past githostd's longest
+ * step before an answer, a clone of 15 minutes.
+ */
+const SILENT_MS = 20 * 60_000;
 /** Done jobs kept for the runner's page. */
 const KEEP_DONE = 200;
 /** Most jobs waiting at once on one runner; past it, enqueue refuses. */
@@ -113,6 +120,16 @@ function selectWaiting(
     .toArray()[0]?.id;
 }
 
+/** The job that opened the session (its start, resume or renewal), in whatever state, if kept. */
+function selectOpening(sql: SqlStorage, session: string): string | undefined {
+  return sql
+    .exec<{ readonly id: string }>(
+      "SELECT job_id AS id FROM jobs WHERE session = ? AND kind IN ('start', 'resume', 'fresh') ORDER BY seq LIMIT 1",
+      session,
+    )
+    .toArray()[0]?.id;
+}
+
 /** The session's start, resume, renewal or wake, when no runner has ever taken it. */
 function selectUntaken(sql: SqlStorage, session: string): JobRow | undefined {
   return sql
@@ -135,6 +152,16 @@ function inFlight(sql: SqlStorage, session: string): boolean {
       )
       .toArray().length > 0
   );
+}
+
+/** How many jobs for `session` aren't done. */
+function countOpenFor(sql: SqlStorage, session: string): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT count(*) AS n FROM jobs WHERE session = ? AND state != 'done'",
+      session,
+    )
+    .one().n;
 }
 
 function insertJob(
@@ -211,15 +238,30 @@ function lease(sql: SqlStorage, seq: number, until: number): JobRow {
     .one();
 }
 
-/** Leases that lapsed for the last time (at most 20 a call). */
+/**
+ * The container that held these leases has ended, and nothing it took will be answered: each job is
+ * queued again, to be the next container's first take. Queued, not left leased: a lease, lapsed or
+ * not, would be failed SILENT_MS on as never answered, and a leased start would hold its own place.
+ */
+function releaseHeld(sql: SqlStorage): JobRow[] {
+  return sql
+    .exec<JobRow>(
+      "UPDATE jobs SET state = 'queued', lease_until = NULL WHERE state = 'leased' RETURNING " +
+        COLUMNS,
+    )
+    .toArray();
+}
+
+/** Leases that lapsed for the last time, or SILENT_MS ago (at most 20 a call). */
 function selectDead(sql: SqlStorage, now: number): JobRow[] {
   return sql
     .exec<JobRow>(
       "SELECT " +
         COLUMNS +
-        " FROM jobs WHERE state = 'leased' AND lease_until <= ? AND tries >= ? LIMIT 20",
+        " FROM jobs WHERE state = 'leased' AND (lease_until <= ? AND tries >= ? OR lease_until <= ?) LIMIT 20",
       now,
       MAX_TRIES,
+      now - SILENT_MS,
     )
     .toArray();
 }
@@ -310,7 +352,7 @@ function countQueued(sql: SqlStorage, now: number): number {
 function countQueuedEnds(sql: SqlStorage, now: number): number {
   return sql
     .exec<{ readonly n: number }>(
-      "SELECT count(*) AS n FROM jobs WHERE kind IN ('stop', 'retire') AND " +
+      "SELECT count(*) AS n FROM jobs WHERE kind IN ('stop', 'retire', 'remove') AND " +
         "(state = 'queued' OR (state = 'leased' AND lease_until <= ?))",
       now,
     )
@@ -325,21 +367,25 @@ export {
   LEASE_MS,
   MAX_OPEN_JOBS,
   MAX_TRIES,
+  SILENT_MS,
   jobsMigrations as migrations,
   busy,
   countOpen,
+  countOpenFor,
   countQueued,
   inFlight,
   insertJob,
   lease,
   markDone,
   pruneDone,
+  releaseHeld,
   selectDead,
   selectJob,
   selectNext,
   selectNextLapse,
   selectTakeable,
   selectWaiting,
+  selectOpening,
   selectUntaken,
   selectPrunedBefore,
   selectRecent,

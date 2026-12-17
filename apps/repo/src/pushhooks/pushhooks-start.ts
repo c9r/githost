@@ -15,6 +15,8 @@
 // then, from this repository's own tables; `receiveStart` names them in the same two directory calls
 // and picks the one agent the globs match that a writer other than itself chose. auth then refuses
 // it if its own chain chose it.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
 import type * as Inbound from "@githost/lib/inbound";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -68,8 +70,8 @@ interface StartMessage {
   readonly goal: number | null;
   readonly message: string;
   readonly cause: Inbound.ModStartMessage["cause"];
-  /** By id: their logins are read when it's sent. */
-  readonly lander: Lander;
+  /** The act that landed register.ts. */
+  readonly landing: Acts.Id;
   readonly at: number;
   readonly attempt: number;
 }
@@ -94,17 +96,6 @@ interface StartAnswer {
   /** Why it was refused, a sentence the run shows; null when started. */
   readonly why: string | null;
 }
-
-type Lander = Omit<Inbound.ModStartPerson, "login">;
-
-/** An agent is an account with an owner; a person has none. */
-const personOf = (a: {
-  readonly accountId: number;
-  readonly ownerId: number | null;
-}): Lander => ({
-  id: a.accountId,
-  kind: a.ownerId === null ? "user" : "agent",
-});
 
 const keyOf = (repoId: number, run: number): string =>
   `r${String(repoId)}.${String(run)}`;
@@ -241,7 +232,9 @@ function planStart(
 }
 
 /** Where a start goes: the port's, else the queue auth consumes. */
-function sender(context: Repo.Context): Repo.StartsPort {
+function sender(context: Repo.Context): {
+  readonly send: Repo.StartsPort["send"];
+} {
   return (
     context.ports.starts ?? {
       async send(message) {
@@ -356,8 +349,10 @@ async function receiveStart(
     const logins = await context.ports.directory.logins([
       ...new Set([
         entity.ownerId,
-        m.lander.id,
-        ...candidates.flatMap((c) => (c.by === null ? [c.id] : [c.id, c.by])),
+        ...(landerId === null ? [] : [landerId]),
+        ...candidates.flatMap(({ id, by }) =>
+          by.accountId === null ? [id] : [id, by.accountId],
+        ),
       ]),
     ]);
     const owner = logins.get(entity.ownerId);
@@ -409,7 +404,11 @@ async function receiveStart(
       },
       run: m.run,
       hook: m.hook,
-      lander,
+      lander: {
+        id: landerId,
+        kind: lander.includes("/") ? "agent" : "user",
+        login: lander,
+      },
       ...(picker === undefined ? {} : { picker }),
       goal: m.goal,
       message: m.message,
@@ -449,8 +448,13 @@ function answerStart(
   context.storage.transactionSync(() => {
     const start = PushHooksSql.answerStart(sql, answer.key, now);
     if (start === undefined) return;
+    // Accepted, not yet running: its guide is read and its runner's job queued after (auth's 202).
     if (answer.session !== null)
-      PushHooksSql.noteRun(sql, start.run, `started ${start.agent}`);
+      PushHooksSql.noteRun(
+        sql,
+        start.run,
+        `asked githost to start ${start.agent} (session ${answer.session})`,
+      );
     else
       PushHooksSql.headRun(
         sql,

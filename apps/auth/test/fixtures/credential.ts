@@ -292,6 +292,7 @@ const CREDENTIAL_FIXTURES = {
     answer: {
       session: "gho_….1.101",
       expiresAt: 0,
+      slides: false,
       account: {
         accountId: ACCOUNTS.person,
         login: "mona",
@@ -305,7 +306,7 @@ const CREDENTIAL_FIXTURES = {
         siteAdmin: false,
       },
     },
-    match: ["account"],
+    match: ["account", "slides"],
   } satisfies Fixture<null, Credential.SessionOpened>,
   aFineGrainedTokenCanTSignIn: {
     name: "a fine-grained token can't sign in",
@@ -331,6 +332,7 @@ const CREDENTIAL_FIXTURES = {
     answer: {
       session: "gho_….1.101",
       expiresAt: 0,
+      slides: true,
       account: {
         accountId: ACCOUNTS.person,
         login: "mona",
@@ -344,7 +346,7 @@ const CREDENTIAL_FIXTURES = {
         siteAdmin: false,
       },
     },
-    match: ["account"],
+    match: ["account", "slides"],
   } satisfies Fixture<null, Credential.SessionOpened>,
   signOutWithTheSessionSOwnToken: {
     name: "sign out with the session's own token",
@@ -441,6 +443,30 @@ const CREDENTIAL_FIXTURES = {
     },
     match: ["type"],
   } satisfies Fixture<Credential.FullTokenBody, Credential.TokenCreated>,
+  aLeakedHashThatNamesNothingIsCounted: {
+    name: "a leaked hash that names no live credential of the account is counted, and nothing ends",
+    method: "POST",
+    route: "/credential/leaked",
+    path: "/credential/leaked",
+    account: "person",
+    caller: { kind: "service", iss: "repo", purpose: "leaked", for: "person" },
+    body: { hashes: ["0".repeat(64)], where: "in a test" },
+    status: 200,
+    answer: { revoked: [], unknown: 1 },
+    match: ["revoked", "unknown"],
+  } satisfies Fixture<Credential.LeakedBody, Credential.LeakedResult>,
+  repoEndsLeakedCredentialsThroughAuthService: {
+    name: "repo ends leaked credentials through AuthService, at the account its claim is for",
+    method: "POST",
+    route: "/service/credential/leaked",
+    path: "/service/credential/leaked",
+    account: null,
+    caller: { kind: "service", iss: "repo", purpose: "leaked", for: "person" },
+    body: { hashes: ["0".repeat(64)], where: "in a test" },
+    status: 200,
+    answer: { revoked: [], unknown: 1 },
+    match: ["revoked", "unknown"],
+  } satisfies Fixture<Credential.LeakedBody, Credential.LeakedResult>,
   noSuchDeviceCode: {
     name: "a person looks up a device code that isn't one",
     method: "POST",

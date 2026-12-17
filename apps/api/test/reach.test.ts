@@ -51,15 +51,6 @@ describe("judging reach", () => {
       "working",
     );
   });
-
-  it("starts an asleep agent's box on now only for its tree", () => {
-    expect(
-      judge({ ...base, tree: true, session: live("asleep", null) }).default,
-    ).toBe("now");
-    expect(
-      judge({ ...base, writers: true, session: live("asleep", null) }),
-    ).toMatchObject({ mayNow: true, default: "send" });
-  });
 });
 
 describe("GET /api/v3/users/:agent/reach", () => {
@@ -75,7 +66,6 @@ describe("GET /api/v3/users/:agent/reach", () => {
       owner: "mona",
       funder: "mona",
       may_now: true,
-      default: "now",
       manage: true,
     });
     // The worst case: every call, the title's included.
@@ -100,12 +90,12 @@ describe("GET /api/v3/users/:agent/reach", () => {
           auth: "Bearer " + mate.accounts.person.token,
         })
       ).body,
-    ).toMatchObject({ may_now: true, default: "now", manage: false });
+    ).toMatchObject({ may_now: true, manage: false });
     // The agent reads only, or its chain caps it: not a teammate.
     for (const roles of [
       { [MONA]: "admin", [SCOUT_ID]: "read", [HUBOT]: "write" },
       { [MONA]: "read", [SCOUT_ID]: "write", [HUBOT]: "write" },
-    ]) {
+    ] as const) {
       const w = world({ roles });
       expect(
         (
@@ -113,7 +103,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
             auth: "Bearer " + w.accounts.person.token,
           })
         ).body,
-      ).toMatchObject({ may_now: false, default: "send" });
+      ).toMatchObject({ may_now: false });
     }
   });
 
@@ -127,7 +117,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
           auth: "Bearer " + reader.accounts.person.token,
         })
       ).body,
-    ).toMatchObject({ state: "working", may_now: false, default: "send" });
+    ).toMatchObject({ state: "working", may_now: false });
     const outsider = world();
     expect(
       (
@@ -158,7 +148,7 @@ describe("GET /api/v3/users/:agent/reach", () => {
             auth: "Bearer " + w.accounts.admin.token,
           })
         ).body,
-      ).toMatchObject({ state, may_now: false, default: "send" });
+      ).toMatchObject({ state, may_now: false });
     }
   });
 

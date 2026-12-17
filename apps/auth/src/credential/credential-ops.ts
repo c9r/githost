@@ -13,12 +13,15 @@ import {
   ISSUER_NAMES,
   MAX_GRANT_REPOS,
   MAX_SEAL_AUD,
+  TOKEN_SCOPES,
   type Credential as ClaimsCredential,
   type IssuerName,
   type Principal,
 } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
+import { MAX_CREDENTIAL_LENGTH } from "@githost/lib/shed";
 import * as AuditActs from "../audit/audit-acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -211,7 +214,7 @@ function isMeter(value: unknown): value is Rate.Meter {
 /** POST /verify's body: 422 on anything malformed (the caller's error, never a 401). */
 function parseVerifyBody(body: unknown): Credential.VerifyBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
-  const { aud, rid, meter } = body;
+  const { aud, rid, meter, page } = body;
   if (
     !Array.isArray(aud) ||
     aud.length === 0 ||
@@ -223,11 +226,10 @@ function parseVerifyBody(body: unknown): Credential.VerifyBody {
   if (typeof rid !== "string" || rid.length === 0 || rid.length > 128)
     throw invalid("rid: the request's id");
   if (meter !== null && !isMeter(meter)) throw invalid("meter");
-  return { aud, rid, meter };
+  if (page !== undefined && page !== true)
+    throw invalid("page: true or absent");
+  return { aud, rid, meter, ...(page === true ? { page } : {}) };
 }
-
-/** A credential's text is at most this long: a token is far shorter, and anything longer is junk. */
-const MAX_CREDENTIAL_LENGTH = 256;
 
 /** POST /service/credentials/verify's body: a front's, with the raw credential in it. */
 function parseServiceVerifyBody(body: unknown): Credential.ServiceVerifyBody {
@@ -274,15 +276,34 @@ async function verify(
     return await verifyConnector(context, params);
   if (Credential.verifiable(params.credential)?.kind === "a")
     return await verifySessionToken(context, params);
+  if (Credential.verifiable(params.credential)?.kind === "w")
+    return await verifyBrowser(context, params);
   const token = await liveToken(context, params.credential, params.now);
   const entity = context.entity;
+  // Before anything is charged: a backup's token asked for by anyone but api is refused.
+  const aud = audienceOf(token, params);
   // Before anything is charged: an agent whose grant has expired is refused, never sealed.
   const grantVersion = AgentsOps.sealGrantVersion(context, params.now);
   const chain =
     entity.type === "Bot"
       ? (AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [])
       : [];
+  // A person's own web session slides: in use, its end moves to SESSION_MS from now, once a day,
+  // and never past SESSION_MAX_MS from its sign-in.
+  const slidTo =
+    token.kind === "s" && token.openedBy === null && token.expiresAt !== null
+      ? Math.min(
+          params.now + Credential.SESSION_MS,
+          token.createdAt + Credential.SESSION_MAX_MS,
+        )
+      : undefined;
   if (
+    slidTo !== undefined &&
+    token.expiresAt !== null &&
+    slidTo - token.expiresAt > Credential.SLIDE_MS
+  )
+    CredentialSql.slide(context.sql, token, params.now, slidTo);
+  else if (
     token.lastUsedAt === null ||
     params.now - token.lastUsedAt > Credential.TOUCH_MS
   )
@@ -317,10 +338,28 @@ async function verify(
   const seal = await signPrincipal(
     context,
     principalOf(context, entity, token, grantVersion, chain),
-    params,
+    { ...params, aud },
     token.expiresAt,
   );
   return { seal, ...answer };
+}
+
+/**
+ * Who a token's seal is addressed to: as asked, but an `instance_export` token's only to api, where
+ * exportReader takes it, and to auth, which api's charge of a cached seal presents it at. So mcp,
+ * git, repo and the rest never take it (rev-auth). A front other than api asking is the one 401.
+ */
+function audienceOf(
+  token: Credential.Val,
+  params: CredentialVerifyParams,
+): readonly IssuerName[] {
+  if (!isInstanceExport(token.permissions)) return params.aud;
+  if (
+    (params.via !== undefined && params.via !== "api") ||
+    !params.aud.includes("api")
+  )
+    throw badCredentials();
+  return params.aud.filter((aud) => aud === "api" || aud === "auth");
 }
 
 /**
@@ -430,6 +469,258 @@ async function verifySessionToken(
     },
     params,
     token.expiresAt,
+  );
+  return { seal, ...answer };
+}
+
+// ---- An agent's session in its browser (docs/api/runners.md)
+
+/** A browser sign-in code lives this long, and is used once. */
+const BROWSER_CODE_MS = 60_000;
+/** A browser session lasts at most this long; it ends sooner with its session (Session.mayBrowse). */
+const BROWSER_SESSION_MS = 12 * 3_600_000;
+/** `next` is at most this long. */
+const MAX_NEXT = 2_048;
+
+/** Whether `text` holds a control character (U+0000 to U+001F, or U+007F). */
+function hasControl(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x20 || c === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * Where a browser goes once signed in: a path on this site, so the sign-in can't send it elsewhere.
+ * One leading `/`, never `//` (another host) or a backslash (which browsers read as `/`), and no
+ * control characters. "/" when absent.
+ */
+function browserNext(value: unknown): string {
+  if (value === undefined || value === null) return "/";
+  if (
+    typeof value !== "string" ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.includes("\\") ||
+    value.length > MAX_NEXT ||
+    hasControl(value)
+  )
+    throw invalid("next: a path on this site, starting with one /");
+  return value;
+}
+
+/** POST /browser/code's body: 422 on anything malformed. */
+function parseBrowserCodeBody(body: unknown): Credential.BrowserCodeBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { session, next } = body;
+  if (typeof session !== "string" || session === "" || session.length > 128)
+    throw invalid("session: the caller's own session");
+  return { session, next: browserNext(next) };
+}
+
+/** POST /browser/sessions's body: 422 on anything malformed. */
+function parseBrowserSignInBody(body: unknown): Credential.BrowserSignInBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { code } = body;
+  if (
+    typeof code !== "string" ||
+    code === "" ||
+    code.length > MAX_CREDENTIAL_LENGTH
+  )
+    throw invalid("code: the sign-in code");
+  return { code };
+}
+
+const notRunning = (): HttpError =>
+  new HttpError({
+    status: 409,
+    type: "session-not-running",
+    message: "The session isn't running",
+  });
+
+/** A code that's unknown, used, expired, another account's, or whose session has stopped: one answer. */
+const codeRefused = (): HttpError =>
+  new HttpError({
+    status: 401,
+    type: "code-refused",
+    message:
+      "This sign-in code was used, has expired, or its session has stopped",
+  });
+
+/**
+ * POST /browser/code: a one-time code (60 s) for the caller's own session to sign its browser in
+ * with. Only the agent itself, on that session's own token (credential `session`): not a token it
+ * was given, not a browser already signed in, not anyone above it. The session must be running.
+ * Only the code's hash is kept, beside the session and the page to go on to.
+ */
+async function mintBrowserCode(
+  access: Account.ContextAccess,
+  body: Credential.BrowserCodeBody,
+  now: number,
+): Promise<Credential.BrowserCode> {
+  const { context } = access;
+  const principal = AccountOps.principalOf(access);
+  if (
+    context.entity.type !== "Bot" ||
+    principal === undefined ||
+    !AccountOps.isSelf(access) ||
+    principal.credential.kind !== "session" ||
+    principal.session !== body.session
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "Only an agent's session token signs a browser in, and only for its own session",
+    });
+  const accountId = context.entity.accountId;
+  const code = Credential.mint("b", accountId);
+  const hash = await Credential.hash(code);
+  // After the await: the session and the agent as they stand now.
+  const entity = refreshEntity(context);
+  const session = SessionSql.select(context.sql, {
+    accountId,
+    id: body.session,
+  });
+  if (!Session.mayBrowse(entity, session, now)) throw notRunning();
+  const expiresAt = now + BROWSER_CODE_MS;
+  CredentialSql.insertBrowser(context.sql, "BrowserCode", {
+    accountId,
+    hash,
+    session: body.session,
+    next: body.next,
+    createdAt: now,
+    expiresAt,
+  });
+  return { code, expiresAt };
+}
+
+/**
+ * POST /browser/sessions: auth's sign-in (service `sign-in`) trades a code for a browser session.
+ * The code is taken (read and deleted in one statement) and its session checked and the browser
+ * session kept, all in one transaction with no await between, so a code signs in one browser once.
+ * Refused alike when it's unknown, used, expired, or its session has stopped since it was made.
+ */
+async function openBrowser(
+  context: Account.Context,
+  body: Credential.BrowserSignInBody,
+  now: number,
+): Promise<Credential.BrowserOpened> {
+  const accountId = context.entity.accountId;
+  const parsed = Credential.parse(body.code);
+  if (
+    parsed === undefined ||
+    parsed.kind !== "b" ||
+    parsed.version !== Credential.VERSION ||
+    parsed.accountId !== accountId
+  )
+    throw codeRefused();
+  const hash = await Credential.hash(body.code);
+  const token = Credential.mint("w", accountId);
+  const tokenHash = await Credential.hash(token);
+  const opened = context.storage.transactionSync(
+    (): Credential.BrowserOpened | undefined => {
+      const code = CredentialSql.takeBrowserCode(context.sql, accountId, hash);
+      if (code === undefined || code.expiresAt <= now) return undefined;
+      const session = SessionSql.select(context.sql, {
+        accountId,
+        id: code.session,
+      });
+      if (!Session.mayBrowse(refreshEntity(context), session, now))
+        return undefined;
+      const expiresAt = now + BROWSER_SESSION_MS;
+      CredentialSql.insertBrowser(context.sql, "BrowserSession", {
+        accountId,
+        hash: tokenHash,
+        session: code.session,
+        next: null,
+        createdAt: now,
+        expiresAt,
+      });
+      return { token, expiresAt, next: code.next ?? "/" };
+    },
+  );
+  // A refused code stays taken: it was used, whatever came of it.
+  if (opened === undefined) throw codeRefused();
+  return opened;
+}
+
+/**
+ * Verify an agent's browser session (kind `w`, the page cookie): only for web's pages (`page`,
+ * at the raw /verify, never a front's), while its session runs (Session.mayBrowse: this is the live
+ * check each page makes, at no call of its own) and within its 12 hours. Its seal is the session
+ * token's identity and authority, and its limits: `session` names the session, so whatever outlasts
+ * a session is refused it (AccountOps.requireNotSession), and its credential is `browser`.
+ */
+async function verifyBrowser(
+  context: Account.Context,
+  params: CredentialVerifyParams,
+): Promise<Credential.Verified> {
+  const parsed = Credential.verifiable(params.credential);
+  if (
+    params.page !== true ||
+    params.via !== undefined ||
+    parsed === null ||
+    parsed.kind !== "w" ||
+    parsed.accountId !== context.entity.accountId
+  )
+    throw badCredentials();
+  const hash = await Credential.hash(params.credential);
+  const entity = refreshEntity(context);
+  const row = CredentialSql.selectBrowserSession(
+    context.sql,
+    entity.accountId,
+    hash,
+  );
+  if (row === undefined || row.expiresAt <= params.now) throw badCredentials();
+  const session = SessionSql.select(context.sql, {
+    accountId: entity.accountId,
+    id: row.session,
+  });
+  if (!Session.mayBrowse(entity, session, params.now)) throw badCredentials();
+  const grantVersion = AgentsOps.sealGrantVersion(context, params.now);
+  const chain =
+    AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [];
+  const rate =
+    params.meter === null
+      ? null
+      : await RateLimitOps.chargeShared(context, params.rid, {
+          accountId: entity.accountId,
+          meter: params.meter,
+          tokenId: null,
+          now: params.now,
+        });
+  const answer = {
+    principal: {
+      accountId: entity.accountId,
+      login: entity.login,
+      type: entity.type,
+      ownerId: entity.ownerId,
+    },
+    kind: "w" as const,
+    limits: null,
+    scopes: null,
+    expiresAt: row.expiresAt,
+    rate,
+    viewer: null,
+  };
+  if (rate !== null && rate.refused !== null) return { seal: null, ...answer };
+  const seal = await signPrincipal(
+    context,
+    {
+      kind: "agent",
+      id: entity.accountId,
+      login: entity.login,
+      owner: entity.ownerId,
+      chain,
+      grantVersion,
+      token: null,
+      credential: { kind: "browser" },
+      session: row.session,
+    },
+    params,
+    row.expiresAt,
   );
   return { seal, ...answer };
 }
@@ -665,6 +956,9 @@ function parseExpiry(value: unknown, now: number): Credential.Expiry {
   );
 }
 
+/** What a personal token's `permissions` may name: a repository's, and the instance's (lib's TOKEN_SCOPES). */
+const PERSONAL_TOKEN_NAMES: ReadonlySet<string> = new Set(TOKEN_SCOPES);
+
 /** POST /tokens' body: 422 on a bad field. */
 function parseTokenBody(
   body: unknown,
@@ -676,7 +970,11 @@ function parseTokenBody(
   if (typeof name !== "string" || name.length > MAX_TOKEN_NAME)
     throw invalid("name: at most " + MAX_TOKEN_NAME + " characters");
   if (typeof full !== "boolean") throw invalid("full");
-  const scopes = Agents.readScopes(permissions, "permissions");
+  const scopes = Agents.readScopes(
+    permissions,
+    "permissions",
+    PERSONAL_TOKEN_NAMES,
+  );
   if (typeof scopes === "string") throw invalid(scopes);
   if (!isRepositories(repositories))
     throw invalid(
@@ -808,6 +1106,10 @@ const revoked = (): HttpError =>
     message: "The account is revoked",
   });
 
+/** A revoked or retired agent minted a token: the words docs/api/accounts.md promises. */
+const agentRevoked = (): HttpError =>
+  new HttpError({ status: 409, type: "revoked", message: "agent revoked" });
+
 /** A new credential's text and its hash, before anything is stored. */
 interface CredentialFresh {
   readonly text: string;
@@ -852,7 +1154,8 @@ function store(
       type: "organization",
       message: "An organization holds no tokens",
     });
-  if (entity.revokedAt !== null || entity.retiredAt !== null) throw revoked();
+  if (entity.revokedAt !== null || entity.retiredAt !== null)
+    throw entity.type === "Bot" ? agentRevoked() : revoked();
   const { sql } = context;
   if (params.kind === "s")
     CredentialSql.deleteExpiredSessions(sql, entity.accountId, now);
@@ -898,8 +1201,114 @@ function store(
 }
 
 /**
+ * Whether a token's permissions name `instance_export` (program#375): a backup job's, which reads the
+ * instance's whole export through api's exportReader and nothing else.
+ */
+const isInstanceExport = (
+  permissions: Credential.Val["permissions"],
+): boolean => permissions["instance_export"] !== undefined;
+
+/**
+ * An `instance_export` token is a site administrator's own, made by them signed in (not with another
+ * token, nor by an agent or for them by anyone), and it reads, holds nothing else and ends: 403 for
+ * who may not, 422 for a shape that isn't it. api's exportReader asks auth again at every use whether
+ * its person is still an administrator, and takes it only with `madeSignedIn`, so this is the
+ * maker's check, not the only one.
+ */
+function requireInstanceExportMaker(
+  context: Account.Context,
+  token: Pick<
+    Credential.TokenCreateBody,
+    "full" | "permissions" | "repositories" | "refs" | "paths" | "agentsOrg"
+  >,
+  by: Pick<CredentialGiver, "madeBy" | "madeWith">,
+  expiresAt: number | null,
+): void {
+  const entity = refreshEntity(context);
+  if (
+    entity.type !== "User" ||
+    !entity.siteAdmin ||
+    by.madeBy !== entity.accountId ||
+    by.madeWith !== "signed-in"
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "instance_export: only a site administrator makes one, for themselves, signed in on Settings › Tokens",
+    });
+  const names = Object.keys(token.permissions);
+  if (
+    token.full ||
+    names.length !== 1 ||
+    token.permissions["instance_export"] !== "read"
+  )
+    throw invalid(
+      'instance_export: {"instance_export": "read"} alone, on a fine-grained token',
+    );
+  if (
+    token.repositories === "all" ||
+    token.repositories.length !== 0 ||
+    token.refs !== null ||
+    token.paths !== null ||
+    token.agentsOrg !== null
+  )
+    throw invalid(
+      "instance_export: repositories [], refs and paths null, agentsOrg null: it reads the export only",
+    );
+  if (expiresAt === null)
+    throw invalid("instance_export: a backup's token always expires");
+}
+
+/**
+ * An export a live backup token of this account's started (`repository`, or null for the accounts),
+ * written to its audit log as the account's own act through that token: who sees an export there can
+ * tell which token did it and revoke that one. 404 for any other token.
+ */
+function recordExport(
+  context: Account.Context,
+  tokenId: string,
+  repository: number | null,
+  now: number,
+): void {
+  const entity = refreshEntity(context);
+  const token = CredentialSql.select(context.sql, {
+    accountId: entity.accountId,
+    tokenId,
+  });
+  if (
+    token === undefined ||
+    token.kind !== "p" ||
+    !Credential.isLive(token, now) ||
+    !isInstanceExport(token.permissions)
+  )
+    throw noSuchToken();
+  AuditActs.act(
+    context,
+    {
+      actor: {
+        by: { kind: "user", id: entity.accountId, owner: null, chain: [] },
+        through: { kind: "token", id: tokenId, session: null },
+        login: entity.login,
+      },
+      admin: true,
+      now,
+    },
+    () =>
+      AuditSql.entry(context.sql, {
+        what: "export",
+        who: null,
+        on: { kind: "account", id: entity.accountId },
+        before: null,
+        after: { token: tokenId, repository },
+      }),
+  );
+}
+
+/**
  * A personal token, its expiry resolved, no later than `by.end`. Only a person's manages an
- * organization's agents: an agent's is refused (422).
+ * organization's agents: an agent's is refused (422). One naming `instance_export` is held to
+ * requireInstanceExportMaker.
  */
 async function createToken(
   context: Account.Context,
@@ -910,6 +1319,16 @@ async function createToken(
 ): Promise<Credential.TokenCreated> {
   if (body.agentsOrg !== null && context.entity.type !== "User")
     throw invalid("agentsOrg: only a person's token manages agents");
+  if (isInstanceExport(body.permissions)) {
+    if (body.expires.kind === "never")
+      throw invalid("instance_export: a backup's token always expires");
+    requireInstanceExportMaker(
+      context,
+      body,
+      by,
+      expiryAt(context, body, now, by.end),
+    );
+  }
   const minted = await mint(
     context,
     {
@@ -1114,6 +1533,7 @@ async function openSession(
   return {
     session: minted.token,
     expiresAt,
+    slides: opener === null,
     account: AccountOps.publicView(context.entity),
   };
 }
@@ -1135,10 +1555,19 @@ async function endSession(
   credential: string,
 ): Promise<void> {
   const parsed = Credential.verifiable(credential);
-  if (parsed?.kind !== "s" || parsed.accountId !== context.entity.accountId)
+  if (
+    (parsed?.kind !== "s" && parsed?.kind !== "w") ||
+    parsed.accountId !== context.entity.accountId
+  )
     return;
   const hash = await Credential.hash(credential);
-  CredentialSql.deleteSession(context.sql, context.entity.accountId, hash);
+  if (parsed.kind === "w")
+    CredentialSql.deleteBrowserSession(
+      context.sql,
+      context.entity.accountId,
+      hash,
+    );
+  else CredentialSql.deleteSession(context.sql, context.entity.accountId, hash);
 }
 
 const noSuchToken = (): HttpError =>
@@ -1216,6 +1645,9 @@ async function rotateToken(
     throw noSuchToken();
   if (old.full && (context.entity.type !== "Bot" || !mayFull))
     throw fullIsMadeInASession();
+  // Its next is made as the first was: by its administrator, signed in.
+  if (isInstanceExport(old.permissions))
+    requireInstanceExportMaker(context, old, by, old.expiresAt);
   // One act: the new token made and the old one ended.
   const act = crypto.randomUUID();
   const minted = await mint(
@@ -1438,6 +1870,11 @@ function standsByHash(
 }
 
 export {
+  mintBrowserCode,
+  openBrowser,
+  parseBrowserCodeBody,
+  parseBrowserSignInBody,
+  recordExport,
   standsByHash,
   endCredentials,
   fullIsMadeInASession,

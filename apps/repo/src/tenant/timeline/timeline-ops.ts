@@ -1,6 +1,7 @@
 // The timeline aspect's ops: one list of what an agent said (its statuses), was told and told others
-// (messages, whole) and pushed, and what was done to it (acts: made, its grant, goals set, stops,
-// funds, from auth's audit log copied here), newest first, at its home. A lead's agents read
+// (messages, whole) and pushed, what was done to it (acts: made, its grant, goals set, stops,
+// funds, from auth's audit log copied here), and its sessions' moments (started, waiting, failed,
+// ended, from its Account's stream), newest first, at its home. A lead's agents read
 // together are the agents it made here (at most MAX_AGENTS), merged into one list.
 //
 // Who reads: whoever reads the agent's statuses (status-ops.ts: itself, its chain, the Tenant's
@@ -10,8 +11,12 @@
 // Pushes are the agent's own acts wherever it acted, as views keeps them (90 days); the front
 // leaves out the repositories its caller doesn't read, as it does for activity.
 //
-// No calls. A page is at most four index reads, one per kind, each of at most `limit + 1` rows,
-// merged by (at, kind, row) so a cursor lands exactly between two events.
+// No calls. A page is at most five index reads, one per kind, each of at most `limit + 1` rows,
+// merged by (at, kind, row) so a cursor lands exactly between two events; and for one agent's,
+// a count of the steering notes it hasn't heard, over a partial index of only those.
+//
+// The stream (`steering`): an agent's statuses beside the notes that steer it, from a person or an
+// agent above it in its chain, each with when its session heard it.
 import type * as Audit from "@githost/lib/audit";
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
@@ -47,10 +52,11 @@ function recordedOf(v: unknown): Timeline.Recorded {
     !isAccountKind(v.toKind) ||
     !isStr(v.text) ||
     new TextEncoder().encode(v.text).length > Timeline.MAX_TEXT ||
-    (v.session !== null && !isStr(v.session))
+    (v.session !== null && !isStr(v.session)) ||
+    typeof v.steering !== "boolean"
   )
     return contract(
-      "each message is {id, at, accountId, direction, fromId, fromKind, toId, toKind, text, session}",
+      "each message is {id, at, accountId, direction, fromId, fromKind, toId, toKind, text, session, steering}",
     );
   if ((v.direction === "sent" ? v.fromId : v.toId) !== v.accountId)
     return contract("a message is the agent's own: sent by it or to it");
@@ -65,26 +71,46 @@ function recordedOf(v: unknown): Timeline.Recorded {
     toKind: v.toKind,
     text: v.text,
     session: v.session,
+    steering: v.steering,
   };
 }
 
-/** `POST /timeline/messages`'s body: at most MAX_RECORD. */
+function heardOf(v: unknown): Timeline.Heard {
+  if (
+    !isObject(v) ||
+    !isStr(v.id) ||
+    v.id === "" ||
+    !isInt(v.accountId) ||
+    !isInt(v.at) ||
+    (v.session !== null && !isStr(v.session))
+  )
+    return contract("each heard is {id, accountId, at, session}");
+  return { id: v.id, accountId: v.accountId, at: v.at, session: v.session };
+}
+
+/** `POST /timeline/messages`'s body: at most MAX_RECORD of each. */
 function parseRecord(body: Json): Timeline.RecordBody {
   if (
     !isObject(body) ||
     !Array.isArray(body.messages) ||
-    body.messages.length > Timeline.MAX_RECORD
+    body.messages.length > Timeline.MAX_RECORD ||
+    !Array.isArray(body.heard) ||
+    body.heard.length > Timeline.MAX_RECORD
   )
     return contract(
-      "messages is a list of at most " + String(Timeline.MAX_RECORD),
+      "messages and heard are lists of at most " + String(Timeline.MAX_RECORD),
     );
-  return { messages: body.messages.map(recordedOf) };
+  return {
+    messages: body.messages.map(recordedOf),
+    heard: body.heard.map(heardOf),
+  };
 }
 
 /**
- * `POST /timeline/messages` (the Inbox's outbox): keep each message for its agent. One for an
- * account that isn't an agent homed here is left out: the Inbox asked the directory, and this
- * Tenant knows its own.
+ * `POST /timeline/messages` (the Inbox's outbox): keep each message for its agent, then mark those
+ * it heard. One for an account that isn't an agent homed here is left out: the Inbox asked the
+ * directory, and this Tenant knows its own. The outbox is drained in order, so a message is here
+ * before it's heard.
  */
 function record(
   context: Tenant.Context,
@@ -98,6 +124,7 @@ function record(
       if (agent?.kind !== "Bot" || agent.ownerId !== entity.tenantId) continue;
       if (TimelineSql.insertMessage(sql, m)) recorded++;
     }
+    for (const h of body.heard) TimelineSql.hear(sql, h);
   });
   return { recorded };
 }
@@ -108,6 +135,8 @@ const RANK: Readonly<Record<Timeline.Kind, number>> = {
   status: 2,
   push: 1,
   act: 0,
+  // At the same millisecond, what was said and done in a session comes after it started.
+  session: -1,
 };
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
@@ -271,6 +300,7 @@ function list(
       sql,
       readers.ids,
       readers.with,
+      q.steering,
       [at, a],
       take,
     ))
@@ -288,6 +318,9 @@ function list(
           toKind: m.toKind,
           text: m.text,
           session: m.session,
+          steering: m.steering === 1,
+          heard:
+            m.heardAt === null ? null : { at: m.heardAt, session: m.heardIn },
         },
       });
   }
@@ -338,6 +371,25 @@ function list(
     for (const r of TimelineSql.selectActsOf(sql, readers.ids, [at, a], take))
       keyed.push({ key: [r.at, RANK.act, r.seq, 0], event: actOf(r) });
   }
+  if (wanted("session")) {
+    const [at, a] = boundFor(place, RANK.session);
+    for (const r of TimelineSql.selectSessions(sql, readers.ids, [at, a], take))
+      keyed.push({
+        key: [r.at, RANK.session, r.seq, 0],
+        event: {
+          id: "n" + String(r.seq),
+          at: r.at,
+          agentId: r.accountId,
+          kind: "session",
+          session: r.session,
+          moment: r.moment,
+          why: r.why,
+          until: r.until,
+          detail: r.detail,
+          by: r.byId,
+        },
+      });
+  }
   keyed.sort(newerFirst);
   const page = keyed.slice(0, q.limit);
   const last = page.at(-1);
@@ -346,6 +398,10 @@ function list(
     next:
       keyed.length > q.limit && last !== undefined ? last.key.join(".") : null,
     retainedSince,
+    unheard:
+      q.of.kind === "agent" && readers.with === null
+        ? TimelineSql.countUnheard(sql, q.of.accountId)
+        : null,
   };
 }
 

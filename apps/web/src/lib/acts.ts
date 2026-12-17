@@ -4,6 +4,7 @@
 import type { GitEvent } from "./api";
 import { sessionOf, refWords } from "./feedrows";
 import { commitPath, issuePath, pullPath } from "./format";
+import { saidOf } from "./said";
 import { ownAct, type Act } from "./transcript";
 
 /** An event of the agent's as an act of this session's, or null when it isn't one to show. */
@@ -41,6 +42,7 @@ export function actOf(
       what: where,
       href,
       icon: "comment",
+      said: saidOf(e.body),
     };
   if (e.type === "pull_request_review")
     return {
@@ -56,6 +58,7 @@ export function actOf(
       what: where,
       href,
       icon: "check-circle",
+      said: saidOf(e.body),
     };
   if (e.type === "pull_request_review_comment")
     return {
@@ -66,6 +69,7 @@ export function actOf(
       what: where,
       href,
       icon: "comment",
+      said: saidOf(e.body),
     };
   const verb =
     e.merged === true

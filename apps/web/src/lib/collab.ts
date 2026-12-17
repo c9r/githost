@@ -5,6 +5,7 @@ import type { ReachMark } from "./reach";
 import type { Kind, Me, RepoDetail } from "./api";
 import type { TimelineWindow } from "./timeline";
 import { agentShown } from "./format";
+import type * as Issues from "@githost/repo/issues";
 
 export interface User {
   login: string;
@@ -184,6 +185,17 @@ export function queueAbilities(
   return { enqueue: of("can_enqueue"), dequeue: of("can_dequeue") };
 }
 
+/**
+ * Where an imported issue or comment came from (the Repo's Issues.ImportedFrom): the commit, the
+ * identity it named, and how githost credited it.
+ */
+export interface ImportedFrom {
+  sha: string | null;
+  identity: string;
+  credit: "push" | "mapped" | "placeholder" | "ghost";
+  mapped_in: string | null;
+}
+
 export interface Issue {
   number: number;
   state: "open" | "closed";
@@ -196,6 +208,14 @@ export interface Issue {
   labels: Label[];
   assignees: User[];
   milestone: Milestone | null;
+  /** The issue it's a sub-issue of, by number; absent for none. */
+  parent?: number | undefined;
+  /** Its sub-issues, counted; absent for none. */
+  sub_issues?: { total: number; completed: number } | undefined;
+  /** Its organization's issue type; absent for none. */
+  type?:
+    | { name: string; description: string | null; color: string | null }
+    | undefined;
   locked: boolean;
   comments: number;
   pull_request?: { merged_at: string | null };
@@ -205,6 +225,8 @@ export interface Issue {
   closed_by: User | null;
   reactions: Reactions;
   viewer?: Viewer;
+  /** Where it was imported from; absent when it wasn't. */
+  imported_from?: ImportedFrom | undefined;
 }
 export interface IssueComment {
   id: number;
@@ -217,6 +239,8 @@ export interface IssueComment {
   reactions: Reactions;
   /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
   reach?: ReachMark[] | undefined;
+  /** Where it was imported from; absent when it wasn't. */
+  imported_from?: ImportedFrom | undefined;
 }
 export interface IssueEvent {
   id: number;
@@ -228,6 +252,8 @@ export interface IssueEvent {
   /** removed_from_merge_queue: what the removal's reason was about (a push hook's lines, the rules' hints). */
   detail?: string | null;
   commit_id: string | null;
+  /** referenced: the commit closes it by its words, and the path rule held it open: why. */
+  held_open?: string | undefined;
   label?: { name: string; color?: string };
   assignee?: User;
   requested_reviewer?: User;
@@ -247,9 +273,15 @@ export interface IssueEvent {
     reordered: boolean;
   };
   milestone?: { number: number; title?: string };
+  /** sub_issue_added and _removed: the sub-issue; parent_issue_added and _removed: the parent. */
+  related?: { number: number };
+  /** issue_type_added, _changed and _removed: the type's name now, and before. */
+  issue_type?: { name: string | null; from: string | null };
   state_reason?: string | null;
   /** closed by a merged pull request ("Fixes #n"): which one. */
   pull_request?: { number: number; url: string };
+  /** merged: what of the base's rule the merger skipped (an admin's bypass); absent when nothing. */
+  bypass?: Issues.Bypass;
   /** cross-referenced: the issue or pull request that named this one. */
   source?: {
     type: string;
@@ -653,18 +685,12 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         per_page: 100,
         ...q,
       }),
-    /** `reach`: how each mentioned agent hears it (lib/reach.ts), when the form chose; else the server's defaults. */
-    issueComment: (
-      r: string,
-      i: number | string,
-      body: string,
-      reach: Record<string, "now" | "send"> = {},
-    ) =>
+    issueComment: (r: string, i: number | string, body: string) =>
       call<IssueComment>(
         "POST",
         `${repo(r)}/issues/${n(i)}/comments`,
         undefined,
-        { body, ...(Object.keys(reach).length > 0 ? { reach } : {}) },
+        { body },
       ),
     issueEvents: (r: string, i: number | string) =>
       list<IssueEvent>(`${repo(r)}/issues/${n(i)}/events`, { per_page: 100 }),

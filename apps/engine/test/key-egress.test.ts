@@ -371,3 +371,41 @@ void describe("egressSend", () => {
     assert.equal(seen[0]?.encodeResponseBody, "manual");
   });
 });
+
+void describe("a key restored from a backup (program#364)", () => {
+  void it("opens under the id it was sealed under, when the keeper names it, and under no other", async () => {
+    const restored = async (
+      q: KeyEgress.Question,
+      sealedAs: string | undefined,
+    ): Promise<KeyEgress.Answer> => ({
+      may: true,
+      // Sealed in the repository the backup was taken of, as k1 there.
+      box: await sealed("k1"),
+      where: PLACE,
+      ...(sealedAs === undefined ? {} : { sealedAs }),
+    });
+    const withK2 = { standIns: [{ key: "k2", standIn: TWO }] };
+    const two = { authorization: "Bearer " + TWO };
+    const opened = await call(
+      "/v1/me",
+      { headers: two },
+      {
+        ...withK2,
+        ask: (q) => restored(q, "k1"),
+      },
+    );
+    assert.equal(
+      opened.sent[0]?.headers.get("authorization"),
+      "Bearer " + REAL,
+    );
+    const unnamed = await call(
+      "/v1/me",
+      { headers: two },
+      {
+        ...withK2,
+        ask: (q) => restored(q, undefined),
+      },
+    );
+    assert.equal(unnamed.sent.length, 0);
+  });
+});

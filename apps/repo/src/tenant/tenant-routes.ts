@@ -105,10 +105,20 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "audit",
     method: "POST",
     path: "/audit/copies",
-    accepts: [service(["repo"], "audit")],
+    // repo's objects (a repository, its keys) and auth's Accounts (audit/audit-actor.ts there).
+    accepts: [service(["repo", "auth"], "audit")],
     subrequests: 0,
     summary:
-      "Keep copies of an object's audit entries, as they were written (at most 100): {origin, copies: [{seq, entry, names}]}. One that's here already changes nothing.",
+      "Keep copies of an object's audit entries, as they were written (at most 100): {origin, copies: [{seq, entry, names}]}. One that's here already changes nothing. auth sends an Account's own, and its origin must be that account's (`a<id>`, the id it acts for).",
+  },
+  {
+    aspect: "audit",
+    method: "GET",
+    path: "/audit",
+    accepts: [principal, service(["api"], "admin")],
+    subrequests: 1,
+    summary:
+      "The audit log, newest first (?before=<seq>&limit=≤100&what=&why=): this Tenant's own entries and the copies its objects sent, each with where it was written and the names it needs as they were then. Reads at most 1000 rows a page, so a narrow filter answers a short page and `next`. The person whose Tenant it is or an org owner (administration:read on a token and grant for every repository), or a site administrator; 404 outside, 403 for a member.",
   },
   {
     aspect: "directory",
@@ -169,6 +179,15 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "key-standing's half at the agent's home: Reach.KeyGrant. An agent not homed here, or stopped, or with no grant or chain kept, may not.",
+  },
+  {
+    aspect: "reach",
+    method: "GET",
+    path: "/reach/key-saver",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "At an agent's home, for a change to a key it saved, or its being given after the agent retired: ?accountId=&above= to Reach.KeySaverAnswer, whether `above` is in its chain as kept here, or a person who owns this home, and whether it has retired. No for an account that isn't an agent homed here.",
   },
   {
     aspect: "reach",
@@ -549,27 +568,27 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/reach/invitations",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Invite (an org owner, or a repository admin for a repository). `refs` or `paths` left out stays as the pending invitation, or the grant they hold, has it. An outbox item tells the invitee's home; another owner's agent the Tenant doesn't know has its home read from the directory first (1).",
+      "Invite (an org owner, or a repository admin for a repository). `refs` or `paths` left out stays as the pending invitation, or the grant they hold, has it. An outbox item tells the invitee's home, delivered before the answer (1), so their list has it at once; another owner's agent the Tenant doesn't know has its home read from the directory first (1). A repository's invitation is told in the Inbox of whoever answers it, from the queue.",
   },
   {
     aspect: "reach",
     method: "DELETE",
     path: "/reach/invitations/:inviteId",
     accepts: [principal],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "Revoke an invitation, or decline it as the invitee or whoever answers for the invited agent: its person, or an owner of its organization (a directory read when the Tenant doesn't hold the agent, 1; the owning org's Tenant asked, 1).",
+      "Revoke an invitation, or decline it as the invitee or whoever answers for the invited agent: its person, or an owner of its organization (a directory read when the Tenant doesn't hold the agent, 1; the owning org's Tenant asked, 1). The invitee's home is told before the answer (1), so it's gone from their list at once.",
   },
   {
     aspect: "reach",
     method: "POST",
     path: "/reach/invitations/:inviteId/accept",
     accepts: [principal],
-    subrequests: 3 + TOLD_AT_ONCE,
+    subrequests: 4 + TOLD_AT_ONCE,
     summary:
-      "Accept as the invitee, or for an agent as whoever answers for it: its person, or an owner of its organization (a directory read when the Tenant doesn't hold the agent, 1; the owning org's Tenant asked, 1). The invitation goes and the membership or grant is the invitee's, written in one transaction.",
+      "Accept as the invitee, or for an agent as whoever answers for it: its person, or an owner of its organization (a directory read when the Tenant doesn't hold the agent, 1; the owning org's Tenant asked, 1). The invitation goes and the membership or grant is the invitee's, written in one transaction; the invitee's home is told before the answer (1), so their list and reach show it at once.",
   },
   // usage
   {
@@ -634,6 +653,66 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "Limits, counters and warnings: for Account's billing, Repo's view (its administrators' plan warnings), or the owner (an org's owners).",
   },
+  // projects (GitHub's Projects: src/projects)
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/projects/standing",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "{standing: owner | member | outside}: who the caller is to this owner, as its Tenant judges its own people (a person and their agents own theirs; an org's owners own it, its members by isInside). A Project's roles start from it.",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/projects",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "{title, ownerLogin}: createProjectV2, for anyone inside. The directory numbers it (1), the Project is made (1), and on a failure there its row goes again (1). 201 Projects.ProjectVal; 404 for one outside.",
+  },
+  // issue types (GitHub's: an organization's)
+  {
+    aspect: "issue-types",
+    method: "GET",
+    path: "/issue-types",
+    accepts: [
+      anonymous,
+      principal,
+      service([...FRONTS, "repo"], "issue-types"),
+    ],
+    subrequests: 0,
+    summary:
+      "The organization's issue types, oldest first (at most 25), to anyone: a public repository's issues show theirs. [] for a person's Tenant.",
+  },
+  {
+    aspect: "issue-types",
+    method: "POST",
+    path: "/issue-types",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "{name, is_enabled, description?, color?}: a new issue type (an owner of the organization). 201 with it; 422 for a name taken or past 25.",
+  },
+  {
+    aspect: "issue-types",
+    method: "PUT",
+    path: "/issue-types/:typeId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "{name, is_enabled, description?, color?}: the issue type replaced whole, as GitHub's PUT (an owner of the organization).",
+  },
+  {
+    aspect: "issue-types",
+    method: "DELETE",
+    path: "/issue-types/:typeId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The issue type deleted (an owner of the organization): an issue that carried it carries none. 204.",
+  },
   // places
   {
     aspect: "places",
@@ -694,10 +773,21 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "feed",
     method: "GET",
     path: "/feed/agents",
-    accepts: [principal],
+    // mcp's `agents`, for where each one's newest session stands.
+    accepts: [principal, service(["mcp"], "status")],
     subrequests: 1,
     summary:
       "Per-agent activity counts, for the agents page: the owner's, and an org's members' (read-only).",
+  },
+  {
+    aspect: "feed",
+    method: "GET",
+    path: "/feed/agents/now",
+    // mcp's `agents`, for where each one's newest session stands.
+    accepts: [principal, service(["mcp"], "status")],
+    subrequests: 0,
+    summary:
+      "Where each of ?ids= (at most 100) stands now, its newest session moment or null when none is known, for whoever reads its statuses: itself, its chain, the Tenant's owners (StatusOps.requireAgent). One it may not read is in `refused`, never shown as no session.",
   },
   // reviews
   {
@@ -707,7 +797,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first; a search's qualifiers narrow them (?authorId=&involvedId=&noAssignee=true&requestedId=&mentionedId=&commenterId=&involvesId=&labels=<JSON groups of names>&noLabel=true&merged=&draft=&comments=a..b&updated=a..b&created=a..b&closed=a..b&mergedAt=a..b), and ?count=1 counts a first page's matches (at most 1,000).",
+      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first; a search's qualifiers narrow them (?authorId=&involvedId=&noAssignee=true&requestedId=&mentionedId=&commenterId=&involvesId=&labels=<JSON groups of names>&noLabel=true&parent=&type=&hasParent=&typed=&subIssues=&merged=&draft=&comments=a..b&updated=a..b&created=a..b&closed=a..b&mergedAt=a..b), and ?count=1 counts a first page's matches (at most 1,000).",
   },
   // views
   {
@@ -788,7 +878,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "timeline")],
     subrequests: 0,
     summary:
-      "The Inbox's outbox: messages its owner's agents sent or received, whole, at most 20, each kept once for its agent (by message, agent and direction). One for an account that isn't an agent homed here is left out.",
+      "The Inbox's outbox: messages its owner's agents sent or received, whole, at most 20, each kept once for its agent (by message, agent and direction), and at most 20 it heard (`heard`: its session acknowledged it). One for an account that isn't an agent homed here is left out.",
   },
   {
     aspect: "timeline",
@@ -797,7 +887,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "timeline")],
     subrequests: 1,
     summary:
-      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
+      "One list, newest first, of what an agent said (statuses), was told and told others (messages, whole) and pushed (?accountId=; ?creatorId= for the agents an account made here; ?agentIds= for a set, leaving out any the caller doesn't read; ?all=1 for every agent here, for its owners; several at most 100; &kinds=message,status,push&before=&limit=, at most 100), for whoever reads its statuses. ?with= narrows one agent's to its messages with one account, which that account may read. &told=steering keeps only the messages that steer it (received from a person or its chain); one agent's whole read also counts the steering notes it hasn't heard (`unheard`). Pushes are the views' 90 days; the front leaves out repositories its caller doesn't read.",
   },
   // status
   {
@@ -807,7 +897,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "status")],
     subrequests: 1,
     summary:
-      "An agent says what it's on, at its home: {text, issue, assuming}, with who, when and (on a session's own token) the session added. 201 the status. 403 for anyone but an agent, 404 for one homed elsewhere.",
+      "An agent says what it's on, at its home: {text, issue, assuming, answers?}, with who, when and (on a session's own token) the session added. 201 the status, with `dropped`: the beliefs of its last status that this one no longer says, nobody answered, and it didn't name in `answers`, when that status was the one just before on the same issue, so each is asked about once; and `notDropped`: those named in `answers` that it doesn't drop. 403 for anyone but an agent, 404 for one homed elsewhere, 422 for an answer naming no belief of its own (one read of the status each, at most 10).",
   },
   {
     aspect: "status",

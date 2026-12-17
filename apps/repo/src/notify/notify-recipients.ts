@@ -1,9 +1,11 @@
 // Who an issue or pull request event notifies, and why (the gateway's rule, issues/store.ts
 // record()): the author, each assignee and each mention, with the event's own reason in place of
 // the author's where it has one, the one it names (an assignee, a requested reviewer) last, and
-// the actor never. Those who commented hear later comments and changes of state, as on GitHub. One reason per account and event: ranking across events is the Inbox's (slots).
+// the actor never. Those subscribed hear later comments and changes of state, as on GitHub, and one who
+// unsubscribed hears only what names them (a mention, an assignment, a review asked of them). One reason per account and event: ranking across events is the Inbox's (slots).
 import type * as Events from "../events/events.ts";
 import type * as Inbox from "../inbox/inbox.ts";
+import type * as Issues from "../issues/issues.ts";
 import type * as Notify from "./notify.ts";
 
 /** What the recipients are computed from: the event and its item, as the transaction holds them. */
@@ -13,8 +15,17 @@ interface RecipientsInput {
   readonly authorId: number;
   readonly assignees: readonly number[];
   readonly mentions: readonly number[];
-  /** A page of who commented on it before (Notify.PARTICIPANT_PAGE at most). */
-  readonly participants: readonly number[];
+  /**
+   * A page of its subscribers (Notify.PARTICIPANT_PAGE at most), with what subscribed each: one who
+   * took part hears as a commenter (`comment`), one subscribed otherwise (a status, a watch) as
+   * `subscribed`.
+   */
+  readonly participants: readonly {
+    readonly accountId: number;
+    readonly reason: Issues.SubscribedBy;
+  }[];
+  /** Those of the author, assignees and subscribers who unsubscribed themselves. */
+  readonly unsubscribed: ReadonlySet<number>;
   /** The members of the teams it mentions: told only where nothing else tells them. */
   readonly teamMentions: readonly number[];
   /** The account the event names: an assigned account, or a requested reviewer. */
@@ -33,6 +44,8 @@ const AUTHOR_REASON: Partial<Readonly<Record<Events.Type, Inbox.Reason>>> = {
   "issues.opened": "author",
   "pulls.opened": "author",
   "issues.comment_created": "comment",
+  // Named from another issue: its author, assignees and subscribers hear the sentence.
+  "issues.cross_referenced": "subscribed",
   "pulls.review_submitted": "comment",
   "pulls.review_comment_created": "comment",
   "issues.closed": "state_change",
@@ -83,12 +96,15 @@ const TELLS_BY_NAME: ReadonlySet<Events.Type> = new Set<Events.Type>([
   // Its agent's, when stopping it turned this off; anyone else's doing tells nobody.
   "merge.auto_merge_disabled",
   "merge_queue.removed",
+  // A run that failed or timed out tells whoever triggered it (ci_activity).
+  "runs.completed",
 ]);
 
 /** Of those, the types that are nobody's news when they tell nobody: not even their actor's look. */
 const ONLY_WHEN_TOLD: ReadonlySet<Events.Type> = new Set<Events.Type>([
   "merge.auto_merge_disabled",
   "merge_queue.removed",
+  "runs.completed",
 ]);
 
 /** Does an event of this type, which names `told`, notify anyone? */
@@ -104,8 +120,22 @@ function notifies(type: Events.Type, told: number): boolean {
 /** Who took part hears what's said and done next: not an edit, an assignment or a push. */
 function heardByParticipants(type: Events.Type): boolean {
   const reason = AUTHOR_REASON[type];
-  return reason === "comment" || reason === "state_change";
+  return (
+    reason === "comment" ||
+    reason === "state_change" ||
+    type === "issues.cross_referenced"
+  );
 }
+
+/** Subscribed by taking part: heard as a commenter, as before subscriptions. */
+const TOOK_PART: ReadonlySet<Issues.SubscribedBy> =
+  new Set<Issues.SubscribedBy>([
+    "author",
+    "comment",
+    "assign",
+    "mention",
+    "review",
+  ]);
 
 function recipientsOf(input: RecipientsInput): Notify.Recipients {
   const authorReason = AUTHOR_REASON[input.type];
@@ -128,8 +158,15 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
     for (const m of input.mentions) out.set(m, "mention");
     if (heardByParticipants(input.type))
       for (const p of input.participants)
-        if (!out.has(p)) out.set(p, "comment");
+        if (!out.has(p.accountId))
+          out.set(
+            p.accountId,
+            TOOK_PART.has(p.reason) ? "comment" : "subscribed",
+          );
   }
+  // One who unsubscribed hears only what names them: a mention here, or (below) the event naming them.
+  for (const id of input.unsubscribed)
+    if (out.get(id) !== "mention") out.delete(id);
   if (input.named !== null && namedReason !== undefined)
     out.set(input.named, namedReason);
   for (const m of input.teamMentions)

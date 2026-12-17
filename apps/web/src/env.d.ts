@@ -9,6 +9,8 @@ declare namespace App {
   interface Locals {
     /** A /docs address with no page, for pages/-/docs-missing.astro. */
     docsMissing?: string;
+    /** Set by issues/[n].astro when it hands an issue file's number on to the file's page, which then shows it there. */
+    issueByNumber?: boolean;
     session: string | null;
     me: import("./lib/api").Me | null;
     /** The gateway's API: only pending pages use it, and they aren't served (lib/pending-pages.ts). */

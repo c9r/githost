@@ -41,6 +41,8 @@ type KeyAnswer =
       readonly may: true;
       readonly box: string;
       readonly where: Pick<KeyPlace.Place, "hosts" | "headers">;
+      /** The key id the box was sealed under, for a key restored from a backup; else the key's own. */
+      readonly sealedAs?: string;
     }
   | { readonly may: false; readonly message: string };
 
@@ -94,7 +96,7 @@ function refused(status: number, why: string): Response {
 async function valueOf(
   opens: string,
   question: KeyQuestion,
-  { box, where }: Extract<KeyAnswer, { readonly may: true }>,
+  { box, where, sealedAs }: Extract<KeyAnswer, { readonly may: true }>,
 ): Promise<string | undefined> {
   const sealedFor =
     where.hosts.includes(question.host) &&
@@ -104,7 +106,7 @@ async function valueOf(
   if (!sealedFor) return undefined;
   const value = await openBox(
     opens,
-    KeyPlace.boxContext(question.key, where),
+    KeyPlace.boxContext(sealedAs ?? question.key, where),
     box,
   );
   return value !== undefined && VALUE.test(value) ? value : undefined;

@@ -115,6 +115,8 @@ function releaseMark(
 /** One job of an attempt, as its ZIP reads it: its state, its name, and its log's row. */
 type ZipJobRow = {
   readonly jobId: number;
+  /** The job whose stored log this is: itself, or the one a re-run carried it over from. */
+  readonly logJobId: number;
   readonly name: string;
   readonly status: Ci.Status;
   readonly completedAt: number | null;
@@ -131,7 +133,7 @@ function selectZipJobs(
 ): ZipJobRow[] {
   return sql
     .exec<ZipJobRow>(
-      "SELECT check_id AS jobId, name, status, completed_at AS completedAt, log_bytes AS logBytes, " +
+      "SELECT check_id AS jobId, coalesce(log_of, check_id) AS logJobId, name, status, completed_at AS completedAt, log_bytes AS logBytes, " +
         "log_at AS logAt, log_gone_at AS logGoneAt FROM ci_checks WHERE run_id = ? AND attempt = ? AND kind = 'job' ORDER BY check_id",
       runId,
       attempt,
@@ -139,8 +141,8 @@ function selectZipJobs(
     .toArray();
 }
 
-/** A job's log a prune step deletes. */
-type ExpiredLogRow = { readonly jobId: number };
+/** A job's log a prune step deletes: the job, and the job whose key holds it (see ZipJobRow). */
+type ExpiredLogRow = { readonly jobId: number; readonly logJobId: number };
 
 /** A logs ZIP a prune step deletes: its attempt, and the token its row had when selected. */
 type ExpiredZipRow = {
@@ -160,7 +162,7 @@ function selectExpiredLogs(
 ): ExpiredLogRow[] {
   return sql
     .exec<ExpiredLogRow>(
-      "SELECT check_id AS jobId FROM ci_checks WHERE log_at IS NOT NULL AND log_gone_at IS NULL " +
+      "SELECT check_id AS jobId, coalesce(log_of, check_id) AS logJobId FROM ci_checks WHERE log_at IS NOT NULL AND log_gone_at IS NULL " +
         "AND log_at <= ? ORDER BY log_at LIMIT ?",
       before,
       limit,

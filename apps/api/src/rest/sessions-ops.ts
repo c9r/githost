@@ -7,8 +7,10 @@
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
 //   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
 //   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
+//   POST  /api/v3/users/:agent/remove                   {path}: 202 {job}, a folder removed from its home
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
+//   GET   /api/v3/users/:agent/sessions/:id/transcript.jsonl: all of it, a download (202 until assembled)
 //   POST  /api/v3/users/:agent/sessions/:id/usage       {turns}: the agent's own report
 //   POST  /api/v3/user/sessions/:id/usage               the same, for the caller itself
 //
@@ -23,11 +25,12 @@
 //
 // Subrequests, past the caller's (CALLER_CALLS): the agent by login (1); then list 2 (the page, the
 // names), start 2 (the start, the names), PATCH 3 (the live session, the set, the names), renew 3,
-// stop 2, wake 2, transcript 1, usage 1.
-import type * as Budget from "@githost/auth/budget";
+// stop 2, remove 2, wake 2, transcript 1, usage 1.
+import * as Budget from "@githost/auth/budget";
 import * as Session from "@githost/auth/session";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as SessionClient from "@githost/auth/session-client";
+import * as CredentialClient from "@githost/auth/credential-client";
 import {
   agentsByLogins,
   namedByIds,
@@ -46,17 +49,21 @@ import {
   type AgentSize,
 } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
+import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
   WRITE_METER,
   bodyOf,
   callerOf,
+  originOf,
   type RestCall,
 } from "./rest-ops.ts";
 
 /** Most a starter's words may be (main's MAX_MESSAGE, auth's too). */
 const MAX_MESSAGE = 10_000;
+/** Most a stop's why may be (auth's Stop.MAX_WHY). */
+const MAX_WHY = 500;
 /** A list page: main's default, and the most auth answers. */
 const PAGE = 30;
 const MAX_PAGE = 100;
@@ -104,8 +111,16 @@ async function resolve(
       type: "unauthenticated",
       message: "Requires authentication",
     });
+  // A retired agent is read as it was left (its budget and ledger, its sessions and what they said),
+  // so whoever comes back can see what it spent and why; nothing is written to it.
   const found = [
-    ...(await agentsByLogins(reads(call.env.directory), [login])).values(),
+    ...(
+      await agentsByLogins(
+        reads(call.env.directory),
+        [login],
+        write ? "live" : "retired-too",
+      )
+    ).values(),
   ][0];
   if (found === undefined) throw notFound();
   return {
@@ -156,6 +171,22 @@ const tokensOut = (t: Session.ModelTokens) => ({
 });
 
 /** A session in main's shape (sessions-routes.ts sessionOut), its people by login. */
+/** A session's failure as it's answered; absent from an auth older than it, as none. */
+function failedOut(
+  f:
+    | {
+        readonly why: string;
+        readonly detail: string | null;
+        readonly at: number;
+      }
+    | null
+    | undefined,
+): { why: string; detail: string | null; at: string } | null {
+  return f === null || f === undefined
+    ? null
+    : { why: f.why, detail: f.detail, at: new Date(f.at).toISOString() };
+}
+
 function sessionOut(
   agent: string,
   s: Session.View | Session.Detail,
@@ -210,6 +241,9 @@ function sessionOut(
     ended_at: iso(s.endedAt),
     ended_why: s.endedWhy,
     unheard_since: iso(s.unheardAt),
+    // Absent from an auth older than them: none.
+    waiting_until: iso(s.waitsUntil ?? null),
+    failed: failedOut(s.failed),
     role: s.guide?.role ?? null,
     guide:
       s.guide === null
@@ -250,35 +284,21 @@ function budgetOut(b: Budget.State) {
 
 // ---- bodies ----
 
-/** `goal`: undefined when left out, null to clear, else an issue or an issue file (422). */
+/**
+ * `goal`: undefined when left out, null to clear, else an issue, an issue file, or words, an issue's
+ * or file's with words too (auth's readGoal; 422).
+ */
 function goalOf(b: Record<string, unknown>): Session.Goal | null | undefined {
   if (!("goal" in b)) return undefined;
   const v = b["goal"];
   if (v === null) return null;
-  if (typeof v === "object" && !Array.isArray(v)) {
-    const repo: unknown = Reflect.get(v, "repo");
-    const number: unknown = Reflect.get(v, "number");
-    const path: unknown = Reflect.get(v, "path");
-    if (typeof repo === "string" && REPO.test(repo)) {
-      if (
-        typeof number === "number" &&
-        Number.isInteger(number) &&
-        number >= 1 &&
-        path === undefined
-      )
-        return { repo, number };
-      if (
-        typeof path === "string" &&
-        path !== "" &&
-        path.length <= 500 &&
-        number === undefined
-      )
-        return { repo, path };
-    }
-  }
+  const goal = Session.readGoal(v);
+  if (goal !== undefined) return goal;
   throw fail(
     422,
-    'goal is an issue: {"repo": "owner/name", "number"} or an issue file {"repo", "path"}',
+    'goal is an issue {"repo": "owner/name", "number"}, an issue file {"repo", "path"}, or words {"text"} (up to ' +
+      String(Session.MAX_GOAL_TEXT) +
+      " characters), and an issue or file may take text too",
   );
 }
 
@@ -287,6 +307,14 @@ function messageOf(b: Record<string, unknown>): string | null {
   if (v === undefined || v === null) return null;
   if (typeof v === "string" && v.length <= MAX_MESSAGE) return v;
   throw fail(422, `message is text, at most ${String(MAX_MESSAGE)} characters`);
+}
+
+/** A stop's `why`: null when left out. */
+function whyOf(b: Record<string, unknown>): string | null {
+  const v = b["why"];
+  if (v === undefined || v === null) return null;
+  if (typeof v === "string" && v.length <= MAX_WHY) return v;
+  throw fail(422, `why is text, at most ${String(MAX_WHY)} characters`);
 }
 
 function runnerOf(b: Record<string, unknown>): string | null {
@@ -329,7 +357,13 @@ function roleOf(
       422,
       "role is a role's name: the file roles/<role>.md in its program",
     );
-  const repo = typeof program === "string" ? program : (fallback ?? goal?.repo);
+  const repo =
+    typeof program === "string"
+      ? program
+      : (fallback ??
+        (goal === null || goal === undefined
+          ? undefined
+          : Session.goalRepo(goal)));
   if (repo === undefined)
     throw fail(
       422,
@@ -454,8 +488,24 @@ async function start(call: RestCall, login: string): Promise<Response> {
     ...(size === undefined ? {} : { size }),
     ...(image === undefined ? {} : { image }),
   });
+  return await startedOut(call, r, s);
+}
+
+/**
+ * A start's or renew's answer: the session, recorded as starting, and what's still `pending` (its
+ * role's guide to read, its runner's job to queue), which githost does next, 202. The same start
+ * asked again while its session is live answers that session, 200.
+ */
+async function startedOut(
+  call: RestCall,
+  r: Awaited<ReturnType<typeof resolve>>,
+  s: Session.Started,
+): Promise<Response> {
   const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name), 201);
+  return json(
+    { ...sessionOut(r.agent, s, name), pending: s.pending },
+    s.again ? 200 : 202,
+  );
 }
 
 async function renew(
@@ -486,8 +536,7 @@ async function renew(
     fresh: true,
     resume: false,
   });
-  const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name), 201);
+  return await startedOut(call, r, s);
 }
 
 async function patch(
@@ -519,7 +568,11 @@ async function patch(
     role,
   });
   const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name));
+  // A role set: its guide is read after this answers (`pending`), 202.
+  return json(
+    { ...sessionOut(r.agent, s, name), pending: s.pending },
+    s.pending.length > 0 ? 202 : 200,
+  );
 }
 
 async function stop(
@@ -550,14 +603,45 @@ async function stopRoute(call: RestCall, login: string): Promise<Response> {
   const { stopped, session } = await SessionClient.stopAgent(
     access(call, r),
     ref(r),
+    { why: whyOf(await bodyOf(call.request)) },
   );
   return json(
     {
-      stopped: { reason: "stopped", by: stopped.by, at: iso(stopped.at) },
+      stopped: {
+        reason: "stopped",
+        by: stopped.by,
+        at: iso(stopped.at),
+        why: stopped.why,
+      },
       session,
     },
     202,
   );
+}
+
+/** The longest `path` a remove takes, as auth's POST /remove does. */
+const MAX_REMOVE_PATH = 1024;
+
+/**
+ * Remove a folder from the agent's home: `{path}`, relative to its own folder. auth decides who may
+ * (whoever may stop it, never the agent itself) and queues the job on its runner; how it went reaches
+ * the asker and the agent as a delivery. Shape only here: the runner refuses `..` and absolute paths.
+ *
+ * @route POST /api/v3/users/:agent/remove
+ */
+async function removeRoute(call: RestCall, login: string): Promise<Response> {
+  if (call.request.method !== "POST") throw notAllowed();
+  const path = (await bodyOf(call.request))["path"];
+  if (typeof path !== "string" || path === "" || path.length > MAX_REMOVE_PATH)
+    throw fail(
+      422,
+      "path is a folder inside the agent's own, relative to it, at most 1,024 characters",
+    );
+  const r = await resolve(call, login, true);
+  const { job } = await SessionClient.removeFolder(access(call, r), ref(r), {
+    path,
+  });
+  return json({ agent: r.agent, path, job }, 202);
 }
 
 async function wake(
@@ -612,6 +696,98 @@ async function transcript(
   }
   return new Response(page.text, { headers });
 }
+
+/**
+ * The session's whole transcript, as its harness wrote it, as a download: streamed from the one R2
+ * object auth assembles it into (program#390), never held here. Until it's assembled, 202 with
+ * Retry-After and how far it is. Headers say which bytes it holds (past 512 MiB the oldest go) and
+ * whether the session had closed.
+ */
+async function wholeTranscript(
+  call: RestCall,
+  login: string,
+  id: string,
+): Promise<Response> {
+  const key = call.url.searchParams.get("key");
+  const whole =
+    key === null
+      ? await (async () => {
+          const r = await resolve(call, login, false);
+          return await SessionClient.getWholeTranscript(
+            access(call, r),
+            ref(r),
+            id,
+          );
+        })()
+      : await linkedTranscript(call, login, id, key);
+  if (!whole.ready)
+    return json(
+      {
+        message:
+          "The transcript is being put together whole; try again shortly",
+        done: whole.done,
+        of: whole.of,
+        ...(whole.failed === null ? {} : { retried: whole.failed }),
+      },
+      202,
+      { "Retry-After": String(WHOLE_RETRY_S) },
+    );
+  const from = whole.response.headers;
+  const headers = new Headers({
+    "content-type": "application/x-ndjson",
+    "content-disposition": `attachment; filename="${id}.jsonl"`,
+    "cache-control": "private, no-store",
+  });
+  for (const name of [
+    "content-length",
+    "x-githost-transcript-from",
+    "x-githost-transcript-to",
+    "x-githost-transcript-complete",
+  ]) {
+    const v = from.get(name);
+    if (v !== null) headers.set(name, v);
+  }
+  return new Response(whole.response.body, { headers });
+}
+
+/**
+ * `?key=`: a download link MCP's transcript made (auth's POST /transcripts/:session/whole/link),
+ * the authority in place of a caller: the agent by its login (1), then auth's whole read on
+ * S(api, transcript-link), which checks the key (1). A wrong or stale key is 404, as no session.
+ */
+async function linkedTranscript(
+  call: RestCall,
+  login: string,
+  id: string,
+  key: string,
+): Promise<Awaited<ReturnType<typeof SessionClient.getWholeTranscript>>> {
+  const caller = await callerOf(call, READ_METER);
+  const found = [
+    ...(
+      await agentsByLogins(reads(call.env.directory), [login], "retired-too")
+    ).values(),
+  ][0];
+  if (found === undefined) throw notFound();
+  const token = await serviceClaim(
+    call.env.SERVICE_KEYS,
+    {
+      callee: "auth",
+      purpose: "transcript-link",
+      acting: { kind: "anonymous" },
+      rid: caller.rid,
+    },
+    caller.now,
+  );
+  return await SessionClient.getWholeTranscript(
+    { AccountDomain: call.env.AccountDomain, token },
+    { accountId: found.id },
+    id,
+    key,
+  );
+}
+
+/** How long a whole transcript's downloader waits before asking again, in seconds. */
+const WHOLE_RETRY_S = 3;
 
 /** A count main's report took, 0 when left out. */
 function countOf(m: object, k: string): number {
@@ -718,10 +894,7 @@ const LEDGER_PAGE = 30;
 const MAX_LEDGER_PAGE = 100;
 
 /** A ledger row in main's shape (budget-sql.ts entryOut), its people by login. */
-function entryOut(
-  e: Budget.Entry,
-  login: (id: number | null) => string | null,
-) {
+function entryOut(e: Budget.Line, login: (id: number | null) => string | null) {
   return {
     id: e.id,
     at: new Date(e.at).toISOString(),
@@ -742,8 +915,24 @@ function entryOut(
     budget_usd: e.budget === null ? null : usd(e.budget),
     spent_usd: usd(e.spent),
     allotted_usd: usd(e.allotted),
+    // The state before a change that isn't a spend: what a set moved the budget from, what a return
+    // added to spent. Null for a spend and the oldest row kept.
+    before:
+      e.before === null
+        ? null
+        : {
+            budget_usd: e.before.budget === null ? null : usd(e.before.budget),
+            spent_usd: usd(e.before.spent),
+            allotted_usd: usd(e.before.allotted),
+          },
   };
 }
+
+/** Who its budget came from, oldest first: the agent that gave each part, or null for people. */
+const fundedOut = (
+  funded: Budget.View["funded"],
+  login: (id: number | null) => string | null,
+) => funded.map((f) => ({ by: login(f.by), usd: usd(f.part) }));
 
 /**
  * The agent's budget, spend and allotments, with a page of its ledger, newest first, Link-paged by
@@ -768,7 +957,11 @@ async function getBudget(call: RestCall, login: string): Promise<Response> {
   });
   const named: Named = await namedByIds(reads(call.env.directory), [
     ...new Set(
-      view.ledger.flatMap((e) => [e.by, e.other].filter((x) => x !== null)),
+      [
+        ...view.ledger.flatMap((e) => [e.by, e.other]),
+        ...view.funded.map((f) => f.by),
+        view.spendsFrom,
+      ].filter((x) => x !== null),
     ),
   ]);
   const nameOf = (id: number | null): string | null =>
@@ -783,6 +976,8 @@ async function getBudget(call: RestCall, login: string): Promise<Response> {
     },
     runs_out_at: iso(runsOutAt(view, Date.now())),
     low_since: iso(view.lowAt),
+    funded_by: fundedOut(view.funded, nameOf),
+    spends_from: nameOf(view.spendsFrom),
     ledger: view.ledger.map((e) => entryOut(e, nameOf)),
   });
   if (view.next !== null) {
@@ -806,14 +1001,26 @@ async function fundBudget(call: RestCall, login: string): Promise<Response> {
     throw fail(422, "amount_usd is the US dollars to add, more than 0");
   const amount = Math.round(dollars * 1_000_000);
   if (amount < 1) throw fail(422, "amount_usd is too small to add");
+  // A retry with the same Idempotency-Key applies once and answers as the first did.
+  const key = call.request.headers.get("idempotency-key") ?? undefined;
+  if (key !== undefined && !Budget.IDEMPOTENCY_KEY.test(key))
+    throw fail(422, "Idempotency-Key is 1 to 255 printable ASCII characters");
   const r = await resolve(call, login, true);
   const funded = await BudgetClient.fundBy(
     access(call, r),
     { kind: r.callerKind, id: r.callerId },
     ref(r),
     amount,
+    undefined,
+    key,
   );
-  return json({ ...budgetOut(funded.state), resumed: funded.resumed });
+  const response = json({
+    ...budgetOut(funded.state),
+    resumed: funded.resumed,
+  });
+  if (funded.replayed === true)
+    response.headers.set("idempotent-replayed", "true");
+  return response;
 }
 
 /**
@@ -919,6 +1126,37 @@ async function usageRoute(call: RestCall, agent: string): Promise<Response> {
   });
 }
 
+/**
+ * What the agent spent on each goal its sessions were set on, as `owner/name#12` or
+ * `owner/name:path`, the top `per_page` (10, at most 50), the rest summed, and what it spent with no
+ * goal (`not_said_usd`): auth's GET /usage/goals (1), which decides who may read.
+ */
+async function usageGoalsRoute(
+  call: RestCall,
+  agent: string,
+): Promise<Response> {
+  if (call.request.method !== "GET") throw notAllowed();
+  const text = call.url.searchParams.get("per_page");
+  const limit = text === null ? null : Number(text);
+  if (limit !== null && (!Number.isSafeInteger(limit) || limit < 1))
+    throw fail(422, "per_page is how many goals to list, 1 to 50");
+  const r = await resolve(call, agent, false);
+  const g = await SessionClient.getUsageGoals(access(call, r), ref(r), {
+    limit,
+  });
+  return json({
+    goals: g.goals.map((x) => ({
+      goal: x.goal,
+      spent_usd: usd(x.microUsd),
+      first_at: iso(x.firstAt),
+      last_at: iso(x.lastAt),
+    })),
+    others_usd: usd(g.others),
+    not_said_usd: usd(g.notSaid),
+    total_usd: usd(g.total),
+  });
+}
+
 const notAllowed = (): HttpError =>
   new HttpError({ status: 405, type: "method", message: "Method Not Allowed" });
 
@@ -932,6 +1170,7 @@ const notAllowed = (): HttpError =>
  * @route POST /api/v3/users/:agent/sessions/:session_id/stop
  * @route POST /api/v3/users/:agent/sessions/:session_id/wake
  * @route GET /api/v3/users/:agent/sessions/:session_id/transcript
+ * @route GET /api/v3/users/:agent/sessions/:session_id/transcript.jsonl
  * @route POST /api/v3/users/:agent/sessions/:session_id/usage
  */
 async function sessionsRoute(
@@ -956,6 +1195,10 @@ async function sessionsRoute(
     if (m === "GET") return await transcript(call, agent, id);
     throw notAllowed();
   }
+  if (act === "transcript.jsonl") {
+    if (m === "GET") return await wholeTranscript(call, agent, id);
+    throw notAllowed();
+  }
   if (m !== "POST") throw notAllowed();
   if (act === "renew") return await renew(call, agent, id);
   if (act === "stop") return await stop(call, agent, id);
@@ -970,11 +1213,54 @@ async function ownUsage(call: RestCall, id: string): Promise<Response> {
   return await usage(call, undefined, sessionIdOf(id));
 }
 
+/**
+ * @route POST /api/v3/user/sessions/:session_id/web-session
+ *
+ * {next?}: a one-time URL (60 s) that signs the caller's container browser in as the agent, for
+ * githost's pages alone (docs/api/runners.md). The caller is the agent on that session's own token;
+ * auth's POST /browser/code decides (403 otherwise, 409 a session that isn't running). 201
+ * {url, expires_at}. githostd sends the browser there and never prints it: whoever has it within its
+ * minute could sign a browser in as the agent before the agent does.
+ */
+async function ownWebSession(call: RestCall, id: string): Promise<Response> {
+  if (call.request.method !== "POST") throw notAllowed();
+  const session = sessionIdOf(id);
+  const b = await bodyOf(call.request);
+  const next = b["next"];
+  if (next !== undefined && typeof next !== "string")
+    throw fail(422, "next is a path on this site");
+  const caller = await callerOf(call, WRITE_METER);
+  if (caller.seal === undefined || caller.principal === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  const minted = await CredentialClient.browserCode(
+    { AccountDomain: call.env.AccountDomain, token: caller.seal },
+    { accountId: caller.principal.id },
+    { session, next: next ?? "/" },
+  );
+  return json(
+    {
+      url:
+        originOf(call.env, new URL(call.request.url)) +
+        "/signin/session?code=" +
+        encodeURIComponent(minted.code),
+      expires_at: new Date(minted.expiresAt).toISOString(),
+    },
+    201,
+  );
+}
+
 export {
   budgetOut,
   budgetRoute,
   ownUsage,
+  ownWebSession,
   sessionsRoute,
   stopRoute,
+  removeRoute,
   usageRoute,
+  usageGoalsRoute,
 };

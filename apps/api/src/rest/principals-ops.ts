@@ -17,11 +17,12 @@
 // - `GET` and `PUT /api/v3/agents/:owner/:name/grant`: what the agent may do at most, read and set
 //   there too.
 //
-// Subrequests: the caller (CALLER_CALLS), then at most 4 (routes.ts has each).
+// Subrequests: the caller (CALLER_CALLS), then at most 5 (routes.ts has each).
 import {
   createAgent,
   getGrant,
   replaceAgentTokens,
+  reassignAgent,
   resolveAgent,
   restoreAgent,
   retireAgent,
@@ -304,6 +305,8 @@ async function postAgent(
   return json(
     {
       ...agentAnswer(call, made.agent, made.token),
+      // Named as the list names it: its display name, null without one (rest agentShape).
+      name: displayName,
       creator:
         creator === undefined ? null : { login: creator.login, id: creator.id },
       chain,
@@ -503,6 +506,52 @@ async function postRetire(
 }
 
 /**
+ * @route POST /api/v3/users/:agent/reassign
+ * Hand one of your agents to another of yours (docs/api/accounts.md): `{to}`, the other's login.
+ * Each by its owner and its key (4), then auth's POST /tree/children/:id/reassign at the caller's
+ * own Account on the caller's seal (1), which decides: both its direct reports, `to` live, the budget
+ * somewhere to go. The move runs in auth's saga. 202 the two logins.
+ */
+async function postReassign(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const body = await bodyOf(call.request);
+  const to = body["to"];
+  const slash = typeof to === "string" ? to.indexOf("/") : -1;
+  if (typeof to !== "string" || slash <= 0 || slash === to.length - 1)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: 'to: the agent to hand it to, by login ("owner/name")',
+    });
+  const caller = await signedIn(call);
+  const by = caller.principal?.id;
+  if (by === undefined)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only a person or an agent hands on agents it made",
+    });
+  const directory = reads(call.env.directory);
+  const access = { AccountDomain: call.env.AccountDomain, token: caller.seal };
+  const keyOf = async (o: string, n: string) => {
+    const account = await accountByLogin(directory, o);
+    if (account === undefined) throw notFound();
+    return await resolveAgent(access, { accountId: account.id }, n);
+  };
+  const [agent, other] = await Promise.all([
+    keyOf(owner, name),
+    keyOf(to.slice(0, slash), to.slice(slash + 1)),
+  ]);
+  await reassignAgent(access, { accountId: by }, agent.accountId, {
+    to: other.accountId,
+  });
+  return json({ agent: owner + "/" + name, to }, 202);
+}
+
+/**
  * @route POST /api/v3/users/:agent/adopt
  * Adopt an agent (docs/api/accounts.md): the caller becomes its creator, heading its chain: auth's
  * PUT /creator at its Account on the caller's seal, which decides who may (its person owner or an
@@ -546,6 +595,7 @@ export {
   postAgent,
   postAgentState,
   postAdopt,
+  postReassign,
   postImpersonationToken,
   postRetire,
 };

@@ -95,6 +95,11 @@ Your own git hooks (`.git/hooks`) still run on your machine, as always. And:
 - **A throw refuses the push, naming the hook**, unless the hook has a handler:
   `on("pre-receive", m, hook).catch((err, $, e, next) => …)` answers instead, the way a hook does.
 
+githost checks the file when it lands on the default branch, by the version of githost the host
+runs. So a file that uses an event, a matcher key or an effect newer than that version is refused
+there, naming what it doesn't know (`matcher key "work": a matcher for push has ref, paths, …`).
+Push it again once the host has been upgraded.
+
 Hooks run in the order they're registered, the last one outermost: a hook's `next` runs the ones
 registered before it. A hook that answers without calling `next` means the ones beneath it don't
 run; the push's hook runs show them as `not-reached`. githost's built-ins sit beneath them all.
@@ -141,8 +146,9 @@ an issue, `"issues.labeled"` that one.
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `push`                               | A branch or tag moved, however it moved: a push, a merge, a file committed through the API                                                                                                                                                                              |
 | `create`, `delete`                   | A branch or tag was made, or deleted: a `push` too                                                                                                                                                                                                                      |
-| `issues`                             | An issue: `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`, `milestoned`, `demilestoned`, `locked`, `unlocked`, and `deleted` for an issue file                                                                               |
+| `issues`                             | An issue: `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`, `milestoned`, `demilestoned`, `locked`, `unlocked`, `typed`, `untyped` (with the `type`), and `deleted` for an issue file                                         |
 | `issue_comment`                      | A comment on an issue or in a pull request's conversation: `created`, `edited`, `deleted`                                                                                                                                                                               |
+| `sub_issues`                         | An issue's sub-issues, told on both ends: `sub_issue_added`, `sub_issue_removed` (the parent's), `parent_issue_added`, `parent_issue_removed` (the sub-issue's), with `parent_issue` and `sub_issue` whole                                                              |
 | `pull_request`                       | A pull request: an issue's actions, and `synchronize` (pushed to), `ready_for_review`, `converted_to_draft`, `review_requested`, `review_request_removed`, `auto_merge_enabled`, `auto_merge_disabled`, `enqueued`, `dequeued`. A merge is `closed`, with `merged` true |
 | `pull_request_review`                | A review: `submitted`, `edited`, `dismissed`                                                                                                                                                                                                                            |
 | `pull_request_review_comment`        | A comment on a pull request's changes: `created`, `edited`, `deleted`                                                                                                                                                                                                   |
@@ -151,6 +157,8 @@ an issue, `"issues.labeled"` that one.
 | `workflow_run`, `workflow_job`       | A workflow's run, and each of its jobs: `requested` (a job: `queued`, `waiting`), `in_progress`, `completed`                                                                                                                                                            |
 | `check_suite`, `check_run`, `status` | A commit's checks: a suite's `requested` and `completed`, a check's `created`, `rerequested` and `completed`; a status has no actions                                                                                                                                   |
 | `repository`, `fork`                 | The repository: `edited`, `renamed`, `publicized`, `privatized`, `deleted`; someone forked it                                                                                                                                                                           |
+| `provenance`                         | Ours: a session attached to commits through the API, `session_attached`                                                                                                                                                                                                 |
+| `budget`                             | Ours: `spent`, the budget an agent spends from was used up by its work on an issue here: `budget` (whose it is) and `issue`, with no amounts                                                                                                                            |
 
 - **`e`** is the body that webhook carries, as [GitHub documents it](https://docs.github.com/en/webhooks/webhook-events-and-payloads):
   `action`, `sender`, `repository`, and what it's about (`issue`, `pull_request`, `comment`,
@@ -188,6 +196,10 @@ an issue, `"issues.labeled"` that one.
   ```
 
   A hook notifies at most 5 times a run, so tell the newest five, or gather the rest in one notice.
+  githost's own repository runs this as its `mainMoved` mod, in its
+  [`.githost/register.ts`](https://githost.ai/githost/githost/blob/main/.githost/register.ts): it
+  groups the work by person, names four of them with their branches, and tells everyone past them
+  in one shared notice.
 
 - **Saved work sets nothing off:** a push to `ended/…`, where a stopped agent's unfinished work is kept.
 - **A draft release is heard only while whoever landed `register.ts` can write here,** since
@@ -262,7 +274,10 @@ an issue, `"issues.labeled"` that one.
   Otherwise nothing is started, and the run says why: `didn't start owner/agent: owner/agent is
   already running, and a mod starts only an agent that isn't`, say, first in its message. A refused
   start doesn't fail the run: it keeps its outcome, what the hook logged (after the refusal), and its
-  notices and comments. The run says `started owner/agent` when it was.
+  notices and comments. When it's accepted, the run says `asked githost to start owner/agent
+  (session …)`: the session is starting, and runs once its role's guide is read and its runner takes
+  it. A start that can't finish ends `failed`, and whoever made the agent is told, naming the hook and
+  the repository.
 
   So make the agent without starting it: **New agent** under **Settings › Agents**, or
   `POST /api/v3/user/agents` ([Agents](agents.md#create-an-agent)) with `"budget_usd"` in its
@@ -377,8 +392,7 @@ export function register(on) {
   it was due; `sender` is whoever landed `register.ts`, as whom it acts (see "Who it acts as"),
   and whose standing `start` needs.
 - **It runs only while whoever landed `register.ts` can push here.** Nobody acted, so nobody's act
-  vouches for it. Once they can't, its runs are `skipped`, saying who; someone who can push lands the
-  file again.
+  vouches for it. Once they can't, its runs are `skipped`, saying who; someone who can push lands the file again.
 - **It runs at most once each time it's due,** a little after `due_at`. A run githost missed (the
   repository's object was busy, or githost was down) isn't caught up: the hook runs once, and next at
   its next due time.

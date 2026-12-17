@@ -30,6 +30,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as MadeOps from "./made-ops.ts";
 import * as ReachAskersOps from "./reach-askers-ops.ts";
+import * as ReachInvitedOps from "./reach-invited-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
 import * as MadeRepos from "./made-repos.ts";
 import * as ReachSql from "./reach-sql.ts";
@@ -337,7 +338,7 @@ function putGrant(
 /**
  * An agent homed here was retired, as its Account's stream says before the grant that closes it. One
  * that might act until now leaves the runs it set going to finish (GrantAnswer.retiredAt); one
- * stopped or revoked already had them cut off.
+ * stopped or revoked already had them cut off, and stays so.
  */
 function retired(
   context: Tenant.Context,
@@ -346,10 +347,8 @@ function retired(
 ): void {
   const { sql } = context;
   const held = ReachSql.selectGrant(sql, accountId);
-  if (
-    held !== undefined &&
-    !isCutOff({ grant: storedGrant(held.limits), stopped: held.stopped })
-  )
+  if (held === undefined) return;
+  if (!isCutOff({ grant: storedGrant(held.limits), stopped: held.stopped }))
     ReachSql.setRetired(sql, accountId, now);
 }
 
@@ -402,8 +401,15 @@ function roles(
     );
   const out: RolesAnswer["roles"][number][] = [];
   const write = ReachSql.rankOf("write");
+  // A retired agent is never assigned, asked a review or a decision: as heard here, from its own
+  // Account's stream.
+  const retired =
+    only.people || assignable
+      ? DirectorySql.selectRetired(context.sql, [...new Set(accounts)])
+      : new Set<number>();
   for (const repoId of new Set(repos))
     for (const accountId of new Set(accounts)) {
+      if (retired.has(accountId)) continue;
       const rank = MadeOps.rankOn(
         context,
         repoId,
@@ -550,10 +556,13 @@ function grantWhole(
 
 /**
  * A repository here was just made by an owned agent (`makers`: the agent, then its chain, creator
- * first, up to the person): the agent and its chain's agents become its
- * admins, in the transaction that lists it (ingest's `repo/made`, right behind `repo/created`). Only
- * this account's own agents: ownership gives them no role, so this is the one they hold. Part of the
- * act that made the repository (`cause`), with its maker as `makers` says.
+ * first, up to the person): the maker becomes its admin, in the transaction that lists it (ingest's
+ * `repo/made`, right behind `repo/created`), when it's this account's own agent, since ownership
+ * gives an agent no role. It alone: a chain answers for an agent, it doesn't own what the agent
+ * makes (product-head). The agents above it reach the repository only through their own roles and
+ * grants; in the lowest-over-chain rule they neither raise nor lower the maker's rank there
+ * (ReachSql's linkRank, made below). Part of the act that made the repository (`cause`), with its
+ * maker and chain as `makers` says.
  */
 function made(
   context: Tenant.Context,
@@ -563,40 +572,30 @@ function made(
   now: number,
 ): void {
   const [maker, ...chain] = makers;
-  const by: Audit.By | null =
-    maker === undefined
-      ? null
-      : {
-          kind: "agent",
-          id: maker,
-          owner: context.entity.tenantId,
-          chain,
-        };
-  const own = makers
-    .filter(
-      (id) =>
-        DirectorySql.selectAccount(context.sql, id)?.ownerId ===
-        context.entity.tenantId,
-    )
-    .map((id) => ({ id, role: "admin" as const }));
+  if (maker === undefined) return;
+  const by: Audit.By = {
+    kind: "agent",
+    id: maker,
+    owner: context.entity.tenantId,
+    chain,
+  };
+  const own: BulkAccessBody["grants"] =
+    DirectorySql.selectAccount(context.sql, maker)?.ownerId ===
+    context.entity.tenantId
+      ? [{ id: maker, role: "admin" }]
+      : [];
   AuditActs.following(
     context,
     now,
     "repository-made",
     () => {
       grantWhole(context, repoId, own, now);
-      // Each reaches what it made, besides the repositories its grant names.
-      ReachSql.insertMadeRepo(
-        context.sql,
-        own.map((o) => o.id).filter(isAgentId),
-        repoId,
-      );
+      // It reaches what it made, besides the repositories its grant names.
+      const agents = own.map((o) => o.id).filter(isAgentId);
+      ReachSql.insertMadeRepo(context.sql, agents, repoId);
+      for (const id of agents) MadeRepos.joined(context.sql, id);
     },
-    by === null
-      ? null
-      : cause === null
-        ? AuditActs.causeBy(by)
-        : { ...cause, by },
+    cause === null ? AuditActs.causeBy(by) : { ...cause, by },
   );
 }
 
@@ -2088,7 +2087,7 @@ async function invite(
       "An agent isn't invited to an organization: an owner adds it as a member",
     );
   const home = await agentHomeToLearn(context, ask.inviteeId);
-  return AuditActs.byCaller(access, now, () => {
+  const made = AuditActs.byCaller(access, now, () => {
     // After the await: the inviter's standing is read again, with the write.
     const p = inviter();
     if (home !== null) ReachSql.putAgentHome(context.sql, ask.inviteeId, home);
@@ -2112,8 +2111,12 @@ async function invite(
       ),
     );
     ViewsOps.invited(context, made, now);
+    ReachInvitedOps.queue(context, made);
     return made;
   });
+  // The invitee's list has it on their next read.
+  await ViewsOps.deliverNow(context, made.inviteeId);
+  return made;
 }
 
 /** New invitations one repository, or the org, makes in a day at most (main's INVITATIONS_PER_DAY). */
@@ -2272,6 +2275,8 @@ async function removeInvitation(
     ReachSql.removeInvitation(context.sql, inviteId);
     ViewsOps.uninvited(context, row.inviteeId, inviteId, Date.now());
   });
+  // Gone from the invitee's list on their next read.
+  await ViewsOps.deliverNow(context, row.inviteeId);
 }
 
 /** An invited agent's owner, and whether that owner is an organization. */
@@ -2408,7 +2413,7 @@ async function accept(
   const before = ReachSql.selectInvitation(context.sql, inviteId);
   const forAgent =
     before !== undefined && (await answersFor(access, p, before.inviteeId));
-  return AuditActs.byCaller(access, now, (): Member | null => {
+  const answer = AuditActs.byCaller(access, now, (): Member | null => {
     const row = ReachSql.selectInvitation(context.sql, inviteId);
     if (row === undefined)
       return refuse(404, "not-found", "No such invitation");
@@ -2453,6 +2458,10 @@ async function accept(
     }
     return null;
   });
+  // Gone from the invitee's list, and what it gave them there, on their next read.
+  if (before !== undefined)
+    await ViewsOps.deliverNow(context, before.inviteeId);
+  return answer;
 }
 
 export {

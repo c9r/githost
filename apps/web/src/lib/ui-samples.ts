@@ -338,6 +338,18 @@ export const events = (): IssueEvent[] => [
     }),
     actor: null,
   },
+  // An owner's merge past the rule: a required check failing and the merge queue skipped.
+  ev(10, rhea, "merged", {
+    commit_id: sha("4e1f"),
+    bypass: {
+      pattern: "main",
+      skipped: [
+        { rule: "required_status_checks", reason: "checks failing" },
+        { rule: "merge_queue", reason: "merge queue required" },
+      ],
+      checks: [{ context: "test", state: "failure" }],
+    },
+  }),
 ];
 
 /** A repository's people (PeopleSheet): every source, an agent limited to its refs, a role from two sources. */

@@ -61,6 +61,7 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
   "state_change",
   "goal_closed",
   "next",
+  "ci_activity",
 ];
 
 /** Whom an event tells by name: its payload's `tell`, `[{accountId, reason}]`, as far as it reads. */
@@ -141,6 +142,7 @@ function recordFile(
     mentions: [],
     // A file's commenters are told below, a page at a time: its tells are capped (TELL_MAX).
     participants: [],
+    unsubscribed: new Set(),
     // A file's team mentions are folded into its tells by the record pass (plat-md's shape).
     teamMentions: [],
     named: null,
@@ -352,7 +354,81 @@ function record(
     recordFile(context, event, outbox, null);
     return;
   }
+  if (event.subject.kind === "run") {
+    recordRun(context, event, outbox, told);
+    return;
+  }
   deliver(context, event, outbox, { kind: "all" });
+}
+
+/**
+ * A run that failed or timed out (ci-jobs-ops.ts failedTell): it tells exactly whom its payload names,
+ * whoever started it among them, with the run as its subject.
+ */
+function recordRun(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  told: readonly Told[],
+): void {
+  const { entity } = context;
+  const runId = event.subject.id;
+  const title =
+    typeof event.payload.title === "string"
+      ? event.payload.title
+      : "Build " + runId;
+  const recipients = NotifyRecipients.recipients({
+    type: event.type,
+    actorId: event.actor?.accountId ?? null,
+    authorId: 0,
+    assignees: [],
+    mentions: [],
+    participants: [],
+    teamMentions: [],
+    // A run has no thread to unsubscribe from: whoever it tells is told.
+    unsubscribed: new Set(),
+    named: null,
+    told,
+  });
+  const id = "r" + String(entity.repoId) + "." + String(event.seq);
+  for (const [accountId, reason] of recipients)
+    outbox.put(Notify.inboxDest(accountId), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery: {
+        event: id,
+        repo: {
+          repoId: entity.repoId,
+          tenantId: entity.tenantId,
+          visibility: entity.visibility,
+        },
+        subject: {
+          type: "CheckSuite",
+          id: runId,
+          title,
+          url: "/repos/" + String(entity.repoId) + "/actions/runs/" + runId,
+        },
+        reason,
+        involved: null,
+        actor:
+          event.actor === null
+            ? null
+            : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
+        retiredMentionId: null,
+        watch: null,
+        state: NotifyState.stateFor(
+          event,
+          id,
+          null,
+          NotifyState.UNCHANGED,
+          reason,
+        ),
+        look: false,
+        admin: false,
+        reach: null,
+        at: event.at,
+      },
+    });
 }
 
 /** A later page of the teams `event` mentions: tells those of `members` nothing else told. */
@@ -373,6 +449,12 @@ type Pass =
   | { readonly kind: "all" }
   | { readonly kind: "team"; readonly members: readonly number[] }
   | { readonly kind: "participants"; readonly after: number };
+
+/** Whether the event closes its item: the last its subscribers hear while it's closed. */
+const isClosing = (type: Events.Type): boolean =>
+  type === "issues.closed" ||
+  type === "pulls.closed" ||
+  type === "pulls.merged";
 
 /** An issue's or a pull request's event to whom `pass` tells. */
 function deliver(
@@ -397,22 +479,30 @@ function deliver(
         : [];
   const only: Inbox.Reason | null =
     pass.kind === "team" ? "team_mention" : null;
+  // Its subscribers hear it while it's open, and hear it close (subscriptions stop there).
   const page =
-    pass.kind !== "team" && NotifyRecipients.heardByParticipants(event.type)
-      ? IssuesSql.selectParticipants(
+    pass.kind !== "team" &&
+    NotifyRecipients.heardByParticipants(event.type) &&
+    (row.state === "open" || isClosing(event.type))
+      ? IssuesSql.selectSubscribers(
           sql,
           number,
           pass.kind === "participants" ? pass.after : 0,
           Notify.PARTICIPANT_PAGE,
         )
       : [];
+  const assignees = IssuesSql.selectAssignees(sql, number);
   const input: NotifyRecipients.Input = {
     type: event.type,
     actorId: event.actor?.accountId ?? null,
     authorId: row.authorId,
-    assignees: IssuesSql.selectAssignees(sql, number),
+    assignees,
     mentions: mentionsOf(event),
     participants: page,
+    unsubscribed: IssuesSql.selectUnsubscribed(sql, number, [
+      row.authorId,
+      ...assignees,
+    ]),
     teamMentions,
     named,
     told,
@@ -425,7 +515,7 @@ function deliver(
       : null;
   const last = page.at(-1);
   if (page.length === Notify.PARTICIPANT_PAGE && last !== undefined)
-    enqueueParticipantPage(sql, { seq: event.seq, after: last });
+    enqueueParticipantPage(sql, { seq: event.seq, after: last.accountId });
   const isPull = row.isPull !== 0;
   const base: Inbox.Delivery = {
     event: "r" + String(entity.repoId) + "." + String(event.seq),

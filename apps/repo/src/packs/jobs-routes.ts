@@ -4,6 +4,8 @@
 //   repeat or a late report answers the state it finds.
 // - `GET /packs/reclaim`: reclaim's state (Packs.ReclaimState), for an administrator through api's
 //   `reclaim-state` seal, made once auth has said they're a site administrator.
+// - `POST /packs/reclaim`: reclaim due now, for an administrator through api's `reclaim-due` seal.
+//   Nothing else changes: the scan it brings is the one a deletion would have.
 // - `POST /packs/check` and `GET /packs/check/:id`: an administrator's connectivity check, started
 //   and read through api's `check` seal (check-ops.ts).
 import type { PackJobReport } from "@githost/engine/contract";
@@ -15,7 +17,7 @@ import { opened } from "../git/git.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Repo from "../repo/repo.ts";
 import { PACK_JOBS } from "./jobs.ts";
-import { CHECK, RECLAIM_STATE } from "./jobs-table.ts";
+import { CHECK, RECLAIM_DUE, RECLAIM_STATE } from "./jobs-table.ts";
 import * as CheckOps from "./check-ops.ts";
 import { parseResult, recordReport } from "./jobs-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
@@ -31,7 +33,6 @@ const KIND: { readonly [K in PackJobReport["kind"]]: K } = {
   index: "index",
   check: "check",
   reaches: "reaches",
-  removed: "removed",
   cover: "cover",
   mirror: "mirror",
 };
@@ -47,6 +48,18 @@ async function routePacks(
 ): Promise<Response> {
   const [segment, rest] = nextPathSegment(routing.path);
   if (segment === "reclaim" && isPathEnd(rest)) {
+    const { context } = access;
+    if (routing.request.method === "POST") {
+      requireService(opened(access), RECLAIM_DUE);
+      const now = Date.now();
+      context.storage.transactionSync(() => {
+        ReclaimOps.markReclaim(context.sql, now);
+      });
+      return Response.json(
+        ReclaimOps.state(context.sql, context.entity.repoId),
+        { status: 202 },
+      );
+    }
     if (routing.request.method !== "GET")
       throw new HttpError({
         status: 405,
@@ -54,7 +67,6 @@ async function routePacks(
         message: "Method not allowed",
       });
     requireService(opened(access), RECLAIM_STATE);
-    const { context } = access;
     return Response.json(ReclaimOps.state(context.sql, context.entity.repoId));
   }
   if (segment === "check") return routeCheck(access, routing, rest);

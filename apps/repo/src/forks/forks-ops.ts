@@ -117,13 +117,17 @@ async function snapshot(
   return context.storage.transactionSync(() => {
     const entity = context.entity;
     const networkId = ForksSql.setNetwork(context.sql, entity.repoId);
-    ForksSql.insertFork(context.sql, {
-      repoId: req.fork.repoId,
-      ownerId: req.fork.ownerId,
-      name: req.fork.name,
-      visibility: entity.visibility,
-      createdAt: now,
-    });
+    ForksSql.insertFork(
+      context.sql,
+      {
+        repoId: req.fork.repoId,
+        ownerId: req.fork.ownerId,
+        name: req.fork.name,
+        visibility: entity.visibility,
+        createdAt: now,
+      },
+      subject.accountId,
+    );
     RecordEvent.event(
       context,
       {

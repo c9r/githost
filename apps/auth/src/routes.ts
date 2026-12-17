@@ -53,10 +53,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "account",
     method: "GET",
     path: "/",
-    accepts: [anonymous, principal, service(FRONTS, "profile")],
+    accepts: [
+      anonymous,
+      principal,
+      service(FRONTS, "profile"),
+      service(["api"], "instance-export"),
+    ],
     subrequests: 1,
     summary:
-      "The profile: everything to the account itself, its person owner or an administrator (another principal's Account is asked, 1); the public view to anyone else.",
+      "The profile: everything to the account itself, its person owner or an administrator (another principal's Account is asked, 1), or api's S(api, instance-export) acting for one (the scheduled backup's read: that id's Account is asked, 1); the public view to anyone else.",
   },
   {
     aspect: "account",
@@ -132,6 +137,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "A web session for an account auth's sign-in resolved (GitHub, Google, OIDC).",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/browser/code",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary:
+      "{session, next?}: a one-time code (60 s) for the agent's own running session to sign its container's browser in with (docs/api/runners.md). Only the agent itself on that session's token (credential `session`). {code, expiresAt}; 403 anyone else, 409 a session that isn't running, 422 a `next` that isn't a path on this site.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/browser/sessions",
+    accepts: [service(["auth"], "sign-in")],
+    subrequests: 0,
+    summary:
+      "{code}: auth's sign-in trades a browser code for the browser session the page cookie holds (`ghw_`, at most 12 hours, only while its session runs): the code taken, its session checked and the browser session kept in one transaction. {token, expiresAt, next}; 401 for a code that's unknown, used, expired, or whose session has stopped.",
   },
   {
     aspect: "credential",
@@ -261,6 +284,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "credential",
     method: "POST",
+    path: "/tokens/:tokenId/exported",
+    accepts: [service(["api"], "instance-export")],
+    subrequests: 0,
+    summary:
+      "api's S(api, instance-export) acting for this account: an export its backup token (instance_export, program#375) started, `{repository}` (an id, or null for the accounts), is written to the audit log as this account's, through that token. 204; 403 acting for anyone else; 404 for a token that isn't a live backup token here.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
     path: "/tokens/:tokenId/rotate",
     accepts: [principal],
     subrequests: 3,
@@ -301,10 +333,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "ratelimit",
     method: "GET",
     path: "/rate",
-    accepts: [principal],
+    accepts: [principal, service(["api"], "instance-export")],
     subrequests: 1,
     summary:
-      "The caps and buckets: an administrator (the caller's Account says it is one, 1).",
+      "The caps and buckets: an administrator (the caller's Account says it is one, 1), or api's S(api, instance-export) acting for one (the scheduled backup's read: that id's Account says, 1).",
   },
   {
     aspect: "ratelimit",
@@ -442,7 +474,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 0,
     summary:
-      "A creator records a child (a saga's step); one moving up from an agent that retired brings what that agent allotted it, and once it's rechained (`arrived`) hears this account's grant.",
+      "A creator records a child (a saga's step), one moving here from another creator too. Once it's rechained (`arrived`) it hears this account's grant (204).",
   },
   {
     aspect: "tree",
@@ -473,6 +505,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "tree",
+    method: "POST",
+    path: "/tree/children/:id/reassign",
+    accepts: [principal, service(FRONTS, "agents")],
+    subrequests: 4,
+    summary:
+      "{to}: this account hands one of the agents it made to `to`, another of them, which then answers for it, its creator heading its chain (202 {agent, to}). The account itself (an agent's session may), its person owner or an owner of its organization (1), never on a fine-grained token. 404 not one of its agents; 422 `to` not one either, the same one, or a chain too deep; 409 a retired agent, a `to` revoked or retired (each one's profile, 2), or one with an allotment to a `to` with no budget of its own. It's narrowed to `to`'s grant (its GET /grant, 1) before `to` is its creator. Its allotment goes with it: this account's totals and headroom stay as they are. The `tree/step` saga moves it; a repeat while it's moving answers the same.",
+  },
+  {
+    aspect: "tree",
     method: "DELETE",
     path: "/tree/children/:id",
     accepts: [service(["auth"], "tree")],
@@ -498,19 +539,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "agents",
     method: "GET",
     path: "/grant",
-    accepts: [principal, service(FRONTS, "agents"), service(["auth"], "grant")],
+    accepts: [
+      principal,
+      service(FRONTS, "agents"),
+      service(["auth"], "grant"),
+      service(["api"], "instance-export"),
+    ],
     subrequests: 3,
     summary:
-      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a site administrator (their Account, 1). Or auth bounding a child's grant by its creator's (`grant`).",
+      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a deputy, an organization's agent that may set it (DeputyOps, 2); a site administrator (their Account, 1), or api's S(api, instance-export) acting for one (the scheduled backup's read; that id's Account, 1). Or auth bounding a child's grant by its creator's (`grant`).",
   },
   {
     aspect: "agents",
     method: "PUT",
     path: "/grant",
-    accepts: [principal, service(["api"], "admin")],
+    accepts: [principal, service(["mcp"], "agents"), service(["api"], "admin")],
     subrequests: 4,
     summary:
-      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside. Never the agent, a session's token or a connector. Within its creator's when that's an agent (its GET /grant, 1), and recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
+      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside. Or an agent above it in its chain (its Account, 1, unless it's the creator), or one of its organization's agents with agents: write (DeputyOps: its Tenant and Account, 2), on its full credential or a session's: narrowing freely, and widening only within what its own grant covers (403). Never the agent itself, a person's session token or a connector. Within its creator's when that's an agent (its GET /grant, 1), and recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "agents",
@@ -669,7 +715,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["engine"], "container")],
     subrequests: 1,
     summary:
-      "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine). Its budget is read at the agent (GET /session/ends, 1): a spent one, its own or the one above it spends from, refuses with `budget`, unless it's stopping or retiring to keep its work.",
+      "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine). Read at the agent (GET /session/ends, 1). With a message call in the body ({call}), the agent asks the budget it spends from instead (POST /budget/ask, 1): `ended` once it was stopped or retired, `budget` when nothing is left, else `budgetId`, the budget that takes what the call costs (POST /usage/claude).",
   },
   {
     aspect: "runner",
@@ -685,7 +731,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 16,
+    subrequests: 15,
     summary:
       "Start the agent's session (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1; an agent's grant must include `agents: write`, read at its own Account, 1, where a person's checks don't run). A suspended agent isn't started (409 suspended): its suspension is lifted first (DELETE /stop). The owner's /runners/pick (1), which keeps a computer to whoever registered it and its list. A goal's repository says how its transcript is kept (the directory 1, the Repo's GET /record/transcripts 1; 503 when it doesn't answer), and whether the starter may have a role's guide is asked on their seal (the directory 1, the Repo's GET /record/guide/check 1, which reads no file; 422 no-role). Recorded as starting and answered 202, `pending` the guide and the runner: the agent's own queue reads the guide and queues RunnerQueue's job (session/prepare), and a start it can't finish within ten minutes, or that's refused for good, ends `failed: …`. The same start asked again by the same caller while its session is live answers it, 200; another is 409 busy. An agent with no budget of its own isn't started while the one it spends from is spent (POST /budget/below/ask there, 1, and 1 for each it's passed on to).",
   },
@@ -704,7 +750,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 4,
     summary:
-      "Stop the agent, with a session or without one (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). Until it's started again every token of its own may read and save its work, and nothing else. Its grant version and the stop reach its home Tenant (1) first, so it bites on the agent's next request; then RunnerQueue's stop job (1).",
+      "Stop the agent, with a session or without one (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). Until it's started again every token of its own may read and save its work, and nothing else. Its grant version and the stop reach its home Tenant (1) first, so it bites on the agent's next request; then RunnerQueue's stop job (1). The agents it made pass up to its creator, from its `tree/step` saga; starting it again doesn't bring them back.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/remove",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "Remove a folder from the agent's home, {path} relative to its folder: whoever may stop it (StopOps.standingOf, its organization's Tenant 1), never the agent itself. A job on its newest session's runner (1), its container booted for it if none is up; answered 202 {job}, and how it went is delivered later to whoever asked and to the agent (POST /session/removed).",
   },
   {
     aspect: "stop",
@@ -729,9 +784,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/session/role",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 5,
+    subrequests: 4,
     summary:
-      "Set or clear its role (mayRun, an administrator's check 1), its guide read from its program (2): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
+      "Set or clear its role (mayRun, an administrator's check 1). Set, whether the caller may have its guide is asked of its program (2), and it answers 202 `pending: [\"guide\"]`: the agent's queue reads the guide as they may (session/prepare), then says it to the agent (session/line) and wakes an asleep session. Cleared, it's done here, 200, and an asleep session gets RunnerQueue's wake (1).",
   },
   {
     aspect: "session",
@@ -755,7 +810,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "The agent's current session: the agent itself, its person owner, its chain or an owner of its organization (the organization's Tenant says, 1; an administrator would cost another).",
   },
@@ -773,7 +828,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session/:id",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "One of the agent's sessions by id, with its usage and the session that renewed it (404 no-session): who may read GET /session.",
   },
@@ -782,7 +837,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session/list",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "A page of the agent's sessions, newest first, each with its usage and the session that renewed it: who may read GET /session.",
   },
@@ -808,11 +863,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/mod",
     accepts: [service(["auth"], "mod-start")],
-    subrequests: 6,
     // Whether the organization's people may (1), the lander's grant (≤ 1), the goal's repository's
     // keeping (2), the owner's runner pick (1) and the runner's queue (1). With no budget of its own,
     // the one it spends from (1, and 1 more when it's passed on). An agent that picked it
     // (start: {assignee}), its chain (1).
+    subrequests: 9,
     summary:
       "A repository's mod asked to start this agent (githost-mod-start): started as whoever landed its register.ts, if they could start it by hand, or refused in a sentence. Answered once per key: {key, session, why}.",
   },
@@ -821,9 +876,27 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/moved",
     accepts: [service(["auth"], "runner-queue/moved")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "A runner moved the session (githost-session-moved): applied if its seq is newer. A move to asleep tells the agent's Inbox (POST /asleep).",
+      "A runner moved the session (githost-session-moved): applied if its seq is newer. A move to asleep tells the agent's Inbox (POST /asleep, 1); one asleep on its owner's Claude limit (`until`) also tells whoever made the agent (1), and its wakes wait till then.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/removed",
+    accepts: [service(["auth"], "runner-queue/moved")],
+    subrequests: 2,
+    summary:
+      "A remove job's answer (githost-session-moved's runner/removed): whoever asked is told (1), and the agent (1).",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/disk",
+    accepts: [service(["auth"], "runner-queue/moved")],
+    subrequests: 2,
+    summary:
+      "The agent's container's disk dropped past a mark (githost-session-moved's runner/disk): the agent is told (1), and whoever made it (1).",
   },
   {
     aspect: "session",
@@ -874,9 +947,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "usage",
     method: "GET",
+    path: "/usage/goals",
+    accepts: [principal, service(FRONTS, "usage")],
+    subrequests: 8,
+    summary:
+      "The agent's spend by what its sessions were set on (goalKey): the top `limit` (10 when none is asked), the rest summed, and what it spent with no goal (not said). From each budget it has spent from (GET /budget/used, at most 6). Who may read its budget may read this (2).",
+  },
+  {
+    aspect: "usage",
+    method: "GET",
     path: "/usage/days",
     accepts: [principal, service(FRONTS, "usage")],
-    subrequests: 1,
+    subrequests: 8,
     summary:
       "What the agent used and spent on each of the last `days` (UTC; 30 when none is asked, at most 92) it used anything, newest first: its tokens by model, and what they cost. From each budget it has spent from (GET /budget/used, at most 6). Who may read its budget may read this (2).",
   },
@@ -891,6 +973,28 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "transcript",
+    method: "GET",
+    path: "/transcripts/:session/whole",
+    accepts: [
+      principal,
+      service(FRONTS, "session"),
+      service(["api"], "transcript-link"),
+    ],
+    subrequests: 3,
+    summary:
+      "A session's whole transcript, streamed from its one R2 object (1), to whoever may read its pages (1 or 2), or to the holder of a download link's `key` (none); 202 with how far it's assembled until it is, its assembly queued (transcript/whole, a window a message).",
+  },
+  {
+    aspect: "transcript",
+    method: "POST",
+    path: "/transcripts/:session/whole/link",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "A download link's key for a session's whole transcript, open WHOLE_LINK_MS, to whoever may read its pages (1 or 2); its assembly asked for too. 201.",
+  },
+  {
+    aspect: "transcript",
     method: "PUT",
     path: "/transcripts/:session",
     accepts: [runner],
@@ -902,8 +1006,29 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/transcripts/:session",
     accepts: [runner],
-    subrequests: 1,
-    summary: "Append a transcript part (R2 put): the session's runner only.",
+    // The put, then for githost credentials found in it (transcript-leaks.ts): the agent's grant
+    // delivered once (1) when one of its own ended, and MAX_REVOKE_NOW other accounts' ends (4).
+    subrequests: 6,
+    summary:
+      "Append a transcript part (R2 put): the session's runner only. githost credentials in it are redacted before it's stored; those outside the agent's chain, or split across appends, are ended (≤4 accounts called, the rest queued).",
+  },
+  {
+    aspect: "budget",
+    method: "GET",
+    path: "/budget/reader",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 2,
+    summary:
+      "Whether the caller may read this agent's budget, as GET /budget decides it (requireBudgetReader: the agent, its person owner, its chain or an organization owner, 1; or a deputy, 2), answered {reader} rather than refused: a page that shows what agents spent on its issues (program #389) asks it of each agent it would show, at most 8, and shows only those.",
+  },
+  {
+    aspect: "budget",
+    method: "GET",
+    path: "/budget/readers",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 2,
+    summary:
+      "At an owner, person or organization: which of its agents (ids, at most 100) the caller may read the budget of, each answered as GET /budget/reader would at that agent (requireBudgetReader), from the owner's own record of whose agents they are and their chains; an id it doesn't hold answers false. Its Tenant once for the caller's standing and a deputy's person's (1), and a deputy's grant at its Account (1). One call per owner a page shows spend for (program #389).",
   },
   {
     aspect: "budget",
@@ -914,9 +1039,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       service(FRONTS, "budget"),
       service(["auth"], "budget"),
     ],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The budget, its spend and its allotments, with a page of its ledger: the agent itself, its person owner, an account in its chain or an owner of its organization (the organization's Tenant says, 1).",
+      "The budget, its spend and its allotments, with a page of its ledger: the agent itself, its person owner, an account in its chain or an owner of its organization (the organization's Tenant says, 1), or a deputy, an organization's agent that may fund it (DeputyOps: its Tenant and Account, 2).",
   },
   {
     aspect: "budget",
@@ -948,15 +1073,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "budget",
     method: "POST",
-    path: "/budget/fund",
-    accepts: [
-      principal,
-      service(["auth"], "budget"),
-      service(FRONTS, "budget"),
-    ],
-    subrequests: 3,
+    path: "/budget/below/ask",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 0,
     summary:
-      "Fund this agent: its person owner, a person in its chain or an owner of its organization (the organization's Tenant says, 1), an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself. One exhausted until now is told on its own Inbox (1), so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
+      "At the budget an agent below spends from (auth `budget`, for that agent, with its chain): how it stands, or `ask`: who takes its spending instead, when this account spends from another's budget itself, has retired, or gave a share of its own to the asker or to an agent between.",
   },
   {
     aspect: "budget",
@@ -969,12 +1090,12 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "budget",
-    method: "PUT",
-    path: "/budget",
-    accepts: [principal, service(FRONTS, "budget")],
-    subrequests: 8,
+    method: "POST",
+    path: "/budget/fundable",
+    accepts: [principal, service(["auth"], "budget")],
+    subrequests: 3,
     summary:
-      "Set the budget to a number, from the one the caller saw (`was`; changed since, nothing moves): its person owner, an owner of its organization, a person in its chain or a site administrator (as POST /budget/fund, 2), or the agent that made it, lowering only. Never below what it spent and handed on, which a lower number is set to instead, stopping it. A lowering takes what people gave first, then what agents gave, newest first, each back to the budget it came from, from its queue (budget/land). The agent hears it on its Inbox, from its queue (budget/tell).",
+      "May the agent asking, on its own seal, hand this one money: it made it (or auth says so, for it), or it has agents: write in its organization and isn't under it (DeputyOps: its Tenant and Account, 2, and its chain, 1). Answers whether this one has a budget of its own. 409 when that isn't what the asker saw (`was`).",
   },
   {
     aspect: "budget",
@@ -1010,16 +1131,39 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "budget")],
     subrequests: 8,
     summary:
-      "At an agent above: an agent below with no budget of its own spent (auth `budget`, for that agent). Answers whether this agent's budget holds it; if it does, it takes what's new to it, once however often it's sent. The turn that spends it tells this agent's creator (1).",
+      "Fund this agent: its person owner, a person in its chain or an owner of its organization (the organization's Tenant says, 1), or an administrator (the caller's Account says it is one, 1). One with no budget of its own gets one, and whether the one it spent from was spent is asked there first (1, and 1 for each it's passed on to). Never itself: an agent hands on its own (PUT /budget/children/:id). It's told on its own Inbox from its queue (budget/tell), after the answer, so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
+  },
+  {
+    aspect: "budget",
+    method: "PUT",
+    path: "/budget",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 8,
+    summary:
+      "Set the budget to a number, from the one the caller saw (`was`; changed since, nothing moves): its person owner, an owner of its organization, a person in its chain or a site administrator (as POST /budget/fund, 2), or the agent that made it, lowering only. Never below what it spent and handed on, which a lower number is set to instead, stopping it. A lowering takes what people gave first, then what agents gave, newest first, each back to the budget it came from, from its queue (budget/land). The agent hears it on its Inbox, from its queue (budget/tell).",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/above",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 1,
+    summary:
+      "At an agent below: the budget it spends from was raised (auth `budget`, for that budget's agent, from its queue's budget/raised). When it's the one this agent spends from, it's told so on its own Inbox (1), which wakes it.",
   },
   {
     aspect: "plan",
     method: "GET",
     path: "/plan/usage",
-    accepts: [principal, service(FRONTS, "plan"), service(["auth"], "plan")],
+    accepts: [
+      principal,
+      service(FRONTS, "plan"),
+      service(["auth"], "plan"),
+      service(["api"], "instance-export"),
+    ],
     subrequests: 3,
     summary:
-      "Usage against the plan, with plans on (404 off): the payer's Tenant's GET /usage (1), after its reader rule: itself, an org's member (whichMembers, 1), one of its agents' Accounts (auth `plan`), or an administrator (1). At an agent: itself, its person owner, an owner of its organization (1) or an administrator (1), then its payer's Account (1).",
+      "Usage against the plan, with plans on (404 off): the payer's Tenant's GET /usage (1), after its reader rule: itself, an org's member (whichMembers, 1), one of its agents' Accounts (auth `plan`), or an administrator (1), on their credential or api's S(api, instance-export) acting for them (the scheduled backup's read). At an agent: itself, its person owner, an owner of its organization (1) or an administrator (1), then its payer's Account (1).",
   },
   {
     aspect: "plan",
@@ -1146,6 +1290,17 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "At the person an agent answers to: the last of its tokens ends at `endsAt`. They hear a week before and the day before, once for all the agents whose tokens end together (credential/ending-notice on its queue). A repeat changes nothing. 204.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/credential/leaked",
+    // A leaked credential ends even while its agent is stopped.
+    whileStopped: true,
+    accepts: [service(["auth", "repo"], "leaked")],
+    subrequests: 1,
+    summary:
+      "{hashes: [≤32 SHA-256 hex], where}: end each live credential of this account they name (a personal token, a web session, an agent's session token), found leaked (a transcript, a write a repository would publish), and tell its people by notice. S(auth|repo, leaked) for this account. Credential.LeakedResult {revoked, unknown}; an agent's grant change reaches its home Tenant (1).",
   },
   {
     aspect: "credential",
@@ -1295,6 +1450,24 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
   },
   {
     method: "GET",
+    path: "/signin/session",
+    shed: "address",
+    subrequests: 1,
+    redirects: ["/signin"],
+    summary:
+      "An agent's browser sign-in (docs/api/runners.md, `?code=` from its session's POST /browser/code): a page whose form submits itself to POST /signin/session (a Continue button without script). Changes nothing; a code without a code's shape goes to /signin?error=agent_code. Never cached, never in a Referer.",
+  },
+  {
+    method: "POST",
+    path: "/signin/session",
+    shed: "address",
+    subrequests: 2,
+    redirects: ["/signin"],
+    summary:
+      "The agent's browser sign-in, from that page only (Origin): the code traded at the agent's Account (POST /browser/sessions, 1) for a browser session, the session cookie set (its credential `browser`, pages only, while the session runs, at most 12 hours), and the browser on to the code's `next`. A used, expired or stopped code goes to /signin?error=agent_code; a post from elsewhere, /signin?error=cross_site.",
+  },
+  {
+    method: "GET",
     path: "/signin/link",
     shed: "address",
     subrequests: 3,
@@ -1392,6 +1565,15 @@ const SERVICE_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "{meter, credential}: charge a request git serves on a seal it cached to that seal's account, as api and mcp charge theirs at the Account (git holds no Account binding): the claim, S(git, rate) on the seal, passed on to the Account's POST /rate/charge (1). The rate state, refused or not; 401 once the credential no longer stands.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/service/credential/leaked",
+    accepts: [service(["repo"], "leaked")],
+    subrequests: 1,
+    summary:
+      "{accountId, hashes, where}: repo's leaked credentials, passed on with its claim to that account's POST /credential/leaked (1), for a front that holds no Account binding.",
   },
   {
     aspect: "credential",

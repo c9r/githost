@@ -797,6 +797,24 @@ mod tests {
         assert_eq!(u.capabilities, ["ofs-delta"]);
     }
 
+    /// A shallow clone's v2 fetch names its boundary and its haves, which the engine's have walk
+    /// stops at (a want below the boundary is sent): the same fields v0 fills.
+    #[test]
+    fn v2_fetch_from_a_shallow_clone() {
+        let mut b = Vec::new();
+        push_pkt(&mut b, b"command=fetch\n");
+        b.extend_from_slice(b"0001");
+        push_pkt(&mut b, format!("want {}\n", "a".repeat(40)).as_bytes());
+        push_pkt(&mut b, format!("shallow {}\n", "b".repeat(40)).as_bytes());
+        push_pkt(&mut b, format!("have {}\n", "b".repeat(40)).as_bytes());
+        push_pkt(&mut b, b"done\n");
+        b.extend_from_slice(FLUSH);
+        let u = upload_request_v2(&v2_request(&b).unwrap().args).unwrap();
+        assert_eq!(u.shallow, ["b".repeat(40)]);
+        assert_eq!(u.haves, ["b".repeat(40)]);
+        assert!(u.done && u.wants == ["a".repeat(40)]);
+    }
+
     #[test]
     fn concat_header() {
         let (c, h) = PackConcat::new(3);

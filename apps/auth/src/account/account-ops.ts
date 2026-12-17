@@ -56,7 +56,7 @@ function isId(value: unknown): value is number {
 }
 
 /** A request's JSON body, as unknown: 400 when it doesn't parse. */
-async function readJson(request: Request): Promise<unknown> {
+async function readJson(request: Request | Response): Promise<unknown> {
   try {
     return await request.json();
   } catch {
@@ -219,21 +219,52 @@ async function isSiteAdmin(access: Account.ContextAccess): Promise<boolean> {
   // An administrator's authority goes only with a full credential: a fine-grained token of theirs
   // is as narrow as it says, never an administrator's (rev-authority A1b).
   if (principal.token !== null) return false;
+  return await isSiteAdminId(access, principal.id);
+}
+
+/** Whether account `id` is a site administrator: this one's row, else one call to theirs. */
+async function isSiteAdminId(
+  access: Account.ContextAccess,
+  id: number,
+): Promise<boolean> {
   const { context } = access;
-  if (principal.id === context.entity.accountId)
-    return context.entity.siteAdmin;
+  if (id === context.entity.accountId) return context.entity.siteAdmin;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "site-admin",
     aud: ["auth"],
-    acting: { for: principal.id },
+    acting: { for: id },
     rid: access.rid,
   });
   const answer = await AccountClient.getSiteAdmin(
     { AccountDomain: context.env.AccountDomain, token },
-    { accountId: principal.id },
+    { accountId: id },
   );
   return answer.siteAdmin;
+}
+
+/**
+ * Is the caller a site administrator, for a read: as isSiteAdmin, or api's S(api, instance-export)
+ * acting `for` an administrator's id: a purpose of its own, so no other S(api, admin) api mints for
+ * an id (on any credential, a fine-grained token's included) ever opens these reads (rev-auth; A1b). That claim carries no seal of theirs: api sends it for the instance's
+ * scheduled backup, which holds no credential (api's admin/instance-export.ts), and for its reads
+ * alone. The id is held to the same test as a person's (their Account's row, 1), never taken on
+ * api's word. Only GET /, /rate, /grant and /plan/usage ask this, the reads whose rows take that
+ * claim; a write asks isSiteAdmin, which never counts it.
+ */
+async function isSiteAdminReading(
+  access: Account.ContextAccess,
+): Promise<boolean> {
+  const { caller } = access;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.iss !== "api" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.purpose !== "instance-export" ||
+    caller.opened.claims.acting.kind !== "for"
+  )
+    return await isSiteAdmin(access);
+  return await isSiteAdminId(access, caller.opened.claims.acting.id);
 }
 
 /** The caller is this account itself: 403 otherwise. */
@@ -345,10 +376,16 @@ function publicView(entity: Account.Val): Account.PublicView {
   };
 }
 
-/** A profile change: 422 on a field that isn't a string within its bound. */
+/**
+ * A profile change: 422 on a field that isn't a string within its bound. Each is kept trimmed: a
+ * space typed at either end isn't part of the name or the bio.
+ */
 function parseProfileChange(body: unknown): Account.ProfileChange {
   if (!isRecord(body)) throw invalid("Expected an object");
-  const { name, bio } = body;
+  const name =
+    typeof body["name"] === "string" ? body["name"].trim() : body["name"];
+  const bio =
+    typeof body["bio"] === "string" ? body["bio"].trim() : body["bio"];
   if (
     name !== undefined &&
     (typeof name !== "string" || name.length > MAX_NAME)
@@ -749,6 +786,7 @@ export {
   isRecord,
   isSelf,
   isSiteAdmin,
+  isSiteAdminReading,
   json,
   newAccount,
   parseCreateBody,

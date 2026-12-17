@@ -19,7 +19,12 @@ import {
 } from "@githost/github-shapes/pulls";
 import type { Team } from "@githost/github-shapes/orgs";
 import type { Account } from "@githost/github-shapes/users";
-import { mergePull as merge, readMergeBox } from "@githost/repo/merge-client";
+import { bypassWords } from "@githost/repo/merge-bypass";
+import {
+  mergePull as merge,
+  MergeRefusedError,
+  readMergeBox,
+} from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
 import { dequeue, enqueue, readQueue } from "@githost/repo/merge-queue-client";
 import type * as Merge from "@githost/repo/merge";
@@ -53,11 +58,9 @@ import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
 import {
   namesOf,
   notFound,
-  reachAsked,
   repoAndMentions,
   type MentionsIn,
   type Names,
-  type ReachAsked,
 } from "./names.ts";
 import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
@@ -132,7 +135,10 @@ function headOf(
   return { ref, owner, repo: base.name };
 }
 
-/** The ids a pull's shape names: its author, assignees, reviewers, and who merged or closed it. */
+/**
+ * The ids a pull's shape names: its author, assignees, reviewers, who merged or closed it, and
+ * who it's waiting on (`waiting_on.logins`).
+ */
 function accountIdsOf(p: Pulls.Stored | Pulls.Val): number[] {
   const i = p.issue;
   const actors = [
@@ -149,7 +155,12 @@ function accountIdsOf(p: Pulls.Stored | Pulls.Val): number[] {
         ? [a.accountId]
         : [a.accountId, a.ownerId],
   );
-  return [...actors, ...i.assignees, ...p.requestedReviewers];
+  return [
+    ...actors,
+    ...i.assignees,
+    ...p.requestedReviewers,
+    ...p.waitingOn.accounts,
+  ];
 }
 
 /**
@@ -642,8 +653,9 @@ function loginList(v: unknown, field: string): readonly string[] {
 
 /**
  * `PUT /repos/:owner/:repo/pulls/:number/merge {merge_method?, sha?, commit_title?,
- * commit_message?}`: GitHub's `{sha, merged, message}`. Repo answers a refusal with its status
- * (405 not mergeable, 409 the head moved). 2 calls.
+ * commit_message?}`: GitHub's `{sha, merged, message}`, 200. Refused as not mergeable, 405 with
+ * what blocks it (`merge_blockers`, as GET …/pulls/:n shows them) and the conflicting paths
+ * (`conflicts`); any other refusal is thrown with its status (409 the head moved). 2 calls.
  */
 export async function mergePull(
   deps: Deps,
@@ -655,16 +667,43 @@ export async function mergePull(
   const method =
     oneOf(b, "merge_method", ["merge", "squash", "rebase"] as const) ?? "merge";
   const d = await repoNamed(deps, owner, name);
-  const done = await merge(deps.collab, d.id, number, {
-    method,
-    sha: text(b, "sha"),
-    commitTitle: text(b, "commit_title"),
-    commitMessage: text(b, "commit_message"),
-  });
+  let done: Merge.Done;
+  try {
+    done = await merge(deps.collab, d.id, number, {
+      method,
+      sha: text(b, "sha"),
+      commitTitle: text(b, "commit_title"),
+      commitMessage: text(b, "commit_message"),
+    });
+  } catch (error) {
+    if (!(error instanceof MergeRefusedError)) throw error;
+    return {
+      status: error.status,
+      body: {
+        message: error.message,
+        merge_blockers: error.blockers.map((x) => ({
+          rule: x.rule,
+          reason: x.reason,
+          hint: x.hint,
+          scope: x.scope,
+        })),
+        ...(error.conflicts === undefined
+          ? {}
+          : { conflicts: error.conflicts }),
+      },
+    };
+  }
   return {
-    sha: done.oid,
-    merged: done.merged,
-    message: "Pull Request successfully merged",
+    status: 200,
+    body: {
+      sha: done.oid,
+      merged: done.merged,
+      message:
+        "Pull Request successfully merged" +
+        (done.bypass === null ? "" : ", " + bypassWords(done.bypass)),
+      // Ours: what of the base's rule the merger skipped, as the timeline's merge says it.
+      bypass: done.bypass,
+    },
   };
 }
 
@@ -698,9 +737,8 @@ export function lineCommentOf(c: unknown, field: string): WireLineComment {
 }
 
 /**
- * `POST /repos/:owner/:repo/pulls/:number/reviews {event?, body?, commit_id?, comments?, reach?}`: a
- * review, submitted with an event, else left pending. `reach` is ours, one ask for the body and
- * every comment. 3 calls.
+ * `POST /repos/:owner/:repo/pulls/:number/reviews {event?, body?, commit_id?, comments?}`: a
+ * review, submitted with an event, else left pending. 3 calls.
  */
 export async function createReview(
   deps: Deps,
@@ -723,11 +761,6 @@ export async function createReview(
     "PENDING",
   ] as const);
   const pending = event === undefined || event === "PENDING";
-  const reach = reachAsked(b["reach"]);
-  if (pending && reach !== undefined)
-    throw invalid(
-      "a pending review reaches no one: give reach when you submit it",
-    );
   const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
     body,
     ...comments.map((c) => c.body),
@@ -742,8 +775,8 @@ export async function createReview(
     comments:
       comments.length === 0
         ? undefined
-        : comments.map((c) => ({ ...c, ...told(c.body, reach) })),
-    ...told(body, reach),
+        : comments.map((c) => ({ ...c, ...told(c.body) })),
+    ...told(body),
   };
   const v = await submitReview(deps.collab, d.id, number, review);
   const names = await namesOf(deps, [], saidIds(v));
@@ -864,14 +897,7 @@ export async function createReviewComment(
   const reply = count(b, "in_reply_to");
   const comment =
     reply === undefined ? lineCommentOf(b, "comment") : replyOf(b, reply);
-  return await commentAs(
-    deps,
-    owner,
-    name,
-    number,
-    comment,
-    reachAsked(b["reach"]),
-  );
+  return await commentAs(deps, owner, name, number, comment);
 }
 
 /** A reply: its body, and the comment it answers; Repo puts it on that comment's line. */
@@ -893,14 +919,7 @@ export async function createReply(
   commentId: number,
   b: Body,
 ) {
-  return await commentAs(
-    deps,
-    owner,
-    name,
-    number,
-    replyOf(b, commentId),
-    reachAsked(b["reach"]),
-  );
+  return await commentAs(deps, owner, name, number, replyOf(b, commentId));
 }
 
 async function commentAs(
@@ -909,14 +928,13 @@ async function commentAs(
   name: string,
   number: number,
   comment: WireLineComment,
-  reach: ReachAsked | undefined,
 ) {
   const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
     comment.body,
   ]);
   const m = await commentOnLine(deps.collab, d.id, number, {
     ...comment,
-    ...mentionsIn(comment.body, reach),
+    ...mentionsIn(comment.body),
   });
   const names = await namesOf(deps, [], saidIds(m));
   return reviewCommentShape(shapingOf(deps, d, names), m);

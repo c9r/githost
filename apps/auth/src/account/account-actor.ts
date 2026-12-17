@@ -11,6 +11,7 @@ import * as SessionActor from "../session/session-actor.ts";
 import * as StreamActor from "../stream/stream-actor.ts";
 import * as TranscriptActor from "../transcript/transcript-actor.ts";
 import * as TreeActor from "../tree/tree-actor.ts";
+import * as UsageActor from "../usage/usage-actor.ts";
 import type * as Account from "./account.ts";
 
 type AccountMessage =
@@ -23,7 +24,8 @@ type AccountMessage =
   | SessionActor.Message
   | StreamActor.Message
   | TranscriptActor.Message
-  | TreeActor.Message;
+  | TreeActor.Message
+  | UsageActor.Message;
 
 const accountPolicies: Queue.Policies<AccountMessage> = {
   ...AgentsActor.policies,
@@ -36,6 +38,7 @@ const accountPolicies: Queue.Policies<AccountMessage> = {
   ...StreamActor.policies,
   ...TranscriptActor.policies,
   ...TreeActor.policies,
+  ...UsageActor.policies,
 };
 
 async function receiveAccountMessage(
@@ -55,6 +58,7 @@ async function receiveAccountMessage(
     case "budget/raised":
     case "budget/spend":
     case "budget/spent":
+    case "budget/tell":
       return await BudgetActor.receive(access, message);
     case "notice/page":
       return await NoticeActor.receive(access, message);
@@ -63,16 +67,22 @@ async function receiveAccountMessage(
     case "credential/ending":
     case "credential/ending-notice":
       return await CredentialActor.receive(access, message);
+    case "session/prepare":
     case "session/listed":
     case "session/line":
     case "session/stop":
+    case "session/waited":
+    case "session/retire":
       return await SessionActor.receive(access, message);
     case "stream/deliver":
       return await StreamActor.receive(access, message);
     case "tree/step":
       return await TreeActor.receive(access, message);
+    case "usage/goal":
+      return await UsageActor.receive(access, message);
     case "transcript/retention":
     case "transcript/merge":
+    case "transcript/whole":
       return await TranscriptActor.receive(access, message);
   }
 }

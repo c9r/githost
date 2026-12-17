@@ -5,10 +5,12 @@
 // - `GET /export/:id` → Manifest
 // - `DELETE /export/:id` → 204
 // - `GET /export/:id/tables/:table?after=n` → Page
+// - `GET /export/:id/keys/:part?after=` → the keys, by login (export-keys.ts)
 import { HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as ExportKeys from "./export-keys.ts";
 import * as ExportOps from "./export-ops.ts";
 
 const EXPORT_ID =
@@ -66,6 +68,21 @@ async function routeExport(
     method === "GET"
   )
     return json(await ExportOps.page(access, id, table, afterOf(new URL(url))));
+  if (
+    what === "keys" &&
+    table !== undefined &&
+    table !== "" &&
+    isPathEnd(end) &&
+    method === "GET"
+  )
+    return json(
+      await ExportKeys.exportPart(
+        access,
+        id,
+        table,
+        new URL(url).searchParams.get("after"),
+      ),
+    );
   return notFound();
 }
 

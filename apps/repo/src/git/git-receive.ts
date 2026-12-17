@@ -75,6 +75,7 @@ import {
   GIT_PUSH,
   opened,
   type ReceiveCommit,
+  type ReceiveStage,
   type ReceiveStart,
   type ReceiveStarted,
   type RefReport,
@@ -356,6 +357,12 @@ async function openReceive(
   const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
   const windowMs = pushWindowMs(req.declared);
   const exp = now + windowMs;
+  // An older RepoService's staged push (git.ts ReceiveStart.staged): its upload made here, as then,
+  // and owned by the receive from the transaction that records both.
+  const upload =
+    req.staged && !deletes
+      ? await context.env.packs.createMultipartUpload(`packs/${key}`)
+      : undefined;
   const recorded = (): PacksSql.Val[] =>
     context.storage.transactionSync(() => {
       // Not the hidden packs (clone-carries.md, step 2): what a push builds on is then always in a
@@ -425,6 +432,7 @@ async function openReceive(
     started: {
       id,
       notice: held.notice,
+      uploadId: upload?.uploadId ?? null,
       engine: {
         grant,
         scope,
@@ -435,7 +443,6 @@ async function openReceive(
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
         hooks: PushHooksJudge.specOf(hooks.registration),
         pathGrant: engineScopes(paths.scopes),
-        removed,
       },
       refused,
       bypass,
@@ -446,6 +453,38 @@ async function openReceive(
       hooks,
     },
   };
+}
+
+/**
+ * A push's pack outgrew what RepoService holds (push-via-r2.md): its upload, made now, and owned by
+ * the receive from the transaction that records it, so the receive's expiry aborts it. Asked only
+ * once RepoService has read past MAX_DIRECT, whatever git declared (at githost.ai's edge, a push
+ * comes with no length). 410 when the receive has ended, its upload aborted then. One R2 call.
+ */
+async function stageReceive(
+  access: Repo.ContextAccess,
+  req: ReceiveStage,
+): Promise<{ uploadId: string }> {
+  requireService(opened(access), GIT_PUSH);
+  const { context } = access;
+  const key = PacksSql.receiveKey(context.sql, req.id);
+  const ended = (): never => {
+    throw new HttpError({
+      status: 410,
+      type: "receive-ended",
+      message: "githost: this push's receive has ended; push again",
+    });
+  };
+  if (key === null) return ended();
+  const upload = await context.env.packs.createMultipartUpload(`packs/${key}`);
+  const kept = context.storage.transactionSync(() =>
+    PacksSql.setReceiveUpload(context.sql, req.id, upload.uploadId, Date.now()),
+  );
+  if (!kept) {
+    await upload.abort().catch(() => undefined);
+    return ended();
+  }
+  return { uploadId: upload.uploadId };
 }
 
 /**
@@ -476,7 +515,8 @@ async function commitReceive(
     bytes: o.bytes - reserved,
     use: "push",
   });
-  if (!more.ok) return applyReceive(access, req, overLimitWords(more));
+  if (!more.ok)
+    return applyReceive(access, req, overLimitWords(more));
   const report = applyReceive(access, req);
   PacksActor.enqueueSettleOf(
     context.sql,
@@ -500,7 +540,22 @@ function applyReceive(
   const { context } = access;
   const { sql } = context;
   const subject = subjectOf(access);
+  /** The receive's pack key, once it's taken. */
+  let stagedKey: string | undefined;
   return context.storage.transactionSync((): Report => {
+    const report = applyIn();
+    // A pack written to R2 before the engine saw it is there whatever the engine answered: garbage
+    // unless this commit listed it, in this same transaction, so no refusal, duplicate or early end
+    // leaves an object nothing names. A reason given on the way (a refusal's) stays.
+    if (
+      req.staged &&
+      stagedKey !== undefined &&
+      !PacksSql.isRecorded(sql, stagedKey)
+    )
+      PacksSql.insertGarbage(sql, stagedKey, "not taken", Date.now());
+    return report;
+  });
+  function applyIn(): Report {
     const now = Date.now();
     // The engine retired the grant's forget keys before it checked anything, whatever it answered.
     if (req.outcome.kind === "received")
@@ -514,6 +569,7 @@ function applyReceive(
         WINDOW_PASSED,
         tookTooLong(),
       );
+    stagedKey = receive.packKey;
     const end = (
       reason: string,
       rest: string,
@@ -673,20 +729,21 @@ function applyReceive(
       subject.login,
       claims !== undefined && "session" in claims ? claims.session : null,
     );
+    // The ref log names a job's push github-actions[bot] (can()'s act); what follows (events, pulls'
+    // provenance, overlap lines) is for an account, and a job is none.
     const actor: Repo.Actor | null =
       subject.accountId === null
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const write: Refs.Write = {
-      by: actor,
-      kind: subject.kind === "agent" ? "agent" : "user",
+      act: req.act,
       reason: "push",
       session,
       // Not when a ref was refused: it may be the one that would have been chosen, and the engine
       // looked for the hooks there.
       choosesDefault:
         req.choosesDefault && req.refused.length + refusals.length === 0,
-      login: subject.login,
+      login: writer.login,
       // Every ref going was checked whole against its pusher's paths (updateRefusal).
       accepted: true,
       // Its check saw no hidden pack.
@@ -809,6 +866,12 @@ function applyReceive(
               // Why it moved, as the ref log says it (the feed reads it).
               reason: write.reason,
               session,
+              // Provenance (the push webhook's): the pusher's kind and chain, and the pack's
+              // trailer sessions (≤20, the engine's; `sessionsTruncated`: it had more).
+              kind: Acts.kindOf(write.act),
+              chain: [...write.act.chain],
+              ...(o.sessions.length === 0 ? {} : { sessions: [...o.sessions] }),
+              ...(o.sessionsTruncated ? { sessionsTruncated: true } : {}),
               ...(fanout.runless.has(u.name) ? { workflowsSkipped: true } : {}),
             },
           },
@@ -880,8 +943,14 @@ function applyReceive(
         PacksSql.insertGarbage(sql, receive.packKey, "no ref applied", now);
       PacksActor.enqueueSettle(context, receive, 0);
     }
-    // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
-    const told = OverlapOps.pushLines(context, applied, actor, now);
+    // Other work on the paths this push changed, its branches' and its pull requests', for the
+    // pusher now (local SQL, ≤ 5 lines).
+    const told = OverlapOps.pushLines(
+      context,
+      [...applied, ...proposed.heads],
+      actor,
+      now,
+    );
     const ignored =
       o.sessionsIgnored === 0
         ? []
@@ -921,7 +990,7 @@ function applyReceive(
       ...(told.link === null ? {} : { link: told.link }),
       ...(links.length === 0 ? {} : { links }),
     };
-  });
+  }
 }
 
 /**
@@ -954,10 +1023,15 @@ function keptLinks(
   ];
 }
 
-/** What a push's refs/for refs did: each ref's report, a link per pull, and how many took. */
+/**
+ * What a push's refs/for refs did: each ref's report, a link per pull, and how many took. `heads`:
+ * each pull's own ref (refs/pull/<n>/head) at the pushed commit, with the paths the engine found
+ * for its refs/for ref, so the push's overlap lines (OverlapOps.pushLines) tell of the proposal too.
+ */
 interface ProposedAll {
   readonly refs: readonly RefReport[];
   readonly links: { text: string; path: string }[];
+  readonly heads: readonly Refs.Command[];
   readonly opened: number;
 }
 
@@ -977,15 +1051,18 @@ function proposeAll(
   now: number,
 ): ProposedAll {
   const acting = pusherOf(access, write);
-  if (proposing.length === 0) return { refs: [], links: [], opened: 0 };
+  if (proposing.length === 0)
+    return { refs: [], links: [], heads: [], opened: 0 };
   if (refuseAll || acting === null)
     return {
       refs: proposing.map((c) => ({ ref: c.ref, error: "atomic push failed" })),
       links: [],
+      heads: [],
       opened: 0,
     };
   const refs: RefReport[] = [];
   const links: { text: string; path: string }[] = [];
+  const heads: Refs.Command[] = [];
   for (const c of proposing) {
     const target = Pulls.proposalTarget(c.ref);
     if (target === null) {
@@ -1027,6 +1104,12 @@ function proposeAll(
           ")",
         path: "/pull/" + String(done.number),
       });
+      heads.push({
+        name: "refs/pull/" + String(done.number) + "/head",
+        old: ZERO_OID,
+        new: c.new,
+        changed: facts.changed.get(c.ref) ?? null,
+      });
     } catch (error) {
       if (!(error instanceof HttpError) || error.status >= 500) throw error;
       refs.push({
@@ -1035,7 +1118,7 @@ function proposeAll(
       });
     }
   }
-  return { refs, links, opened: links.length };
+  return { refs, links, heads, opened: links.length };
 }
 
 /** The receive a commit is for (RepoService sets it): lets the commit present its start's claim. */
@@ -1103,6 +1186,7 @@ export {
   refCheck,
   REVIEWS_NOT_YET,
   roleOnce,
+  stageReceive,
   startReceive,
   TOO_MANY_UPDATES,
   tookTooLong,

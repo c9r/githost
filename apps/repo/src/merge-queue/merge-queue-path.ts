@@ -17,6 +17,8 @@ interface GroupAsk {
   readonly method: Pulls.MergeMethod;
   readonly message: string;
   readonly enqueuer: Repo.Actor;
+  /** The act that entered it. */
+  readonly by: Acts.Def;
 }
 
 /**
@@ -25,7 +27,12 @@ interface GroupAsk {
  * failed (counted as an attempt). A transient failure may also throw: the queue retries the step.
  */
 type GroupAnswer =
-  | { readonly ok: true; readonly oid: Repo.Oid }
+  | {
+      readonly ok: true;
+      readonly oid: Repo.Oid;
+      /** The enqueuer's login, as the directory named it for the build: the group ref's ref log names them. */
+      readonly login: string | null;
+    }
   | { readonly ok: false; readonly conflict: readonly string[] }
   | {
       readonly ok: false;
@@ -86,7 +93,8 @@ interface QueuePath {
   writeRefs(
     access: Repo.ContextAccess,
     writes: readonly RefWrite[],
-    by: Repo.Actor,
+    /** The enqueuer's, with the login the build found. */
+    act: Acts.Def,
   ): void;
 }
 
@@ -110,8 +118,8 @@ const domainPath: QueuePath = {
   group: (access, ask) => MergePath.queueGroup(access, ask),
   prepareLand: (access, ask) => MergePath.queuePrepareLand(access, ask),
   applyLand: (access, ask) => MergePath.queueApplyLand(access, ask),
-  writeRefs: (access, writes, by) => {
-    MergePath.queueWriteRefs(access, writes, by);
+  writeRefs: (access, writes, by, login) => {
+    MergePath.queueWriteRefs(access, writes, by, login);
   },
 };
 

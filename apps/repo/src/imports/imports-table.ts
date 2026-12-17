@@ -86,9 +86,9 @@ const IMPORTS_OBJECT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/imports/:id/commit",
     accepts: API,
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      "Each update authorized (can()'s reach, the Tenant's role once), then the receive's commit in one transaction, all or nothing.",
+      "Each update authorized (can()'s reach, the Tenant's role once), then the receive's commit in one transaction, all or nothing. When the engine found githost credentials, the owner's login (the directory, 1) and their hashes on githost-credential-leaked (one sendBatch, 1).",
   },
 ];
 

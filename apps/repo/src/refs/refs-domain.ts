@@ -16,7 +16,9 @@
 // `GET /refs/kept` and `POST /refs/kept/:seq/restore`: kept tips (refs-sql.ts), the undo for a
 // deletion or a force push, for RESTORE_WINDOW_DAYS. `POST /refs/kept/expire` (api's `kept-expire`
 // seal): an administrator's expiry of them now (RefsSql.askExpireKept), the gateway's
-// /api/admin/repos/:r/kept/expire.
+// /api/admin/repos/:r/kept/expire. An expiry isn't a removal of commits: what the last scan found
+// reachable through the tips may still be read by its SHA until the next scan, which it brings
+// forward (ReclaimOps.noteExpired). Taking a commit out at once is the removals flow (removal-ops.ts).
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import { skipParam } from "@githost/lib/page-skip";
@@ -489,6 +491,7 @@ async function routeRefs(
   const items = RefsSql.selectMany(access.context.sql, {
     prefix: url.searchParams.get("prefix") ?? "",
     after: url.searchParams.get("after") ?? "",
+    descending: url.searchParams.get("order") === "desc",
     limit,
     skip: skipParam(url),
   });

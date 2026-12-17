@@ -1,0 +1,35 @@
+---
+/**
+ * A group's or a column's name as a heading draws it: an option's color dot, an assignee's mark,
+ * the name, an iteration's dates (and "Current" for the current one), then the count.
+ *
+ * @example <HeadingName heading={group} count={group.count} />
+ */
+import type { Heading } from "@githost/repo/projects";
+import IdentityMark from "../IdentityMark.astro";
+import OptionDot from "./OptionDot.astro";
+import { iterationWords } from "../../lib/projects/rows";
+
+interface Props {
+  heading: Heading;
+  count: number;
+}
+const { heading: h, count } = Astro.props;
+---
+<span class="pj-hn">
+  {h.color !== null && <OptionDot color={h.color} />}
+  {h.person !== null && <IdentityMark name={h.person.login} kind={h.person.type} size={20} />}
+  <span class="pj-hn-name">{h.name}</span>
+  {h.iteration !== null && (
+    <span class="pj-hn-dates">{iterationWords(h.iteration.startDate, h.iteration.duration)}{h.iteration.current && <span class="pj-hn-now">Current</span>}</span>
+  )}
+  <span class="pj-hn-count">{count}</span>
+</span>
+<style>
+  .pj-hn { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); min-width: 0; }
+  .pj-hn > :global(.pj-dot), .pj-hn > :global(.mark) { align-self: center; }
+  .pj-hn-name { overflow-wrap: anywhere; }
+  .pj-hn-dates { display: inline-flex; gap: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); white-space: nowrap; }
+  .pj-hn-now { color: var(--fg-accent); font-weight: var(--fw-medium); }
+  .pj-hn-count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+</style>

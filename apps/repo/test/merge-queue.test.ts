@@ -146,6 +146,8 @@ interface FakeCalls {
   groups: Path.GroupAsk[];
   lands: Path.LandAsk[];
   refs: Path.RefWrite[];
+  /** The login each writeRefs named for the ref log. */
+  logins: (string | null)[];
 }
 
 /** A MergePath answering groups in turn from `groups`, and landings with `verdict`. */
@@ -183,8 +185,9 @@ function fakePath(
       });
       return "ok";
     },
-    writeRefs: (_a, writes) => {
+    writeRefs: (_a, writes, act) => {
       calls.refs.push(...writes);
+      calls.logins.push(act.login);
     },
   };
 }
@@ -267,7 +270,7 @@ describe("merge queue: entering", () => {
     const out = await withCollab((access) => {
       world(access);
       const n = open(access, "a", G1);
-      const calls = { groups: [], lands: [], refs: [] };
+      const calls = { groups: [], lands: [], refs: [], logins: [] };
       const path = fakePath([], LANDS, calls);
       const none = thrown(() =>
         MergeQueueOps.enqueue(access, path, owner, n, {}, T0),
@@ -305,7 +308,7 @@ describe("merge queue: entering", () => {
       protect(access, config);
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
-      const calls = { groups: [], lands: [], refs: [] };
+      const calls = { groups: [], lands: [], refs: [], logins: [] };
       const path = fakePath([], LANDS, calls);
       const first = MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       const second = MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
@@ -331,6 +334,36 @@ describe("merge queue: entering", () => {
     expect(out.timeline).toEqual(["merge_queue.added", "merge_queue.added"]);
   });
 
+  it("keeps the act that entered it with its entry, and builds its group as it", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40), login: "mona" }],
+        LANDS,
+        calls,
+      );
+      const agent: MergeQueueOps.Enterer = {
+        acting: acting(AGENT, "write", OWNER),
+        bypass: false,
+        version: 3,
+      };
+      MergeQueueOps.enqueue(access, path, agent, a, {}, T0);
+      await drain(access, path, 1);
+      return {
+        entry: entryAct(access, a)?.chain,
+        group: calls.groups.map((g) => g.by.chain),
+        logins: calls.logins,
+      };
+    });
+    expect(out.entry).toEqual([OWNER]);
+    expect(out.group).toEqual([[OWNER]]);
+    // The group's ref is written naming the enqueuer the build looked up (githost#18).
+    expect(out.logins[0]).toBe("mona");
+  });
+
   it("lists each pull's place in its base's queue, in one read, and its revision", async () => {
     const out = await withCollab((access) => {
       world(access);
@@ -338,7 +371,12 @@ describe("merge queue: entering", () => {
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
       const c = open(access, "c", G1);
-      const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
+      const path = fakePath([], LANDS, {
+        groups: [],
+        lands: [],
+        refs: [],
+        logins: [],
+      });
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       MergeQueueOps.enqueue(access, path, owner, b, {}, T0 + 1);
       const listed = MergeQueueOps.listedEntries(access, [b, c]);
@@ -390,8 +428,12 @@ describe("merge queue: entering", () => {
       protect(access, config);
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
-      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
-      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40), login: "mona" }],
+        LANDS,
+        calls,
+      );
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       // a's group builds; a waits on checks it doesn't need, so it lands... stop before that:
       // b jumps while a's group exists.
@@ -670,11 +712,57 @@ describe("a retired agent's work handed back (POST /hand-back)", () => {
       });
     });
   });
+  it("hand-back passes over an item it can't write, taking only the agent off it, and hands the rest", async () => {
+    await withCollab(async (base) => {
+      const access = withRoles(base, [], []);
+      world(access);
+      const { sql } = access.context;
+      const open1 = (title: string): number =>
+        IssuesOps.openIssue(
+          access,
+          acting(OTHER, "write", OWNER),
+          { create: { title }, mentions: [] },
+          T0,
+        ).number;
+      const bad = open1("Refuses every write");
+      const good = open1("Takes the hand-back");
+      IssuesSql.insertAssignee(sql, bad, AGENT, ActsSql.put(sql, ASKED));
+      IssuesSql.insertAssignee(sql, good, AGENT, ActsSql.put(sql, ASKED));
+      // Whatever refuses the write (seen live: updateIssue under setAssignees threw on one issue,
+      // and every retry of the retirement failed the same way, about once a second).
+      sql.exec(
+        "CREATE TRIGGER refuse_bad BEFORE UPDATE ON issues WHEN old.number = " +
+          String(bad) +
+          " BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      );
+      const body = {
+        agentId: AGENT,
+        ownerId: OWNER,
+        to: { accountId: PERSON, ownerId: OWNER, chain: [OWNER] },
+      };
+      expect(await AgentWorkOps.handBack(access, body, T0 + 1)).toEqual({
+        handed: 1,
+        unreached: 2,
+        more: false,
+      });
+      // The good one went as ever; the bad one's savepoint rolled back whole (no event), and the
+      // agent was only taken off it, so a repeat doesn't find it again.
+      expect(IssuesSql.selectAssignees(sql, good)).toEqual([]);
+      expect(said(access, good, "unassigned")).toBeDefined();
+      expect(IssuesSql.selectAssignees(sql, bad)).toEqual([]);
+      expect(said(access, bad, "unassigned")).toBeUndefined();
+      expect(await AgentWorkOps.handBack(access, body, T0 + 2)).toEqual({
+        handed: 0,
+        unreached: 0,
+        more: false,
+      });
+    });
+  });
 });
 
 describe("merge queue: building and landing", () => {
   it("builds each group on the one ahead and lands them in order through MergePath", async () => {
-    const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+    const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
     const out = await withCollab(async (access) => {
       world(access);
       protect(access, config);
@@ -682,8 +770,8 @@ describe("merge queue: building and landing", () => {
       const b = open(access, "b", G2);
       const path = fakePath(
         [
-          { ok: true, oid: "3".repeat(40) },
-          { ok: true, oid: "4".repeat(40) },
+          { ok: true, oid: "3".repeat(40), login: "mona" },
+          { ok: true, oid: "4".repeat(40), login: "mona" },
         ],
         LANDS,
         calls,
@@ -723,7 +811,7 @@ describe("merge queue: building and landing", () => {
   });
 
   it("sends the Tenant each pull's queue entry as each step changes how it shows, and none once it lands", async () => {
-    const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+    const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
     const out = await withCollab(async (access) => {
       world(access);
       protect(access, config);
@@ -731,8 +819,8 @@ describe("merge queue: building and landing", () => {
       const b = open(access, "b", G2);
       const fake = fakePath(
         [
-          { ok: true, oid: "3".repeat(40) },
-          { ok: true, oid: "4".repeat(40) },
+          { ok: true, oid: "3".repeat(40), login: "mona" },
+          { ok: true, oid: "4".repeat(40), login: "mona" },
         ],
         LANDS,
         calls,
@@ -746,12 +834,18 @@ describe("merge queue: building and landing", () => {
             ask.groupHead,
             "refs/heads/" + ask.base,
           );
-          PullsOps.recordMerged(on, acting(OWNER, "admin"), ask.number, {
-            at: T0,
-            by: ask.enqueuer,
-            oid: ask.groupHead,
-            method: ask.method,
-          });
+          PullsOps.recordMerged(
+            on,
+            acting(OWNER, "admin"),
+            ask.number,
+            {
+              at: T0,
+              by: ask.enqueuer,
+              oid: ask.groupHead,
+              method: ask.method,
+            },
+            null,
+          );
           return "ok";
         },
       };
@@ -780,7 +874,7 @@ describe("merge queue: building and landing", () => {
   });
 
   it("starts CI on each group it builds, as its enqueuer and with no push event, and cancels it when the group goes", async () => {
-    const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+    const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
     const out = await withCollab(async (access) => {
       const { sql } = access.context;
       const dispatches = () =>
@@ -799,7 +893,11 @@ describe("merge queue: building and landing", () => {
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
       const path = fakePath(
-        ["3", "4", "5"].map((c) => ({ ok: true, oid: c.repeat(40) })),
+        ["3", "4", "5"].map((c) => ({
+          ok: true,
+          oid: c.repeat(40),
+          login: "mona",
+        })),
         LANDS,
         calls,
       );
@@ -869,7 +967,7 @@ describe("merge queue: building and landing", () => {
       protect(access, config);
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
-      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
       const path = fakePath(
         [],
         { ok: true, acting: owner.acting, bypass: false },
@@ -902,9 +1000,9 @@ describe("merge queue: building and landing", () => {
       world(access);
       protect(access, config);
       const a = open(access, "a", G1);
-      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
       const path = fakePath(
-        [{ ok: true, oid: "3".repeat(40) }],
+        [{ ok: true, oid: "3".repeat(40), login: "mona" }],
         {
           ok: false,
           refused: "paths",
@@ -958,7 +1056,7 @@ describe("merge queue: building and landing", () => {
       protect(access, config);
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
-      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
       const path = fakePath(
         [
           { ok: false, conflict: ["src/a.ts", "src/b.ts"] },
@@ -988,8 +1086,12 @@ describe("merge queue: building and landing", () => {
       world(access);
       protect(access, config, ["ci/test"]);
       const a = open(access, "a", G1);
-      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
-      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40), login: "mona" }],
+        LANDS,
+        calls,
+      );
       // The pull's own required checks keep it out until they pass at its head, as main kept it.
       const entry = () =>
         thrown(() => MergeQueueOps.enqueue(access, path, owner, a, {}, T0));
@@ -1056,7 +1158,7 @@ describe("merge queue: what moves under it", () => {
       protect(access, config);
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
-      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
       const path = fakePath([], LANDS, calls);
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
@@ -1116,9 +1218,13 @@ describe("merge queue: what moves under it", () => {
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
       passing(access, G1, G2);
-      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
       const path = fakePath(
-        ["6", "7", "8", "9"].map((c) => ({ ok: true, oid: c.repeat(40) })),
+        ["6", "7", "8", "9"].map((c) => ({
+          ok: true,
+          oid: c.repeat(40),
+          login: "mona",
+        })),
         LANDS,
         calls,
       );
@@ -1170,7 +1276,12 @@ describe("merge queue: what moves under it", () => {
       world(access);
       protect(access, config);
       const a = open(access, "a", G1);
-      const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
+      const path = fakePath([], LANDS, {
+        groups: [],
+        lands: [],
+        refs: [],
+        logins: [],
+      });
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       MergeQueueOps.tick(access, path, "main", T0 + 1, T0 + 1);
       return MergeQueueSql.selectEntry(access.context.sql, a)?.state;
@@ -1222,7 +1333,12 @@ describe("merge queue: judged as things stand", () => {
       const a = open(access, "a", "4".repeat(40));
       const b = open(access, "b", "5".repeat(40));
       passing(access, "4".repeat(40), "5".repeat(40));
-      const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
+      const path = fakePath([], LANDS, {
+        groups: [],
+        lands: [],
+        refs: [],
+        logins: [],
+      });
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
       // Both groups built, and both failed: b's group contains a's change.
@@ -1248,13 +1364,17 @@ describe("merge queue: judged as things stand", () => {
   });
 
   it("re-reads the group's checks at landing: one that reran after passing holds it back", async () => {
-    const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+    const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
     const out = await withCollab(async (access) => {
       world(access);
       protect(access, config, ["ci/test"]);
       const a = open(access, "a", G1);
       passing(access, G1);
-      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40), login: "mona" }],
+        LANDS,
+        calls,
+      );
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       await drain(access, path, 1);
       // Passed once (as a check's success would settle it), then the check reran: none now.
@@ -1274,7 +1394,7 @@ describe("merge queue: judged as things stand", () => {
   });
 
   it("waits at landing for code owners on the base's new tip, then lands when they're worked out", async () => {
-    const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+    const calls: FakeCalls = { groups: [], lands: [], refs: [], logins: [] };
     const owners = {
       file: "CODEOWNERS",
       sets: [],
@@ -1298,8 +1418,8 @@ describe("merge queue: judged as things stand", () => {
       }
       const path = fakePath(
         [
-          { ok: true, oid: "3".repeat(40) },
-          { ok: true, oid: "4".repeat(40) },
+          { ok: true, oid: "3".repeat(40), login: "mona" },
+          { ok: true, oid: "4".repeat(40), login: "mona" },
         ],
         LANDS,
         calls,
@@ -1336,7 +1456,12 @@ describe("merge queue: judged as things stand", () => {
       world(access);
       protect(access, config);
       const a = open(access, "a", G1);
-      const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
+      const path = fakePath([], LANDS, {
+        groups: [],
+        lands: [],
+        refs: [],
+        logins: [],
+      });
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       const states: (string | undefined)[] = [];
       for (let i = 0; i < 3; i += 1) {
@@ -1358,7 +1483,12 @@ describe("merge queue: judged as things stand", () => {
       protect(access, config);
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
-      const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
+      const path = fakePath([], LANDS, {
+        groups: [],
+        lands: [],
+        refs: [],
+        logins: [],
+      });
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
       // Both stalled on their last try: a's removal resets b, which starts over.

@@ -1,0 +1,291 @@
+// The Project Domain's routes, within its object `p<id>` (projects.ts). The fronts call them on the
+// caller's seal, or none for a stranger; the Project decides who may (projects-ops.ts). Its owner's
+// Tenant alone constructs one. Bounds: the owner's Tenant for the caller's standing (1), and per
+// route what more it reaches: an item's Repo, the directory.
+import {
+  anonymous,
+  principal,
+  service,
+  type Route,
+} from "@githost/lib/route-table";
+
+/** The owner's Tenant making the Project it just numbered. */
+const CONSTRUCT = service(["repo"], "projects");
+
+/** An item's Repo telling it its issue changed (project-items-ops.ts). */
+const FACTS = service(["repo"], "project-facts");
+
+const READ = [anonymous, principal];
+const WRITE = [principal];
+
+const PROJECTS_ROUTES: readonly Route[] = [
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/",
+    accepts: [CONSTRUCT],
+    subrequests: 1,
+    summary:
+      "Projects.ProjectCreate: the Project its owner's Tenant numbered, with GitHub's built-in fields. 201 Projects.ProjectVal; 409 once made. The directory's counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.ProjectView: the Project, the caller's role, its items and fields counted. The owner's Tenant for the caller's standing (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "Projects.ProjectPatch (updateProjectV2; an admin's, closing a writer's too) → the Project. The Tenant (1), the directory's row: title, visibility, state, description and readme (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "deleteProjectV2 (an admin's) → Projects.ProjectView as it was; the object is emptied. The Tenant (1), a folder's repository letting go of it, judged on the person's paths (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/links/:repoId(\\d+)",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "linkProjectV2ToRepository (an admin's, for a repository the caller reads). 204. The Tenant (1), the Repo's GET / (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/links/:repoId(\\d+)",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "unlinkProjectV2FromRepository (an admin's). 204. The Tenant (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/folder",
+    accepts: WRITE,
+    subrequests: 4,
+    summary:
+      "githost's own: the Project becomes the board of folder {repoId, path} (an admin's; the folder's repository takes contents:write within the person's paths, 403 else) → Projects.ProjectVal. Its items' writers are then held to the folder (the path rule). The Tenant (1), a folder's repository judging the write on the person's paths (1) when its own Repo doesn't, the new folder's Repo (1), the old one's (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/folder",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "githost's own: the Project is no folder's board → Projects.ProjectVal. The Tenant (1), the old folder's Repo (1), the directory (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/fields",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Every field in order (≤ 50): Projects.FieldVal[]. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/fields",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "Projects.FieldCreate (a writer's) → 201 the field. 422 for a name taken, past 50 fields, or a single select without options. The Tenant (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/fields/:fieldId(\\d+)",
+    accepts: READ,
+    subrequests: 1,
+    summary: "One field. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/fields/:fieldId(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.FieldPatch (a writer's): renamed, options or iterations replaced; values naming one gone are cleared. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/fields/:fieldId(\\d+)",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "A custom field and its values go (a writer's) → the field as it was. The Tenant (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/items",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "A page of items in order (?first ≤ 100, ?after the last page's cursor, ?archived=no|yes|all): Projects.Page<ItemVal>. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/items",
+    accepts: WRITE,
+    subrequests: 4,
+    summary:
+      "Projects.ItemAdd (a writer's, for an issue or pull request the caller reads) → 201 the item, or the one it already is. 422 for an issue file. The Tenant (1), the Repo's POST /project-items/:n, which reads the issue and records the membership (1), the directory's logins (1), its counts (1). One it already is: the Tenant (1), the Repo's GET /issues/:n (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/drafts",
+    accepts: WRITE,
+    subrequests: 3,
+    summary:
+      "Projects.DraftAdd (a writer's) → 201 the draft's item. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/items/:itemId(\\d+)",
+    accepts: READ,
+    subrequests: 1,
+    summary: "One item with its values. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/items/:itemId(\\d+)",
+    accepts: WRITE,
+    subrequests: 4,
+    summary:
+      "Projects.ItemPatch (a writer's): values set or cleared, archived or not, a draft's title and body; for githost's web a move in the same write and `expect` → Projects.ChangedItem (the item, and what it changed as it was), or 409 conflict with the item now. The Tenant (1), a folder's repository judging the write on the person's paths (1), the directory's counts when archiving (1), an issue's Repo told its Status when Status changed (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/items/:itemId(\\d+)/position",
+    accepts: WRITE,
+    subrequests: 2,
+    summary:
+      "Projects.ItemMove {after: item id | null, expect} (updateProjectV2ItemPosition; a writer's) → Projects.ChangedItem, or 409 conflict. The Tenant (1), a folder's repository judging the write on the person's paths (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/items/:itemId(\\d+)",
+    accepts: WRITE,
+    subrequests: 4,
+    summary:
+      "The item goes, with its values (a writer's). 204; from a folder's Project, 403 unless the person's paths cover its folder (the path rule). The Tenant (1), an issue's Repo forgetting the membership first (1), the directory's counts (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PUT",
+    path: "/items/facts",
+    accepts: [FACTS],
+    subrequests: 1,
+    summary:
+      "Projects.FactsTold, from an item's Repo (S(repo, project-facts)): the item's copy of its issue or pull request told again, and GitHub's default workflows (closed or merged → Status Done, from open). → {itemId}; 404 when the Project or its item for the issue is gone. The directory's logins (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedViews: every view, in order (≤ MAX_VIEWS), with the Project and its fields. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/views",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.ViewCreate (createProjectV2View; REST's POST …/views; a writer's) → 201 Projects.FramedView. 422 for a field that isn't here, can't be grouped by, or a second group field. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)",
+    accepts: READ,
+    subrequests: 1,
+    summary: "Projects.FramedView: one view by its number. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/views/:viewNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.ViewPatch (updateProjectV2View, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/views/:viewNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "deleteProjectV2View (a writer's) → Projects.FramedView as it was; 422 for a Project's last view. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)/grid",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Grid: a board's or a table's one read (projects-grid.ts). The view, with the query's unsaved overrides (filter, sortBy, groupBy, verticalGroupBy), its items filtered, grouped by columns and paged per cell, \"No <field>\" first; or one cell's next page. The Tenant (1), whatever the items, groups or cells.",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)/page",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.ViewPage: a view page's one read (roadmap-ux). The roadmap's (as /roadmap) when the applied layout, the query's else the view's, is a roadmap; else the grid's (as /grid). Takes both queries; a board or table ignores startField, targetField, from and to. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)/roadmap",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Roadmap: a roadmap's one read (projects-grid.ts roadmap). The grid's groups (one column), each with its span over the whole group and a page of rows with their start, target, marker dates and milestone; the iterations and milestones its markers draw. startField/targetField override the saved ones; from/to bound the milestones. The Tenant (1), whatever the items or groups.",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)/items",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedItems: GitHub's view items, the view's filter applied, in its order, a page (first, after). The Tenant (1).",
+  },
+];
+
+export { CONSTRUCT, PROJECTS_ROUTES };

@@ -31,13 +31,9 @@ export function pathsFor(
     : [root + slug, slug];
 }
 
-/** A decision's page address after `/decisions/`. */
+/** A decision's page address after `/decisions/`: the links repo's answers and deliveries still make, until the decision files go. */
 export const decisionSlug = (path: string): string =>
   pageSlug("decisions", path);
-
-/** The decision files an address after `/decisions/` may name, the likelier first. */
-export const decisionPathsFor = (slug: string): readonly [string, string] =>
-  pathsFor("decisions", slug);
 
 /** An issue file's page address after `/issues/`. */
 export const issueSlug = (path: string): string => pageSlug("issues", path);

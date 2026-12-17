@@ -12,6 +12,8 @@ export interface GitEnv {
   readonly AnonLimiter: RateLimit;
   /** A verified credential's own bucket, keyed by its seal-cache key (@githost/lib/shed). */
   readonly CredentialLimiter: RateLimit;
+  /** Credentials checked per IP address: a request whose credential no isolate has a seal for (config/resources.ts verifyLimiter). */
+  readonly VerifyLimiter: RateLimit;
   /** Anonymous git's POSTs per address, apart from AnonLimiter (@githost/lib/shed chargeGit). */
   readonly GitLimiter: RateLimit;
   /** Anonymous git's conversations begun (GET info/refs) per address (@githost/lib/shed chargeGitStart). */

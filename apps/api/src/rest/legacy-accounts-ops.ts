@@ -7,8 +7,10 @@
 //
 // As main (apps/gateway/src/api/orgs.ts): only a person or a site administrator makes one (403);
 // the login is checked (400) and a taken one is 409. A person's organization is theirs: they are its
-// first owner, whatever `owners` says. A site administrator's has the owners it names, who must be
-// existing people (422), and none when it names none: a restore's, whose owners come back after it.
+// first owner, whatever `owners` says. A site administrator's is theirs too unless they say
+// otherwise: the owners it names, who must be existing people (422), or none for `owners: []`, which
+// is a restore's, whose owners come back after it (main left one with no owner whenever none was
+// named, which an administrator who only wanted an organization never noticed).
 // Different from main: an administrator may name only themselves as an owner (422 for anyone else),
 // where main invited the others; an organization's other owners are added after it's made. And the
 // caller is on a full-access token (auth refuses a fine-grained one or a session, 403).
@@ -49,6 +51,7 @@ import { accountsByLoginsQuery, primary, reads } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as TenantClient from "@githost/repo/tenant";
 import { adminAccess, siteAdmin } from "../admin/admin-ops.ts";
+import { ownSeal } from "../admin/instance-export.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import { WRITE_METER, callerOf, type RestCall } from "./rest-ops.ts";
@@ -172,8 +175,9 @@ async function postOrg(call: RestCall): Promise<Response> {
     return fail(400, `owners must be a list of at most ${MAX_OWNERS} logins`);
 
   const admin = await isSiteAdmin(call, me.id, caller.rid, caller.now);
-  // A person's organization is theirs; an administrator's has the owners it names.
-  let owned = !admin;
+  // Whoever makes one owns it, an administrator too (docs/using/access.md). Only an administrator's
+  // `owners: []` makes one no one owns: a restore's, whose owners come back after it.
+  let owned = !admin || v["owners"] === undefined || v["owners"] === null;
   if (admin && asked.length > 0) {
     const [found] = await primary(reads(call.env.directory), [
       accountsByLoginsQuery(asked),
@@ -316,7 +320,7 @@ async function postPrincipal(call: RestCall): Promise<Response> {
     optText(v["fullName"] ?? v["display_name"], "fullName", MAX_FULL_NAME) ??
     "";
   const bio = optText(v["bio"], "bio", MAX_BIO);
-  const seal = caller.seal;
+  const seal = ownSeal(caller);
 
   if (kind === "user") {
     if (!validLogin(name)) return fail(400, invalidLogin("invalid name", name));

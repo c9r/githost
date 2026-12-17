@@ -72,6 +72,7 @@ const USER_ENDPOINTS = new Set(
     "social_accounts",
     // Ours (api/agents.ts, api/tokens.ts, api/v3-repos.ts, runners/budget-routes.ts).
     "tokens retire restore adopt memberships repository_invitations agents sessions runners messages budget reach",
+    "statuses timeline stop usage site_admin reassign",
   ]
     .join(" ")
     .split(" "),
@@ -114,6 +115,13 @@ function scopedParts(login: string): { owner: string; name: string } | null {
 const validAgentName = (s: string): boolean =>
   validLogin(s) && !USER_ENDPOINTS.has(s.toLowerCase());
 
+/**
+ * Whether `s` is a name no agent may take for what it is, rather than for its shape: a reserved login,
+ * or one of the `/users/{u}/…` endpoints. Its refusal says so (`invalid login: "x" is reserved`).
+ */
+const reservedAgentName = (s: string): boolean =>
+  RESERVED.has(s.toLowerCase()) || USER_ENDPOINTS.has(s.toLowerCase());
+
 /** Whether `s` could be any account's login (a token's claimed login is checked before any DO call). */
 const loginShaped = (s: string): boolean =>
   LOGIN.test(s) || ACCEPTANCE_LOGIN.test(s) || scopedParts(s) !== null;
@@ -128,6 +136,7 @@ const validAcceptanceLogin = (s: string): boolean =>
   ACCEPTANCE_LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
 
 export {
+  reservedAgentName,
   ACCEPTANCE_AGENTS,
   ACCEPTANCE_LOGIN,
   ACCEPTANCE_ORG,

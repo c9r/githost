@@ -13,6 +13,7 @@ import type {
   PackJobReport,
 } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
+import type * as KeysClient from "../src/keys/keys-client.ts";
 import * as JobsOps from "../src/packs/jobs-ops.ts";
 import * as MirrorOps from "../src/mirror/mirror-ops.ts";
 import * as MirrorSql from "../src/mirror/mirror-sql.ts";
@@ -30,18 +31,22 @@ const KEY: MirrorKey = {
   hosts: ["github.com"],
 };
 
-/** What the seams answer: the key given to the mirror (by name). */
+/** What the keys object answers: the key given to the mirror (by name). */
 const seams = vi.hoisted(() => ({
   given: new Set<string>(["GITHUB_MIRROR"]),
   giver: 11,
+  asked: [] as number[],
 }));
-vi.mock("../src/mirror/mirror-seams.ts", () => ({
-  mirrorKeyOf: (_c: unknown, name: string) =>
-    Promise.resolve(
+vi.mock("../src/keys/keys-client.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof KeysClient>()),
+  mirrorKey: (_a: unknown, home: { repoId: number }, name: string) => {
+    seams.asked.push(home.repoId);
+    return Promise.resolve(
       seams.given.has(name)
         ? { key: { ...KEY, name }, givenBy: seams.giver }
-        : null,
-    ),
+        : { key: null, givenBy: null },
+    );
+  },
 }));
 
 const oid = (n: number): string => n.toString(16).padStart(40, "0");
@@ -71,8 +76,9 @@ async function repository(
   engine: { down: boolean } = { down: false },
 ): Promise<void> {
   await runInDurableObject(stub(repoId), (instance: RepoDomain) => {
+    const ports = instance.portsOf();
     instance.ports = {
-      ...instance.portsOf(),
+      ...ports,
       engine: {
         ...noEngine,
         startJob(req) {
@@ -223,6 +229,8 @@ describe("mirror", () => {
       ],
       key: KEY,
     });
+    // The key is asked of this repository's own keys object, and only of it.
+    expect(new Set(seams.asked)).toEqual(new Set([9601]));
     await reportAndSwap(
       9601,
       req,

@@ -10,6 +10,7 @@
 // - packs/reclaim: reclaim's scan or rewrite, started as a Container job (reclaim-ops.ts).
 // - packs/index: code search's index build, started as a Container job (search/search-ops.ts).
 // - packs/commits: a step of commit search's walk, one engine log page (search/commits-ops.ts).
+// - packs/mirror: the mirror's push (mirror-ops.ts).
 // - packs/collect: garbage packs deleted from R2 past their grace, a page at a time (collect-ops.ts).
 // - packs/orphans: packs a job stored and never listed, found a page at a time (orphans-ops.ts).
 import * as ForksSql from "../forks/forks-sql.ts";
@@ -59,6 +60,7 @@ type PacksMessage =
   | CheckOps.CheckMessage
   | CoverOps.CoverMessage
   | CoverOps.CoverSwapMessage
+  | CoverOps.CoverReachMessage
   | RemovalOps.RemovalMessage
   | Mirror.MirrorMessage
   | CollectOps.CollectMessage
@@ -112,15 +114,30 @@ function expireReceive(
   enqueueSettle(context, receive, 0);
 }
 
-function receiveExpire(
+async function receiveExpire(
   context: Repo.Context,
   message: PacksReceiveExpireMessage,
-): void {
-  context.storage.transactionSync(() => {
-    const receive = PacksSql.takeReceive(context.sql, message.id);
-    if (receive !== undefined)
-      expireReceive(context, receive, "receive expired", Date.now());
+): Promise<void> {
+  const receive = context.storage.transactionSync(() => {
+    const taken = PacksSql.takeReceive(context.sql, message.id);
+    if (taken !== undefined)
+      expireReceive(context, taken, "receive expired", Date.now());
+    return taken;
   });
+  // A staged push's upload, which the receive owned (push-via-r2.md): a push its client left mid-pack
+  // never reached RepoService's own abort, which went with the cancelled invocation. One completed
+  // already answers an error: nothing left to end.
+  const uploadId = receive?.uploadId ?? null;
+  if (receive === undefined || uploadId === null) return;
+  try {
+    await context.env.packs
+      .resumeMultipartUpload(`packs/${receive.packKey}`, uploadId)
+      .abort();
+  } catch (error) {
+    console.log(
+      `packs/receive-expire ${receive.packKey}: upload ${uploadId} not aborted (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
 }
 
 async function receiveSettle(
@@ -176,6 +193,8 @@ async function receivePacksMessage(
     case "packs/cover-swap":
       CoverOps.swap(access.context, message);
       return;
+    case "packs/cover-reach":
+      return CoverOps.reach(access.context, message);
     case "packs/removal":
       return RemovalOps.look(access.context, message);
     case "packs/mirror":
@@ -214,7 +233,8 @@ const PURGE_GRACE_MS = 15 * 60_000;
  * deletes only what the ledger answers no one holds: a pack a fork still borrows stays, an orphan
  * the ledger deletes with its last borrow. Kept keys stay listed, so its listing pages on by cursor
  * (`purge-cursor`) and ends at the last page. 3 subrequests a step, and the step that finds its
- * code search segments gone (`search-purged`) one more.
+ * code search segments gone (`search-purged`) one more, as does the step that finds its flights' parts
+ * gone (`flights-purged`).
  */
 async function purgeStep(
   context: Repo.Context,
@@ -236,6 +256,20 @@ async function purgeStep(
       return 0;
     }
     PacksSql.setCount(context.sql, "search-purged", 1);
+  }
+  // Its flights' parts (clone-via-r2.md), a page a step (2 subrequests): a clone being followed
+  // when the purge began is long over by now (PURGE_GRACE_MS), and no fork reads another's flight.
+  // R2's lifecycle rule on flights/ would take them within a day; the purge doesn't wait for it.
+  if (PacksSql.selectCount(context.sql, "flights-purged") === 0) {
+    const parts = await context.ports.engine.listPacks(repo, null, "flights");
+    if (parts.objects.length > 0) {
+      await context.ports.engine.deletePacks(
+        repo,
+        parts.objects.map((o) => o.key),
+      );
+      return 0;
+    }
+    PacksSql.setCount(context.sql, "flights-purged", 1);
   }
   const networkId = ForksSql.selectNetwork(context.sql);
   if (networkId !== undefined && PacksSql.selectOwnPurged(context.sql))
@@ -364,6 +398,11 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     kind: "must-not-be-lost",
     why: "A cover's report made the ready cover, or its deadline: lost, the cover stays building and clones wait on it until the next ask finds it past its deadline. No call: one transaction.",
     cost: 0,
+  },
+  "packs/cover-reach": {
+    kind: "must-not-be-lost",
+    why: "A suspended rest's reach check, after a clone ref moved away from a tip it holds: lost, the rest stays suspended, never served, and full clones wait on it and then have the engine build theirs. At most MAX_REACH (8) engine reach calls, one per tip that moved away; an error drops the rest, never thrown.",
+    cost: 8,
   },
   "packs/check": {
     kind: "must-not-be-lost",

@@ -42,6 +42,8 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly createdAt: number;
   readonly revokedAt: number | null;
   readonly seenAt: number | null;
+  /** When it last asked for work, ms; null if it never has. */
+  readonly askedAt: number | null;
   readonly diskFree: number | null;
   /** Whether it can keep a budget, as it last reported; null until it has. */
   readonly budgets: boolean | null;
@@ -62,13 +64,23 @@ const JOB_KINDS = [
   "stop",
   "retire",
   "resume",
+  "remove",
 ] as const;
 type JobKind = (typeof JOB_KINDS)[number];
 
-/** A goal: an issue (a number in a repository) or an issue file (a path in one). */
+/** A goal: an issue (a number in a repository), an issue file (a path in one), or words alone; either of the first two may carry words too. */
 type Goal =
-  | { readonly repo: string; readonly number: number }
-  | { readonly repo: string; readonly path: string };
+  | {
+      readonly repo: string;
+      readonly number: number;
+      readonly text?: string | undefined;
+    }
+  | {
+      readonly repo: string;
+      readonly path: string;
+      readonly text?: string | undefined;
+    }
+  | { readonly text: string };
 
 /** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. With a budget, it runs only where githost's plugin can keep it. */
 interface JobAgent {
@@ -119,6 +131,10 @@ interface Job {
     | undefined;
   /** Whose act queued it; none for a wake a delivery asked for. */
   readonly by?: string | undefined;
+  /** A remove's: the folder to remove, relative to the agent's folder (`<root>/<login>`), inside it. */
+  readonly path?: string | undefined;
+  /** A remove's: the account of whoever asked, who hears its answer. */
+  readonly by_id?: number | undefined;
   readonly transcripts?: false | undefined;
   /** A wake's: how its container stopped in the middle of its work, in words (boot/cut-ops.ts). */
   readonly cut?: string | undefined;
@@ -190,6 +206,8 @@ interface JobResult {
   readonly reclaimed?:
     | { readonly bytes: number; readonly path: string }
     | undefined;
+  /** A remove's: whether its saved home was saved again without the folder; false says `why`. */
+  readonly saved?: boolean | undefined;
 }
 
 const SESSION_STATES = [
@@ -234,6 +252,11 @@ interface StateBody {
   readonly state: "running" | "asleep";
   /** Asleep because its last turn failed for good, and how. Absent: it finished what it was doing. */
   readonly why?: string | undefined;
+  /**
+   * Asleep, with no why, because its turn met its owner's Claude limit: when that resets (ms, the
+   * limit's resetsAt). The agent isn't woken before it, and is woken then.
+   */
+  readonly until?: number | undefined;
 }
 
 /** `GET /sessions/:id/agent`: the agent whose session it is (ended ones too, while kept). */
@@ -255,6 +278,8 @@ interface Report {
     readonly bytes: number;
   }[];
   readonly disk_free?: number | undefined;
+  /** The filesystem's whole size, as githostd reads it; left out, the size's nominal disk. */
+  readonly disk_total?: number | undefined;
   /** It has githost's plugin, which counts what an agent spends and stops it at its budget. */
   readonly budgets: boolean;
 }
@@ -306,6 +331,8 @@ interface ViewAnswer {
   readonly openJobs: number;
   /** Done jobs at or before this (ms) may be gone. */
   readonly jobsPrunedBefore: number | null;
+  /** When the runner last asked for work (ms); null if it never has. */
+  readonly askedAt: number | null;
 }
 
 interface CapacityBody {

@@ -1,0 +1,428 @@
+// The Project Domain's Durable Object (backend-domain): one Project, `p<id>` (projects.ts).
+//
+// Constructed explicitly, by its owner's Tenant alone (POST / under repo's `projects` seal), once the
+// directory has numbered it: a guessed name reaches an object that answers 404 and keeps nothing. No
+// queue and no alarm yet: each call is one transaction over its own rows, and what it reaches beyond
+// them (the owner's Tenant, an item's Repo, the directory) it reaches in the request, a fixed number
+// of times (projects-routes.ts).
+import { DurableObject } from "cloudflare:workers";
+import type { DurableObjectState } from "@cloudflare/workers-types";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  requireService,
+  type OpenedClaims,
+} from "@githost/lib/claims";
+import { reads } from "@githost/directory/d1";
+import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
+import * as DirectoryProjects from "@githost/directory/projects";
+import { namedByIds } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { applyAspectMigrations } from "@githost/lib/migrate";
+import type { Env } from "../cloudflare.ts";
+import * as IssuesClient from "../issues/issues-client.ts";
+import * as ProjectItemsClient from "../project-items/project-items-client.ts";
+import { mintRepoSeal } from "../repo/mint.ts";
+import * as RepoClient from "../repo/repo-client.ts";
+import { matchRoute, requireAccepted } from "../route-guard.ts";
+import * as TenantClient from "../tenant/tenant-client.ts";
+import { readObject } from "../tenant/tenant-parse.ts";
+import * as Projects from "./projects.ts";
+import * as ProjectsOps from "./projects-ops.ts";
+import * as ProjectsParse from "./projects-parse.ts";
+import { PROJECTS_ROUTES } from "./projects-routes.ts";
+
+/** The owner's Tenant constructing the Project (projects-routes.ts CONSTRUCT). */
+const CONSTRUCT_SEAL = { iss: ["repo"], purpose: "projects" } as const;
+import * as ProjectsSql from "./projects-sql.ts";
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+const noContent = (): Response => new Response(null, { status: 204 });
+
+/** The principal the claims name, as a Project shows a person; undefined for a stranger. */
+function callerOf(
+  opened: OpenedClaims | undefined,
+): Projects.ProjectPerson | undefined {
+  const c = opened?.claims;
+  if (c === undefined) return undefined;
+  if (c.kind === "user" || c.kind === "connector")
+    return { id: c.id, login: c.login, type: "User" };
+  if (c.kind === "agent") return { id: c.id, login: c.login, type: "Bot" };
+  return undefined;
+}
+
+/** The seal the request came with, passed on as the caller's own to the Tenant and Repos it asks. */
+const sealOf = (request: Request): string | undefined =>
+  /^Bearer (.+)$/i
+    .exec(request.headers.get("Authorization") ?? "")?.[1]
+    ?.trim();
+
+/**
+ * An issue's Repo, for its project-items routes: repo's own claim S(repo, project-items), on the
+ * caller's seal, so the Repo reads the issue as the caller may.
+ */
+async function membershipAccess(
+  env: Env,
+  seal: string | undefined,
+): Promise<ProjectItemsClient.Access> {
+  if (seal === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Sign in to change a Project",
+    });
+  return {
+    RepoDomain: env.RepoDomain,
+    token: await mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose: "project-items", on: seal },
+      rid: crypto.randomUUID(),
+    }),
+  };
+}
+
+/** The ports a request reaches through, on the caller's seal. */
+function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
+  const directory = reads(env.directory);
+  const writer = { reads: directory, expected: DIRECTORY_MIGRATIONS.length };
+  const repo = { RepoDomain: env.RepoDomain, token: seal };
+  return {
+    standing: async (ownerId) =>
+      (
+        await TenantClient.standing(
+          { TenantDomain: env.TenantDomain, token: seal },
+          { tenantId: ownerId },
+        )
+      ).standing,
+    issue: (repoId, number) => IssuesClient.get(repo, repoId, number),
+    join: async (repoId, number, m) =>
+      ProjectItemsClient.join(
+        await membershipAccess(env, seal),
+        repoId,
+        number,
+        m,
+      ),
+    folder: async (repoId, projectId, path) =>
+      ProjectItemsClient.folder(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+        path,
+      ),
+    folderWrites: async (repoId, projectId) =>
+      ProjectItemsClient.writes(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+      ),
+    unfolder: async (repoId, projectId) =>
+      ProjectItemsClient.folder(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+        null,
+      ),
+    status: async (repoId, number, m) =>
+      ProjectItemsClient.status(
+        await membershipAccess(env, seal),
+        repoId,
+        number,
+        m,
+      ),
+    leave: async (repoId, number, projectId) =>
+      ProjectItemsClient.leave(
+        await membershipAccess(env, seal),
+        repoId,
+        number,
+        projectId,
+      ),
+    people: async (ids) => {
+      const named = await namedByIds(directory, ids);
+      return ids.flatMap((id): Projects.ProjectPerson[] => {
+        const a = named.accounts.get(id);
+        if (a !== undefined)
+          return [
+            {
+              id,
+              login: a.login,
+              type:
+                a.type === "Organization"
+                  ? "Organization"
+                  : a.type === "Bot"
+                    ? "Bot"
+                    : "User",
+            },
+          ];
+        const g = named.agents.get(id);
+        return g === undefined ? [] : [{ id, login: g.login, type: "Bot" }];
+      });
+    },
+    repoReadable: async (repoId) => {
+      await RepoClient.get(repo, repoId);
+    },
+    indexSet: (p) =>
+      DirectoryProjects.setProject(writer, p.id, {
+        title: p.title,
+        public: p.public,
+        closed: p.closedAt !== null,
+        folder: p.folder ?? undefined,
+        shortDescription: p.shortDescription ?? undefined,
+        readme: p.readme ?? undefined,
+      }),
+    indexCounts: (id, counts) =>
+      DirectoryProjects.setCounts(writer, id, counts),
+    indexRelease: (id) => DirectoryProjects.releaseProject(writer, id),
+    indexLink: (id, repoId, linked) =>
+      DirectoryProjects.setLink(writer, id, repoId, linked),
+  };
+}
+
+class ProjectDomain extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.route(request);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status === 500)
+        console.error(error);
+      return toHttpErrorResponse(error);
+    } finally {
+      if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
+    }
+  }
+
+  private async route(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    const opened = await getAuthClaims(request, { keys, self: "repo" });
+    const { route, params } = matchRoute(
+      PROJECTS_ROUTES,
+      request.method,
+      url.pathname,
+    );
+    requireAccepted(route, opened);
+    const sql = this.ctx.storage.sql;
+    applyAspectMigrations(this.ctx.storage, ProjectsSql.migrations);
+    const now = Date.now();
+    const key = route.method + " " + route.path;
+    if (key === "POST /") {
+      requireService(opened, CONSTRUCT_SEAL);
+      if (ProjectsSql.selectProject(sql) !== undefined)
+        throw new HttpError({
+          status: 409,
+          type: "constructed",
+          message: "This Project is made already",
+        });
+      const made = ProjectsParse.parseCreate(await readObject(request));
+      if (this.ctx.id.name !== Projects.projectName(made.id))
+        throw new HttpError({
+          status: 400,
+          type: "wrong-project",
+          message: "The body names another Project",
+        });
+      const project = this.ctx.storage.transactionSync(() =>
+        ProjectsOps.create(sql, made, now),
+      );
+      await DirectoryProjects.setCounts(
+        {
+          reads: reads(this.env.directory),
+          expected: DIRECTORY_MIGRATIONS.length,
+        },
+        project.id,
+        { items: 0, fields: ProjectsSql.countFields(sql) },
+      );
+      return json(project, 201);
+    }
+    const ctx: ProjectsOps.ProjectContext = {
+      sql,
+      ports: portsOf(this.env, sealOf(request)),
+      caller: callerOf(opened),
+      now,
+    };
+    const itemId = Number(params["itemId"]);
+    const fieldId = Number(params["fieldId"]);
+    const viewNumber = Number(params["viewNumber"]);
+    switch (key) {
+      case "GET /":
+        return json(await ProjectsOps.view(ctx));
+      case "PATCH /":
+        return json(
+          await ProjectsOps.patch(
+            ctx,
+            ProjectsParse.parsePatch(await readObject(request)),
+          ),
+        );
+      case "DELETE /": {
+        const gone = await ProjectsOps.remove(ctx);
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        return json(gone);
+      }
+      case "PUT /links/:repoId(\\d+)":
+        await ProjectsOps.link(ctx, Number(params["repoId"]), true);
+        return noContent();
+      case "DELETE /links/:repoId(\\d+)":
+        await ProjectsOps.link(ctx, Number(params["repoId"]), false);
+        return noContent();
+      case "GET /fields":
+        return json(await ProjectsOps.fields(ctx));
+      case "POST /fields":
+        return json(
+          await ProjectsOps.createField(
+            ctx,
+            ProjectsParse.parseFieldCreate(await readObject(request)),
+          ),
+          201,
+        );
+      case "GET /fields/:fieldId(\\d+)":
+        return json(await ProjectsOps.field(ctx, fieldId));
+      case "PATCH /fields/:fieldId(\\d+)":
+        return json(
+          await ProjectsOps.patchField(
+            ctx,
+            fieldId,
+            ProjectsParse.parseFieldPatch(await readObject(request)),
+          ),
+        );
+      case "DELETE /fields/:fieldId(\\d+)":
+        return json(await ProjectsOps.deleteField(ctx, fieldId));
+      case "GET /items":
+        return json(
+          await ProjectsOps.items(ctx, ProjectsParse.parseItemsQuery(url)),
+        );
+      case "POST /items":
+        return json(
+          await ProjectsOps.addItem(
+            ctx,
+            ProjectsParse.parseItemAdd(await readObject(request)),
+          ),
+          201,
+        );
+      case "POST /drafts":
+        return json(
+          await ProjectsOps.addDraft(
+            ctx,
+            ProjectsParse.parseDraftAdd(await readObject(request)),
+          ),
+          201,
+        );
+      case "GET /items/:itemId(\\d+)":
+        return json(await ProjectsOps.item(ctx, itemId));
+      case "PATCH /items/:itemId(\\d+)": {
+        const p = ProjectsParse.parseItemPatch(await readObject(request));
+        return await conflictAware(() => ProjectsOps.patchItem(ctx, itemId, p));
+      }
+      case "PUT /items/:itemId(\\d+)/position": {
+        const m = ProjectsParse.parsePosition(await readObject(request));
+        return await conflictAware(() => ProjectsOps.moveItem(ctx, itemId, m));
+      }
+      case "DELETE /items/:itemId(\\d+)":
+        await ProjectsOps.deleteItem(ctx, itemId);
+        return noContent();
+      case "PUT /folder":
+        return json(
+          await ProjectsOps.setFolder(
+            ctx,
+            ProjectsParse.parseFolder(await readObject(request)),
+          ),
+        );
+      case "DELETE /folder":
+        return json(await ProjectsOps.setFolder(ctx, null));
+      case "GET /views":
+        return json(await ProjectsOps.views(ctx));
+      case "POST /views":
+        return json(
+          await ProjectsOps.createView(
+            ctx,
+            ProjectsParse.parseViewCreate(await readObject(request)),
+          ),
+          201,
+        );
+      case "GET /views/:viewNumber(\\d+)":
+        return json(await ProjectsOps.viewOne(ctx, viewNumber));
+      case "PATCH /views/:viewNumber(\\d+)":
+        return json(
+          await ProjectsOps.patchView(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseViewPatch(await readObject(request)),
+          ),
+        );
+      case "DELETE /views/:viewNumber(\\d+)":
+        return json(await ProjectsOps.deleteView(ctx, viewNumber));
+      case "GET /views/:viewNumber(\\d+)/grid":
+        return json(
+          await ProjectsOps.grid(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseGridQuery(url),
+          ),
+        );
+      case "GET /views/:viewNumber(\\d+)/page":
+        return json(
+          await ProjectsOps.page(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseViewPageQuery(url),
+          ),
+        );
+      case "GET /views/:viewNumber(\\d+)/roadmap":
+        return json(
+          await ProjectsOps.roadmap(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseRoadmapQuery(url),
+          ),
+        );
+      case "GET /views/:viewNumber(\\d+)/items":
+        return json(
+          await ProjectsOps.viewItems(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseViewItemsQuery(url),
+          ),
+        );
+      case "PUT /items/facts":
+        return json(
+          await ProjectsOps.contentChanged(
+            ctx,
+            ProjectsParse.parseFactsTold(await readObject(request)),
+          ),
+        );
+      default:
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "Not Found",
+        });
+    }
+  }
+}
+
+/**
+ * A write's answer, or 409 `conflict` with the item as it is now when githost's web's `expect`
+ * found it changed (ItemConflict).
+ */
+async function conflictAware(
+  write: () => Promise<Projects.ChangedItem>,
+): Promise<Response> {
+  try {
+    return json(await write());
+  } catch (e) {
+    if (!(e instanceof ProjectsOps.ItemConflict)) throw e;
+    return json({ type: "conflict", message: e.message, ...e.now }, 409);
+  }
+}
+
+export { ProjectDomain };

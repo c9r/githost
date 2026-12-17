@@ -141,8 +141,8 @@ const KIND: Record<string, string | undefined> = {
   OrganizationInvitation: "Invitation",
 };
 const numberOf = Inbox.numberOf;
-/** What the subject is: a record file with no number is a decision, not an issue. */
-const kindOf = (t: (typeof threads)[number]) => (Inbox.decisionPathOf(t.subject) !== null ? "Decision" : KIND[t.subject.type]);
+/** What the subject is: a record file with no number is a file, not an issue. */
+const kindOf = (t: (typeof threads)[number]) => (Inbox.filePathOf(t.subject) !== null ? "File" : KIND[t.subject.type]);
 const link = Inbox.pageOf;
 const REASON: Record<string, string> = {
   author: "author",
@@ -191,13 +191,16 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
 ---
 <Layout title="Notifications" section={null}>
   <PageHeader title="Notifications" description="Pull requests, issues and runs you take part in, newest first.">
-    {anyUnread && (
-      <form slot="actions" method="post" action={here()}>
-        <input type="hidden" name="action" value="read-all" />
-        {repo && <input type="hidden" name="repo" value={repo} />}
-        <Button type="submit" icon="check">{repo ? `Mark all in ${handle(repo)} read` : "Mark all read"}</Button>
-      </form>
-    )}
+    <div slot="actions" class="nt-actions">
+      {anyUnread && (
+        <form method="post" action={here()}>
+          <input type="hidden" name="action" value="read-all" />
+          {repo && <input type="hidden" name="repo" value={repo} />}
+          <Button type="submit" icon="check">{repo ? `Mark all in ${handle(repo)} read` : "Mark all read"}</Button>
+        </form>
+      )}
+      <Button href="/notifications/new" icon="pencil">New message</Button>
+    </div>
   </PageHeader>
   {note && <div class="note"><Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash></div>}
   <div class="nt">
@@ -282,7 +285,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
               <li class:list={["thread", { unread: t.unread }]}>
                 <span class="nt-kind" title="Account notice"><Icon name="alert" /></span>
                 <div class="nt-body">
-                  <a class="title" href={t.subject.url.startsWith("http") ? new URL(t.subject.url).pathname + new URL(t.subject.url).hash : t.subject.url}>
+                  <a class="title" href={t.subject.url === null ? "/notifications" : t.subject.url.startsWith("http") ? new URL(t.subject.url).pathname + new URL(t.subject.url).hash : t.subject.url}>
                     {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
                   </a>
                   <p class="meta">
@@ -326,7 +329,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                 {list.map((t) => (
                   <li class:list={["thread", { unread: t.unread }]}>
                     <span class="nt-kind" title={kindOf(t)}>
-                      <Icon name={Inbox.decisionPathOf(t.subject) !== null ? "law" : (ICON[t.subject.type] ?? "bell")} />
+                      <Icon name={Inbox.filePathOf(t.subject) !== null ? "file" : (ICON[t.subject.type] ?? "bell")} />
                     </span>
                     <div class="nt-body">
                       <a class="title" href={link(t)}>
@@ -373,6 +376,14 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
   </div>
 </Layout>
 <style>
+  .nt-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .nt-actions form {
+    margin: 0;
+  }
   .note {
     margin-bottom: var(--space-4);
   }
@@ -567,8 +578,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
   .actions :global(.btn-invisible:is(:hover, :focus-visible)) {
     color: var(--fg-default);
   }
-  .actions form,
-  form[slot="actions"] {
+  .actions form {
     margin: 0;
   }
   @media (max-width: 47.99rem) {

@@ -139,6 +139,7 @@ function row(
     id: t.tokenId,
     name: t.name,
     fullAccess: t.full,
+    instanceExport: t.permissions["instance_export"] !== undefined,
     permissions: t.permissions,
     repositories:
       t.repositories === "all"
@@ -238,6 +239,32 @@ export async function createToken(
       refs: null,
       paths: null,
       agentsOrg: form.agentsOrg,
+      expires: expiryOf(form.days),
+    });
+  });
+  return { name: made.view.name, secret: made.token };
+}
+
+/**
+ * Makes the viewer a backup job's token (program#375): `instance_export: read` alone, reaching no
+ * repository, ending in `days`. auth makes one only for a site administrator, for themselves, signed
+ * in (403 otherwise, its message for the page).
+ */
+export async function createBackupToken(
+  s: Services,
+  owner: TokenOwner,
+  form: { readonly name: string; readonly days: number },
+): Promise<{ name: string; secret: string }> {
+  const made = await s.withSeal(async (on) => {
+    s.budget.spend("auth create token");
+    return CredentialClient.createToken(await accountAccess(s, on), owner, {
+      name: form.name,
+      full: false,
+      permissions: { instance_export: "read" },
+      repositories: [],
+      refs: null,
+      paths: null,
+      agentsOrg: null,
       expires: expiryOf(form.days),
     });
   });
