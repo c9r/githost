@@ -1003,6 +1003,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "budget",
     method: "GET",
+    path: "/budget/readers",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 2,
+    summary:
+      "At an owner, person or organization: which of its agents (ids, at most 100) the caller may read the budget of, each answered as GET /budget/reader would at that agent (requireBudgetReader), from the owner's own record of whose agents they are and their chains; an id it doesn't hold answers false. Its Tenant once for the caller's standing and a deputy's person's (1), and a deputy's grant at its Account (1). One call per owner a page shows spend for (program #389).",
+  },
+  {
+    aspect: "budget",
+    method: "GET",
     path: "/budget",
     accepts: [
       principal,
