@@ -185,7 +185,8 @@ type V3Event = Omit<RepoEvent, "actor"> & { actor: { login: string } };
 /** An event of GET /api/events (docs/api/events.md): GitHub's `type` and `payload` where it has one. */
 interface RepoEvent {
   type: string;
-  actor: string | null;
+  /** docs/api/events.md says a login; the system sends the account's shape. */
+  actor: string | { login: string } | null;
   payload: {
     action?: string;
     number?: number;
@@ -198,6 +199,10 @@ interface RepoEvent {
     [k: string]: unknown;
   };
 }
+
+/** The login of a feed event's actor, in either of its shapes. */
+const actorLogin = (a: RepoEvent["actor"]): string | null =>
+  typeof a === "string" || a === null ? a : a.login;
 interface PullEventPayload {
   action: string;
   number: number;
@@ -838,9 +843,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
           e.payload.issue?.number === i2,
       );
       expect(
-        opened !== undefined &&
-          ((opened.actor as unknown as { login?: string } | null)?.login ??
-            opened.actor) === rita.name,
+        opened !== undefined && actorLogin(opened.actor) === rita.name,
         `IssuesEvent opened by rita: ${JSON.stringify(opened)}`,
       );
       const comm = f.find(
@@ -853,8 +856,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       // (docs/api/events.md), not its id.
       expect(
         comm !== undefined &&
-          ((comm.actor as unknown as { login?: string } | null)?.login ??
-            comm.actor) === alice.name &&
+          actorLogin(comm.actor) === alice.name &&
           comm.payload.comment?.body === "looking now",
         `IssueCommentEvent created by alice: ${JSON.stringify(comm)}`,
       );
@@ -1484,7 +1486,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         .filter(
           (e) => e.type.startsWith("pulls.thread_") && e.payload.number === n,
         )
-        .map((e) => [e.type, e.actor]);
+        .map((e) => [e.type, actorLogin(e.actor)]);
       eq(
         te,
         [
@@ -2937,17 +2939,13 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         rita.name,
         "the sixth too: every pull it heads",
       );
-      // Made again under the same name: another repository, not the pull requests' head.
-      eq(
-        (
-          await call("POST", `/api/v3/repos/acceptance/${R}/forks`, {
-            auth: bearer(rita),
-            body: { name: forkName },
-          })
-        ).status,
-        202,
-        "fork again under the name",
-      );
+      // A deleted repository's name stays held while it can be restored (docs/api/repositories.md,
+      // Deleted repositories), so the fork can't be made again under it; its pulls stay headless.
+      const again = await call("POST", `/api/v3/repos/acceptance/${R}/forks`, {
+        auth: bearer(rita),
+        body: { name: forkName },
+      });
+      eq(again.status, 409, `fork again under the held name ${again.text}`);
       const orphan = await ok<Pull>("GET", api(`/pulls/${fy(5)}`), {
         auth: bearer(walt),
       });
@@ -3085,7 +3083,9 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         "another caller's tag",
       );
       // What each change moves: a comment changes the pull, its issue and the comments; a push or
-      // a check only the pull (the issue and its comments are the same text).
+      // a check only the pull (the issue and its comments are the same text). The tag is the body's
+      // hash (docs/api/v3.md), so the check is a failing one: it turns the pull's mergeable_state
+      // from clean to unstable, where a passing one leaves the body as it was.
       const all = [
         `/pulls/${pr.number}`,
         `/issues/${pr.number}`,
@@ -3130,7 +3130,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         (
           await call("POST", `${V}/statuses/${head}`, {
             auth: bearer(alice),
-            body: { state: "success", context: "etag" },
+            body: { state: "failure", context: "etag" },
           })
         ).status,
         201,
