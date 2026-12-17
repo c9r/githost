@@ -5,20 +5,16 @@ import { test } from "node:test";
 import type { AgentSaid } from "../src/lib/home/agents.ts";
 import { stuckGroups } from "../src/lib/home/stuck.ts";
 
-const now = (
-  moment: string,
-  why: string | null,
-  at: number,
-): AgentSaid["now"] =>
-  ({
-    moment,
-    why,
-    at,
-    until: null,
-    detail: null,
-    by: null,
-    session: "s",
-  }) as unknown as AgentSaid["now"];
+type Now = NonNullable<AgentSaid["now"]>;
+const now = (moment: Now["moment"], why: Now["why"], at: number): Now => ({
+  moment,
+  why,
+  at,
+  until: null,
+  detail: null,
+  by: null,
+  session: "s",
+});
 
 void test("stuck agents, grouped by cause, the latest first; asked-for stops aren't asks", () => {
   const got = stuckGroups([
