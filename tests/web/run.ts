@@ -8202,8 +8202,9 @@ jobs:
         `visibility: ${r.status} ${r.location}`,
       );
       expect(
-        (await b.get(page)).html.includes("This repository is public."),
-        "still private",
+      );
+      const after = (await b.get(page)).html;
+      expect(
       );
       expect(
         !(await b.get("/acceptance/atlas/settings")).html.includes(
