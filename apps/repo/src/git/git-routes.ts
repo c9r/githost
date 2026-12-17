@@ -215,7 +215,7 @@ function waitLines(
       },
     });
     await put({
-      progress: "githost: building one pack for this repository's clones",
+      progress: "githost: building one pack for this repository's clones\n",
     });
     let jobId = first.wait.jobId;
     for (let builds = 1; !isGone(); builds++) {
@@ -223,7 +223,7 @@ function waitLines(
         const tick = setInterval(() => {
           const s = Math.round((Date.now() - started) / 1000);
           void put({
-            progress: `githost: building one pack for this repository's clones, ${String(s)} s so far`,
+            progress: `githost: building one pack for this repository's clones, ${String(s)} s so far\r`,
           });
         }, PROGRESS_MS);
         try {
@@ -253,8 +253,8 @@ function waitLines(
         await put({
           progress:
             failed === undefined
-              ? "githost: this repository moved on while its clone pack was built; building this clone's pack instead"
-              : `githost: the clone pack couldn't be built (${failed}); building this clone's pack instead`,
+              ? "githost: this repository moved on while its clone pack was built; building this clone's pack instead\n"
+              : `githost: the clone pack couldn't be built (${failed}); building this clone's pack instead\n`,
         });
       await put(
         ("stream" in plan && plan.concat !== null) ||
