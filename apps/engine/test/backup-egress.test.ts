@@ -302,6 +302,7 @@ void describe("backupEgress's report", () => {
     failed: [{ what: "acme/big", error: "x".repeat(5000) }],
     uploaded: "backups/20261217T031700Z-0123456789ab",
     stopped: null,
+    readback: { verified: 1, repositories: 1, problems: [] },
   };
   const post = (body: string, headers: Record<string, string> = {}) =>
     new Request("http://githost.internal/report", {
@@ -337,6 +338,7 @@ void describe("backupEgress's report", () => {
       post(JSON.stringify({ ...REPORT, done: [""] })),
       post(JSON.stringify({ ...REPORT, failed: [{ what: "a" }] })),
       post(JSON.stringify({ ...REPORT, accounts: -1 })),
+      post(JSON.stringify({ ...REPORT, readback: { verified: 1 } })),
     ];
     for (const r of bad)
       assert.equal((await backupEgress(r, h.to)).status, 400);

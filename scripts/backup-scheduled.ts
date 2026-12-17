@@ -33,6 +33,7 @@
 import { mkdirSync, rmSync, statfsSync } from "node:fs";
 import type {
   BackupFailure,
+  BackupReadBack,
   BackupReportBody,
 } from "../packages/lib/src/backup-run.ts";
 import { join } from "node:path";
@@ -132,6 +133,7 @@ const watch = setInterval(() => {
         done: [],
         failed: [],
         uploaded: null,
+        readback: null,
         stopped: `the disk is nearly full after exporting ${gib(start.free - now.free)}`,
       }),
     )
@@ -170,7 +172,6 @@ try {
   log(
     `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all`,
   );
-  await sendReport({ ...exported, uploaded: u.entry.dir, stopped: null });
 } catch (e) {
   // Its message may name a repository (a verify that failed): the report carries it, the log doesn't.
   log("not uploaded: see the report");
@@ -178,6 +179,7 @@ try {
     ...exported,
     uploaded: null,
     stopped: `not uploaded: ${(e as Error).message}`,
+    readback: null,
   });
   process.exit(1);
 }
@@ -186,10 +188,10 @@ rmSync(dir, { recursive: true, force: true });
 
 // The round trip: the copy is read back out of the bucket the way it went in and every repository
 // verified against its own checksums, one at a time, so the disk it takes is one repository's. What
-// didn't verify is written beside the backup (readback.json, which names repositories); the log
-// says only how many.
+// didn't verify goes in the report and beside the backup (readback.json), both of which name
+// repositories; the log says only how many.
 const t1 = Date.now();
-let readOk = false;
+let readback: BackupReadBack | null = null;
 try {
   const r = await readBack(
     host,
@@ -199,9 +201,16 @@ try {
     `${dir}-readback`,
   );
   const bad = Object.keys(r.problems).length;
-  readOk = bad === 0;
+  readback = {
+    verified: r.verified,
+    repositories: r.repositories,
+    problems: Object.entries(r.problems).map(([what, errors]) => ({
+      what,
+      error: errors.join("; "),
+    })),
+  };
   log(
-    `read back ${host}/${uploaded}: ${r.verified} of ${r.repositories} repositories verify from the bucket, ${r.files} files, ${Math.round(r.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t1) / 1000)} s${bad > 0 ? `; ${bad} didn't (readback.json says which)` : ""}`,
+    `read back ${host}/${uploaded}: ${r.verified} of ${r.repositories} repositories verify from the bucket, ${r.files} files, ${Math.round(r.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t1) / 1000)} s${bad > 0 ? `; ${bad} didn't (the report and readback.json say which)` : ""}`,
   );
   const report = `${host}/${uploaded}/readback.json`;
   if ((await target.head(report)) === null)
@@ -209,4 +218,10 @@ try {
 } catch (e) {
   log(`not read back: ${redact((e as Error).message)}`);
 }
-process.exit(b.failed.length === 0 && readOk ? 0 : 1);
+// The report waits for the read-back: whether the copy reads back is the first thing asked of it.
+await sendReport({ ...exported, uploaded, stopped: null, readback });
+process.exit(
+  b.failed.length === 0 && readback !== null && readback.problems.length === 0
+    ? 0
+    : 1,
+);

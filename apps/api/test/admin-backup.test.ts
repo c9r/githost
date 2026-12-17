@@ -22,6 +22,7 @@ const STATUS = {
     failed: [{ what: "acme/big", error: "a 404" }],
     uploaded: null,
     stopped: null,
+    readback: null,
   },
 };
 

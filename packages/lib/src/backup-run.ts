@@ -34,6 +34,16 @@ interface BackupFailure {
   readonly error: string;
 }
 
+/**
+ * The copy read back out of the bucket once it was uploaded (backup-upload.ts readBack): how many
+ * repositories verified against their own checksums, of how many, and what didn't, by name.
+ */
+interface BackupReadBack {
+  readonly verified: number;
+  readonly repositories: number;
+  readonly problems: readonly BackupFailure[];
+}
+
 /** What the run's Container says it did, as it sends it. */
 interface BackupReportBody {
   /** BACKUP_SHA: the commit it was told it backs up. */
@@ -47,6 +57,8 @@ interface BackupReportBody {
   readonly uploaded: string | null;
   /** Why the run stopped short of an upload (the disk, a failed verify), or null. */
   readonly stopped: string | null;
+  /** The copy read back from the bucket, or null when nothing was uploaded or the read failed whole. */
+  readonly readback: BackupReadBack | null;
 }
 
 /** A report as kept: the body, and when it came. */
@@ -115,7 +127,7 @@ function cut(s: string): string {
 /** A report's body as the Container sent it, checked, its errors scrubbed and cut; undefined for anything else. */
 function parseReport(v: unknown): BackupReportBody | undefined {
   if (!isRecord(v)) return undefined;
-  const { sha, accounts, done, failed, uploaded, stopped } = v;
+  const { sha, accounts, done, failed, uploaded, stopped, readback } = v;
   if (typeof sha !== "string" || !/^[0-9a-f]{12,40}$/.test(sha))
     return undefined;
   if (
@@ -126,16 +138,21 @@ function parseReport(v: unknown): BackupReportBody | undefined {
   )
     return undefined;
   if (!Array.isArray(done) || !done.every(isName)) return undefined;
-  if (!Array.isArray(failed)) return undefined;
-  const failures: BackupFailure[] = [];
-  for (const f of failed) {
-    if (!isRecord(f)) return undefined;
-    const { what, error } = f;
-    if (!isName(what) || typeof error !== "string") return undefined;
-    failures.push({ what, error: cut(error) });
-  }
+  const failures = parseFailures(failed);
+  if (failures === undefined) return undefined;
   if (uploaded !== null && !isName(uploaded)) return undefined;
   if (stopped !== null && typeof stopped !== "string") return undefined;
+  // Absent from a Container on an image older than the Worker's (a Workers-only deploy): null, so its
+  // report is still kept.
+  let back: BackupReadBack | null = null;
+  if (readback !== null && readback !== undefined) {
+    if (!isRecord(readback)) return undefined;
+    const { verified, repositories, problems } = readback;
+    if (!isCount(verified) || !isCount(repositories)) return undefined;
+    const kept = parseFailures(problems);
+    if (kept === undefined) return undefined;
+    back = { verified, repositories, problems: kept };
+  }
   return {
     sha,
     accounts,
@@ -143,11 +160,29 @@ function parseReport(v: unknown): BackupReportBody | undefined {
     failed: failures,
     uploaded,
     stopped: stopped === null ? null : cut(stopped),
+    readback: back,
   };
+}
+
+const isCount = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+/** A list of failures, each a name and its error, scrubbed and cut; undefined for anything else. */
+function parseFailures(v: unknown): BackupFailure[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const failures: BackupFailure[] = [];
+  for (const f of v) {
+    if (!isRecord(f)) return undefined;
+    const { what, error } = f;
+    if (!isName(what) || typeof error !== "string") return undefined;
+    failures.push({ what, error: cut(error) });
+  }
+  return failures;
 }
 
 export type {
   BackupFailure,
+  BackupReadBack,
   BackupReport,
   BackupReportBody,
   BackupRun,

@@ -84,4 +84,49 @@ void describe("a backup report's errors", () => {
     ]);
     assert.equal(report.stopped, "not uploaded: GET https://r2.example/x?…");
   });
+
+  void it("carry the read-back's problems by name, scrubbed as failures are, and refuse a malformed one", () => {
+    const base = {
+      sha: "0123456789ab",
+      accounts: 138,
+      done: ["githost/program", "githost/githost"],
+      failed: [],
+      uploaded: "backups/20261217T031700Z-0123456789ab",
+      stopped: null,
+    };
+    const report = parseReport({
+      ...base,
+      readback: {
+        verified: 1,
+        repositories: 2,
+        problems: [
+          {
+            what: "githost/githost",
+            error: `GET https://r2.example/p?X-Amz-Signature=${TOKEN} → 5 bytes, expected 9`,
+          },
+        ],
+      },
+    });
+    assert.ok(report !== undefined);
+    assert.deepEqual(report.readback, {
+      verified: 1,
+      repositories: 2,
+      problems: [
+        {
+          what: "githost/githost",
+          error: "GET https://r2.example/p?… → 5 bytes, expected 9",
+        },
+      ],
+    });
+    assert.equal(parseReport({ ...base, readback: null })?.readback, null);
+    // An older image's Container sends none: its report is kept, with no read-back.
+    assert.equal(parseReport(base)?.readback, null);
+    for (const readback of [
+      { verified: 1, repositories: 2 },
+      { verified: -1, repositories: 2, problems: [] },
+      { verified: 1, repositories: 2, problems: [{ what: "", error: "x" }] },
+      { verified: 1, repositories: 2, problems: [{ what: "a/b" }] },
+    ])
+      assert.equal(parseReport({ ...base, readback }), undefined);
+  });
 });

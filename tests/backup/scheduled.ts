@@ -291,7 +291,10 @@ async function main(): Promise<string[]> {
     else if (
       report.failed.length > 0 ||
       report.uploaded === null ||
-      report.sha !== "0123456789ab"
+      report.sha !== "0123456789ab" ||
+      report.readback === null ||
+      report.readback.problems.length > 0 ||
+      report.readback.verified !== report.done.length
     )
       failures.push(`the report: ${JSON.stringify(report).slice(0, 500)}`);
 
