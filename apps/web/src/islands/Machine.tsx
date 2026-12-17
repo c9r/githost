@@ -297,6 +297,23 @@ export default function Machine(props: Props): ReactNode {
           </div>
         </>
       )}
+      {r.kind === "secrets" && (
+        <>
+          <h1 id="mc-refused-h">
+            {short}’s codespace holds someone’s own secrets, so only they can
+            open it
+          </h1>
+          <p>
+            A shell there could read those secrets. You can still give {short}{" "}
+            work, fund it or stop it from its page.
+          </p>
+          <div className="mc-acts">
+            <a className="btn" href={back}>
+              Back to {short}
+            </a>
+          </div>
+        </>
+      )}
       {r.kind === "no-machine" && (
         <>
           <h1 id="mc-refused-h">
@@ -862,7 +879,7 @@ function Tree(p: TreeProps): ReactNode {
       ),
     [listing],
   );
-  const items = entries.map((e) => <TreeItem key={e.name} entry={e} {...p} />);
+  const items = entries.map((e) => <TreeItem key={e.name} {...p} entry={e} />);
   return p.level === 1 ? (
     <div role="tree" aria-label="Its folder">
       {items}
@@ -923,7 +940,22 @@ function TreeItem(p: TreeProps & { entry: MachineEntry }): ReactNode {
           <Ico name="download" />
         </a>
       </div>
-      {isOpen && <Tree {...p} dir={path} level={p.level + 1} />}
+      {isOpen && (
+        <Tree
+          agent={p.agent}
+          dir={path}
+          level={p.level + 1}
+          listings={p.listings}
+          open={p.open}
+          fresh={p.fresh}
+          current={p.current}
+          drop={p.drop}
+          onToggle={p.onToggle}
+          onOpen={p.onOpen}
+          onDragOver={p.onDragOver}
+          onDrop={p.onDrop}
+        />
+      )}
     </div>
   );
 }

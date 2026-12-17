@@ -32,6 +32,8 @@ export type MachineRefusal =
   /** `line` is auth's own sentence: "Runs on c9r's Claude login, so only c9r can open its machine". */
   | { readonly kind: "login"; readonly line: string }
   | { readonly kind: "person-only" }
+  /** It holds someone's own codespace secrets, so only they open it. The page names the agent itself. */
+  | { readonly kind: "secrets" }
   /** No live session to wake from: none, or one still starting or stopping. */
   | { readonly kind: "no-machine" }
   /** No such agent, or not one you may steer: the machine says which it is to nobody. */
@@ -55,6 +57,7 @@ export function refusalOf(
         message ??
         "Runs on someone’s Claude login, so only they can open its codespace",
     };
+  if (type === "machine-secrets-person-only") return { kind: "secrets" };
   if (type === "machine-person-only") return { kind: "person-only" };
   if (status === 409) return { kind: "no-machine" };
   if (status === 404 || status === 403) return { kind: "not-yours" };
