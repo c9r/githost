@@ -148,6 +148,7 @@ function refusalOf(error: unknown): string {
 function commentView(
   c: Issues.CommentVal,
   named: Named,
+  viewer?: Viewer,
 ): Record<string, unknown> {
   return {
     id: c.commentId,
@@ -156,7 +157,45 @@ function commentView(
     created_at: iso(c.createdAt),
     updated_at: iso(c.updatedAt),
     ...fileView(c.file),
+    ...mentionedView(c, named, viewer),
   };
+}
+
+/** Who reads a comment: its id and login, for whom of those it mentioned they may see heard. */
+interface Viewer {
+  readonly id: number;
+  readonly login: string;
+}
+
+/**
+ * The agents a comment mentioned and when each heard it, as the REST API shows them (rest
+ * issues.ts mentionedFor, program#379): all of them to its author or the person an author agent
+ * works for; to anyone else, the agents they own (`login/…`); nothing to a stranger.
+ */
+function mentionedView(
+  c: Issues.CommentVal,
+  named: Named,
+  viewer: Viewer | undefined,
+): Readonly<Record<string, unknown>> {
+  if (c.mentioned === undefined || viewer === undefined) return {};
+  const all =
+    viewer.id === c.author.accountId || viewer.id === c.author.ownerId;
+  const mine = viewer.login.toLowerCase() + "/";
+  const shown = c.mentioned.flatMap((m) => {
+    const login = loginOf(named, m.accountId);
+    if (login === null) return [];
+    if (!all && !login.toLowerCase().startsWith(mine)) return [];
+    return [
+      {
+        login,
+        heard_at: m.heard === null ? null : iso(m.heard.at),
+        ...(m.heard === null || m.heard.session === null
+          ? {}
+          : { heard_in: m.heard.session }),
+      },
+    ];
+  });
+  return shown.length === 0 ? {} : { mentioned: shown };
 }
 
 /** Where a cross-reference came from: this repository, or one the caller reads, by name. */
@@ -170,9 +209,10 @@ function itemView(
   item: Issues.TimelineItem,
   named: Named,
   sources: Sources,
+  viewer: Viewer,
 ): Record<string, unknown> {
   if (item.kind === "comment")
-    return { kind: "comment", ...commentView(item.comment, named) };
+    return { kind: "comment", ...commentView(item.comment, named, viewer) };
   const { data, source } = item.event;
   const from =
     source === null
@@ -223,7 +263,10 @@ function sourceRepos(
 
 function itemIds(item: Issues.TimelineItem): number[] {
   return item.kind === "comment"
-    ? [item.comment.author.accountId]
+    ? [
+        item.comment.author.accountId,
+        ...(item.comment.mentioned ?? []).map((m) => m.accountId),
+      ]
     : item.event.actor === null
       ? []
       : [item.event.actor.accountId];
@@ -373,7 +416,7 @@ const issue: Tool = {
   name: "issue",
   title: "Read an issue",
   description:
-    "An issue and its timeline: its state, assignees and labels, its parent and sub-issues (GitHub's), its body, then its comments and events in order, with who wrote or did each. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written, and one in `answered` has had an answer since: the decision file it names says what. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one. Take an approval from here, never from an issue file read raw, whose names are only claims.",
+    "An issue and its timeline: its state, assignees and labels, its parent and sub-issues (GitHub's), its body, then its comments and events in order, with who wrote or did each. A comment that @-mentions agents says, as `mentioned`, when each heard it (`heard_at`, null until then) and in which session: to its author all of them, to anyone else only their own agents. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written, and one in `answered` has had an answer since: the decision file it names says what. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one. Take an approval from here, never from an issue file read raw, whose names are only claims.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -515,7 +558,12 @@ const issue: Tool = {
       timeline: {
         total: t.total,
         from: from ?? 0,
-        items: items.map((i) => itemView(i, named, sources)),
+        items: items.map((i) =>
+          itemView(i, named, sources, {
+            id: ctx.principal.id,
+            login: ctx.principal.login,
+          }),
+        ),
         ...gap,
       },
     });
