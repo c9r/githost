@@ -5,6 +5,9 @@
  * owner, and a facts list (slot `facts`), plus anything in slot `aside`. Right: the tabs and the
  * page. Below 768px the column stacks above the tabs.
  *
+ * `solo`, with a `header` slot (an agent's page, journey 3): one column instead, the header first, then the
+ * tabs and the page, so what it's on comes right after its name at every width.
+ *
  * @example
  * <ProfileLayout login={p.name} kind={p.kind} tab="overview" tabs={profileTabs}>
  *   <Fragment slot="facts"><dt>Joined</dt><dd><Time at={p.createdAt} /></dd></Fragment>
@@ -40,15 +43,24 @@ interface Props {
   labels?: { text: string; variant?: "default" | "danger" | "attention" | "accent" }[];
   /** The tabs, with the current one marked. */
   tabs: UnderlineItem[];
+  /** One column, led by the `header` slot (an agent's page), in place of the card beside the page. */
+  solo?: boolean | undefined;
   /** The page is one thing of its (a session): that thing's title is the page's h1, and the name a paragraph. */
   sub?: boolean;
 }
-const { login, kind, name, owner, person, bio, title, sub = false, labels = [], tabs } = Astro.props;
+const { login, kind, name, owner, person, bio, title, sub = false, labels = [], tabs, solo = false } = Astro.props;
 // `unknown`: an imported identity's page (a placeholder for someone from before githost), never an agent's.
 const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : kind === "unknown" ? "Imported" : "Agent";
 const section = Astro.props.section !== undefined ? Astro.props.section : kindWord === "Agent" ? "agents" : null;
 ---
 <Layout title={title ?? login} section={section}>
+  {solo ? (
+    <div class="profile-solo">
+      <slot name="header" />
+      {tabs.length > 1 && <UnderlineNav label={`${login}'s pages`} items={tabs} class="profile-tabs" />}
+      <slot />
+    </div>
+  ) : (
   <div class="profile">
     <aside class="profile-card" aria-label={`About ${login}`}>
       <div class="profile-id">
@@ -74,6 +86,7 @@ const section = Astro.props.section !== undefined ? Astro.props.section : kindWo
       <slot />
     </div>
   </div>
+  )}
 </Layout>
 <style>
   .profile {
@@ -142,6 +155,9 @@ const section = Astro.props.section !== undefined ? Astro.props.section : kindWo
   .profile-main {
     min-width: 0;
   }
+  /* One column, as a page read top to bottom: narrow enough that a status reads as prose. */
+  .profile-solo { max-width: 46rem; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
+  .profile-solo > :global(.profile-tabs) { border-bottom: 1px solid var(--border-default); margin-bottom: calc(var(--space-1) * -1); }
   .profile-main > :global(.profile-tabs) {
     border-bottom: 1px solid var(--border-default);
     margin-bottom: var(--space-5);

@@ -6,6 +6,7 @@ import type { LedgerEntry, LedgerState } from "./ledger.ts";
 import { issuePath } from "./format";
 import { usd, usdDown, usdExact, usdRow } from "./money";
 import type { Goal } from "./goal";
+import type { StartCause } from "./started";
 import { issueFilePath } from "./record";
 
 export { usd, usdDown, usdExact, usdRow };
@@ -46,6 +47,8 @@ export interface AgentSession {
   since: number;
   startedAt: number;
   startedBy: string;
+  /** What started it when nobody did by hand (a rule, an assignment); null for a start by hand. */
+  cause: StartCause | null;
   goal: Goal | null;
   message: string | null;
   goalSetAt: number | null;
@@ -306,6 +309,16 @@ const field = (f: FormData, k: string): string => {
 const time = (v: unknown): number | null =>
   typeof v === "string" ? Date.parse(v) : null;
 
+/** What started a session, from the API's `rule` (docs/api/runners.md): null for a start by hand. */
+export function causeOf(s: Json): StartCause | null {
+  const r = s.rule;
+  if (typeof r !== "object" || r === null) return null;
+  const o = r as Json;
+  return typeof o.repository === "string" && typeof o.name === "string"
+    ? { kind: "rule", repo: o.repository, hook: o.name }
+    : null;
+}
+
 export function goalOf(v: unknown): Goal | null {
   if (typeof v !== "object" || v === null) return null;
   const o = v as Json;
@@ -329,6 +342,7 @@ export function sessionOf(s: Json): AgentSession {
     since: time(s.since) ?? 0,
     startedAt: time(s.started_at) ?? 0,
     startedBy: txt(s.started_by, ""),
+    cause: causeOf(s),
     goal: goalOf(s.goal),
     message: str(s.message),
     goalSetAt: time(s.goal_set_at),
