@@ -314,7 +314,7 @@ function checkStatus(create: Deployments.StatusCreate): void {
  * `POST /deployments/:id/statuses`: a status, which moves its deployment to its state (and to its
  * environment, when it names one; else the newest status's, else the deployment's). log_url sets
  * target_url too, as GitHub's does. A success with auto_inactive (the default) marks inactive each
- * earlier non-transient, non-production deployment in that environment that succeeded. 422 past
+ * earlier non-transient deployment in that environment that succeeded (DeploymentsSql.activeBefore). 422 past
  * MAX_STATUSES.
  */
 async function createStatus(

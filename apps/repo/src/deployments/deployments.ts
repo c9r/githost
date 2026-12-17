@@ -61,6 +61,10 @@ interface DeploymentVal extends DeploymentRef {
   readonly state: State | undefined;
   /** Its newest status's environment_url; "" when none said one. */
   readonly environmentUrl: string;
+  /** Its newest status's description; "" when none said one. */
+  readonly statusDescription: string;
+  /** Its newest status's log_url; "" when none said one. */
+  readonly logUrl: string;
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis;
 }
@@ -148,6 +152,8 @@ interface Span {
 /** `GET /environments`: a page by name, and how many there are. */
 interface EnvironmentList {
   readonly items: readonly EnvironmentVal[];
+  /** Each item's newest deployment, in the same order; null for one with none. */
+  readonly newest: readonly (DeploymentVal | null)[];
   readonly total: number;
 }
 

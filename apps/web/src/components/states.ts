@@ -4,6 +4,7 @@
 import type { IconName } from "./icons";
 
 export type StateKind =
+  | "deployment"
   | "pull"
   | "issue"
   | "review"
@@ -18,6 +19,19 @@ export type Look = {
 
 /** Per kind; anything a kind doesn't name falls back to `COMMON`. */
 export const BY_KIND: Record<StateKind, Record<string, Look>> = {
+  // A deployment's newest status (docs/api/deployments.md). Success is the one serving now, so
+  // "active"; `destroyed` is a transient environment's inactive, as GitHub words it.
+  deployment: {
+    success: { v: "success", icon: "check-circle", word: "active" },
+    inactive: { v: "default", icon: "dot-fill" },
+    destroyed: { v: "default", icon: "trash" },
+    failure: { v: "danger", icon: "x-circle" },
+    error: { v: "danger", icon: "alert" },
+    in_progress: { v: "attention", icon: "dot-fill", word: "deploying" },
+    queued: { v: "attention", icon: "clock" },
+    pending: { v: "attention", icon: "clock" },
+    none: { v: "default", icon: "dot-fill", word: "no status" },
+  },
   pull: {
     open: { v: "success", icon: "git-pull-request" },
     draft: { v: "default", icon: "git-pull-request-draft" },

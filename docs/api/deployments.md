@@ -50,7 +50,8 @@ transient_environment, production_environment, performed_via_github_app` (always
   - `environment` moves the deployment to that environment (its `original_environment` stays);
     absent, the previous status's environment, or the deployment's.
   - `auto_inactive` (default true): a `success` adds an `inactive` status to each earlier
-    non-transient, non-production deployment in the same environment whose state is `success`.
+    non-transient deployment in the same environment whose state is `success`. GitHub's docs
+    leave production deployments out, but GitHub marks them inactive too, and so does githost.
   - A deployment has at most 1,000 statuses (422 past that).
 - `GET …/deployments/{deployment_id}/statuses/{status_id}` → the status, or 404.
 

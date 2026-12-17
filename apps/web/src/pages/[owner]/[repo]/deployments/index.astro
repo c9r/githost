@@ -1,0 +1,66 @@
+---
+/**
+ * Code → Deployments: the repository's environments by name, each with its newest deployment (its
+ * state, commit, ref, who made it and when, and where it's served), each linking to its history
+ * (activity_log, GitHub's page). On repo's deployments client (lib/repo/deployments.ts).
+ * Subrequests, at most: the repository (2), the environments with their newest deployments (1),
+ * the people (1): 4.
+ */
+import DataTable from "../../../../components/DataTable.astro";
+import Oid from "../../../../components/Oid.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import StateLabel from "../../../../components/StateLabel.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { commitPath, deploymentsPath, environmentPath, plural, repoParam } from "../../../../lib/format";
+import { load } from "../../../../lib/page";
+import { readEnvironments, webLink } from "../../../../lib/repo/deployments";
+import { repoPage } from "../../../../lib/repo/page";
+
+const name = repoParam(Astro.params);
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const data = await load(Astro, () => readEnvironments(Astro.locals.services, found));
+if (data instanceof Response) return data;
+const { items, total } = data;
+---
+<Layout title={`Deployments · ${name}`} repo={{ name, tab: "code", code: "deployments", detail: found.detail, openPulls: found.openPulls }}>
+  <PageHeader title="Deployments" named><Fragment slot="description">{plural(total, "environment")} · <a href={`${deploymentsPath(name)}/activity_log`}>All deployments</a></Fragment></PageHeader>
+  {items.length === 0 ? (
+    <div class="empty stack"><p>No deployments yet. Whoever deploys from this repository records each deployment with <code>POST /api/v3/repos/{name}/deployments</code> and its outcome with a status (<a href="/docs/api/deployments">Deployments</a>).</p></div>
+  ) : (
+    <DataTable caption="Environments, each with its newest deployment" captionHidden>
+      <thead><tr><th scope="col">Environment</th><th scope="col">State</th><th scope="col">Commit</th><th scope="col">Deployed</th><th scope="col"><span class="sr-only">Links</span></th></tr></thead>
+      <tbody>
+        {items.map((e) => (
+          <tr>
+            <th scope="row"><a href={environmentPath(name, e.name)}>{e.name}</a></th>
+            {e.newest === null ? (
+              <td data-label="State" colspan="4" class="small muted">No deployments</td>
+            ) : (
+              <>
+                <td data-label="State" class="small">
+                  <StateLabel kind="deployment" state={e.newest.state} size="sm" />
+                  {e.newest.statusDescription !== "" && <span class="muted status-text">{e.newest.statusDescription}</span>}
+                </td>
+                <td data-label="Commit" class="small nowrap"><Oid oid={e.newest.sha} href={commitPath(name, e.newest.sha)} /> <span class="ref"><span class="ref-t">{e.newest.ref}</span></span></td>
+                <td data-label="Deployed" class="small nowrap"><Who name={e.newest.creator.login} kind={e.newest.creator.kind} size={16} /> <Time at={e.newest.createdAt} /></td>
+                <td data-label="Links" class="small nowrap">
+                  {webLink(e.newest.environmentUrl) !== undefined && <a href={webLink(e.newest.environmentUrl)} rel="nofollow noopener">View deployment<span class="sr-only"> of {e.name}</span></a>}
+                  {webLink(e.newest.environmentUrl) !== undefined && " · "}
+                  <a href={environmentPath(name, e.name)}>History<span class="sr-only"> of {e.name}</span></a>
+                </td>
+              </>
+            )}
+          </tr>
+        ))}
+      </tbody>
+    </DataTable>
+  )}
+</Layout>
+<style>
+  /* Links in the cells are at least 24px tall (WCAG target size), also on the phone cards. */
+  td :global(a), th :global(a) { display: inline-block; min-height: 1.5rem; line-height: 1.5rem; }
+  .status-text { margin-inline-start: var(--space-2); overflow-wrap: anywhere; }
+</style>
