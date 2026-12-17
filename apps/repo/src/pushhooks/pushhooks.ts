@@ -8,7 +8,7 @@
 // calls the leaf between the engine's answer and commit (≤ 1 register and 1 judge call), and
 // commit applies the verdict (`Verdict`) in its one transaction, with no call.
 import type { Every, Registration, Run } from "@githost/hooks/types";
-import type * as Repo from "../repo/repo.ts";
+import type * as Acts from "../acts/acts.ts";
 
 /** Matchers, and globs per matcher, at most (crates/engine pushhooks.rs MATCHERS, GLOBS). */
 const MAX_MATCHERS = 64;
