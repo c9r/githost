@@ -25,7 +25,12 @@ export function readWikiForm(form: FormData, fallbackName: string): WikiForm {
     return typeof v === "string" ? v : "";
   };
   return {
-    action: text("action") === "preview" ? "preview" : text("action") === "write" ? "write" : "save",
+    action:
+      text("action") === "preview"
+        ? "preview"
+        : text("action") === "write"
+          ? "write"
+          : "save",
     name: text("name") !== "" ? text("name") : fallbackName,
     // A browser posts a textarea's lines with CRLF: the page keeps git's LF.
     content: text("content").replace(/\r\n?/g, "\n"),
@@ -38,8 +43,10 @@ export function readWikiForm(form: FormData, fallbackName: string): WikiForm {
 export function nameProblem(title: string): string | undefined {
   const t = title.trim();
   if (t === "") return "Give the page a name.";
-  if (t.includes("/")) return "A page's name can't contain a slash. Folders are for files; the sidebar organizes pages.";
-  if (t.startsWith("_")) return "A name starting with _ is the wiki's own (_Sidebar, _Footer).";
+  if (t.includes("/"))
+    return "A page's name can't contain a slash. Folders are for files; the sidebar organizes pages.";
+  if (t.startsWith("_"))
+    return "A name starting with _ is the wiki's own (_Sidebar, _Footer).";
   if (nameOfTitle(t).length > 200) return "That name is too long.";
   return undefined;
 }
@@ -56,6 +63,9 @@ export async function savePage(
   s: Services,
   o: { parentId: number; wikiId: number | undefined; save: Wiki.Save },
 ): Promise<Wiki.Saved> {
-  const wikiId = o.wikiId ?? (await onRepo(s, "wiki make", (a) => WikiClient.make(a, o.parentId))).wikiId;
+  const wikiId =
+    o.wikiId ??
+    (await onRepo(s, "wiki make", (a) => WikiClient.make(a, o.parentId)))
+      .wikiId;
   return onRepo(s, "wiki save", (a) => WikiClient.savePage(a, wikiId, o.save));
 }

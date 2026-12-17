@@ -1302,8 +1302,19 @@ jobs:
         "Previous",
       ],
     ],
-    ["/acceptance/atlas/wiki/Product-Status/_edit", ["Editing Product Status", "The parser is quote-aware.", 'value="Update Product Status"', "Preview"]],
-    ["/acceptance/atlas/wiki/_new?name=Release-notes", ["New page", 'value="Release notes"', 'value="Create Release notes"']],
+    [
+      "/acceptance/atlas/wiki/Product-Status/_edit",
+      [
+        "Editing Product Status",
+        "The parser is quote-aware.",
+        'value="Update Product Status"',
+        "Preview",
+      ],
+    ],
+    [
+      "/acceptance/atlas/wiki/_new?name=Release-notes",
+      ["New page", 'value="Release notes"', 'value="Create Release notes"'],
+    ],
     [
       "/acceptance/atlas/blob?ref=main&path=README.md",
       ["A CSV toolkit.", "Blame", "History"],
@@ -1527,31 +1538,76 @@ jobs:
       const edit = "/acceptance/atlas/wiki/Product-Status/_edit";
       const form = await b.get(edit);
       const base = /name="base" value="([0-9a-f]{40,64})"/.exec(form.html)?.[1];
-      expect(form.status === 200 && base !== undefined, `the editor has no base: ${form.status}`);
-      const src = "# Product Status\n\nThe parser is quote-aware.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nNext: **streaming**. Back to [[Home]].\n";
-      const preview = await b.post(edit, { action: "preview", base, content: src, message: "" });
-      expect(preview.status === 200 && preview.html.includes("<strong>streaming</strong>"), `no preview: ${preview.status}`);
-      const saved = await b.post(edit, { action: "save", base, content: src, message: "Say what's next" });
-      expect(saved.status === 303 && saved.location === "/acceptance/atlas/wiki/Product-Status", `not saved: ${saved.status} ${saved.location ?? ""}`);
-      const read = await b.get("/acceptance/atlas/wiki/Product-Status");
-      expect(read.html.includes("<strong>streaming</strong>"), "the saved edit doesn't read");
-      // A second save from the same base, in other lines: merged with the first, both kept.
-      const other = "# Product Status\n\nThe parser is quote-aware and fast.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nBack to [[Home]].\n";
-      const again = await b.post(edit, { action: "save", base, content: other, message: "Say it's fast" });
       expect(
-        again.status === 303 && again.location === "/acceptance/atlas/wiki/Product-Status?merged=1",
+        form.status === 200 && base !== undefined,
+        `the editor has no base: ${form.status}`,
+      );
+      const src =
+        "# Product Status\n\nThe parser is quote-aware.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nNext: **streaming**. Back to [[Home]].\n";
+      const preview = await b.post(edit, {
+        action: "preview",
+        base,
+        content: src,
+        message: "",
+      });
+      expect(
+        preview.status === 200 &&
+          preview.html.includes("<strong>streaming</strong>"),
+        `no preview: ${preview.status}`,
+      );
+      const saved = await b.post(edit, {
+        action: "save",
+        base,
+        content: src,
+        message: "Say what's next",
+      });
+      expect(
+        saved.status === 303 &&
+          saved.location === "/acceptance/atlas/wiki/Product-Status",
+        `not saved: ${saved.status} ${saved.location ?? ""}`,
+      );
+      const read = await b.get("/acceptance/atlas/wiki/Product-Status");
+      expect(
+        read.html.includes("<strong>streaming</strong>"),
+        "the saved edit doesn't read",
+      );
+      // A second save from the same base, in other lines: merged with the first, both kept.
+      const other =
+        "# Product Status\n\nThe parser is quote-aware and fast.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nBack to [[Home]].\n";
+      const again = await b.post(edit, {
+        action: "save",
+        base,
+        content: other,
+        message: "Say it's fast",
+      });
+      expect(
+        again.status === 303 &&
+          again.location === "/acceptance/atlas/wiki/Product-Status?merged=1",
         `the second save didn't merge: ${again.status} ${again.location ?? ""}`,
       );
-      const both = await b.get("/acceptance/atlas/wiki/Product-Status?merged=1");
+      const both = await b.get(
+        "/acceptance/atlas/wiki/Product-Status?merged=1",
+      );
       expect(
-        both.html.includes("quote-aware and fast") && both.html.includes("<strong>streaming</strong>") && both.html.includes("both edits are kept"),
+        both.html.includes("quote-aware and fast") &&
+          both.html.includes("<strong>streaming</strong>") &&
+          both.html.includes("both edits are kept"),
         "the merge didn't keep both",
       );
       // A third from the same base, in a line both changed: not saved; the editor reopens on the draft.
-      const clash = "# Product Status\n\nThe parser is quote-aware and slow.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nBack to [[Home]].\n";
-      const refused = await b.post(edit, { action: "save", base, content: clash, message: "Say it's slow" });
+      const clash =
+        "# Product Status\n\nThe parser is quote-aware and slow.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nBack to [[Home]].\n";
+      const refused = await b.post(edit, {
+        action: "save",
+        base,
+        content: clash,
+        message: "Say it's slow",
+      });
       expect(
-        refused.status === 200 && refused.html.includes("Nothing is saved yet") && refused.html.includes("quote-aware and slow") && refused.html.includes("<strong>streaming</strong>"),
+        refused.status === 200 &&
+          refused.html.includes("Nothing is saved yet") &&
+          refused.html.includes("quote-aware and slow") &&
+          refused.html.includes("<strong>streaming</strong>"),
         `the overlap didn't reopen on the draft: ${refused.status}`,
       );
     },
