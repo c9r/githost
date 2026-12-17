@@ -701,7 +701,11 @@ await api(
 for (const [name, color, description] of [
   ["bug", "d73a4a", "Something isn't working"],
   ["geocoding", "0e8a16", "Forward and reverse lookups"],
-  ["for-a-person", "fbca04", "Ready for a person to decide; the agent carries on meanwhile"],
+  [
+    "for-a-person",
+    "fbca04",
+    "Ready for a person to decide; the agent carries on meanwhile",
+  ],
   ["docs", "0075ca", null],
 ] as [string, string, string | null][])
   await api(
