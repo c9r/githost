@@ -5,9 +5,10 @@ import {
   importSigningKey,
   signClaims,
 } from "../../packages/lib/src/claims-sign.ts";
-import { makeKeys } from "../../config/keys.ts";
+import { makeKeys, sealKid } from "../../config/keys.ts";
 import {
   confirmRotations,
+  nextKid,
   PUBLISH_WAIT_MS,
   retireWait,
   rotateKey,
@@ -184,4 +185,15 @@ void test("a step waits from its confirmed deploy, and a pending one blocks the 
   );
   // Nothing pending: nothing confirmed.
   assert.deepEqual(confirmRotations(confirmed.keys, T0).confirmed, []);
+});
+
+void test("an instance's seal kids name it, and a rotation keeps the name with a new generation", () => {
+  const first = sealKid(1, "githost.ai");
+  assert.match(first, /^k1_githost\.ai_[0-9a-f]{8}$/);
+  assert.match(first, /^[A-Za-z0-9._-]{1,64}$/);
+  const next = nextKid([first]);
+  assert.match(next, /^k2_githost\.ai_[0-9a-f]{8}$/);
+  assert.notEqual(next.slice(-8), first.slice(-8));
+  assert.equal(nextKid(["k1"]), "k2");
+  assert.equal(sealKid(1), "k1");
 });
