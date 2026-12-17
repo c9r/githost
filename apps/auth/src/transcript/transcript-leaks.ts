@@ -67,7 +67,6 @@ async function scanAppend(
   const redacted = redact(joined, found);
   const self = context.entity.accountId;
   const chain = chainOf(context);
-  const where = `in a transcript of one of your agent's sessions (${ref.session})`;
   const own: string[] = [];
   const others = new Map<number, string[]>();
   for (const l of found) {
@@ -88,15 +87,21 @@ async function scanAppend(
     if (l.accountId === self) own.push(hash);
     else others.set(l.accountId, [...(others.get(l.accountId) ?? []), hash]);
   }
+  let grantChanged = false;
   for (let i = 0; i < own.length; i += LeakedOps.MAX_LEAKED_HASHES) {
     const ended = LeakedOps.revokeLeaked(
       context,
-      { hashes: own.slice(i, i + LeakedOps.MAX_LEAKED_HASHES), where },
+      {
+        hashes: own.slice(i, i + LeakedOps.MAX_LEAKED_HASHES),
+        where: whereFor(chain, self, ref.session),
+      },
       now,
     );
-    // Its home hears of the narrowed grant on the stream's own retries if not now.
-    if (ended.grantChanged) await StreamOps.deliverNow(context, access.rid);
+    grantChanged ||= ended.grantChanged;
   }
+  // Once however many batches the append held, so the declared bound holds (rev-auth). Its home hears
+  // of the narrowed grant on the stream's own retries if not now.
+  if (grantChanged) await StreamOps.deliverNow(context, access.rid);
   let called = 0;
   for (const [accountId, hashes] of others)
     for (let i = 0; i < hashes.length; i += LeakedOps.MAX_LEAKED_HASHES) {
@@ -104,7 +109,7 @@ async function scanAppend(
         type: "transcript/leaked",
         accountId,
         hashes: hashes.slice(i, i + LeakedOps.MAX_LEAKED_HASHES),
-        where,
+        where: whereFor(chain, accountId, ref.session),
       };
       if (called < MAX_REVOKE_NOW) {
         called += 1;
@@ -118,6 +123,21 @@ async function scanAppend(
     stored: redacted.slice(before.length),
     tail: tailOf(redacted),
   };
+}
+
+/**
+ * Where a credential was found, in words for its holder `accountId`: the agent's own people (its chain)
+ * hear which session; anyone else hears only that it was an agent's transcript, never another owner's
+ * session id or that the agent is theirs (rev-auth).
+ */
+function whereFor(
+  chain: ReadonlySet<number>,
+  accountId: number,
+  session: string,
+): string {
+  return chain.has(accountId)
+    ? `in a transcript of one of your agent's sessions (${session})`
+    : "in an agent's session transcript on githost";
 }
 
 /** The accounts whose credentials only get redacted here: the agent, its person, its chain. */
@@ -178,4 +198,4 @@ async function receiveLeaked(
 }
 
 export type { TranscriptLeakedMessage as LeakedMessage, Scanned };
-export { MAX_REVOKE_NOW, receiveLeaked, scanAppend };
+export { MAX_REVOKE_NOW, receiveLeaked, scanAppend, whereFor };

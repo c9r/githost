@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import { whereFor } from "../../src/transcript/transcript-leaks.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import {
   ACCOUNTS,
@@ -140,5 +141,13 @@ describe("a transcript append holding githost credentials", () => {
     await append(0, `{"out":"T=${own}"}\n`);
     expect(await stored()).not.toContain(secretOf(own));
     expect(await verifies("agent", own)).toBe(200);
+  });
+
+  it("names the session only to the agent's own people", () => {
+    const chain = new Set<number>([AGENT, ACCOUNTS.person]);
+    expect(whereFor(chain, ACCOUNTS.person, "s-1")).toContain("s-1");
+    const told = whereFor(chain, ACCOUNTS.admin, "s-1");
+    expect(told).not.toContain("s-1");
+    expect(told).not.toContain("your agent");
   });
 });
