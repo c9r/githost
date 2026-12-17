@@ -126,7 +126,11 @@ import {
   readLiveVersion,
   type Live,
 } from "./selfhost/keep-live.ts";
-import { consumedQueues, startApiGaps } from "./selfhost/api-gaps.ts";
+import {
+  consumedQueues,
+  startApiGaps,
+  tokenListsQueues,
+} from "./selfhost/api-gaps.ts";
 import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
@@ -456,17 +460,20 @@ const gaps =
           WORKERS.map((w) => workerName(w.role)),
         );
         const name = zoneNames(host).at(-1) ?? host;
+        // A token given the queues since needs no stand-in for them: they're listed and made as
+        // with an account login.
+        const listsQueues = await tokenListsQueues(accountId);
         const api = await startApiGaps({
           accountId,
-          queues: consumed,
+          queues: listsQueues ? undefined : consumed,
           zone: { id: zoneId, name },
         });
         process.env.CLOUDFLARE_API_BASE_URL = api.base;
         process.on("exit", () => void api.close());
         say(
-          `  the token's gaps (queues, the zone ${name} and its routes) answered to cf from a stand-in on loopback`,
+          `  the token's gaps (${listsQueues ? "" : "queues, "}the zone ${name} and its routes) answered to cf from a stand-in on loopback`,
         );
-        return { ...api, consumed };
+        return { ...api, consumed, listsQueues };
       })()
     : undefined;
 
@@ -702,8 +709,8 @@ for (const w of WORKERS) {
 }
 const haveQueues = new Set<string>();
 /** With the token's gaps stood in for, what's known comes from the live Workers, and none is made. */
-const queuesUnseen = gaps !== undefined;
-if (gaps !== undefined) {
+const queuesUnseen = gaps !== undefined && !gaps.listsQueues;
+if (gaps !== undefined && !gaps.listsQueues) {
   for (const live of liveNow.values())
     for (const q of live.queues) haveQueues.add(q);
   for (const q of gaps.consumed.keys()) haveQueues.add(q);

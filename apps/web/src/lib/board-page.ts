@@ -1,6 +1,6 @@
 /**
- * The Projects page: a project's issues as a board or a list, at every scope (/projects for every
- * project, /projects/<path> for one), read once and drawn many ways (projects/design/projects-ux/
+ * A project folder's board: its issues as a board or a list, at every scope (/projects/board for
+ * every project folder, /projects/<path> for one; the Projects tab itself lists the linked Projects), read once and drawn many ways (projects/design/projects-ux/
  * DIRECTION.md on the program repository). Everything a view changes (board or list, swimlanes,
  * grouping, sorting, filters) is in its URL and is drawn from the one board read, so none of it costs
  * a subrequest. The page reads the repository (2), the board and the projects for the picker (2),
