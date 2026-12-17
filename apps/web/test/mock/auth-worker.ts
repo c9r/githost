@@ -35,6 +35,8 @@ export const AGENT_SEAL = "v2.seal.builder-1";
 export const AGENT_SESSION = mint("s", BUILDER_ID);
 /** A session past its rate limit (a104's Account verifies it with no seal): every page is 429. */
 export const LIMITED_SESSION = mint("s", 104);
+/** A session met mid-deploy (a105's Account answers lib's changeover, 503 claims-invalid): updating. */
+export const CHANGEOVER_SESSION = mint("s", 105);
 /** ada's session too, but one a token opened: it makes no token and links no sign-in method. */
 export const TOKEN_SESSION = mint("s", 101);
 /** ada's personal token: the stand-in opens SESSION for it at POST /sessions. */
