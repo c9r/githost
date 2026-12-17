@@ -257,6 +257,25 @@ everyone out until someone notices. Going back runs the earlier code on whatever
 one made, so it holds only while those tables are additions the earlier code ignores.
 Whether going back on the engine Worker also returns its Containers to their earlier images is unverified: a version carries its images, but no rollback has run yet to show it. After one, compare the engine's image digests.
 
+### When the deploying machine is cut
+
+The guard runs in the deploy, so a deploy run where its own uploads can stop it (an agent's
+container, as on 2026-12-17 at 07:30) loses the guard in the window it exists for. From a checkout of
+the same commit, `--resume` finishes it:
+
+```sh
+pnpm selfhost --resume --host git.example.com --prefix gh [--account ID --zone-id ID]
+```
+
+It keeps no record of its own: a record written just before the upload can be lost in the same cut.
+It reads Cloudflare's instead. Each Worker's deployments say which version serves now, which commit it
+carries, when it went live and what served before. If every Worker is on the commit, `--resume` guards
+sign-in for the rest of the six minutes after the last upload, at least one ask, and rolls every
+Worker back to its earlier version if sign-in fails. If some aren't, it asks once. On a failure it rolls
+back what was uploaded; otherwise it says which Workers to finish by running the deploy again, which
+uploads every Worker and guards from the start. It doesn't run the end check: push to the check
+repository by hand.
+
 ### The way back stops at the newest destructive migration
 
 Once a release has applied a migration that drops or renames a column or table, rebuilds one, or deletes
