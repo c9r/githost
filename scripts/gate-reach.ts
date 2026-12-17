@@ -160,7 +160,11 @@ const RULES: readonly Rule[] = [
   { paths: ["tests/billing/"], suites: ["billing"] },
   { paths: ["tests/serve/"], suites: ["serve"] },
   {
-    paths: ["tests/system/rows.ts", "tests/system/rows.test.ts", "tests/system/rows.json"],
+    paths: [
+      "tests/system/rows.ts",
+      "tests/system/rows.test.ts",
+      "tests/system/rows.json",
+    ],
     suites: ["rows"],
   },
   // Fixtures and stand-ins other suites share.
