@@ -298,14 +298,17 @@ void describe("a kept tip removed for good", () => {
     );
   });
 
-  void it("gives no clone or fetch what a force push took back while it's kept, before reclaim looks or after, and a restored commit to every clone", async () => {
-    // Before reclaim looks: every pack listed at the force push is marked, and the engine builds
-    // each clone from what the refs reach.
+  void it("advertises nothing a force push took back while it's kept, sets it apart once reclaim looks, and gives a restored commit to every clone", async () => {
+    // Before reclaim looks: every pack listed at the force push is marked as a move's, and what a
+    // kept tip reaches may be read by id by any reader (archived-refs.md, access.md "What a reader
+    // can be sent"), so a clone may stream the packs whole and contain the kept commits. No ref
+    // names them, and the clone is whole.
     const first = join(tmp, "kept-first");
     await git(tmp, "clone", "-q", gitUrl(null), first);
     await git(first, "fsck", "--strict");
+    const advertised = await git(first, "ls-remote", "origin");
     for (const sha of [secret, later])
-      await rejects(git(first, "cat-file", "-e", sha), "before reclaim");
+      ok(!advertised.includes(sha), "advertised before reclaim: " + sha);
 
     // Reclaim scans and splits what only the kept tips reach into a hidden pack, and no pack is
     // marked any more: clones stream from the stored packs again.
@@ -335,9 +338,9 @@ void describe("a kept tip removed for good", () => {
     await git(split, "fsck", "--strict");
     for (const sha of [secret, later])
       await rejects(git(split, "cat-file", "-e", sha), "after the split");
-    await git(first, "fetch", "-q", "origin");
+    await git(split, "fetch", "-q", "origin");
     for (const sha of [secret, later])
-      await rejects(git(first, "cat-file", "-e", sha), "in a fetch");
+      await rejects(git(split, "cat-file", "-e", sha), "in a fetch");
     // Kept, it's still served by its id, to be restored.
     strictEqual(
       (await call(ada, "GET", `${API}/commits/${later}`)).status,

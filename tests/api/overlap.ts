@@ -31,7 +31,7 @@ interface Hit {
 interface Thread {
   reason: string;
   repository?: { full_name: string };
-  subject: { url?: string; title: string };
+  subject: { url: string | null; html_url: string; title: string };
 }
 interface FeedEvent {
   type: string;
@@ -136,7 +136,8 @@ export async function overlap(t: Helpers) {
     (await inbox(a)).filter(
       (x) =>
         x.repository?.full_name === `acceptance/${R}` &&
-        / also changed on /.test(x.subject.title),
+        (/ also changed on /.test(x.subject.title) ||
+          x.subject.html_url.includes(`/acceptance/${R}/overlaps?ref=`)),
     );
 
   // pia changes src/geo.ts on pia/fix and opens a pull request; quin changes it on quin/fix.
