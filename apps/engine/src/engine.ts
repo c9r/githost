@@ -1931,18 +1931,8 @@ export function jobDeadlineMs(bytes: number): number {
  */
 export const LARGEST_ENGINE_DISK = 20e9;
 
-/** Most packs a clone streams beside a cover (its packs since): RepoDomain's stream plans. */
-export const MAX_CONCAT = 8;
-
-/**
- * Most R2 gets one POST /packs/concat makes, its route's declared subrequests (routes.ts): a key's
- * one, a parted pack's one a part. A clone streams a base and a rest, each a cover that may be
- * parted (at most COVER_PARTS_MAX parts: RepoDomain sizes a cover's parts so, cover-flight.md), and
- * the packs since: 2 × 20 + MAX_CONCAT. A clone streamed from the stored packs alone, with no cover,
- * makes one get a pack: as many as this (repo's MAX_CLONE_PACKS). RepoDomain plans no stream past
- * it; that clone's pack is built by the engine, or a cover.
- */
-export const MAX_CONCAT_GETS = 2 * 20 + MAX_CONCAT;
+/** Most packs a clone streams beside a cover, and most R2 gets one concat makes: the route table's. */
+export { MAX_CONCAT, MAX_CONCAT_GETS } from "./routes.ts";
 
 /**
  * Most bytes a clone's tail may be (POST /tail, the engine's tail.rs MAX_TAIL_BYTES): what its

@@ -84,6 +84,17 @@ export function clock(ms: number, now = Date.now()): string {
     timeZoneName: "short",
   }).format(ms);
 }
+/** A moment's time of day alone ("6:03 AM"), in the reader's zone, for a page that says its day and
+ * zone elsewhere (the session page's conversation); relative where the zone isn't known. */
+export function timeOfDay(ms: number, now = Date.now()): string {
+  const zone = currentZone();
+  if (zone === undefined) return relative(ms, now);
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: zone,
+  }).format(ms);
+}
 /** The day a moment fell on, written out, in American English: "December 3, 2026", in the reader's
  * zone. The locale is explicit so a runtime's default can't change it. */
 export function longDate(ms: number): string {

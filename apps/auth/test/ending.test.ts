@@ -295,3 +295,17 @@ void describe("ending: who ended it", () => {
     );
   });
 });
+
+void describe("ending: a turn the proxy refused for a spent budget", () => {
+  void it("waits on funds, whatever the runner called it (githost#126)", () => {
+    const why =
+      "failed: its last turn failed: API Error: 400 This agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
+    for (const cause of [null, "turn-failed"]) {
+      const e = endingOf(asleep({ wakeRefused: why, cause }));
+      assert.ok(e !== null);
+      assert.equal(e.cause, "budget");
+      assert.equal(e.why, "ran out of budget");
+      assert.equal(e.next, "fund");
+    }
+  });
+});
