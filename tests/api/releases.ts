@@ -52,11 +52,9 @@ interface Asset {
 /** A started multipart upload. */
 interface Upload {
   id: number;
+  asset_id: number;
   state: string;
   part_size: number;
-  parts: number;
-  parts_url: string;
-  complete_url: string;
 }
 interface LogEntry {
   agent: string;
@@ -579,31 +577,27 @@ export async function run(t: Helpers) {
   await check(
     "assets: multipart upload over one part, streamed back intact",
     async () => {
-      // A gap, not settled by a retry: docs/api/releases.md says "Uploading an asset in parts is
-      // missing"; POST .../assets/uploads is 404 (no such route in apps/api/src/routes.ts).
-      // 5 MiB parts (R2's minimum) keep the test quick; the default is 64 MiB.
+      // docs/api/releases.md "A larger asset goes in parts": begin with {size}, PUT each part, complete.
+      // 5 MiB parts (R2's minimum) keep the test quick; every part but the last is the same size.
       const PART = 5 << 20;
       const big = Buffer.alloc(2 * PART + 4321);
       for (let i = 0; i < big.length; i += 4096) big.writeUInt32LE(i, i);
       const want = createHash("sha256").update(big).digest("hex");
       const s = await ok<Upload>(
         "POST",
-        `${V}/releases/${rel.id}/assets/uploads?name=big.bin&size=${big.length}&part_size=${PART}`,
-        {
-          ...as(alice),
-          headers: { "content-type": "application/octet-stream" },
-        },
+        `${V}/releases/${rel.id}/assets/uploads?name=big.bin`,
+        { ...as(alice), body: { size: big.length } },
       );
-      eq([s.state, s.part_size, s.parts], ["starter", PART, 3], "started");
+      eq(s.state, "starter", "started");
       const parts: unknown[] = [];
-      for (let n = 1; n <= s.parts; n++) {
+      for (let n = 1; (n - 1) * PART < big.length; n++) {
         const chunk = big.subarray((n - 1) * PART, n * PART);
         const r = await call(
           "PUT",
-          s.parts_url.replace("{part_number}", String(n)).replace(BASE, ""),
+          `${V}/releases/assets/${String(s.asset_id)}/parts/${String(n)}`,
           { ...as(alice), raw: chunk },
         );
-        eq(r.status, 200, `part ${n}: ${r.text}`);
+        eq(r.status, 200, `part ${String(n)}: ${r.text}`);
         parts.push(r.json);
       }
       // Not downloadable until complete.
@@ -619,10 +613,11 @@ export async function run(t: Helpers) {
         404,
         "starter",
       );
-      const done = await ok<Asset>("POST", s.complete_url.replace(BASE, ""), {
-        ...as(alice),
-        body: { parts },
-      });
+      const done = await ok<Asset>(
+        "POST",
+        `${V}/releases/assets/${String(s.asset_id)}/complete`,
+        { ...as(alice), body: { parts } },
+      );
       eq([done.state, done.size], ["uploaded", big.length], "completed");
       const dl = await fetch(BASE + `${V}/releases/assets/${s.id}`, {
         headers: {
