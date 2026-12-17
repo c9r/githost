@@ -1289,7 +1289,7 @@ export function api(
     /** End a connection and its tokens at once. One call. */
     revokeConnection: (id: string) =>
       call<void>("DELETE", `/user/connections/${encodeURIComponent(id)}`),
-    /** Open decisions waiting on the viewer in one repository (docs/api/record.md "Delegation"): kind and
+    /** Open decisions ready for the viewer in one repository (docs/api/record.md "Delegation"): kind and
      *  subject only matter to the shell (which tab carries the waiting mark). One call. */
     decisionsForMe: (r: string) =>
       call<
