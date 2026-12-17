@@ -360,43 +360,133 @@ describe("RepoService /export", () => {
     ).toEqual([]);
   });
 
-  it("a snapshot an upgrade outlived is dropped at the next wake, so a migration that adds a column never fails the repository's writes", async () => {
+  it("a migration that adds a column and fills it runs under an open snapshot, which a backup goes on reading as it was", async () => {
+    const r = await repository("private");
+    await sql(r.repoId, (s) => {
+      s.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL)",
+        A,
+      );
+    });
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    // A deploy mid-backup (githost.ai, 2026-12-17: issues/21 dropped githost/githost's snapshot
+    // mid-download). The fill fires the snapshot's trigger inside the migration (rev-wire).
+    const backfill: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "backfill",
+      sql: "ALTER TABLE refs ADD COLUMN later INTEGER; UPDATE refs SET later = 1;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, backfill]);
+      },
+    );
+    // Writes go on after it, and the page still reads the moment, with the moment's columns.
+    await sql(r.repoId, (s) => {
+      s.exec("UPDATE refs SET oid = ?, later = 2", B);
+      s.exec("UPDATE repo SET pushed_at = 2");
+    });
+    type Page = { columns: string[]; rows: unknown[][] };
+    const refs = await body<Page>(
+      await call(r.name, "GET", `/${m.id}/tables/refs`),
+    );
+    expect(refs).toMatchObject({
+      columns: ["name", "oid", "peeled"],
+      rows: [["refs/heads/main", A, null]],
+    });
+  });
+
+  it("a migration that drops a column the snapshot copies drops the snapshot, and migrates", async () => {
+    const r = await repository("private");
+    const extra: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "extra",
+      sql: "ALTER TABLE refs ADD COLUMN later INTEGER;",
+    };
+    const gone: Migration = {
+      aspect: "later",
+      version: 2,
+      name: "gone",
+      sql: "ALTER TABLE refs DROP COLUMN later;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, extra]);
+      },
+    );
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, extra, gone]);
+      },
+    );
+    expect(
+      await sql(r.repoId, (s) => ({
+        columns: s
+          .exec<{ name: string }>("SELECT name FROM pragma_table_info('refs')")
+          .toArray()
+          .map((c) => c.name),
+        left: s
+          .exec(
+            "SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\'",
+          )
+          .toArray(),
+      })),
+    ).toEqual({ columns: ["name", "oid", "peeled"], left: [] });
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
+  });
+
+  it("a migration that renames a column the snapshot holds leaves it short: it's dropped after", async () => {
     const r = await repository("private");
     const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
-    // A deploy's migration under the open snapshot (githost.ai, 2026-12-16: repo/0003 on
-    // githost/program): the saved table is a column short, so the trigger fails every UPDATE.
-    const failed = await sql(r.repoId, (s) => {
-      s.exec("ALTER TABLE repo ADD COLUMN later INTEGER");
+    const renamed: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "renamed",
+      sql: "ALTER TABLE refs RENAME COLUMN peeled TO peeled_oid;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, renamed]);
+      },
+    );
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
+    await sql(r.repoId, (s) => {
       s.exec(
-        "INSERT INTO _migrations (aspect, version, name, at) VALUES ('later', 1, 'later', 0)",
+        "INSERT INTO refs (name, oid, peeled_oid) VALUES ('refs/heads/x', ?, NULL)",
+        A,
       );
-      try {
-        s.exec("UPDATE repo SET pushed_at = 1");
-        return false;
-      } catch {
-        return true;
-      }
+      s.exec("UPDATE refs SET oid = ?", B);
     });
-    expect(failed).toBe(true);
-    // The next wake: the Domain's context built afresh, after its migrations.
-    await runInDurableObject(domain(r.repoId), (instance: RepoDomain) => {
-      instance.context = undefined;
-      instance.initContext();
+  });
+
+  it("a snapshot whose triggers copy `*` (older code) is dropped before migrating", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    await sql(r.repoId, (s) => {
+      s.exec('DROP TRIGGER "_x_u_refs"');
+      s.exec(
+        'CREATE TRIGGER "_x_u_refs" BEFORE UPDATE ON refs BEGIN INSERT INTO "_x_o_refs" SELECT rowid, * FROM refs WHERE rowid = OLD.rowid; END',
+      );
     });
-    expect(
-      await sql(r.repoId, (s) => {
-        s.exec("UPDATE repo SET pushed_at = 2");
-        return {
-          pushed: s.exec<{ p: number }>("SELECT pushed_at AS p FROM repo").one()
-            .p,
-          left: s
-            .exec(
-              "SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\'",
-            )
-            .toArray(),
-        };
-      }),
-    ).toEqual({ pushed: 2, left: [] });
+    const later: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "later",
+      sql: "ALTER TABLE refs ADD COLUMN later INTEGER; UPDATE refs SET later = 1;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, later]);
+      },
+    );
     expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
     // A snapshot under the current migrations is kept by a wake.
     const kept = await body<Manifest>(await call(r.name, "POST", ""), 201);
@@ -405,35 +495,6 @@ describe("RepoService /export", () => {
       instance.initContext();
     });
     expect((await call(r.name, "GET", "/" + kept.id)).status).toBe(200);
-  });
-
-  it("a migration that adds a column and fills it runs under an open snapshot: the snapshot goes first", async () => {
-    const r = await repository("private");
-    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
-    // The fill would fire the snapshot's trigger inside the migration, a column short (rev-wire).
-    const backfill: Migration = {
-      aspect: "later",
-      version: 1,
-      name: "backfill",
-      sql: "ALTER TABLE repo ADD COLUMN later INTEGER; UPDATE repo SET later = 1;",
-    };
-    await runInDurableObject(
-      domain(r.repoId),
-      (_: RepoDomain, state: DurableObjectState) => {
-        ExportOps.migrate(state.storage, [...MIGRATIONS, backfill]);
-      },
-    );
-    expect(
-      await sql(r.repoId, (s) => ({
-        later: s.exec<{ l: number }>("SELECT later AS l FROM repo").one().l,
-        left: s
-          .exec(
-            "SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\'",
-          )
-          .toArray(),
-      })),
-    ).toEqual({ later: 1, left: [] });
-    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
   });
 
   it("holds a snapshot while its client reads, and drops it HOLD_MS after the last read: a dead client frees the repository", async () => {
