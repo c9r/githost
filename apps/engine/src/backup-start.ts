@@ -16,20 +16,24 @@ const BUCKET_ENV = [
 
 /**
  * What a backup's Container is started with, or why it can't be: the commit deployed (the engine's
- * version tag, which a restore deploys first), the instance's name in the bucket (its public origin's
+ * version tag, which a restore deploys first; or, when a secret's change made a version without the
+ * tag, the deploy's GITHOST_COMMIT, a plain variable such a version keeps), the instance's name in the bucket (its public origin's
  * host), and the bucket's settings, all of them. Pure, so a test can say what a start would be.
  */
 export function backupStart(
   env: {
     readonly VERSION?: VersionMetadata | undefined;
+    readonly GITHOST_COMMIT?: string | undefined;
     readonly RUNNER_GATEWAY: string;
   } & Partial<Record<(typeof BUCKET_ENV)[number], string | undefined>>,
   image: string | undefined,
 ): { options: ContainerStartupOptions; sha: string } | { why: string } {
-  const sha = codeVersionOf(env.VERSION).tag;
-  if (sha === null || !/^[0-9a-f]{12,40}$/.test(sha))
+  const hex = (v: string | null | undefined): v is string =>
+    typeof v === "string" && /^[0-9a-f]{12,40}$/.test(v);
+  const sha = codeVersionOf(env.VERSION, env.GITHOST_COMMIT).tag;
+  if (!hex(sha))
     return {
-      why: "this upload of the engine has no commit as its version tag (a deploy sets it): a backup has to say which githost restores it",
+      why: "this upload of the engine has no commit as its version tag or GITHOST_COMMIT (a deploy sets both): a backup has to say which githost restores it",
     };
   let host: string;
   try {
@@ -64,20 +68,28 @@ const EVERY_MS = 23 * 60 * 60_000;
 /** After a run that failed, or whose end this object didn't see, the next is tried this much later. */
 const RETRY_MS = 3 * 60 * 60_000;
 
-/** The latest run as BackupDomain keeps it: when it started, and how it ended if that was seen. */
+/** The latest run as BackupDomain keeps it: when it started, on what commit, and how it ended if that was seen. */
 interface LastRun {
   readonly startedAt: number;
+  readonly sha: string;
   readonly ended?: { readonly ok: boolean } | undefined;
 }
 
 /**
- * Why no backup is due at `now` after `last`, or null when one is: a day after one that succeeded,
- * three hours after one that failed or whose end went unseen (the object was evicted meanwhile;
- * the bucket's index.json says whether it was written), and at once when there's been none.
+ * Why no backup is due at `now` on commit `sha` after `last`, or null when one is: a day after one
+ * that succeeded, three hours after one that failed or whose end went unseen (the object was evicted
+ * meanwhile; the bucket's index.json says whether it was written), and at once when there's been
+ * none. A failure on another commit is due at once too: a deploy is how a failure gets fixed, and
+ * the 3 hours were to keep the same failure from repeating, not to hold back its fix.
  */
-export function notDue(last: LastRun | null, now: number): string | null {
+export function notDue(
+  last: LastRun | null,
+  now: number,
+  sha: string,
+): string | null {
   if (last === null) return null;
   const ok = last.ended?.ok === true;
+  if (!ok && last.sha !== sha) return null;
   const wait = ok ? EVERY_MS : RETRY_MS;
   if (now - last.startedAt >= wait) return null;
   return ok

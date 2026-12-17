@@ -156,6 +156,16 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S("projectView", 1, "the Project's GET /"),
   S("projectFields", 1, "the Project's GET /fields"),
   S(
+    "projectViews",
+    1,
+    "the Project's GET /views (every view, with its fields)",
+  ),
+  S(
+    "issueProjectItems",
+    3,
+    "Repo GET /project-items/:n (the Projects it's an item of, a page, each item's id and Status), the directory's rows for those Projects, and the repository owner's Tenant for whether the caller sees its private ones (asked only when the page holds one)",
+  ),
+  S(
     "projectItems",
     1,
     "the Project's GET /items (a page, each item with its issue's copied facts)",
@@ -191,6 +201,8 @@ const LEVEL_SOURCE: ReadonlyMap<string, string> = new Map([
   ["projectView", "projectView"],
   ["projectVal", "projectView"],
   ["projectFields", "projectFields"],
+  // An item an issue's `projectItems` names: only by opening its Project, so never under a list.
+  ["projectItem", "projectNode"],
 ]);
 
 /**
@@ -250,11 +262,20 @@ const NEEDS: ReadonlyMap<string, string> = new Map([
     "projectView",
   ),
   ...fields("ProjectV2", "fields field", "projectFields"),
+  // An item as an issue's `projectItems` gives it has its id, its Project's directory row and its
+  // Status (graphql-plan.ts answers `fieldValueByName(name: "Status")` from it); the rest is its
+  // Project's (LEVEL_WITHIN: only on such an item).
+  ...fields(
+    "ProjectV2Item",
+    "createdAt updatedAt creator content type isArchived fieldValues fieldValueByName",
+    "projectItem",
+  ),
 ]);
 
 /** A level needed only on objects carrying a marker: a Repository's view, only on a fork head. */
 const LEVEL_WITHIN: ReadonlyMap<string, string> = new Map([
   ["repoView", "forkHead"],
+  ["projectItem", "projectMembership"],
 ]);
 
 /** Levels a field's object(s) carry. */
@@ -298,11 +319,15 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["UpdateProjectV2Payload.projectV2", ["projectVal"]],
   ["DeleteProjectV2Payload.projectV2", PROJECT_WHOLE],
   ["ProjectV2Item.project", ["projectVal", "projectFields"]],
+  ["ProjectV2View.project", ["projectVal", "projectFields"]],
   ["ProjectV2Field.project", ["projectVal", "projectFields"]],
   ["ProjectV2SingleSelectField.project", ["projectVal", "projectFields"]],
   ["ProjectV2IterationField.project", ["projectVal", "projectFields"]],
   // An item's issue or pull request is the facts it copied: what a board shows, no read.
   ["ProjectV2Item.content", ["issue"]],
+  // The Projects an issue is an item of, as its Repo keeps them (issueProjectItems).
+  ["Issue.projectItems", ["projectMembership"]],
+  ["PullRequest.projectItems", ["projectMembership"]],
   ["Query.resource", ["issue"]],
 ]);
 
@@ -355,7 +380,11 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Organization.projectsV2", "projectList"],
   ["Repository.projectsV2", "projectList"],
   ["ProjectV2.items", "projectItems"],
+  ["ProjectV2.views", "projectViews"],
+  ["ProjectV2.view", "projectViews"],
   ["UpdateProjectV2ItemPositionPayload.items", "projectItems"],
+  ["Issue.projectItems", "issueProjectItems"],
+  ["PullRequest.projectItems", "issueProjectItems"],
   ["Mutation.createProjectV2", "createProjectV2"],
   ...[
     "updateProjectV2",
@@ -363,6 +392,9 @@ const CALLS: ReadonlyMap<string, string> = new Map([
     "createProjectV2Field",
     "updateProjectV2Field",
     "deleteProjectV2Field",
+    "createProjectV2View",
+    "updateProjectV2View",
+    "deleteProjectV2View",
     "addProjectV2ItemById",
     "addProjectV2DraftIssue",
     "updateProjectV2DraftIssue",

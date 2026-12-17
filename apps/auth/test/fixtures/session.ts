@@ -197,6 +197,31 @@ const moved = {
   match: [],
 } satisfies Fixture<Session.MovedBody, null>;
 
+const disk = {
+  name: "the session-moved consumer tells of a disk filling",
+  method: "POST",
+  route: "/session/disk",
+  path: "/session/disk",
+  account: "agent",
+  caller: {
+    kind: "service",
+    iss: "auth",
+    purpose: "runner-queue/moved",
+    for: "agent",
+  },
+  body: {
+    kind: "runner/disk",
+    agentId: ACCOUNTS.agent,
+    runner: "r1",
+    free: 1_000_000_000,
+    total: 8_000_000_000,
+    at: 1,
+  },
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<Inbound.RunnerDiskMessage, null>;
+
 const wakeCheck = {
   name: "the wake consumer finds no session to wake",
   method: "POST",
@@ -614,6 +639,65 @@ const belowAsk = {
   match: ["budgetId", "state", "spentAt", "used", "lowered"],
 } satisfies Fixture<Budget.BelowBody, Budget.BelowAnswer>;
 
+const belowSpend = {
+  name: "the budget an agent spends from takes what its call cost",
+  method: "POST",
+  route: "/budget/below/spend",
+  path: "/budget/below/spend",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "agent" },
+  body: {
+    agentId: ACCOUNTS.agent,
+    chain: [ACCOUNTS.person],
+    letGo: true,
+    entries: [
+      {
+        ...entryOf({ id: "call:1", kind: "spend", microUsd: -440 }),
+        agentId: ACCOUNTS.agent,
+        model: "claude-opus-5-5",
+        uncached: 10,
+        output: 20,
+      },
+    ],
+  },
+  status: 200,
+  answer: {
+    ...standing,
+    state: { ...standing.state, spent: 440 },
+    used: { microUsd: 440, uncached: 10, cached: 0, output: 20 },
+  },
+  match: ["budgetId", "state", "spentAt", "used", "lowered"],
+} satisfies Fixture<Budget.BelowSpendBody, Budget.BelowAnswer>;
+
+const usedFrom = {
+  name: "an agent's pages read what it used from a budget",
+  method: "GET",
+  route: "/budget/used",
+  path: "/budget/used?agentId=" + String(ACCOUNTS.agent) + "&by=day",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "agent" },
+  body: null,
+  status: 200,
+  answer: [],
+  match: [],
+} satisfies Fixture<null, readonly Budget.Used[]>;
+
+const fundable = {
+  name: "a person funds no agent as one",
+  method: "POST",
+  route: "/budget/fundable",
+  path: "/budget/fundable",
+  account: "agent",
+  caller: { kind: "seal", as: "stranger", token: "session" },
+  body: { id: "fund:1" },
+  status: 403,
+  answer: {
+    message:
+      "An agent funds the agents it made, and, with agents: write on their organization, its other agents not above it",
+  },
+  match: ["message"],
+} satisfies Fixture<Budget.FundableBody, Budget.Fundable>;
+
 /** A person sets the world's agent, with no budget yet, to $5. */
 const setBudget = {
   name: "a person sets an agent's budget to a number",
@@ -805,6 +889,7 @@ const SESSION_FIXTURES = {
   stopStranger,
   liftStop,
   moved,
+  disk,
   wakeCheck,
   mod,
   listed,
@@ -819,9 +904,13 @@ const SESSION_FIXTURES = {
   fund,
   budgetView,
   allotShort,
-  returned,
-  below,
-  reserve,
+  give,
+  land,
+  ask,
+  belowAsk,
+  belowSpend,
+  usedFrom,
+  fundable,
   above,
   setBudget,
   budgetSpare,

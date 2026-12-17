@@ -69,9 +69,11 @@ export function followPack(f: Follow): ReadableStream<Uint8Array> {
     {
       async pull(c) {
         try {
-          const r = await parts.next();
-          if (r.done === true) c.close();
-          else c.enqueue(r.value);
+          for (;;) {
+            const r = await parts.next();
+            if (r.done === true) return c.close();
+            if (r.value instanceof Uint8Array) return c.enqueue(r.value);
+          }
         } catch (e) {
           c.error(e);
         }
@@ -84,6 +86,89 @@ export function followPack(f: Follow): ReadableStream<Uint8Array> {
   );
 }
 
+/** How a follow's answer frames what isn't the pack: git's Worker reads them as lines. */
+export interface Framing {
+  /** A progress line, which git's Worker gives git on band 2 (none to a client that asked for none). */
+  progress: (text: string) => Uint8Array;
+  /** The line after which every byte is the pack's. */
+  pack: Uint8Array;
+}
+
+/**
+ * The follow as the answer's tail: while the engine is still counting, git's own "Counting
+ * objects: n" (most of a large clone's wait, eng-flight /3), then the pack line and the pack's raw
+ * bytes. An error in it is a cut, said on band 3.
+ */
+export function followAnswer(
+  f: Follow,
+  framing: Framing,
+): ReadableStream<Uint8Array> {
+  const parts = follow(f);
+  /** The last count said, so `done` closes the line git keeps rewriting; undefined while none was. */
+  let said: number | undefined;
+  let packed = false;
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(c) {
+        try {
+          const r = await parts.next();
+          if (r.done === true) {
+            if (!packed) c.enqueue(framing.pack);
+            return c.close();
+          }
+          if (!(r.value instanceof Uint8Array)) {
+            // git's Worker gives an empty progress line as a keepalive.
+            if ("alive" in r.value) return c.enqueue(framing.progress(""));
+            said = r.value.counted;
+            return c.enqueue(
+              framing.progress(`Counting objects: ${String(said)}\r`),
+            );
+          }
+          if (!packed) {
+            packed = true;
+            if (said !== undefined)
+              c.enqueue(
+                framing.progress(`Counting objects: ${String(said)}, done.\n`),
+              );
+            c.enqueue(framing.pack);
+          }
+          c.enqueue(r.value);
+        } catch (e) {
+          // In pack mode before the error, so git's Worker says it on band 3 whatever it does with a
+          // line that breaks.
+          if (!packed) {
+            packed = true;
+            c.enqueue(framing.pack);
+          }
+          c.error(e);
+        }
+      },
+      async cancel() {
+        await parts.return(undefined);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+/** The engine's count of the objects going into the pack, while it has written none of it. */
+interface Counted {
+  counted: number;
+}
+
+/** Nothing new, said so a hop between doesn't take the answer for idle: before the pack only. */
+interface Alive {
+  alive: true;
+}
+
+/**
+ * How often a follow with nothing to say says so, before the pack's first byte. The engine writes a
+ * line about every second, so this is ~5 s while it lives; one gone quiet is cut at FOLLOW_SILENCE_MS
+ * and reopened. What git hears is git's Worker's own: a keepalive after its own KEEPALIVE_MS of
+ * nothing from repo, before the pack and between its parts alike. This keeps repo's hop to it busy.
+ */
+export const KEEPALIVE_MS = 5_000;
+
 interface End {
   total: number;
   trailer: string;
@@ -94,9 +179,12 @@ type Event =
   | { kind: "stored"; n: number }
   | { kind: "end"; end: End }
   | { kind: "inline"; bytes: Uint8Array; end: End }
+  | { kind: "counted"; n: number }
   | { kind: "quiet" };
 
-async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
+async function* follow(
+  f: Follow,
+): AsyncGenerator<Uint8Array | Counted | Alive, void> {
   const now = f.now ?? Date.now;
   const sleep =
     f.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -114,6 +202,10 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
   let events: Lines | "unknown" | "cut" = await opened(f, 0);
   let ahead: { n: number; got: Promise<R2ObjectBody | null> } | undefined;
   let gets = 0;
+  /** The last count yielded, so a count the engine says again isn't said again. */
+  let counted0 = 0;
+  /** When the follow last said anything before the pack: a keepalive after KEEPALIVE_MS of nothing. */
+  let said = now();
 
   /**
    * Part n's GET, counted: past PARTS_MAX + PART_LOOKS, whatever the flight did, the follow ends
@@ -228,7 +320,20 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array, void> {
         return;
       }
       if (next > stored) {
-        const inline = apply(await take());
+        const e = await take();
+        // Said only before the pack's first byte: once bytes go, git's line is the pack's.
+        if (e.kind === "counted" && relayed === 0 && e.n > counted0) {
+          counted0 = e.n;
+          said = now();
+          yield { counted: e.n };
+          continue;
+        }
+        if (relayed === 0 && now() - said >= KEEPALIVE_MS) {
+          said = now();
+          yield { alive: true };
+        }
+        if (e.kind === "counted") continue;
+        const inline = apply(e);
         if (inline !== undefined) {
           if (end === undefined)
             throw new FollowError("an inline pack ends nothing");
@@ -410,7 +515,20 @@ function eventOf(v: unknown, stored: number): Event {
       end: { total, trailer, parts: 0 },
     };
   }
-  // A progress line or a keepalive: the engine is still there.
+  // A progress line or a keepalive: the engine is still there. While it has written nothing, its
+  // count of the objects is what a person waits on.
+  const progress = get("progress");
+  if (typeof progress === "object" && progress !== null) {
+    const n: unknown = Reflect.get(progress, "counted");
+    const written: unknown = Reflect.get(progress, "written");
+    if (
+      typeof n === "number" &&
+      Number.isSafeInteger(n) &&
+      n > 0 &&
+      written === 0
+    )
+      return { kind: "counted", n };
+  }
   return { kind: "quiet" };
 }
 
