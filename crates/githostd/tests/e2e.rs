@@ -1502,3 +1502,70 @@ fn a_stop_answers_when_nothing_can_be_written() {
         "the stop is answered, and the session ends: {a}"
     );
 }
+
+/// Remote Control, as its owner turns it on and off: a session under it is launched with
+/// `--remote-control <login>`, and every wake says it again (a resume doesn't keep it); without
+/// githost's plugin, which is then the only thing holding its spend to its budget, it isn't
+/// launched at all.
+#[test]
+fn a_session_under_remote_control_says_so_at_each_launch_and_needs_the_plugin() {
+    let fake = Fake::start();
+    fake.agent("rhea", "x");
+    let job = |id: &str, kind: &str, session: &str, rc: bool| json!({ "id": id, "kind": kind, "agent": { "login": "rhea", "budget": false, "remote_control": rc }, "session": session });
+    let roster = |r: &Runner| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(r.home.join("claude/fake/roster.json")).unwrap())
+            .unwrap()
+    };
+    let asleep = |session: &'static str| {
+        move |c: &(String, String, serde_json::Value)| {
+            c.1 == format!("/api/runner/sessions/{session}/state") && c.2["state"] == "asleep"
+        }
+    };
+
+    // No plugin: refused, saying why.
+    {
+        let r = start_runner(&fake, json!({}), json!({}));
+        fake.push_job(job("n1", "start", "s-rhea-0", true));
+        let a = ack_of(&fake, "n1", 60);
+        assert_eq!(a["ok"], false, "{a}");
+        assert!(
+            a["error"].as_str().unwrap().contains("githost's plugin"),
+            "{a}"
+        );
+        drop(r);
+    }
+
+    let r = start_runner(
+        &fake,
+        json!({ "plugin_dir": plugin(), "wake_check_secs": 15 }),
+        json!({}),
+    );
+    std::fs::create_dir_all(r.home.join("agents/rhea")).unwrap();
+    std::fs::write(
+        r.home.join("agents/rhea/.fake-claude.json"),
+        json!({ "idleMs": 500 }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(job("r1", "start", "s-rhea-1", true));
+    assert_eq!(ack_of(&fake, "r1", 60)["ok"], true);
+    fake.wait_call(60, asleep("s-rhea-1"));
+    assert_eq!(roster(&r)[0]["flags"]["remoteControl"], "rhea");
+
+    // Woken: said again.
+    fake.state.0.lock().unwrap().calls.clear();
+    fake.push_job(job("r2", "wake", "s-rhea-1", true));
+    assert_eq!(ack_of(&fake, "r2", 60)["ok"], true);
+    fake.wait_call(60, asleep("s-rhea-1"));
+    assert_eq!(roster(&r)[0]["flags"]["remoteControl"], "rhea");
+
+    // Turned off by its owner: the next wake runs without it.
+    fake.state.0.lock().unwrap().calls.clear();
+    fake.push_job(job("r3", "wake", "s-rhea-1", false));
+    assert_eq!(ack_of(&fake, "r3", 60)["ok"], true);
+    fake.wait_call(60, asleep("s-rhea-1"));
+    assert!(
+        roster(&r)[0]["flags"].get("remoteControl").is_none(),
+        "{}",
+        roster(&r)
+    );
+}

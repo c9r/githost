@@ -23,6 +23,9 @@ pub struct Launch {
     pub mcp: PathBuf,
     /// The environment `claude` runs in, built from nothing.
     pub env: Vec<(String, String)>,
+    /// Under Remote Control, named for the agent: `--remote-control <name>` on a start and on
+    /// every resume, which doesn't keep it.
+    pub remote_control: bool,
 }
 
 /// The harness's ids for a session: the short id `claude stop` takes and the full conversation id
@@ -107,7 +110,41 @@ pub(crate) fn run(
     env: &[(String, String)],
     timeout: Duration,
 ) -> Res<(i32, String, String)> {
+    run_as(program, args, cwd, env, timeout, false)
+}
+
+/// `run`, and with `no_caps`, the child without the ambient capabilities a container gives every
+/// process: bubblewrap, which Claude Code's sandbox runs commands in, refuses to start with
+/// capabilities it wasn't given as setuid ("Unexpected capabilities but not setuid"), seen on
+/// githost.ai. Cleared, a program that isn't setuid starts with none, and the sandbox works.
+pub(crate) fn run_as(
+    program: &str,
+    args: &[String],
+    cwd: Option<&std::path::Path>,
+    env: &[(String, String)],
+    timeout: Duration,
+    no_caps: bool,
+) -> Res<(i32, String, String)> {
     let mut c = Command::new(program);
+    if no_caps {
+        use std::os::unix::process::CommandExt;
+        // Between fork and exec: only the one async-signal-safe call, whose failure is the child's.
+        unsafe {
+            c.pre_exec(|| {
+                if libc::prctl(
+                    libc::PR_CAP_AMBIENT,
+                    libc::PR_CAP_AMBIENT_CLEAR_ALL,
+                    0,
+                    0,
+                    0,
+                ) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
     c.args(args)
         .env_clear()
         .envs(env.iter().map(|(k, v)| (k, v)))
@@ -189,6 +226,16 @@ pub(crate) fn run(
 /// How long a finished child's pipes are read for: a process it left running may hold them open.
 const PIPES_AFTER_EXIT: Duration = Duration::from_secs(3);
 
+/// `--remote-control <name>` for a session under Remote Control, with its name given so the flag's
+/// optional value never takes the next argument.
+fn remote_control(l: &Launch) -> Vec<String> {
+    if l.remote_control {
+        vec!["--remote-control".into(), l.name.clone()]
+    } else {
+        Vec::new()
+    }
+}
+
 impl Claude {
     /// Flags that Claude Code doesn't restore on a plain resume.
     fn config_flags(&self, l: &Launch) -> Vec<String> {
@@ -232,12 +279,14 @@ impl Claude {
             args.extend(["--effort".into(), e.clone()]);
         }
         args.extend(self.config_flags(l));
-        let (code, out, err) = run(
+        args.extend(remote_control(l));
+        let (code, out, err) = run_as(
             &self.program,
             &args,
             Some(&l.workdir),
             &l.env,
             Duration::from_secs(120),
+            l.remote_control,
         )?;
         if code != 0 {
             return Err(format!(
@@ -293,16 +342,18 @@ impl Claude {
             args.push("--no-chrome".into());
             args.extend(self.config_flags(l));
         }
+        args.extend(remote_control(l));
         // A resume after a stop says why it's back (a wake has nothing to add).
         if !l.prompt.is_empty() {
             args.push(l.prompt.clone());
         }
-        let (code, out, err) = run(
+        let (code, out, err) = run_as(
             &self.program,
             &args,
             Some(&l.workdir),
             &l.env,
             Duration::from_secs(120),
+            l.remote_control,
         )?;
         if code != 0 {
             return Err(format!(

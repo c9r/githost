@@ -42,6 +42,8 @@ type Flags = {
   noChrome?: boolean;
   settingSources?: string;
   strictMcp?: boolean;
+  /** `--remote-control <name>`: not kept by a resume, which has to say it again. */
+  remoteControl?: string;
 };
 type Row = {
   id: string;
@@ -342,6 +344,7 @@ function parse(argv: string[]): Parsed {
       out.flags.strictMcp = true;
       out.configFlags = true;
     } else if (a === "--no-chrome") out.flags.noChrome = true;
+    else if (a === "--remote-control") out.flags.remoteControl = v();
     else if (!a.startsWith("-") && out.prompt === undefined) out.prompt = a;
   }
   return out;
@@ -706,6 +709,8 @@ function resume(a: Parsed, target: string): number {
     }
     // Launch flags carry over a resume by full id; flags given again replace them.
     r.flags = { ...r.flags, ...a.flags };
+    // Remote Control lasts one run: a resume that doesn't ask for it again runs without it.
+    if (a.flags.remoteControl === undefined) delete r.flags.remoteControl;
     // What it's told on coming back, if anything (a resume after a stop says why).
     if (a.prompt === undefined) delete r.next;
     else r.next = a.prompt;
