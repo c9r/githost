@@ -131,10 +131,19 @@ export async function run(t: Helpers): Promise<void> {
             },
           },
         );
-        const read = await s.client.callTool({
-          name: "session",
-          arguments: {},
-        });
+        // githost reads the role's guide after the start answers (202 with `pending`), so ask until
+        // it has.
+        let read = await s.client.callTool({ name: "session", arguments: {} });
+        for (
+          let i = 0;
+          i < 80 &&
+          (read.structuredContent as { session: Session }).session.guide ===
+            null;
+          i++
+        ) {
+          await new Promise((res) => setTimeout(res, 250));
+          read = await s.client.callTool({ name: "session", arguments: {} });
+        }
         const got = (read.structuredContent as { session: Session }).session;
         assert.equal(got.id, started.id, "the live session");
         assert.deepEqual(
