@@ -56,7 +56,8 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
       const tag = l.ref.startsWith("refs/tags/");
       const idHref = (oid: string | null) => (tag || oid === null ? undefined : commitPath(repo, oid));
       const oldHref = kept || (what === "updated" && l.at > now - RESTORE_WINDOW_DAYS * 86_400_000) ? idHref(l.old) : undefined;
-      const again = kept && restore ? restore(kept.name) : undefined;
+      // A queue place or a lock isn't work to put back: only a branch or a tag is restored.
+      const again = kept && restore && /^refs\/(heads|tags)\//.test(l.ref) ? restore(kept.name) : undefined;
       const off = kept && remove ? remove(kept.name) : undefined;
       return (
         <tr>

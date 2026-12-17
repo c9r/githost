@@ -1,6 +1,8 @@
 ---
 /**
- * Code → Ref log: every ref update, newest first, attributed to the identity that made it. With
+ * Code → Ref log: every update to a branch or tag, newest first, attributed to the identity that
+ * made it; `?refs=all` adds every other ref (queue places, locks, pull requests' refs), the whole
+ * audit trail. With
  * `?ref=refs/heads/x` it is that branch's history of tips: each update with who made it and when,
  * and, where a force push or deletion kept the tip it replaced, until when that tip is kept and
  * Restore… (`?confirm=restore&archive=`, posting here; lib/restore.ts, on repo's kept tips through
@@ -38,6 +40,8 @@ const asked = Number(q.get("before"));
 const before = Number.isSafeInteger(asked) && asked > 0 ? asked : undefined;
 const refParam = q.get("ref");
 const ref = refParam !== null && /^refs\/(heads|tags)\/./.test(refParam) ? refParam : null;
+// Every ref, or (the default) branches and tags: the work, without the queue's and locks' churn.
+const all = ref === null && q.get("refs") === "all";
 const PAGE = 50;
 const s = Astro.locals.services;
 
@@ -57,6 +61,7 @@ if (Astro.request.method === "POST") {
     return Astro.redirect(
       refLogPath(name, ref, {
         before,
+        all,
         ...(removed ? { done: "Removed. Its commits stop being served once storage is rewritten without them, which has started." } : { failed: "Not removed: this tip isn't kept any more." }),
       }),
       303,
@@ -68,13 +73,13 @@ if (Astro.request.method === "POST") {
 }
 
 const read = await load(Astro, async () => {
-  const page = await readLogPage(s, found.repoId, { limit: PAGE, before, ...(ref ? { ref } : {}) });
+  const page = await readLogPage(s, found.repoId, { limit: PAGE, before, ...(ref !== null ? { ref } : { work: !all }) });
   const who = await people(s, logIds(page.items));
   return { log: page.items.map((u) => logEntryOf(u, who)), next: page.next };
 });
 if (read instanceof Response) return read;
 const { log } = read;
-const here = refLogPath(name, ref, { before });
+const here = refLogPath(name, ref, { before, all });
 const note = refusal === null ? flash(Astro.url) : null;
 
 // The tip being restored: asked for by the link (?confirm=restore&archive=), or offered again after
@@ -83,7 +88,7 @@ const removing = canRemove && refusal === null && q.get("confirm") === "remove" 
 const restoring = refusal?.offer?.archive ?? (refusal === null && q.get("confirm") === "restore" ? q.get("archive") : null);
 const row = restoring ? log.find((l) => l.archived === restoring) : undefined;
 const kept = restoring ? keptTip(restoring) : null;
-const confirming = canWrite && row !== undefined && kept !== null && kept.until > Date.now() ? row : undefined;
+const confirming = canWrite && row !== undefined && /^refs\/(heads|tags)\//.test(row.ref) && kept !== null && kept.until > Date.now() ? row : undefined;
 const b = ref ? refName(ref) : null;
 ---
 <Layout title={b ? `Ref log · ${b} · ${name}` : `Ref log · ${name}`} repo={{ name, tab: "code", code: "log", detail: repo, openPulls: found.openPulls }}>
@@ -91,7 +96,7 @@ const b = ref ? refName(ref) : null;
     <Fragment slot="description">
       {b
         ? <>Every update to <span class="ref"><span class="ref-t">{b}</span></span>, newest first. A tip that a force push or deletion replaced is kept for {RESTORE_WINDOW_DAYS} days{canWrite ? ", and can be restored" : ""}. <span class="ink-links"><a href={refLogPath(name, null)}>Show every ref</a></span></>
-        : <>Every ref update, attributed to the identity that made it, whatever its commits claim. Tips that force pushes and deletions replaced are kept for {RESTORE_WINDOW_DAYS} days.</>}
+        : <>{all ? "Every ref update, the merge queue's and locks' too," : "Every update to a branch or tag,"} attributed to the identity that made it, whatever its commits claim. Tips that force pushes and deletions replaced are kept for {RESTORE_WINDOW_DAYS} days. <span class="ink-links">{all ? <a href={refLogPath(name, null)}>Show branches and tags only</a> : <a href={refLogPath(name, null, { all: true })}>Show all refs</a>}</span></>}
       {canRemove && <> <span class="ink-links">A commit that held a secret can be <a href={removalsPath(name)}>removed for good</a>.</span></>}
     </Fragment>
   </PageHeader>
@@ -118,7 +123,7 @@ const b = ref ? refName(ref) : null;
       />
     )}
     {log.length === 0 ? (
-      <p class="empty">{b ? <>No updates to {b}</> : "No ref updates"}{before ? " before this point" : " yet"}.</p>
+      <p class="empty">{b ? <>No updates to {b}</> : all ? "No ref updates" : "No branch or tag updates"}{before ? " before this point" : " yet"}.</p>
     ) : (
       <LogTable
         repo={name}
@@ -126,10 +131,10 @@ const b = ref ? refName(ref) : null;
         oneRef={ref !== null}
         caption={before ? `Updates before #${before}` : "Newest updates first"}
         refHref={(r) => (/^refs\/(heads|tags)\//.test(r) && r !== ref ? refLogPath(name, r) : undefined)}
-        restore={canWrite ? (archive) => refLogPath(name, ref, { before, confirm: "restore", archive }) + "#restore" : undefined}
-        remove={canRemove ? (archive) => refLogPath(name, ref, { before, confirm: "remove", archive }) + "#remove" : undefined}
+        restore={canWrite ? (archive) => refLogPath(name, ref, { before, all, confirm: "restore", archive }) + "#restore" : undefined}
+        remove={canRemove ? (archive) => refLogPath(name, ref, { before, all, confirm: "remove", archive }) + "#remove" : undefined}
       />
     )}
   </div>
-  <Pagination label="Ref log pages" newest={before ? refLogPath(name, ref) : undefined} older={read.next !== null ? refLogPath(name, ref, { before: read.next }) : undefined} />
+  <Pagination label="Ref log pages" newest={before ? refLogPath(name, ref, { all }) : undefined} older={read.next !== null ? refLogPath(name, ref, { before: read.next, all }) : undefined} />
 </Layout>

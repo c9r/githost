@@ -314,7 +314,8 @@ export function commitsPath(
 export const repoLogPath = (repo: string, before?: number) =>
   `${repoPath(repo)}/log${before !== undefined && before !== 0 ? `?before=${before}` : ""}`;
 /** The ref log filtered to one ref (a branch's history of tips), with any of the page's own query
- *  (`before`, `confirm=restore&archive=`). */
+ *  (`before`, `confirm=restore&archive=`). Unfiltered it shows branches and tags; `all` adds every
+ *  other ref (queue places, locks, pull requests' refs). */
 export const refLogPath = (
   repo: string,
   ref: string | null | undefined,
@@ -324,10 +325,12 @@ export const refLogPath = (
     archive?: string;
     done?: string;
     failed?: string;
+    all?: boolean;
   } = {},
 ) => {
   const p = new URLSearchParams();
   if (ref !== null && ref !== undefined && ref !== "") p.set("ref", ref);
+  else if (q.all === true) p.set("refs", "all");
   if (q.before !== undefined && q.before !== 0)
     p.set("before", String(q.before));
   for (const k of ["confirm", "archive", "done", "failed"] as const) {

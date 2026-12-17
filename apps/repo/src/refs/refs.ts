@@ -161,6 +161,8 @@ type RefLogQuery =
       readonly skip?: number | undefined;
       /** One ref's history only (ref_log_ref), else every ref's. */
       readonly ref?: string | undefined;
+      /** Only branches and tags (refs/heads/, refs/tags/): the work, without queue places and locks. */
+      readonly work?: boolean | undefined;
     };
 
 /** What replaced a kept tip: any update that wasn't a fast-forward, a deletion, or a restore. */
