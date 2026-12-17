@@ -57,17 +57,19 @@ interface ClaudeLoginAsk {
   readonly boot: string;
 }
 
-/** PUT /claude-login: a refreshed pair, sealed, from the holder of `generation`. */
+/** PUT /claude-login: a refreshed pair, sealed, from the container start holding `generation`'s lease. */
 interface ClaudeLoginPut {
   readonly seed: ClaudeLoginSeed;
+  readonly boot: string;
   readonly generation: number;
   readonly box: string;
   readonly expiresAt: number;
 }
 
-/** POST /claude-login/lease: the holder of `generation`, still there. */
+/** POST /claude-login/lease: the container start holding `generation`'s lease, still there. */
 interface ClaudeLoginRenew {
   readonly seed: ClaudeLoginSeed;
+  readonly boot: string;
   readonly generation: number;
 }
 
@@ -95,8 +97,9 @@ type ClaudeLoginRow = {
   readonly expiresAt: number;
   readonly seed: string;
   readonly generation: number;
-  readonly givenBoot: string | null;
-  readonly holder: number | null;
+  /** The container start holding the lease, and its agent. */
+  readonly holder: string | null;
+  readonly holderAgent: number | null;
   readonly leaseUntil: number | null;
   readonly updatedAt: number;
 };
@@ -210,15 +213,27 @@ const generationOf = (v: unknown): number => {
   return v;
 };
 
-/** POST /claude-login's body: {seed, boot}. */
-function parseLoginAsk(body: unknown): ClaudeLoginAsk {
-  const boot: unknown = Reflect.get(Object(body), "boot");
-  if (typeof boot !== "string" || !/^[0-9a-f-]{36}$/.test(boot))
+/** A container start's id, as the engine made it: a UUID. */
+function bootOf(v: unknown): string {
+  if (typeof v !== "string" || !/^[0-9a-f-]{36}$/.test(v))
     throw contract("boot: the container start's id");
-  return { seed: seedOf(Reflect.get(Object(body), "seed")), boot };
+  return v;
 }
 
-/** PUT /claude-login's body: {seed, generation, box, expiresAt}. */
+/** POST /claude-login's body: {seed, boot}. */
+function parseLoginAsk(body: unknown): ClaudeLoginAsk {
+  return {
+    seed: seedOf(Reflect.get(Object(body), "seed")),
+    boot: bootOf(Reflect.get(Object(body), "boot")),
+  };
+}
+
+/** DELETE /claude-login/lease's body: {boot}. */
+function parseLoginRelease(body: unknown): { readonly boot: string } {
+  return { boot: bootOf(Reflect.get(Object(body), "boot")) };
+}
+
+/** PUT /claude-login's body: {seed, boot, generation, box, expiresAt}. */
 function parseLoginPut(body: unknown): ClaudeLoginPut {
   const part = (name: string): unknown => Reflect.get(Object(body), name);
   const [box, expiresAt] = [part("box"), part("expiresAt")];
@@ -228,16 +243,18 @@ function parseLoginPut(body: unknown): ClaudeLoginPut {
     );
   return {
     seed: seedOf(part("seed")),
+    boot: bootOf(part("boot")),
     generation: generationOf(part("generation")),
     box,
     expiresAt,
   };
 }
 
-/** POST /claude-login/lease's body: {seed, generation}. */
+/** POST /claude-login/lease's body: {seed, boot, generation}. */
 function parseLoginRenew(body: unknown): ClaudeLoginRenew {
   return {
     seed: seedOf(Reflect.get(Object(body), "seed")),
+    boot: bootOf(Reflect.get(Object(body), "boot")),
     generation: generationOf(Reflect.get(Object(body), "generation")),
   };
 }
@@ -271,6 +288,7 @@ export {
   loginContext,
   parseLoginAsk,
   parseLoginPut,
+  parseLoginRelease,
   parseLoginRenew,
   runsOnToken,
 };

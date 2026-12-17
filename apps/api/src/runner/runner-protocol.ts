@@ -206,7 +206,11 @@ async function claudeLogin(
           ),
         );
       case "release":
-        await ClaudeClient.releaseLogin(access, ref);
+        await ClaudeClient.releaseLogin(
+          access,
+          ref,
+          Claude.parseLoginRelease(await bodyOf(call.request)),
+        );
         return new Response(null, { status: 204 });
     }
   } catch (error) {

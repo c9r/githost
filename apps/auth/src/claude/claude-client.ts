@@ -111,8 +111,11 @@ async function renewLogin(
 async function releaseLogin(
   access: Client.AccountAccess,
   ref: Account.Ref,
+  body: { readonly boot: string },
 ): Promise<void> {
-  await Client.callAccount(access, ref, "DELETE", "/claude-login/lease", null);
+  await Client.callAccount(access, ref, "DELETE", "/claude-login/lease", {
+    json: body,
+  });
 }
 
 export {

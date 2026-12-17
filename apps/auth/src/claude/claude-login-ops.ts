@@ -78,7 +78,7 @@ async function standing(
 
 /**
  * The row as it stands after `seed`: seeded afresh when there's none, or when CLAUDE_LOGIN changed since (a new
- * generation, and nobody holding it). The boot last given the pair stays, so a re-seed isn't given to it either.
+ * generation, and nobody holding it). The boots given the pair stay given, so a re-seed isn't given to them either.
  */
 function seeded(
   row: Claude.LoginRow | undefined,
@@ -93,42 +93,59 @@ function seeded(
     expiresAt: seed.expiresAt,
     seed: seed.seed,
     generation: (row?.generation ?? 0) + 1,
-    givenBoot: row?.givenBoot ?? null,
     holder: null,
+    holderAgent: null,
     leaseUntil: null,
     updatedAt: now,
   };
 }
 
-/** The row with `agentId`'s lease let go, if it held it: what a refusal leaves. */
+/** The row with the lease let go, if `holds` says the caller holds it. */
 function letGo(
   row: Claude.LoginRow | undefined,
-  agentId: number,
+  holds: (row: Claude.LoginRow) => boolean,
   now: number,
 ): Claude.LoginRow | undefined {
-  return row !== undefined && row.holder === agentId
-    ? { ...row, holder: null, leaseUntil: null, updatedAt: now }
+  return row !== undefined && holds(row)
+    ? { ...row, holder: null, holderAgent: null, leaseUntil: null, updatedAt: now }
     : undefined;
 }
 
-/**
- * The agent the claim names lets go of any lease it held: because it may no longer hold the sign-in, or because
- * its session ended (DELETE /claude-login/lease).
- */
+/** How long a boot given the pair is remembered: longer than any container start lives without another. */
+const BOOTS_KEPT_MS = 24 * 3_600_000;
+
+/** The agent the claim names may no longer hold the sign-in: any lease one of its container starts held goes. */
 function refuse(access: Account.ContextAccess, now: number): void {
   const { context } = access;
   const agentId = RunnerOps.containerAgentOf(access);
   const freed = letGo(
     ClaudeSql.selectLogin(context.sql, context.entity.accountId),
-    agentId,
+    (row) => row.holderAgent === agentId,
+    now,
+  );
+  if (freed !== undefined) ClaudeSql.putLogin(context.sql, freed);
+}
+
+/** DELETE /claude-login/lease: the container start `boot` lets the lease go, if it's the one holding it. */
+function release(
+  access: Account.ContextAccess,
+  boot: string,
+  now: number,
+): void {
+  const { context } = access;
+  const agentId = RunnerOps.containerAgentOf(access);
+  const freed = letGo(
+    ClaudeSql.selectLogin(context.sql, context.entity.accountId),
+    (row) => row.holder === boot && row.holderAgent === agentId,
     now,
   );
   if (freed !== undefined) ClaudeSql.putLogin(context.sql, freed);
 }
 
 /**
- * POST /claude-login: the pair, for a container start that hasn't had it, and the lease. `held` when another agent
- * holds it (until when, never who); `refused` when this agent may not hold it, or its boot was given it already.
+ * POST /claude-login: the pair, for a container start that hasn't had it, and the lease. `held` while another
+ * container start holds it, the same agent's included (until when, never who); `refused` when this agent may not
+ * hold it, or this start was given it already.
  */
 async function ask(
   access: Account.ContextAccess,
@@ -148,13 +165,13 @@ async function ask(
     body.seed,
     now,
   );
-  if (row.givenBoot === body.boot) {
+  if (ClaudeSql.bootGiven(context.sql, body.boot, now - BOOTS_KEPT_MS)) {
     ClaudeSql.putLogin(context.sql, row);
     return { kind: "refused" };
   }
+  // Any other start's lease, its own agent's included: two containers of one agent would rotate each other out.
   if (
     row.holder !== null &&
-    row.holder !== agentId &&
     row.leaseUntil !== null &&
     row.leaseUntil > now
   ) {
@@ -162,10 +179,11 @@ async function ask(
     return { kind: "held", until: row.leaseUntil };
   }
   const until = now + Claude.LEASE_MS;
+  ClaudeSql.insertBoot(context.sql, body.boot, now);
   ClaudeSql.putLogin(context.sql, {
     ...row,
-    givenBoot: body.boot,
-    holder: agentId,
+    holder: body.boot,
+    holderAgent: agentId,
     leaseUntil: until,
     updatedAt: now,
   });
@@ -173,12 +191,14 @@ async function ask(
 }
 
 /**
- * The holder of `generation`, still there: its lease renewed, and a refreshed pair kept if `put` is later than the
- * one kept. `lost` when it isn't the holder of that generation (a re-seed, or another agent took the lapsed lease).
+ * The container start `boot`, holding `generation`'s lease, still there: its lease renewed, and a refreshed pair kept
+ * if `put` is later than the one kept. `lost` when it isn't that holder (a re-seed, or another start took the lapsed
+ * lease, the same agent's included).
  */
 async function hold(
   access: Account.ContextAccess,
   seed: Claude.LoginSeed,
+  boot: string,
   generation: number,
   put: { readonly box: string; readonly expiresAt: number } | undefined,
   now: number,
@@ -192,7 +212,11 @@ async function hold(
   const { accountId } = context.entity;
   const before = ClaudeSql.selectLogin(context.sql, accountId);
   const row = seeded(before, accountId, seed, now);
-  if (row.holder !== agentId || row.generation !== generation) {
+  if (
+    row.holder !== boot ||
+    row.holderAgent !== agentId ||
+    row.generation !== generation
+  ) {
     if (row !== before) ClaudeSql.putLogin(context.sql, row);
     return { kind: "lost" };
   }
@@ -210,4 +234,4 @@ async function hold(
   return { kind: "held", until, kept: fresher !== undefined };
 }
 
-export { ask, hold, refuse as release };
+export { ask, hold, release };

@@ -60,7 +60,7 @@ function deleteKey(
 }
 
 const LOGIN_COLUMNS =
-  "accountId, box, expiresAt, seed, generation, givenBoot, holder, leaseUntil, updatedAt";
+  "accountId, box, expiresAt, seed, generation, holder, holderAgent, leaseUntil, updatedAt";
 
 /** The owner's sign-in as kept, sealed (claude-login.md). */
 function selectLogin(
@@ -83,22 +83,41 @@ function putLogin(sql: SqlStorage, row: Claude.LoginRow): void {
         LOGIN_COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (accountId) DO UPDATE SET " +
         "box = excluded.box, expiresAt = excluded.expiresAt, seed = excluded.seed, " +
-        "generation = excluded.generation, givenBoot = excluded.givenBoot, holder = excluded.holder, " +
+        "generation = excluded.generation, holder = excluded.holder, holderAgent = excluded.holderAgent, " +
         "leaseUntil = excluded.leaseUntil, updatedAt = excluded.updatedAt RETURNING accountId",
       row.accountId,
       row.box,
       row.expiresAt,
       row.seed,
       row.generation,
-      row.givenBoot,
       row.holder,
+      row.holderAgent,
       row.leaseUntil,
       row.updatedAt,
     )
     .toArray();
 }
 
+/**
+ * Whether `boot` was given the pair, after forgetting boots given before `since`; a boot that wasn't is
+ * recorded as given now, when `give` says so.
+ */
+function bootGiven(sql: SqlStorage, boot: string, since: number): boolean {
+  sql.exec("DELETE FROM ClaudeLoginBoot WHERE at < ?", since);
+  return (
+    sql.exec("SELECT 1 FROM ClaudeLoginBoot WHERE boot = ?", boot).toArray()
+      .length > 0
+  );
+}
+
+/** Record `boot` as given the pair at `at`. */
+function insertBoot(sql: SqlStorage, boot: string, at: number): void {
+  sql.exec("INSERT INTO ClaudeLoginBoot (boot, at) VALUES (?, ?)", boot, at);
+}
+
 export {
+  bootGiven,
+  insertBoot,
   claudeMigrations as migrations,
   deleteKey,
   putLogin,

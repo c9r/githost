@@ -59,7 +59,7 @@ async function putLogin(
   const body = Claude.parseLoginPut(await AccountOps.readJson(request));
   const put = { box: body.box, expiresAt: body.expiresAt };
   return AccountOps.json(
-    await LoginOps.hold(access, body.seed, body.generation, put, Date.now()),
+    await LoginOps.hold(access, body.seed, body.boot, body.generation, put, Date.now()),
   );
 }
 
@@ -70,19 +70,20 @@ async function renewLogin(
 ): Promise<Response> {
   const body = Claude.parseLoginRenew(await AccountOps.readJson(request));
   return AccountOps.json(
-    await LoginOps.hold(
-      access,
-      body.seed,
-      body.generation,
+    await LoginOps.hold(access, body.seed, body.boot, body.generation,
       undefined,
       Date.now(),
     ),
   );
 }
 
-/** DELETE /claude-login/lease: let it go. */
-function releaseLogin(access: Account.ContextAccess): Response {
-  LoginOps.release(access, Date.now());
+/** DELETE /claude-login/lease: the container start in the body lets it go ({boot}). */
+async function releaseLogin(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = Claude.parseLoginRelease(await AccountOps.readJson(request));
+  LoginOps.release(access, body.boot, Date.now());
   return new Response(null, { status: 204 });
 }
 

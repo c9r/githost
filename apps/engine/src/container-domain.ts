@@ -111,14 +111,15 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     const { kv } = ctx.storage;
     const life = new ContainerLife.ContainerLife({
       container,
-      start: (of, claude) => {
-        // This start's own id: the sign-in is given once per start (agent-login.ts), never on the container's word.
-        const boot = crypto.randomUUID();
-        return this.starts.ready(container, {
+      start: (of, claude) =>
+        this.starts.ready(container, {
           name: "ContainerDomain",
           out: {
             hosts: [GATEWAY_HOST, AgentLogin.LOGIN_HOST],
-            egress: () => this.egress(of, boot),
+            // A fresh boot id for each start of the Container, made only when it starts (startContainer makes the
+            // egress then, and never for one already running): the sign-in is given once per start
+            // (agent-login.ts), and a rebuilt object keeps the running Container's.
+            egress: () => this.egress(of, crypto.randomUUID()),
           },
           internet: true,
           options: async () => {
@@ -152,8 +153,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
           idleMs: ContainerLife.INACTIVE_MS,
           healthy: null,
           waitsMs: [],
-        });
-      },
+        }),
       forget: () => {
         this.starts.forget();
       },

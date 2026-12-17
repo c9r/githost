@@ -174,6 +174,7 @@ void describe("the owner's sign-in at login.internal", () => {
     const put = sent[0];
     assert.ok(put !== undefined);
     assert.equal(put.method, "PUT");
+    assert.equal(field(put.body, "boot"), BOOT);
     assert.equal(field(put.body, "expiresAt"), fresh.expiresAt);
     assert.ok(!JSON.stringify(put.body).includes(fresh.accessToken));
     assert.deepEqual(
@@ -228,6 +229,11 @@ void describe("the owner's sign-in at login.internal", () => {
     assert.equal(
       (await call(githost, "DELETE", "/claude-login/lease")).status,
       204,
+    );
+    // Every lease call says which container start it's from.
+    assert.deepEqual(
+      sent.map((s) => field(s.body, "boot")),
+      [BOOT, BOOT, BOOT],
     );
     assert.deepEqual(
       sent.map((s) => s.method + " " + s.path),

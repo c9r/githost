@@ -247,6 +247,7 @@ async function login(
             "/api/runner/claude-login",
             {
               seed,
+              boot: egress.boot,
               generation,
               box: await sealBox(
                 githost.login.publicKeys,
@@ -270,6 +271,7 @@ async function login(
             "/api/runner/claude-login/lease",
             {
               seed,
+              boot: egress.boot,
               generation: generationOf(await bodyOf(request)),
             },
           ),
@@ -282,6 +284,7 @@ async function login(
         of,
         "DELETE",
         "/api/runner/claude-login/lease",
+        { boot: egress.boot },
       );
       await response.body?.cancel();
       if (!response.ok)

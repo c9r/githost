@@ -13,10 +13,16 @@ CREATE TABLE ClaudeLogin (
   seed TEXT NOT NULL,
   -- Bumped by each seeding: a PUT or a renewal carrying an older one is refused.
   generation INTEGER NOT NULL,
-  -- The container start (the engine's boot id) last given the pair: it isn't given to that boot again.
-  givenBoot TEXT,
-  -- The lease: the agent holding the pair, and until when. Null: nobody.
-  holder INTEGER,
+  -- The lease: the container start (the engine's boot id) holding the pair, its agent, and until when. Null: nobody.
+  holder TEXT,
+  holderAgent INTEGER,
   leaseUntil INTEGER,
   updatedAt INTEGER NOT NULL
+) STRICT;
+
+-- Every container start given the pair, for a day (claude-login-ops.ts): a start is given it once, never again,
+-- so nothing left in a container can take it after githostd did. Boots are random per start, so a day is enough.
+CREATE TABLE ClaudeLoginBoot (
+  boot TEXT NOT NULL PRIMARY KEY,
+  at INTEGER NOT NULL
 ) STRICT;

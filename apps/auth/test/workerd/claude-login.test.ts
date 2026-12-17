@@ -70,23 +70,34 @@ const engine = (): Promise<string> =>
 const ask = async (boot: string, seed = SEED_A) =>
   (await call(await engine(), "POST", "/claude-login", { seed, boot })).body;
 
-const renew = async (generation: number, seed = SEED_A) =>
+const renew = async (generation: number, seed = SEED_A, boot = BOOT_1) =>
   (
     await call(await engine(), "POST", "/claude-login/lease", {
       seed,
+      boot,
       generation,
     })
   ).body;
 
-const put = async (generation: number, box: string, expiresAt: number) =>
+const put = async (
+  generation: number,
+  box: string,
+  expiresAt: number,
+  boot = BOOT_1,
+) =>
   (
     await call(await engine(), "PUT", "/claude-login", {
       seed: SEED_A,
+      boot,
       generation,
       box,
       expiresAt,
     })
   ).body;
+
+const release = async (boot: string) =>
+  (await call(await engine(), "DELETE", "/claude-login/lease", { boot }))
+    .status;
 
 /** Turn the agent's Remote Control on or off, as its owner does. */
 async function remoteControl(on: boolean): Promise<void> {
@@ -118,7 +129,8 @@ describe("the owner's Claude sign-in", () => {
     });
     // The same start asking again (anything else in that container) gets nothing.
     expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
-    // The agent's next container start gets it, the lease being its own.
+    // The agent's next container start gets it once the first lets it go.
+    expect(await release(BOOT_1)).toBe(204);
     expect(await ask(BOOT_2)).toMatchObject({ kind: "given", generation: 1 });
     // Only the engine's claim for a container: a person's seal is refused.
     expect(
@@ -140,7 +152,7 @@ describe("the owner's Claude sign-in", () => {
     const until = Date.now() + 60_000;
     await runInDurableObject(stubOf("person"), (_i, state) => {
       state.storage.sql.exec(
-        "UPDATE ClaudeLogin SET holder = 999, leaseUntil = ?",
+        "UPDATE ClaudeLogin SET holder = 'another-start', holderAgent = 999, leaseUntil = ?",
         until,
       );
     });
@@ -151,7 +163,45 @@ describe("the owner's Claude sign-in", () => {
       state.storage.sql.exec("UPDATE ClaudeLogin SET leaseUntil = 1");
     });
     expect(await ask(BOOT_2)).toMatchObject({ kind: "given" });
-    expect((await row())?.holder).toBe(ACCOUNTS.agent);
+    expect(await row()).toMatchObject({
+      holder: BOOT_2,
+      holderAgent: ACCOUNTS.agent,
+    });
+  });
+
+  it("is held by a container start, not by its agent: another start of the same agent waits, then takes it from the first", async () => {
+    await world();
+    await remoteControl(true);
+    expect(await ask(BOOT_1)).toMatchObject({ kind: "given", generation: 1 });
+    // The same agent's next start (a renew, while the old container lives) hears only until when.
+    expect(await ask(BOOT_2)).toMatchObject({ kind: "held" });
+    // Once the first start's lease lapses, the second takes it; the first is lost on renew and on PUT,
+    // and asking again gets it nothing.
+    await runInDurableObject(stubOf("person"), (_i, state) => {
+      state.storage.sql.exec("UPDATE ClaudeLogin SET leaseUntil = 1");
+    });
+    expect(await ask(BOOT_2)).toMatchObject({ kind: "given", generation: 1 });
+    expect(await renew(1, SEED_A, BOOT_1)).toEqual({ kind: "lost" });
+    expect(await put(1, "b1.first-start", 2_000, BOOT_1)).toEqual({
+      kind: "lost",
+    });
+    expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
+    // The first start letting go does nothing to the second's lease.
+    expect(await release(BOOT_1)).toBe(204);
+    expect(await renew(1, SEED_A, BOOT_2)).toMatchObject({ kind: "held" });
+    expect(await row()).toMatchObject({ holder: BOOT_2, box: SEED_A.box });
+  });
+
+  it("is given to each container start once, however many starts come between", async () => {
+    await world();
+    await remoteControl(true);
+    expect(await ask(BOOT_1)).toMatchObject({ kind: "given" });
+    expect(await release(BOOT_1)).toBe(204);
+    expect(await ask(BOOT_2)).toMatchObject({ kind: "given" });
+    expect(await release(BOOT_2)).toBe(204);
+    // A, then B, then A again: A was given it already.
+    expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
+    expect(await ask(BOOT_3)).toMatchObject({ kind: "given" });
   });
 
   it("keeps a refreshed pair only from the holder of its generation, and only if it's later", async () => {
@@ -195,6 +245,7 @@ describe("the owner's Claude sign-in", () => {
       (
         await call(await engine(), "PUT", "/claude-login", {
           seed: SEED_B,
+          boot: BOOT_1,
           generation: 1,
           box: "b1.old-chain",
           expiresAt: 5_000,
@@ -233,10 +284,12 @@ describe("the owner's Claude sign-in", () => {
     await world();
     await remoteControl(true);
     expect(await ask(BOOT_1)).toMatchObject({ kind: "given" });
-    expect(
-      (await call(await engine(), "DELETE", "/claude-login/lease")).status,
-    ).toBe(204);
-    expect(await row()).toMatchObject({ holder: null, leaseUntil: null });
+    expect(await release(BOOT_1)).toBe(204);
+    expect(await row()).toMatchObject({
+      holder: null,
+      holderAgent: null,
+      leaseUntil: null,
+    });
   });
 
   it("isn't kept for any account but the one the deployment names", async () => {

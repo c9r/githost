@@ -105,8 +105,11 @@ export async function startContainer<Egress>(
   // Read afresh each time: the Container's state moves while this awaits.
   const running = (): boolean => c.running;
   if (!running()) {
+    // One egress for every host, made only when the Container isn't running: whatever it holds for this start
+    // (an agent's boot id) stays the start's, however often this object is rebuilt while it runs.
+    const egress = plan.out.egress();
     for (const host of plan.out.hosts)
-      await c.interceptOutboundHttp(host, plan.out.egress());
+      await c.interceptOutboundHttp(host, egress);
     const options = await plan.options();
     options.enableInternet = plan.internet;
     if (!running()) {
