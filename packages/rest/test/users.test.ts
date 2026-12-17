@@ -15,6 +15,7 @@ import {
   mona,
   total,
   within,
+  RETIRED_AGENT,
   world,
 } from "./fakes.ts";
 
@@ -64,7 +65,7 @@ void describe("getUser", () => {
     assert.equal("grant" in a, false);
     assert.equal("narrowed" in a, false);
     assert.equal("narrowed_truncated" in a, false);
-    within(counts, BOUNDS.getUser, 5);
+    within(counts, BOUNDS.getUser, 4);
   });
   void it("shows its owner the near tree: the grant in the gateway's wire names", async () => {
     const { deps, counts } = world(mona);
@@ -78,7 +79,7 @@ void describe("getUser", () => {
     });
     assert.deepEqual("narrowed" in a ? a.narrowed : undefined, []);
     assert.equal("narrowed_truncated" in a, false);
-    within(counts, BOUNDS.getUser, 5);
+    within(counts, BOUNDS.getUser, 4);
   });
   void it("names a near tree's repositories, agents and limiters in the one batch", async () => {
     const near = AGENTS_FIXTURES.treeNear.answer;
@@ -158,17 +159,47 @@ void describe("getUser", () => {
       "narrowed_truncated" in a ? a.narrowed_truncated : undefined,
       true,
     );
-    within(counts, BOUNDS.getUser, 5);
+    within(counts, BOUNDS.getUser, 4);
   });
   void it("is 404 for a login the directory doesn't have, after one query", async () => {
     const { deps, counts } = world();
     await assert.rejects(getUser(deps, "nobody"), isNotFound);
     within(counts, BOUNDS.getUser, 1);
   });
-  void it("passes the owner's 404 through for an agent it doesn't have", async () => {
+  void it("answers a retired agent as who it was: its login, its owner and when it retired (#84)", async () => {
+    // Retiring ends its work, not who it was: its commits and comments still name it.
+    const { deps, counts } = world();
+    const u = await getUser(deps, "mona/old");
+    assert.equal(u.login, "mona/old");
+    assert.equal(u.type, "Bot");
+    assert.equal(u.id, RETIRED_AGENT);
+    assert.equal(
+      "retired_at" in u ? u.retired_at : undefined,
+      "2023-11-14T22:13:20Z",
+    );
+    assert.equal("retired_by" in u ? u.retired_by : undefined, "mona");
+    within(counts, BOUNDS.getUser, 4);
+  });
+  void it("says why its agent was suspended, as auth keeps it", async () => {
+    const at = 1_700_000_000_000;
+    const { deps } = world(mona, {
+      nearTree: {
+        ...AGENTS_FIXTURES.treeNear.answer,
+        stopped: { reason: "stopped", at, by: "mona", why: "looping" },
+      },
+    });
+    const u = await getUser(deps, "mona/helper");
+    assert.deepEqual("stopped" in u ? u.stopped : undefined, {
+      reason: "stopped",
+      by: "mona",
+      at: "2023-11-14T22:13:20Z",
+      why: "looping",
+    });
+  });
+  void it("is 404 for an agent the directory never had, after one query", async () => {
     const { deps, counts } = world();
     await assert.rejects(getUser(deps, "mona/ghost"), isNotFound);
-    within(counts, BOUNDS.getUser, 2);
+    within(counts, BOUNDS.getUser, 1);
     await assert.rejects(getUser(deps, "mona/helper/x"), isNotFound);
     await assert.rejects(getUser(deps, "/helper"), isNotFound);
   });
@@ -213,7 +244,7 @@ void describe("userRepos", () => {
       items: [],
       next: null,
     });
-    within(counts, BOUNDS.userRepos, 2);
+    within(counts, BOUNDS.userRepos, 1);
   });
   void it("refuses another list's cursor and an out-of-range limit before any call", async () => {
     const { deps, counts } = world();

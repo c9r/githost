@@ -700,7 +700,8 @@ async function main() {
       eq(last!.status, 403, "the API refuses it");
       const refused = await sh("git", ["ls-remote", url], tmp);
       expect(
-        refused.code !== 0 && /rate limit exceeded/.test(refused.stderr),
+        // docs/api/rate-limits.md: git is refused in words it prints, saying how long to wait.
+        refused.code !== 0 && /rate limit/i.test(refused.stderr),
         `git refused in GitHub's words: ${refused.code} ${refused.stderr}`,
       );
       eq(

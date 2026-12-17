@@ -1,6 +1,6 @@
 ---
 /**
- * One thing the viewer asked agents here: their comment's first words, on which issue and when, and
+ * One thing the viewer said to agents here (a question or a correction): their comment's first words, on which issue and when, and
  * under it, for each agent it mentioned, whether its session heard it and when (linking the session),
  * whether it has said what it's on since, in its own words, and, when it hasn't heard, why: its
  * session is over (with a restart), or it's asleep until a time (lib/standing/after.ts).
@@ -27,7 +27,7 @@ const { asked, href, title, agents, restart } = Astro.props;
 const called = (u: User) => (u.type === "Bot" ? agentShown(u.login, u.agent_owner?.login) : u.login);
 ---
 <div class="asked">
-  <p class="asked-q ink-links">You asked {agents.map((a, i) => <>{i > 0 && (i === agents.length - 1 ? " and " : ", ")}{called(a.agent)}</>)} on <a href={`${href}#issuecomment-${asked.commentId}`}>{title ?? `#${asked.issue}`}</a>, <Time at={asked.at} />{asked.words !== "" && <>: <q>{asked.words}</q></>}</p>
+  <p class="asked-q ink-links">You said to {agents.map((a, i) => <>{i > 0 && (i === agents.length - 1 ? " and " : ", ")}{called(a.agent)}</>)} on <a href={`${href}#issuecomment-${asked.commentId}`}>{title ?? `#${asked.issue}`}</a>, <Time at={asked.at} />{asked.words !== "" && <>: <q>{asked.words}</q></>}</p>
   <ul class="asked-a">
     {agents.map(({ agent, heard, since, run }) => { const why = heard === null ? notNowWords("It", run) : undefined; const again = run.kind === "over" ? restart?.(agent) : undefined; const name = <a href={accountPath(agent.login, "agent")}>{called(agent)}</a>; const said = since !== null && <>has said what it's on since, <Time at={since.at} />: <q>{firstWords(since.text)}</q></>; return (
       <li>
