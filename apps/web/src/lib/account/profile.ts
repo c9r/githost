@@ -51,6 +51,7 @@ import { orgRepos } from "./orgs";
 import { listRunners } from "./runners";
 import { goalOfKey } from "../sessions";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
+import { readAgentKeys, type AgentKeys } from "./agent-keys";
 
 const accountAccess = async (s: Services, on: string | null) => ({
   AccountDomain: (await s.env()).AccountDomain,
@@ -425,7 +426,7 @@ export interface AgentProfile {
   /** When its last token ended, if it's paused for that (on the overview, to who sees its tokens). */
   readonly pausedSince: number | null;
   /**
-   * The agents it made, for its Revoke confirm (asked for with `revoking`): the first few names and
+   * The agents it made, for its Revoke confirm (read on the overview): the first few names and
    * how many; null where its owner doesn't list them to the viewer, or nobody asked.
    */
   readonly made: {
@@ -438,6 +439,10 @@ export interface AgentProfile {
    * viewer its whole timeline (only those it answers to read it).
    */
   readonly stream: AgentStream | null;
+  /** The agents it made and still has, with their state, spend and newest words; overview only. */
+  readonly started: readonly StartedAgent[];
+  /** What it may use: the keys it was given and whether it holds its owner's Claude login (agent-keys.ts). */
+  readonly uses: AgentKeys;
 }
 
 /** How many of its stream's newest entries the overview reads, and how many it shows. */
@@ -491,6 +496,17 @@ export interface StreamStatus {
     | { readonly repo: string; readonly number: number }
     | { readonly repo: string; readonly path: string }
     | null;
+}
+
+/** An agent it made, as the overview's "Agents it started" shows it. */
+export interface StartedAgent {
+  readonly login: string;
+  readonly name: string;
+  readonly state: string;
+  /** Dollars spent, and its budget; null for none. */
+  readonly spent: number | null;
+  readonly budget: number | null;
+  readonly said: StreamStatus | null;
 }
 
 export interface AgentStream {
@@ -687,17 +703,17 @@ async function readableOf(
  * Bounds, in subrequests: the directory 1; its Account, tree, sessions, budget, tokens, its
  * owner's runners and its repositories, together, 7, and on the overview what a stop put down 1;
  * with them its activity: on the newest page its home's and the merged reads' (whose tail the page
- * follows), 2, and, revoking, the agents it made 1; on an older page its home's 1, again from the
+ * follows), 2, and on the overview the agents it made 1; on an older page its home's 1, again from the
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
- * 2; on the overview its stream 1. Then the names and the repositories 2, and, stopped and not
- * revoking, the agents it started 1, then which repositories the viewer reads 1: 16 at most.
+ * 2; on the overview its stream 1; and what it may use, its keys and its owner's Claude login, 2
+ * (agent-keys.ts). Then the names and the repositories 2, and, stopped, the agents
+ * it started 1, then which repositories the viewer reads 1: 18 at most.
  */
 export async function agentProfile(
   s: Services,
   login: string,
   tab: ProfileTab,
   at: string | null,
-  revoking = false,
 ): Promise<AgentProfile> {
   const agent = await agentNamed(s, login, "retired-too");
   const ref = { accountId: agent.id };
@@ -760,6 +776,7 @@ export async function agentProfile(
     left,
     streamRead,
     spentOn,
+    uses,
   ] = await Promise.all([
     onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
     onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
@@ -811,7 +828,8 @@ export async function agentProfile(
       }),
     ),
     wantsFeed ? feedOf(feedAt) : Promise.resolve(null),
-    tab === "overview" && revoking
+    // The agents it made: the overview's "Agents it started", its Revoke confirm, and a stop's.
+    tab === "overview"
       ? unlessRefused(
           onAccount(s, "auth agents it made", (a) =>
             AgentsClient.listAgents(
@@ -856,6 +874,8 @@ export async function agentProfile(
           ),
         )
       : Promise.resolve(null),
+    // What it may use, the header's on every tab: its keys and whether it holds the owner's Claude login (2).
+    readAgentKeys(s, { id: agent.id, ownerId: agent.ownerId }),
   ]);
   const chain = [...tree.chain];
   const kept =
@@ -875,8 +895,13 @@ export async function agentProfile(
   const latestRead = streamRead?.latest ?? null;
   const streamEvents =
     streamRead === null ? [] : streamShown(streamRead.events, latestRead?.id);
+  // What each agent it made said last: the stream's own read carries it (Timeline.Page.made).
+  const madeSaid = new Map(
+    (streamRead?.made ?? []).map((st) => [st.agentId, st] as const),
+  );
   const saidOn = [
     ...(latestRead === null ? [] : [latestRead]),
+    ...madeSaid.values(),
     ...streamEvents.flatMap((e) => (e.kind === "status" ? [e.status] : [])),
   ];
   const ids = [
@@ -1130,6 +1155,28 @@ export async function agentProfile(
               .map((m) => m.key.name),
             total: made.total,
           },
+    started:
+      made === null
+        ? []
+        : made.agents
+            .filter((m) => !m.key.revoked)
+            .map((m): StartedAgent => {
+              const said = madeSaid.get(m.key.accountId);
+              return {
+                login: m.key.login,
+                name: m.key.name,
+                state: m.session.state,
+                spent: m.budget === null ? null : m.budget.spent / 1_000_000,
+                budget:
+                  m.budget === null || m.budget.budget === null
+                    ? null
+                    : m.budget.budget / 1_000_000,
+                said: said === undefined ? null : statusOf(said),
+              };
+            })
+            // Who said something lately first, then the rest by name.
+            .sort((x, y) => (y.said?.at ?? 0) - (x.said?.at ?? 0)),
+    uses,
     stream:
       streamRead === null
         ? null
