@@ -146,7 +146,7 @@ function insertCarried(
   return (
     sql.exec(
       `INSERT INTO codespaces_secrets (name, box, version, place, visibility, created_at, updated_at, updated_by)
-       VALUES (?, ?, ?, NULL, 'all', ?, ?, ?) ON CONFLICT (name) DO NOTHING`,
+       VALUES (?, ?, ?, NULL, 'selected', ?, ?, ?) ON CONFLICT (name) DO NOTHING`,
       w.name,
       w.box,
       w.version,
