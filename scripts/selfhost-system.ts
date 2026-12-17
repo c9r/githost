@@ -110,7 +110,13 @@ import {
   rollBack,
   type Before,
 } from "./selfhost/token-guard.ts";
-import { recordDeploy } from "./selfhost/deploy-record.ts";
+import {
+  endDeployment,
+  findDeployment,
+  startDeployment,
+  type DeployEnd,
+  type DeploymentTarget,
+} from "./selfhost/deploy-record.ts";
 import {
   resumePlan,
   standingOf,
@@ -1064,6 +1070,11 @@ const NS: Record<string, number> = {
 };
 /** What a deploy would leave a Worker without, or pointing at this machine; all said at once. */
 const problems: string[] = [];
+/**
+ * Where this instance's deploys are recorded, as deployments (scripts/selfhost/deploy-record.ts):
+ * api's DEPLOYMENTS_REPO as this deploy sets it, `owner/name`, or "" for nowhere.
+ */
+let deploymentsRepo = "";
 /** A key set only to tell which vars are keys' public halves; its values go nowhere. */
 const keyNames: KeySet = makeKeys();
 const declaredByRole = new Map<Role, string[]>();
@@ -1116,6 +1127,9 @@ for (const w of WORKERS) {
       vars[name] = packsBucket;
     else if (signinVars[name] !== undefined) vars[name] = signinVars[name]!;
   }
+  if (w.role === "api")
+    deploymentsRepo =
+      vars["DEPLOYMENTS_REPO"] ?? r.vars["DEPLOYMENTS_REPO"] ?? "";
   // A missing value would otherwise deploy and fail only when a request needs it.
   for (const p of secretProblems(r, new Set(declared)))
     problems.push(
@@ -1423,6 +1437,30 @@ const rollBackTo = async (workers: readonly string[]): Promise<string[]> =>
   );
 
 step("Deploy");
+// The deploy's record (journey 10): a deployment of this commit to the host's environment, in
+// progress from here, and its end said once it's known. Never stops the deploy.
+const record: DeploymentTarget | undefined =
+  guardToken === undefined
+    ? undefined
+    : { host, token: guardToken, repo: deploymentsRepo };
+const recording =
+  record === undefined ? undefined : await startDeployment(record, commit);
+if (recording !== undefined) say(`  the record: ${recording.line}`);
+const recordEnd = async (end: DeployEnd): Promise<void> => {
+  if (record !== undefined && recording !== undefined)
+    say(`  the record: ${await endDeployment(record, recording.id, end)}`);
+};
+/**
+ * A failure once the uploads began: recorded as the deployment's (`error` for Workers left on two
+ * versions, `failure` for the rest), then the deploy stops.
+ */
+const failDeploy = async (
+  msg: string,
+  state: "failure" | "error" = "failure",
+): Promise<never> => {
+  await recordEnd({ state, why: msg.split("\n")[0] ?? msg });
+  return fail(msg);
+};
 const deployStart = new Date().toISOString();
 const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
 process.on("exit", () => rmSync(uploadDir, { recursive: true, force: true }));
@@ -1470,11 +1508,12 @@ const deployed = await deployInOrder(
   },
 );
 if (deployed !== undefined) {
-  // Rolled back, or stopped partway on two versions: either way the admins hear it.
-  if (guardToken !== undefined)
-    say(
-      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: deployed.why })}`,
-    );
+  // Rolled back (failure), or stopped partway on two versions (error): either way the admins hear it.
+  await recordEnd(
+    deployed.rolledBack
+      ? { state: "failure", why: deployed.why }
+      : { state: "error", why: deployed.why },
+  );
   fail(deployed.message);
 }
 // Through the changeover: objects adopt the new code for up to five minutes after an upload, so a
@@ -1489,9 +1528,10 @@ if (guardToken !== undefined) {
   );
   if (failing !== undefined) {
     const back = await rollBackTo(order.map((role) => workerName(role)));
-    say(
-      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: `Sign-in stopped working during the changeover (${failing.name}, ${failing.detail}), so every Worker went back.` })}`,
-    );
+    await recordEnd({
+      state: "failure",
+      why: `Sign-in stopped working during the changeover (${failing.name}, ${failing.detail}), so every Worker went back.`,
+    });
     fail(
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
@@ -1511,12 +1551,13 @@ const serving = await Promise.all(
 );
 const notServing = servingProblems(serving, commit, deployStart);
 if (notServing.length > 0)
-  fail(
+  await failDeploy(
     [
       `the deploy finished, but not every Worker serves ${commit}:`,
       ...notServing.map((p) => `  ${p}`),
       "Its Workers read each other's seals, and on two versions they may not. Run the same command again.",
     ].join("\n"),
+    "error",
   );
 say(`  ${order.length} Workers, each wholly on ${commit}`);
 // A rotation's step counts from here, when every Worker carries it, not from when it was kept.
@@ -1560,7 +1601,7 @@ else {
     say,
   });
   if (behindNow.length > 0)
-    fail(
+    await failDeploy(
       [
         `every Worker serves ${commit}, but after 10 minutes these objects still answer on earlier code:`,
         ...behindNow.map((p) => `  ${p}`),
@@ -1586,7 +1627,8 @@ step("Scripted clients");
     );
   else {
     const refused = scriptedRefusal(r.status, await r.text());
-    if (refused !== null) fail(`${url} as ${SCRIPTED_AGENT}: ${refused}`);
+    if (refused !== null)
+      await failDeploy(`${url} as ${SCRIPTED_AGENT}: ${refused}`);
     say(`  ${url} as ${SCRIPTED_AGENT}: ${r.status}`);
   }
 }
@@ -1622,7 +1664,7 @@ step("As an agent: a push, MCP's whoami and a write");
     for (const c of last)
       say(`  ${c.ok ? "ok" : "FAILED"}: ${c.name}, ${c.detail}`);
     if (!passed)
-      fail(
+      await failDeploy(
         `the end check didn't pass within 10 minutes of the deploy: agents can't work on ${host}. Look at the repo and git Workers' logs; roll back if it's this commit.`,
       );
     say(
@@ -1646,10 +1688,7 @@ step("As an agent: a push, MCP's whoami and a write");
 }
 
 step("Done");
-if (guardToken !== undefined)
-  say(
-    `  the deploy: ${await recordDeploy(host, guardToken, { version: commit, outcome: "held" })}`,
-  );
+await recordEnd({ state: "success" });
 if (gaps !== undefined && gaps.assumed.length > 0)
   say(
     `  routes taken as in place, unread (the token can't read the zone's routes):\n    ${gaps.assumed.join("\n    ")}`,
@@ -1734,6 +1773,27 @@ async function resume(): Promise<void> {
     fail(
       `git has no credential for https://${host}, so sign-in can't be asked; check it by hand`,
     );
+  // The deploy's record: the deployment the cut deploy started, which this ends.
+  const liveApi = await readLiveVersion(run, workerName("api"));
+  const record: DeploymentTarget = {
+    host,
+    token,
+    repo:
+      cfg.vars?.["DEPLOYMENTS_REPO"] ??
+      (typeof liveApi === "string"
+        ? ""
+        : (liveApi.vars["DEPLOYMENTS_REPO"] ?? "")),
+  };
+  const recordId = await findDeployment(record, target);
+  say(
+    recordId === undefined
+      ? "  the record: no deployment of this commit to end (not recorded)"
+      : `  the record: ending deployment ${recordId}`,
+  );
+  const recordEnd = async (end: DeployEnd): Promise<void> => {
+    if (recordId !== undefined)
+      say(`  the record: ${await endDeployment(record, recordId, end)}`);
+  };
   const rollBackUploaded = () =>
     rollBack(plan.uploaded, async (args) => {
       const r = await run(args);
@@ -1748,6 +1808,10 @@ async function resume(): Promise<void> {
     );
     if (failing !== undefined) {
       const back = await rollBackUploaded();
+      await recordEnd({
+        state: "failure",
+        why: `Sign-in failed with the deploy cut partway (${failing.name}, ${failing.detail}), so what had gone up went back.`,
+      });
       fail(
         [
           `sign-in fails with the deploy cut partway: ${failing.name}, ${failing.detail}`,
@@ -1756,6 +1820,10 @@ async function resume(): Promise<void> {
         ].join("\n"),
       );
     }
+    await recordEnd({
+      state: "error",
+      why: `Cut partway: ${plan.missing.join(", ")} not on ${target}.`,
+    });
     fail(
       `sign-in works, but ${plan.missing.join(", ")} ${plan.missing.length === 1 ? "isn't" : "aren't"} on ${target}: run the same deploy again, without --resume, to finish it`,
     );
@@ -1769,6 +1837,10 @@ async function resume(): Promise<void> {
   );
   if (failing !== undefined) {
     const back = await rollBackUploaded();
+    await recordEnd({
+      state: "failure",
+      why: `Sign-in stopped working during the changeover (${failing.name}, ${failing.detail}), so every Worker went back.`,
+    });
     fail(
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
@@ -1778,6 +1850,7 @@ async function resume(): Promise<void> {
       ].join("\n"),
     );
   }
+  await recordEnd({ state: "success" });
   say(
     `  sign-in held: every Worker is on ${target}. The end check (--check-repo) isn't run by --resume: push to the check repository by hand.`,
   );

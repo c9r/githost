@@ -151,18 +151,9 @@ const ADMIN_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/admin/instance",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "The instance's line for a site administrator (program#393, Home): after the caller and auth's site-admin (1), the engine's GET /instance on S(api, backup) for them (1). 200 {version, deployed_at, backup: {at, repositories, of, failed} | null, backup_running, deploy: {at, version, outcome: held | rolled_back, why} | null}, times in epoch ms; the newest backup that verified, in counts, never names.",
-  },
-  {
-    aspect: "admin",
-    method: "POST",
-    path: "/api/admin/instance/deploy",
-    accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
-    summary:
-      "{version, outcome: held | rolled_back, why}: a deploy, as the deploying tool records it at its end (why a sentence when it rolled back, null when it held). After the caller and auth's site-admin (1), the engine's POST /instance/deploy on S(api, backup) for them (1). 201 the record with its at; 400 another shape; 413 past 4 KB.",
+      "The instance's line for a site administrator (program#393, Home): after the caller and auth's site-admin (1), the engine's GET /instance on S(api, backup) for them (1), and the last deploy: DEPLOYMENTS_REPO by name (1) and its newest deployment to the environment named for the host (1), on their seal. 200 {version, deployed_at, backup: {at, repositories, of, failed} | null, backup_running, deploy: {sha, ref, state, description, environment, created_at, at, url} | null}, times in epoch ms; the newest backup that verified, in counts, never names.",
   },
   {
     aspect: "admin",

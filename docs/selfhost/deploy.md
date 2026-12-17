@@ -273,13 +273,28 @@ Whether going back on the engine Worker also returns its Containers to their ear
 
 ### The deploy's record
 
-At its end a deploy tells the instance what it did, `POST /api/admin/instance/deploy`, which site
-administrators see on Home: held, or rolled back and why. A deploy that stopped partway, on two
-versions, is recorded as rolled back with "Stopped partway: …", since that's the case an
-administrator most needs to hear about. The deploying agent's token must be a site administrator's;
-any other is told so in one line, and the deploy goes on. Recording never fails a deploy. A
-rollback to code from before the route existed (githost main 4b926f8e5) answers 404, and the line
-says so: the record is lost, and the deploy's own output is what remains.
+Each deploy is recorded on the instance as a deployment, GitHub's own kind
+([the Deployments API](../api/deployments.md)), in the repository that `DEPLOYMENTS_REPO` names
+in `githost.config.jsonc`'s `vars` (`"owner/name"`; githost.ai's is `githost/githost`). At its start
+the deploy makes a deployment of the commit it uploads, to the environment named for the instance's
+host, and marks it `in_progress`. At its end it adds the status that says how it went:
+
+- `success` when it held through the changeover;
+- `failure` when it rolled back, with why, in at most 140 characters;
+- `error` when it stopped partway with nothing rolled back, its Workers on two versions.
+
+`--resume` finishes the same deployment: it finds the newest deployment of the commit to the host's
+environment and adds the status there. The repository's Deployments page shows every deploy, and
+Home's line for a site administrator reads the newest (`GET /api/admin/instance`'s `deploy`).
+
+The repository must have the commit, and the deploying token needs `deployments: write` on it. An
+instance with no `DEPLOYMENTS_REPO` records nothing, and the deploy says so in a line. Recording
+never fails a deploy: anything refused (a token without the permission, a repository without the
+commit, a rollback to code from before the Deployments API) is one line in the deploy's output, and
+the deploy goes on.
+
+Not yet: a rollback by hand, outside `pnpm selfhost`, isn't recorded, and a deploy of a branch is
+recorded by its commit, not by the branch's name.
 
 ### When the deploying machine is cut
 

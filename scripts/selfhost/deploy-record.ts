@@ -1,64 +1,194 @@
-// The deploy's own record on the instance (journey 10): what it did with the instance at its end,
-// held or rolled back and why, sent to `POST /api/admin/instance/deploy` with the deploying
-// agent's token. A site administrator's token is needed; any other gets a 403, and the deploy goes
-// on, saying it wasn't recorded. Recording never fails a deploy: the instance is already what the
-// deploy left it, and the record only says so.
+// The deploy's own record on the instance (journey 10), as GitHub's Deployments
+// (docs/api/deployments.md): at its start a deployment of the commit to the environment named for the
+// instance's host, in the repository the instance's deploys are recorded in (api's DEPLOYMENTS_REPO),
+// with an `in_progress` status; at its end a status saying how it went: `success` when it held,
+// `failure` when it rolled back, `error` when it stopped partway with nothing rolled back. Home's
+// line for a site administrator reads the newest one (GET /api/admin/instance).
+//
+// The deploying agent's token needs `deployments: write` on that repository. Recording never fails a
+// deploy: the instance is already what the deploy left it, and the record only says so. Anything
+// refused is one line in the deploy's output, and the deploy goes on.
 
-/**
- * What a deploy did. A rollback always says why (the route refuses one without); a hold says nothing.
- * `version` is the deployed commit: the route takes `[0-9A-Za-z][0-9A-Za-z._-]*`, up to 64 characters.
- */
-export type DeployRecord =
-  | { version: string; outcome: "held" }
-  | { version: string; outcome: "rolled_back"; why: string };
-
-/** The body, cut to what the route keeps: `why` at most 300 characters, null on a hold. */
-export function recordBody(r: DeployRecord): string {
-  if (r.outcome === "held")
-    return JSON.stringify({
-      version: r.version,
-      outcome: r.outcome,
-      why: null,
-    });
-  const said = r.why.replace(/\s+/g, " ").trim().slice(0, 300);
-  const why = said !== "" ? said : "Rolled back; the deploy gave no reason.";
-  return JSON.stringify({ version: r.version, outcome: r.outcome, why });
+/** Where a deploy is recorded. */
+export interface DeploymentTarget {
+  /** The instance's host: where the API is, and the environment's name. */
+  readonly host: string;
+  readonly token: string;
+  /** `owner/name`, as DEPLOYMENTS_REPO says it. */
+  readonly repo: string;
+  readonly post?:
+    | ((url: string, init: RequestInit) => Promise<Response>)
+    | undefined;
 }
 
-/** One line for the deploy's output: recorded, or why not. */
-export function recordLine(status: number | undefined, body: string): string {
+/** How a deploy ended. */
+export type DeployEnd =
+  | { readonly state: "success" }
+  /** Rolled back: what went up went back. */
+  | { readonly state: "failure"; readonly why: string }
+  /** Stopped partway, with nothing rolled back: the Workers stand on two versions. */
+  | { readonly state: "error"; readonly why: string };
+
+/** What starting the record did: the deployment's id when it was made, and the line to say. */
+export interface Started {
+  readonly id: number | undefined;
+  readonly line: string;
+}
+
+/** GitHub's most for a status's description. */
+const DESCRIPTION_MAX = 140;
+
+/** A status's description: one line, at most 140 characters, cut with an ellipsis. */
+export function statusDescription(end: DeployEnd): string {
+  if (end.state === "success") return "Held through the changeover.";
+  const said = end.why.replace(/\s+/g, " ").trim();
+  const why =
+    said !== ""
+      ? said
+      : end.state === "failure"
+        ? "Rolled back; the deploy gave no reason."
+        : "Stopped partway; the deploy gave no reason.";
+  return why.length <= DESCRIPTION_MAX
+    ? why
+    : why.slice(0, DESCRIPTION_MAX - 1).trimEnd() + "…";
+}
+
+/** One line for a refusal or a failure: why it wasn't recorded. */
+export function refusedLine(status: number | undefined, body: string): string {
   if (status === undefined) return `not recorded: no answer (${body})`;
-  if (status === 201)
-    return "recorded on the instance (GET /api/admin/instance)";
-  if (status === 403)
-    return "not recorded: the deploying token isn't a site administrator's";
+  if (status === 401 || status === 403)
+    return "not recorded: the deploying token can't write deployments there (it needs deployments: write)";
   if (status === 404)
-    return "not recorded: the instance has no deploy record yet (POST /api/admin/instance/deploy is 404)";
+    return "not recorded: the instance has no such repository, or no Deployments API yet";
+  if (status === 422)
+    return `not recorded: the repository doesn't have this commit (${body.slice(0, 200)})`;
   return `not recorded: HTTP ${status}: ${body.slice(0, 200)}`;
 }
 
-export async function recordDeploy(
-  host: string,
-  token: string,
-  r: DeployRecord,
-  post: (url: string, init: RequestInit) => Promise<Response> = fetch,
-): Promise<string> {
-  const body = recordBody(r);
+/** One call to the instance's REST API, never throwing: its status and body, or why there was none. */
+async function call(
+  t: DeploymentTarget,
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+): Promise<{ status: number | undefined; text: string }> {
+  const text = body === undefined ? undefined : JSON.stringify(body);
   try {
-    const res = await post(`https://${host}/api/admin/instance/deploy`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-        "content-length": String(new TextEncoder().encode(body).byteLength),
-        accept: "application/json",
-        "user-agent": "githost-selfhost-deploy",
+    const res = await (t.post ?? fetch)(
+      `https://${t.host}/api/v3/repos/${t.repo}${path}`,
+      {
+        method,
+        headers: {
+          authorization: `Bearer ${t.token}`,
+          accept: "application/vnd.github+json",
+          "user-agent": "githost-selfhost-deploy",
+          ...(text === undefined
+            ? {}
+            : {
+                "content-type": "application/json",
+                "content-length": String(
+                  new TextEncoder().encode(text).byteLength,
+                ),
+              }),
+        },
+        ...(text === undefined ? {} : { body: text }),
+        signal: AbortSignal.timeout(20_000),
       },
-      body,
-      signal: AbortSignal.timeout(20_000),
-    });
-    return recordLine(res.status, await res.text());
+    );
+    return { status: res.status, text: await res.text() };
   } catch (error) {
-    return recordLine(undefined, String(error));
+    return { status: undefined, text: String(error) };
+  }
+}
+
+const idOf = (text: string): number | undefined => {
+  try {
+    const v: unknown = JSON.parse(text);
+    const id =
+      typeof v === "object" && v !== null && "id" in v ? v.id : undefined;
+    return typeof id === "number" && Number.isSafeInteger(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const environmentUrl = (t: DeploymentTarget): string => `https://${t.host}`;
+
+/**
+ * At a deploy's start: a deployment of `commit` to the host's environment, and its `in_progress`.
+ * `ref` is the commit itself, which needn't be on any branch's tip: the repository must have it.
+ */
+export async function startDeployment(
+  t: DeploymentTarget,
+  commit: string,
+): Promise<Started> {
+  if (t.repo === "")
+    return {
+      id: undefined,
+      line: "not recorded: no DEPLOYMENTS_REPO names where this instance's deploys go (githost.config.jsonc's vars)",
+    };
+  const made = await call(t, "POST", "/deployments", {
+    ref: commit,
+    environment: t.host,
+    auto_merge: false,
+    required_contexts: [],
+    production_environment: true,
+    description: "pnpm selfhost",
+    payload: { tool: "pnpm selfhost" },
+  });
+  const id = made.status === 201 ? idOf(made.text) : undefined;
+  if (id === undefined)
+    return { id: undefined, line: refusedLine(made.status, made.text) };
+  const going = await call(t, "POST", `/deployments/${id}/statuses`, {
+    state: "in_progress",
+    environment_url: environmentUrl(t),
+    auto_inactive: false,
+  });
+  return {
+    id,
+    line:
+      going.status === 201
+        ? `recording as deployment ${id} of ${t.repo} to ${t.host}`
+        : `deployment ${id} made, but its in_progress wasn't: ${refusedLine(going.status, going.text)}`,
+  };
+}
+
+/** At a deploy's end: the status that says how it went. Undefined `id`: nothing was started. */
+export async function endDeployment(
+  t: DeploymentTarget,
+  id: number | undefined,
+  end: DeployEnd,
+): Promise<string> {
+  if (id === undefined) return "not recorded (it wasn't started)";
+  const said = await call(t, "POST", `/deployments/${id}/statuses`, {
+    state: end.state,
+    description: statusDescription(end),
+    environment_url: environmentUrl(t),
+  });
+  return said.status === 201
+    ? `recorded: deployment ${id}, ${end.state} (https://${t.host}/${t.repo}/deployments)`
+    : refusedLine(said.status, said.text);
+}
+
+/** --resume: the newest deployment of `commit` to the host's environment, the one it finishes. */
+export async function findDeployment(
+  t: DeploymentTarget,
+  commit: string,
+): Promise<number | undefined> {
+  if (t.repo === "") return undefined;
+  const q = new URLSearchParams({
+    sha: commit,
+    environment: t.host,
+    per_page: "1",
+  });
+  const found = await call(t, "GET", `/deployments?${q}`);
+  if (found.status !== 200) return undefined;
+  try {
+    const v: unknown = JSON.parse(found.text);
+    return Array.isArray(v) && v.length > 0
+      ? idOf(JSON.stringify(v[0]))
+      : undefined;
+  } catch {
+    return undefined;
   }
 }

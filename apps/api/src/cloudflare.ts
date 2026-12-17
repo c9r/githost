@@ -56,6 +56,11 @@ interface ApiEnv {
   readonly MCP_ORIGIN: string;
   /** Web Push's VAPID public key, for a browser's subscription (GET /user/push); "" when push is off. */
   readonly VAPID_PUBLIC_KEY: string;
+  /**
+   * `owner/name`: the repository this instance's deploys are recorded in, as deployments to the
+   * environment named for its host (GET /api/admin/instance's `deploy`); "" for none.
+   */
+  readonly DEPLOYMENTS_REPO: string;
 }
 
 /** A rate-limit binding, as far as the shed uses it. */
@@ -108,6 +113,8 @@ interface ApiBindings {
   readonly PUBLIC_ORIGIN: string;
   readonly MCP_ORIGIN: string;
   readonly VAPID_PUBLIC_KEY: string;
+  /** The deployments' repository (ApiEnv's); optional in the type, "" or absent being none. */
+  readonly DEPLOYMENTS_REPO?: string | undefined;
 }
 
 export type { ApiEnv as Env, ApiBindings as Bindings, ApiLimiter as Limiter };

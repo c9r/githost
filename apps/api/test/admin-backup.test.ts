@@ -2,11 +2,14 @@
 // /api/admin/backup ask the engine's EngineService /backup on S(api, backup) acting for them, after
 // auth confirms they're one; anyone else is refused before the engine is asked, so a report's names
 // reach only an administrator.
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { claimAt, fakeWorld, type Sent } from "./fakes.ts";
 import { call } from "./http.ts";
 
 const BACKUP = "/api/admin/backup";
+/** The test environment's PUBLIC_ORIGIN host: the environment the instance's deploys are recorded in. */
+const HOST = new URL(env.PUBLIC_ORIGIN).host;
 const STATUS = {
   running: false,
   last: {
@@ -144,45 +147,92 @@ describe("the instance's line for a site administrator (/api/admin/instance)", (
     });
   });
 
-  it("passes a deploy's record on as it came, and refuses one without a stated length under 4 KB", async () => {
-    const asked: Sent[] = [];
+  it("adds the newest deployment to the instance's host in DEPLOYMENTS_REPO, on their own seal", async () => {
+    const engineSide = { ...INSTANCE, deploy: undefined };
+    const listed: Sent[] = [];
     const w = fakeWorld({
-      engine: (s) => {
-        asked.push(s);
+      deploymentsRepo: "acceptance/pin",
+      engine: () => ({ status: 200, body: engineSide }),
+      repo: (s) => {
+        if (!s.path.startsWith("/deployments?")) return undefined;
+        listed.push(s);
         return {
-          status: 201,
-          body: { version: "17f0fb9baddb", outcome: "held", why: null, at: 5 },
+          status: 200,
+          body: {
+            items: [
+              {
+                id: 7,
+                sha: "a".repeat(40),
+                ref: "a".repeat(40),
+                task: "deploy",
+                payload: {},
+                environment: HOST,
+                originalEnvironment: HOST,
+                description: "pnpm selfhost",
+                creatorId: 101,
+                transient: false,
+                production: true,
+                state: "success",
+                environmentUrl: "https://" + HOST,
+                statusDescription: "Held through the changeover.",
+                logUrl: "",
+                statuses: 2,
+                createdAt: 10,
+                updatedAt: 20,
+              },
+            ],
+          },
         };
       },
     });
-    const auth = "Bearer " + w.accounts.admin.token;
-    const record = JSON.stringify({
-      version: "17f0fb9baddb",
-      outcome: "held",
-      why: null,
+    const r = await call(w, "GET", "/api/admin/instance", {
+      auth: "Bearer " + w.accounts.admin.token,
     });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({
+      ...INSTANCE,
+      deploy: {
+        sha: "a".repeat(40),
+        ref: "a".repeat(40),
+        state: "success",
+        description: "Held through the changeover.",
+        environment: HOST,
+        created_at: 10,
+        at: 20,
+        url:
+          new URL(env.PUBLIC_ORIGIN).origin +
+          "/acceptance/pin/deployments/activity_log?environments_filter=" +
+          encodeURIComponent(HOST),
+      },
+    });
+    expect(listed).toHaveLength(1);
+    expect(w.subrequests()).toBeLessThanOrEqual(7);
+  });
+
+  it("shows no deploy where the deployments can't be read, rather than failing the line", async () => {
+    const w = fakeWorld({
+      deploymentsRepo: "acceptance/pin",
+      engine: () => ({ status: 200, body: INSTANCE }),
+      repo: (s) =>
+        s.path.startsWith("/deployments?")
+          ? { status: 503, body: { message: "away" } }
+          : undefined,
+    });
+    const r = await call(w, "GET", "/api/admin/instance", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect([r.status, r.body]).toEqual([200, INSTANCE]);
+  });
+
+  it("no longer takes a deploy's record by POST: the deployments are the record", async () => {
+    const w = fakeWorld({ engine: () => ({ status: 201, body: {} }) });
     const r = await call(w, "POST", "/api/admin/instance/deploy", {
-      auth,
-      raw: record,
-      headers: { "content-length": String(record.length) },
+      auth: "Bearer " + w.accounts.admin.token,
+      raw: "{}",
+      headers: { "content-length": "2" },
     });
-    expect(r.status).toBe(201);
-    expect(asked.map((s) => [s.method, s.path, s.body])).toEqual([
-      ["POST", "/instance/deploy", JSON.parse(record)],
-    ]);
-    const big = JSON.stringify({ why: "x".repeat(5000) });
-    for (const headers of [
-      {},
-      { "content-length": String(big.length) },
-    ] as const) {
-      const refused = await call(w, "POST", "/api/admin/instance/deploy", {
-        auth,
-        raw: big,
-        headers,
-      });
-      expect(refused.status).toBe(413);
-    }
-    expect(asked).toHaveLength(1);
+    expect(r.status).toBe(404);
+    expect(w.sent.some((s) => s.to === "engine")).toBe(false);
   });
 
   it("refuses anyone not a site administrator before asking the engine", async () => {
@@ -193,13 +243,6 @@ describe("the instance's line for a site administrator (/api/admin/instance)", (
       auth: "Bearer " + w.accounts.person.token,
     });
     expect(r.status).toBe(403);
-    const record = '{"version":"a","outcome":"held","why":null}';
-    const d = await call(w, "POST", "/api/admin/instance/deploy", {
-      auth: "Bearer " + w.accounts.agent.token,
-      raw: record,
-      headers: { "content-length": String(record.length) },
-    });
-    expect(d.status).toBe(403);
     expect(w.sent.some((s) => s.to === "engine")).toBe(false);
   });
 });

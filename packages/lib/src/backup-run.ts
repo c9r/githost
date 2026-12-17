@@ -73,9 +73,6 @@ interface InstanceBackup {
   readonly failed: number;
 }
 
-/** How a deploy ended, as the deploying tool tells the instance (POST /api/admin/instance/deploy). */
-type DeployOutcome = "held" | "rolled_back";
-
 /**
  * The newest verified run after a report comes `at`: the report's run when its upload verified
  * (`uploaded` is named only then, scripts/backup-upload.ts writing the index entry last), else the
@@ -96,25 +93,40 @@ function verifiedAfter(
   };
 }
 
-/** A deploy as the deploying tool sends it. */
-interface InstanceDeployBody {
-  /** The commit, or the tag, it deployed. */
-  readonly version: string;
-  readonly outcome: DeployOutcome;
-  /** Why it rolled back, in a sentence; null when it held. */
-  readonly why: string | null;
-}
-
-/** A deploy as kept: the body, and when it came. */
-interface InstanceDeploy extends InstanceDeployBody {
-  readonly at: number;
-}
-
 /**
- * GET /api/admin/instance: the instance's line on Home for a site administrator (program#393, J10),
- * in one read. Snake case and epoch ms, as Home's Time takes them.
+ * The instance's last deploy (journey 10): the newest deployment to the instance's own environment
+ * (its host) in the repository its deploys are recorded in (api's DEPLOYMENTS_REPO), as `pnpm
+ * selfhost` records each deploy: GitHub's Deployments, docs/api/deployments.md. Its state is its
+ * newest status's: in_progress while deploying, success when it held, failure when it rolled back,
+ * error when it stopped partway; null before any status.
  */
-interface InstanceStatus {
+interface InstanceDeployment {
+  /** The commit deployed. */
+  readonly sha: string;
+  /** The ref the deployment named: the commit, or a branch. */
+  readonly ref: string;
+  readonly state:
+    | "error"
+    | "failure"
+    | "inactive"
+    | "in_progress"
+    | "queued"
+    | "pending"
+    | "success"
+    | null;
+  /** Its newest status's words (at most 140 characters: why, for a failure); "" for none. */
+  readonly description: string;
+  /** The environment: the instance's host. */
+  readonly environment: string;
+  /** When it was made, and when its newest status came; epoch ms. */
+  readonly created_at: number;
+  readonly at: number;
+  /** Its environment's page on the instance (the deployments' history). */
+  readonly url: string;
+}
+
+/** The engine's part of GET /api/admin/instance (its GET /instance): its version and the backup. */
+interface EngineInstance {
   /** The engine's deployed commit (its version tag, or GITHOST_COMMIT); null where none is bound (development). */
   readonly version: string | null;
   /** When that version was uploaded; null where none is bound. */
@@ -123,30 +135,15 @@ interface InstanceStatus {
   readonly backup: InstanceBackup | null;
   /** A run is going now. */
   readonly backup_running: boolean;
-  /** The last deploy the deploying tool recorded, or null when none has. */
-  readonly deploy: InstanceDeploy | null;
 }
 
-/** The longest `why` kept, and the longest `version`. */
-const WHY_MAX_CHARS = 300;
-const VERSION_MAX_CHARS = 64;
-
-/** A deploy's body as sent, checked, its `why` scrubbed and cut; undefined for anything else. */
-function parseDeploy(v: unknown): InstanceDeployBody | undefined {
-  if (!isRecord(v)) return undefined;
-  const { version, outcome, why } = v;
-  if (
-    typeof version !== "string" ||
-    !/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(version) ||
-    version.length > VERSION_MAX_CHARS
-  )
-    return undefined;
-  if (outcome !== "held" && outcome !== "rolled_back") return undefined;
-  if (why !== null && typeof why !== "string") return undefined;
-  const said = why === null ? null : cut(why).slice(0, WHY_MAX_CHARS);
-  if (outcome === "rolled_back" && (said === null || said.trim() === ""))
-    return undefined;
-  return { version, outcome, why: outcome === "held" ? null : said };
+/**
+ * GET /api/admin/instance: the instance's line on Home for a site administrator (program#393, J10),
+ * in one read. Snake case and epoch ms, as Home's Time takes them.
+ */
+interface InstanceStatus extends EngineInstance {
+  /** The last deploy, or null where none is recorded (no DEPLOYMENTS_REPO, or no deployment yet). */
+  readonly deploy: InstanceDeployment | null;
 }
 
 /** POST /api/admin/backup: whether a run started, on which commit, and if not, why (the cron's words). */
@@ -241,16 +238,14 @@ export type {
   BackupRun,
   BackupStarted,
   BackupStatus,
-  DeployOutcome,
+  EngineInstance,
   InstanceBackup,
-  InstanceDeploy,
-  InstanceDeployBody,
+  InstanceDeployment,
   InstanceStatus,
 };
 export {
   BACKUP_PURPOSE,
   REPORT_MAX_BYTES,
-  parseDeploy,
   parseReport,
   cut as scrubError,
   verifiedAfter,

@@ -7,7 +7,7 @@
 // no site-admin token in a container, at any stage).
 //
 // It also keeps the instance's line for a site administrator (api's GET /api/admin/instance, program#393):
-// the newest run that verified, in counts, and the last deploy the deploying tool recorded.
+// the newest run that verified, in counts. The last deploy is api's to add, from the deployments.
 //
 // What ends a run: the script's own exit. Failing that, its not being heard for IDLE_MS, since
 // BackupEgress says so for each call githost accepts. Failing that, the alarm, at RUN_LIMIT_MS.
@@ -33,8 +33,6 @@ import type {
   BackupStarted,
   BackupStatus,
   InstanceBackup,
-  InstanceDeploy,
-  InstanceDeployBody,
 } from "@githost/lib/backup-run";
 import { verifiedAfter } from "@githost/lib/backup-run";
 import { BACKUP_EGRESS_HOST } from "./backup-egress.ts";
@@ -58,8 +56,6 @@ const LAST = "last";
 const REPORT = "report";
 /** The newest run whose upload verified, in counts: kept past later runs that didn't (instance()). */
 const VERIFIED = "verified";
-/** The last deploy the deploying tool recorded (deployed()). */
-const DEPLOY = "deploy";
 type Run = BackupRun;
 type Started = BackupStarted;
 
@@ -119,25 +115,16 @@ export class BackupDomain extends DurableObject<EngineEnv> {
     if (verified !== null && verified !== kept) kv.put(VERIFIED, verified);
   }
 
-  /** The backup's and the deploy's part of the instance's line (api's GET /api/admin/instance), in counts only. */
+  /** The backup's part of the instance's line (api's GET /api/admin/instance), in counts only. */
   instance(): {
     backup: InstanceBackup | null;
     running: boolean;
-    deploy: InstanceDeploy | null;
   } {
     const { kv } = this.ctx.storage;
     return {
       backup: kv.get<InstanceBackup>(VERIFIED) ?? null,
       running: this.ctx.container?.running === true,
-      deploy: kv.get<InstanceDeploy>(DEPLOY) ?? null,
     };
-  }
-
-  /** A deploy, as the deploying tool tells it (api's POST /api/admin/instance/deploy): the latest replaces the last. */
-  deployed(body: InstanceDeployBody): InstanceDeploy {
-    const deploy = { ...body, at: Date.now() } satisfies InstanceDeploy;
-    this.ctx.storage.kv.put(DEPLOY, deploy);
-    return deploy;
   }
 
   /**

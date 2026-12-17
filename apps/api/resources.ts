@@ -26,10 +26,14 @@ export const resources: ResourcesOf = (mode) => ({
   // VAPID_PUBLIC_KEY: the key browsers subscribe to Web Push with (GET /user/push), the public half
   // of repo's VAPID_KEYS, as web's; "" is unset, and push is off.
   // MCP_ORIGIN: where a runner's sessions find MCP, mcp's host in an instance (config/worker-config.ts).
+  // DEPLOYMENTS_REPO: `owner/name`, the repository this instance's deploys are recorded in as
+  // deployments to the environment named for its host (`pnpm selfhost` records them; GET
+  // /api/admin/instance reads the newest); "" for none (docs/selfhost/deploy.md).
   vars: {
     ...VERIFY_VARS,
     PUBLIC_ORIGIN: LOCAL_ORIGIN,
     MCP_ORIGIN: LOCAL_ORIGIN,
     VAPID_PUBLIC_KEY: "",
+    DEPLOYMENTS_REPO: "",
   },
 });
