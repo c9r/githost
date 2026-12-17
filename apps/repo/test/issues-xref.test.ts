@@ -209,6 +209,8 @@ describe("cross-references: out of a public repository", () => {
             title: "Wire it up",
             sentence: "Needs acme/api#7, acme/missing#2 and acme/self#1.",
           },
+          // A public source's writer goes with its words, so the target leaves them out of who hears it.
+          by: owner.actor,
         },
       };
       expect(payloads(access, "issues/xref-send")).toEqual([send]);

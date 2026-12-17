@@ -1,6 +1,6 @@
-// Home's feed depth (lib/home/feed.ts): the merged reads page at 100, so Home follows
-// the cursor back toward the marker, as deep as main's Home read (500 since the marker, 200
-// without one), and never past the pages the page's budget leaves room for.
+// Home's feed depth (lib/home/feed.ts): a first page of 100, then the rest back toward the marker
+// in one read, as deep as main's Home read (500 since the marker, 200 without one), and none when
+// the page's budget leaves no room.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type * as ReadsClient from "@githost/repo/reads";
@@ -22,44 +22,35 @@ function feed(n: number, top = 1_000_000) {
     subject: null,
     title: null,
   }));
-  const page = (from: number): Answer => {
-    const to = Math.min(from + 100, n);
+  const page = (from: number, limit = 100): Answer => {
+    const to = Math.min(from + limit, n);
     return {
       events: events.slice(from, to),
       cursor: to < n ? String(to) : null,
       tail: "t",
     };
   };
-  const asked: string[] = [];
-  const older = (cursor: string): Promise<Answer> => {
-    asked.push(cursor);
-    return Promise.resolve(page(Number(cursor)));
+  const asked: [string, number][] = [];
+  const older = (cursor: string, limit: number): Promise<Answer> => {
+    asked.push([cursor, limit]);
+    return Promise.resolve(page(Number(cursor), limit));
   };
   return { first: page(0), older, asked, at: (i: number) => top - i * 1000 };
 }
 
-void test("with a marker, it pages back until it passes the marker", async () => {
+void test("with a marker past the first page, it reads the rest to 500 in one more read", async () => {
   const f = feed(1000);
-  // The marker sits at the 250th event: three pages reach past it.
   const got = await feedSince(f.first, f.at(250), 10, f.older);
-  assert.deepEqual(f.asked, ["100", "200"]);
-  assert.equal(got.events.length, 300);
-  assert.equal(got.cursor, "300");
+  assert.deepEqual(f.asked, [["100", 400]]);
+  assert.equal(got.events.length, 500);
+  assert.equal(got.cursor, "500");
   assert.equal(got.tail, "t");
 });
 
-void test("with a marker older than the feed's 500th event, it stops at 500 and says there's more", async () => {
-  const f = feed(1000);
-  const got = await feedSince(f.first, f.at(900), 10, f.older);
-  assert.equal(f.asked.length, 4);
-  assert.equal(got.events.length, 500);
-  assert.notEqual(got.cursor, null);
-});
-
-void test("without a marker, it reads 200", async () => {
+void test("without a marker, it reads 200: the first page and one of 100", async () => {
   const f = feed(1000);
   const got = await feedSince(f.first, undefined, 10, f.older);
-  assert.deepEqual(f.asked, ["100"]);
+  assert.deepEqual(f.asked, [["100", 100]]);
   assert.equal(got.events.length, 200);
 });
 
@@ -74,15 +65,17 @@ void test("a marker inside the first page, or a feed that ends, asks nothing mor
   assert.deepEqual([f.asked, short.asked, got.cursor], [[], [], null]);
 });
 
-void test("the budget's room caps the pages, and none at all reads only the first", async () => {
-  const f = feed(1000);
-  assert.equal(
-    (await feedSince(f.first, f.at(900), 2, f.older)).events.length,
-    300,
-  );
+void test("a feed shorter than the depth answers what it has, and says it's done", async () => {
+  const f = feed(300);
+  const got = await feedSince(f.first, f.at(299), 10, f.older);
+  assert.equal(got.events.length, 300);
+  assert.equal(got.cursor, null);
+});
+
+void test("no room in the budget reads only the first page", async () => {
   const none = feed(1000);
   assert.equal(
-    (await feedSince(none.first, none.at(900), -3, none.older)).events.length,
+    (await feedSince(none.first, none.at(900), 0, none.older)).events.length,
     100,
   );
   assert.deepEqual(none.asked, []);
