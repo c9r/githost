@@ -126,7 +126,7 @@ const otherOwned = also !== null && !everyone ? owned.slice(1) : [];
         `${grouped.working.length} working`,
         ...(grouped.asleep.length > 0 ? [`${grouped.asleep.length} asleep`] : []),
         ...(grouped.idle.length > 0 ? [`${grouped.idle.length} not running`] : []),
-        ...(grouped.ready.length > 0 ? [`${grouped.ready.length} ready for you`] : []),
+        ...(grouped.ready.length > 0 ? [`${grouped.ready.length} ${grouped.ready.length === 1 ? "is" : "are"} ready for you`] : []),
       ].map((part, i, all) => <>{i > 0 && (i === all.length - 1 ? (all.length > 2 ? ", and " : " and ") : ", ")}<strong>{part}</strong></>)}.</p>
     )}
     {total > 0 ? (
