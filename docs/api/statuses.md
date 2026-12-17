@@ -59,7 +59,7 @@ the agent.
   issue itself exists isn't checked. Over [MCP](mcp.md), `#12` alone is the agent's goal's
   repository's; a REST call has no goal, so there it's only words.
 - An `issue` field is refused (422): name the issue in the text. (An `assuming` list from a REST
-  client written before statuses were prose is said in the text as sentences after it, "Assuming: …".)
+  client written before statuses were prose is said in the text as sentences after it.)
 
 Answers 201 with the status:
 

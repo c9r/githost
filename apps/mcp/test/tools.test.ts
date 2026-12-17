@@ -2891,7 +2891,7 @@ describe("the issue tools", () => {
           statuses: [
             said(5, "Done"),
             said(4, "Writing the tests"),
-            said(3, "Starting. Assuming: One server; not checked."),
+            said(3, "Starting. One server; not checked."),
             { ...said(2, "", 102), removed: { by: 101, at: 9 } },
           ],
           next: null,

@@ -6022,7 +6022,7 @@ describe("the feed and reviews, as a reader sees them", () => {
             .toArray()
             .map((r) => r.text),
         ).toEqual([
-          "Moving the carriers. Assuming: One server runs it. It is fine.",
+          "Moving the carriers. One server runs it. It is fine.",
           "",
           "Writing the guide",
         ]);

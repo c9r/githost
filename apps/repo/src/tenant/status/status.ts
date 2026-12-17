@@ -247,9 +247,7 @@ function withAssuming(text: string, assuming: unknown): string {
     )
     .map((b) => (/[.!?]$/.test(b) ? b : b + "."));
   if (said.length === 0) return text;
-  return (
-    text + (/[.!?]$/.test(text) ? "" : ".") + " Assuming: " + said.join(" ")
-  );
+  return text + (/[.!?]$/.test(text) ? "" : ".") + " " + said.join(" ");
 }
 
 /** An issue as it's written: `owner/name#12`, or an issue file's `owner/name:issues/x.md`. */

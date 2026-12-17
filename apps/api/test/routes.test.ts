@@ -3700,7 +3700,7 @@ const CASES: readonly Case[] = [
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
       ).toEqual({
-        text: "Moving the carriers for acceptance/pin#7. Assuming: One server runs it; I haven't checked.",
+        text: "Moving the carriers for acceptance/pin#7. One server runs it; I haven't checked.",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
       });
       return w;
