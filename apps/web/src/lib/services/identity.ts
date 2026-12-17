@@ -14,11 +14,19 @@
 // period once it's over, and never gets a bucket of its own.
 
 import type * as Credential from "@githost/auth/credential";
-import { endedAgentMessage, verifiable } from "@githost/auth/credential";
+import {
+  BAD_CREDENTIALS,
+  endedAgentMessage,
+  verifiable,
+} from "@githost/auth/credential";
 import { verifyCredential } from "@githost/auth/credential-client";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Rate from "@githost/lib/ratelimit";
+
+/** Whether auth's 401 says the credential itself is no good, which is all that drops a cookie. */
+const endsCookie = (e: HttpError): boolean =>
+  e.type === BAD_CREDENTIALS.type || endedAgentMessage(e) !== undefined;
 
 /** The AnonLimiter binding as web uses it (config/resources.ts ANON_LIMITER). */
 export interface AnonLimiter {
@@ -231,6 +239,19 @@ export async function identify(
     );
   } catch (e) {
     if (!(e instanceof HttpError) || e.status !== 401) throw e;
+    // Only auth's own word that the credential is no good drops the cookie: bad credentials, or an
+    // agent that's ended. Any other 401 on the way (a seal or a route refused while something
+    // changes over) says nothing about the session, so this request goes signed out and the
+    // cookie stays for the next: losing it would sign its person out for good over a passing fault.
+    if (!endsCookie(e)) {
+      console.error(
+        "identity: auth's verify answered 401 " +
+          String(e.type) +
+          " for a session cookie; kept: " +
+          e.message,
+      );
+      return { kind: "anonymous", dropCookie: false };
+    }
     // Refused: no bucket of its own, so it's charged to the address.
     return refused(endedAgentMessage(e));
   }
