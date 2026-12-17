@@ -145,13 +145,7 @@ async function page(
       type: "not-found",
       message: "no such table in this export",
     });
-  // An upgrade in the middle may have changed tables under the triggers: the moment is lost.
-  if (!ExportSql.sameMigrations(context.sql, open.manifest))
-    throw new HttpError({
-      status: 409,
-      type: "export-gone",
-      message: "githost was upgraded during this export",
-    });
+  // An upgrade in the middle kept the snapshot only if it left it whole (ExportOps.migrate).
   if (table === PEOPLE) {
     const ids = ExportSql.selectPeople(context.sql, after, PEOPLE_PAGE);
     const logins =
@@ -204,23 +198,43 @@ function expire(context: Repo.Context, id: string): void {
 }
 
 /**
- * The Domain's migrations, with no export snapshot in their way: one is dropped before them if any
- * is still to apply (ExportSql.dropBeforeMigrating), and after them if it was taken under others
- * (ExportSql.dropOutdated: a deploy whose migrations ran under code without this). An upgrade
- * never leaves a snapshot's triggers failing the repository's writes or its migrations.
+ * The Domain's migrations, run under an open export snapshot where they can be: its triggers name
+ * the columns they copy, so a migration that adds a column (nearly all of them) leaves it whole,
+ * and a backup reading it through a deploy goes on. It's dropped only where it has to be: before
+ * the migrations if its triggers are an older code's `*` copies (ExportSql.dropBeforeMigrating);
+ * if a migration fails under it (a column its trigger names dropped), and then the migrations run
+ * again without it; or after them if they left it short (ExportSql.keepAfterMigrating). An
+ * upgrade never leaves a snapshot's triggers failing the repository's writes or its migrations.
  */
 function migrate(
   storage: DurableObjectStorage,
   list: readonly Migration[],
 ): void {
-  const before = storage.transactionSync(() =>
-    ExportSql.dropBeforeMigrating(storage.sql, list),
+  let dropped = storage.transactionSync(() =>
+    ExportSql.dropBeforeMigrating(storage.sql),
   );
-  applyAspectMigrations(storage, list);
+  try {
+    applyAspectMigrations(storage, list);
+  } catch (error) {
+    // Each migration is its own transaction, so the one that failed left nothing behind.
+    if (!storage.transactionSync(() => ExportSql.hasSnapshot(storage.sql)))
+      throw error;
+    console.warn(
+      "export: a migration failed under a snapshot; dropping it and migrating again",
+      error,
+    );
+    storage.transactionSync(() => {
+      ExportSql.drop(storage.sql);
+    });
+    dropped = true;
+    applyAspectMigrations(storage, list);
+  }
   const after = storage.transactionSync(() =>
-    ExportSql.dropOutdated(storage.sql),
+    ExportSql.keepAfterMigrating(storage.sql),
   );
-  if (!before && !after) return;
+  if (after === "kept")
+    console.log("export: a snapshot was kept through an upgrade");
+  if (!dropped && after !== "dropped") return;
   storage.transactionSync(() => {
     CollectOps.rearm(storage.sql, Date.now());
   });

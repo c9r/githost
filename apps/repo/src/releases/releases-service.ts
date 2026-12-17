@@ -5,9 +5,11 @@
 // decides as for the caller; for the uploader's id for the complete, which may come after that
 // seal expired (an upload of up to 2 GiB). The object's routes take no other claim.
 //
-// Bounds: the upload, 3 subrequests (the object's reserve, R2's put, the object's complete); the
-// download, 2 (the object's check, R2's get). A refusal makes fewer.
-import type { R2Object } from "@cloudflare/workers-types";
+// Bounds: the upload, 3 subrequests (the object's reserve, R2's put, the object's complete); a part
+// of an upload in parts, 2 (the object's check, R2's uploadPart); the download, 2 (the object's
+// check, R2's get). A refusal makes fewer. An upload in parts is begun and completed at the object
+// (releases-ops.ts beginAsset, completeAssetParts): those carry no bytes.
+import type { R2Object, R2UploadedPart } from "@cloudflare/workers-types";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -23,7 +25,11 @@ import { mintRepoSeal } from "../repo/mint.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as ReleasesClient from "./releases-client.ts";
 import { RELEASES_SERVICE_ROUTES } from "./releases-routes.ts";
-import { MAX_ASSET_BYTES } from "./releases.ts";
+import {
+  ASSET_PART_BYTES,
+  MAX_ASSET_BYTES,
+  MAX_ASSET_PARTS,
+} from "./releases.ts";
 
 const PURPOSE = "assets";
 
@@ -113,6 +119,15 @@ async function routeReleasesService(routing: Routing<Env>): Promise<Response> {
         acting,
         repoId,
         Parse.numberParam(params, "releaseId"),
+      );
+    case "PUT /repos/:repoId(\\d+)/releases/assets/:assetId(\\d+)/parts/:partNumber(\\d+)":
+      return await uploadAssetPart(
+        env,
+        request,
+        acting,
+        repoId,
+        Parse.numberParam(params, "assetId"),
+        Parse.numberParam(params, "partNumber"),
       );
     case "GET /repos/:repoId(\\d+)/releases/assets/:assetId(\\d+)":
       return await downloadAsset(
@@ -225,6 +240,72 @@ async function uploadAsset(
     status: 201,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+/**
+ * A part of the caller's upload in parts: the object checks it's the caller's and still uploading
+ * (and keeps it from expiring), then R2 stores the body as it streams, exactly Content-Length bytes.
+ * Nothing is removed on a failure: the part can be sent again.
+ */
+async function uploadAssetPart(
+  env: Env,
+  request: Request,
+  acting: ServiceSub,
+  repoId: number,
+  assetId: number,
+  partNumber: number,
+): Promise<Response> {
+  if (partNumber < 1 || partNumber > MAX_ASSET_PARTS)
+    invalid("part numbers run from 1 to " + String(MAX_ASSET_PARTS));
+  const length = request.headers.get("Content-Length");
+  const body = request.body;
+  if (length === null || body === null)
+    throw new HttpError({
+      status: 411,
+      type: "length-required",
+      message: "Content-Length is required",
+    });
+  const bytes = /^\d{1,13}$/.test(length) ? Number(length) : NaN;
+  if (!(bytes >= 1 && bytes <= ASSET_PART_BYTES))
+    throw new HttpError({
+      status: 413,
+      type: "too-large",
+      message: "a part is 1 byte to " + String(ASSET_PART_BYTES) + " bytes",
+    });
+  const target = await ReleasesClient.assetPart(
+    await objectAccess(env, acting),
+    repoId,
+    assetId,
+  );
+  const { readable, writable } = new FixedLengthStream(bytes);
+  let received = 0;
+  const counted = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      received += chunk.byteLength;
+      controller.enqueue(chunk);
+    },
+  });
+  const piped = body
+    .pipeThrough(counted)
+    .pipeTo(writable)
+    .then(
+      () => received === bytes,
+      () => false,
+    );
+  let part: R2UploadedPart;
+  try {
+    part = await env.packs
+      .resumeMultipartUpload(target.key, target.uploadId)
+      .uploadPart(partNumber, readable);
+  } catch (error) {
+    if (!(await piped)) return shortBody(bytes);
+    throw error;
+  }
+  if (!(await piped)) return shortBody(bytes);
+  return new Response(
+    JSON.stringify({ partNumber: part.partNumber, etag: part.etag }),
+    { headers: { "Content-Type": "application/json" } },
+  );
 }
 
 function shortBody(bytes: number): never {

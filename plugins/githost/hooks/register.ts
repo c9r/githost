@@ -342,6 +342,7 @@ function subjectRef(s: Subject): string {
 const short = (oid: string): string =>
   /^[0-9a-f]{40,64}$/.test(oid) ? oid.slice(0, 12) : flat(oid, 64);
 
+/** Where to read a line's subject: its link, or what a watch's range covers; "" when there's neither. */
 function readAt(l: Line): string {
   if (l.range === undefined) return flat(l.subject.url, 200);
   const r = l.range;
@@ -460,7 +461,7 @@ export function renderLine(l: Line): string {
       `- ${subjectRef(l.subject)}:`,
       ...l.answers.flatMap(renderAnswer),
       ...(l.request === "" ? [] : [`  ${flat(l.request, MAX_WORDS)}`]),
-      `  Read: ${readAt(l)}`,
+      ...readLine(l),
     ].join("\n");
   if (l.replies.length > 0)
     return [
@@ -473,7 +474,7 @@ export function renderLine(l: Line): string {
           ? [`  ${flat(r.by, 80)} replied; read it on the decision's page.`]
           : [`  ${flat(r.by, 80)} replied:`, `  > ${flat(r.text, MAX_WORDS)}`]),
       ]),
-      `  Read: ${readAt(l)}`,
+      ...readLine(l),
     ].join("\n");
   // A watch's answer carries the agent's own reason, which it may have forgotten: kept whole.
   const change = flat(l.change, l.reason === "watch_done" ? MAX_ANSWER : 120);
@@ -491,7 +492,14 @@ export function renderLine(l: Line): string {
       ? reason
       : `${reason}; ${change}`;
   const meant = l.meantFor === undefined ? "" : ` ${forRetired(l.meantFor)}`;
-  return `- ${subjectRef(l.subject)}: ${said}${meant}. Read: ${readAt(l)}`;
+  const at = readAt(l);
+  return `- ${subjectRef(l.subject)}: ${said}${meant}.${at === "" ? "" : ` Read: ${at}`}`;
+}
+
+/** A line's "Read:" line, left out when its subject has no link (a CI run's, as GitHub sends it). */
+function readLine(l: Line): string[] {
+  const at = readAt(l);
+  return at === "" ? [] : [`  Read: ${at}`];
 }
 
 /**
