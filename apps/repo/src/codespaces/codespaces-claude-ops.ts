@@ -12,6 +12,9 @@
 //   once, as `reseeded`, at its next renewal or write-back, recorded in the same transaction. Its write-back of
 //   the old version is never kept (writeBack checks the version), so the old chain can't come back.
 // - A start asking again for a version it was given is someone else in its container: `lost`, and the lease goes.
+// - The one exception to "once per boot", said plainly: a boot is forgotten after BOOTS_KEPT_MS with no call bearing
+//   it, so a start silent for 30 days that then asks again would be given the login again. githostd renews each
+//   minute while it holds it, and since githost#111 an RC session's shell can read the login anyway.
 // - The secret deleted: `gone`, and its lease with it (codespaces-ops deleteSecret).
 //
 // Interleaving: none. Every operation reads and writes in one synchronous stretch.
