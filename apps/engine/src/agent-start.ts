@@ -40,6 +40,9 @@ function agentStart(
       GITHOST_CLAUDE: claude,
       // githostd sends one with each call, and ContainerEgress drops it.
       GITHOSTD_TOKEN: "added-outside",
+      // The size it started at: githostd says it as it takes work, so a start asking another size
+      // gets a container of that size rather than this one (jobs-ops.ts take).
+      GITHOST_SIZE: size,
       ...(names.length === 0
         ? {}
         : {

@@ -1,6 +1,7 @@
 // The jobs aspect's ops (design/runner-queue.md; the gateway's runner-queue-sql.ts, rekeyed to
 // account ids): enqueue, take, and the answer to a job, with what each does to its sessions. Each
 // runs inside the caller's transaction and makes no subrequest.
+import type { AgentSize } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Ctx from "../runner-queue-context.ts";
 import type * as RunnerQueue from "../runner-queue.ts";
@@ -245,12 +246,52 @@ function enqueue(
   return { jobId: id };
 }
 
+/** The jobs that run a session, which a container of another size than its start asked is held back from. */
+const RUNS: ReadonlySet<RunnerQueue.JobKind> = new Set([
+  "start",
+  "resume",
+  "fresh",
+  "wake",
+]);
+
+/** How long a job waits for a container of its size before the one running takes it anyway. */
+const RESIZE_WAIT_MS = 3 * 60_000;
+
+/**
+ * Whether `next` is held back from the container asking, so it ends and the next one starts at the
+ * size its agent's start asked: the container says a size (`size`), and it isn't the runner's; the
+ * job runs a session; nothing runs there now; and the job hasn't waited RESIZE_WAIT_MS. With nothing
+ * to take and nothing running, githostd ends its container, and the boot that the queued job asks for
+ * starts one at the runner's size (the engine's kv, set at each boot). Past the wait, or with a
+ * session running, the container takes it at the size it has, and the size applies at its next start.
+ */
+function resizing(
+  context: Ctx.Context,
+  next: JobsSql.JobRow,
+  now: number,
+  size: AgentSize | undefined,
+): boolean {
+  const want = context.entity.size;
+  return (
+    size !== undefined &&
+    want !== null &&
+    want !== size &&
+    RUNS.has(next.kind) &&
+    JobsSql.busy(context.sql) === 0 &&
+    now - next.createdAt < RESIZE_WAIT_MS
+  );
+}
+
 /**
  * `POST /jobs/take`: the next job, leased until now + LEASE_MS, or null. A lease lapsed
  * MAX_TRIES times fails first, as the runner's answer would; a start or wake waits while the
  * running sessions fill the capacity, without holding up other jobs.
  */
-function take(context: Ctx.Context, now: number): RunnerQueue.TakeAnswer {
+function take(
+  context: Ctx.Context,
+  now: number,
+  size?: AgentSize,
+): RunnerQueue.TakeAnswer {
   const sql = context.sql;
   if (context.entity.revokedAt !== null) return { job: null };
   for (const dead of JobsSql.selectDead(sql, now))
@@ -269,6 +310,7 @@ function take(context: Ctx.Context, now: number): RunnerQueue.TakeAnswer {
   const room = context.entity.capacity - JobsSql.busy(sql);
   const next = JobsSql.selectNext(sql, now, room);
   if (next === undefined) return { job: null };
+  if (resizing(context, next, now, size)) return { job: null };
   const leased = JobsSql.lease(sql, next.seq, now + JobsSql.LEASE_MS);
   // A wake takes its place now: the runner is starting it.
   if (

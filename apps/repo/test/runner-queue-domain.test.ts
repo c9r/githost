@@ -1771,6 +1771,58 @@ describe("a container runner", () => {
     });
   });
 
+  it("holds a session's job back from a container of another size while nothing runs there, so the next is that size", async () => {
+    await fresh(CN);
+    const job = firstJob("c-1");
+    await ok(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      job.container === undefined
+        ? job
+        : { ...job, container: { ...job.container, size: "standard-4" } },
+    );
+    const takeSized = async (size: string): Promise<unknown> =>
+      Reflect.get(
+        Object(await ok(CN, "POST", "/jobs/take", seal, { size })),
+        "job",
+      );
+    // The container running is the old size, and nothing runs there: nothing to take, so it ends.
+    expect(await takeSized("standard-1")).toBeNull();
+    // One of the size asked takes it.
+    expect(idOf(await takeSized("standard-4"))).not.toBe("undefined");
+  });
+
+  it("gives a held job to the container running once it has waited long enough", async () => {
+    await fresh(CN);
+    const job = firstJob("c-1");
+    await ok(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      job.container === undefined
+        ? job
+        : { ...job, container: { ...job.container, size: "standard-4" } },
+    );
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(CN),
+      (_: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE jobs SET created_at = created_at - ?",
+          3 * 60_000,
+        );
+      },
+    );
+    // Past the wait, the container running takes it at the size it has.
+    const taken = Reflect.get(
+      Object(await ok(CN, "POST", "/jobs/take", seal, { size: "standard-1" })),
+      "job",
+    );
+    expect(taken).not.toBeNull();
+  });
+
   it("boots with the image its start chose, kept for its later boots, and a size asked meanwhile keeps it", async () => {
     const f = await fresh(CN);
     const chose = (

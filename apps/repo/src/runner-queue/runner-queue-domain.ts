@@ -28,6 +28,7 @@ import {
   importIssuerKeys,
   type OpenedClaims,
 } from "@githost/lib/claims";
+import { isAgentSize } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
@@ -264,16 +265,22 @@ class RunnerQueueDomain extends DurableObject<Env> {
       }
       case "GET /channel":
         return this.channel(request, context);
-      case "POST /jobs/take":
+      case "POST /jobs/take": {
+        // The size of the container asking, when it says (an older githostd doesn't).
+        const asked = request.headers.get("Content-Type")?.includes("json")
+          ? Reflect.get(Object(await readObject(request)), "size")
+          : undefined;
+        const size = isAgentSize(asked) ? asked : undefined;
         RunnerSql.asked(context.sql, now);
         this.askedAt = now;
         return json(
           storage.transactionSync(() => {
             // It asked for work, so its container is up: the boot is settled.
             BootSql.settle(context.sql);
-            return JobsOps.take(context, now);
+            return JobsOps.take(context, now, size);
           }),
         );
+      }
       case "POST /jobs/:jobId/ack": {
         const result = Parse.parseResult(await readObject(request));
         const jobId = params.jobId ?? "";

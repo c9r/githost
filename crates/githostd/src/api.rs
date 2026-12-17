@@ -210,7 +210,12 @@ impl Client {
     pub fn take(&self, wait: u64) -> Res<Option<Job>> {
         let v = self.post(
             "/api/runner/jobs/take",
-            &serde_json::json!({ "wait": wait }),
+            // The size of the container it runs in, as githost started it: a start asking for another
+            // is held back from this one while nothing runs here, so it ends and the next is that size.
+            &match std::env::var("GITHOST_SIZE") {
+                Ok(size) if !size.is_empty() => serde_json::json!({ "wait": wait, "size": size }),
+                _ => serde_json::json!({ "wait": wait }),
+            },
         )?;
         let t: Take = serde_json::from_value(v).map_err(|e| format!("take: {e}"))?;
         Ok(t.job)
