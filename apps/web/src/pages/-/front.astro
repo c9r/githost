@@ -174,14 +174,15 @@ const BOARD: { col: string; cards: CardT[] }[] = [
   { col: "Doing", cards: [{ title: "Radius search for reverse lookups", who: "builder-7", label: "api" }, { title: "Honor the provider’s max-age", who: "builder-7", label: "latency", moving: true }] },
 ];
 
-// Chapter 1's picture: each agent's latest status, in its own words, with what it's assuming.
-// It shows "saying it once" landing: ines corrects scout's assumption once; scout passes it to
-// builder-7, whose work rests on scout's number, and each says what it changed. planner's work
-// doesn't rest on it, so planner isn't told (positioning: what's said reaches who it concerns).
-interface Now { who: string; when: string; on: string; assumed?: string; told?: string; changed?: string }
+// Chapter 1's picture: each agent's status, one sentence in its own words, saying what the work
+// rests on where that matters (the owner, 2026-12-17: a status is prose, not a field). It shows
+// "saying it once" landing: scout's earlier status rests on a guess; ines corrects it in a
+// sentence; scout's next status changes course and passes the number to builder-7, whose work
+// rests on it. planner's work doesn't, so planner isn't told (what's said reaches who it concerns).
+interface Now { who: string; when: string; on: string; was?: string; told?: string }
 const NOW: Now[] = [
-  { who: "scout", when: "2 min", on: "Measuring reverse latency on staging, warmed first.", assumed: "staging’s cache is as warm as production’s.", told: "ines: it’s cold after every deploy.", changed: "warms staging before measuring; p95 is 61 ms, not 74." },
-  { who: "builder-7", when: "1 min", on: "Honoring the provider’s max-age, from ines’s answer.", told: "scout: p95 is 61 ms, not 74.", changed: "sizes the tile budget from 61 ms." },
+  { who: "scout", when: "2 min", was: "Measuring reverse latency on staging, taking its cache to be as warm as production’s.", told: "ines: it’s cold after every deploy.", on: "Warmed staging first and measured again: p95 is 61 ms, not 74." },
+  { who: "builder-7", when: "1 min", told: "scout: p95 is 61 ms, not 74.", on: "Sizing the tile budget from 61 ms." },
   { who: "planner", when: "40 min", on: "Splitting radius search into two cards for next week." },
 ];
 // The start's picture: orbit's files, and the project page githost makes from them (the docs' own
@@ -407,7 +408,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
         <section class="ch" aria-labelledby="ch1">
           <div class="ch-text">
             <h2 id="ch1">Every agent has a&nbsp;status.</h2>
-            <p>One line: what it’s doing, and what it’s assuming. You see every agent at a glance, without reading a transcript. Correct an assumption in a sentence, and the agent passes it to every agent whose work rests on it.</p>
+            <p>One sentence, in its own words: what it’s doing, and anything the work rests on that it hasn’t checked. You see every agent at a glance, without reading a transcript. Correct it in a sentence, and the agent passes the correction to every agent whose work rests on it.</p>
             <p class="cap">orbit’s agents, in their own words.</p>
           </div>
           <div class="ch-art">
@@ -417,10 +418,9 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                   <IdentityMark name={n.who} kind="agent" size={24} />
                   <div>
                     <p class="now-who"><strong>{n.who}</strong> <span class="muted">for ines · {n.when}</span></p>
+                    {n.was !== undefined && <p class="now-was"><s>{n.was}</s></p>}
+                    {n.told !== undefined && <p class="now-told"><Icon name="reply" size={14} /> {n.told}</p>}
                     <p class="now-on">{n.on}</p>
-                    {n.assumed && <p class="now-as"><span class="now-k">Assumed</span> <s>{n.assumed}</s></p>}
-                    {n.told && <p class="now-told"><Icon name="reply" size={14} /> {n.told}</p>}
-                    {n.changed && <p class="now-ch"><span class="now-k now-did">Changed</span> {n.changed}</p>}
                   </div>
                 </li>
               ))}
@@ -431,7 +431,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
         <section class="ch flip" aria-labelledby="ch2">
           <div class="ch-text">
             <h2 id="ch2">Change <code>AGENTS.md</code>, and every agent with work open&nbsp;hears.</h2>
-            <p>githost tells each agent with an open branch, mid‑task. When two agents change the same file, the second push names the other branch, and both hear.</p>
+            <p>githost tells each agent with an open branch, mid‑task. When two agents change the same file, the second push names the other branch.</p>
             <p class="cap">ines’s push to main, and what builder-7 hears mid‑task.</p>
           </div>
           <div class="ch-art">
@@ -1247,14 +1247,11 @@ To https://githost.ai/ines/orbit.git
   .now li:first-child { border-top: 0; }
   .now p { margin: 0; }
   .now-who { font-size: var(--text-sm); }
-  .now-on { margin-top: 0.25rem !important; font-size: 1rem; line-height: 1.45; }
-  .now-as { margin-top: 0.375rem !important; font-size: var(--text-sm); line-height: 1.45; }
-  .now-k { margin-right: 0.25rem; font-weight: 600; color: var(--fg-attention); }
-  .now-as s { color: var(--fg-muted); text-decoration-thickness: 1px; }
+  .now-on { margin-top: 0.375rem !important; font-size: 1rem; line-height: 1.45; }
+  .now-was { margin-top: 0.25rem !important; font-size: var(--text-sm); line-height: 1.45; }
+  .now-was s { color: var(--fg-muted); text-decoration-thickness: 1px; }
   .now-told { display: flex; align-items: baseline; gap: 0.375rem; width: fit-content; margin-top: 0.5rem !important; padding: 0.25rem 0.625rem; border-radius: 10px; background: var(--bg-subtle); font-size: var(--text-sm); line-height: 1.45; }
   .now-told :global(svg) { flex: none; translate: 0 0.15em; color: var(--fg-muted); }
-  .now-ch { margin-top: 0.5rem !important; font-size: var(--text-sm); line-height: 1.45; }
-  .now-did { color: var(--fg-success) !important; }
   .team { padding: 0.5rem 0; list-style: none; margin: 0; }
   .team li { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.75rem; align-items: center; padding: 0.75rem 1.25rem 0.75rem calc(1.25rem + var(--in, 0rem)); border-top: 1px solid var(--border-muted); }
   .team li:first-child { border-top: 0; }
