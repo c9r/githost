@@ -69,7 +69,7 @@ export class AccountDomain {
     if (tokens !== undefined) return tokens;
     const agents = await agentRoutes(this, request.method, path, request);
     if (agents !== undefined) return agents;
-    const sessions = sessionRoutes(this, request.method, path);
+    const sessions = await sessionRoutes(this, request.method, path, request);
     if (sessions !== undefined) return sessions;
     const plan = planRoutes(this, request.method, path);
     if (plan !== undefined) return plan;
@@ -684,15 +684,19 @@ export default {
   },
 };
 
-/** Agents someone stopped (PUT /stop), by account id, with when: until DELETE /stop lifts it. */
-const stops = new Map<number, number>();
+/**
+ * Agents someone suspended (PUT /stop), by account id, with when and why (auth keeps "" for none):
+ * until DELETE /stop lifts it.
+ */
+const stops = new Map<number, { readonly at: number; readonly why: string }>();
 
 /** An agent's sessions, transcripts and budget (SESSIONS, by its Account): builder-1's and scout's. */
-function sessionRoutes(
+async function sessionRoutes(
   at: AccountDomain,
   method: string,
   path: string,
-): Response | undefined {
+  request: Request,
+): Promise<Response | undefined> {
   // Its tree: made by its owner, whose chain it is (ada's builder-1; the org's scout by ada).
   if (
     Number(at.name.slice(1)) >= 2 ** 40 &&
@@ -714,7 +718,7 @@ function sessionRoutes(
           : null,
         cascade: null,
         stopped: stops.has(accountId)
-          ? { reason: "stopped", at: stops.get(accountId), by: "ada" }
+          ? { reason: "stopped", by: "ada", ...stops.get(accountId) }
           : null,
       }),
     );
@@ -723,10 +727,19 @@ function sessionRoutes(
   if (Number(at.name.slice(1)) >= 2 ** 40 && path === "/stop") {
     const accountId = Number(at.name.slice(1));
     if (method === "PUT") {
-      const when = stops.get(accountId) ?? Date.now();
-      stops.set(accountId, when);
+      // auth's body: {why: string | null}; a second suspension keeps the first.
+      const body: unknown = await request.json();
+      const said: unknown =
+        typeof body === "object" && body !== null && "why" in body
+          ? body.why
+          : null;
+      const mark = stops.get(accountId) ?? {
+        at: Date.now(),
+        why: typeof said === "string" ? said : "",
+      };
+      stops.set(accountId, mark);
       return json(
-        JSON.stringify({ stopped: { at: when, by: "ada" }, session: null }),
+        JSON.stringify({ stopped: { by: "ada", ...mark }, session: null }),
       );
     }
     if (method === "DELETE") {
