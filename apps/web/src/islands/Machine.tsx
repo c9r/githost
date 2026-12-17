@@ -226,8 +226,8 @@ export default function Machine(props: Props): ReactNode {
         {mark}
         <h1 id="mc-wake-h">Waking {short}’s codespace</h1>
         <p>
-          This takes about a minute. {short} itself stays asleep: you get its
-          folder and a shell, and nothing it does is started.
+          This takes about a minute, and {short} itself stays asleep: you get
+          its folder and a shell, and {short} doesn’t start working.
         </p>
         <div
           className="mc-wbar"
@@ -266,9 +266,9 @@ export default function Machine(props: Props): ReactNode {
             {short} is asleep, and its codespace with it
           </h1>
           <p>
-            Waking its codespace takes about a minute. {short} itself stays
-            asleep: you get its folder and a shell, and nothing it does is
-            started.
+            Waking its codespace takes about a minute, and {short} itself stays
+            asleep: you get its folder and a shell, and {short} doesn’t start
+            working.
           </p>
           <div className="mc-acts">
             <button
@@ -579,8 +579,8 @@ function Open({
         text: (
           <>
             <b>Put in.</b> <code>{file.name}</code> is in{" "}
-            <code>{dir === "" ? "its folder" : `${dir}/`}</code>. {short} hasn’t
-            been told.{" "}
+            <code>{dir === "" ? "its folder" : `${dir}/`}</code>, and {short}{" "}
+            hasn’t been told.{" "}
             <a
               href={`${back}?${new URLSearchParams({ draft: `I put ${path} in your folder.` }).toString()}#note-to-h`}
             >
