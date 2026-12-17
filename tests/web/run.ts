@@ -9978,12 +9978,14 @@ jobs:
         );
       }
       const agents = await b.get("/agents");
-      // On the team, running: a row with no state word (only a state other than working is said).
+      // On the team (AgentTreeList), running: no state word, only "working" for a screen reader (or,
+      // still coming up, "starting"); any other state is said in words.
       const runsRow =
-        /href="\/agents\/ada\/ada-runs"[\s\S]*?<\/p>/.exec(agents.html)?.[0] ??
-        "";
+        /<a class="at-name[^"]*" href="\/agents\/ada\/ada-runs"[\s\S]*?<\/p>/.exec(
+          agents.html,
+        )?.[0] ?? "";
       expect(
-        runsRow !== "" && !/Not running|Asleep|Ended|Failed/.test(runsRow),
+        />working<\/span>|class="at-state"[^>]*>starting</.test(runsRow),
         `the Agents list doesn't show ada-runs running: ${runsRow.slice(0, 300)}`,
       );
       // Fund it: the start gave it a budget of $20 (the form's spend), and funding adds to it; the
