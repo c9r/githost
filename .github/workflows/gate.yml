@@ -130,6 +130,21 @@ jobs:
       # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
         run: pnpm install --frozen-lockfile --prefer-offline
+      # The ui suite drives Google Chrome (tests/ui/run.ts: Playwright's `chrome` channel, at
+      # /opt/google/chrome), which GitHub's runners carry and githost's job image doesn't: without it
+      # every ui run failed at launch (runs 982, 992). Only the parts that can run ui, and only where
+      # it's missing.
+      - name: Chrome
+        if: matrix.part == 'rest' || matrix.part == 'ui'
+        run: |
+          if [ ! -x /opt/google/chrome/chrome ]; then
+            deb="$(mktemp -d)/chrome.deb"
+            curl -fsSLo "$deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$deb"
+            rm -f "$deb"
+          fi
+          /opt/google/chrome/chrome --version
       # A unit part runs whole wherever it's asked. The rest is the gate as it would run, reach
       # included, less unit; a pull request's is tsc alone (with unit's parts, its gate is tsc,unit).
       - name: Gate
