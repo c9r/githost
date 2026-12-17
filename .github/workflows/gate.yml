@@ -66,6 +66,26 @@ jobs:
             corepack enable --install-directory "$HOME/.githost-bin" pnpm
             echo "$HOME/.githost-bin" >> "$GITHUB_PATH"
           fi
+      # Rust where the machine has none: a job Container's rustup comes without a toolchain, and the
+      # install's postinstall runs cargo. Stable, as the program builds with, and the wasm target
+      # the build needs. The repository's variables, unset, reach the job as '' (above): each falls
+      # back to where the tool would put it in the job's own home.
+      - name: Rust
+        run: |
+          for v in CARGO_HOME:.cargo RUSTUP_HOME:.rustup CARGO_TARGET_DIR:target XDG_CACHE_HOME:.cache; do
+            name="${v%%:*}"
+            if [ -z "${!name}" ]; then
+              case "$name" in CARGO_TARGET_DIR) d="$PWD/${v#*:}" ;; *) d="$HOME/${v#*:}" ;; esac
+              export "$name=$d"
+              echo "$name=$d" >> "$GITHUB_ENV"
+            fi
+          done
+          if ! cargo --version > /dev/null 2>&1; then
+            rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+            rustup default stable
+          fi
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          cargo --version
       # From the store when it has what the lockfile names (a machine keeping one, PNPM_STORE), and
       # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
