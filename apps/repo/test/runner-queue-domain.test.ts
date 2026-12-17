@@ -1827,7 +1827,7 @@ describe("a container runner", () => {
       },
     );
     // Past the wait, the container running takes it at the size it has.
-    const taken = Reflect.get(
+    const taken: unknown = Reflect.get(
       Object(await ok(CN, "POST", "/jobs/take", seal, { size: "standard-1" })),
       "job",
     );

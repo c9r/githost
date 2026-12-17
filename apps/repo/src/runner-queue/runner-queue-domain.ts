@@ -267,9 +267,10 @@ class RunnerQueueDomain extends DurableObject<Env> {
         return this.channel(request, context);
       case "POST /jobs/take": {
         // The size of the container asking, when it says (an older githostd doesn't).
-        const asked = request.headers.get("Content-Type")?.includes("json")
-          ? Reflect.get(Object(await readObject(request)), "size")
-          : undefined;
+        const asked: unknown =
+          request.headers.get("Content-Type")?.includes("json") === true
+            ? Reflect.get(Object(await readObject(request)), "size")
+            : undefined;
         const size = isAgentSize(asked) ? asked : undefined;
         RunnerSql.asked(context.sql, now);
         this.askedAt = now;
