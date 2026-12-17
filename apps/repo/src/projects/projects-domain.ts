@@ -17,6 +17,8 @@ import { reads } from "@githost/directory/d1";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import * as DirectoryProjects from "@githost/directory/projects";
 import { namedByIds } from "@githost/directory/read";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { applyAspectMigrations } from "@githost/lib/migrate";
@@ -25,10 +27,11 @@ import * as IssuesClient from "../issues/issues-client.ts";
 import * as ProjectItemsClient from "../project-items/project-items-client.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
 import * as RepoClient from "../repo/repo-client.ts";
-import { matchRoute, requireAccepted } from "../route-guard.ts";
+import { matchRoute, requireAccepted, type Matched } from "../route-guard.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import * as Projects from "./projects.ts";
+import * as ProjectsAudit from "./projects-audit.ts";
 import * as ProjectsOps from "./projects-ops.ts";
 import * as ProjectsParse from "./projects-parse.ts";
 import { PROJECTS_ROUTES } from "./projects-routes.ts";
@@ -161,8 +164,9 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         return g === undefined ? [] : [{ id, login: g.login, type: "Bot" }];
       });
     },
-    repoReadable: async (repoId) => {
-      await RepoClient.get(repo, repoId);
+    repoPermission: async (repoId) => {
+      const view = await RepoClient.get(repo, repoId);
+      return view.visitor === true ? null : view.permission;
     },
     indexSet: (p) =>
       DirectoryProjects.setProject(writer, p.id, {
@@ -198,6 +202,21 @@ class ProjectDomain extends DurableObject<Env> {
     }
   }
 
+  /** The audit log's, the Project's own, then its audit triggers (projects-audit.ts). */
+  private migrate(): void {
+    applyAspectMigrations(this.ctx.storage, [
+      ...AuditSql.migrations,
+      ...ProjectsSql.migrations,
+      ...ProjectsAudit.migrations,
+    ]);
+  }
+
+  /** Copies of the audit log, a page an alarm (projects-audit.ts). */
+  override async alarm(): Promise<void> {
+    this.migrate();
+    await ProjectsAudit.sendCopies(this.env, this.ctx.storage);
+  }
+
   private async route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const keys = await importIssuerKeys(
@@ -205,14 +224,25 @@ class ProjectDomain extends DurableObject<Env> {
       this.env.SERVICE_PUBLIC_KEYS,
     );
     const opened = await getAuthClaims(request, { keys, self: "repo" });
-    const { route, params } = matchRoute(
-      PROJECTS_ROUTES,
-      request.method,
-      url.pathname,
-    );
-    requireAccepted(route, opened);
+    const matched = matchRoute(PROJECTS_ROUTES, request.method, url.pathname);
+    requireAccepted(matched.route, opened);
+    this.migrate();
+    try {
+      return await this.answer(request, opened, matched);
+    } finally {
+      // What a change left to copy is sent from the alarm; a deleted Project has nothing left.
+      if (matched.route.method !== "DELETE" || matched.route.path !== "/")
+        await ProjectsAudit.ensureSending(this.ctx.storage);
+    }
+  }
+
+  private async answer(
+    request: Request,
+    opened: OpenedClaims | undefined,
+    { route, params }: Matched,
+  ): Promise<Response> {
+    const url = new URL(request.url);
     const sql = this.ctx.storage.sql;
-    applyAspectMigrations(this.ctx.storage, ProjectsSql.migrations);
     const now = Date.now();
     const key = route.method + " " + route.path;
     if (key === "POST /") {
@@ -230,8 +260,16 @@ class ProjectDomain extends DurableObject<Env> {
           type: "wrong-project",
           message: "The body names another Project",
         });
-      const project = this.ctx.storage.transactionSync(() =>
-        ProjectsOps.create(sql, made, now),
+      // Its creator is its admin, as on GitHub (githost#133): the entry's act is the Tenant's call.
+      const project = ProjectsAudit.act(
+        this.ctx.storage,
+        {
+          actor: Audit.actorOf(opened),
+          ownerId: made.ownerId,
+          now,
+          from: { act: null, why: "project-made" },
+        },
+        () => ProjectsOps.create(sql, made, now),
       );
       await DirectoryProjects.setCounts(
         {
@@ -245,6 +283,8 @@ class ProjectDomain extends DurableObject<Env> {
     }
     const ctx: ProjectsOps.ProjectContext = {
       sql,
+      storage: this.ctx.storage,
+      actor: Audit.actorOf(opened),
       ports: portsOf(this.env, sealOf(request)),
       caller: callerOf(opened),
       now,
@@ -263,6 +303,14 @@ class ProjectDomain extends DurableObject<Env> {
           ),
         );
       case "DELETE /": {
+        // Its audit log goes with it, so its copies reach the owner's Tenant first (one call).
+        if (!(await ProjectsAudit.sendCopies(this.env, this.ctx.storage)))
+          throw new HttpError({
+            status: 409,
+            type: "audit-not-sent",
+            message:
+              "The Project's audit log is still being copied to its owner: try again shortly",
+          });
         const gone = await ProjectsOps.remove(ctx);
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();

@@ -51,9 +51,9 @@ const PROJECTS_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/",
     accepts: WRITE,
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "deleteProjectV2 (an admin's) → Projects.ProjectView as it was; the object is emptied. The Tenant (1), a folder's repository letting go of it, judged on the person's paths (1), the directory (1).",
+      "deleteProjectV2 (an admin's) → Projects.ProjectView as it was; the object is emptied. Its audit log's last copies to the owner's Tenant first (1; 409 `audit-not-sent` while they haven't arrived), the Tenant (1), a folder's repository letting go of it, judged on the person's paths (1), the directory (1).",
   },
   {
     aspect: "projects",
@@ -62,7 +62,7 @@ const PROJECTS_ROUTES: readonly Route[] = [
     accepts: WRITE,
     subrequests: 3,
     summary:
-      "linkProjectV2ToRepository (an admin's, for a repository the caller reads). 204. The Tenant (1), the Repo's GET / (1), the directory (1).",
+      "linkProjectV2ToRepository (an admin's, for a repository the caller writes: 403 for one it only reads). 204. The Tenant (1), the Repo's GET / (1), the directory (1).",
   },
   {
     aspect: "projects",

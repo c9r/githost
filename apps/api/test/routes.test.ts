@@ -2659,7 +2659,7 @@ const CASES: readonly Case[] = [
   {
     method: "PUT",
     route: "/api/admin/accounts/:login/grant",
-    name: "a site administrator's grant naming a repository",
+    name: "a site administrator's grant naming a repository, with a choice whose chooser's chain is read",
     exact: false,
     async run() {
       const w = fakeWorld();
@@ -2673,6 +2673,11 @@ const CASES: readonly Case[] = [
           auth: "Bearer " + w.accounts.admin.token,
           body: {
             grant: { permissions: {}, repositories: ["acceptance/pin"] },
+            chosen: {
+              by: "mona",
+              at: "2026-12-01T00:00:00.000Z",
+              grant: { permissions: {}, repositories: ["acceptance/pin"] },
+            },
           },
         },
       );
@@ -4813,7 +4818,7 @@ describe("each route's subrequest bound", () => {
       "PUT /api/repos/:repo/teams/:slug": 3 + RepoTeamGrant.ROUTE_CALLS,
       "POST /api/admin/accounts/:login/identities": 4,
       "DELETE /api/principals/:name/token": 6,
-      "PUT /api/admin/accounts/:login/grant": 7,
+      "PUT /api/admin/accounts/:login/grant": 8,
       "POST /api/orgs": 7,
       "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
