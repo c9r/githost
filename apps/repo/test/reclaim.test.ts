@@ -218,6 +218,46 @@ async function step(repoId: number): Promise<void> {
   });
 }
 
+describe("reclaim and repack", () => {
+  it("lets a repack due go between reclaim's jobs, and goes on once it has", async () => {
+    const started: JobRequest[] = [];
+    await repository(9266, 2, started);
+    const ended = (sql: SqlStorage, id: string, kind: string, at: number) =>
+      sql.exec(
+        "INSERT INTO pack_jobs (job_id, kind, state, inputs, output_key, started_at, deadline) VALUES (?, ?, 'swapped', '[]', NULL, ?, ?)",
+        id,
+        kind,
+        at,
+        at + 1,
+      );
+    // The last job was a reclaim step, and a repack is due: reclaim waits its turn.
+    await inRepo(9266, (c) => {
+      ended(c.sql, "s-1", "scan", 1);
+      PacksSql.markWork(c.sql, "repack", Date.now());
+    });
+    await step(9266);
+    expect(started).toEqual([]);
+    // The repack went (here, as one that ended): reclaim goes now.
+    await inRepo(9266, (c) => {
+      ended(c.sql, "r-1", "repack", 2);
+    });
+    await step(9266);
+    expect(started.map((r) => r.job.kind)).toEqual(["scan"]);
+  });
+
+  it("wakes the reclaim step that let it go first when a repack finds nothing to merge", async () => {
+    await repository(9267, 2, []);
+    await inRepo(9267, async (c) => {
+      c.storage.transactionSync(() => {
+        ReclaimOps.markReclaim(c.sql, Date.now());
+        c.sql.exec("DELETE FROM actor_queue WHERE type = 'packs/reclaim'");
+      });
+      await JobsOps.repack(c);
+      expect(queued(c.sql, "packs/reclaim")).toBe(1);
+    });
+  });
+});
+
 describe("reclaim", () => {
   it("puts a scan's reachable set in force at its swap, beside the packs listed since that may be read whole", async () => {
     const started: JobRequest[] = [];

@@ -1104,6 +1104,16 @@ function selectLastReclaimJob(
     : { state: row.state, lastError: row.last_error };
 }
 
+/** The kind of the newest pack job that ended (swapped or refused), if any did. */
+function selectLastEndedKind(sql: SqlStorage): Job["kind"] | undefined {
+  const [row] = sql
+    .exec<{ kind: Job["kind"] }>(
+      "SELECT kind FROM pack_jobs WHERE state IN ('swapped', 'refused') ORDER BY started_at DESC LIMIT 1",
+    )
+    .toArray();
+  return row?.kind;
+}
+
 /** The pack job running now, if one is (at most one runs). */
 function selectRunningKind(sql: SqlStorage): Job["kind"] | undefined {
   const [row] = sql
@@ -1789,6 +1799,7 @@ export {
   endJob,
   markWork,
   clearWork,
+  selectLastEndedKind,
   selectLastReclaimJob,
   selectNamed,
   selectReclaimPacks,
