@@ -9871,7 +9871,7 @@ jobs:
         `${page} while starting: ${r.status}`,
       );
       expect(
-        r.html.includes("<q>Find why the index is slow</q>"),
+        /<q[^>]*>Find why the index is slow<\/q>/.test(r.html),
         `${page} doesn't say its goal in words`,
       );
       const job = (await runner("POST", "/jobs/take", { wait: 0 })).job as {
