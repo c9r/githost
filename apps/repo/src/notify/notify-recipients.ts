@@ -34,6 +34,8 @@ interface RecipientsInput {
   readonly told: readonly {
     readonly accountId: number;
     readonly reason: Inbox.Reason;
+    /** The actor, told of its own act: a run it triggered that failed (ci_activity). */
+    readonly mine?: boolean;
   }[];
 }
 
@@ -140,8 +142,11 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
     // The first reason given an account is its own: the holder's before a delegator's.
     for (const t of input.told)
       if (!out.has(t.accountId)) out.set(t.accountId, t.reason);
-    // Never the actor.
-    if (input.actorId !== null) out.delete(input.actorId);
+    // Never the actor, unless the event tells it of its own act (a run it triggered failed).
+    const mine = input.told.some(
+      (t) => t.mine === true && t.accountId === input.actorId,
+    );
+    if (input.actorId !== null && !mine) out.delete(input.actorId);
     return out;
   }
   const namedReason = NAMED_REASON[input.type];

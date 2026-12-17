@@ -877,19 +877,43 @@ function recordFacts(
   });
 }
 
-/** The fork holding the head was deleted: the pull stays, its head at refs/pull/<n>/head. */
+/**
+ * The fork holding the head was deleted, by `by` (null: not known, as when a read finds it gone): the
+ * pull stays, its head at refs/pull/<n>/head, and its timeline's head_ref_deleted names the deleter.
+ */
 function markHeadGone(
   access: Repo.ContextAccess,
   number: number,
+  by: Repo.Actor | null,
   now: number,
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
     mustPullRow(access, number);
     PullsSql.update(context.sql, { number, headGoneAt: now });
+    // The timeline's row, as GitHub's: once, since a pull already head-gone isn't marked again.
+    IssuesSql.insertEvent(
+      context.sql,
+      number,
+      by,
+      { event: "head_ref_deleted" },
+      now,
+    );
     IssuesOps.emit(
       access,
-      null,
+      // Someone in another repository, with no role or relation here, as a fork's pusher (forks-ops.ts).
+      by === null
+        ? null
+        : recorded({
+            actor: by,
+            role: null,
+            relation: "none",
+            act: {
+              ...Acts.nobody,
+              accountId: by.accountId,
+              ownerId: by.ownerId,
+            },
+          }),
       "pulls.head_deleted",
       pullSubject(number),
       {},
@@ -2200,6 +2224,17 @@ function resolveThread(
       context.sql,
       rootId,
       resolved ? { at: now, by: acting.actor } : null,
+    );
+    // The pull's timeline says it too, as the repository's stream does (githost#18).
+    IssuesSql.insertEvent(
+      context.sql,
+      thread.number,
+      acting.actor,
+      {
+        event: resolved ? "review_thread_resolved" : "review_thread_unresolved",
+        threadId: rootId,
+      },
+      now,
     );
     IssuesOps.emit(
       access,
