@@ -20,14 +20,18 @@ branch's tip, so a branch started from an older commit counts only what it chang
 paths make the push's own lines. Seconds later the branch is measured from the merge base of its tip
 and the default branch (or its open pull request's base), and that replaces what it holds. So a
 branch that merged the default branch while it kept moving holds only what it changes, as
-`git diff main...branch` lists it. **A branch of another history**, one that shares no commit with
+`git diff main...branch` lists it, less any path where the base already has the branch's version.
+**Work the default branch took in is no one's overlap.** Each time the default branch moves, every
+branch is measured again, a page at a time, and keeps only the paths it still holds: a branch
+merged into it holds nothing within seconds to minutes, and so does each path a squash or a
+cherry-pick brought over. That pass only removes paths; a push adds them. **A branch of another history**, one that shares no commit with
 the default branch (an orphan branch, an unrelated import), changes nothing there that githost can
 name: it holds no paths, prints no lines and tells no one. A push that sets a path back
 to the default branch's version drops it. The engine reads trees only, up to **200** paths per
 pushed branch and **21** branches per push, within a fixed budget (and **20,000** commit reads
 for new branches' merge bases); past that budget the push's paths are unknown and nothing is recorded for it, never a wrong list. A branch holds up to
-**1,000** paths; a push the measure can't answer adds its own to them. They go when the branch is deleted, when its pull request is merged or
-closed, or after **30 days** without a push.
+**1,000** paths; a push the measure can't answer adds its own to them. They go when the default branch takes the work in, when the branch is deleted, when its pull
+request is merged or closed, or after **30 days** without a push.
 
 **Measured against the pull request's base.** Once a branch has an open pull request, its paths are
 what the pull request changes: the paths from the merge base of its base and its head to its head,
