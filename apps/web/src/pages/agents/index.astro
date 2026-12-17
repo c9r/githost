@@ -85,7 +85,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
       )}
       {!noTeam && (
         <ListState label="Landed since" class="tm-since" items={[
-          { label: "Since you looked", href: here(null), current: window.param === null },
+          { label: "Since your last visit", href: here(null), current: window.param === null },
           { label: "Today", href: here("day"), current: window.param === "day" },
           { label: "This week", href: here("week"), current: window.param === "week" },
         ]} />
