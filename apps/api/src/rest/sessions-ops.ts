@@ -28,6 +28,7 @@
 // stop 2, remove 2, wake 2, transcript 1, usage 1.
 import * as Budget from "@githost/auth/budget";
 import * as Session from "@githost/auth/session";
+import * as Ending from "@githost/auth/ending";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as SessionClient from "@githost/auth/session-client";
 import * as CredentialClient from "@githost/auth/credential-client";
@@ -187,6 +188,43 @@ function failedOut(
     : { why: f.why, detail: f.detail, at: new Date(f.at).toISOString() };
 }
 
+/**
+ * Why it isn't working, in a person's words (@githost/auth/ending), or null while it is. The
+ * session's own record only: an agent whose budget is spent says so on the agent, not here.
+ */
+function endingOut(
+  s: Session.View | Session.Detail,
+  login: (id: number | null) => string | null,
+): {
+  cause: string;
+  why: string;
+  until: string | null;
+  detail: string | null;
+  next: string;
+} | null {
+  const renewer =
+    "renewedBy" in s && s.renewedBy !== null
+      ? login(s.renewedBy.startedBy)
+      : null;
+  const e = Ending.endingOf({
+    state: s.state,
+    endedWhy: s.endedWhy,
+    wakeRefused: s.wakeRefused,
+    waitsUntil: s.waitsUntil ?? null,
+    exhausted: false,
+    by: renewer ?? login(s.endedBy),
+  });
+  return e === null
+    ? null
+    : {
+        cause: e.cause,
+        why: e.why,
+        until: iso(e.until),
+        detail: e.detail,
+        next: e.next,
+      };
+}
+
 function sessionOut(
   agent: string,
   s: Session.View | Session.Detail,
@@ -247,6 +285,7 @@ function sessionOut(
     remote_control: s.remoteControl,
     remote_control_url: s.remoteControlUrl,
     failed: failedOut(s.failed),
+    ending: endingOut(s, login),
     role: s.guide?.role ?? null,
     guide:
       s.guide === null

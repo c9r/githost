@@ -19,7 +19,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { sessionPage, type SessionPage } from "../../../../lib/account/sessions";
 import { agentPath, blobPath, commitPath, loginParam, repoPath, treePath, runnersPath, profilePath, sessionPath, sessionsPath, span } from "../../../../lib/format";
 import { flash } from "../../../../lib/page";
-import { endedWords, failedWhy, budgetWords, goalHref, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
+import { endedWords, endedDetail, budgetWords, goalHref, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
 import { sessionActs } from "../../../../lib/acts";
 import NoteBox from "../../../../components/agents/NoteBox.astro";
 import * as Inbox from "../../../../lib/inbox/read";
@@ -97,7 +97,7 @@ const tabs = [
   { label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: true, count: null },
 ];
 const api = `/-/read/transcript?${new URLSearchParams({ agent: name, session: id, ...(goalFull !== null ? { repo: goalFull } : {}) })}`;
-const ended = !isLive ? `${endedWords(s, newer?.startedBy ?? null)}${failedWhy(s) !== null ? `: ${failedWhy(s)}` : ""}` : null;
+const ended = !isLive ? endedWords(s, newer?.startedBy ?? null) : null;
 const goalLink = s.goal === null ? null : goalHref(s.goal);
 const note = flash(Astro.url);
 const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
@@ -175,6 +175,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
     <details class="ss-details">
       <summary>Details</summary>
       <dl class="facts ss-dl">
+        {endedDetail(s) !== null && <><dt>Its computer said</dt><dd>{endedDetail(s)}</dd></>}
         {!isLive && <><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></>}
         {s.usage !== null && <><dt>Reported use</dt><dd><span title={s.usage.models.map((m) => `${m.model}: ${usageWords([m])}`).join("\n")}>{usageWords(s.usage.models)}</span></dd></>}
         {s.role !== null && <><dt>Role</dt><dd>{s.role.role}, from <a href={s.role.files[0] !== undefined ? blobPath(s.role.program, s.role.commit, s.role.files[0]) : treePath(s.role.program, s.role.commit)} title={`The guide as read at ${s.role.commit}`}>{s.role.program}</a></dd></>}
