@@ -367,8 +367,10 @@ describe("reclaim", () => {
     });
     await inRepo(9270, (c) => JobsOps.repack(c));
     const req = started.at(-1);
-    if (req?.job.kind !== "repack") throw new Error("no repack started");
-    const merge = req.job.merge;
+    const job = req?.job;
+    if (req === undefined || job?.kind !== "repack")
+      throw new Error("no repack started");
+    const merge = job.merge;
     // The visible two aren't due; the hidden ones are, the oldest 64 at most, the marked one left out.
     expect(merge).toEqual(hidden.slice(0, 64));
     expect(merge.every((k) => hidden.includes(k))).toBe(true);
@@ -380,11 +382,11 @@ describe("reclaim", () => {
     await reportAndSwap(9270, req, {
       ok: true,
       kind: "repack",
-      value: { key: req.job.key, objects: 2 * merge.length, bytes: 300 },
+      value: { key: job.key, objects: 2 * merge.length, bytes: 300 },
     });
     await inRepo(9270, (c) => {
       const listed = PacksSql.select(c.sql);
-      const out = listed.find((p) => p.key === req.job.key);
+      const out = listed.find((p) => p.key === job.key);
       expect(out).toMatchObject({ hidden: true, cut: null });
       expect(out?.stray ?? []).toEqual([]);
       expect(listed.some((p) => merge.includes(p.key))).toBe(false);
