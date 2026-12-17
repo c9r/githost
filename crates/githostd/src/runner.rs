@@ -4084,15 +4084,15 @@ mod tests {
 
     #[test]
     fn a_remote_control_sandbox_hides_the_login_and_never_runs_unsandboxed() {
-        let person = Path::new("/home/agent");
+        let person = Path::new("/srv/person");
         let s = remote_control_sandbox(
-            Path::new("/home/agent/agents/lead"),
-            Path::new("/home/agent/.githostd/tmp/s1"),
+            Path::new("/srv/person/agents/lead"),
+            Path::new("/srv/person/.githostd/tmp/s1"),
             "https://githost.ai",
             "127.0.0.1:7701",
             person,
         );
-        let login = "/home/agent/.claude/.credentials.json";
+        let login = "/srv/person/.claude/.credentials.json";
         assert_eq!(s["enabled"], true);
         assert_eq!(s["failIfUnavailable"], true);
         assert_eq!(s["allowUnsandboxedCommands"], false);
@@ -4109,32 +4109,32 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect();
         assert!(
-            write.contains(&"/home/agent/agents/lead")
-                && write.contains(&"/home/agent/.cargo/registry")
-                && !write.contains(&"/home/agent/.cargo"),
+            write.contains(&"/srv/person/agents/lead")
+                && write.contains(&"/srv/person/.cargo/registry")
+                && !write.contains(&"/srv/person/.cargo"),
             "{write:?}"
         );
         assert!(!write.iter().any(|w| w.contains(".claude")), "{write:?}");
         assert_eq!(
             s["filesystem"]["denyWrite"],
             json!([
-                "/home/agent/agents/lead/.claude",
-                "/home/agent/agents/lead/.git",
-                "/home/agent/agents/lead/.mcp.json"
+                "/srv/person/agents/lead/.claude",
+                "/srv/person/agents/lead/.git",
+                "/srv/person/agents/lead/.mcp.json"
             ])
         );
         let deny = remote_control_denies(
             person,
-            Path::new("/home/agent/agents/lead"),
-            Path::new("/home/agent/.githostd"),
+            Path::new("/srv/person/agents/lead"),
+            Path::new("/srv/person/.githostd"),
             &["http://gateway.internal", "http://login.internal:80/"],
         );
         for rule in [
-            "Read(//home/agent/.claude/.credentials.json)",
-            "Edit(//home/agent/.claude/.credentials.json)",
-            "Edit(//home/agent/.claude/**)",
-            "Edit(//home/agent/.githostd/**)",
-            "Edit(//home/agent/agents/lead/**/.git/hooks/**)",
+            "Read(//srv/person/.claude/.credentials.json)",
+            "Edit(//srv/person/.claude/.credentials.json)",
+            "Edit(//srv/person/.claude/**)",
+            "Edit(//srv/person/.githostd/**)",
+            "Edit(//srv/person/agents/lead/**/.git/hooks/**)",
             "WebFetch(domain:gateway.internal)",
             "WebFetch(domain:login.internal)",
         ] {
