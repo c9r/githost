@@ -972,6 +972,9 @@ class TenantDomain extends DurableObject<Env> {
               homeId === null || homeId === ""
                 ? null
                 : requiredIntParam(url, "homeId"),
+            ...(url.searchParams.get("asker") === null
+              ? {}
+              : { asker: requiredIntParam(url, "asker") }),
           }),
         );
       }

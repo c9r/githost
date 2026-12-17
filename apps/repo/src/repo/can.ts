@@ -86,6 +86,14 @@ interface CanSubject {
   readonly app: string | null;
 }
 
+/**
+ * The repository whose roles and grants decide here: a wiki's parent (wiki/wiki.ts), so whoever
+ * reads or writes the repository reads or writes its wiki, and a grant or token naming it covers
+ * its wiki; any other repository's own. Its Tenant ranks that row, and tells this object, the asker,
+ * when a role changes. A CI job's token stays its own repository's: no workflow runs in a wiki.
+ */
+const grantedId = (repo: Repo.Val): number => repo.wikiOf ?? repo.repoId;
+
 /** What can() answers on success. */
 interface CanAnswer {
   readonly role: Role;
@@ -330,6 +338,7 @@ async function factsOf(
         access,
         subject.ownerId,
         subject.accountId,
+        read ? null : grantedId(repo),
       );
       return { ...base, role: floor, reach: null, ...home };
     }
@@ -524,7 +533,8 @@ async function reachOf(
   )
     return kept.answer;
   const answer = await access.context.ports.tenant.role(repo.tenantId, {
-    repoId: repo.repoId,
+    repoId: grantedId(repo),
+    ...(repo.wikiOf === null ? {} : { asker: repo.repoId }),
     accountId,
     chain: subject.chain,
     homeId: subject.ownerId,
@@ -611,11 +621,15 @@ interface CanLacks {
   readonly hint?: string | undefined;
 }
 
-/** Why the caller's credential leaves this repository out (a grant's list, a token's, a job's own), or null. */
+/**
+ * Why the caller's credential leaves this repository out (a grant's list, a token's, a job's own),
+ * or null. Grants and tokens name `repoId` (grantedId); a job's token is only ever its own's (`ownId`).
+ */
 function outsideOf(
   f: CanFacts,
   c: Claims | undefined,
   repoId: number,
+  ownId: number,
 ): CanLacks | null {
   const without = (repos: readonly number[] | "all"): boolean =>
     repos !== "all" && !repos.includes(repoId);
@@ -629,7 +643,7 @@ function outsideOf(
       code: "token_limit",
       message: "this token is not granted this repository",
     };
-  if (c?.kind === "job" && c.repoId !== repoId)
+  if (c?.kind === "job" && c.repoId !== ownId)
     return {
       code: "token_limit",
       message: "this job's token is another repository's",
@@ -1283,7 +1297,12 @@ async function canAs(
       );
   }
   const role = f.role;
-  const outside = outsideOf(f, decidingClaims(access.claims), repo.repoId);
+  const outside = outsideOf(
+    f,
+    decidingClaims(access.claims),
+    grantedId(repo),
+    repo.repoId,
+  );
   // An ended job's token (no role in its own repository) is refused, whatever it lacks.
   const lacks = role === null ? null : lacking(rule, f);
   if (
@@ -1318,7 +1337,7 @@ async function canAs(
       capped !== null &&
       f.grant !== null &&
       f.grant.repos !== "all" &&
-      f.grant.repos.includes(repo.repoId)
+      f.grant.repos.includes(grantedId(repo))
     )
       refuse(
         403,

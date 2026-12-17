@@ -163,6 +163,8 @@ async function withRepo<T>(
             },
           },
           directory: {
+            claimWiki: () => Promise.reject(new Error("unused")),
+            settle: () => Promise.reject(new Error("unused")),
             restore: async () => {},
             markDeleted: () => Promise.reject(new Error("unused")),
             release: () => Promise.reject(new Error("unused")),

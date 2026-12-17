@@ -23,6 +23,7 @@ import { PROVENANCE_ROUTES } from "./provenance/provenance-routes.ts";
 import { PUSH_HOOKS_ROUTES } from "./pushhooks/pushhooks-routes.ts";
 import { RECORD_ROUTES } from "./record/record-routes.ts";
 import { FORKS_ROUTES, FORKS_SERVICE_ROUTES } from "./forks/forks-routes.ts";
+import { WIKI_ROUTES } from "./wiki/wiki-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
 import { KEYS_ROUTES, REPO_KEYS_ROUTES } from "./keys/keys-routes.ts";
 import { MIRROR_ROUTES } from "./mirror/mirror-routes.ts";
@@ -77,6 +78,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...WATCHES_ROUTES,
     ...OVERLAP_ROUTES,
     ...FORKS_ROUTES,
+    ...WIKI_ROUTES,
     ...WEBHOOKS_ROUTES,
     ...REPO_KEYS_ROUTES,
     ...MIRROR_ROUTES,

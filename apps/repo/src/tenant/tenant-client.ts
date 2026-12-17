@@ -286,6 +286,7 @@ async function tenantRole(
           accountId: q.accountId,
           chain: q.chain.join(","),
           homeId: q.homeId,
+          asker: q.asker ?? null,
         }),
     )
   ).json<Reach.RoleAnswer>();

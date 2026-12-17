@@ -59,6 +59,7 @@ const TOOLS = [
   "compare",
   "search",
   "commit_files",
+  "save_wiki_page",
   "archived_refs",
   "remove_archived",
   "board",
@@ -114,6 +115,7 @@ const WRITES = [
   "delete_comment",
   "create_repository",
   "commit_files",
+  "save_wiki_page",
   "remove_archived",
   "promote",
   "open_pull_request",
@@ -1024,6 +1026,64 @@ export async function run(t: Helpers): Promise<void> {
         (brief.out.content[0]?.text ?? "").length <
           (full.out.content[0]?.text ?? "").length,
         "brief is shorter",
+      );
+    },
+  );
+
+  await check(
+    "mcp: save_wiki_page makes the wiki on its first page, which reads as owner/name.wiki; a reader can't write it",
+    async () => {
+      const { out: s1 } = await tool<{
+        saved: boolean;
+        blob: string;
+        wiki: string;
+      }>(w, "save_wiki_page", {
+        repo,
+        page: "Product-Status",
+        content: "# Status\n\nStarted.\n",
+        base: null,
+      });
+      expect(s1.isError !== true, `first page ${s1.content[0]?.text}`);
+      eq(
+        [s1.structuredContent.saved, s1.structuredContent.wiki],
+        [true, repo + ".wiki"],
+        "saved in the wiki",
+      );
+      const read = await tool<{ sha: string; content: string }>(
+        w,
+        "read_file",
+        {
+          repo: repo + ".wiki",
+          path: "Product-Status.md",
+        },
+      );
+      eq(
+        [read.out.structuredContent.sha, read.out.structuredContent.content],
+        [s1.structuredContent.blob, "# Status\n\nStarted.\n"],
+        "the page reads as a file of owner/name.wiki",
+      );
+      const { out: s2 } = await tool<{ saved: boolean; blob: string }>(
+        w,
+        "save_wiki_page",
+        {
+          repo,
+          page: "Product-Status",
+          content: "# Status\n\nBusy.\n",
+          base: s1.structuredContent.blob,
+          message: "Busy now",
+        },
+      );
+      expect(s2.isError !== true, `second save ${s2.content[0]?.text}`);
+      const { out: s3 } = await tool<ToolError>(rd, "save_wiki_page", {
+        repo,
+        page: "Home",
+        content: "x\n",
+        base: null,
+      });
+      eq(
+        [s3.isError, s3.structuredContent.status],
+        [true, 403],
+        "a reader can't write the wiki",
       );
     },
   );

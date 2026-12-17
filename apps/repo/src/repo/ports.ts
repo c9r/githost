@@ -10,7 +10,13 @@ import type { Env } from "../cloudflare.ts";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { Conflict, reads, Refused } from "@githost/directory/d1";
 import * as DirectoryRead from "@githost/directory/read";
-import { moveRepo, renameRepo } from "@githost/directory/repos";
+import {
+  claimWiki,
+  moveRepo,
+  renameRepo,
+  settleRepo,
+  wikiOf,
+} from "@githost/directory/repos";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type * as Engine from "./engine-port.ts";
 import { within } from "./engine-deadline.ts";
@@ -249,7 +255,36 @@ function inboxPort(env: Env): Inbox.Port {
 
 /** directory.repos (design/directory.md): repo is its single writer. Each statement is idempotent. */
 function directoryPort(env: Env): Directory.Port {
+  const writer = () => ({
+    reads: reads(env.directory),
+    expected: DIRECTORY_MIGRATIONS.length,
+  });
   return {
+    async claimWiki(parentId) {
+      const w = writer();
+      try {
+        const claimed = await claimWiki(w, parentId);
+        return claimed === undefined
+          ? { notReady: true }
+          : { claimed: { id: claimed.id, name: claimed.name } };
+      } catch (e) {
+        if (e instanceof Refused)
+          throw new HttpError({
+            status: 503,
+            type: "unavailable",
+            message: "the directory is upgrading: try again shortly",
+            retryAfter: 5,
+          });
+        if (!(e instanceof Conflict)) throw e;
+        const held = await wikiOf(w.reads, parentId);
+        // The name is held by a row that isn't this repository's wiki: a fault, never a wiki.
+        if (held === undefined) throw e;
+        return { held };
+      }
+    },
+    async settle(repoId) {
+      await settleRepo(writer(), repoId);
+    },
     // packages/directory's markDeleted and restoreRepo, statement for statement.
     async markDeleted(repoId, deletedBy) {
       await env.directory

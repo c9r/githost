@@ -74,9 +74,14 @@ interface ForkPart {
   readonly act: Acts.Def;
 }
 
-/** Whether `name` may name a repository: what construction and an edit check, and create before its claim. */
+/**
+ * Whether `name` may name a repository: what construction and an edit check, and create before its
+ * claim. `.wiki` is a wiki's (wiki/wiki.ts), as on GitHub: a repository is never named so itself.
+ */
 const validName = (name: string): boolean =>
-  NAME.test(name) && !name.toLowerCase().endsWith(".git");
+  NAME.test(name) &&
+  !name.toLowerCase().endsWith(".git") &&
+  !name.toLowerCase().endsWith(".wiki");
 
 /**
  * POST /: construct. The caller (RepoService's create) has reserved the slot and claimed the name;
@@ -95,7 +100,12 @@ function constructRepo(
   cause: Audit.Cause | null = null,
   restorer: number | null = null,
 ): Repo.Val {
-  if (!validName(def.name)) return invalid("name", "Invalid repository name");
+  if (
+    def.wikiOf === undefined || def.wikiOf === null
+      ? !validName(def.name)
+      : !def.name.endsWith(".wiki") || !validName(def.name.slice(0, -5))
+  )
+    return invalid("name", "Invalid repository name");
   const act: AuditSql.ActParams = {
     actor: {
       by: cause?.by ?? null,
@@ -764,6 +774,7 @@ function enqueueTransfer(context: Repo.Context, j: TransferJob): void {
 export type { ConstructContext };
 export {
   constructRepo,
+  enqueueBeaconPurge,
   validName,
   viewRepo,
   editRepo,
