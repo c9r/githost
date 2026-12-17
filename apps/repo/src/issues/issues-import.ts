@@ -58,6 +58,9 @@ const GHOST: Repo.Actor = { accountId: 0, ownerId: null };
 /** githost's noreply address with its account id: `<id>+<login>@noreply.<host>`. */
 const NOREPLY_ID = /^(\d+)\+[^@\s]+@(?:users\.)?noreply\.[^@\s]+$/i;
 
+/** A noreply address as a mapping key, lowercased: its account id and its login. */
+const NOREPLY_KEY = /^(\d+)\+([^@\s]+)@(?:users\.)?noreply\.[^@\s]+$/;
+
 const fail = (status: number, type: string, message: string): never => {
   throw new HttpError({ status, type, message });
 };
@@ -349,9 +352,64 @@ async function mappingOf(
       return refuse(
         "maps " + email + " to " + name + ", which isn't this owner's agent",
       );
+    // A githost noreply address names its account by construction: the mapping may say it's that
+    // account only, by id and by login (`owner.name` for an agent), never another's (rev-auth). It's
+    // how an owner speaks for its agents' own commits that someone else pushed, as a history push is.
+    const noreply = NOREPLY_KEY.exec(email);
+    if (
+      noreply !== null &&
+      (Number(noreply[1]) !== account || noreply[2] !== name.replace("/", "."))
+    )
+      return refuse(
+        "maps " +
+          email +
+          " to " +
+          name +
+          ", which isn't the account that address names",
+      );
     to.set(email, { accountId: account, ownerId: entity.ownerId });
   }
   return { sha: last.oid, by, cutoff: push.at, to };
+}
+
+/**
+ * The commit that added a comment file, among those the engine walked for its folder, and who the
+ * record says wrote it. The record's own commit when the walk has it; otherwise (a history push gave
+ * the commit a new sha the record hasn't caught up with) the one walked commit by the same author name
+ * at the same time, or none. Only the commit found is credited, by its own author and push: the
+ * record's signer is never a credit, only the identity a ghost part keeps, as `name`.
+ */
+function commentCommit(
+  commits: ReadonlyMap<string, CodeEngineCommit>,
+  c: RecordSql.ListedRow,
+): [string | null, string] {
+  const who = whoOf(c.added_by);
+  if (c.added_sha !== null && commits.has(c.added_sha))
+    return [c.added_sha, who];
+  const same =
+    c.added_at === null || who === ""
+      ? []
+      : [...commits.values()].filter(
+          (k) => k.author.at === c.added_at && k.author.name === who,
+        );
+  return [same.length === 1 ? (same[0]?.oid ?? null) : null, who];
+}
+
+/** The git name of the record's signer (stored as JSON `{accountId, name}`), or "" for none. */
+function whoOf(stored: string | null): string {
+  if (stored === null) return "";
+  let v: unknown;
+  try {
+    v = JSON.parse(stored);
+  } catch {
+    return stored;
+  }
+  return typeof v === "object" &&
+    v !== null &&
+    "name" in v &&
+    typeof v.name === "string"
+    ? v.name
+    : "";
 }
 
 /** The engine's history of `path` from the default branch's tip, oldest last. */
@@ -598,7 +656,7 @@ async function importIssue(
     }
 
     for (const c of comments) {
-      const by = credit(c.added_sha, c.added_by ?? "");
+      const by = credit(...commentCommit(read.commits, c));
       const id = IssuesImportSql.insertComment(
         sql,
         number,
