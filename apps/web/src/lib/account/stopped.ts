@@ -17,7 +17,7 @@ import type { Goal } from "../sessions";
 import type { Services } from "../services/request";
 import type { AgentsOwner } from "./agents";
 import { compactOf, type ShownCompact } from "./people-index";
-import { TREE_DEPTH, TREE_PAGE, goalOf, goalsRead } from "./tree";
+import { TREE_DEPTH, TREE_PAGE, goalsRead, shownGoal } from "./tree";
 
 /** Where an agent's newest session stands, as its owner's Tenant has it. */
 export type SessionNow = Tenant.Status.AgentNow;
@@ -87,16 +87,12 @@ export async function stoppedPage(
     ),
     goalsRead(s, stopped),
   ]);
-  const shown = (goal: string | null): Goal | null => {
-    const g = goal === null ? null : goalOf(goal);
-    return g !== null && reads.has(g.repo.toLowerCase()) ? g : null;
-  };
   return {
     rows: stopped.map((a) => ({
       login: a.key.login,
       session: compactOf(a),
       now: moments.get(a.key.accountId) ?? null,
-      on: shown(a.goal),
+      on: shownGoal(a.goal, reads, a.mayStart),
       mayStart: a.mayStart,
       creatorLeft: a.creatorLeft,
     })),

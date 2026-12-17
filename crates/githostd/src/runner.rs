@@ -137,6 +137,14 @@ fn creds_of(st: &State) -> HashMap<String, (String, String)> {
         .collect()
 }
 
+fn live_of(st: &State) -> Vec<String> {
+    st.sessions
+        .values()
+        .filter(|s| s.state == "running")
+        .map(|s| s.session.clone())
+        .collect()
+}
+
 fn running_in(st: &State) -> usize {
     st.sessions
         .values()
@@ -350,6 +358,8 @@ pub struct Runner {
     /// What a credential lookup reads, by nonce: (session, login). Replaced whole on every change
     /// to `state`, so a lookup takes no lock a job or a write holds.
     creds: RwLock<Arc<HashMap<String, (String, String)>>>,
+    /// The sessions running, for the web sign-in door, replaced as `creds` is.
+    live: RwLock<Arc<Vec<String>>>,
     /// When a helper last asked for each session's token (the wake check reads it).
     helper_at: Mutex<HashMap<String, i64>>,
     tokens: Mutex<HashMap<String, Token>>,
@@ -738,6 +748,7 @@ impl Runner {
             claude,
             exe,
             creds: RwLock::new(Arc::new(creds_of(&state))),
+            live: RwLock::new(Arc::new(live_of(&state))),
             state: Mutex::new(state),
             state_gen: AtomicU64::new(0),
             saved: Mutex::new(0),
@@ -765,6 +776,7 @@ impl Runner {
             let mut g = self.state.lock().unwrap();
             let r = f(&mut g);
             *self.creds.write().unwrap() = Arc::new(creds_of(&g));
+            *self.live.write().unwrap() = Arc::new(live_of(&g));
             let at = self.state_gen.fetch_add(1, Ordering::SeqCst) + 1;
             (r, at, serde_json::to_vec_pretty(&*g).unwrap_or_default())
         };
@@ -975,6 +987,60 @@ impl Runner {
         Err(last)
     }
 
+    /// Whether this runner opens the web sign-in door (web_door.rs): only in githost's container,
+    /// whose loopback is one agent's, running one session at a time. A container that could run
+    /// more than one would need a door per session, so it opens none.
+    pub fn web_door(&self) -> bool {
+        self.cfg.container.is_some() && self.cfg.capacity == 1
+    }
+
+    /// Open the web sign-in door, where `web_door` says to. Failing to is a warning: the agent
+    /// works on, signed out of githost's pages.
+    fn open_web_door(self: &Arc<Self>) {
+        if !self.web_door() {
+            return;
+        }
+        let me = self.clone();
+        let opened = crate::web_door::serve(
+            crate::web_door::PORT,
+            self.cfg.host().to_string(),
+            move |next| me.web_session(next),
+        );
+        if let Err(e) = opened {
+            let w = format!(
+                "the web sign-in door at 127.0.0.1:{}: {e}",
+                crate::web_door::PORT
+            );
+            record(&self.home, json!({ "warning": w }));
+            self.warnings.lock().unwrap().push(w);
+        }
+    }
+
+    /// A sign-in for the browser of the one session running here, landing on `next`.
+    fn web_session(&self, next: &str) -> crate::web_door::Signed {
+        let live = self.live.read().unwrap().clone();
+        let session = match live.as_slice() {
+            [s] => s.clone(),
+            [] => {
+                return Err((
+                    503,
+                    "no session is running in this container to sign in".into(),
+                ));
+            }
+            _ => {
+                return Err((
+                    409,
+                    "more than one session runs here, so the door can't tell whose browser this is"
+                        .into(),
+                ));
+            }
+        };
+        let token = self
+            .token_for(&session)
+            .map_err(|e| (502, format!("the session's credential: {e}")))?;
+        Client::new(self.cfg.host(), &token.token).web_session(&session, next)
+    }
+
     /// The environment `claude` runs in, from nothing: never CLAUDECODE, CLAUDE_CODE_* or AI_AGENT
     /// from wherever the runner was started.
     pub fn base_env(&self) -> Vec<(String, String)> {
@@ -1066,6 +1132,13 @@ impl Runner {
             ("GIT_TERMINAL_PROMPT", "0".into()),
         ] {
             env.insert(k.into(), v.into());
+        }
+        if self.web_door() {
+            // Where its browser signs in to githost's pages as the agent (web_door.rs).
+            env.insert(
+                "GITHOST_SIGNIN".into(),
+                crate::web_door::address(crate::web_door::PORT).into(),
+            );
         }
         // The platform's settings (handover §1): no worktree isolation (E28), no auto-memory (E30),
         // a sandbox writing only the agent's folder that can reach the runner's socket. Chrome is
@@ -2880,6 +2953,7 @@ impl Runner {
     pub fn run(self: &Arc<Self>) -> Res<()> {
         std::fs::create_dir_all(self.root()).map_err(|e| e.to_string())?;
         self.bind_helper()?;
+        self.open_web_door();
         self.adopt();
         record(
             &self.home,
