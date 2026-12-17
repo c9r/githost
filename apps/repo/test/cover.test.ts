@@ -767,6 +767,172 @@ describe("a clone's cover", () => {
     }
   });
 
+  /** Repack due now, its job started and reported done (70 objects), then swapped: its merge. */
+  async function repacked(
+    repoId: number,
+    started: JobRequest[],
+  ): Promise<string[] | undefined> {
+    const before = started.length;
+    await inRepo(repoId, async (c) => {
+      c.storage.transactionSync(() => PacksSql.markWork(c.sql, "repack", 1));
+      await JobsOps.repack(c);
+    });
+    const req = started.slice(before).find((r) => r.job.kind === "repack");
+    if (req?.job.kind !== "repack") return undefined;
+    const { key, merge } = req.job;
+    await inRepo(repoId, (c) => {
+      JobsOps.recordReport(c, req.job_id, {
+        repo: "r" + String(repoId),
+        job_id: req.job_id,
+        kind: "repack",
+        result: {
+          ok: true,
+          kind: "repack",
+          value: { key, objects: 70, bytes: 6000 },
+        },
+      });
+      JobsOps.swap(c, { type: "packs/swap", jobId: req.job_id });
+    });
+    return merge;
+  }
+
+  it("merges a ready rest's own packs and keeps serving it, built from the merge's output", async () => {
+    const started: JobRequest[] = [];
+    await messy(981, started);
+    await baseAndRest(981);
+    // Pushes, then a clone: too many packs since the rest, so another rest of all of them.
+    await inRepo(981, (c) => {
+      for (let n = 3; n <= 12; n++)
+        listPack(c.sql, pack(981, n, { bottom: [MAIN], heads: [NEXT] }), n);
+    });
+    const rest = await built(981, (await asked(981)).jobId, 6, 200);
+    expect(rest.packs).toHaveLength(12);
+    const merge = await repacked(981, started);
+    if (merge === undefined) throw new Error("no repack");
+    expect(merge.length).toBeGreaterThan(1);
+    expect(merge.every((k) => rest.packs.includes(k))).toBe(true);
+    await inRepo(981, (c) => {
+      const now = CoverSql.selectCoverByJob(c.sql, rest.jobId);
+      expect(now?.state).toBe("ready");
+      const output = PacksSql.select(c.sql).at(-1)?.key ?? "";
+      expect(now?.packs).toEqual([
+        ...rest.packs.filter((k) => !merge.includes(k)),
+        output,
+      ]);
+      // The same base and rest serve, with nothing listed since.
+      const served = c.storage.transactionSync(() =>
+        CoverOps.covered(
+          c.sql,
+          PacksSql.select(c.sql),
+          [MAIN, BASE],
+          Date.now(),
+        ),
+      );
+      expect(served?.rest?.id).toBe(rest.id);
+      expect(served?.since).toEqual([]);
+    });
+  });
+
+  it("keeps a steadily pushed repository's pack count bounded while a rest is asked again and again", async () => {
+    const started: JobRequest[] = [];
+    await messy(982, started);
+    await baseAndRest(982);
+    let n = 3;
+    let most = 0;
+    for (let round = 0; round < 15; round++) {
+      // Three pushes, a clone (a rest when the one ready can't serve it), and any repack due.
+      await inRepo(982, (c) => {
+        for (const k of [n, n + 1, n + 2])
+          listPack(c.sql, pack(982, k, { bottom: [MAIN], heads: [NEXT] }), k);
+      });
+      n += 3;
+      const a = await inRepo(982, (c) => CoverOps.ask(c, Date.now()));
+      if (a !== undefined) await built(982, a.jobId, 6, 200);
+      await repacked(982, started);
+      const count = await inRepo(982, (c) => PacksSql.select(c.sql).length);
+      most = Math.max(most, count);
+    }
+    // 2 + 45 packs listed in all; merged as they come, never more than a few rounds' worth.
+    expect(most).toBeLessThanOrEqual(12);
+    expect(
+      started.filter((r) => r.job.kind === "repack").length,
+    ).toBeGreaterThan(2);
+  });
+
+  it("substitutes a merge in every cover built from all of it, and drops a rest built from only part", async () => {
+    const started: JobRequest[] = [];
+    await messy(983, started);
+    await baseAndRest(983);
+    await inRepo(983, (c) => {
+      for (let k = 3; k <= 12; k++)
+        listPack(c.sql, pack(983, k, { bottom: [MAIN], heads: [NEXT] }), k);
+      // One hidden pack (a kept tip's): a clone never streams it, and no merge takes it in.
+      c.sql.exec(
+        "UPDATE packs SET hidden = 1 WHERE key = ?",
+        pack(983, 5, null).key,
+      );
+    });
+    const ready = await built(983, (await asked(983)).jobId, 6, 200);
+    expect(ready.packs).toContain(pack(983, 5, null).key);
+    // More pushes, then a ref moves away: a second rest is building beside the ready one.
+    await inRepo(983, (c) => {
+      for (let k = 13; k <= 14; k++)
+        listPack(c.sql, pack(983, k, { bottom: [MAIN], heads: [NEXT] }), k);
+    });
+    const building = await inRepo(983, (c) => {
+      CoverSql.endCover(
+        c.sql,
+        ready.id,
+        "dropped",
+        "test: let a second rest be asked",
+      );
+      const asking = CoverOps.ask(c, Date.now());
+      c.sql.exec(
+        "UPDATE pack_covers SET state = 'ready' WHERE id = ?",
+        ready.id,
+      );
+      return CoverSql.selectCoverByJob(c.sql, asking?.jobId ?? "");
+    });
+    if (building === undefined) throw new Error("no rest building");
+    expect(building.packs).toHaveLength(14);
+    // The plan merges within what both were built from, never the hidden pack.
+    const merge = await repacked(983, started);
+    if (merge === undefined) throw new Error("no repack");
+    expect(merge).not.toContain(pack(983, 5, null).key);
+    expect(merge.every((k) => ready.packs.includes(k))).toBe(true);
+    await inRepo(983, (c) => {
+      const output = PacksSql.select(c.sql).at(-1)?.key ?? "";
+      for (const id of [ready.id, building.id]) {
+        const cover = c.sql
+          .exec<{ state: string; packs: string }>(
+            "SELECT state, packs FROM pack_covers WHERE id = ?",
+            id,
+          )
+          .one();
+        expect(cover.state).not.toBe("dropped");
+        const packs = JSON.parse(cover.packs) as string[];
+        expect(packs).toContain(output);
+        expect(packs).toContain(pack(983, 5, null).key);
+        expect(packs.some((k) => merge.includes(k))).toBe(false);
+      }
+      // A merge spanning the ready rest's packs and those listed after it: only that rest drops.
+      const spanning = [
+        output,
+        pack(983, 13, null).key,
+        pack(983, 14, null).key,
+      ];
+      c.storage.transactionSync(() =>
+        CoverOps.repacked(c.sql, spanning, "r983/spanned.pack", Date.now()),
+      );
+      expect(CoverSql.selectCoverByJob(c.sql, ready.jobId)?.state).toBe(
+        "dropped",
+      );
+      expect(CoverSql.selectCoverByJob(c.sql, building.jobId)?.packs).toContain(
+        "r983/spanned.pack",
+      );
+    });
+  });
+
   it("tells a waiting clone why the rest wasn't built, and has the engine build its pack", async () => {
     await messy(954, []);
     await built(954, (await asked(954)).jobId, 20, 2000);
