@@ -25,6 +25,7 @@
 //
 // Interleaving (settle): the one await is that call, between reading the due slots and firing them;
 // each slot is fired from its row as re-read in the second transaction.
+import * as MentionsOps from "../mentions/mentions-ops.ts";
 import type * as Queue from "@githost/lib/queue";
 import { ADDRESSED } from "../inbox-addressed.ts";
 import * as WatchesSql from "../watches/watches-sql.ts";
@@ -1350,6 +1351,9 @@ function ack(
         SlotsSql.heardSoFar(sql, r.key, seen, more ? t : null);
         again ||= more && r.due === null;
       }
+      // The comments that mentioned it on this line are heard: their repositories are told.
+      if (agent && r.repoId !== null)
+        MentionsOps.hear(context, r.key, t, session);
       if (r.repoId === null || isAnswer(r.reason)) {
         SlotsSql.heard(sql, r.key);
         ThreadsSql.readKeys(sql, [r.key], t);

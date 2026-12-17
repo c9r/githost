@@ -1,6 +1,8 @@
 // The Inbox's ports as the Worker wires them: the clock, Web Push (VAPID_KEYS), the wake queue
 // (githost-wake, consumed in auth), and the Tenant reads, through plat-git's tenant-client with
 // service claims repo mints. Tests give fakes instead (inbox-context.ts).
+import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import { storageKey } from "../git/git-fetch.ts";
 import type { Env } from "../cloudflare.ts";
 import { reads } from "@githost/directory/d1";
 import { messageSender, standIns } from "@githost/directory/read";
@@ -122,6 +124,27 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
           ref,
           body,
         );
+      },
+    },
+    repo: {
+      async mentionsHeard(repoId, heard) {
+        const token = await mintRepoSeal(env.SERVICE_KEYS, {
+          sub: { kind: "service", purpose: "mention-heard", anonymous: true },
+          rid: crypto.randomUUID(),
+        });
+        const res = await env.RepoDomain.getByName(storageKey(repoId)).fetch(
+          "https://repo/mentions/heard",
+          {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer " + token,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ heard }),
+          },
+        );
+        if (!res.ok) throw await fromHttpErrorResponse(res);
+        await res.body?.cancel();
       },
     },
   };

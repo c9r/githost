@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { startDryApi, type DryState, type LogEntry } from "./dry-api.ts";
 import { root } from "./images.ts";
+import { COMMIT_VAR } from "../../config/workers.ts";
 import { INSTANCE_ENV, type Instance } from "./instance.ts";
 
 /** What a `cf` command did. */
@@ -71,7 +72,14 @@ export function deployArgs(d: Deploy): { args: string[]; opts: RunOptions } {
       ...(d.secretsFile !== undefined ? ["--secrets-file", d.secretsFile] : []),
       ...(d.tag !== undefined ? ["--tag", d.tag] : []),
     ],
-    opts: { cwd: d.dir, env: { [INSTANCE_ENV]: d.instance } },
+    // The tag again as a plain var (config/workers.ts COMMIT_VAR), which outlives the tag.
+    opts: {
+      cwd: d.dir,
+      env: {
+        [INSTANCE_ENV]: d.instance,
+        ...(d.tag !== undefined ? { [COMMIT_VAR]: d.tag } : {}),
+      },
+    },
   };
 }
 

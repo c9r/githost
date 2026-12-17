@@ -1036,6 +1036,36 @@ function viewCreateOf(b: Record<string, unknown>): Projects.ViewCreate {
   };
 }
 
+/** @route GET /api/v3/{orgs,users}/:owner/projectsV2/:project_number/views/:view_number/items */
+async function getViewItems(
+  call: RestCall,
+  path: ProjectPath,
+  rawView: string,
+): Promise<Response> {
+  const caller = await callerOf(call, READ_METER);
+  if (call.url.searchParams.get("before") !== null)
+    return unprocessable("before isn't served: page with after");
+  const view = Number(rawView);
+  if (!Number.isSafeInteger(view) || view < 1) return notFound();
+  const asked = fieldIdsOf(call.url);
+  const found = await located(call, path);
+  const {
+    project,
+    fields: all,
+    page,
+  } = await ProjectsClient.viewItems(access(call, caller), found.id, view, {
+    first: perPageOf(call.url),
+    after: call.url.searchParams.get("after"),
+  });
+  const origin = originOf(call.env, call.url);
+  const shown = shownFields(all, asked);
+  return json(
+    page.rows.map((i) => itemShape(origin, project, i, shown)),
+    200,
+    page.after === null ? {} : { Link: nextLink(origin, call.url, page.after) },
+  );
+}
+
 /** @route POST /api/v3/{orgs,users}/:owner/projectsV2/:project_number/views */
 async function postView(call: RestCall, path: ProjectPath): Promise<Response> {
   const caller = await callerOf(call, WRITE_METER);
@@ -1124,6 +1154,13 @@ async function routeProjects(
         : m === "DELETE"
           ? await deleteItem(call, path, rawId)
           : notAllowed();
+  if (
+    s.length === 7 &&
+    part === "views" &&
+    rawId !== undefined &&
+    s[6] === "items"
+  )
+    return m === "GET" ? await getViewItems(call, path, rawId) : notAllowed();
   if (s.length === 5 && part === "views")
     // GitHub names a person's Project's owner by id here (`/users/{user_id}`); a login works too.
     return m === "POST"

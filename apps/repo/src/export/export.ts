@@ -44,8 +44,17 @@ const PAGE_ROWS = 5000;
 const PEOPLE_PAGE = 500;
 /** Most objects one listing names (R2's list limit). */
 const OBJECTS_PAGE = 1000;
-/** An export not dropped by then is (export/expire), and its triggers, copies and pins with it. */
+/** A restore's staging not committed by then is dropped (export/restore-expire). */
 const KEEP_MS = 86_400_000;
+/**
+ * An export's hold: one its client hasn't read for this long is dropped (export/expire), with its
+ * triggers, copies and pins. Each read of its manifest, a page or its keys holds it this long again,
+ * and every object read starts with its manifest. A client that dies mid-export (a closed laptop,
+ * an OOM, a stopped container) frees the repository within it, where a day's hold locked its
+ * collection, and under a column-adding deploy its writes (githost.ai, 2026-12-16, githost/program).
+ * Long enough for one object's download between reads: a 1.3 GB pack at 1 MB/s is 22 minutes.
+ */
+const HOLD_MS = 30 * 60_000;
 
 /** The export's own table of who its rows name: each account id, with its login. */
 const PEOPLE = "people";
@@ -157,6 +166,7 @@ export {
   API_EXPORT,
   requireExportClaims,
   EXPORT_FORMAT,
+  HOLD_MS,
   KEEP_MS,
   OBJECTS_PAGE,
   PAGE_BYTES,

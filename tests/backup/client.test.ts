@@ -8,7 +8,12 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { answerWithin, client, tablePages } from "../../scripts/backup.ts";
 
@@ -170,5 +175,72 @@ void test("a body that keeps coming isn't cut off, however long it takes", async
     assert.equal(await r.text(), "xxxxxx");
   } finally {
     await s.close();
+  }
+});
+
+void test("a backup stopped mid-export drops its export before it exits", async () => {
+  // On 2026-12-16 a run that died while downloading githost/program's packs left its export open,
+  // and its snapshot's triggers failed every write to the repository once a deploy added a column
+  // (program projects/selfhost/notebooks/restore-plan.md). A stopped Container gets SIGTERM first.
+  const seen: string[] = [];
+  let downloading: () => void = () => {};
+  const started = new Promise<void>((r) => (downloading = r));
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    req.resume();
+    req.on("end", () => {
+      const url = `${req.method ?? ""} ${req.url ?? ""}`;
+      seen.push(url);
+      if (req.method === "POST")
+        res.writeHead(201, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            id: "x",
+            packs: [{ key: "p.pack" }],
+            tables: [],
+            prefixes: [],
+          }),
+        );
+      else if (req.method === "DELETE") res.writeHead(204).end();
+      else {
+        // The pack download: a few bytes, then nothing more, as a big pack mid-stream.
+        res.writeHead(200).write("PACK");
+        downloading();
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const dir = mkdtempSync(join(tmpdir(), "backup-stop-"));
+  try {
+    const child = spawn(
+      process.execPath,
+      [
+        fileURLToPath(new URL("../../scripts/backup.ts", import.meta.url)),
+        "export",
+        "o/n",
+        join(dir, "out"),
+      ],
+      {
+        env: {
+          ...process.env,
+          GITHOST_URL: `http://127.0.0.1:${String(port)}`,
+          GITHOST_TOKEN: "t",
+        },
+        stdio: "ignore",
+      },
+    );
+    const exited = new Promise<number | null>((r) =>
+      child.on("exit", (code) => r(code)),
+    );
+    await started;
+    child.kill("SIGTERM");
+    assert.equal(await exited, 143, "exits as SIGTERM would");
+    assert.ok(
+      seen.includes("DELETE /api/repos/o%2Fn/export/x"),
+      `the export was dropped: ${seen.join(", ")}`,
+    );
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    rmSync(dir, { recursive: true, force: true });
   }
 });

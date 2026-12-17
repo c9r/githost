@@ -676,11 +676,18 @@ async function measure(
         "mergeability",
         { ours, theirs: row.oid, methods: [], paths: Overlap.REF_PATHS },
       );
-      // A truncated list isn't the branch's whole change: fold the push's paths instead.
+      // A truncated list isn't the branch's whole change: fold the push's paths instead. Another
+      // history (an orphan branch, an unrelated import) isn't work on the base at all: it holds
+      // nothing, rather than every file it has.
+      const paths = a.ok ? a.value.paths : undefined;
       answer =
-        a.ok && a.value.paths !== undefined && !a.value.paths.truncated
-          ? { paths: a.value.paths.paths }
-          : "refused";
+        paths === undefined
+          ? "refused"
+          : paths.unrelated === true
+            ? { paths: [] }
+            : paths.truncated
+              ? "refused"
+              : { paths: paths.paths };
     } catch (error) {
       console.error(
         "overlap/fold: the engine's paths failed:",

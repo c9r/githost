@@ -1616,6 +1616,14 @@ function statusIssueOf(v: unknown): Tenant.Status.Val["issue"] {
 
 function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
+  if (s.path.startsWith("/feed/agents/now?"))
+    return {
+      status: 200,
+      body: {
+        agents: [{ agentId: SCOUT_FAILED.agentId, now: SCOUT_FAILED.now }],
+        refused: [],
+      } satisfies Tenant.Feed.AgentsNowAnswer,
+    };
   if (s.path.startsWith("/feed/agents"))
     return {
       status: 200,
@@ -4224,6 +4232,35 @@ describe("the supervisor tools", () => {
       ],
       next: null,
     });
+    expect(at(r.body, "result", "structuredContent", "now_unread")).toBe(
+      undefined,
+    );
+    // Where `now` couldn't be read, it's left out and said so: null would read as no session.
+    for (const answer of [
+      {
+        status: 200,
+        body: {
+          agents: [],
+          refused: [SCOUT_FAILED.agentId],
+        } satisfies Tenant.Feed.AgentsNowAnswer,
+      },
+      { status: 404, body: { message: "Not Found" } },
+    ]) {
+      const n = fakeWorld({
+        account: accountAnswer,
+        reads: answerFor,
+        tenant: (s) =>
+          s.path.startsWith("/feed/agents/now?") ? answer : tenantAnswer(s),
+      });
+      const out = at(
+        (await callTool(n, n.accounts.person.token, "agents", {})).body,
+        "result",
+        "structuredContent",
+      );
+      expect(at(out, "agents", 0, "login")).toBe("mona/scout");
+      expect(at(out, "agents", 0, "now")).toBeUndefined();
+      expect(at(out, "now_unread")).toMatch(/left out for 1 of these/);
+    }
     const asked = (world: ReturnType<typeof fakeWorld>) =>
       world
         .repoCalls()
@@ -4325,6 +4362,34 @@ describe("the supervisor tools", () => {
     expect(at(asked?.body, "names")).toEqual([
       { owner: "mona", name: "secret" },
     ]);
+  });
+
+  it("agents shows a goal in words to whoever answers for the agent, in an organization's tree too, and to no other member", async () => {
+    const words = '"Find why the carriers drop at night"';
+    const seen = async (mayStart: boolean, args: Record<string, unknown>) => {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path.startsWith("/agents?")
+            ? {
+                status: 200,
+                body: {
+                  agents: [
+                    { ...SCOUT_IN_TREE, goal: words, mayStart },
+                    { ...SCOUT_IN_TREE, goal: null, mayStart },
+                  ],
+                  next: null,
+                } satisfies Agents.TreePage,
+              }
+            : accountAnswer(s),
+        reads: answerFor,
+        tenant: tenantAnswer,
+      });
+      const r = await callTool(w, w.accounts.person.token, "agents", args);
+      return at(r.body, "result", "structuredContent", "agents", 0, "on");
+    };
+    expect(await seen(true, {})).toBe(words);
+    expect(await seen(true, { org: "acme" })).toBe(words);
+    expect(await seen(false, { org: "acme" })).toBeNull();
   });
 
   it("timeline reads the tree below the caller in one read at its home, leaving out pushes it can't read", async () => {
