@@ -6,12 +6,14 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/transcript/0001-initial.sql";
 import migration0002 from "../../migrations/transcript/0002-whole.sql";
+import migration0003 from "../../migrations/transcript/0003-tail.sql";
 import * as Transcript from "./transcript.ts";
 
 /** The transcript aspect's migrations, spread into the Domain's list. Append only. */
 const transcriptMigrations: readonly Migration[] = [
   { aspect: "transcript", version: 1, name: "initial", sql: migration0001 },
   { aspect: "transcript", version: 2, name: "whole", sql: migration0002 },
+  { aspect: "transcript", version: 3, name: "tail", sql: migration0003 },
 ];
 
 const COLUMNS =
@@ -220,10 +222,54 @@ function dropTranscript(
         ref.session,
       )
       .toArray();
+    sql
+      .exec(
+        "DELETE FROM TranscriptTail WHERE accountId = ? AND session = ? RETURNING session",
+        ref.accountId,
+        ref.session,
+      )
+      .toArray();
     // Its whole object goes with it, a grace later like its parts.
     dropWhole(sql, ref, after);
   }
   return page.n;
+}
+
+/** The transcript's last bytes as stored, if they end at `at`; empty otherwise. */
+function selectTail(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  at: number,
+): Uint8Array {
+  const row = sql
+    .exec<{ tail: ArrayBuffer }>(
+      "SELECT tail FROM TranscriptTail WHERE accountId = ? AND session = ? AND endsAt = ?",
+      ref.accountId,
+      ref.session,
+      at,
+    )
+    .toArray()[0];
+  return row === undefined ? new Uint8Array(0) : new Uint8Array(row.tail);
+}
+
+/** Keep the transcript's last bytes as stored, ending at `endsAt`. */
+function upsertTail(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  endsAt: number,
+  tail: Uint8Array,
+): void {
+  sql
+    .exec(
+      "INSERT INTO TranscriptTail (accountId, session, endsAt, tail) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT (accountId, session) DO UPDATE SET endsAt = excluded.endsAt, tail = excluded.tail " +
+        "RETURNING session",
+      ref.accountId,
+      ref.session,
+      endsAt,
+      tail,
+    )
+    .toArray();
 }
 
 // ---- The whole transcript (program#390)
@@ -729,6 +775,8 @@ function deleteRetention(sql: SqlStorage, accountId: number): void {
 }
 
 export {
+  selectTail,
+  upsertTail,
   clearWholeMark,
   linkWhole,
   dropWhole,

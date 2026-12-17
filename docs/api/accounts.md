@@ -264,6 +264,20 @@ the agent. The stop is undone by whoever made it, someone level with them or som
 `stopped` says who. A person's stop is undone only by a person, and an org owner's only by an org
 owner.
 
+### Removing a folder from an agent's home
+
+`POST /api/v3/users/:agent/remove` `{"path"}` removes a folder from the agent's home, as its runner
+sees it. `path` is relative to the agent's own folder, such as `program/.git` or `githost/target`. It
+is never the folder itself, never absolute, and never reaches outside with `..`. → `202`
+`{"agent", "path", "job"}`. The job runs on the runner of its newest session, and githost starts a
+container for it if none is up. Whoever asked and the agent each hear how it went, and how much it
+freed, as a delivery. It's for an agent whose disk is full, or whose permissions refuse `rm`.
+
+Who may: the same people who may stop it. The agent itself never may, since its permissions are
+someone else's decision. `422` for a retired agent, or one that has never run. Only a container's
+runner takes the job: on a person's own computer it's refused, and the delivery says so. MCP's
+`remove_folder` does the same.
+
 ### When an org agent's creator leaves the org
 
 An org's agent does at most what its creator can, so when the member who made it leaves the org it
