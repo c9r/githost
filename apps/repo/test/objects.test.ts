@@ -17,6 +17,7 @@ import * as ObjectsActor from "../src/objects/objects-actor.ts";
 import * as ObjectsOps from "../src/objects/objects-ops.ts";
 import * as ObjectsSql from "../src/objects/objects-sql.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
+import { visibleAmong } from "../src/packs/readable-ops.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
@@ -239,6 +240,79 @@ const settled = (w: World): number[] =>
 afterEach(() => vi.restoreAllMocks());
 
 describe("POST /objects", () => {
+  it("counts as a root a clone reaches a ref's commit or tag target, never a review ref's", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { sql } = w.access.context;
+      sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/tags/v1', ?, ?), ('refs/reviews/1/head', ?, NULL)",
+        BLOB,
+        TREE,
+        STRANGER,
+      );
+      return [
+        ...visibleAmong(w.access.context, [
+          MAIN,
+          BLOB,
+          TREE,
+          STRANGER,
+          MISSING,
+        ]),
+      ].sort();
+    });
+    expect(out).toEqual([MAIN, BLOB, TREE].sort());
+  });
+
+  it("marks the hidden packs for a ref only when what it points at may name what they alone hold", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { sql } = w.access.context;
+      const add = (key: string, stray: readonly string[], hidden = false) =>
+        PacksSql.insert(
+          sql,
+          {
+            key,
+            objects: 1,
+            bytes: 100,
+            agent: "octo",
+            cut: null,
+            merged: null,
+            stray,
+            hidden,
+          },
+          PacksSql.UNCOUNTED,
+          0,
+        );
+      add("r1001/hidden.pack", [], true);
+      const marked = () =>
+        PacksSql.select(sql).find((p) => p.key === "r1001/hidden.pack")
+          ?.stray ?? [];
+      const clear = () =>
+        sql.exec(
+          "UPDATE packs SET stray = NULL WHERE key = 'r1001/hidden.pack'",
+        );
+      w.reached.add(STRANGER);
+      // A root a clone reaches already: nothing new to reach.
+      await point(w, "refs/heads/again", MAIN);
+      const atRoot = marked();
+      // A commit the receive found in unmarked packs alone.
+      await point(w, "refs/heads/stranger", STRANGER);
+      const inClosed = marked();
+      // Another, relying on a pack a refused push left: it may name what only a hidden one holds.
+      add("r1001/refused.pack", [MISSING]);
+      const other = "6".repeat(40);
+      w.kinds.set(other, "commit");
+      w.reached.add(other);
+      await point(w, "refs/heads/other", other);
+      const onRefused = marked();
+      clear();
+      return { atRoot, inClosed, onRefused };
+    });
+    expect(out.atRoot).toEqual([]);
+    expect(out.inClosed).toEqual([]);
+    expect(out.onRefused).toEqual([PacksSql.UNKNOWN_TIP]);
+  });
+
   it("in a fork, fences out what's borrowed from a repository its writer can't read, asking only when an id is named", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);

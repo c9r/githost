@@ -46,6 +46,7 @@ import { storageKey } from "../git/git-fetch.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { visibleAmong } from "../packs/readable-ops.ts";
 import { reachOf } from "../objects/objects-own.ts";
 import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
@@ -621,6 +622,11 @@ async function commitFiles(
           reason: "push",
           session: null,
           choosesDefault: RefsOps.mayChoose(answer),
+          // Made from its files and its parent's trees alone: on a parent a clone may reach, it
+          // reaches into no hidden pack.
+          ...(parent === null || visibleAmong(context, [parent]).has(parent)
+            ? { visibleOnly: true }
+            : {}),
           ...(req.as === undefined ? {} : { as: req.as }),
           ...(under === undefined
             ? {}
