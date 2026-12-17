@@ -18,7 +18,7 @@
 //! - `GET /ls?path=`: the folder's entries as JSON, at most `MAX_ENTRIES`.
 //! - `GET /file?path=&offset=&length=`: a file's bytes, at most `MAX_READ`; a negative offset
 //!   counts from the end. `x-size` and `x-mtime` say the whole file's.
-//! - `PUT /file?path=`: write the body there (`Content-Length`, at most `MAX_WRITE`), making the
+//! - `PUT /file?path=`: write the body there (`Content-Length` or chunked, at most `MAX_WRITE`), making the
 //!   folders above it. With `If-None-Match: *`, 412 if something is there.
 //! - `GET /tar?path=`: the folder as a .tar.gz, streamed.
 //! - `GET /lately?within=`: files changed in the last `within` seconds, newest first, as
@@ -317,10 +317,34 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
+/// A refusal's `type`, by its status: what the machines page says why from.
+fn refusal_type(status: u16) -> &'static str {
+    match status {
+        400 => "invalid",
+        403 => "forbidden",
+        404 => "not-found",
+        405 => "method",
+        411 => "length-required",
+        412 => "exists",
+        413 => "too-large",
+        426 => "upgrade",
+        503 => "unavailable",
+        _ => "internal",
+    }
+}
+
+/// An answer: a success's word as plain text, a refusal as githost's own `{message, type}`.
 fn plain(status: u16, text: &str) -> Vec<u8> {
-    let body = format!("{text}\n");
+    let (kind, body) = if status >= 400 {
+        (
+            "application/json",
+            serde_json::json!({ "message": text, "type": refusal_type(status) }).to_string(),
+        )
+    } else {
+        ("text/plain; charset=utf-8", format!("{text}\n"))
+    };
     format!(
-        "HTTP/1.1 {status} {}\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {}\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         reason(status),
         body.len()
     )
@@ -512,11 +536,24 @@ fn place_for(folder: &Path, rel: &str) -> Result<PathBuf, Refused> {
 }
 
 fn write_file(folder: &Path, rel: &str, h: &Head, body: &mut impl Read) -> Result<(), Refused> {
-    let len: u64 = h
-        .header("content-length")
-        .and_then(|v| v.parse().ok())
-        .ok_or((411, "a write says its Content-Length".to_string()))?;
-    if len > MAX_WRITE {
+    // A fixed length, or chunked: workerd may send a streamed body either way, so both are taken,
+    // each to at most MAX_WRITE.
+    let chunked = h
+        .header("transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
+    let len: Option<u64> = if chunked {
+        None
+    } else {
+        Some(
+            h.header("content-length")
+                .and_then(|v| v.parse().ok())
+                .ok_or((
+                    411,
+                    "a write says its Content-Length, or is chunked".to_string(),
+                ))?,
+        )
+    };
+    if len.is_some_and(|l| l > MAX_WRITE) {
         return Err((
             413,
             format!("a file written here is at most {MAX_WRITE} bytes"),
@@ -540,19 +577,34 @@ fn write_file(folder: &Path, rel: &str, h: &Head, body: &mut impl Read) -> Resul
     ));
     let written = (|| -> std::io::Result<u64> {
         let mut f = std::fs::File::create(&tmp)?;
-        let n = std::io::copy(&mut body.take(len), &mut f)?;
+        let n = match len {
+            Some(len) => std::io::copy(&mut body.take(len), &mut f)?,
+            None => std::io::copy(&mut Chunked::new(body).take(MAX_WRITE + 1), &mut f)?,
+        };
         f.sync_all()?;
         Ok(n)
     })();
     match written {
-        Ok(n) if n == len => {}
+        Ok(n) if len.is_none() && n > MAX_WRITE => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err((
+                413,
+                format!("a file written here is at most {MAX_WRITE} bytes"),
+            ));
+        }
+        Ok(n) if len.is_none_or(|l| n == l) => {}
         Ok(_) => {
             let _ = std::fs::remove_file(&tmp);
             return Err((400, "the body ended before its Content-Length".into()));
         }
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
-            return Err((500, e.to_string()));
+            // A malformed or cut-short body is the asker's; anything else is the machine's.
+            let status = match e.kind() {
+                std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof => 400,
+                _ => 500,
+            };
+            return Err((status, format!("the body: {e}")));
         }
     }
     // Asked again at the last moment, for a write that raced another.
@@ -564,6 +616,80 @@ fn write_file(folder: &Path, rel: &str, h: &Head, body: &mut impl Read) -> Resul
         let _ = std::fs::remove_file(&tmp);
         (500, e.to_string())
     })
+}
+
+/// A chunked body (RFC 9112 7.1), read as its bytes: chunk sizes and extensions dropped, the
+/// trailer read and ignored. A malformed one is an error, never more bytes.
+struct Chunked<'a, R: Read> {
+    inner: &'a mut R,
+    left: u64,
+    done: bool,
+}
+
+impl<'a, R: Read> Chunked<'a, R> {
+    fn new(inner: &'a mut R) -> Self {
+        Self {
+            inner,
+            left: 0,
+            done: false,
+        }
+    }
+
+    /// One line, without its CRLF, at most 4 KiB.
+    fn line(&mut self) -> std::io::Result<String> {
+        let mut out = Vec::new();
+        let mut b = [0u8; 1];
+        loop {
+            if self.inner.read(&mut b)? == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            if b[0] == b'\n' {
+                if out.last() == Some(&b'\r') {
+                    out.pop();
+                }
+                return String::from_utf8(out).map_err(|_| bad("a chunk line isn't text"));
+            }
+            out.push(b[0]);
+            if out.len() > 4096 {
+                return Err(bad("a chunk line is too long"));
+            }
+        }
+    }
+}
+
+fn bad(why: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_string())
+}
+
+impl<R: Read> Read for Chunked<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.done || buf.is_empty() {
+            return Ok(0);
+        }
+        if self.left == 0 {
+            let line = self.line()?;
+            let size = line.split(';').next().unwrap_or("").trim();
+            self.left = u64::from_str_radix(size, 16).map_err(|_| bad("a chunk size isn't hex"))?;
+            if self.left == 0 {
+                // The trailer, to its empty line.
+                while !self.line()?.is_empty() {}
+                self.done = true;
+                return Ok(0);
+            }
+        }
+        let want = buf
+            .len()
+            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+        let n = self.inner.read(&mut buf[..want])?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        self.left -= n as u64;
+        if self.left == 0 && !self.line()?.is_empty() {
+            return Err(bad("a chunk doesn't end in CRLF"));
+        }
+        Ok(n)
+    }
 }
 
 fn tar(dir: &Path, w: &mut TcpStream) -> std::io::Result<()> {
@@ -1092,6 +1218,39 @@ mod tests {
         assert!(!outside.join("new").exists());
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn a_chunked_write_is_taken_and_a_refusal_says_why_in_json() {
+        let d = tmp("chunked");
+        let (_door, port) = door_on(&d);
+        let (s, _, _) = ask(
+            port,
+            "PUT /file?path=c.txt HTTP/1.1\r\nx-githost-door: k3y\r\nTransfer-Encoding: chunked\r\n\r\n",
+            b"5;ext=1\r\nhello\r\n7\r\n, world\r\n0\r\nx-trailer: y\r\n\r\n",
+        );
+        assert_eq!(s, 201);
+        assert_eq!(
+            std::fs::read_to_string(d.join("c.txt")).unwrap(),
+            "hello, world"
+        );
+        let (s, _, _) = ask(
+            port,
+            "PUT /file?path=bad.txt HTTP/1.1\r\nx-githost-door: k3y\r\nTransfer-Encoding: chunked\r\n\r\n",
+            b"zz\r\nhello\r\n0\r\n\r\n",
+        );
+        assert_eq!(s, 400);
+        assert!(!d.join("bad.txt").exists());
+        let (s, _, body) = ask(
+            port,
+            "PUT /file?path=c.txt HTTP/1.1\r\nx-githost-door: k3y\r\nIf-None-Match: *\r\nContent-Length: 1\r\n\r\n",
+            b"x",
+        );
+        assert_eq!(s, 412);
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["type"], "exists");
+        assert!(v["message"].as_str().unwrap().contains("already"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
