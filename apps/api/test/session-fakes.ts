@@ -141,7 +141,11 @@ function sessionAccount(s: Sent): Answer | undefined {
   // One session by id: SESSION's detail, and auth's 404 for any other.
   if (path === "/session/" + SESSION && s.method === "GET")
     return { status: 200, body: DETAIL };
-  if (/^\/session\/[0-9a-f]{20}$/.test(path) && s.method === "GET")
+  if (
+    path !== undefined &&
+    /^\/session\/[0-9a-f]{20}$/.test(path) &&
+    s.method === "GET"
+  )
     return {
       status: 404,
       body: { type: "no-session", message: "No such session" },
