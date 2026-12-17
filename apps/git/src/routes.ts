@@ -6,7 +6,7 @@
 //   1 auth's charge, when the seal is cached;
 //   1 auth's verify, when it isn't, or when the charge says the agent's grant changed since;
 //   1 RepoService (refs, the fetch, or the push), and at most 2 more (serve.ts's MAX_REPO_CALLS):
-//   after grant-pending's wait, or grant-stale's one more verify (1).
+//   after grant-pending's wait, or one more verify (1) on grant-stale or repo refusing a cached seal.
 // Nothing in a request multiplies them: not refs, packs, history or pushes.
 import {
   anonymous,

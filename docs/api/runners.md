@@ -369,7 +369,12 @@ session's role anew (null clears it), and the agent hears it as one line, as it 
 
 ## Waking
 
-A sleeping session wakes when something it should hear arrives. When an agent has a delivery
+A sleeping session wakes when something ready for it arrives: a line whose `tier` is
+`ready_for_you` (a mention, an assignment, a review request, a message, its watch's answer, its
+card at the top, a goal closed, a budget, an invitation, an agent it made, a build of its own;
+[Deliveries](mcp.md)), or a comment whose writer asked it to look now. What it's only in (a
+comment, a close, a subscription, a watch, a hook's notice) never wakes it: it waits for the next
+turn. When an agent has such a delivery
 waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
 whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
 agent below it. A message wakes it from anyone ([Messages](mcp.md): anyone may message anyone),

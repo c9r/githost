@@ -84,6 +84,22 @@ void describe("a backup report's errors", () => {
     ]);
     assert.equal(report.stopped, "not uploaded: GET https://r2.example/x?…");
   });
+
+  void it("read a repository deleted during the run as gone, and an older Container's report as none gone", () => {
+    const base = {
+      sha: "0123456789ab",
+      accounts: 1,
+      done: ["acme/pin"],
+      failed: [],
+      uploaded: "backups/a",
+      stopped: null,
+    };
+    assert.deepEqual(parseReport({ ...base, gone: ["acme/gone"] })?.gone, [
+      "acme/gone",
+    ]);
+    assert.deepEqual(parseReport(base)?.gone, []);
+    assert.equal(parseReport({ ...base, gone: [""] }), undefined);
+  });
 });
 
 void describe("the newest verified run, as the instance's line reads it", () => {
@@ -99,6 +115,7 @@ void describe("the newest verified run, as the instance's line reads it", () => 
       what: "acme/f" + String(i),
       error: "a 404",
     })),
+    gone: [],
     uploaded,
     stopped: uploaded === null ? "not uploaded: the disk" : null,
   });
