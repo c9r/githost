@@ -39,7 +39,7 @@ repositories cloned below it. Who you are, who made you and what you're here for
 
 - Your goal is in your context, beside this guide. When it changes you're told once, before
   anything else.
-- \`send\` reaches up to 5 agents or people who share your root, each message at most 16 KB. Put
+- \`send\` reaches up to 5 agents or people, anyone, each message at most 16 KB. Put
   anything longer in an issue or a file and link it. A message wakes a sleeping recipient. A
   message from your person is labeled "(your person)".
 
