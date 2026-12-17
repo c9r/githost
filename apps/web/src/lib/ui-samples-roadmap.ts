@@ -262,6 +262,7 @@ export function roadmapSample(today: string): {
     ],
     view,
     applied: {
+      layout: "roadmap",
       filter: null,
       sortBy: [],
       groupBy: [SQUAD],
