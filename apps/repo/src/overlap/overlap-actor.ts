@@ -1,5 +1,5 @@
 // The overlap aspect's actor messages (queue.ts's conventions): overlap/fold, a bounded step of
-// pushes folded into the path index with their notices, armed by a ref update through the aspect's
+// pushes folded into the path index with their feed rows, armed by a ref update through the aspect's
 // mark, and overlap/sweep, the stale branches' rows forgotten a page at a time. Each step is bounded
 // (overlap-ops.ts) and queues its own next step.
 import * as Queue from "@githost/lib/queue";
@@ -50,7 +50,7 @@ async function receiveOverlapMessage(
 const overlapPolicies: Queue.Policies<OverlapMessage> = {
   "overlap/fold": {
     kind: "must-not-be-lost",
-    why: "The fold mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would leave every later push out of the index and untold. Local SQL and ≤ 2 × NOTICE_REFS outbox puts a push; one engine read for a rewrite's measure, at most one a step.",
+    why: "The fold mark stays set while a step is queued, so nothing else re-enqueues it: a lost step would leave every later push out of the index and unrecorded. Local SQL and ≤ WATCH_PAGE outbox puts (the built-in watch's) a step; one engine read for a rewrite's measure, at most one a step.",
     cost: 1,
   },
   "overlap/sweep": {
