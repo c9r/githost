@@ -251,8 +251,6 @@ export const CEILINGS: Record<string, number> = {
   // "Since you were last caught up" on standing: the shell's two, the viewer's marker (1), the default
   // branch's newest updates (1), and the names of who landed since (2, only when anyone did).
   [SINCE_FILE]: 6,
-  // "I'm caught up": the shell's two, and moving the viewer's marker (1).
-  "[owner]/[repo]/standing/caught-up.ts": 3,
   // Signing up (auth's own /signin/* sends people here): the shell's 2, and what the page shows.
   "join/claim.astro": 3,
   "join/refused.astro": 2,
