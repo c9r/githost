@@ -5804,9 +5804,12 @@ describe("the feed and reviews, as a reader sees them", () => {
         (x) => x.text,
       ),
     ).toEqual(["Moving the carriers", "Writing the guide"]);
-    // One that names an issue is seen by whoever reads that repository, whatever its scope: mona's
-    // own here, which a stranger doesn't.
-    expect(await userNow("stranger", A.agent)).toEqual(nothing);
+    // One that names an issue is seen by whoever reads that repository, whatever its scope: mona/kiosk
+    // is public, so a stranger does.
+    expect(await userNow("stranger", A.agent)).toMatchObject({
+      now: { status: { text: "Moving the carriers" } },
+      judge: null,
+    });
     // An emoji alone says something; nothing at all is refused (the front clears instead).
     expect(await change("agent", { emoji: ":coffee:" })).toMatchObject({
       status: { text: "", issue: null },

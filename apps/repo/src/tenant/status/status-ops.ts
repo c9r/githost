@@ -132,7 +132,7 @@ function parseUserBody(body: Json): Status.UserDef {
   const def =
     words === ""
       ? { text: "", issue: parseIssueBody(body.issue ?? null) }
-      : parseBody(body);
+      : parseBody({ ...body, issue: body.issue ?? null });
   return { ...def, orgId, emoji: said, expiresAt, limited };
 }
 
