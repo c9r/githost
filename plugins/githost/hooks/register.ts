@@ -187,7 +187,7 @@ export interface Message {
   kind: string;
   /** githost says the sender is the agent's own person, not another of its organization's owners. */
   yourPerson: boolean;
-  /** An agent someone else owns, who shares a repository with this one. */
+  /** An agent someone else owns. */
   otherOwner: boolean;
   text: string;
 }

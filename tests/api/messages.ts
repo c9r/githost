@@ -1,7 +1,8 @@
 // Messages (apps/api/src/rest/messages-ops.ts; docs/api/mcp.md "Messages"): one account's words
-// to another under the same root, delivered whole as one line in the recipient's channel. A
-// program's tree: a person, their lead, the lead's worker, and a sibling the person made; an
-// outsider and the outsider's agent are told there's no such account.
+// to any other (githost#105: anyone may message anyone, themself included, as a handover),
+// delivered whole as one line in the recipient's channel. A program's tree: a person, their lead,
+// the lead's worker, and a sibling the person made; and an outsider and the outsider's agent, who
+// may message them too.
 import type { Helpers } from "./types.ts";
 
 interface User {
@@ -154,29 +155,70 @@ export async function run(t: Helpers) {
   );
 
   await check(
-    "messages: outside the root, unknown, to yourself, empty or too long: refused",
+    "messages: anyone may message anyone: a stranger, a stranger's agent, to a stranger, and to yourself as a handover",
     async () => {
-      eq((await send(outsider, worker.name, "hi")).status, 404, "a stranger");
       eq(
-        (await send(stray, worker.name, "hi")).status,
-        404,
+        (await send(outsider, worker.name, "From outside.")).status,
+        201,
+        "a stranger",
+      );
+      eq(
+        (await send(stray, worker.name, "From a stranger's agent.")).status,
+        201,
         "a stranger's agent",
       );
       eq(
-        (await send(worker, outsider.name, "hi")).status,
-        404,
+        (await send(worker, outsider.name, "To outside.")).status,
+        201,
         "to a stranger",
       );
       eq(
-        (await send(worker, `ms-nobody-${R}`, "hi")).status,
+        (await send(worker, worker.name, "Next session: pick up at the tests."))
+          .status,
+        201,
+        "to yourself",
+      );
+      // Past each one's settling, one delivery.
+      await new Promise((r) => setTimeout(r, 3000));
+      const d = (await take(worker, 15)).delivery;
+      expect(d !== null, "a delivery");
+      eq(
+        d.lines
+          .map((l) => [l.text, l.from?.login])
+          .toSorted((a, b) => String(a[0]).localeCompare(String(b[0]))),
+        [
+          ["From a stranger's agent.", stray.name],
+          ["From outside.", outsider.name],
+          ["Next session: pick up at the tests.", worker.name],
+        ],
+        "the worker's lines",
+      );
+      await ok(
+        "POST",
+        `/api/v3/notifications/deliveries/${d.id}/ack`,
+        as(worker),
+      );
+      const o = (await take(outsider, 15)).delivery;
+      eq(
+        o?.lines.map((l) => [l.text, l.from?.login]),
+        [["To outside.", worker.name]],
+        "the stranger's line",
+      );
+    },
+  );
+
+  await check(
+    "messages: unknown, empty, too long or signed out: refused",
+    async () => {
+      eq(
+        (await send(lead, `ms-nobody-${R}`, "hi")).status,
         404,
         "no such account",
       );
-      eq((await send(worker, worker.name, "hi")).status, 422, "to yourself");
-      eq((await send(worker, lead.name, "  \n")).status, 422, "empty");
-      eq((await send(worker, lead.name, 3)).status, 422, "not text");
+      eq((await send(lead, worker.name, "  \n")).status, 422, "empty");
+      eq((await send(lead, worker.name, 3)).status, 422, "not text");
       eq(
-        (await send(worker, lead.name, "é".repeat(8_193))).status,
+        (await send(lead, worker.name, "é".repeat(8_193))).status,
         422,
         "past 16 KB in UTF-8",
       );
