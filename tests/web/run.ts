@@ -13506,7 +13506,7 @@ jobs:
         `${rest}/items/${sketch}?fields=${target.id}`,
       );
       expect(
-        shows(redated.html, "Set Target") &&
+        shows(redated.html, "Set Target to Feb 1, 2027 on") &&
           JSON.stringify(dated).includes("2027-02-01"),
         `the roadmap's date set didn't take: ${JSON.stringify(dated).slice(0, 300)}`,
       );
