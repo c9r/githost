@@ -451,6 +451,28 @@ const rebuild = {
   match: ["token", "report"],
 } satisfies Fixture<Agents.RebuildBody, Agents.Rebuilt>;
 
+const placeholder = {
+  name: "an owner makes a placeholder for an identity from before githost",
+  method: "POST",
+  route: "/agents/placeholders",
+  path: "/agents/placeholders",
+  account: "org",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { name: "sweep-account", createdAt: Date.UTC(2025, 5, 1) },
+  status: 201,
+  answer: {
+    agent: {
+      accountId: ACCOUNTS.agent + 1,
+      ownerId: ACCOUNTS.org,
+      name: "sweep-account",
+      login: "octo-org/sweep-account",
+      revoked: false,
+    },
+    created: true,
+  },
+  match: ["created"],
+} satisfies Fixture<Agents.PlaceholderBody, Agents.PlaceholderMade>;
+
 const AGENTS_FIXTURES = {
   replaceTokens,
   adopt,
@@ -463,6 +485,7 @@ const AGENTS_FIXTURES = {
   createTaken,
   createElsewhere,
   rebuild,
+  placeholder,
   list,
   tree,
   retire,

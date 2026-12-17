@@ -52,6 +52,19 @@ async function postAgents(
   return AccountOps.json(await AgentsOps.createAgent(access, body, now), 201);
 }
 
+/** POST /agents/placeholders: at an organization, a placeholder for an identity from before githost. */
+async function postPlaceholders(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const made = await AgentsOps.makePlaceholder(
+    access,
+    await AccountOps.readJson(request),
+    Date.now(),
+  );
+  return AccountOps.json(made, made.created ? 201 : 200);
+}
+
 /** POST /agents/restore: at the owner, an agent rebuilt from a backup by a site administrator. */
 async function postAgentRestore(
   access: Account.ContextAccess,
@@ -132,6 +145,7 @@ async function postMemberLeft(
 
 export {
   postAgentRestore,
+  postPlaceholders,
   postMemberLeft,
   getAgent,
   getAgents,

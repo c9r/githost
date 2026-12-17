@@ -547,6 +547,7 @@ async function makeWorld(f: AnyFixture): Promise<void> {
         displayName: "scout",
         creatorId: ACCOUNTS.person,
         createdAt: Date.now(),
+        placeholder: false,
       });
       AgentsSql.markMade(state.storage.sql, ACCOUNTS.agent);
     });

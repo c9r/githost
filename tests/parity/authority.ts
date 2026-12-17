@@ -868,7 +868,7 @@ export const area: Area = {
       system: "apps/auth/src/agents/agents-ops.ts:610",
       anchor: "if (!Agents.isEmptyGrant(current.grant))",
       status: "same",
-      how: "putAccountGrant (apps/api/src/admin/admin-accounts.ts) runs siteAdmin first: a person on their own full credential, whom auth says is a site administrator. Then setRestoredGrant, which only S(api, admin) reaches: 409 unless the grant is the restore's empty one, and within the creator's when that's an agent (requireWithinCreator, 422).",
+      how: "putAccountGrant (apps/api/src/admin/admin-accounts.ts) runs siteAdmin first: a person on their own full credential, whom auth says is a site administrator. Then setRestoredGrant, which only S(api, admin) reaches: 409 for a retired agent (a placeholder holds the empty grant too, and is never given one), and 409 unless the grant is the restore's empty one, and within the creator's when that's an agent (requireWithinCreator, 422).",
       owner: "plat-retire",
     },
     {

@@ -224,6 +224,8 @@ const compact = sess?.compact ?? { state: "none" as const, since: null, session:
 const live = sess?.live;
 // A retired agent's page reads as it was left: nothing on it acts, and auth would refuse it anyway.
 const retired = a?.retired ?? null;
+// A placeholder for an identity from before githost: never an agent that worked here.
+const imported = a?.imported === true;
 const canAct = sess !== null && !isSelf && retired === null;
 const runners = a?.runners ?? [];
 const owner = a?.agent.owner ?? null;
@@ -278,7 +280,7 @@ const tabs = [
 const revoked = a?.revoked === true;
 // Revoked or retired, nothing it holds works: no credentials to manage, nothing to revoke.
 const gone = revoked || retired !== null;
-const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(retired !== null ? [{ text: "Retired" }] : revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
+const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(imported ? [{ text: "Imported identity" }] : retired !== null ? [{ text: "Retired" }] : revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
 const ROLE: Record<string, string> = { read: "Reads", triage: "Triages", write: "Writes", maintain: "Maintains", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
@@ -326,7 +328,12 @@ const haltRunner = live === undefined ? null : (() => {
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
   {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} starting={sessionForm === "start"} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} halted={halt !== null} />}
-  {retired !== null && (
+  {imported && (
+    <Flash title="Imported identity." class="profile-flash retired-at">
+      This name stands for someone who wrote here before githost, brought in with the record so its history keeps its author. It was never an agent on githost: it holds no access, and nothing can start it. Created <Time at={a?.createdAt ?? 0} />, as the imported record says.
+    </Flash>
+  )}
+  {retired !== null && !imported && (
     <Flash title="Retired." class="profile-flash retired-at">
       {retired.by === null ? "It was retired" : <>{retired.by === me.name ? "You" : <a href={retired.by.includes("/") ? agentPath(retired.by) : profilePath(retired.by)}>{retired.by}</a>} retired it</>}{" "}<Time at={retired.at} />. It does nothing now, and nobody can start it again. What it did stays: its activity, its sessions and their transcripts, and its budget.
       {retired.returned !== null && (retired.to !== null

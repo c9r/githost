@@ -373,6 +373,7 @@ function publicView(entity: Account.Val): Account.PublicView {
     revokedAt: entity.revokedAt,
     retiredAt: entity.retiredAt,
     siteAdmin: entity.siteAdmin,
+    placeholder: entity.placeholder,
   };
 }
 
@@ -502,10 +503,36 @@ function parseCreateBody(body: unknown): Account.CreateBody {
         grant: grant === null ? null : parseAgentGrant(grant),
         ...parseLineage(creatorId, chain),
         budget: parseStartingBudget(body["budget"]),
+        budgetId: parseBudgetId(body["budgetId"]),
+        ...parsePlaceholder(body["placeholder"], grant, body["budget"]),
       };
     default:
       throw invalid("type: User, Organization or Bot");
   }
+}
+
+/**
+ * A placeholder's construction: its identity's time (never ahead of now) and who made it. It holds
+ * the empty grant and no budget, so even a body that skipped its owner's checks empowers nothing.
+ */
+function parsePlaceholder(
+  value: unknown,
+  grant: unknown,
+  budget: unknown,
+): { placeholder?: Account.Placeholder } {
+  if (value === undefined) return {};
+  if (!isRecord(value)) throw invalid("placeholder: {createdAt, by}");
+  const { createdAt, by } = value;
+  if (!isId(createdAt) || createdAt > Date.now())
+    throw invalid("placeholder.createdAt: a time, in milliseconds, not ahead");
+  if (!isId(by)) throw invalid("placeholder.by: who makes it, by id");
+  if (
+    grant === null ||
+    !Agents.isEmptyGrant(parseAgentGrant(grant)) ||
+    (budget !== undefined && budget !== null)
+  )
+    throw invalid("placeholder: the empty grant, and no budget");
+  return { placeholder: { createdAt, by } };
 }
 
 /** Is `error` a 409 `constructed`: the resource exists already, as a retried create leaves it. */
@@ -574,7 +601,18 @@ function newAccount(body: Account.CreateBody, now: number): Account.Val {
     createdAt: now,
     revokedAt: null,
     retiredAt: null,
+    placeholder: false,
   };
+  // A placeholder shows its identity's time, and is retired from the moment it's made.
+  if (body.type === "Bot" && body.placeholder !== undefined)
+    return {
+      ...common,
+      createdAt: body.placeholder.createdAt,
+      retiredAt: now,
+      placeholder: true,
+      type: "Bot",
+      ownerId: body.ownerId,
+    };
   return body.type === "Bot"
     ? { ...common, type: "Bot", ownerId: body.ownerId }
     : { ...common, type: body.type, ownerId: null };
