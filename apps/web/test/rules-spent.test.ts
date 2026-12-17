@@ -139,7 +139,7 @@ void test("a rule no longer registered, and assignment, follow with what they sp
 });
 
 void test("only hooks with start are rules, a schedule's with when it's next due", () => {
-  const listing = {
+  const listing: Pick<Listing, "registration" | "schedules"> = {
     registration: {
       tree: "t",
       bundle: "b",
@@ -195,7 +195,7 @@ void test("only hooks with start are rules, a schedule's with when it's next due
         last: null,
       },
     ],
-  } as unknown as Listing;
+  };
   assert.deepEqual(startingHooks(listing), [
     {
       kind: "mod",

@@ -29,7 +29,9 @@ export interface RuleHook {
 }
 
 /** The registration's hooks that start agents, in register.ts's order. */
-export function startingHooks(listing: Listing | null): RuleHook[] {
+export function startingHooks(
+  listing: Pick<Listing, "registration" | "schedules"> | null,
+): RuleHook[] {
   const hooks = listing?.registration?.hooks ?? [];
   const next = new Map((listing?.schedules ?? []).map((x) => [x.hook, x.next]));
   return hooks.flatMap((h): RuleHook[] => {
