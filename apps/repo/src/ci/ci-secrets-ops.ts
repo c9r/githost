@@ -414,6 +414,7 @@ export {
   publicKey,
   putSecret,
   putVariable,
+  sealOpen,
   sealTo,
   secretsFor,
   unb64,

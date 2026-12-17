@@ -55,7 +55,7 @@ import { MAX_LIST_REPOS } from "./directory/directory.ts";
 import * as FeedSql from "./feed/feed-sql.ts";
 import * as IngestOps from "./ingest/ingest-ops.ts";
 import * as FeedOps from "./feed/feed-ops.ts";
-import type * as Feed from "./feed/feed.ts";
+import * as Feed from "./feed/feed.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
@@ -1751,7 +1751,9 @@ class TenantDomain extends DurableObject<Env> {
                 url,
                 kind === "repos" || kind === "recent" || kind === "pushed"
                   ? PAGE_LIMIT + MAX_MERGED_SKIP
-                  : PAGE_LIMIT,
+                  : kind === "events"
+                    ? Feed.EVENTS_PAGE_DEEP
+                    : PAGE_LIMIT,
               ),
               filter: reviews ? filter : null,
               state: reviews ? state : null,
