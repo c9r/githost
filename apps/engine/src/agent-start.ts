@@ -1,4 +1,5 @@
 // What an agent's container starts as (container-domain.ts).
+import { LOGIN_HOST } from "./agent-login.ts";
 import type { ContainerStartupOptions } from "@cloudflare/workers-types";
 import {
   AGENT_IMAGE_KEYS,
@@ -32,6 +33,9 @@ function agentStart(
       ...keys,
       GITHOST_URL: origin,
       GITHOST_GATEWAY: "http://" + GATEWAY_HOST,
+      // The owner's sign-in, for a session under Remote Control (agent-login.ts): a host of its own, which the RC
+      // sandbox denies to the agent's tools; githostd, outside it, asks there. Answered only for opted-in agents.
+      GITHOST_LOGIN_DOOR: "http://" + LOGIN_HOST,
       // What Claude Code is to think it runs on, so it sends what goes with that. It gets a stand-in.
       GITHOST_CLAUDE: claude,
       // githostd sends one with each call, and ContainerEgress drops it.

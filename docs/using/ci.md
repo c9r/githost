@@ -727,7 +727,7 @@ within 6 hours fails, saying why.
   a pull request's author included, as on GitHub. The thread's subject is the run's check suite,
   titled as GitHub titles it, "<workflow> workflow run failed for <branch> branch" (its head branch,
   for a pull request's run too; "failed" for a run that timed out as well). Its `subject.url` is
-  null, as GitHub sends a check suite's. Successful and cancelled runs notify nobody.
+  null, as GitHub sends a check suite's, and `subject.html_url` is the run's page. Successful and cancelled runs notify nobody.
 
 ### Logs
 

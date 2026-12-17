@@ -5241,6 +5241,42 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
+    path: "/api/runner/claude-login",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The owner's Claude sign-in, sealed to the engine, for a container start that hasn't had it, and the lease. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's POST /claude-login at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/api/runner/claude-login",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "A refreshed sign-in, sealed, from the lease's holder: kept if it's later. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's PUT /claude-login at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude-login/lease",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The sign-in's holder, still there: its lease renewed. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's POST /claude-login/lease at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+  },
+  {
+    aspect: "runner",
+    method: "DELETE",
+    path: "/api/runner/claude-login/lease",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The sign-in's holder lets its lease go. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's DELETE /claude-login/lease at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
     path: "/api/runner/claude/used",
     accepts: [raw],
     subrequests: 2,

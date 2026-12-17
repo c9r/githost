@@ -10934,7 +10934,7 @@ jobs:
       expect(
         bare.status === 200 &&
           shows(bare.html, "No projects linked to this repository") &&
-          shows(bare.html, "linkProjectV2ToRepository") &&
+          shows(bare.html, "with Link a project.") &&
           shows(bare.html, "Link a project") &&
           !bare.html.includes('class="lstate'),
         `the empty state: ${bare.status}`,

@@ -154,7 +154,7 @@ export class BackupDomain extends DurableObject<EngineEnv> {
     return {
       name: "BackupDomain",
       out: {
-        host: BACKUP_EGRESS_HOST,
+        hosts: [BACKUP_EGRESS_HOST],
         egress: () => {
           const egress: unknown = Reflect.get(this.ctx.exports, "BackupEgress");
           const fetcher: unknown =

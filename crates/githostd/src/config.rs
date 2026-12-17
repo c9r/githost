@@ -78,6 +78,22 @@ pub struct Container {
     /// sign-in token. It gets a stand-in for either, and the gateway adds the real one.
     #[serde(default)]
     pub claude_token: bool,
+    /// Where githostd asks for the owner's Claude login (claude_login.rs) for a session under
+    /// Remote Control: a host of its own (`GITHOST_LOGIN_DOOR`), which that session's sandbox
+    /// doesn't let its commands reach, or else the gateway, which it doesn't let them reach either.
+    #[serde(default)]
+    pub login_door: String,
+}
+
+impl Container {
+    /// Where the Claude login store is answered.
+    pub fn login_door(&self) -> &str {
+        if self.login_door.is_empty() {
+            &self.gateway
+        } else {
+            &self.login_door
+        }
+    }
 }
 
 impl Default for Config {
@@ -176,6 +192,10 @@ impl Config {
                     Some("token") => true,
                     Some(_) => return Err("GITHOST_CLAUDE is `key` or `token`".into()),
                 },
+                login_door: env("GITHOST_LOGIN_DOOR")
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
+                    .into(),
             }),
             // The stand-ins for the agent's saved keys, and what makes programs trust githost's key
             // door: set by the engine only when the agent has a key (apps/engine/src/agent-keys.ts).
