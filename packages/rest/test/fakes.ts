@@ -1297,6 +1297,28 @@ function collabHandler(calls: CollabCall[]): Handler {
         url.pathname === "/releases/tags/" + v1.tag)
     )
       return v1;
+    // An upload in parts: asset 7 of release 1, begun and completed.
+    const parted = {
+      repoId: v1.repoId,
+      releaseId: 1,
+      assetId: 7,
+      name: "big.bin",
+      label: null,
+      contentType: "application/octet-stream",
+      bytes: 9,
+      state: "uploading",
+      uploader: { accountId: MONA, ownerId: null },
+      downloads: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    if (method === "POST" && url.pathname === "/releases/1/assets/uploads")
+      return { asset: parted, partSize: 64 * 1024 ** 2 };
+    if (
+      method === "POST" &&
+      url.pathname === "/releases/assets/7/parts/complete"
+    )
+      return { ...parted, state: "uploaded" };
     if (url.pathname.startsWith("/releases/")) throw notFound();
     // The ref log: Mona's agent makes a branch, then Mona merges into main; a page of 2 has more.
     if (method === "GET" && url.pathname === "/log")

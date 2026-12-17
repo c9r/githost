@@ -675,6 +675,24 @@ const RELEASE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { bytes: "x" },
   ],
   [
+    "POST",
+    R_ + "/releases/:release_id/assets/uploads",
+    PIN_ + "/releases/1/assets/uploads?name=big.bin",
+    { size: 9 },
+  ],
+  [
+    "PUT",
+    R_ + "/releases/assets/:asset_id/parts/:n",
+    PIN_ + "/releases/assets/1/parts/1",
+    { bytes: "x" },
+  ],
+  [
+    "POST",
+    R_ + "/releases/assets/:asset_id/complete",
+    PIN_ + "/releases/assets/1/complete",
+    { parts: [{ part_number: 1, etag: "e1" }] },
+  ],
+  [
     "GET",
     R_ + "/releases/assets/:asset_id",
     PIN_ + "/releases/assets/1",
@@ -3682,6 +3700,43 @@ const CASES: readonly Case[] = [
   },
   {
     method: "POST",
+    route: "/api/v3/orgs/:org/agents/placeholders",
+    name: "a placeholder for an identity from before githost",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/agents/placeholders"
+            ? {
+                status: 201,
+                body: {
+                  agent: {
+                    accountId: 2 ** 40 + 7,
+                    ownerId: 3,
+                    name: "sweep-account",
+                    login: "octo-org/sweep-account",
+                    revoked: false,
+                  },
+                  created: true,
+                },
+              }
+            : undefined,
+      });
+      const r = await call(
+        w,
+        "POST",
+        "/api/v3/orgs/octo-org/agents/placeholders",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { name: "sweep-account" },
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/v3/user/sessions/:session_id/web-session",
     name: "a session's browser sign-in link (docs/api/runners.md)",
     // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
@@ -4229,6 +4284,12 @@ describe("each route's subrequest bound", () => {
       "DELETE /releases/:release_id": 3 + Releases.BOUNDS.deleteRelease,
       "GET /releases/:release_id/assets": 3 + Releases.BOUNDS.listAssets,
       "POST /releases/:release_id/assets": 3 + Releases.BOUNDS.uploadAsset,
+      "POST /releases/:release_id/assets/uploads":
+        3 + Releases.BOUNDS.beginAssetUpload,
+      "PUT /releases/assets/:asset_id/parts/:n":
+        3 + Releases.BOUNDS.uploadAssetPart,
+      "POST /releases/assets/:asset_id/complete":
+        3 + Releases.BOUNDS.completeAssetUpload,
       "GET /releases/assets/:asset_id": 3 + Releases.BOUNDS.getAsset,
       "PATCH /releases/assets/:asset_id": 3 + Releases.BOUNDS.updateAsset,
       "DELETE /releases/assets/:asset_id": 3 + Releases.BOUNDS.deleteAsset,

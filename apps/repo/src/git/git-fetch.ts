@@ -164,7 +164,7 @@ async function planFetch(
     // None: one is asked for, so the clones after this one stream it. A caller that takes lines
     // waits for a rest beside a base, a fetch's work, told how it goes; for a base, or with any
     // other caller, the engine builds this one, as before.
-    const asked = CoverOps.ask(context, now);
+    const asked = CoverOps.ask(context, now, head.wants);
     clonePath(
       `${asked?.waits === true && canWait ? "waits for a cover" : "built by the engine"}, no cover ready: ${declined}`,
     );
@@ -173,6 +173,29 @@ async function planFetch(
         wait: {
           jobId: asked.jobId,
           stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
+          // A whole cover built as a flight: followed as it's written (cover-flight.md). Only here,
+          // where every want is a ref's and nothing is shallow or filtered: a reader that would be
+          // judged (readable) never reaches this branch, so a shared pack holds nothing hidden from it.
+          ...(asked.flight === undefined
+            ? {}
+            : {
+                follow: {
+                  prefix: asked.flight.prefix,
+                  plan: await CoverOps.flightPlan(asked.flight),
+                  head: {
+                    // A call's grant, 10 minutes at most (engine grants.ts), as a clone's flight's
+                    // follow has: FOLLOW_CAP_MS is the same, from the follow's start.
+                    ...(await grant()),
+                    tags: GitSql.selectTags(sql).map(
+                      (t) => t.oid + ":" + t.peeled,
+                    ),
+                    deepenNot: [],
+                    protocol: head.protocol,
+                    follow: true,
+                    objects: objectsOf(packs),
+                  },
+                },
+              }),
         },
       };
   }

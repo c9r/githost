@@ -629,15 +629,25 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     {
         let (hash, query) = rest.split_once('?').unwrap_or((rest, ""));
         let from = query.split('&').find_map(|p| p.strip_prefix("from=")).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
-        let Some(flight) = flight::find(repo, hash) else {
+        // `wait`: a cover's follow, opened as its clone is told to wait, before its job has reached
+        // this engine or begun its flight. Held open (keepalives) until the flight is known, at most
+        // COVER_FOLLOW_WAIT, then ended with nothing said, which the follow takes as a cut and opens
+        // again (follow.ts, FOLLOW_OPENS): one request whatever the wait.
+        let wait = query.split('&').any(|p| p == "wait");
+        let found = flight::find(repo, hash);
+        if found.is_none() && !wait {
             return respond_json(req, 404, &serde_json::json!({"type": "unknown-flight", "error": "this engine doesn't know that flight"}));
-        };
+        }
         drain(&mut req);
         let mut socket = writer(req);
         if write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").is_err() {
             return;
         }
         let mut out = Chunked::buffered(socket);
+        let Some(flight) = found.or_else(|| awaited_flight(repo, hash, &mut out)) else {
+            Chunked::end(out, true);
+            return;
+        };
         let followed = flight::follow_events(&flight, from, &mut out);
         Chunked::end(out, followed.is_ok());
         return;
@@ -4043,6 +4053,42 @@ fn client_shallows(db: &gix::odb::Handle, lines: &[String]) -> HashSet<ObjectId>
     here.into_iter().collect()
 }
 
+/// How long a cover's follow waits for its flight to be known before ending, to be opened again.
+#[cfg(not(test))]
+const COVER_FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(test)]
+const COVER_FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// A cover's flight once it's known, saying `{}` while it isn't (the follow's silence is a cut), or
+/// None after COVER_FOLLOW_WAIT, once the follower has gone, or once it's said the flight's job
+/// failed before it began (`{"failed"}`).
+fn awaited_flight(repo: &str, hash: &str, out: &mut dyn Write) -> Option<Arc<flight::Flight>> {
+    use std::time::Instant;
+    let t = Instant::now();
+    let mut said = Instant::now();
+    loop {
+        if let Some(f) = flight::find(repo, hash) {
+            return Some(f);
+        }
+        // Its job failed before the flight began: said as the flight's own failure would be.
+        if let Some(why) = flight::unflown_why(repo, hash) {
+            let line = serde_json::json!({"failed": true, "reason": why});
+            out.write_all(format!("{line}\n").as_bytes()).and_then(|()| out.flush()).ok();
+            return None;
+        }
+        if t.elapsed() >= COVER_FOLLOW_WAIT {
+            return None;
+        }
+        if said.elapsed() >= flight::KEEPALIVE {
+            if out.write_all(b"{}\n").and_then(|()| out.flush()).is_err() {
+                return None;
+            }
+            said = Instant::now();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 10 } else { 200 }));
+    }
+}
+
 /// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
 /// arguments of a v2 `fetch`). `tags` lists the server's annotated tags for `include-tag`;
 /// `not`, the oids the request's `deepen-not` refs name (the gateway resolves them), in order.
@@ -4496,7 +4542,7 @@ fn fly(cfg: &Cfg, start: flight::Start, head: &[u8], max: usize, size: u64, req:
     .and_then(|()| socket.flush());
     drop(socket);
     // Built whether or not the head reached its client: a retried head joins this flight.
-    let flown = start.fly(&GatewayParts(cfg), size, build);
+    let flown = start.fly(&GatewayParts(cfg, None), size, build);
     match (headed, flown) {
         (_, Err(e)) => log(&format!("flight {hash} failed: {e}")),
         (Err(e), Ok(())) => log(&format!("flight {hash} stored, its head not sent ({e})")),
@@ -4506,11 +4552,17 @@ fn fly(cfg: &Cfg, start: flight::Start, head: &[u8], max: usize, size: u64, req:
 
 /// An R2 flight's parts through the gateway's egress: `/internal/flights/<repo>/<hash>/<n>`, one put
 /// each (at most PART), streamed from the flight's file; the last says the pack's total and trailer.
-struct GatewayParts<'a>(&'a Cfg);
+/// A cover's (`cover`, its prefix `<repo>/cover-<name>`) go to `/internal/packs/<prefix>/<n>`
+/// instead, lasting: never deleted here, nor failed-marked, since its job reports how it ended and
+/// RepoDomain owns its parts (program cover-flight.md).
+pub(crate) struct GatewayParts<'a>(pub(crate) &'a Cfg, pub(crate) Option<&'a str>);
 
 impl GatewayParts<'_> {
     fn url(&self, repo: &str, hash: &str, name: &str) -> String {
-        format!("{}/internal/flights/{repo}/{hash}/{name}", self.0.gateway)
+        match self.1 {
+            Some(prefix) => format!("{}/internal/packs/{prefix}/{name}", self.0.gateway),
+            None => format!("{}/internal/flights/{repo}/{hash}/{name}", self.0.gateway),
+        }
     }
 }
 
@@ -4557,11 +4609,17 @@ impl flight::Parts for GatewayParts<'_> {
     }
 
     fn failed(&self, repo: &str, hash: &str, reason: &str) -> Res<()> {
+        if self.1.is_some() {
+            return Ok(());
+        }
         gateway_http().put(self.url(repo, hash, "failed")).header("x-githost-egress", &self.0.egress).send(reason.as_bytes())?;
         Ok(())
     }
 
     fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
+        if self.1.is_some() {
+            return Ok(());
+        }
         for name in (0..parts).map(|n| n.to_string()).chain(std::iter::once("failed".to_owned())) {
             match gateway_http().delete(self.url(repo, hash, &name)).header("x-githost-egress", &self.0.egress).call() {
                 Ok(_) | Err(ureq::Error::StatusCode(404)) => {}

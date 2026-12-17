@@ -374,6 +374,57 @@ void describe("a flight's parts (crates/engine flight.rs, program clone-via-r2.m
   });
 });
 
+void describe("a cover's parts, built as a flight (cover.rs flown, program cover-flight.md)", () => {
+  void it("are put by a lasting writer under its own repository only, at packs/, the last with its total and trailer", async () => {
+    const bucket = await mf.getR2Bucket("packs");
+    const trailer = "e".repeat(40);
+    const job = await mintEgress(secrets, REPO, [], true);
+    const fetch = await mintEgress(secrets, REPO, [], false);
+    assert.ok(job !== undefined && fetch !== undefined);
+    const at = (n: string): string =>
+      `/internal/packs/${REPO}/cover-1-abc/${n}`;
+    assert.equal(
+      await via("writer", job.token, "PUT", at("0"), { body: "part" }),
+      201,
+    );
+    const worker = await mf.getWorker("via");
+    const last = await worker.fetch(`http://gateway.internal${at("1")}`, {
+      method: "PUT",
+      headers: {
+        "x-via": "writer",
+        "x-githost-egress": job.token,
+        "content-length": "4",
+        "x-githost-flight-total": "16",
+        "x-githost-flight-trailer": trailer,
+      },
+      body: "last",
+    });
+    assert.equal(last.status, 201);
+    const stored = await bucket.get(`packs/${REPO}/cover-1-abc/1`);
+    assert.ok(stored !== null);
+    assert.deepEqual(stored.customMetadata, { total: "16", trailer });
+    assert.equal(await stored.text(), "last");
+    // A fetch's token (no lasting writes), a reader, another repository, a part past 39, a
+    // delete or a read: refused.
+    for (const [kind, token, method, path, status] of [
+      ["writer", fetch.token, "PUT", at("2"), 403],
+      ["reader", job.token, "PUT", at("2"), 403],
+      ["writer", job.token, "PUT", `/internal/packs/r9/cover-1-abc/0`, 403],
+      ["writer", job.token, "PUT", at("40"), 404],
+      ["writer", job.token, "DELETE", at("0"), 404],
+      ["writer", job.token, "GET", at("0"), 404],
+    ] as const)
+      assert.equal(
+        await via(kind, token, method, path, {
+          body: method === "PUT" ? "x" : undefined,
+        }),
+        status,
+        `${kind} ${method} ${path}`,
+      );
+    assert.equal(await bucket.head(`packs/${REPO}/cover-1-abc/2`), null);
+  });
+});
+
 void describe("egress pack reads", () => {
   void it("reads a pack's ranges and its index, and deletes the two together", async () => {
     const t = await token();

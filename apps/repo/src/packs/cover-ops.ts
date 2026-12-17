@@ -34,8 +34,16 @@ import {
   concatBytes,
   jobLost,
   type Job,
+  type FlightPlan,
   type PackJobReport,
+  type PartedPack,
 } from "@githost/engine/contract";
+import {
+  PART0_BYTES,
+  PARTS_MAX,
+  PARTS_PLANNED,
+  PART_MAX_BYTES,
+} from "@githost/engine/flights";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -102,6 +110,24 @@ const CLONE_PREFIXES: readonly string[] = ["refs/heads/", "refs/tags/"];
 
 /** A roots line: an oid and a newline (reclaim's ROOT_LINE). */
 const ROOT_LINE = 41;
+
+/**
+ * A whole cover's parts are its estimate over this many, so a stored cover is about 16 parts and a
+ * concat beside it stays within MAX_CONCAT_GETS (program cover-flight.md): larger than a clone's
+ * flight's, whose parts are planned for the follow alone.
+ */
+const COVER_PARTS = 16;
+
+/** The least a whole cover's part is: the engine's own floor for a flight's (flight.rs part_size). */
+const COVER_PART_MIN = 8 << 20;
+
+/** A whole cover's part size, for an estimate of `bytes` (the live packs it's built from). */
+function coverPartSize(bytes: number): number {
+  return Math.min(
+    PART_MAX_BYTES,
+    Math.max(COVER_PART_MIN, Math.ceil(bytes / COVER_PARTS)),
+  );
+}
 
 /** A cover that's ready: its count and length known. */
 type Ready = CoverSql.Cover & {
@@ -251,19 +277,24 @@ async function concatOf(
   c: Covered,
 ): Promise<{
   readonly concat: Awaited<ReturnType<typeof grantFor>> & {
-    packs: string[];
+    packs: (string | PartedPack)[];
     objects: number;
   };
   readonly bytes: number;
 }> {
-  // Covers aren't live packs: lent to this grant beside them, as a fork head's keys are.
+  // Covers aren't live packs: lent to this grant beside them, as a fork head's keys are. A whole
+  // cover built as a flight is read part by part (its key is its parts' prefix).
   const stored = [c.base, c.rest].filter((s) => s !== undefined);
   const keys = stored.map((s) => s.key);
   const granted = await grantFor(context, "fetch", forId, packs, keys);
+  const entry = (s: Ready): string | PartedPack =>
+    s.parts === null
+      ? s.key
+      : { prefix: s.key, parts: s.parts, total: s.bytes };
   return {
     concat: {
       ...granted,
-      packs: [...keys, ...c.since.map((p) => p.key)],
+      packs: [...stored.map(entry), ...c.since.map((p) => p.key)],
       objects: stored.reduce((n, s) => n + s.objects, 0) + objectsOf(c.since),
     },
     bytes: concatBytes([
@@ -273,21 +304,86 @@ async function concatOf(
   };
 }
 
-/** A cover asked for: its job, and whether a clone may wait for it (a rest beside a base). */
+/**
+ * A cover asked for: its job, and whether a clone may wait for it (a rest beside a base, or a whole
+ * cover built as a flight, which it follows as it's written: `flight`, its parts' prefix and size).
+ */
 interface Asked {
   readonly jobId: string;
   readonly waits: boolean;
+  readonly flight: CoverFlight | undefined;
+}
+
+/** A whole cover built as a flight: its parts at `<prefix>/<n>`, each after part 0 `size` bytes. */
+interface CoverFlight {
+  readonly prefix: string;
+  readonly size: number;
 }
 
 /**
- * What a full clone that found nothing to stream asks for: a base when none serves and the default
- * branch exists, else a rest beside the base that serves (or a whole cover, with no default branch).
- * The one of that kind being built, or a new one of the refs as they are now. → its job, or undefined
- * when there's nothing to cover (no packs, no refs) or the repository is being deleted. One
- * transaction, no call.
+ * The plan a clone follows a whole cover's flight by, as the engine builds it (cover.rs flown):
+ * flight::begin names it by the SHA-256 of `<prefix>\nr2`, and cuts it as every flight's.
  */
-function ask(context: Repo.Context, now: number): Asked | undefined {
-  return context.storage.transactionSync(() => askIn(context, now));
+async function flightPlan(flight: CoverFlight): Promise<FlightPlan> {
+  const d = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${flight.prefix}\nr2`),
+  );
+  return {
+    hash: [...new Uint8Array(d)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join(""),
+    part0: PART0_BYTES,
+    size: flight.size,
+    count: PARTS_PLANNED,
+  };
+}
+
+/** What a clone may do with `cover`, asked for: wait beside `base`, or follow its flight. */
+function askedOf(cover: CoverSql.Cover, base: Ready | undefined): Asked {
+  const flight =
+    cover.flightSize === null
+      ? undefined
+      : { prefix: cover.key, size: cover.flightSize };
+  return {
+    jobId: cover.jobId,
+    waits: flight !== undefined || base !== undefined,
+    flight,
+  };
+}
+
+/**
+ * What a full clone that found nothing to stream asks for: with no base serving, a whole cover built
+ * as a flight, which every clone in its build follows (program cover-flight.md), and a base once one
+ * is ready (swap); with a base, a rest beside it. The one of that kind being built, or a new one of
+ * the refs as they are now. → its job, or undefined when there's nothing to cover (no packs, no
+ * refs) or the repository is being deleted. One transaction, no call.
+ */
+function ask(
+  context: Repo.Context,
+  now: number,
+  wants: readonly string[],
+): Asked | undefined {
+  return context.storage.transactionSync(() => {
+    const asked = askIn(context, now);
+    if (asked?.flight === undefined) return asked;
+    // A whole cover is the whole answer only to a clone whose wants are all its heads (no packs
+    // since are followed beside it): another, whose refs moved as it was asked, has the engine's.
+    const cover = CoverSql.selectCoverByJob(context.sql, asked.jobId);
+    // Nor to any clone once a clone ref has moved away since its roots were read (rev-auth): it may
+    // hold what no ref reaches now. Checked at its swap (suspend), as a ready rest is; clones already
+    // following it started before the move, as any clone in progress did.
+    if (
+      cover === undefined ||
+      RefsSql.movedAwaySince(context.sql, cover.logSeq, CLONE_PREFIXES) !==
+        undefined
+    )
+      return { jobId: asked.jobId, waits: false, flight: undefined };
+    const heads = new Set(CoverSql.selectCoverHeads(context.sql, cover.id));
+    return wants.every((w) => heads.has(w))
+      ? asked
+      : { jobId: asked.jobId, waits: false, flight: undefined };
+  });
 }
 
 /** ask, in the caller's transaction. */
@@ -297,23 +393,29 @@ function askIn(context: Repo.Context, now: number): Asked | undefined {
   const packs = PacksSql.select(sql);
   if (packs.length === 0) return undefined;
   const base = baseServing(sql, now);
-  if (base === undefined) {
-    const jobId = askBase(context, packs, now);
-    if (jobId !== undefined) return { jobId, waits: false };
-  }
-  // Suspended while its reach check runs: waited on as a build is, and nothing built meanwhile.
+  // Suspended while its reach check runs: waited on as a build is, and nothing built meanwhile. A
+  // whole cover too, once stored: its check is a few engine calls, never a build.
   const held = CoverSql.selectCoverReady(sql, "rest");
   if (
     held !== undefined &&
     held.checkingSeq !== null &&
     held.baseId === (base?.id ?? null)
   )
-    return { jobId: held.jobId, waits: base !== undefined };
+    return { jobId: held.jobId, waits: true, flight: undefined };
   const building = live(sql, "rest", now);
   if (building !== undefined && building.baseId === (base?.id ?? null))
-    return { jobId: building.jobId, waits: base !== undefined };
+    return askedOf(building, base);
   // Being built beside a base that no longer serves: its slot is the new one's.
   if (building !== undefined) fail(sql, building, "its base was dropped", now);
+  // A whole cover is ready and didn't serve this clone (too many packs since it): the base, whose
+  // rests stream beside it, rather than another whole history's build. None, with no default branch.
+  if (
+    base === undefined &&
+    CoverSql.selectCoverReady(sql, "rest") !== undefined
+  ) {
+    const jobId = askBase(context, packs, now);
+    if (jobId !== undefined) return { jobId, waits: false, flight: undefined };
+  }
   const heads = [
     ...new Set(
       GitSql.selectAdvertised(sql, entity.repoId, CLONE_PREFIXES, false).map(
@@ -322,13 +424,20 @@ function askIn(context: Repo.Context, now: number): Asked | undefined {
     ),
   ];
   if (heads.length === 0) return undefined;
-  const jobId = insert(context, packs, now, heads, {
+  const flightSize =
+    base === undefined
+      ? coverPartSize(
+          packsFor(context, heads, packs).reduce((n, p) => n + p.bytes, 0),
+        )
+      : null;
+  const cover = insert(context, packs, now, heads, {
     kind: "rest",
     ref: null,
     tip: null,
     baseId: base?.id ?? null,
+    flightSize,
   });
-  return { jobId, waits: base !== undefined };
+  return askedOf(cover, base);
 }
 
 /**
@@ -433,6 +542,8 @@ async function reach(
   });
   if (asked === undefined) return;
   let unreached: string | undefined;
+  let checked = 0;
+  const started = Date.now();
   try {
     const granted = {
       ...(await grantFor(context, "code", null, asked.packs)),
@@ -444,6 +555,7 @@ async function reach(
         "reach",
         { oid: row.old, tips: asked.tips },
       );
+      checked += 1;
       if (!r.ok || !r.value.known) {
         unreached = `${row.ref} ${row.how}, ${r.ok ? "its tip reached by no clone ref" : `and the engine couldn't say: ${r.message}`}`;
         break;
@@ -452,22 +564,34 @@ async function reach(
   } catch (error) {
     unreached = `and the engine couldn't say: ${error instanceof Error ? error.message : String(error)}`;
   }
-  context.storage.transactionSync(() => {
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  const outcome = context.storage.transactionSync((): string => {
     const rest = CoverSql.selectCoverByJob(sql, message.jobId);
-    if (rest?.state !== "ready" || rest.checkingSeq === null) return;
+    if (rest?.state !== "ready" || rest.checkingSeq === null)
+      return "ended meanwhile";
     const now = Date.now();
     if (unreached !== undefined) {
       drop(sql, rest, `a ref moved away from what it holds: ${unreached}`, now);
       askIn(context, now);
-      return;
+      return `dropped: ${unreached}`;
     }
     CoverSql.setCleared(sql, rest.id, asked.through);
     CoverSql.setChecking(sql, rest.id, undefined);
     // What moved away while it was checked: its turn now.
     const after = CoverSql.selectCoverByJob(sql, message.jobId);
-    if (after !== undefined && suspend(context, after, now))
+    if (after === undefined) return "served again";
+    if (suspend(context, after, now)) {
       askIn(context, now);
+      return "dropped: more moved away meanwhile";
+    }
+    return CoverSql.selectCoverByJob(sql, message.jobId)?.checkingSeq === null
+      ? "served again"
+      : "checked again for what moved meanwhile";
   });
+  // How long the checks take on a real repository: the seconds span every engine call.
+  console.info(
+    `packs: cover ${message.jobId} reach: ${String(checked)} checked in ${seconds} s, ${outcome}`,
+  );
   wake(message.jobId);
 }
 
@@ -490,7 +614,8 @@ function askBase(
     ref,
     tip,
     baseId: null,
-  });
+    flightSize: null,
+  }).jobId;
 }
 
 /** The `kind` being built, unless it's past its deadline with no swap (its packs/cover-swap lost): failed then. */
@@ -505,7 +630,10 @@ function live(
   return undefined;
 }
 
-/** A cover recorded running, of `heads`, and its start and deadline queued. → its job. */
+/**
+ * A cover recorded running, of `heads`, and its start and deadline queued. Built as a flight
+ * (`flightSize`), its key is its parts' prefix, `<repo>/cover-<ms>-<uuid>`; else its pack's. → it.
+ */
 function insert(
   context: Repo.Context,
   packs: readonly PacksSql.Val[],
@@ -516,16 +644,18 @@ function insert(
     readonly ref: string | null;
     readonly tip: string | null;
     readonly baseId: number | null;
+    readonly flightSize: number | null;
   },
-): string {
+): CoverSql.Cover {
   const { sql, entity } = context;
   const jobId = crypto.randomUUID();
+  const name = `${storageKey(entity.repoId)}/cover-${String(now)}-${crypto.randomUUID()}`;
   CoverSql.insertCover(
     sql,
     {
       jobId,
       ...part,
-      key: `${storageKey(entity.repoId)}/cover-${String(now)}-${crypto.randomUUID()}.pack`,
+      key: part.flightSize === null ? name + ".pack" : name,
       packs: packs.map((p) => p.key),
       logSeq: RefsSql.selectLogSeq(sql),
       startedAt: now,
@@ -543,7 +673,9 @@ function insert(
     { type: "packs/cover-swap", jobId },
     { priority: Queue.PRIORITY_FOREGROUND, scheduled: now + JOB_DEADLINE_MS },
   );
-  return jobId;
+  const cover = CoverSql.selectCoverByJob(sql, jobId);
+  if (cover === undefined) throw new Error(`cover ${jobId} wasn't recorded`);
+  return cover;
 }
 
 /**
@@ -585,10 +717,14 @@ async function start(
       "a job's roots",
       now + JOB_DEADLINE_MS,
     );
+    // Built as a flight, its parts are its key's; the job's own key is where a pack of it would be.
     const job: Job = {
       kind: "cover",
       rootsKey,
-      key: cover.key,
+      key: cover.flightSize === null ? cover.key : cover.key + ".pack",
+      ...(cover.flightSize === null
+        ? {}
+        : { flight: { prefix: cover.key, size: cover.flightSize } }),
       ...(cover.kind === "base" ? { index: true as const } : {}),
       ...(base?.tip == null
         ? {}
@@ -725,32 +861,37 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
         return true;
       }
     }
-    // A ref moved away while the rest was built: it may hold what no ref reaches, so it never
-    // serves, and the next is asked for at once, of the refs as they are now. Converges once one
-    // build passes with no move away (a fast-forward isn't one): a rest holds only what lies beyond
-    // the base, so its build is short next to the time between deletions.
-    const away =
-      cover.kind === "rest"
-        ? RefsSql.movedAwaySince(sql, cover.logSeq, CLONE_PREFIXES)
-        : undefined;
-    if (away !== undefined) {
-      fail(
-        sql,
-        cover,
-        `a ref moved away while it was built: ${away.ref} ${away.how}`,
-        now,
-      );
-      askIn(context, now);
-      return true;
-    }
     const before = CoverSql.selectCoverReady(sql, cover.kind);
     if (before !== undefined)
       drop(sql, before, `a newer ${cover.kind} is ready`, now);
-    CoverSql.setCoverReady(sql, cover.id, result.objects, result.bytes);
+    CoverSql.setCoverReady(
+      sql,
+      cover.id,
+      result.objects,
+      result.bytes,
+      result.parted?.parts ?? null,
+    );
     CoverSql.pruneCovers(sql, COVERS_KEPT);
+    // A ref moved away while the rest was built: it may hold what no ref reaches, so it serves only
+    // once the refs as they are now are found to reach every tip that moved away (suspend, packs/
+    // cover-reach), as a ready rest does; past MAX_REACH it's dropped and the next asked for. So a
+    // repository whose branches are deleted all the time (githost's) still finishes a whole cover.
+    const ready = CoverSql.selectCoverByJob(sql, cover.jobId);
+    if (
+      cover.kind === "rest" &&
+      ready !== undefined &&
+      suspend(context, ready, now)
+    ) {
+      askIn(context, now);
+      return true;
+    }
     // A base asks for its rest at once, rather than when the next clone finds none: the window
     // in which clones go to the engine is then the base's build and the rest's, back to back.
     if (cover.kind === "base") askIn(context, now);
+    // A whole cover, the first thing a clone streams after a rewrite or on a new repository, asks
+    // for the base next, whose rests are a fetch's work where a whole cover is a clone's.
+    if (cover.kind === "rest" && cover.baseId === null)
+      askBase(context, PacksSql.select(sql), now);
     console.info(
       `packs: r${String(context.entity.repoId)} cover ${cover.kind} ready: ${String(result.objects)} objects, ${String(result.bytes)} bytes, in ${String(now - cover.startedAt)} ms${result.ms === undefined ? "" : ` (${result.ms})`}`,
     );
@@ -794,6 +935,8 @@ interface Reported {
   readonly key: string;
   readonly objects: number;
   readonly bytes: number;
+  /** Built as a flight: its parts. */
+  readonly parted: PartedPack | undefined;
   /** Filling packs, waiting for the gate, building: the engine's stderr isn't kept, so said here. */
   readonly ms: string | undefined;
 }
@@ -832,13 +975,63 @@ function resultOf(kept: string | null): Reported | string {
   const key: unknown = Reflect.get(value, "key");
   const objects: unknown = Reflect.get(value, "objects");
   const bytes: unknown = Reflect.get(value, "bytes");
-  return typeof key === "string" &&
+  if (!(
+    typeof key === "string" &&
     typeof objects === "number" &&
     Number.isSafeInteger(objects) &&
     typeof bytes === "number" &&
     Number.isSafeInteger(bytes)
-    ? { key, objects, bytes, ms: timingsOf(Reflect.get(value, "ms")) }
-    : "its report doesn't count its objects and bytes";
+  ))
+    return "its report doesn't count its objects and bytes";
+  const parted = partedOf(Reflect.get(value, "parted"), key, bytes);
+  if (typeof parted === "string") return parted;
+  return {
+    key,
+    objects,
+    bytes,
+    parted,
+    ms: timingsOf(Reflect.get(value, "ms")),
+  };
+}
+
+/** A report's `parted`, checked against its key and length: absent, or its parts, or why not. */
+function partedOf(
+  v: unknown,
+  key: string,
+  bytes: number,
+): PartedPack | undefined | string {
+  if (v === undefined) return undefined;
+  if (typeof v !== "object" || v === null) return "its parts aren't an object";
+  const prefix: unknown = Reflect.get(v, "prefix");
+  const parts: unknown = Reflect.get(v, "parts");
+  const total: unknown = Reflect.get(v, "total");
+  return prefix === key &&
+    typeof parts === "number" &&
+    Number.isSafeInteger(parts) &&
+    parts > 0 &&
+    parts <= PARTS_MAX &&
+    total === bytes
+    ? { prefix, parts, total }
+    : "its parts don't match its key and length";
+}
+
+/**
+ * What `cover` stored is garbage: its pack, or built as a flight, each of its parts (every part a
+ * flight may have, when it never said how many). In the caller's transaction.
+ */
+function garbage(
+  sql: SqlStorage,
+  cover: CoverSql.Cover,
+  why: string,
+  now: number,
+): void {
+  if (cover.flightSize === null) {
+    PacksSql.insertGarbage(sql, cover.key, why, now);
+    return;
+  }
+  const parts = cover.parts ?? PARTS_MAX;
+  for (let n = 0; n < parts; n++)
+    PacksSql.insertGarbage(sql, `${cover.key}/${String(n)}`, why, now);
 }
 
 /** Cover `cover` failed: what it may have stored is garbage. In the caller's transaction. */
@@ -849,7 +1042,7 @@ function fail(
   now: number,
 ): void {
   console.warn(`packs: cover ${cover.jobId} failed: ${why}`);
-  PacksSql.insertGarbage(sql, cover.key, "a cover that failed", now);
+  garbage(sql, cover, "a cover that failed", now);
   CoverSql.endCover(sql, cover.id, "failed", why);
 }
 
@@ -860,7 +1053,7 @@ function drop(
   why: string,
   now: number,
 ): void {
-  PacksSql.insertGarbage(sql, cover.key, "a cover dropped: " + why, now);
+  garbage(sql, cover, "a cover dropped: " + why, now);
   CoverSql.endCover(sql, cover.id, "dropped", why);
   console.info(`packs: cover ${cover.key} dropped: ${why}`);
 }
@@ -982,6 +1175,7 @@ function wake(jobId: string): void {
 
 export type {
   Asked,
+  CoverFlight,
   Covered,
   PacksCoverMessage as CoverMessage,
   PacksCoverReachMessage as CoverReachMessage,
@@ -993,6 +1187,7 @@ export {
   concatBytes,
   concatOf,
   covered,
+  flightPlan,
   dropAll,
   ended,
   failure,

@@ -727,6 +727,8 @@ interface RoadmapGroup extends Heading {
 interface RoadmapQuery extends GridQuery {
   readonly startField: number | null;
   readonly targetField: number | null;
+  /** Unsaved markers (the Markers menu); null: the view's. */
+  readonly markers: readonly RoadmapMarker[] | null;
   /** YYYY-MM-DD, inclusive. */
   readonly window: { readonly from: string; readonly to: string } | null;
 }
@@ -740,6 +742,7 @@ interface Roadmap extends Omit<Grid, "columns" | "groups" | "applied"> {
   readonly applied: Grid["applied"] & {
     readonly startField: number | null;
     readonly targetField: number | null;
+    readonly markers: readonly RoadmapMarker[];
   };
   readonly groups: readonly RoadmapGroup[];
   readonly iterations: readonly {

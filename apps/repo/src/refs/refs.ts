@@ -73,6 +73,8 @@ interface RefListQuery {
   readonly prefix: string;
   /** The last name of the previous page, or "". */
   readonly after: string;
+  /** Names descending, `after` then the page's last and lowest name. */
+  readonly descending?: boolean | undefined;
   readonly limit: number;
   readonly skip?: number | undefined;
 }
