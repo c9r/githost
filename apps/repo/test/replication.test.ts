@@ -85,6 +85,7 @@ async function withRepo<T>(
     async (_instance: RepoDomain, state: DurableObjectState) => {
       applyAspectMigrations(state.storage, [
         ...ActsSql.migrations,
+        ...PacksSql.rootsLogMigrations,
         ...QueueSql.migrations,
         ...AuditSql.migrations,
         ...EventsSql.migrations,
