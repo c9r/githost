@@ -21,7 +21,8 @@ import RepoReadme from "../../../components/repo/RepoReadme.astro";
 import RepoSide from "../../../components/repo/RepoSide.astro";
 import RepoStart from "../../../components/repo/RepoStart.astro";
 import { viewerCan } from "../../../lib/can";
-import { sideIds, sideOf, sideReads } from "../../../lib/code-home";
+import { missingDefault, sideIds, sideOf, sideReads } from "../../../lib/code-home";
+import NoDefault from "../../../components/repo/NoDefault.astro";
 import { cloneUrl, repoParam, repoPath, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { recentPushes } from "../../../lib/propose";
@@ -61,9 +62,15 @@ const url = cloneUrl(repo.url, Astro.url.origin);
 // Nothing pushed yet: no branch.
 const noBranch = empty || !data.refs.some((r) => r.name.startsWith("refs/heads/"));
 const ref = repo.defaultBranch ?? "";
+// The default branch isn't there (others are): the page says so where its README would be, and
+// shows no README read from whichever branch stood in for it.
+const missing = noBranch ? undefined : missingDefault(repo.defaultBranch, data.refs, data.capped);
 const side = { name, repo, refs: data.refs, capped: data.capped, log: data.log, openPulls: data.openPulls, added: data.added, description: repo.description ?? null, url: noBranch ? undefined : url, pulls: false };
 // "Compare & pull request" for the viewer's own recent pushes, as on Code.
 const pushes = viewerCan(repo, "contents:write") ? recentPushes(Astro.locals.me?.name, data.log, proposedTips(data.refs, data.log), data.openPulls.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
+// Where the record has no status, the README says what the repository is: it leads, ahead of the
+// latest changes, as a repository's front page does everywhere. With a status, the status leads.
+const leading = own !== null && own.record.status === null && missing === undefined ? readme : null;
 // Just after a push the status and projects may still be being read: the rest of the page doesn't wait.
 const reading = !noBranch && summary !== null && summary.pending;
 ---
@@ -73,10 +80,12 @@ const reading = !noBranch && summary !== null && summary.pending;
       <Fragment slot="before">
         {Astro.locals.me !== null && <p class="stands small ink-links"><a href={`${repoPath(name)}/standing`}>Where the work stands</a>: what comes first, who's on it and what's open.</p>}
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
+        {missing !== undefined && <NoDefault name={name} repo={repo} missing={missing} refs={data.refs} />}
+        {leading !== null && <RepoReadme name={name} ref={ref} readme={leading} />}
       </Fragment>
       <RepoSide slot="side" {...side} />
       <Fragment slot="after">
-        {readme !== null && <RepoReadme name={name} ref={ref} readme={readme} />}
+        {readme !== null && leading === null && missing === undefined && <RepoReadme name={name} ref={ref} readme={readme} />}
         <RepoPulls name={name} openPulls={data.openPulls} />
       </Fragment>
     </RecordHome>
@@ -85,7 +94,7 @@ const reading = !noBranch && summary !== null && summary.pending;
       <div class="stack-lg main">
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
         {reading && <p class="small muted reading" role="status">Reading the status and projects from the latest push: reload in a moment.</p>}
-        {noBranch ? <RepoStart name={name} repo={repo} url={url} /> : readme !== null ? <RepoReadme name={name} ref={ref} readme={readme} /> : (
+        {noBranch ? <RepoStart name={name} repo={repo} url={url} /> : missing !== undefined ? <NoDefault name={name} repo={repo} missing={missing} refs={data.refs} /> : readme !== null ? <RepoReadme name={name} ref={ref} readme={readme} /> : (
           <p class="muted no-readme">No README yet. A README.md at the top says what {repo.name} is, and shows here. <a href={treePath(name, ref)}>Browse the files</a></p>
         )}
         <RepoPulls name={name} openPulls={data.openPulls} />
