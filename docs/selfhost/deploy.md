@@ -228,17 +228,25 @@ GITHOST_URL=https://git.example.com GITHOST_TOKEN=<admin token> pnpm backup back
 pnpm selfhost --host git.example.com … --backup ./backups
 ```
 
-The deploy reads `backups/backup.json` and goes on only if the backup was taken from this host in
-the last 24 hours, has the accounts and has nothing failed, and if every repository's files still
-match what the export recorded. Running it on a schedule (cron, a CI job) keeps a recent one at hand.
+The deploy reads `backups/backup.json` and counts the backup if it was taken from this host in the
+last 24 hours and has the accounts, and if every repository's files still match what the export
+recorded. Running it on a schedule (cron, a CI job) keeps a recent one at hand.
 
 Without `--backup`, the deploy looks for one in an R2 bucket, `githost-backups/<host>/index.json`,
 which lists backups by the version that took them (its 12-hex tag, or the full commit), whether
-they were verified, and how many failed.
-That's where githost.ai keeps its own. Nothing in githost writes that index for you yet.
+they were verified, and how many failed. That's where githost.ai keeps its own, written by its
+scheduled backup.
 
-and the end. That's for a fix that can't wait while the latest backup is stale or failed, with a
-backup taken right after.
+**What "failed" means.** A backup exports each repository on its own. One whose export failed
+(the error is in the backup's `backup.json`, under `failed`, with the repository's name) isn't in
+it, and every other repository is. So a backup with failures still counts: the deploy takes the
+newest verified one from the last 24 hours, whatever failed in it, and says what it holds, as
+`78 of 79 repositories, 1 failed`, and names where the failures are listed. Read the count:
+a failed scratch repository is nothing to wait for, and a failed repository people depend on is a
+reason to take another backup first.
+`pnpm backup download` does the same: it brings back the newest verified backup, not an older
+one without failures, and says what that backup lacks.
+
 ## Scripted clients
 
 Cloudflare's Browser Integrity Check refuses some scripted clients (Python's urllib, for one) before
