@@ -1013,8 +1013,12 @@ class TenantDomain extends DurableObject<Env> {
           ReachKeysOps.agentKeys(context, param(params, "accountId")),
         );
       case "POST /reach/members/which": {
-        if (!isService(access.opened)) TenantAuth.requireInside(access);
-        return json(ReachOps.which(context, idsOf(await readObject(request))));
+        const caller = isService(access.opened)
+          ? null
+          : TenantAuth.standingOf(access, TenantAuth.requireInside(access));
+        return json(
+          ReachOps.which(context, idsOf(await readObject(request)), caller),
+        );
       }
       case "GET /reach/members": {
         // auth's `members` pages an org's owners to deliver its account notices.
