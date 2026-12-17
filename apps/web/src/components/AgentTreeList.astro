@@ -19,6 +19,7 @@
  */
 import Time from "./Time.astro";
 import type { TeamAgent, TeamNode } from "../lib/account/team";
+import { UNHEARD } from "../lib/account/agent-state";
 import { accountPath, agentShown, issuePath, plural } from "../lib/format";
 import { usdDown } from "../lib/money";
 import { issueFilePath } from "../lib/record";
@@ -36,9 +37,10 @@ interface Props {
 }
 const { nodes, owner, landed = new Map<number, number>(), full = false, top = false } = Astro.props;
 
-type Mark = "working" | "idle" | "stopped" | "revoked";
+type Mark = "working" | "idle" | "unheard" | "stopped" | "revoked";
 /** The mark's shape and the state in words, where it isn't simply working. */
-function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean } {
+/** `alarm`: the word in danger color (stopped, out of budget); `attention`: in attention color (hasn't heard you). */
+function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean | "attention" } {
   if (a.revoked) return { mark: "revoked", word: "revoked", alarm: false };
   const s = a.standing;
   switch (s.state) {
@@ -48,7 +50,8 @@ function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean }
     case "stopping": return { mark: "idle", word: "stopping", alarm: false };
     case "none": return { mark: s.why !== null ? "stopped" : "idle", word: s.why !== null ? "stopped" : "not running", alarm: s.why !== null };
     case "exhausted": return { mark: "stopped", word: "budget spent", alarm: true };
-    case "unheard": return { mark: "stopped", word: "hasn't heard you", alarm: true };
+    // Running, but nothing takes what's sent to it: attention, not a stop (agent-state.ts's word).
+    case "unheard": return { mark: "unheard", word: UNHEARD.toLowerCase(), alarm: "attention" };
     case "stopped": return { mark: "stopped", word: (s.label ?? "stopped").toLowerCase(), alarm: true };
   }
 }
@@ -71,7 +74,7 @@ const underHref = (login: string) => `/agents/tree?${new URLSearchParams({ under
           <span class:list={["at-mark", "dot", `at-${l.mark}`]} aria-hidden="true"></span>
           <p class="at-who">
             <a class:list={["at-name", { "at-gone": a.revoked }]} href={accountPath(a.login, "agent")} title={a.login}>{agentShown(a.login, owner)}</a>
-            {l.word !== null ? <span class:list={["at-state", { "at-alarm": l.alarm }]}>{l.word}</span> : <span class="sr-only">working</span>}
+            {l.word !== null ? <span class:list={["at-state", { "at-alarm": l.alarm === true, "at-attention": l.alarm === "attention" }]}>{l.word}</span> : <span class="sr-only">working</span>}
           </p>
           <p class="at-fig">
             {n > 0 && <span class="at-landed">{n} landed</span>}
@@ -183,6 +186,7 @@ const underHref = (login: string) => `/agents/tree?${new URLSearchParams({ under
   .at-working { background: var(--fg-success); }
   .at-idle { background: var(--bg-canvas); border: 1.5px solid var(--fg-subtle); }
   .at-stopped { background: var(--fg-danger); border-radius: 2px; }
+  .at-unheard { background: var(--bg-canvas); border: 2.5px solid var(--fg-attention); }
   .at-revoked { background: var(--bg-canvas); border: 1.5px solid var(--fg-subtle); border-radius: 2px; }
   .at-who {
     grid-area: who;
@@ -204,6 +208,7 @@ const underHref = (login: string) => `/agents/tree?${new URLSearchParams({ under
   .at-gone { color: var(--fg-muted); }
   .at-state { color: var(--fg-subtle); font-size: var(--text-meta); white-space: nowrap; }
   .at-alarm { color: var(--fg-danger); }
+  .at-attention { color: var(--fg-attention); }
   .at-fig {
     grid-area: fig;
     align-self: start;
