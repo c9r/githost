@@ -323,6 +323,33 @@ const mod = {
   match: ["key", "session", "why"],
 } satisfies Fixture<Inbound.ModStartMessage, Session.ModStart>;
 
+/** Someone who couldn't start the agent by hand assigns it an issue: nothing starts, and they hear why. */
+const assign = {
+  name: "an assignment by someone who couldn't start the agent by hand starts nothing, saying why",
+  method: "POST",
+  route: "/session/assign",
+  path: "/session/assign",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "assign-start", for: "agent" },
+  body: {
+    kind: "assign-start",
+    key: "a977.12",
+    agentId: ACCOUNTS.agent,
+    repo: { repoId: 977, tenantId: ACCOUNTS.person, name: "mona/site" },
+    issue: 7,
+    pull: false,
+    by: { id: ACCOUNTS.stranger, kind: "user", login: "octo" },
+    at: 0,
+  },
+  status: 200,
+  answer: {
+    key: "a977.12",
+    session: null,
+    why: "octo can't start mona/scout: only its owner, an owner of its organization, or someone in its chain can",
+  },
+  match: ["key", "session", "why"],
+} satisfies Fixture<Inbound.AssignStartMessage, Session.ModStart>;
+
 /** The agent tells its person owner it's asleep on r1 (fixtures.test.ts places r1 first). */
 const listed = {
   name: "an agent tells its owner its compact state, usage, budget and goal",
@@ -955,6 +982,7 @@ const SESSION_FIXTURES = {
   removeStranger,
   wakeCheck,
   mod,
+  assign,
   listed,
   sessionToken,
   ends,

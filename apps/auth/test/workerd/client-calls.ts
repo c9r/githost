@@ -726,6 +726,14 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.startByMod(access, ref, f.body);
   },
+  "POST /session/assign": (
+    f: Fixture<Inbound.AssignStartMessage, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.startByAssign(access, ref, f.body);
+  },
   "POST /session/heard": (
     f: Fixture<Session.HeardBody, unknown>,
     sent: Sent[],
