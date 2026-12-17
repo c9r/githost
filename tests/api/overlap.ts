@@ -1,7 +1,7 @@
 // Overlap and watches (V3; apps/repo/src/overlap/, docs/api/record.md "Overlaps"), end to end
 // through real git pushes on a real serve: two agents change one file on two branches; the second
 // push prints the overlap (`remote:` lines naming who, which branch, which pull request, how long
-// ago); both agents get collab.overlap in their notifications (reason subscribed); GET …/overlaps
+// ago); the feed records it once and nobody's notifications hear of it; GET …/overlaps
 // and the pull request page show it; merging the pull request removes its rows; a change to
 // AGENTS.md on the default branch reaches the agents with open work; a pull request into a branch
 // other than main is measured against that base. The push's subrequests are a push's without
@@ -131,13 +131,13 @@ export async function overlap(t: Helpers) {
   };
   const inbox = (a: { token: string }) =>
     ok<Thread[]>("GET", "/api/v3/notifications?all=true", as(a));
-  /** `who`'s collab.overlap thread about its own branch (each side has its own, with its own ref). */
-  const overlapThread = (own: string) => (l: Thread[]) =>
-    l.find(
+  /** `a`'s notifications about an overlap in this repository: none since overlaps stopped being notifications. */
+  const overlapThreads = async (a: { token: string }) =>
+    (await inbox(a)).filter(
       (x) =>
         x.repository?.full_name === `acceptance/${R}` &&
-        x.subject.url === null &&
-        x.subject.html_url.endsWith(`/acceptance/${R}/overlaps?ref=${own}`),
+        (/ also changed on /.test(x.subject.title) ||
+          x.subject.html_url.includes(`/acceptance/${R}/overlaps?ref=`)),
     );
 
   // pia changes src/geo.ts on pia/fix and opens a pull request; quin changes it on quin/fix.
@@ -176,12 +176,12 @@ export async function overlap(t: Helpers) {
     },
   );
 
-  // Who, for whom and how long ago: what the old gateway's lines and notices said, and the
+  // Who, for whom and how long ago: what the old gateway's lines said, and the
   // system's (docs/api/overlaps.md) don't. Its own check, so the lines' other facts above and below
   // are asserted whatever this one says.
   let botPush = "";
   await check(
-    "overlap: the push's lines and the notice name the agent, its owner, and how long ago",
+    "overlap: the push's lines name the agent, its owner, and how long ago",
     async () => {
       expect(
         new RegExp(
@@ -191,45 +191,13 @@ export async function overlap(t: Helpers) {
         ).test(second),
         `second push's output: ${second}`,
       );
-      const find = overlapThread("quin/fix");
-      const th = find(
-        await poll(
-          () => inbox(quin),
-          (l) => find(l) !== undefined,
-          "quin's collab.overlap",
-        ),
-      )!;
-      expect(
-        /^src\/geo\.ts also chang/.test(th.subject.title),
-        `the notice's title: ${th.subject.title}`,
-      );
     },
   );
 
   await check(
-    "overlap: both agents get collab.overlap (reason subscribed), once",
+    "overlap: the feed records it, and neither agent's notifications hear of it",
     async () => {
-      // Each in its own words: its subject names the other branch and links its own ref's overlaps.
-      for (const [a, own, other] of [
-        [pia, "pia/fix", "quin/fix"],
-        [quin, "quin/fix", `pia/fix (pull request #${pr.number})`],
-      ] as [Account, string, string][]) {
-        const find = overlapThread(own);
-        const th = find(
-          await poll(
-            () => inbox(a),
-            (l) => find(l) !== undefined,
-            `${a.name}'s collab.overlap`,
-          ),
-        );
-        eq(th!.reason, "subscribed", `${a.name}'s reason`);
-        expect(
-          th!.subject.title.startsWith("src/geo.ts also changed") &&
-            th!.subject.title.endsWith(` on ${other}`),
-          `${a.name}'s title: ${th!.subject.title}`,
-        );
-      }
-      // In the feed too, where people see it.
+      // In the feed, where people see it.
       const f = await poll(
         () =>
           ok<Feed>(
@@ -245,6 +213,16 @@ export async function overlap(t: Helpers) {
         JSON.stringify(e).includes("src/geo.ts"),
         `feed row: ${JSON.stringify(e).slice(0, 300)}`,
       );
+      // Its feed row is written in the fold's transaction, where a notice would have been put:
+      // by now any would be on its way, and none is (platform-lead, 2026-12-17).
+      for (const a of [pia, quin]) {
+        const told = await overlapThreads(a);
+        eq(
+          told.length,
+          0,
+          `${a.name}'s notifications: ${JSON.stringify(told.map((x) => x.subject.title))}`,
+        );
+      }
     },
   );
 
@@ -446,7 +424,7 @@ export async function overlap(t: Helpers) {
   );
 
   await check(
-    "overlap: two agents of one person: the second hears at push, both are named in the event, the person gets nothing",
+    "overlap: two agents of one person: the second hears at push, both are named in the event, nobody's notifications hear of it",
     async () => {
       const out = await branch("bot2/fix", bot2, ["src/geo.ts"]);
       // The line names the newest other push to the file; the API lists them all, bot/fix among them.
@@ -479,22 +457,17 @@ export async function overlap(t: Helpers) {
         (r) => r.events.some(pair),
         "bot/fix and bot2/fix's collab.overlap",
       );
-      // One event, one feed row for the pair. The feed doesn't name who is told, so that is read
-      // from the inboxes: both agents have a thread of their own (below), and ana none.
+      // One event, one feed row for the pair, and no notice to either agent or to their person.
       const ev = f.events.filter(pair);
       eq(ev.length, 1, "one overlap.found for the pair");
-      await poll(
-        () => inbox(bot),
-        (l) => overlapThread("bot/fix")(l) !== undefined,
-        "bot's collab.overlap thread",
-      );
-      // Nothing for ana is an absence, so wait for the event's delivery first: once bot2's thread is
-      // in, the event has gone through the notify queues, and anything it meant for ana with it.
-      await poll(
-        () => inbox(bot2),
-        (l) => overlapThread("bot2/fix")(l) !== undefined,
-        "bot2's collab.overlap thread",
-      );
+      for (const a of [bot, bot2]) {
+        const told = await overlapThreads(a);
+        eq(
+          told.length,
+          0,
+          `${a.name}'s notifications: ${JSON.stringify(told.map((x) => x.subject.title))}`,
+        );
+      }
       const mine = (
         await ok<Thread[]>("GET", "/api/v3/notifications?all=true", as(ana))
       ).filter((x) => x.repository?.full_name === `acceptance/${R}`);
