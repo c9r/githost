@@ -1558,9 +1558,17 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
       who: number,
     ): Promise<{ status: number; body?: unknown }> => {
       const seal = await testSeal({
-        iss: "auth",
-        key: TEST_KEYS.authPrivate,
-        sub: user(who),
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: {
+          kind: "service",
+          purpose: "collab",
+          on: await testSeal({
+            iss: "auth",
+            key: TEST_KEYS.authPrivate,
+            sub: user(who),
+          }),
+        },
       });
       const res = await stub.fetch("https://repo/spend" + query, {
         headers: { Authorization: "Bearer " + seal },
@@ -1601,5 +1609,18 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
     expect((await read("?number=1&path=x", OWNER)).status).toBe(400);
     // Someone who can't read this private repository learns nothing of it.
     expect((await read("", 4242)).status).toBe(404);
+    // Only a front's page reads it: the rows are unfiltered, so never on the caller's own credential.
+    const own = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: user(OWNER),
+    });
+    expect(
+      (
+        await stub.fetch("https://repo/spend", {
+          headers: { Authorization: "Bearer " + own },
+        })
+      ).status,
+    ).toBe(401);
   });
 });
