@@ -6707,6 +6707,7 @@ mod fill_tests {
         // CI's one loaded core the packs' threads start more than a round trip apart (12 of 16,
         // run 674). Half of them is still twice what the waves allowed.
         let most = peak.1.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(n / 2 > 4, "too few packs for half of them to tell a wide fill from waves of 4");
         assert!(most >= n / 2, "{most} gets in flight at once for {n} packs");
         std::fs::remove_dir_all(&root).ok();
     }
