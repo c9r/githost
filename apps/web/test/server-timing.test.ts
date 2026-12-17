@@ -3,13 +3,14 @@
 // slow is then read in their own browser, signed in as them (program#392 item 2).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Budget, serverTiming, TIMED } from "../src/lib/budget.ts";
+import { Budget, serverTiming, TIMED, timingLine } from "../src/lib/budget.ts";
 import { timedEnv } from "../src/lib/services/timed.ts";
 
 void test("names the slowest calls first, then how many more and their time", () => {
   const took = Array.from({ length: TIMED + 2 }, (_, i) => ({
     what: `TenantDomain /x/${String(i)}`,
     ms: i,
+    at: 0,
   }));
   const header = serverTiming(900, took);
   const entries = header.split(", ");
@@ -24,7 +25,9 @@ void test("names the slowest calls first, then how many more and their time", ()
 });
 
 void test("keeps a header's quoting safe whatever a path holds", () => {
-  const header = serverTiming(5, [{ what: 'RepoDomain /a"b\\c/é', ms: 2 }]);
+  const header = serverTiming(5, [
+    { what: 'RepoDomain /a"b\\c/é', ms: 2, at: 0 },
+  ]);
   assert.equal(header, 'total;dur=5, c1;desc="RepoDomain /abc/?";dur=2');
 });
 
@@ -48,4 +51,37 @@ void test("times each Durable Object's and service's call by binding and path, w
     budget.took.map((t) => t.what),
     ["TenantDomain /statuses/since", "AuthService /service/agents"],
   );
+});
+
+void test("a signed-in page's timing line lists each call by when it was asked, chrome included", async () => {
+  const budget = new Budget();
+  budget.began = Date.now() - 50;
+  // The chrome's identify, then two calls the page made together after it.
+  await budget.time("AccountDomain identify", () => Promise.resolve(1));
+  budget.timed("TenantDomain /feed/events", 30, budget.began + 20);
+  budget.timed("AuthService /agents", 10, budget.began + 21);
+  const line = JSON.parse(
+    timingLine(
+      {
+        route: "/",
+        status: 200,
+        viewer: { login: "c9r", kind: "user" },
+        headersMs: 60,
+        doneMs: 75,
+      },
+      budget.took,
+    ),
+  ) as { timing: string; route: string; calls: [string, number, number][] };
+  assert.equal(line.timing, "page");
+  assert.equal(line.route, "/");
+  // In the order asked, whichever answered first: the chrome's call (asked about 50 ms in) last.
+  assert.deepEqual(
+    line.calls.map((c) => c[0]),
+    [
+      "TenantDomain /feed/events",
+      "AuthService /agents",
+      "AccountDomain identify",
+    ],
+  );
+  assert.deepEqual(line.calls[0], ["TenantDomain /feed/events", 20, 30]);
 });

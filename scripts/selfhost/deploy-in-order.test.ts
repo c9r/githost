@@ -21,7 +21,7 @@ const broken: CfResult = {
 async function trial(...answers: CfResult[]) {
   const calls: string[] = [];
   const kept: string[] = [];
-  const message = await deployInOrder(
+  const stopped = await deployInOrder(
     ["a", "b", "c"].map((worker): Deploy => ({
       dir: ".",
       worker,
@@ -39,7 +39,11 @@ async function trial(...answers: CfResult[]) {
       },
     },
   );
-  return { calls: calls.join(""), kept: kept.join(""), message };
+  return {
+    calls: calls.join(""),
+    kept: kept.join(""),
+    message: stopped?.message ?? null,
+  };
 }
 
 void test("every Worker goes up once, in order", async () => {
@@ -75,7 +79,7 @@ void test("any other failure isn't tried again", async () => {
 void test("sign-in failing after an upload rolls back what went up, the last first, and stops", async () => {
   const calls: string[] = [];
   const back: string[] = [];
-  const message = await deployInOrder(
+  const stopped = await deployInOrder(
     ["a", "b", "c"].map((worker): Deploy => ({
       dir: ".",
       worker,
@@ -102,9 +106,12 @@ void test("sign-in failing after an upload rolls back what went up, the last fir
   );
   assert.equal(calls.join(""), "ab");
   assert.equal(back.join(""), "ba");
+  assert.ok(stopped !== undefined);
   assert.match(
-    message ?? "",
+    stopped.message,
     /after b's upload: GET \/api\/v3\/user, HTTP 401/,
   );
-  assert.match(message ?? "", /Never uploaded: c\./);
+  assert.match(stopped.message, /Never uploaded: c\./);
+  assert.equal(stopped.rolledBack, true);
+  assert.match(stopped.why, /after b's upload/);
 });
