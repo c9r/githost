@@ -4000,6 +4000,9 @@ const TENANTS: Record<
       { accountId: 103, role: "member", state: "pending" },
       { accountId: SCOUT, role: "member", state: "active" },
     ];
+    // Who the viewer (ada, the owner) is to the org, for the Projects tab's New project.
+    if (method === "GET" && url.pathname === "/projects/standing")
+      return json({ standing: "owner" });
     if (method === "POST" && url.pathname === "/reach/members/which") {
       const ids: unknown[] =
         typeof body === "object" &&
