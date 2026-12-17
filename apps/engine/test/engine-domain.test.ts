@@ -919,6 +919,78 @@ void describe("engine clients", () => {
     for (const k of [base, rest, baseRoots, indexOf(base), indexOf(rest)])
       await bucket.delete(`packs/${k}`);
 
+    // A whole cover re-headed from the stored packs (rehead.rs), as a flight: their entries under
+    // one header, nothing counted, which concat streams part by part and git takes strictly,
+    // holding what the counted whole cover did.
+    const prefix = `${REPO}/cover-1700000000007-rehead`;
+    const sources = [];
+    for (const key of [packKey, second]) {
+      const head = await bucket.head(`packs/${key}`);
+      assert.ok(head !== null);
+      sources.push({ key, bytes: head.size });
+    }
+    const re = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "cover-rehead",
+      job: {
+        kind: "cover",
+        rootsKey,
+        key: prefix + ".pack",
+        flight: { prefix, size: 8 << 20, sources },
+      },
+    });
+    assert.equal(re.status, 200, await re.clone().text());
+    const reReport = record((await report("cover-rehead")).result);
+    assert.equal(reReport.ok, true, JSON.stringify(reReport));
+    const rv = record(reReport.value);
+    assert.equal(rv.reheaded, true);
+    assert.equal(rv.objects, cv.objects, "the counted whole cover's objects");
+    const parted = record(rv.parted);
+    const reScope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second, prefix],
+      forget: [],
+    };
+    const reStreamed = await client("concat", {
+      grant: await grant("fetch", reScope),
+      scope: reScope,
+      packs: [{ prefix, parts: parted.parts, total: parted.total }],
+      objects: rv.objects,
+    });
+    assert.equal(reStreamed.status, 200, await reStreamed.clone().text());
+    assert.match(
+      indexPack(new Uint8Array(await reStreamed.arrayBuffer()), true),
+      /^[0-9a-f]{40}$/,
+    );
+    // Only the grant's packs, each once.
+    for (const [i, bad] of [
+      [{ key: `${REPO}/1700000000003-other.pack`, bytes: 100 }],
+      [sources[0], sources[0]],
+    ].entries())
+      assert.equal(
+        (
+          await client("startJob", {
+            grant: job,
+            scope,
+            objects: 0,
+            bytes: 0,
+            job_id: `cover-bad-rehead-${String(i)}`,
+            job: {
+              kind: "cover",
+              rootsKey,
+              key: prefix + ".pack",
+              flight: { prefix, size: 8 << 20, sources: bad },
+            },
+          })
+        ).status,
+        400,
+      );
+    for (const o of (await bucket.list({ prefix: `packs/${prefix}/` })).objects)
+      await bucket.delete(o.key);
+
     const merged = `${REPO}/1700000000002-merged.pack`;
     const repack = await client("startJob", {
       grant: job,

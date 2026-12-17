@@ -282,6 +282,12 @@ export async function readStanding(
     issueTitle: (number) =>
       [...open, ...closed].find((c) => c.number === number)?.title,
     unranked: open.length - standing.rows.length,
+    // Only the viewer's own: a teammate's agent at work elsewhere is theirs to keep track of.
+    away: standing.away.filter((a) =>
+      said.agents.some(
+        (x) => x.agentId === a.agentId && x.ownerId === s.viewerId,
+      ),
+    ),
     pending: board?.pending ?? false,
     pulls: ready,
     who,

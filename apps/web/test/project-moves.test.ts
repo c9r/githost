@@ -1,0 +1,245 @@
+// A Project view's writes as forms (lib/projects/moves.ts): a heading's key as the value a write
+// sets and back, a posted form read, and the outcome its redirect carries, Undo included.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  keyOfValue,
+  outcomeOf,
+  outcomeParam,
+  valueOfKey,
+  writeFormOf,
+  type Outcome,
+} from "../src/lib/projects/moves.ts";
+
+const form = (pairs: [string, string][]): FormData => {
+  const f = new FormData();
+  for (const [k, v] of pairs) f.append(k, v);
+  return f;
+};
+
+test("a key is the value a write sets, and a before value is its key again", () => {
+  assert.deepEqual(valueOfKey("none"), null);
+  assert.deepEqual(valueOfKey("f75ad846"), { raw: "f75ad846" });
+  assert.deepEqual(valueOfKey("t:a: b"), { text: "a: b" });
+  assert.deepEqual(valueOfKey("n:3.5"), { number: 3.5 });
+  assert.deepEqual(valueOfKey("d:2027-01-04"), { date: "2027-01-04" });
+  // From the issue itself: no Project write sets them.
+  for (const k of [
+    "u:7",
+    "l:bug",
+    "r:12",
+    "m:v1",
+    "y:Bug",
+    "p:12#3",
+    "all",
+    "n:x",
+  ])
+    assert.equal(valueOfKey(k), undefined, k);
+  // What a write's `before` holds, as Undo's form carries it: the same value again (an option's or
+  // an iteration's id read by the field's kind).
+  assert.deepEqual(valueOfKey(keyOfValue(null)), null);
+  assert.deepEqual(valueOfKey(keyOfValue({ optionId: "ab12cd34" })), {
+    raw: "ab12cd34",
+  });
+  assert.deepEqual(valueOfKey(keyOfValue({ iterationId: "0011aabb" })), {
+    raw: "0011aabb",
+  });
+  assert.deepEqual(valueOfKey(keyOfValue({ text: "x:y" })), { text: "x:y" });
+  assert.deepEqual(valueOfKey(keyOfValue({ number: 2 })), { number: 2 });
+  assert.deepEqual(valueOfKey(keyOfValue({ date: "2027-01-04" })), {
+    date: "2027-01-04",
+  });
+});
+
+test("op=move reads its place and values; one that says nowhere is refused", () => {
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "move"],
+        ["item", "4"],
+        ["expect", "1700"],
+        ["field", "2"],
+        ["after", ""],
+      ]),
+    ),
+    {
+      op: "move",
+      item: 4,
+      expect: 1700,
+      place: { at: "top" },
+      values: [],
+      field: 2,
+      undo: false,
+    },
+  );
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "move"],
+        ["item", "4"],
+        ["field", "2"],
+        ["to", "ab12cd34"],
+        ["laneField", "5"],
+        ["lane", "t:x"],
+      ]),
+    ),
+    {
+      op: "move",
+      item: 4,
+      expect: undefined,
+      place: undefined,
+      values: [
+        { fieldId: 2, key: "ab12cd34" },
+        { fieldId: 5, key: "t:x" },
+      ],
+      field: 2,
+      undo: false,
+    },
+  );
+  const bottom = writeFormOf(
+    form([
+      ["op", "move"],
+      ["item", "4"],
+      ["bottom", "9"],
+    ]),
+  );
+  assert.ok(
+    "op" in bottom && bottom.op === "move" && bottom.place?.at === "bottom",
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "move"],
+          ["item", "4"],
+          ["field", "2"],
+        ]),
+      ),
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "move"],
+          ["item", "4"],
+          ["after", "x"],
+        ]),
+      ),
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "move"],
+          ["item", "4"],
+          ["expect", "soon"],
+          ["after", ""],
+        ]),
+      ),
+  );
+});
+
+test("op=set reads roadmap-ux's value:<fieldId> fields; op=add needs a title", () => {
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "set"],
+        ["item", "4"],
+        ["expect", "9"],
+        ["value:2", ""],
+        ["value:3", "2027-01-04"],
+      ]),
+    ),
+    {
+      op: "set",
+      item: 4,
+      expect: 9,
+      values: [
+        { fieldId: 2, raw: null },
+        { fieldId: 3, raw: "2027-01-04" },
+      ],
+    },
+  );
+  // clear=1 clears every field the form names.
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "set"],
+        ["item", "4"],
+        ["value:2", "2027-01-04"],
+        ["value:3", "2027-02-01"],
+        ["clear", "1"],
+      ]),
+    ),
+    {
+      op: "set",
+      item: 4,
+      expect: undefined,
+      values: [
+        { fieldId: 2, raw: null },
+        { fieldId: 3, raw: null },
+      ],
+    },
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "set"],
+          ["item", "4"],
+        ]),
+      ),
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "set"],
+          ["item", "4"],
+          ["value:x", "1"],
+        ]),
+      ),
+  );
+  assert.ok(
+    "bad" in
+      writeFormOf(
+        form([
+          ["op", "add"],
+          ["title", "  "],
+        ]),
+      ),
+  );
+  assert.deepEqual(
+    writeFormOf(
+      form([
+        ["op", "add"],
+        ["title", " Draft "],
+        ["field", "2"],
+        ["v", "2:ab12cd34"],
+      ]),
+    ),
+    {
+      op: "add",
+      what: { draft: "Draft" },
+      values: [{ fieldId: 2, key: "ab12cd34" }],
+      field: 2,
+    },
+  );
+});
+
+test("an outcome survives its redirect's address, Undo and all", () => {
+  const o: Outcome = {
+    kind: "moved",
+    item: 4,
+    said: "Moved “A & B” to Done.",
+    undo: {
+      after: null,
+      expect: 1700,
+      values: [{ fieldId: 2, key: "t:a=b&c" }],
+    },
+  };
+  const q = new URLSearchParams({ done: outcomeParam(o) });
+  assert.deepEqual(outcomeOf(new URLSearchParams(q.toString())), o);
+  assert.equal(outcomeOf(new URLSearchParams("done=Saved")), undefined);
+  assert.equal(outcomeOf(new URLSearchParams("")), undefined);
+});
