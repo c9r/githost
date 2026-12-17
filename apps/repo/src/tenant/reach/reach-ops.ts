@@ -2215,28 +2215,32 @@ async function invitations(
     inviteeId === p.id || answered.agents.has(inviteeId);
   // A repository admin sees the repository's.
   const admin = new Map<number, boolean>();
-  const sees = (r: ReachSql.InvitationRow): boolean => {
-    if (owner || answers(r.inviteeId)) return true;
-    if (r.repoId === null) return false;
-    let is = admin.get(r.repoId);
+  const adminOf = (repoId: number): boolean => {
+    let is = admin.get(repoId);
     if (is === undefined) {
       // main's can(members:admin): admin, on a token and grant with administration:write.
       is =
-        TenantAuth.rankWithin(access, p, r.repoId, {
+        TenantAuth.rankWithin(access, p, repoId, {
           public: false,
           direct: true,
         }) >= ReachSql.rankOf("admin") &&
         TenantAuth.refusalWithin(
           access,
           p,
-          r.repoId,
+          repoId,
           "administration",
           "write",
         ) === null;
-      admin.set(r.repoId, is);
+      admin.set(repoId, is);
     }
     return is;
   };
+  const sees = (r: ReachSql.InvitationRow): boolean => {
+    if (owner || answers(r.inviteeId)) return true;
+    if (r.repoId === null) return false;
+    return adminOf(r.repoId);
+  };
+  const administers = owner || (q.repoId !== undefined && adminOf(q.repoId));
   const out: InvitationListed[] = [];
   const omitted = answered.omitted || asked.length < agents.length;
   // The org's own list (to join it) is its people's: to anyone outside with none of their own, 404.
@@ -2247,7 +2251,7 @@ async function invitations(
   for (const r of rows) {
     if (!sees(r)) continue;
     if (out.length === INVITATIONS_LISTED)
-      return { invitations: out, more: true, omitted };
+      return { invitations: out, more: true, omitted, administers };
     out.push({ ...toInvitation(r), answerable: answers(r.inviteeId) });
   }
   if (outside && out.length === 0) refuse(404, "not-found", "Not Found");
@@ -2263,7 +2267,7 @@ async function invitations(
     }) === 0
   )
     refuse(404, "not-found", "Not Found");
-  return { invitations: out, more: false, omitted };
+  return { invitations: out, more: false, omitted, administers };
 }
 
 /** `DELETE /reach/invitations/:inviteId`: revoke (who could invite), or decline (the invitee, or whoever answers for an invited agent). */
