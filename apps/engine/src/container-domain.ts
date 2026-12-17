@@ -174,7 +174,11 @@ class ContainerDomain extends DurableObject<EngineEnv> {
               kv.get<AgentImage>(IMAGE) ?? DEFAULT_AGENT_IMAGE,
             );
             this.image = image;
-            const { image: _image, ...options } = agentStart(
+            const {
+              image: _image,
+              containerSnapshot: _snapshot,
+              ...options
+            } = agentStart(
               image,
               env.RUNNER_GATEWAY,
               claude,
@@ -190,7 +194,11 @@ class ContainerDomain extends DurableObject<EngineEnv> {
               this.restoring = true;
               // Restoring it keeps it another 30 days.
               kv.put(SNAPSHOT, { ...kept, at: Date.now() } satisfies Snapshot);
-              console.log("container start: restoring", this.ctx.id.name, kept.id);
+              console.log(
+                "container start: restoring",
+                this.ctx.id.name,
+                kept.id,
+              );
               return { ...options, containerSnapshot: { id: kept.id } };
             }
             this.restoring = false;
@@ -236,7 +244,11 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     } catch (error) {
       if (this.restoring) {
         this.ctx.storage.kv.delete(SNAPSHOT);
-        console.error("container start: its snapshot didn't restore", this.ctx.id.name, error);
+        console.error(
+          "container start: its snapshot didn't restore",
+          this.ctx.id.name,
+          error,
+        );
       }
       throw error;
     }
