@@ -983,7 +983,7 @@ describe("starting", () => {
     });
     // Its maker hears, and its supervisors' timeline has it, as a start its runner refuses.
     expect(await makerHeard()).toEqual([
-      "mona/scout couldn't start: The queue is down",
+      "mona/scout didn't start: githost couldn't run it just now",
     ]);
     expect(await startMoments()).toEqual([
       { moment: "failed", why: "start", detail: "The queue is down" },
@@ -2853,7 +2853,7 @@ describe("a wake its runner refused", () => {
     // Whoever made it hears, once for as long as it's refused, and again only after it has run.
     const heard = async (): Promise<unknown[]> =>
       (await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person))).filter(
-        (s) => JSON.stringify(s.body).includes("couldn't be woken"),
+        (s) => JSON.stringify(s.body).includes("ran out of disk space"),
       );
     expect(await heard()).toMatchObject([
       {
@@ -2861,7 +2861,7 @@ describe("a wake its runner refused", () => {
         body: {
           reason: "account",
           subject: {
-            title: "mona/scout couldn't be woken: its machine's disk is full",
+            title: "mona/scout ran out of disk space",
           },
         },
       },
@@ -3201,7 +3201,7 @@ describe("a session's moments, for its supervisors", () => {
     expect(await toMaker()).toEqual([
       "mona/scout is waiting for its owner's Claude usage limit to reset, and carries on by itself then",
       "mona/scout is back at work",
-      "mona/scout couldn't be woken: Claude refused its last turn",
+      "mona/scout had its last turn refused by Claude",
       "mona/scout is back at work",
     ]);
   });
@@ -3281,7 +3281,7 @@ describe("a session's moments, for its supervisors", () => {
     ]);
     // Its maker heard the failure; being back is in the home's timeline, at no call.
     expect(await toMaker()).toEqual([
-      "mona/scout couldn't be woken: out of Claude usage",
+      "mona/scout is out of Claude usage",
     ]);
   });
 
@@ -3378,7 +3378,7 @@ describe("a session's moments, for its supervisors", () => {
       },
     ]);
     expect(await toMaker()).toEqual([
-      "mona/scout couldn't start: no machine was free to run it",
+      "mona/scout didn't start: githost couldn't run it just now",
     ]);
     // Starting one runs the agent's queue, which may deliver (and so drop) what came before.
     const second = await started();
@@ -3395,7 +3395,7 @@ describe("a session's moments, for its supervisors", () => {
       },
     ]);
     expect((await toMaker()).slice(1)).toEqual([
-      "mona/scout stopped without being asked: lost contact with its machine",
+      "mona/scout stopped without being asked",
     ]);
     // Its runner refuses a wake: failed, said once.
     const third = await started();

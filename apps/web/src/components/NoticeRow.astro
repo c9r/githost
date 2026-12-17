@@ -15,6 +15,7 @@ import Time from "./Time.astro";
 import Who from "./Who.astro";
 import * as Inbox from "../lib/inbox/read";
 import { notificationsPath } from "../lib/format";
+import { askOf } from "../lib/inbox/subject";
 
 interface Props {
   thread: Inbox.Thread;
@@ -126,6 +127,8 @@ const label =
       : t.subject.title;
 const ids = [t, ...also].slice(0, DONE_AT_ONCE).map((x) => x.id).join(",");
 const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
+/** The one act a notice about an agent asks, as a button beside it: it opens what the title opens. */
+const ask = t.repository === null ? askOf(t.subject) : undefined;
 ---
 <li class:list={["nt-row", { unread: t.unread }]}>
   <span class="n-kind" aria-hidden="true"><Icon name={icon} /></span>
@@ -141,6 +144,7 @@ const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
     </p>
   </div>
   <div class="n-actions">
+    {ask !== undefined && <Button href={href} size="sm" class="n-ask" aria-label={`${ask}: ${label}`}>{ask}</Button>}
     <form method="post" action={back}>
       <input type="hidden" name="action" value="done" />
       <input type="hidden" name="id" value={ids} />
@@ -250,6 +254,9 @@ const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
   .n-actions {
     display: flex;
     gap: var(--space-1);
+  }
+  .n-actions :global(.n-ask) {
+    white-space: nowrap;
   }
   .n-actions form {
     margin: 0;

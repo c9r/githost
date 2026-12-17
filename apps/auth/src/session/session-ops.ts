@@ -1567,18 +1567,14 @@ async function failPrepare(
     await tellMaker(
       access,
       agent,
-      agent.login +
-        failedWords(
-          " couldn't start" +
-            (session.cause === null
-              ? ""
-              : " (hook " +
-                session.cause.hook +
-                " in " +
-                session.cause.repo.name +
-                " asked)"),
-          moment.detail,
-        ),
+      failure(
+        agent,
+        "start",
+        moment.detail,
+        session.cause === null
+          ? undefined
+          : "hook " + session.cause.hook + " in " + session.cause.repo.name,
+      ),
       "ended",
       now,
     );
@@ -2892,8 +2888,7 @@ async function tellWakeRefused(
   await tellMaker(
     access,
     agent,
-    agent.login +
-      failedWords(" couldn't be woken", why.replace(/^failed: /, "")),
+    failure(agent, "wake", why.replace(/^failed: /, "")),
     "wake-refused",
     now,
   );
@@ -3085,7 +3080,7 @@ const AGENTS_PAGE = "/agents";
 async function tellMaker(
   access: RunnerAccess,
   agent: Account.BotDef,
-  title: string,
+  title: string | Line,
   kind: string,
   now: number,
   fold?: Fold,
@@ -3101,34 +3096,66 @@ async function tellMaker(
 /** What tellAbout says that asks nothing of a person: it reaches them as information. */
 const INFORMATION: ReadonlySet<string> = new Set(["resumed", "waiting"]);
 
-/**
- * What went wrong after the agent's name, in plain words: " couldn't start: its machine isn't signed
- * in to Claude", or " couldn't fetch its repository" where the cause says it whole.
- */
-function failedWords(what: string, detail: string | null): string {
-  if (detail === null) return what;
-  const plain = Ending.plainWhy(detail);
-  if (plain === null) return what + ": " + detail;
-  // "couldn't start: couldn't read its role" says it twice: the cause alone says it.
-  return (what === " couldn't start" || what === " couldn't be woken") &&
-    plain.startsWith("couldn't")
-    ? " " + plain
-    : what + ": " + plain;
+/** A line about an agent, and the page its one act is on, when that isn't the agent's page. */
+interface Line {
+  readonly title: string;
+  readonly url: string;
 }
+
+/**
+ * What went wrong, told to whoever answers for the agent: one line in plain words, opening its one
+ * act (program#393). "scout can't use your Claude login" opens the Claude login to sign it in again;
+ * "scout ran out of budget", its fund box; a cause of githost's own, or one nobody named, "planner
+ * didn't start: githost couldn't run it just now", its start. The runner's own text never reaches
+ * the line: it stays on the agent's session.
+ */
+function failure(
+  agent: Account.BotDef,
+  what: "start" | "wake" | "stopped",
+  detail: string | null,
+  /** Who asked for the start, when it wasn't a person: "hook triage in mona/site". */
+  asker?: string | undefined,
+): Line {
+  const told = Ending.toldOf(detail ?? "");
+  const page = agentPage(agent.login);
+  const url =
+    told.act === "login"
+      ? CLAUDE_LOGIN_PAGE
+      : told.act === "fund"
+        ? page + "?tab=sessions&fund=1#fund"
+        : told.act === "billing"
+          ? "/settings/billing"
+          : page + "?tab=sessions&start=1";
+  const asked = asker === undefined ? "" : " (" + asker + " asked)";
+  if (told.words !== null)
+    return { title: agent.login + " " + told.words + asked, url };
+  const title =
+    what === "stopped"
+      ? agent.login + " stopped without being asked"
+      : agent.login +
+        (what === "start" ? " didn't start" : " didn't wake") +
+        asked +
+        ": githost couldn't run it just now";
+  return { title, url };
+}
+
+/** Where a person signs their Claude login in for their agents (settings/runners, #116's door). */
+const CLAUDE_LOGIN_PAGE = "/settings/runners#claude";
 
 /** One delivery to `to` about the agent: its maker, or the agent itself (1); a failure is logged. */
 async function tellAbout(
   access: RunnerAccess,
   agent: Account.BotDef,
   to: number,
-  title: string,
+  said: string | Line,
   kind: string,
   now: number,
   fold?: Fold,
 ): Promise<void> {
   const { context } = access;
   const toAgent = isAgentId(to);
-  const url = agentPage(agent.login);
+  const { title, url } =
+    typeof said === "string" ? { title: said, url: agentPage(agent.login) } : said;
   try {
     const token = await signService({
       keys: context.env.SERVICE_KEYS,
@@ -3520,20 +3547,18 @@ async function sessionMoved(
     await tellMaker(
       access,
       context.entity,
-      context.entity.login +
-        failedWords(
-          moment.why === "start"
-            ? " couldn't start"
-            : " stopped without being asked",
-          moment.detail,
-        ),
+      failure(
+        context.entity,
+        moment.why === "start" ? "start" : "stopped",
+        moment.detail,
+      ),
       "ended",
       now,
       // One runner's report that ended several sessions at once: their maker hears one line.
       moment.why === "runner-lost" && body.incident !== undefined
         ? {
             incident: body.incident,
-            many: "{n} of your agents stopped at once, without being asked: their machine ended them",
+            many: "{n} of your agents stopped at once, without being asked: githost couldn't keep them running",
           }
         : undefined,
     );

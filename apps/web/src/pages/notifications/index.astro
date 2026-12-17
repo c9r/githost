@@ -173,6 +173,9 @@ function fold(list: readonly Inbox.Thread[]): [Inbox.Thread, Inbox.Thread[]][] {
   }
   return [...lines.values()];
 }
+/** The lines each section shows, and so counts: a folded line counts once. */
+const readyLines = fold(ready);
+const infoLines = fold(info);
 
 /** The UI names acceptance repositories by their bare name (lib/format.ts). */
 const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full);
@@ -247,10 +250,10 @@ const self = here();
         <section class="nt-group nt-ready" aria-labelledby="g-ready">
           <div class="nt-group-head">
             <h2 id="g-ready">Ready for you</h2>
-            <span class="nt-group-n">{ready.length}</span>
+            <span class="nt-group-n">{readyLines.length}</span>
           </div>
           <ul class="nt-rows">
-            {fold(ready).map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} />)}
+            {readyLines.map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} />)}
           </ul>
         </section>
       )}
@@ -287,10 +290,10 @@ const self = here();
         <section class="nt-group" aria-labelledby="g-info">
           <div class="nt-group-head">
             <h2 id="g-info">{ready.length > 0 ? "For your information" : "Where you take part"}</h2>
-            <span class="nt-group-n">{info.length}</span>
+            <span class="nt-group-n">{infoLines.length}</span>
           </div>
           <ul class="nt-rows">
-            {fold(info).map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} mutable={t.repository !== null} />)}
+            {infoLines.map(([t, also]) => <NoticeRow thread={t} also={also} back={self} whose={whose} short={short} mutable={t.repository !== null} />)}
           </ul>
         </section>
       )}

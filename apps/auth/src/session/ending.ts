@@ -204,23 +204,55 @@ function sentence(
   }
 }
 
-/** Causes whose sentence says no more than "it failed": the runner's own words say more. */
-const UNSAID: ReadonlySet<Cause> = new Set([
-  "start-failed",
-  "wake-refused",
-  "ended",
-]);
+/** The one act a failure told to a person asks: start it again, sign in, fund it, or look at billing. */
+type Act = "start" | "login" | "fund" | "billing";
+
+/** A failure as a person is told it (a notice to whoever answers for the agent): its words and its act. */
+interface Told {
+  /**
+   * What went wrong, lower case, after the agent's name ("couldn't fetch its repository"); null when
+   * it was githost's own failure, or one this table doesn't know: the line then says githost
+   * couldn't run it, and the runner's own text stays on the agent's session (program#393).
+   */
+  readonly words: string | null;
+  readonly act: Act;
+}
 
 /**
- * What a runner's text says went wrong, in plain words ("its machine isn't signed in to Claude"),
- * for a line a person reads (a notice to whoever answers for the agent); null when the text names
- * no cause this table knows, and its own words are all there is.
+ * What a person is told of each cause, in words without lease, container or machine in them. A
+ * Claude login and a spent budget are theirs to put right; what githost failed at (no runner took
+ * it, contact lost) is githost's, said once in the line's own words.
  */
-function plainWhy(text: string): string | null {
+const TOLD: Readonly<Record<Cause, Told>> = {
+  "stopped": { words: null, act: "start" },
+  "stop-unconfirmed": { words: null, act: "start" },
+  "retired": { words: null, act: "start" },
+  "revoked": { words: "its access was revoked", act: "start" },
+  "renewed": { words: null, act: "start" },
+  "budget": { words: "ran out of budget", act: "fund" },
+  "claude-limit": { words: "is out of Claude usage", act: "start" },
+  "machine-lost": { words: null, act: "start" },
+  "fetch-failed": { words: "couldn't fetch its repository", act: "start" },
+  "role-unread": { words: "couldn't read its role", act: "start" },
+  "no-machine": { words: null, act: "start" },
+  "machine-minutes": { words: "has used up its owner's runner minutes", act: "billing" },
+  "never-taken": { words: null, act: "start" },
+  "claude-login": { words: "can't use your Claude login", act: "login" },
+  "disk-full": { words: "ran out of disk space", act: "start" },
+  "memory-failed": { words: "couldn't restore or save its memory", act: "start" },
+  "turn-failed": { words: "had its last turn refused by Claude", act: "start" },
+  "wake-refused": { words: null, act: "start" },
+  "start-failed": { words: null, act: "start" },
+  "ended": { words: null, act: "start" },
+};
+
+/**
+ * What a runner's text says went wrong, as a person is told it; githost's own words and a start
+ * again when the text names no cause this table knows. Raw text never reaches the line.
+ */
+function toldOf(text: string): Told {
   const cause = causeOfText(text);
-  return cause === null || UNSAID.has(cause)
-    ? null
-    : sentence(cause, null, text, cause === "claude-limit");
+  return cause === null ? { words: null, act: "start" } : TOLD[cause];
 }
 
 function nextOf(cause: Cause, waking: boolean): Next {
@@ -407,7 +439,7 @@ function momentEnding(m: MomentFacts): Ending | null {
   }
 }
 
-export type { Cause, Ending, EndingFacts, MomentFacts, Next };
+export type { Act, Cause, Ending, EndingFacts, MomentFacts, Next, Told };
 export {
   CAUSES,
   FOLD_AT,
@@ -419,5 +451,5 @@ export {
   folds,
   isCause,
   momentEnding,
-  plainWhy,
+  toldOf,
 };

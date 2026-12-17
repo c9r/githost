@@ -11,7 +11,7 @@ import {
   endingOf,
   folds,
   momentEnding,
-  plainWhy,
+  toldOf,
 } from "../src/session/ending.ts";
 
 const ended = (endedWhy: string, by: string | null = null): EndingFacts => ({
@@ -298,16 +298,26 @@ void describe("ending: who ended it", () => {
 });
 
 void describe("ending: a runner's text in a notice, in plain words", () => {
-  void it("says the cause it names, and nothing for one it doesn't", () => {
-    assert.equal(
-      plainWhy("claude: not logged in on this machine"),
-      "its machine isn't signed in to Claude",
-    );
-    assert.equal(
-      plainWhy("its last turn failed: You've hit your weekly limit"),
-      "out of Claude usage",
-    );
-    assert.equal(plainWhy("The queue is down"), null);
+  void it("says the person's causes with their act, and githost's own in its words", () => {
+    assert.deepEqual(toldOf("claude: not logged in on this machine"), {
+      words: "can't use your Claude login",
+      act: "login",
+    });
+    assert.deepEqual(toldOf("its last turn failed: You've hit your weekly limit"), {
+      words: "is out of Claude usage",
+      act: "start",
+    });
+    assert.deepEqual(toldOf("never started: no runner took it"), { words: null, act: "start" });
+    assert.deepEqual(toldOf("The queue is down"), { words: null, act: "start" });
+  });
+  void it("never says lease, container or machine", () => {
+    for (const text of [
+      "every container is in use",
+      "has used 3,000 minutes",
+      "disk is full",
+      "lost: stopped reporting",
+    ])
+      assert.doesNotMatch(toldOf(text).words ?? "", /lease|container|machine/i);
   });
 });
 
