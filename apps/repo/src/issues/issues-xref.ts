@@ -317,6 +317,7 @@ async function outStep(
             context.entity.visibility === "public"
               ? { title: message.source.title, sentence: r.sentence }
               : undefined,
+          authorId: message.by.accountId,
         },
       };
       QueueSql.enqueue(context.sql, send, {
@@ -396,6 +397,11 @@ function received(
           payload: {
             sourceRepoId: source.repoId,
             sourceNumber: source.number,
+            // Who wrote it, when they aren't the event's actor (another repository's): they
+            // aren't told of their own words (notify-record.ts).
+            ...(by === null && source.authorId !== undefined
+              ? { authorId: source.authorId }
+              : {}),
             from: here
               ? "here"
               : source.said === undefined

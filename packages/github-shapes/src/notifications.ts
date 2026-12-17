@@ -401,6 +401,9 @@ const TIERS: Readonly<Record<string, Tier>> = {
   budget: "ready_for_you",
   invitation: "ready_for_you",
   delegated: "ready_for_you",
+  // A failure in something the reader answers for: an agent stopped, a budget spent, a database near
+  // its cap (program#393 journey 5).
+  account: "ready_for_you",
   // A build of the reader's own work failed.
   ci_activity: "ready_for_you",
   comment: "in_it",
@@ -411,6 +414,25 @@ const TIERS: Readonly<Record<string, Tier>> = {
   watch: "in_it",
   hook: "in_it",
 };
+
+/**
+ * Where a subject was mentioned, as a line says it: the issue by its number and title, never the
+ * sentence's raw Markdown, and "another repository's" when it isn't this one (program#393 walk).
+ */
+export function referencedWords(
+  c: Extract<ChangeFacts, { readonly kind: "referenced" }>,
+): string {
+  if (c.from === "private") return "mentioned in a private repository";
+  const where = c.from === "here" ? "" : "another repository's ";
+  const title = c.title.replace(/\s+/g, " ").trim();
+  return (
+    "mentioned in " +
+    where +
+    "#" +
+    String(c.number) +
+    (title === "" ? "" : " “" + title + "”")
+  );
+}
 
 /** A reason's tier; a reason not named here is machinery. */
 export const tierOf = (reason: string): Tier => TIERS[reason] ?? "machinery";
@@ -841,9 +863,7 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
     case "mentioned":
       return reason === "mention" ? undefined : "you were mentioned";
     case "referenced":
-      return c.from === "private"
-        ? "mentioned in a private repository"
-        : "mentioned in #" + String(c.number) + ": " + c.words;
+      return referencedWords(c);
     case "edited":
       return EDITED[c.field];
     case "state":

@@ -19,6 +19,8 @@ interface CrossRefSource {
    * target records only that it was named, which its readers see (issues-xref.ts).
    */
   readonly said: CrossRefSaid | undefined;
+  /** Who wrote the mention: they aren't told of their own words at the target. */
+  readonly authorId?: number;
 }
 
 interface CrossRefsPort {

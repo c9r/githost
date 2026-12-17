@@ -334,6 +334,9 @@ function parseCrossReference(body: unknown): CrossRefsPort.Source {
       b["said"] === undefined || b["said"] === null
         ? undefined
         : parseSaid(b["said"]),
+    ...(b["authorId"] === undefined
+      ? {}
+      : { authorId: id(b["authorId"], "authorId") }),
   };
 }
 

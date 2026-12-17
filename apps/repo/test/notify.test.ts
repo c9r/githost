@@ -350,6 +350,38 @@ describe("notify at ingest: the recorder", () => {
     expect(told(late?.puts ?? [])["inbox:" + String(AGENT)]).toBeUndefined();
   });
 
+  it("doesn't tell whoever wrote another repository's mention of an issue of their own words (program#393)", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const b = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "One server runs it" }, mentions: [] },
+        T0,
+      ).number;
+      IssuesSql.subscribe(sql, b, [AGENT], "status", T0);
+      const before = EventsSql.lastSeq(sql);
+      IssuesXref.received(
+        access.context,
+        b,
+        {
+          repoId: 77,
+          number: 5,
+          isPull: false,
+          said: { title: "Billing", sentence: "See #1." },
+          authorId: PERSON,
+        },
+        T0 + 1,
+      );
+      return recordAll(access, before);
+    });
+    const x = out.find((e) => e.type === "issues.cross_referenced");
+    // The issue's author wrote the mention elsewhere: only the agent subscribed hears it.
+    expect(told(x?.puts ?? [])).toEqual({
+      ["inbox:" + String(AGENT)]: "subscribed",
+    });
+  });
+
   it("quotes a comment by its author, and the passage that mentions someone, from the row", async () => {
     const out = await withCollab((access) => {
       const sql = access.context.sql;
