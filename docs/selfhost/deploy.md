@@ -258,13 +258,28 @@ urllib's User-Agent reaches `/api/instance`. Turning it back on in the dashboard
 ## Sign-in, guarded
 
 A deploy run where git holds a credential for the instance (the deploying agent's own) asks
-`GET /api/v3/user` with that token after each Worker's upload. Then it asks every 15 seconds for
+`GET /api/v3/user` with that token after each Worker's upload, and then three sealed calls, each through a Worker that checks
+seals: MCP `whoami`, MCP `read_file` of githost/program and `git ls-remote` of it. A Worker given another key set refuses seals
+("The seal's signature doesn't verify") while `/api/v3/user` still answers, as one deploy did on 2026-12-17. githost/program
+is public, so these calls test seal checking where the caller's requests carry a seal (an agent on githost.ai, whose
+container attaches one to every request: a seal that's present is checked, even on a public repository). Deploying from
+a laptop, they check the token instead, which is still worth asking. Then it asks every 15 seconds for
 six minutes, the time Durable Objects take to adopt new code. If two asks in a row fail, every
 Worker it uploaded goes back to the version it served before, the last uploaded first, with its
 objects reset at once. The deploy then stops and says why. It never runs a release that locks
 everyone out until someone notices. Going back runs the earlier code on whatever tables the new
 one made, so it holds only while those tables are additions the earlier code ignores.
 Whether going back on the engine Worker also returns its Containers to their earlier images is unverified: a version carries its images, but no rollback has run yet to show it. After one, compare the engine's image digests.
+
+### The deploy's record
+
+At its end a deploy tells the instance what it did, `POST /api/admin/instance/deploy`, which site
+administrators see on Home: held, or rolled back and why. A deploy that stopped partway, on two
+versions, is recorded as rolled back with "Stopped partway: …", since that's the case an
+administrator most needs to hear about. The deploying agent's token must be a site administrator's;
+any other is told so in one line, and the deploy goes on. Recording never fails a deploy. A
+rollback to code from before the route existed (githost main 4b926f8e5) answers 404, and the line
+says so: the record is lost, and the deploy's own output is what remains.
 
 ### When the deploying machine is cut
 

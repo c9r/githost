@@ -203,6 +203,33 @@ async function keepTenantAudit(
 }
 
 /** `GET /audit`: a page of the audit log, newest first (an owner, or api's `admin`). */
+/** `GET /ingest/refused` (S(api, admin)): the events this Tenant refused and keeps, a page. */
+async function listTenantRefused(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: { readonly after: string | null; readonly limit: number | null },
+): Promise<unknown> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/ingest/refused" + query({ after: q.after, limit: q.limit }),
+    )
+  ).json<unknown>();
+}
+
+/** `POST /ingest/replay` (S(api, admin)): a refused event applied again; whether it applied. */
+async function replayTenantRefused(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: { readonly stream: unknown; readonly seq: unknown },
+): Promise<unknown> {
+  return (
+    await callTenant(access, ref, "POST", "/ingest/replay", body)
+  ).json<unknown>();
+}
+
 async function listTenantAudit(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
@@ -1684,6 +1711,8 @@ export {
   unlistTenantRepo as unlist,
   keepTenantAudit as audit,
   listTenantAudit as auditLog,
+  listTenantRefused as refused,
+  replayTenantRefused as replay,
 };
 
 export type { TenantTimelineAsk as TimelineAsk };

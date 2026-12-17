@@ -11,8 +11,9 @@
 import {
   type DirectoryRepo,
   isAgentId,
+  type Named,
+  namedByIdsWithRepos,
   reads,
-  reposByIds,
 } from "@githost/directory/read";
 import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
@@ -139,8 +140,10 @@ async function agentKeyUses(
       ),
     })),
   );
-  const named = await reposByIds(
+  // The repositories and who gave each key: one batch.
+  const named = await namedByIdsWithRepos(
     reads(env.directory),
+    given.flatMap(({ keys }) => keys.map((k) => k.givenBy)),
     given.flatMap(({ repoId, keys }) => (keys.length === 0 ? [] : [repoId])),
   );
   // As its home has it now: what it had when it was revoked isn't its again.
@@ -151,9 +154,12 @@ async function agentKeyUses(
     return [
       {
         repoId,
-        fullName: fullNameOf(named.get(repoId)),
+        fullName: fullNameOf(named.repos.get(repoId)),
         mayTakeAway: mayManage(context, reader, repoId),
-        keys: has,
+        keys: has.map((k) => ({
+          ...k,
+          givenByLogin: loginOf(named, k.givenBy),
+        })),
       },
     ];
   });
@@ -161,6 +167,13 @@ async function agentKeyUses(
     repos,
     next: listed.length > asked.length ? (asked.at(-1) ?? null) : null,
   };
+}
+
+/** A person's login, or an agent's `owner/name`; null for one the directory doesn't have now. */
+function loginOf(named: Named, id: number): string | null {
+  return isAgentId(id)
+    ? (named.agents.get(id)?.login ?? null)
+    : (named.accounts.get(id)?.login ?? null);
 }
 
 /** `rhea/ledger`, as a page names a repository. */

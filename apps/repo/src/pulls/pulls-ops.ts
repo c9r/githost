@@ -943,19 +943,14 @@ function recordMerged(
     conflict("pull request " + String(number) + " is already merged");
   PullsSql.update(access.context.sql, { number, merged });
   OverlapOps.pullMerged(access, row, merged);
-  IssuesOps.setState(
-    access,
-    acting,
-    mustIssueRow(access, number),
-    { state: "closed", stateReason: null },
-    merged.at,
-  );
   IssuesSql.update(access.context.sql, {
     number,
     mergedAt: merged.at,
     updatedAt: merged.at,
   });
-  // The timeline keeps the merge as it does every event; the feed also says how and into what.
+  // The timeline says merged and then closed, as GitHub's does. The feed's closing says merged and
+  // names the merge's commit (GitHub's one PullRequestEvent `closed` with `merged` true, and the
+  // pull_request webhook's): pulls.merged beside it says how and into what, for githost's own.
   IssuesSql.insertEvent(
     access.context.sql,
     number,
@@ -978,6 +973,13 @@ function recordMerged(
         ? row.baseRef
         : "refs/heads/" + row.baseRef,
     },
+    merged.at,
+  );
+  IssuesOps.setState(
+    access,
+    acting,
+    mustIssueRow(access, number),
+    { state: "closed", stateReason: null, mergedAs: merged.oid },
     merged.at,
   );
   refreshWaiting(access, number);

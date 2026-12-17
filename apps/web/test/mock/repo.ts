@@ -4174,6 +4174,7 @@ const TENANTS: Record<
         ),
         more: false,
         omitted: false,
+        administers: true,
       });
     // An accepted repository invitation leaves no member behind (204).
     if (method === "POST" && url.pathname === "/reach/invitations/10/accept")

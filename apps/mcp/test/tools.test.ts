@@ -163,6 +163,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     renew_agent: { agent: "scout" },
     retire_agent: { agent: "scout" },
     reassign: { agent: "scout", to: "mona/lookout" },
+    adopt: { agent: "scout" },
     transcript: { agent: "scout" },
     budget: { agent: "scout" },
     fund: { agent: "scout", amount_usd: 2 },
@@ -579,6 +580,15 @@ function accountAnswer(s: Sent): Answer {
   if (s.path === "/whoami") return { status: 200, body: WHO };
   if (s.path.endsWith("/reassign"))
     return { status: 202, body: { agent: SCOUT, to: SCOUT + 1 } };
+  if (s.path === "/creator")
+    return {
+      status: 200,
+      body: {
+        accountId: SCOUT,
+        creatorId: SCOUT + 1,
+        chain: [SCOUT + 1],
+      } satisfies Agents.Adopted,
+    };
   if (s.path.startsWith("/agents?"))
     return {
       status: 200,
@@ -625,6 +635,7 @@ function accountAnswer(s: Sent): Answer {
               grant: null,
               version: 2,
               covers: null,
+              chosen: null,
             } satisfies Agents.GrantAnswer),
     };
   if (s.path === "/session" || s.path === "/session/goal")
@@ -2572,7 +2583,8 @@ describe("the issue tools", () => {
         updated_at: null,
       },
     ]);
-    // A later slice of the timeline reads it again, and marks nothing.
+    // A slice from past its newest item reads what's new (here nothing), so it marks it read too:
+    // that's how an agent reads an issue it has read before (hooks-inbox's, #96).
     const later = fakeWorld({ repo: repoAnswer });
     const past = await callTool(later, later.accounts.person.token, "issue", {
       repo: "mona/kiosk",
@@ -2583,6 +2595,7 @@ describe("the issue tools", () => {
       "directory",
       "repo",
       "directory",
+      "inbox",
     ]);
     expect(at(past.body, "result", "structuredContent", "timeline")).toEqual({
       total: 1,
@@ -4374,6 +4387,7 @@ describe("the supervisor tools", () => {
                 },
                 version: 7,
                 covers: null,
+                chosen: null,
               } satisfies Agents.GrantAnswer,
             }
           : accountAnswer(s),
