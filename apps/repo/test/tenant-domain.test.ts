@@ -902,6 +902,21 @@ describe("the one rule", () => {
       paths: null,
       limitedBy: null,
     });
+    // Its grant is its role here, so it isn't among the direct grants, whatever else names it: a
+    // page of such agents once read as "more to follow" over an empty list.
+    const direct = await ok(
+      t,
+      "GET",
+      "/reach/people?affiliation=direct&repoId=" + String(REPOS.orgRepo),
+      as("person"),
+    );
+    const directPeople: unknown = Reflect.get(Object(direct), "people");
+    expect(
+      Array.isArray(directPeople) &&
+        directPeople.some(
+          (p) => Reflect.get(Object(p), "accountId") === A.orgAgent,
+        ),
+    ).toBe(false);
   });
 });
 

@@ -1412,6 +1412,7 @@ function peopleByLogin(
     " > 0)";
   const terms: string[] = [direct, made];
   const args: (string | number)[] = [repoId, repoId];
+
   if (scope === "outside")
     terms[0] =
       direct +
@@ -1436,6 +1437,17 @@ function peopleByLogin(
     args.push(repoId, repoId);
   }
   const where = ["(" + terms.join(" OR ") + ")"];
+  // An organization's own agent here holds its grant's role, whatever else names it (peopleOf ranks it
+  // so, a direct grant or a maker's role notwithstanding). Off the "all" scope it isn't direct, and as
+  // a candidate it ranked to nothing: a page of them read "1+" over an empty list on Settings › Access.
+  if (scope !== "all") {
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM repos r WHERE r.repo_id = ? AND " +
+        GRANTED_HERE.replace("?", "l.account_id") +
+        ")",
+    );
+    args.push(repoId);
+  }
   if (after !== null) {
     where.push(LOGIN_KEY + " > (?, ?)");
     args.push(after.login, after.accountId);

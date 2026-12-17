@@ -5,7 +5,7 @@
 // and remove; removal goes through Confirm. On the owner's Tenant with the viewer's seal
 // (lib/repo/access.ts). The repository's teams are its admins' to read for now (gap repo-people):
 // a maintainer sees the rest.
-import { accountPath, orgSettingsPath, repoParam, repoSettingsPath } from "../../../../lib/format";
+import { accountPath, orgSettingsPath, peoplePath, repoParam, repoSettingsPath } from "../../../../lib/format";
 import Button from "../../../../components/Button.astro";
 import Label from "../../../../components/Label.astro";
 import InvitedRow from "../../../../components/InvitedRow.astro";
@@ -174,12 +174,12 @@ const writes = (p: Permission) => order[p] <= order.push;
     <section aria-labelledby="direct-h" class="set-sec">
       <div class="set-head">
         <h2 id="direct-h">People and agents</h2>
-        <p class="set-count"><Count n={directCount} why="Counted to this page: the rest are on the pages after it" /> with direct access{collaborators.some((c) => c.maker !== null) && " or through the agent that made them"}</p>
+        <p class="set-count"><Count n={directCount} why="Counted to this page: the rest are on the pages after it" /> given access here</p>
       </div>
-      {org !== null && <p class="set-sub ink-links">Besides these, {org}’s owners administer it, and every member of {org} has {ownsOrg ? <a href={`${orgSettingsPath(org)}#base-h`}>the base role</a> : "the base role"} on it.</p>}
+      {org !== null && <p class="set-sub ink-links">Besides these, {org}’s owners administer it, every member of {org} has {ownsOrg ? <a href={`${orgSettingsPath(org)}#base-h`}>the base role</a> : "the base role"} on it, and {org}’s agents what their grants give. <a href={peoplePath(name)}>Everyone who can reach it</a> is on People.</p>}
       <div class="set-sheet">
         {collaborators.length === 0 ? (
-          <p class="set-empty">Only administrators. No user or agent has been given access to this repository directly.</p>
+          <p class="set-empty">Nobody has been given access here{org !== null ? `: it’s reached through ${org}` : ": only its administrators reach it"}.</p>
         ) : (
           <ul class="set-rows" aria-labelledby="direct-h">
             {collaborators.map((c) => (
