@@ -476,6 +476,78 @@ describe("a start's pick", () => {
     ]);
   });
 
+  it("runs an agent under Remote Control only at its owner's word, and keeps it until they say otherwise", async () => {
+    await world();
+    await storeRunner("person", false);
+    const body = {
+      goal: null,
+      message: null,
+      role: null,
+      runner: null,
+      fresh: false,
+      resume: false,
+      remoteControl: true,
+    };
+    // A site administrator may start the agent, but its sessions would run on the owner's login.
+    const byAdmin = await call(
+      "agent",
+      await seal("admin"),
+      "POST",
+      "/session",
+      body,
+    );
+    expect(byAdmin.status).toBe(403);
+    expect(field(byAdmin.body, "type")).toBe("remote-control-owner-only");
+    const bad = await call("agent", await seal("person"), "POST", "/session", {
+      ...body,
+      remoteControl: "yes",
+    });
+    expect(bad.status).toBe(422);
+
+    const jobs = async (): Promise<unknown[]> => {
+      await runDurableObjectAlarm(stubOf("agent"));
+      return (await sentTo(env.RunnerQueueDomain, "rr1")).map((s) =>
+        Reflect.get(Object(Reflect.get(Object(s), "body")), "spec"),
+      );
+    };
+    const started = await call(
+      "agent",
+      await seal("person"),
+      "POST",
+      "/session",
+      body,
+    );
+    expect(started.status).toBe(202);
+    expect(await jobs()).toMatchObject([
+      { kind: "start", agent: { login: "mona/scout", remote_control: true } },
+    ]);
+    // A renew that says nothing keeps it; one that says false turns it off.
+    const kept = await call("agent", await seal("person"), "POST", "/session", {
+      ...body,
+      fresh: true,
+      remoteControl: undefined,
+    });
+    expect(kept.status).toBe(202);
+    expect((await jobs())[1]).toMatchObject({
+      kind: "fresh",
+      agent: { remote_control: true },
+    });
+    const off = await call("agent", await seal("person"), "POST", "/session", {
+      ...body,
+      fresh: true,
+      remoteControl: false,
+    });
+    expect(off.status).toBe(202);
+    const ended = (await jobs())[2];
+    expect(ended).toMatchObject({ kind: "fresh" });
+    expect(
+      Reflect.get(
+        Object(Reflect.get(Object(ended), "agent")),
+        "remote_control",
+      ),
+    ).toBe(undefined);
+  });
+
   it("says what to do when there's neither", async () => {
     await world();
     const refused = await call(

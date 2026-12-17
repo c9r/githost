@@ -14,6 +14,7 @@ import migration0005 from "../../migrations/session/0005-listed-goal.sql";
 import migration0006 from "../../migrations/session/0006-waits-until.sql";
 import migration0007 from "../../migrations/session/0007-moment-told.sql";
 import migration0008 from "../../migrations/session/0008-prepare.sql";
+import migration0009 from "../../migrations/session/0009-remote-control.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -27,6 +28,12 @@ const sessionMigrations: readonly Migration[] = [
   { aspect: "session", version: 6, name: "waits-until", sql: migration0006 },
   { aspect: "session", version: 7, name: "moment-told", sql: migration0007 },
   { aspect: "session", version: 8, name: "prepare", sql: migration0008 },
+  {
+    aspect: "session",
+    version: 9,
+    name: "remote-control",
+    sql: migration0009,
+  },
 ];
 
 const COLUMNS =
@@ -714,6 +721,34 @@ function selectStartKey(sql: SqlStorage, ref: Session.Ref): string | undefined {
   );
 }
 
+/** Whether the agent's sessions run under Remote Control (migrations/session/0009). */
+function selectRemoteControl(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec("SELECT 1 FROM RemoteControl WHERE accountId = ?", accountId)
+      .toArray().length > 0
+  );
+}
+
+/** Turn the agent's Remote Control on (by a person, at a time) or off. */
+function setRemoteControl(
+  sql: SqlStorage,
+  accountId: number,
+  on: { readonly by: number; readonly at: number } | undefined,
+): void {
+  if (on === undefined) {
+    sql.exec("DELETE FROM RemoteControl WHERE accountId = ?", accountId);
+    return;
+  }
+  sql.exec(
+    "INSERT INTO RemoteControl (accountId, setBy, setAt) VALUES (?, ?, ?) " +
+      "ON CONFLICT (accountId) DO NOTHING",
+    accountId,
+    on.by,
+    on.at,
+  );
+}
+
 /** Record what a start by hand was asked (session-ops.ts startKey). */
 function setStartKey(sql: SqlStorage, ref: Session.Ref, key: string): void {
   sql.exec(
@@ -1037,6 +1072,8 @@ export {
   selectPrepare,
   selectStartKey,
   setStartKey,
+  selectRemoteControl,
+  setRemoteControl,
   upsertPrepare,
   selectRenewedBy,
   sessionMigrations as migrations,

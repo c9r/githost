@@ -137,6 +137,7 @@ function parseRole(value: unknown): SessionRoleAsk | null {
 function parseStartBody(body: unknown): Session.StartBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
   const { runner, goal, message, role, fresh, resume, size, image } = body;
+  const remoteControl = body.remoteControl;
   const repos = Session.parseRepos(body.repos);
   if (typeof repos === "string") throw invalid(repos);
   if (
@@ -152,6 +153,12 @@ function parseStartBody(body: unknown): Session.StartBody {
     throw invalid("size: one of " + agentSizesSaid() + ", or left out");
   if (image !== undefined && image !== null && !isAgentImage(image))
     throw invalid("image: one of " + agentImagesSaid() + ", or left out");
+  if (
+    remoteControl !== undefined &&
+    remoteControl !== null &&
+    typeof remoteControl !== "boolean"
+  )
+    throw invalid("remoteControl: true, false, or left out");
   return {
     runner,
     goal: parseGoal(goal),
@@ -162,6 +169,7 @@ function parseStartBody(body: unknown): Session.StartBody {
     resume,
     ...(size === undefined || size === null ? {} : { size }),
     ...(image === undefined || image === null ? {} : { image }),
+    ...(typeof remoteControl === "boolean" ? { remoteControl } : {}),
   };
 }
 
@@ -420,6 +428,10 @@ function newSessionId(): string {
 function jobAgentOf(
   context: Account.Context,
   agent: Account.Val,
+  remoteControl: boolean = SessionSql.selectRemoteControl(
+    context.sql,
+    agent.accountId,
+  ),
 ): Session.JobAgent {
   const chain = AgentsSql.selectTree(context.sql, agent.accountId)?.chain ?? [];
   return {
@@ -427,6 +439,7 @@ function jobAgentOf(
     ...gitIdentity(agent.login, agent.accountId, context.env.PUBLIC_ORIGIN),
     budget:
       LedgerSql.booksOf(context).limited || chain.some((id) => isAgentId(id)),
+    ...(remoteControl ? { remote_control: true as const } : {}),
   };
 }
 
@@ -435,6 +448,26 @@ function loginPersonOf(context: Account.Context): number | undefined {
   return context.entity.type === "Bot"
     ? EndingOps.personOf(context, context.entity)
     : undefined;
+}
+
+/**
+ * Whether this caller may turn the agent's Remote Control on or off: only its owner, a person, by
+ * their own hand. Its sessions then run on the owner's Claude login, so it's the owner's to give: not
+ * an agent's (its lead's included), not a connector's acting for them, and not another administrator's.
+ */
+function requireMaySetRemoteControl(
+  access: Account.ContextAccess,
+  by: Stop.Standing,
+): void {
+  const principal = AccountOps.principalOf(access);
+  const owner = by.rank === "owner" || by.id === access.context.entity.ownerId;
+  if (principal?.kind === "user" && by.rank !== "agent" && owner) return;
+  throw new HttpError({
+    status: 403,
+    type: "remote-control-owner-only",
+    message:
+      "Only the agent's owner, a person, turns its Remote Control on or off: its sessions would run on the owner's Claude login",
+  });
 }
 
 /**
@@ -965,6 +998,7 @@ async function startSession(
   const mark = StopOps.markOf(context);
   const by = await StopOps.standingOf(access, "start", now);
   if (mark !== undefined) StopOps.requireMayLift(context, by, mark);
+  if (body.remoteControl !== undefined) requireMaySetRemoteControl(access, by);
   // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
   if (by.rank === "agent") await AgentsOps.requireStartsAgents(access, by, now);
   const key = await startKey(by, body);
@@ -993,6 +1027,7 @@ async function startKey(
     body.resume,
     body.size ?? null,
     body.image ?? null,
+    body.remoteControl ?? null,
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -1165,7 +1200,11 @@ async function startAs(
           : resumes !== undefined
             ? "resume"
             : "start",
-      agent: jobAgentOf(context, agent),
+      agent: jobAgentOf(
+        context,
+        agent,
+        body.remoteControl ?? SessionSql.selectRemoteControl(sql, accountId),
+      ),
       session: ref.id,
       by: by.login,
       ends: renewed?.id,
@@ -1193,6 +1232,12 @@ async function startAs(
     StopOps.requireSameStop(context, was.mark);
     if (renewed !== undefined)
       SessionSql.move(sql, renewed, "stopping", now, { by: by.id });
+    if (body.remoteControl !== undefined)
+      SessionSql.setRemoteControl(
+        sql,
+        accountId,
+        body.remoteControl ? { by: by.id, at: now } : undefined,
+      );
     SessionSql.insert(
       sql,
       {

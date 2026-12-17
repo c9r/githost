@@ -254,6 +254,14 @@ interface SessionStartBody {
    * keeps the image it has, the standard one for a new one. Refused for a start on a computer.
    */
   readonly image?: AgentImage | undefined;
+  /**
+   * Whether the agent's sessions run under Remote Control, so its owner can talk to it live from the
+   * Claude app, from this start on: true turns it on, false off. Left out, it keeps what it has (off
+   * for a new one). Only the agent's owner, a person, may say either. Such a session runs on the
+   * owner's Claude login rather than through githost's door, so its spend is counted from its usage
+   * reports, after the fact: a turn can go past the budget before it's stopped.
+   */
+  readonly remoteControl?: boolean | undefined;
 }
 
 /** What a start or recast still has to do from the agent's queue: its role's guide to read, its runner's job to queue. */
@@ -415,12 +423,14 @@ interface SessionWakeCheckBody {
   readonly asked: SessionWakeAsked | null;
 }
 
-/** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name, git identity, and whether it has a budget. */
+/** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name, git identity, whether it has a budget, and whether it runs under Remote Control. */
 interface SessionJobAgent {
   readonly login: string;
   readonly name: string;
   readonly email: string;
   readonly budget: boolean;
+  /** Its sessions run under Remote Control (SessionStartBody.remoteControl); absent: they don't. */
+  readonly remote_control?: true | undefined;
 }
 
 /** POST /session/wake-check's answer. */
