@@ -7,6 +7,7 @@ import type * as Refs from "../refs/refs.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type {
   ConcatRequest,
+  FlightPlan,
   PathsOutside,
   ProtectCheck,
   ReceiveHead as EngineReceiveHead,
@@ -56,11 +57,29 @@ type FetchPlan =
     };
 
 /**
+ * Where a waiting clone follows its cover as the engine writes it (program cover-flight.md): the
+ * parts' prefix, `<repo>/cover-<ms>-<uuid>`, each part `<prefix>/<n>`, and the flight plan the
+ * cover is written to. Followed as a clone's flight is (follow.ts), through EngineDomain.
+ */
+interface CoverFollow {
+  readonly prefix: string;
+  readonly plan: FlightPlan;
+  /** The read grant the follow opens with: EngineDomain's /flight/follow checks it, as a plan's. */
+  readonly head: UploadPackHead;
+}
+
+/**
  * A full clone that waits for its cover (packs/cover-ops.ts): only to a caller that takes lines
  * (git-routes.ts LINES). `stream` is its negotiation, sent before the wait; the job is the cover's.
+ * `follow`: the cover is written as a flight, and the clone follows it rather than waiting for it
+ * to be stored; absent, it waits, and is answered the stored cover's plan.
  */
 type FetchWait = {
-  wait: { jobId: string; stream: StreamLine["stream"] };
+  wait: {
+    jobId: string;
+    stream: StreamLine["stream"];
+    follow?: CoverFollow | undefined;
+  };
 };
 
 /** The request's claims, as requireService takes them. */
@@ -257,6 +276,7 @@ function refusalOf(error: unknown, anonymous: boolean): Refused | undefined {
 }
 
 export type {
+  CoverFollow,
   FetchPlan,
   FetchWait,
   ReceiveCommit,

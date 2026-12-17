@@ -262,6 +262,15 @@ const PROJECTS_ROUTES: readonly Route[] = [
   {
     aspect: "projects",
     method: "GET",
+    path: "/views/:viewNumber(\\d+)/page",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.ViewPage: a view page's one read (roadmap-ux). The roadmap's (as /roadmap) when the applied layout, the query's else the view's, is a roadmap; else the grid's (as /grid). Takes both queries; a board or table ignores startField, targetField, from and to. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
     path: "/views/:viewNumber(\\d+)/roadmap",
     accepts: READ,
     subrequests: 1,

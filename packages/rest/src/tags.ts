@@ -58,12 +58,14 @@ async function refsPage(
   repo: Repo,
   prefix: string,
   q: PageQuery,
+  descending = false,
 ): Promise<{ items: readonly RefVal[]; next: string | null }> {
   const { limit, skip } = spanOf(q);
   const after = keyOf(q, "name") ?? "";
   const page = await listRefs(deps.collab, repo.id, {
     prefix,
     after,
+    descending,
     limit,
     skip,
   });
@@ -120,7 +122,7 @@ export interface TagItem {
   readonly node_id: string;
 }
 
-/** `GET /repos/:o/:r/tags`: the tags by name, each with the commit it names (peeled). */
+/** `GET /repos/:o/:r/tags`: the tags by name, descending, each with the commit it names (peeled). */
 export async function listTags(
   deps: Deps,
   owner: string,
@@ -128,7 +130,7 @@ export async function listTags(
   q: PageQuery,
 ): Promise<Page<TagItem>> {
   const repo = await repoOf(deps, owner, name);
-  const page = await refsPage(deps, repo, TAGS, q);
+  const page = await refsPage(deps, repo, TAGS, q, true);
   return {
     items: page.items.map((r) => {
       const tag = r.name.slice(TAGS.length);

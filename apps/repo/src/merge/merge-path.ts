@@ -915,7 +915,7 @@ async function queueGroup(
       },
       at,
     );
-    return { ok: true, oid: out.oid };
+    return { ok: true, oid: out.oid, login: logins.get(by) ?? null };
   });
 }
 
@@ -1069,7 +1069,7 @@ function queueApplyLand(
 function queueWriteRefs(
   access: Repo.ContextAccess,
   writes: readonly QueuePath.RefWrite[],
-  by: Repo.Actor,
+  act: Acts.Def,
 ): void {
   if (writes.length === 0) return;
   const results = RefsOps.apply(
@@ -1081,8 +1081,7 @@ function queueWriteRefs(
       forced: true,
     })),
     {
-      by,
-      kind: by.ownerId === null ? "user" : "agent",
+      act,
       reason: "queue",
       session: null,
     },

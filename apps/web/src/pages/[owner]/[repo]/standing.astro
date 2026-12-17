@@ -6,7 +6,9 @@
  *
  * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later.
  *
- * Subrequests, at most 13: the repository (2), then lib/standing/read.ts (11).
+ * Subrequests, at most 13: the repository (2), then lib/standing/read.ts (11). What agents spent
+ * here comes as a server island of its own (components/standing/Spent.astro), with its own budget,
+ * and only for someone signed in: a stranger sees no money.
  */
 import Blankslate from "../../../components/Blankslate.astro";
 import Time from "../../../components/Time.astro";
@@ -14,6 +16,7 @@ import Who from "../../../components/Who.astro";
 import Answer from "../../../components/standing/Answer.astro";
 import Belief from "../../../components/standing/Belief.astro";
 import Said from "../../../components/standing/Said.astro";
+import Spent from "../../../components/standing/Spent.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { titleOf } from "../../../lib/board-order";
 import { agentShown, issuePath, plural, pullPath, relativeWords, repoParam } from "../../../lib/format";
@@ -51,6 +54,9 @@ const folded = guesses.slice(OPEN);
 const inOrder = orderWords(rows.length, rows.length + unranked);
 const by = putBy === null || putBy.who === null ? null : putByViewer ? "You" : putBy.who.login;
 const ready = pulls.length;
+/** The board's open cards, keyed as the Repo keeps what was spent on each. */
+const spendCards = rows.map((r) => ({ key: `:${r.card.path}`, title: r.card.title, path: r.card.path }));
+const signedIn = Astro.locals.services.viewerId !== null;
 const nothing = rows.length === 0 && also.length === 0 && quiet.length === 0 && revoked.length === 0 && ready === 0;
 /** Where a status's issue is read, and what to call it; null when the viewer can't read it. */
 const linkOf = (i: NamedIssue | null, title: string | undefined) => {
@@ -140,6 +146,9 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
         )}
       </section>
     )}
+
+    {/* Money is a second question about the same work: after the board and the guesses (design-head). */}
+    {signedIn && <Spent server:defer repoId={found.repoId} name={name} cards={spendCards} />}
 
     {ready > 0 && (
       <section class="st-sec" aria-labelledby="ready-h">

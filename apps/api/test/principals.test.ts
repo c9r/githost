@@ -71,7 +71,8 @@ describe("agents", () => {
     expect(r.status).toBe(201);
     expect(r.body).toMatchObject({
       type: "Bot",
-      name: "scout",
+      // No display name given: null, as the list names it (githost#11).
+      name: null,
       token: "ghp_agentnew",
       token_expires_at: "2033-05-18T03:33:20.000Z",
     });
@@ -89,9 +90,11 @@ describe("agents", () => {
     };
     const r = await call(w, "POST", "/api/v3/user/agents", {
       auth,
-      body: { name: "worker", grant },
+      body: { name: "worker", display_name: "The Worker", grant },
     });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
+    // Named as the list names it: the display name, not the login (githost#11).
+    expect(r.body).toMatchObject({ name: "The Worker" });
     const made = w.sent.find((s) => s.to === "account" && s.path === "/agents");
     // scout's owner is mona (101): the new agent is hers too.
     expect(made?.name).toBe("a101");

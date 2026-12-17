@@ -61,12 +61,7 @@ const refsMigrations: readonly Migration[] = [
     name: "commit-stands-for",
     sql: migration0013,
   },
-  {
-    aspect: "refs",
-    version: 14,
-    name: "squashed",
-    sql: migration0014,
-  },
+  { aspect: "refs", version: 14, name: "squashed", sql: migration0014 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -127,6 +122,16 @@ const TOP = "\u{10FFFF}";
 
 /** Refs under `prefix`, by name, after `after`, at most `limit`: one range of the primary key. */
 function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
+  if (q.descending === true)
+    return sql
+      .exec<RefRow>(
+        "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name < ? ORDER BY name DESC LIMIT ? OFFSET ?",
+        q.prefix,
+        q.after === "" ? q.prefix + TOP : q.after,
+        q.limit,
+        q.skip ?? 0,
+      )
+      .toArray();
   return sql
     .exec<RefRow>(
       "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ? OFFSET ?",

@@ -50,6 +50,12 @@ export interface Services {
   readonly budget: Budget;
   /** web's service claim to `aud` for `purpose`, acting on the viewer's seal (or for a stranger). */
   claim(aud: "repo" | "auth", purpose: string): Promise<string>;
+  /** The same, acting on seal `on`: inside withSeal, its callback's, which a grant retry renews. */
+  claimOn(
+    aud: "repo" | "auth",
+    purpose: string,
+    on: string | null,
+  ): Promise<string>;
   /** What the sign-in pages and the header show: one call a request, shared. */
   signInInfo(): Promise<Service.SignInInfo>;
   /** Charge the caller's address one refusal on the AnonLimiter: whether it's still under. */
@@ -124,6 +130,7 @@ export function services(init: ServicesInit): Services {
     rid,
     budget,
     claim,
+    claimOn,
     signInInfo() {
       info ??= (async () => {
         const e = await env();

@@ -12,6 +12,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 ## Unreleased
 
 - **New — provenance in the feed and a squash's own trailers:** `/events` now carries `provenance.session_attached` (`session`, `commits`), and a squash merge's commit reads its trailers as `via: "squash"` rather than `"trailer"`. **Migration:** the Repo's refs schema v21 adds `commit_pushes.squashed`.
+- **Fix — a comment says when the agents it mentions heard it:** the repository now answers an agent's Inbox at `POST /mentions/heard`, which it declared but never dispatched, so every comment's `mentioned` kept `read_at: null`. No action needed.
 - **New — remove a folder from an agent's home over REST:** `POST /api/v3/users/:agent/remove` `{"path"}` → `202` `{"agent", "path", "job"}`, as MCP's `remove_folder` does, for whoever may stop the agent, never the agent itself ([Accounts](docs/api/accounts.md#removing-a-folder-from-an-agents-home)). No action needed.
 - **Fixed — a failed agent back at work says so sooner:** after a `failed` moment, `resumed` comes at the first turn Claude answers once the session is woken again (its usage report), not when it next sleeps. An agent that worked steadily after its owner's weekly limit reset read as `failed` until then. No action needed.
 - **Fix — a container's disk warning measures the disk it has:** githostd reports its filesystem's size as `disk_total`, and the 15% and 5% marks are taken against it, not against the size's nominal disk, which a container's real disk can exceed. No action needed.
