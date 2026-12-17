@@ -4629,7 +4629,13 @@ impl flight::Parts for GatewayParts<'_> {
                 let url = format!("{up}/{}", k + 1);
                 pieces.push(serde_json::from_str(&once_more(|| put(&url, start + off, piece))?)?);
             }
-            once_more(|| Ok(egress(gateway_http().post(format!("{up}/complete"))).header("content-type", "application/json").send(&serde_json::to_vec(&pieces)?[..])?))?;
+            // With the part's length, so a retry whose first try completed but lost its answer
+            // finds the stored object and succeeds (egress.ts objectCall).
+            let body = serde_json::to_vec(&pieces)?;
+            once_more(|| {
+                let r = egress(gateway_http().post(format!("{up}/complete"))).header("content-type", "application/json");
+                Ok(r.header("x-githost-length", &len.to_string()).send(&body[..])?)
+            })?;
             Ok(())
         })();
         if stored.is_err() {

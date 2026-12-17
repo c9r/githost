@@ -460,7 +460,16 @@ async function objectCall(
         return new Response(`at most ${String(PIECES_MAX)} pieces\n`, {
           status: 400,
         });
-      await up.complete(parts);
+      try {
+        await up.complete(parts);
+      } catch (e) {
+        // A retried completion whose first try stored the object but lost its answer finds the
+        // upload gone. The object at its key with the length the writer says (x-githost-length)
+        // is that completion: a flight's or cover's key names its content, so it can't be another.
+        const said = Number(req.headers.get("x-githost-length") ?? "");
+        const obj = said > 0 ? await c.packs.head(key) : null;
+        if (obj === null || obj.size !== said) throw e;
+      }
       await c.uploads.ended(scope.w, uploadId);
       return new Response(null, { status: 201 });
     }

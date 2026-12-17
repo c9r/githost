@@ -384,6 +384,7 @@ async function multipart(
   at: string,
   pieces: readonly string[],
   last?: { total: string; trailer: string },
+  again: readonly number[] = [],
 ): Promise<number[]> {
   const worker = await mf.getWorker("via");
   const send = (method: string, path: string, body?: string, more = {}) =>
@@ -431,6 +432,23 @@ async function multipart(
   );
   await end.arrayBuffer();
   statuses.push(end.status);
+  // Completed again, as a retry whose first answer was lost, saying each length in turn: an
+  // answer's status, or 500 for a throw, which Miniflare hands back as it is.
+  for (const length of again) {
+    const r = await worker
+      .fetch(`http://gateway.internal${at}/uploads/${uploadId}/complete`, {
+        method: "POST",
+        headers: {
+          "x-via": kind,
+          "x-githost-egress": token,
+          "x-githost-length": String(length),
+        },
+        body: JSON.stringify(done),
+      })
+      .catch(() => undefined);
+    await r?.arrayBuffer();
+    statuses.push(r?.status ?? 500);
+  }
   return statuses;
 }
 
@@ -477,11 +495,21 @@ void describe("a part past one request's body (flight.rs PIECE, the size bar)", 
       404,
     );
     assert.equal(
-      await via("writer", e.token, "POST", `/internal/flights/${REPO}/${hash}/failed/uploads`),
+      await via(
+        "writer",
+        e.token,
+        "POST",
+        `/internal/flights/${REPO}/${hash}/failed/uploads`,
+      ),
       404,
     );
     assert.equal(
-      await via("writer", e.token, "POST", `/internal/flights/r9/${hash}/0/uploads`),
+      await via(
+        "writer",
+        e.token,
+        "POST",
+        `/internal/flights/r9/${hash}/0/uploads`,
+      ),
       403,
     );
   });
@@ -500,8 +528,33 @@ void describe("a part past one request's body (flight.rs PIECE, the size bar)", 
     assert.ok(stored !== null);
     assert.equal(await stored.text(), PIECE_MIN + "part");
     assert.deepEqual(
-      await multipart("writer", fetch.token, `/internal/packs/${REPO}/cover-2-big/1`, ["x"]),
+      await multipart(
+        "writer",
+        fetch.token,
+        `/internal/packs/${REPO}/cover-2-big/1`,
+        ["x"],
+      ),
       [403],
+    );
+  });
+
+  void it("a completion retried after its answer was lost finds the object stored, at its length only", async () => {
+    const e = await mintEgress(secrets, REPO, [], false);
+    assert.ok(e !== undefined);
+    const at = `/internal/flights/${REPO}/${"e".repeat(64)}/2`;
+    const length = PIECE_MIN.length + 3;
+    const statuses = await multipart(
+      "writer",
+      e.token,
+      at,
+      [PIECE_MIN, "two"],
+      undefined,
+      [length, length + 1],
+    );
+    assert.deepEqual(statuses.slice(0, 5), [201, 200, 200, 201, 201]);
+    assert.ok(
+      statuses[5] !== undefined && statuses[5] >= 500,
+      `a wrong length still fails: ${String(statuses[5])}`,
     );
   });
 });
