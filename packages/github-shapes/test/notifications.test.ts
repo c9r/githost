@@ -173,13 +173,34 @@ void describe("threads", () => {
       url: null,
       html_url: ORIGIN + "/octo/cat/overlaps?ref=feature",
     });
+    // An issue file is the issue: by its number when it has one, else at its path under Issues.
     assert.deepEqual(
       links("File", "/repos/42/record/file?path=issues%2Fa.md"),
       {
         url: null,
-        html_url: ORIGIN + "/octo/cat/record/issues/a.md",
+        html_url: ORIGIN + "/octo/cat/issues/a.md",
       },
     );
+    assert.deepEqual(
+      subjectLinks(
+        ORIGIN,
+        "octo/cat",
+        "File",
+        "/repos/42/record/file?path=issues%2Fa.md",
+        396,
+      ),
+      { url: null, html_url: ORIGIN + "/octo/cat/issues/396" },
+    );
+    // A repository with no name here has no page: the link is the reader's notifications, never a
+    // by-id path nobody can open.
+    assert.deepEqual(
+      links("File", "/repos/42/record/file?path=issues%2Fa.md", null),
+      { url: null, html_url: ORIGIN + "/notifications" },
+    );
+    assert.deepEqual(links("PullRequest", "/repos/42/pulls/7", null), {
+      url: null,
+      html_url: ORIGIN + "/notifications",
+    });
     // An account notice: its page, on this host or elsewhere.
     assert.deepEqual(links("Message", "/agents/octo/helper", null), {
       url: null,

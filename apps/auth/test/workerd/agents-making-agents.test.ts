@@ -98,6 +98,10 @@ interface Agent {
   readonly token: string;
 }
 
+/** The choice a person made of `id`'s grant (#105), at its own Account: null for none. */
+const chosenAt = (id: number): Promise<Agents.Chosen | null> =>
+  within(id, (c) => AgentsSql.selectChosen(c.sql, id) ?? null);
+
 function madeOf(answer: Answer): Agent {
   expect([answer.status, field(answer.body, "message")]).toEqual([
     201,
@@ -179,15 +183,29 @@ describe("an agent makes an agent", () => {
       tree: { creatorId: maker.id, chain: [maker.id, ACCOUNTS.person] },
       grant: READ,
     });
-    // Its own token works, and it can make one below it, no wider than itself.
+    // It holds the choice its person made for its maker (#105).
+    const chosen = await chosenAt(worker.id);
+    expect(chosen).toMatchObject({ by: ACCOUNTS.person, grant: GRANT });
+    expect(chosen).toEqual(await chosenAt(maker.id));
+    // Its own token works, and it can make one below it: wider than itself, within that choice;
+    // never past it.
     const third = await makes(worker, body("helper", READ));
     expect(field(third.body, "chain")).toEqual([
       worker.id,
       maker.id,
       ACCOUNTS.person,
     ]);
-    const wide = await makes(worker, body("wide", GRANT));
-    expect(wide.status).toBe(422);
+    madeOf(await makes(worker, body("wide", GRANT)));
+    const past = await makes(
+      worker,
+      body("past", { ...GRANT, repos: [501, 502, 503] }),
+    );
+    expect([
+      past.status,
+      field(past.body, "type"),
+      field(past.body, "code"),
+    ]).toEqual([403, "chosen", "agent_grant"]);
+    expect(String(field(past.body, "message"))).toContain("(repos: 503)");
   });
 
   it("on its session's token, as a lead on a runner does", async () => {
@@ -224,7 +242,7 @@ describe("an agent makes an agent", () => {
     madeOf(await makes({ id: maker.id, token }, body("worker", READ)));
   });
 
-  it("not on a fine-grained token, nor for another owner, nor without a grant", async () => {
+  it("not on a fine-grained token, nor for another owner", async () => {
     await world();
     const maker = await lead();
     const fine = await send(
@@ -256,18 +274,47 @@ describe("an agent makes an agent", () => {
         "An agent makes agents for its own owner only",
       ]);
     }
-    const none = await makes(maker, body("c", null));
-    expect([none.status, field(none.body, "message")]).toEqual([
-      422,
-      "an agent making an agent gives it a grant: {permissions, repositories, refs?, paths?, expires_at?} within its own",
-    ]);
+  });
+
+  it("with no grant named, gives it its own grant as it stands, and its choice; none stays none (#105)", async () => {
+    await world();
+    const maker = await lead(READ);
+    // An agent narrowed it since its person chose READ: the child gets what it holds now.
+    const held: Agents.Grant = { ...READ, paths: ["src/"] };
+    await within(maker.id, (c) =>
+      AgentsSql.upsertGrant(c.sql, maker.id, { version: 1, grant: held }),
+    );
+    const worker = madeOf(await makes(maker, body("worker", null)));
+    expect(
+      await within(worker.id, (c) => AgentsSql.selectGrant(c.sql, worker.id)),
+    ).toEqual({ version: 0, grant: held });
+    expect(await chosenAt(worker.id)).toEqual(await chosenAt(maker.id));
+    // A maker with no grant, which no person's choice holds, makes one with none.
+    const open = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("open", null),
+      ),
+    );
+    expect(await chosenAt(open.id)).toBeNull();
+    const free = madeOf(await makes(open, body("free", null)));
+    expect(
+      await within(free.id, (c) => ({
+        grant: AgentsSql.selectGrant(c.sql, free.id),
+        chosen: AgentsSql.selectChosen(c.sql, free.id) ?? null,
+      })),
+    ).toEqual({ grant: { version: 0, grant: null }, chosen: null });
   });
 
   it("refused, it leaves nothing behind: the name is free for its person", async () => {
     await world();
     const maker = await lead(READ);
+    // Past the choice its person made for it.
     const wide = await makes(maker, body("worker", GRANT));
-    expect(wide.status).toBe(422);
+    expect([wide.status, field(wide.body, "type")]).toEqual([403, "chosen"]);
     const person = await send(
       ACCOUNTS.person,
       await principalSeal("person", "session"),
@@ -616,10 +663,16 @@ describe("narrowing an agent that made agents", () => {
     const maker = await lead();
     const worker = madeOf(await makes(maker, body("worker", GRANT)));
     const helper = madeOf(await makes(worker, body("helper", GRANT)));
-    // As if the narrowing ran while the helper was moving: refused, since it wasn't the lead's yet.
-    await within(maker.id, (c) =>
-      AgentsSql.upsertGrant(c.sql, maker.id, { version: 1, grant: NARROW }),
-    );
+    // As if the person's narrowing ran while the helper was moving: refused, since it wasn't the
+    // lead's yet.
+    await within(maker.id, (c) => {
+      AgentsSql.upsertGrant(c.sql, maker.id, { version: 1, grant: NARROW });
+      AgentsSql.setChosen(c.sql, maker.id, {
+        by: ACCOUNTS.person,
+        at: Date.now(),
+        grant: NARROW,
+      });
+    });
     await retireAndSettle(worker, [worker, maker, helper]);
     expect(await creatorOf(helper.id)).toBe(maker.id);
     expect((await grantOf(helper.id))?.grant).toEqual(NARROW);
@@ -655,10 +708,15 @@ describe("narrowing an agent that made agents", () => {
     await world();
     const maker = await lead();
     const worker = madeOf(await makes(maker, body("worker", GRANT)));
-    // As if the narrowing ran, and found no account, while the worker was being made.
-    await within(maker.id, (c) =>
-      AgentsSql.upsertGrant(c.sql, maker.id, { version: 1, grant: NARROW }),
-    );
+    // As if the person's narrowing ran, and found no account, while the worker was being made.
+    await within(maker.id, (c) => {
+      AgentsSql.upsertGrant(c.sql, maker.id, { version: 1, grant: NARROW });
+      AgentsSql.setChosen(c.sql, maker.id, {
+        by: ACCOUNTS.person,
+        at: Date.now(),
+        grant: NARROW,
+      });
+    });
     const told = async (grantVersion: number) =>
       (
         await send(
@@ -676,6 +734,84 @@ describe("narrowing an agent that made agents", () => {
     await runDurableObjectAlarm(stub(maker.id));
     expect((await grantOf(worker.id))?.grant).toEqual(NARROW);
   });
+
+  it("a person's choice holds below, against what the agent makes and against its own maker (rev-auth's case)", async () => {
+    await world();
+    const person = await principalSeal("person", "session");
+    // m: no grant, so no person's choice holds it; x, made by m, holds none either; c, x's, before.
+    const m = await lead(null);
+    const x = madeOf(await makes(m, body("x", GRANT)));
+    const c = madeOf(await makes(x, body("c", GRANT)));
+    expect([await chosenAt(x.id), await chosenAt(c.id)]).toEqual([null, null]);
+    // The person narrows x: their choice, and c's grant narrowed to it, carrying it.
+    expect((await narrowTo(x.id, NARROW)).status).toBe(200);
+    const chosen = await chosenAt(x.id);
+    expect(chosen).toMatchObject({ by: ACCOUNTS.person, grant: NARROW });
+    await runDurableObjectAlarm(stub(x.id));
+    expect(await grantOf(c.id)).toEqual({ version: 1, grant: NARROW });
+    expect(await chosenAt(c.id)).toEqual(chosen);
+    // x makes d within its choice, which d carries; past it, nothing is made.
+    const past = await makes(x, body("wide", GRANT));
+    expect([past.status, field(past.body, "type")]).toEqual([403, "chosen"]);
+    const d = madeOf(await makes(x, body("d", NARROW)));
+    expect(await chosenAt(d.id)).toEqual(chosen);
+    // m, above d with no ceiling of its own, widens it past the person's choice: refused.
+    const widened = await send(
+      d.id,
+      await verified(m.id, m.token),
+      "PUT",
+      "/grant",
+      {
+        grant: GRANT,
+        version: 0,
+      },
+    );
+    expect([
+      widened.status,
+      field(widened.body, "type"),
+      field(widened.body, "code"),
+    ]).toEqual([403, "chosen", "agent_grant"]);
+    expect(String(field(widened.body, "message"))).toContain(
+      "(contents: write (yours: read), issues: write (yours: none), repos: 501)",
+    );
+    // Its person owner widens it: their choice now.
+    const owned = await send(d.id, person, "PUT", "/grant", {
+      grant: GRANT,
+      version: 0,
+    });
+    expect([owned.status, field(owned.body, "grant")]).toEqual([200, GRANT]);
+    const theirs = await chosenAt(d.id);
+    expect(theirs).toMatchObject({ by: ACCOUNTS.person, grant: GRANT });
+    expect(theirs?.at).toBeGreaterThanOrEqual(chosen?.at ?? 0);
+    expect(
+      field((await send(d.id, person, "GET", "/grant")).body, "chosen"),
+    ).toEqual(theirs);
+  });
+
+  it("an agent's change of a grant leaves the children's as they were (#105)", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const helper = madeOf(await makes(worker, body("helper", GRANT)));
+    const before = await chosenAt(worker.id);
+    const narrowed = await send(
+      worker.id,
+      await verified(maker.id, maker.token),
+      "PUT",
+      "/grant",
+      { grant: NARROW, version: 0 },
+    );
+    expect([narrowed.status, field(narrowed.body, "grant")]).toEqual([
+      200,
+      NARROW,
+    ]);
+    // Nothing is queued to tell the helper; run every queue all the same.
+    for (const { id } of [maker, worker, helper])
+      await runDurableObjectAlarm(stub(id));
+    expect(await grantOf(helper.id)).toEqual({ version: 0, grant: GRANT });
+    // Nor is it a choice: the worker's is its person's still.
+    expect(await chosenAt(worker.id)).toEqual(before);
+  });
 });
 
 describe("setting the grant of an agent an agent made", () => {
@@ -687,60 +823,71 @@ describe("setting the grant of an agent an agent made", () => {
   const grantOf = (id: number) =>
     within(id, (c) => AgentsSql.selectGrant(c.sql, id));
 
-  it("widens up to its maker's, and no further", async () => {
+  it("widens past its maker's, as its person's choice (#105)", async () => {
     await world();
     const maker = await lead();
     const worker = madeOf(await makes(maker, body("worker", READ)));
-    const wider = await set(
-      worker.id,
-      { ...GRANT, scopes: { ...GRANT.scopes, actions: "read" } },
-      0,
-    );
-    expect([wider.status, field(wider.body, "message")]).toEqual([
-      422,
-      "grant: exceeds its creator's (actions: read (yours: none))",
-    ]);
-    expect((await set(worker.id, null, 0)).status).toBe(422);
-    expect((await set(worker.id, GRANT, 0)).status).toBe(200);
-    expect(await grantOf(worker.id)).toEqual({ version: 1, grant: GRANT });
-    // Its maker's removed, nothing bounds it; nor does its maker's next one, until it's told.
-    expect((await set(maker.id, null, 0)).status).toBe(200);
+    const wider: Agents.Grant = {
+      ...GRANT,
+      scopes: { ...GRANT.scopes, actions: "read" },
+    };
+    const answer = await set(worker.id, wider, 0);
+    expect([answer.status, field(answer.body, "grant")]).toEqual([200, wider]);
+    expect(await grantOf(worker.id)).toEqual({ version: 1, grant: wider });
+    expect(
+      await within(worker.id, (c) => AgentsSql.selectChosen(c.sql, worker.id)),
+    ).toMatchObject({ by: ACCOUNTS.person, grant: wider });
+    // No grant at all, past its maker's in everything: the person's choice is none, which holds nothing.
     expect((await set(worker.id, null, 1)).status).toBe(200);
+    expect(
+      await within(worker.id, (c) => AgentsSql.selectChosen(c.sql, worker.id)),
+    ).toBeUndefined();
   });
 
-  it("never ends wider than its maker, whichever of the two changes reaches it first", async () => {
+  it("takes a choice made for its maker as its own, unless it heard a newer one first", async () => {
     await world();
     const maker = await lead();
-    const worker = madeOf(await makes(maker, body("worker", READ)));
-    const tell = async (grant: Agents.Grant, version: number) =>
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const choice = (grant: Agents.Grant): Agents.Chosen => ({
+      by: ACCOUNTS.person,
+      at: Date.now(),
+      grant,
+    });
+    const tell = async (chosen: Agents.Chosen, version: number) =>
       (
         await send(
           worker.id,
           await serviceSeal("auth", "tree", { for: maker.id }),
           "POST",
           "/tree/narrow",
-          { grant, version },
+          { chosen, version },
         )
       ).status;
-    // Told its maker's version 3 before a widening that read version 0 is written: it's refused,
-    // though what it was told left its own grant as it was.
-    expect(await tell(READ, 3)).toBe(204);
-    expect(await grantOf(worker.id)).toEqual({ version: 0, grant: READ });
-    const late = await set(worker.id, GRANT, 0);
-    expect([late.status, field(late.body, "type")]).toEqual([
-      409,
-      "grant-changed",
-    ]);
-    // Its maker at version 3 as it was told, it widens; told an older one late, it stays.
-    await within(maker.id, (c) =>
-      AgentsSql.upsertGrant(c.sql, maker.id, { version: 3, grant: GRANT }),
+    const chosenOf = () =>
+      within(worker.id, (c) => AgentsSql.selectChosen(c.sql, worker.id));
+    // Told its maker's version 3: it narrows to the choice and holds it as its own.
+    const read = choice(READ);
+    expect(await tell(read, 3)).toBe(204);
+    expect(await grantOf(worker.id)).toEqual({ version: 1, grant: READ });
+    expect(await chosenOf()).toEqual(read);
+    // An agent above it widens it no further; its person does, their choice now.
+    const above = await send(
+      worker.id,
+      await verified(maker.id, maker.token),
+      "PUT",
+      "/grant",
+      { grant: GRANT, version: 1 },
     );
-    expect((await set(worker.id, GRANT, 0)).status).toBe(200);
-    expect(await tell(READ, 2)).toBe(204);
+    expect([above.status, field(above.body, "type")]).toEqual([403, "chosen"]);
+    expect((await set(worker.id, GRANT, 1)).status).toBe(200);
+    expect(await chosenOf()).toMatchObject({ grant: GRANT });
+    // Told an older one late, it stays as its person set it.
+    expect(await tell(read, 2)).toBe(204);
     expect((await grantOf(worker.id))?.grant).toEqual(GRANT);
-    // Told after it's written, it narrows.
-    expect(await tell(READ, 4)).toBe(204);
+    // Told a newer one, it narrows, holding the narrower of the two choices.
+    expect(await tell(read, 4)).toBe(204);
     expect((await grantOf(worker.id))?.grant).toEqual(READ);
+    expect((await chosenOf())?.grant).toEqual(READ);
   });
 });
 
@@ -1154,7 +1301,11 @@ describe("handing an agent on", () => {
       ),
     );
     const worker = madeOf(await makes(lead, body("worker", READ, 1_000_000)));
-    const second = madeOf(await makes(lead, body("second", GRANT, 2_000_000)));
+    // Without agents: write, the second is no deputy of the worker (#105): only its creator reads it.
+    const { agents: _, ...scopes } = GRANT.scopes;
+    const second = madeOf(
+      await makes(lead, body("second", { ...GRANT, scopes }, 2_000_000)),
+    );
     const all = [lead, worker, second];
     const ids = all.map((a) => a.id);
     // Which of the three each viewer may read: asked at the owner at once, and at each agent in turn.
@@ -1195,7 +1346,8 @@ describe("handing an agent on", () => {
       lead: ids,
       second: [worker.id, second.id],
     });
-    // Taken back by its person, it's neither agent's to read any more.
+    // Taken back by its person, it's the second's no longer; the lead, with agents: write, reads it
+    // still, as a deputy of the person's agents (#105).
     const adopted = await send(worker.id, person, "PUT", "/creator", {
       creatorId: ACCOUNTS.person,
     });
@@ -1203,7 +1355,7 @@ describe("handing an agent on", () => {
     await settle(all);
     expect(await seen()).toEqual({
       person: ids,
-      lead: [lead.id, second.id],
+      lead: ids,
       second: [second.id],
     });
   });
@@ -1362,7 +1514,14 @@ describe("handing an agent on", () => {
     repos: [501],
   };
 
-  it("holds a report to the grant of the one it's handed to before that one answers for it", async () => {
+  /** Their person chooses `grant` for the agent `id`, on the version it has. */
+  const choose = async (id: number, grant: Agents.Grant) =>
+    await send(id, await principalSeal("person", "session"), "PUT", "/grant", {
+      grant,
+      version: (await grantOf(id))?.version,
+    });
+
+  it("takes its new creator's choice once it arrives, not before (#105)", async () => {
     await world();
     const lead = madeOf(
       await send(
@@ -1373,34 +1532,36 @@ describe("handing an agent on", () => {
         body("lead", GRANT),
       ),
     );
-    // The second may only read 501; the worker writes it.
-    const second = madeOf(await makes(lead, body("second", READ)));
+    // The person chose that the second may only read 501; the worker writes it.
+    const second = madeOf(await makes(lead, body("second", GRANT)));
     const worker = madeOf(await makes(lead, body("worker", WRITER)));
+    expect((await choose(second.id, READ)).status).toBe(200);
+    const chosen = await chosenAt(second.id);
     expect((await reassign(lead, worker, second.id)).status).toBe(202);
+    // Nothing narrows it ahead of the move.
     expect(
       (await within(lead.id, (c) => TreeSql.selectMove(c.sql, worker.id)))
         ?.grant,
-    ).toEqual(READ);
-    // Only the lead's queue runs: the second hasn't told the worker its grant on arrival.
+    ).toBeNull();
+    // Only the lead's queue runs: the second hasn't told the worker its choice on arrival.
     for (let i = 0; i < 4; i++)
       if (!(await runDurableObjectAlarm(stub(lead.id)))) break;
     expect((await treeOf(worker.id))?.creatorId).toBe(second.id);
-    expect((await grantOf(worker.id))?.grant).toEqual({
-      ...WRITER,
-      scopes: { contents: "read" },
-    });
-    // Told by the lead, at the lead's own version: only its creator then is heard.
-    const leadVersion = (await grantOf(lead.id))?.version;
-    expect(
-      await within(worker.id, (c) => TreeSql.selectHeard(c.sql, lead.id)),
-    ).toBe(leadVersion);
+    expect(await grantOf(worker.id)).toEqual({ version: 0, grant: WRITER });
     expect(
       await within(lead.id, (c) => TreeSql.selectMove(c.sql, worker.id)),
     ).toBeUndefined();
     expect(await childrenOf(second.id)).toEqual([worker.id]);
+    // Once the second runs, its choice reaches the worker, which holds it as its own.
+    await settle([lead, second, worker]);
+    expect(await grantOf(worker.id)).toEqual({
+      version: 1,
+      grant: { ...WRITER, scopes: { contents: "read" } },
+    });
+    expect(await chosenAt(worker.id)).toEqual(chosen);
   });
 
-  it("a move tried again after its report was rechained finishes without narrowing it again", async () => {
+  it("keeps its own grant when its new creator holds no choice narrower than it", async () => {
     await world();
     const lead = madeOf(
       await send(
@@ -1411,11 +1572,31 @@ describe("handing an agent on", () => {
         body("lead", GRANT),
       ),
     );
+    // The second reads 501 by its lead's word, not a person's: no choice narrower than GRANT.
     const second = madeOf(await makes(lead, body("second", READ)));
     const worker = madeOf(await makes(lead, body("worker", WRITER)));
     expect((await reassign(lead, worker, second.id)).status).toBe(202);
-    // As if a step narrowed it and rechained it, and failed before the second heard it arrived.
-    await within(lead.id, (c) => TreeSql.markNarrowed(c.sql, worker.id));
+    await settle([lead, second, worker]);
+    expect((await treeOf(worker.id))?.creatorId).toBe(second.id);
+    expect(await grantOf(worker.id)).toEqual({ version: 0, grant: WRITER });
+  });
+
+  it("a move tried again after its report was rechained finishes, and its new creator's choice reaches it", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT),
+      ),
+    );
+    const second = madeOf(await makes(lead, body("second", GRANT)));
+    const worker = madeOf(await makes(lead, body("worker", WRITER)));
+    expect((await choose(second.id, READ)).status).toBe(200);
+    expect((await reassign(lead, worker, second.id)).status).toBe(202);
+    // As if a step rechained it, and failed before the second heard it arrived.
     await within(worker.id, (c) =>
       AgentsSql.rechain(c.sql, worker.id, lead.id, {
         creatorId: second.id,
@@ -1428,14 +1609,14 @@ describe("handing an agent on", () => {
     ).toBeUndefined();
     expect(await childrenOf(lead.id)).toEqual([second.id]);
     expect(await childrenOf(second.id)).toEqual([worker.id]);
-    // The second told it its grant on arrival.
+    // The second told it its choice on arrival.
     expect((await grantOf(worker.id))?.grant).toEqual({
       ...WRITER,
       scopes: { contents: "read" },
     });
   });
 
-  it("a report reassigned to an organization's agent with no grant is narrowed to read before it moves", async () => {
+  it("a report reassigned to an organization's agent with no grant keeps its own: grants don't nest (#105)", async () => {
     await world();
     expect((await construct("org")).status).toBe(201);
     await setMembers("org", ["person"], []);
@@ -1471,19 +1652,11 @@ describe("handing an agent on", () => {
       contents: "read",
     });
     expect((await reassign(lead, worker, second.id)).status).toBe(202);
-    // Only the lead's queue runs: the worker is held to read before the second answers for it.
-    for (let i = 0; i < 4; i++)
-      if (!(await runDurableObjectAlarm(stub(lead.id)))) break;
-    expect((await grantOf(worker.id))?.grant).toEqual({
-      ...WRITER,
-      scopes: { contents: "read" },
-    });
     await settle([lead, second, worker]);
     expect((await treeOf(worker.id))?.creatorId).toBe(second.id);
     expect(await childrenOf(second.id)).toEqual([worker.id]);
-    expect((await grantOf(worker.id))?.grant?.scopes).toEqual({
-      contents: "read",
-    });
+    // What the second covers bounds nothing; the person's choice, GRANT, holds it no narrower.
+    expect(await grantOf(worker.id)).toEqual({ version: 0, grant: WRITER });
   });
 
   it("tells a report why it moved and who moved it, for a reassign and a pass up a stop wrote before suspending moved no one, not for a retirement", async () => {
@@ -1657,63 +1830,6 @@ describe("handing an agent on", () => {
         .filter((what) => what === "creator"),
     ).toEqual(["creator"]);
     expect(await within(worker.id, (c) => AuditSql.drained(c.sql))).toBe(true);
-  });
-
-  it("a reassign its report refuses to be narrowed for, for good, is undone, the budget back where it was", async () => {
-    await world();
-    const lead = madeOf(
-      await send(
-        ACCOUNTS.person,
-        await principalSeal("person", "session"),
-        "POST",
-        "/agents",
-        body("lead", GRANT, 5_000_000),
-      ),
-    );
-    const second = madeOf(await makes(lead, body("second", READ, 2_000_000)));
-    const worker = madeOf(await makes(lead, body("worker", WRITER, 1_000_000)));
-    expect((await reassign(lead, worker, second.id)).status).toBe(202);
-    expect(await rowsOf(lead.id)).toEqual([
-      { childId: second.id, allotted: 3_000_000, returned: 0 },
-    ]);
-    // As if its grant can't be read: it refuses its creator's narrowing, for good (403).
-    await within(worker.id, (c) =>
-      c.sql.exec("DELETE FROM AgentGrant WHERE accountId = ?", worker.id),
-    );
-    await settle([lead, second, worker]);
-    // It never went: still the lead's, with its own row again, and the second's as it was.
-    expect((await treeOf(worker.id))?.creatorId).toBe(lead.id);
-    expect(await childrenOf(lead.id)).toEqual([second.id, worker.id]);
-    expect(await childrenOf(second.id)).toEqual([]);
-    expect(
-      await within(lead.id, (c) => TreeSql.selectMove(c.sql, worker.id)),
-    ).toBeUndefined();
-    expect(await rowsOf(lead.id)).toEqual([
-      { childId: second.id, allotted: 2_000_000, returned: 0 },
-      { childId: worker.id, allotted: 1_000_000, returned: 0 },
-    ]);
-    // Its totals never moved: what it holds allotted is what its rows hold.
-    expect(await budgetOf(lead.id)).toEqual({
-      budget: 5_000_000,
-      spent: 0,
-      allotted: 3_000_000,
-    });
-    expect(await budgetOf(second.id)).toEqual({
-      budget: 2_000_000,
-      spent: 0,
-      allotted: 0,
-    });
-    expect(
-    ).toEqual([
-      { kind: "allot", amount: 1_000_000, other: worker.id },
-      { kind: "release", amount: 1_000_000, other: second.id },
-    ]);
-    // Nothing moved, so its audit log has no move in it: only what its making wrote.
-    const whats = await within(worker.id, (c) =>
-      AuditSql.selectAfter(c.sql, 0, 20).map((r) => r.entry.what),
-    );
-    expect(whats).not.toContain("creator");
-    expect(whats).not.toContain("funds");
   });
 
   it("keeps an agent's reports when its session sleeps, ends, or is ended for it, and when it's suspended", async () => {
