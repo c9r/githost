@@ -935,7 +935,11 @@ void describe("server rendering", () => {
       });
       assert.equal(res.status, 303, path);
       assert.equal(res.headers.get("location"), to, path);
-      assert.match(res.headers.get("set-cookie") ?? "", /githost_session=/, path);
+      assert.match(
+        res.headers.get("set-cookie") ?? "",
+        /githost_session=/,
+        path,
+      );
     }
     // The sign-in page says why, calmly, and where it goes back to, in words.
     const page = await fetch(
@@ -943,7 +947,10 @@ void describe("server rendering", () => {
     );
     const html = (await page.text()).replace(/<[^>]+>/g, "");
     assert.match(html, /Sign in again/);
-    assert.match(html, /session on .+ ended, so you(&#39;|')ve been signed out/);
+    assert.match(
+      html,
+      /session on .+ ended, so you(&#39;|')ve been signed out/,
+    );
     assert.match(html, /go straight back to issue #7 in acceptance\/atlas\./);
   });
 
