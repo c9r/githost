@@ -10485,6 +10485,47 @@ jobs:
           ),
         "op=set didn't set Status",
       );
+      // The roadmap: a Target date drawn on the view's roadmap, and moved by the dates popover's
+      // post (op=set with the date field's value), each in budget and axe-clean.
+      const target = await api<{ id: number }>("POST", `${rest}/fields`, {
+        body: { name: "Target", data_type: "date" },
+      });
+      await api("PATCH", `${rest}/items/${sketch}`, {
+        body: { fields: [{ id: target.id, value: "2027-01-15" }] },
+      });
+      const roadPath = `${boardPath}?${new URLSearchParams({ layout: "roadmap", target: String(target.id), at: "2027-01-01" }).toString()}`;
+      const road = await b.get(roadPath);
+      expect(
+        road.status === 200 &&
+          /class="[^"]*rm-bar[^"]*"[^>]*data-item="\d+"/.test(road.html) &&
+          shows(road.html, "Sketch the onboarding") &&
+          shows(road.html, "Set dates: Sketch the onboarding") === false,
+        `the roadmap: ${road.status}`,
+      );
+      inBudget(roadPath, road);
+      v = await audit(roadPath, road.html);
+      expect(v.length === 0, v.join("\n    "));
+      const redated = await write({
+        op: "set",
+        item: String(sketch),
+        // The popover's own expect: the Target set above moved the item on.
+        expect: must(
+          new RegExp(
+            `name="item" value="${sketch}"[^>]*>\\s*<input[^>]*name="expect" value="(\\d+)"`,
+          ).exec(road.html)?.[1],
+          "the dates popover's expect",
+        ),
+        [`value:${target.id}`]: "2027-02-01",
+      });
+      const dated = await api<{ fields?: unknown }>(
+        "GET",
+        `${rest}/items/${sketch}?fields=${target.id}`,
+      );
+      expect(
+        shows(redated.html, "Set Target") &&
+          JSON.stringify(dated).includes("2027-02-01"),
+        `the roadmap's date set didn't take: ${JSON.stringify(dated).slice(0, 300)}`,
+      );
       // op=add: a draft by its title, in the column it was added in.
       const added = await write({
         op: "add",
