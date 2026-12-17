@@ -570,6 +570,10 @@ if (packsName !== undefined) {
     // Archives the engine builds (apps/engine/src/packstore.ts), a cache it rebuilds, and an import's
     // object whose delete failed. A fetch's pack is streamed and never stored here.
     expire("expire-fetch-tmp", "tmp/", 1 * day),
+    // A clone's pack in parts (crates/engine flight.rs, program clone-via-r2.md), deleted once its
+    // followers are done, at most about 20 minutes on; a flight its engine's restart cut is never
+    // deleted, so this takes it.
+    expire("expire-flights", "flights/", 1 * day),
     // CI's logs, logs ZIPs, artifacts and caches (`ci/<repo>/…`) past the longest retention a
     // repository may set (MAX_RETENTION_DAYS, 90) that a missed sweep left behind. A cache entry
     // made longer ago than this goes too, used or not, and the next restore misses.

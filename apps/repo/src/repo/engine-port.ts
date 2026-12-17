@@ -70,11 +70,17 @@ interface EnginePort {
    */
   deletePacks(repo: string, keys: readonly string[]): Promise<number>;
   /**
-   * Store a pack the Domain built itself (a server-side commit's) at `key`, under a push grant
-   * (codeGrant(context, forId, "push")), which writes only this repository's prefix: EngineService
-   * put, so R2 has one writer for packs. A key already stored is a 409 HttpError. One subrequest.
+   * Store a pack the Domain built itself (a server-side commit's) at `key`, and its `index` beside
+   * it, under a push grant (codeGrant(context, forId, "push")), which writes only this repository's
+   * prefix: EngineService put, so R2 has one writer for packs. A key already stored is a 409
+   * HttpError. One subrequest.
    */
-  putPack(granted: Granted, key: string, pack: Uint8Array): Promise<void>;
+  putPack(
+    granted: Granted,
+    key: string,
+    pack: Uint8Array,
+    index: Uint8Array,
+  ): Promise<void>;
   /**
    * Store a reclaim job's roots at `key` (`<repo>/<id>.roots`, engine.ts Job), `bytes` long, under
    * the job's grant, streamed as `roots` produces them: EngineService put. One subrequest.

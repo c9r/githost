@@ -588,7 +588,7 @@ fn keep_inner(
         ctx.branch.to_string()
     };
     let refname = format!("refs/heads/{branch}");
-    let p = pack(&objects)?;
+    let (p, _) = pack(&objects)?;
     // Refused (too big for githost, a write fault, githost away): the same commits go into a
     // bundle in the folder, which is saved with it, so they're in one file someone can fetch from.
     if let Err(why) = push(http, &url, ctx, &refname, target, &p) {
