@@ -5,9 +5,15 @@ import { recordBody, recordDeploy, recordLine } from "./deploy-record.ts";
 void describe("recordBody", () => {
   void it("nulls why on a hold", () => {
     assert.deepEqual(
-      JSON.parse(recordBody({ version: "abc", outcome: "held", why: "x" })),
+      JSON.parse(recordBody({ version: "abc", outcome: "held" })),
       { version: "abc", outcome: "held", why: null },
     );
+  });
+  void it("gives a blank rollback a plain why", () => {
+    const body = JSON.parse(
+      recordBody({ version: "abc", outcome: "rolled_back", why: "  " }),
+    ) as { why: string };
+    assert.equal(body.why, "Rolled back; the deploy gave no reason.");
   });
   void it("keeps a rollback's why on one line, cut to 300", () => {
     const why = `sign-in stopped\n  working ${"a".repeat(400)}`;

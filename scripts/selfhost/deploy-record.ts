@@ -4,21 +4,24 @@
 // on, saying it wasn't recorded. Recording never fails a deploy: the instance is already what the
 // deploy left it, and the record only says so.
 
-export type Outcome = "held" | "rolled_back";
-
-export interface DeployRecord {
-  version: string;
-  outcome: Outcome;
-  /** A sentence on a rollback; absent on a hold. Sent as null, the route's form for none. */
-  why?: string | undefined;
-}
+/**
+ * What a deploy did. A rollback always says why (the route refuses one without); a hold says nothing.
+ * `version` is the deployed commit: the route takes `[0-9A-Za-z][0-9A-Za-z._-]*`, up to 64 characters.
+ */
+export type DeployRecord =
+  | { version: string; outcome: "held" }
+  | { version: string; outcome: "rolled_back"; why: string };
 
 /** The body, cut to what the route keeps: `why` at most 300 characters, null on a hold. */
 export function recordBody(r: DeployRecord): string {
-  const why =
-    r.outcome === "held" || r.why === undefined
-      ? null
-      : r.why.replace(/\s+/g, " ").trim().slice(0, 300);
+  if (r.outcome === "held")
+    return JSON.stringify({
+      version: r.version,
+      outcome: r.outcome,
+      why: null,
+    });
+  const said = r.why.replace(/\s+/g, " ").trim().slice(0, 300);
+  const why = said !== "" ? said : "Rolled back; the deploy gave no reason.";
   return JSON.stringify({ version: r.version, outcome: r.outcome, why });
 }
 
