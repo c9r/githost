@@ -15,7 +15,8 @@ import migration0006 from "../../migrations/session/0006-waits-until.sql";
 import migration0007 from "../../migrations/session/0007-moment-told.sql";
 import migration0008 from "../../migrations/session/0008-prepare.sql";
 import migration0009 from "../../migrations/session/0009-remote-control.sql";
-import migration0010 from "../../migrations/session/0010-prepare-grant.sql";
+import migration0010 from "../../migrations/session/0010-remote-control-url.sql";
+import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -38,15 +39,22 @@ const sessionMigrations: readonly Migration[] = [
   {
     aspect: "session",
     version: 10,
-    name: "prepare-grant",
+    name: "remote-control-url",
     sql: migration0010,
+  },
+  {
+    aspect: "session",
+    version: 11,
+    name: "prepare-grant",
+    sql: migration0011,
   },
 ];
 
 const COLUMNS =
   "accountId, id, runner, runnerOwnerId, harness, state, since, startedAt, startedBy, goal, " +
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
-  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil";
+  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil, " +
+  "remoteControlUrl, activity, activitySince, activityAt, metered";
 
 /** A session row with its guide's columns: the one SELECT every read shares. */
 const SELECT =
@@ -236,7 +244,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -624,8 +632,6 @@ interface SessionPrepare {
   readonly byLogin: string;
   /** The starter's owner (an agent's), null for a person: where the Repo finds its grant. */
   readonly byOwner: number | null;
-  /** The starter's grant version as it started (an agent's seal's), null for a person. */
-  readonly byVersion: number | null;
   /** The role whose guide is still to be read; undefined once read, or when there's none. */
   readonly role:
     | { readonly program: string; readonly role: string }
@@ -643,7 +649,6 @@ type SessionPrepareRow = {
   readonly byId: number;
   readonly byLogin: string;
   readonly byOwner: number | null;
-  readonly byVersion: number | null;
   readonly role: string | null;
   readonly program: string | null;
   readonly job: string | null;
@@ -660,7 +665,7 @@ function selectPrepare(
 ): SessionPrepare | undefined {
   const row = sql
     .exec<SessionPrepareRow>(
-      "SELECT session, byId, byLogin, byOwner, byVersion, role, program, job, recastAt, recastWas, " +
+      "SELECT session, byId, byLogin, byOwner, role, program, job, recastAt, recastWas, " +
         "askedAt, giveUpAt " +
         "FROM SessionPrepare WHERE accountId = ? AND session = ?",
       ref.accountId,
@@ -673,7 +678,6 @@ function selectPrepare(
     byId: row.byId,
     byLogin: row.byLogin,
     byOwner: row.byOwner,
-    byVersion: row.byVersion,
     role:
       row.role === null || row.program === null
         ? undefined
@@ -695,10 +699,10 @@ function upsertPrepare(
   p: SessionPrepare,
 ): void {
   sql.exec(
-    "INSERT INTO SessionPrepare (accountId, session, byId, byLogin, byOwner, byVersion, role, program, " +
-      "job, recastAt, recastWas, askedAt, giveUpAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+    "INSERT INTO SessionPrepare (accountId, session, byId, byLogin, byOwner, role, program, " +
+      "job, recastAt, recastWas, askedAt, giveUpAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
       "ON CONFLICT (accountId, session) DO UPDATE SET byId = excluded.byId, byLogin = excluded.byLogin, " +
-      "byOwner = excluded.byOwner, byVersion = excluded.byVersion, " +
+      "byOwner = excluded.byOwner, " +
       "role = excluded.role, program = excluded.program, job = excluded.job, " +
       "recastAt = excluded.recastAt, recastWas = excluded.recastWas, askedAt = excluded.askedAt, " +
       "giveUpAt = excluded.giveUpAt",
@@ -707,7 +711,6 @@ function upsertPrepare(
     p.byId,
     p.byLogin,
     p.byOwner,
-    p.byVersion,
     p.role?.role ?? null,
     p.role?.program ?? null,
     p.job ?? null,
@@ -773,6 +776,24 @@ function setRemoteControl(
     accountId,
     on.by,
     on.at,
+  );
+}
+
+/** Note a live session's Remote Control link: whether it's new to it. */
+function setRemoteControlUrl(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  url: string,
+): boolean {
+  return (
+    sql.exec(
+      "UPDATE Session SET remoteControlUrl = ? WHERE accountId = ? AND id = ? " +
+        "AND state != 'ended' AND remoteControlUrl IS NOT ?",
+      url,
+      ref.accountId,
+      ref.id,
+      url,
+    ).rowsWritten > 0
   );
 }
 
@@ -1095,6 +1116,9 @@ export type {
 };
 export type { SessionPrepare as Prepare };
 export {
+  selectLastMetered,
+  setActivity,
+  setRemoteControlUrl,
   deletePrepare,
   selectPrepare,
   selectStartKey,

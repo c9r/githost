@@ -982,6 +982,7 @@ describe("the outbox", () => {
             why: null,
             nativeId: null,
             workdir: null,
+            remoteControlUrl: null,
             kept: kept(n),
             until: null,
           });
@@ -1005,6 +1006,110 @@ describe("the outbox", () => {
     const last = f.sent.at(-1);
     expect(last?.kept?.every((k) => k.notes.length === 0)).toBe(true);
     expect(last?.state).toBe("ended");
+  });
+});
+
+describe("a session's Remote Control link", () => {
+  it("tells a new link, from the ack or a later report, once, and drops anything that isn't one", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const job = await take();
+    // The start's ack, before the link printed: nothing to tell of it yet.
+    await ok(RN1, "POST", "/jobs/" + (job?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+      remote_control_url: "https://evil.test/code/x",
+    });
+    const report = (link: string | undefined): Promise<unknown> =>
+      ok(RN1, "POST", "/report", runnerSeal, {
+        sessions: [
+          {
+            session: "a-1",
+            agent: "ann",
+            state: "running",
+            ...(link === undefined ? {} : { remote_control_url: link }),
+          },
+        ],
+        folders: [],
+      });
+    const first = "https://claude.ai/code/session_01AbC-d_9";
+    await report(first);
+    // Said again on every report, and by a respawn: nobody hears it twice.
+    await report(first);
+    await report(undefined);
+    await report("javascript:alert(1)");
+    // A resume that couldn't reattach makes a new one.
+    const second = "https://claude.ai/code/session_02XyZ";
+    await report(second);
+    await drain();
+    expect(
+      f.sent.map((m) => [m.session, m.state, m.remoteControlUrl ?? null]),
+    ).toEqual([
+      ["a-1", "running", null],
+      ["a-1", "running", first],
+      ["a-1", "running", second],
+    ]);
+  });
+});
+
+describe("a RunnerQueue made before the Remote Control link", () => {
+  it("migrates before it reads, so its first ack and report after the upgrade carry the link", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const job = await take();
+    // Back to the schema before sessions v4 and outbox v3, as a queue last run by older code holds it,
+    // and a new isolate (no context yet).
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (instance: RunnerQueueDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        sql.exec("ALTER TABLE sessions DROP COLUMN remote_control_url");
+        sql.exec("ALTER TABLE outbox DROP COLUMN remote_control_url");
+        sql.exec(
+          "DELETE FROM _migrations WHERE (aspect = 'sessions' AND version = 4) " +
+            "OR (aspect = 'outbox' AND version = 3)",
+        );
+        instance.context = undefined;
+      },
+    );
+    const link = "https://claude.ai/code/session_upgraded";
+    await ok(RN1, "POST", "/jobs/" + (job?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+      remote_control_url: link,
+    });
+    await ok(RN1, "POST", "/report", runnerSeal, {
+      sessions: [
+        {
+          session: "a-1",
+          agent: "ann",
+          state: "asleep",
+          remote_control_url: link,
+        },
+      ],
+      folders: [],
+    });
+    await drain();
+    expect(
+      f.sent.map((m) => [m.session, m.state, m.remoteControlUrl ?? null]),
+    ).toEqual([
+      ["a-1", "running", link],
+      ["a-1", "asleep", link],
+    ]);
   });
 });
 

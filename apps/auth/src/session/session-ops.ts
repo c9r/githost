@@ -2546,7 +2546,25 @@ async function getSession(
       type: "no-session",
       message: "No session",
     });
-  return Session.viewOf(newest);
+  return withLink(access, Session.viewOf(newest), newest);
+}
+
+/**
+ * The view with its Remote Control link, for the one person it opens for: the person whose Claude
+ * login it runs on (loginPersonOf). Anyone else reads `remoteControl` alone, so the link of a
+ * session of that person's own claude.ai account goes no further than them.
+ */
+function withLink<V extends Session.View>(
+  access: Account.ContextAccess,
+  view: V,
+  session: Session.Val,
+): V {
+  if (session.link === null) return view;
+  const principal = AccountOps.principalOf(access);
+  const theirs =
+    principal?.kind === "user" &&
+    principal.id === loginPersonOf(access.context);
+  return theirs ? { ...view, remoteControlUrl: session.link } : view;
 }
 
 /**
@@ -2625,7 +2643,10 @@ async function listSessions(
   const page = rows.slice(0, limit);
   const details = await detailsOf(access, page);
   return {
-    sessions: page.map((row) => detailOf(context, row)),
+    sessions: page.flatMap((row, i) => {
+      const detail = details[i];
+      return detail === undefined ? [] : [withLink(access, detail, row)];
+    }),
     next: rows.length > limit ? (page.at(-1)?.startedAt ?? null) : null,
     prunedBefore:
       SessionSql.selectState(context.sql, context.entity.accountId)
@@ -2686,7 +2707,9 @@ async function sessionById(
       type: "no-session",
       message: "No such session",
     });
-  return detailOf(context, session);
+  const [detail] = await detailsOf(access, [session]);
+  if (detail === undefined) throw noSession();
+  return withLink(access, detail, session);
 }
 
 /**
@@ -3325,6 +3348,26 @@ async function sessionMoved(
           session: ref.id,
           ...moment,
           by: stoppedBy(context, ref.accountId, moment),
+        },
+        now,
+      );
+    // A new link, even on a move that changed nothing else: a moment for its timeline, without the
+    // link, which only the login's person reads (withLink). A respawn's same link changes nothing.
+    const linked =
+      typeof body.remoteControlUrl === "string" &&
+      SessionSql.setRemoteControlUrl(context.sql, ref, body.remoteControlUrl);
+    if (linked)
+      StreamOps.record(
+        context,
+        {
+          type: "account/session",
+          accountId: ref.accountId,
+          session: ref.id,
+          moment: "remote-control",
+          why: null,
+          until: null,
+          detail: null,
+          by: null,
         },
         now,
       );
