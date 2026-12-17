@@ -201,6 +201,7 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
       receivePack: unused,
       follow: async () => "unknown" as const,
       uploadPack: unused,
+      tail: unused,
       importPack: unused,
       code: (_, req): Promise<CodeResult> => {
         calls.push(req);
@@ -713,6 +714,96 @@ describe("RepoService /code", () => {
       value: { message: "repository is empty" },
     });
     expect(empty).toEqual([]);
+  });
+
+  it("resolves an abbreviated id in one engine lookup over every pack, as git: one commit, none, or ambiguous", async () => {
+    const OLD = "7".repeat(40);
+    const TWINS = ["8888888a" + "0".repeat(32), "8888888b" + "0".repeat(32)];
+    const found: Record<string, string[]> = {
+      "7777777": [OLD],
+      "8888888": TWINS,
+      "2222222": [MAIN],
+    };
+    const calls = await repository(
+      3192,
+      "short",
+      "public",
+      REFS,
+      (action, params) =>
+        action === "prefix"
+          ? {
+              ok: true,
+              value: {
+                commits: Object.fromEntries(
+                  (params.prefixes as string[]).map((p) => [p, found[p] ?? []]),
+                ),
+              },
+            }
+          : action === "compare"
+            ? {
+                ok: true,
+                value: { commits: [], files: [], totalCommits: 0 },
+              }
+            : {
+                ok: true,
+                value: {
+                  commit: params.commit,
+                  path: "",
+                  entries: [],
+                  truncated: false,
+                  total: 0,
+                },
+              },
+    );
+    const a = access(owner, serviceEngine([]));
+    const repo = { owner: "acme", name: "short" };
+    const tree = (ref: string) =>
+      codeClient.read(a, { repo, action: "tree", params: { ref } });
+    // A commit no ref is at, by seven digits: the engine finds it, and the read is checked as one
+    // by its id.
+    expect(await tree("7777777")).toMatchObject({
+      ok: true,
+      value: { ref: "7777777", commit: OLD },
+    });
+    expect(
+      calls.map((c) => [c.action, c.params.prefixes ?? c.params.commit]),
+    ).toEqual([
+      ["prefix", ["7777777"]],
+      ["tree", OLD],
+    ]);
+    expect(calls[0]?.params.readable).toBeDefined();
+    expect(calls[1]?.params.readable).toMatchObject({ ids: [OLD] });
+    // Two commits share it: git's ambiguity, naming both.
+    expect(await tree("8888888")).toEqual({
+      ok: false,
+      status: 422,
+      value: {
+        message: `short SHA 8888888 is ambiguous: it could be any of ${TWINS.join(", ")}`,
+      },
+    });
+    // Upper case too, as git takes it.
+    expect(await tree("7777777".toUpperCase())).toMatchObject({
+      ok: true,
+      value: { commit: OLD },
+    });
+    expect(await tree("9999999")).toEqual({
+      ok: false,
+      status: 404,
+      value: { message: "unknown ref 9999999" },
+    });
+    // A compare's two abbreviations are one lookup; a ref's name is never one.
+    calls.length = 0;
+    await codeClient.read(a, {
+      repo,
+      action: "compare",
+      params: { base: "2222222", head: "7777777" },
+    });
+    await tree("main");
+    expect(calls.map((c) => [c.action, c.params.prefixes ?? null])).toEqual([
+      ["prefix", ["2222222", "7777777"]],
+      ["compare", null],
+      ["tree", null],
+    ]);
   });
 
   it("says 404 for an object the caller named that's gone, and 502 for one a ref still names", async () => {

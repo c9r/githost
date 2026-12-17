@@ -1,21 +1,33 @@
 ---
 /**
- * A moment, relative ("2 h ago") with the moment, as people read it, in its title; `datetime` keeps ISO for machines.
- * `title` replaces the hover text (e.g. "Pushed Dec 7, 2026, 14:03 UTC").
+ * A moment, relative ("2 h ago") with the moment, as people read it in their own zone, in its
+ * title; `datetime` keeps ISO for machines. The server writes it in the reader's zone where it
+ * knows it; `data-f` lets the browser write it again in its own (Layout's script), so a render
+ * that couldn't know (a stranger's cached page) or guessed wrong still reads right.
+ * `verb` leads the hover text ("Committed Dec 7, 2026, 2:03 PM PST").
  *
  * @example <Time at={c.author.at} />
  */
-import { iso, longDate, moment, relative, relativeWords, shortDate } from "../lib/format";
+import { clock, iso, longDate, moment, momentDay, relative, relativeWords } from "../lib/format";
 interface Props {
   /** Milliseconds since the epoch. */
   at: number;
-  title?: string;
-  /** "long": the date, written out ("December 3, 2026"), for facts that are dates, not events. */
+  verb?: string | undefined;
+  /** "long": the day, written out ("December 3, 2026"), for facts that are dates, not events. */
   /** "words": relative, spelled out ("10 days ago"), for beside a long date. */
   /** "date": the day, short ("Mar 14", with the year when it isn't this one), for a deadline. */
-  /** "moment": the moment written out ("Dec 15, 2026, 10:02 UTC"), where it's the page's subject. */
-  format?: "relative" | "long" | "words" | "date" | "moment";
+  /** "moment": the moment written out ("Dec 15, 2026, 10:02 AM PST"), where it's the page's subject. */
+  /** "clock": the time of day ("10:02 AM PST"), for a moment within the hour or so. */
+  format?: "relative" | "long" | "words" | "date" | "moment" | "clock";
 }
-const { at, title, format = "relative" } = Astro.props;
+const { at, verb, format = "relative" } = Astro.props;
+const text =
+  format === "moment" ? moment(at)
+  : format === "clock" ? clock(at)
+  : format === "long" ? longDate(at)
+  : format === "words" ? relativeWords(at)
+  : format === "date" ? momentDay(at)
+  : relative(at);
+const title = verb === undefined ? moment(at) : `${verb} ${moment(at)}`;
 ---
-<time datetime={iso(at)} title={title ?? moment(at)}>{format === "moment" ? moment(at) : format === "long" ? longDate(at) : format === "words" ? relativeWords(at) : format === "date" ? shortDate(iso(at).slice(0, 10)) : relative(at)}</time>
+<time datetime={iso(at)} title={title} data-f={format} data-v={verb}>{text}</time>

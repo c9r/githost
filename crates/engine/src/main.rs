@@ -71,6 +71,7 @@ mod reclaim;
 mod rehead;
 mod reaches;
 mod cover;
+mod tail;
 mod flight;
 mod readable;
 mod leaked;
@@ -142,7 +143,7 @@ fn wait_of(reader: bool, last_choice: bool, wait_until: Option<&str>, now: std::
 
 /// Whether a reader serves `parts` (the URL's path, split): the reads and what they need.
 fn reader_serves(parts: &[&str]) -> bool {
-    matches!(parts, ["repos", _, "upload-pack" | "forget"] | ["repos", _, "flight", _])
+    matches!(parts, ["repos", _, "upload-pack" | "tail" | "forget"] | ["repos", _, "flight", _])
 }
 
 impl Cfg {
@@ -160,10 +161,11 @@ impl Cfg {
     }
 }
 
-/// The fill locks by marker path (an entry no fill holds is dropped as others are added), and what
-/// receives read without filling (ranged.rs).
+/// The fill locks by marker path (an entry no fill holds is dropped as others are added), what
+/// receives read without filling (ranged.rs), and the requests being served (`Serving`): the state
+/// one server's requests share, each `Cfg` holding it.
 #[derive(Default)]
-pub(crate) struct Fills(Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>, ranged::Cache);
+pub(crate) struct Fills(Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>, ranged::Cache, std::sync::atomic::AtomicUsize);
 
 /// The fill lock of one repository's pack key.
 pub(crate) fn fill_lock(cfg: &Cfg, repo: &str, key: &str) -> Arc<Mutex<()>> {
@@ -523,33 +525,32 @@ fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {
     sent.len() == secret.len() && sent.iter().zip(secret).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
-/// The requests this process is serving, `/health` and `/busy` aside: counted from when `handle`
-/// takes one until it returns, its answer written.
-static SERVING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// One request counted in `SERVING` while it lives.
+/// One request counted while it lives, in the requests its server is serving (Fills' count),
+/// `/health` and `/busy` aside: from when `handle` takes it until it returns, its answer written.
+/// Per server, not per process: the process has one, and tests, each with their own server in
+/// parallel, then count only their own (a static once made `/busy`'s test flaky, main's run 839).
 ///
 /// Why the process counts, and not only the Engine DO: a deploy resets the DO while a push or a
 /// clone still streams through the old instance to this same process, and the new instance starts
 /// with no calls of its own in flight. It asks `/busy` before a stop, so a stop it decides (a stale
 /// image, a rotated key, an outgrown class) waits for those streams instead of destroying the
 /// Container under them.
-struct Serving;
+struct Serving<'a>(&'a std::sync::atomic::AtomicUsize);
 
-impl Serving {
-    fn begin() -> Self {
-        SERVING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Serving
+impl<'a> Serving<'a> {
+    fn begin(cfg: &'a Cfg) -> Self {
+        cfg.fill.2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Serving(&cfg.fill.2)
     }
 
-    fn now() -> usize {
-        SERVING.load(std::sync::atomic::Ordering::SeqCst)
+    fn now(cfg: &Cfg) -> usize {
+        cfg.fill.2.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
-impl Drop for Serving {
+impl Drop for Serving<'_> {
     fn drop(&mut self) {
-        SERVING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -560,10 +561,10 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         return;
     }
     if url == "/busy" {
-        answer(req, tiny_http::Response::from_string(Serving::now().to_string()));
+        answer(req, tiny_http::Response::from_string(Serving::now(cfg).to_string()));
         return;
     }
-    let _serving = Serving::begin();
+    let _serving = Serving::begin(cfg);
     // An empty key opens nothing.
     if cfg.inbound.is_empty() || !header(&req, "x-githost-secret").is_some_and(|s| secret_eq(s.as_bytes(), cfg.inbound.as_bytes())) {
         respond_json(req, 403, &serde_json::json!({"error": "forbidden"}));
@@ -927,6 +928,17 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             };
             upload_pack(cfg, &view, &repo, &body, v2, &tags, not.as_deref(), judge.as_ref(), follow, req);
         }
+        // A clone's tail beyond its cover (tail.rs): the pack itself, or why not. Too large or busy
+        // are said apart (413, 503): the clone is built by the engine instead.
+        "tail" => match tail::tail(cfg, &repo, &body) {
+            Ok(pack) => {
+                let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-packfile").unwrap();
+                answer(req, tiny_http::Response::from_data(pack).with_header(ctype));
+            }
+            Err(e) if e.downcast_ref::<tail::TooLarge>().is_some() => respond_json(req, 413, &serde_json::json!({"type": "tail-too-large", "error": e.to_string()})),
+            Err(e) if e.downcast_ref::<flight::Busy>().is_some() => respond_json(req, 503, &serde_json::json!({"type": "busy", "error": e.to_string()})),
+            Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+        },
         "adopt" => match forks::adopt(cfg, &repo, &body) {
             Ok(v) => respond_json(req, 200, &v),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),

@@ -173,6 +173,10 @@ void test("a backup goes up with packs once and its index entry last, and comes 
     });
     const u2 = await upload(second, "git.example.com", SHA, target, whole);
     assert.deepEqual([u2.packsSent, u2.packsHeld], [1, 1]);
+    // Its log's measure: a HEAD for every file, and a write for each one sent.
+    assert.equal(u2.took.calls, u2.packsHeld + 2 * (u2.packsSent + u2.others));
+    assert.equal(u2.took.width, 16);
+    assert.ok(u2.took.peakRssMiB > 0);
     // Uploading the same backup again replaces its entry rather than adding one.
     await upload(second, "git.example.com", SHA, target, whole);
     const index = JSON.parse(
@@ -270,17 +274,18 @@ void test("a download says so when there's nothing to restore", async () => {
               at: "x",
               sha: SHA,
               dir: "backups/a",
-              verified: true,
+              verified: false,
               repositories: 1,
-              failed: 1,
+              failed: 0,
             },
           ],
         }),
       ),
     );
+    // One with failures is still chosen (download's doc): only an unverified one is passed over.
     await assert.rejects(
       download("git.example.com", join(root, "x"), target, whole),
-      /no verified backup without failures/,
+      /git\.example\.com has no verified backup$/,
     );
   } finally {
     await b.close();
@@ -394,6 +399,7 @@ void test("through BackupEgress's binding: the Container's upload and download, 
           heard++;
           return Promise.resolve();
         },
+        report: () => Promise.reject(new Error("an upload sends no report")),
         send: () => Promise.reject(new Error("the bucket never calls githost")),
       },
     ).then(async (answer) => {

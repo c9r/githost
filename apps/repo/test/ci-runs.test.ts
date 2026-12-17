@@ -259,7 +259,7 @@ describe("what a job is handed", () => {
             permissions: { contents: "write" },
           },
           none: {},
-          every: { allSecrets: true },
+          every: { allSecrets: true, instance: "standard-4" },
         },
       }),
     ];
@@ -278,9 +278,12 @@ describe("what a job is handed", () => {
       allSecrets: false,
     });
     expect(none).toMatchObject({ secrets: {}, allSecrets: false });
+    expect(none?.instance).toBeUndefined();
+    // The size its runs-on names, as the planner said, for its object to start the Container at.
     expect(every).toMatchObject({
       secrets: { ONE: "first", TWO: "second" },
       allSecrets: true,
+      instance: "standard-4",
     });
     const run = await runNow(w);
     expect(names?.github).toMatchObject({

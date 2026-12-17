@@ -23,5 +23,7 @@ const Tag = href ? "a" : "span";
      meets no other target (WCAG 2.5.8), whatever line it sits on. */
   a.issue-label { margin-block: 2px; }
   a.issue-label:hover { background: var(--bg-hover); }
-  .swatch { width: 0.625rem; height: 0.625rem; border-radius: var(--radius-full); background: var(--swatch); border: 1px solid var(--border-default); flex-shrink: 0; }
+  /* Its edge is its own color darkened toward the ink, so a near-white label (GitHub's default
+     ededed) still shows a dot on a light page, and a dark one on a dark page. */
+  .swatch { width: 0.625rem; height: 0.625rem; border-radius: var(--radius-full); background: var(--swatch); border: 1px solid color-mix(in oklab, var(--swatch) 60%, var(--fg-default)); flex-shrink: 0; }
 </style>

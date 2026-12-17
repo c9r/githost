@@ -8,7 +8,7 @@
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
 //          [--check-repo OWNER/NAME] [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
 //   node scripts/selfhost-system.ts --resume --host githost.ai --prefix gh [--account ID --zone-id ID]
-//   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
+//   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh] [--account ID]
 //
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
@@ -105,11 +105,12 @@ import { deployInOrder } from "./selfhost/deploy-in-order.ts";
 import {
   CHANGEOVER_MS,
   GUARD_EVERY_MS,
-  checkUser,
+  checkSignedIn,
   guardSignIn,
   rollBack,
   type Before,
 } from "./selfhost/token-guard.ts";
+import { recordDeploy } from "./selfhost/deploy-record.ts";
 import {
   resumePlan,
   standingOf,
@@ -234,7 +235,8 @@ if (!/^[a-z][a-z0-9-]{0,20}$/.test(prefix))
   fail("--prefix <name>: lowercase letters, digits and dashes.");
 
 // --remove: the instance down whole (scripts/selfhost/remove.ts). It needs no secrets or settings,
-// only the account, which it finds as a deploy does, through the host's zone.
+// only the account, which it finds as a deploy does: named with --account (a token that may not
+// list zones), or through the host's zone. Everything it removes is the account's, none the zone's.
 if (flags.remove) {
   const remove = flags.confirm === prefix;
   if (flags.confirm !== undefined && !remove)
@@ -242,20 +244,29 @@ if (flags.remove) {
       `--confirm names the prefix being removed: --confirm ${prefix}. It was ${flags.confirm}.`,
     );
   const cf = realCf();
-  const zone = await zoneOf(host, (name) =>
-    cf
-      .run(["zones", "list", "--name", name])
-      .then((r) =>
-        r.code === 0
-          ? jsonOf<Zone[]>(r, "cf zones list")
-          : fail(`cf zones list failed:\n${said(r)}`),
-      ),
-  );
-  if (zone === undefined)
-    fail(
-      `cf's profile (${authProfile()}) reaches no zone that holds ${host}, so it can't tell which account to remove ${prefix} from.`,
+  const removeAccount = async (): Promise<string> => {
+    if (flags.account !== undefined) {
+      if (!/^[0-9a-f]{32}$/.test(flags.account))
+        fail(`--account ${flags.account}: an account id is 32 hex digits.`);
+      return flags.account;
+    }
+    const zone = await zoneOf(host, (name) =>
+      cf
+        .run(["zones", "list", "--name", name])
+        .then((r) =>
+          r.code === 0
+            ? jsonOf<Zone[]>(r, "cf zones list")
+            : fail(`cf zones list failed:\n${said(r)}`),
+        ),
     );
-  cf.setAccount(zone.account.id);
+    return (
+      zone?.account.id ??
+      fail(
+        `cf's profile (${authProfile()}) reaches no zone that holds ${host}, so it can't tell which account to remove ${prefix} from. Name it: --account <id>`,
+      )
+    );
+  };
+  cf.setAccount(await removeAccount());
   step(
     remove
       ? `Removing the instance with prefix ${prefix}`
@@ -273,6 +284,10 @@ if (flags.remove) {
   if (removal.others.length > 0)
     say(
       `  left in place, another instance's (its prefix starts with ${prefix}-):\n    ${removal.others.join("\n    ")}`,
+    );
+  if (removal.unread.length > 0)
+    say(
+      `  !! unread, so neither listed nor removed: ${removal.unread.join("; ")}\n  !! delete ${prefix}'s of them with a profile that can read them`,
     );
   if (!remove) {
     say(
@@ -1445,7 +1460,7 @@ const deployed = await deployInOrder(
       ? {
           guard: () =>
             guardSignIn(
-              { probe: () => checkUser(host, guardToken), say },
+              { probe: () => checkSignedIn(host, guardToken), say },
               { forMs: 0, everyMs: 10_000 },
             ),
           rollBack: (uploaded: readonly { worker: string }[]) =>
@@ -1454,19 +1469,29 @@ const deployed = await deployInOrder(
       : {}),
   },
 );
-if (deployed !== null) fail(deployed);
+if (deployed !== undefined) {
+  // Rolled back, or stopped partway on two versions: either way the admins hear it.
+  if (guardToken !== undefined)
+    say(
+      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: deployed.why })}`,
+    );
+  fail(deployed.message);
+}
 // Through the changeover: objects adopt the new code for up to five minutes after an upload, so a
 // fault only the new objects have shows late (2026-12-17's did). Every Worker goes back if it does.
 if (guardToken !== undefined) {
   say(
-    `  sign-in through the changeover: GET /api/v3/user every ${GUARD_EVERY_MS / 1000} s for ${CHANGEOVER_MS / 60_000} minutes`,
+    `  sign-in through the changeover: GET /api/v3/user and MCP whoami every ${GUARD_EVERY_MS / 1000} s for ${CHANGEOVER_MS / 60_000} minutes`,
   );
   const failing = await guardSignIn(
-    { probe: () => checkUser(host, guardToken), say },
+    { probe: () => checkSignedIn(host, guardToken), say },
     { forMs: CHANGEOVER_MS, everyMs: GUARD_EVERY_MS },
   );
   if (failing !== undefined) {
     const back = await rollBackTo(order.map((role) => workerName(role)));
+    say(
+      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: `Sign-in stopped working during the changeover (${failing.name}, ${failing.detail}), so every Worker went back.` })}`,
+    );
     fail(
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
@@ -1621,6 +1646,10 @@ step("As an agent: a push, MCP's whoami and a write");
 }
 
 step("Done");
+if (guardToken !== undefined)
+  say(
+    `  the deploy: ${await recordDeploy(host, guardToken, { version: commit, outcome: "held" })}`,
+  );
 if (gaps !== undefined && gaps.assumed.length > 0)
   say(
     `  routes taken as in place, unread (the token can't read the zone's routes):\n    ${gaps.assumed.join("\n    ")}`,
@@ -1714,7 +1743,7 @@ async function resume(): Promise<void> {
     // A deploy cut partway: what it uploaded is live beside what it didn't. Sign-in is asked once;
     // finishing is the deploy's own work, which uploads every Worker and guards from the start.
     const failing = await guardSignIn(
-      { probe: () => checkUser(host, token), say },
+      { probe: () => checkSignedIn(host, token), say },
       { forMs: 0, everyMs: GUARD_EVERY_MS },
     );
     if (failing !== undefined) {
@@ -1732,10 +1761,10 @@ async function resume(): Promise<void> {
     );
   }
   say(
-    `  sign-in for the rest of the changeover: GET /api/v3/user every ${GUARD_EVERY_MS / 1000} s for ${Math.ceil(plan.guardForMs / 1000)} s more`,
+    `  sign-in for the rest of the changeover: GET /api/v3/user and MCP whoami every ${GUARD_EVERY_MS / 1000} s for ${Math.ceil(plan.guardForMs / 1000)} s more`,
   );
   const failing = await guardSignIn(
-    { probe: () => checkUser(host, token), say },
+    { probe: () => checkSignedIn(host, token), say },
     { forMs: plan.guardForMs, everyMs: GUARD_EVERY_MS },
   );
   if (failing !== undefined) {
