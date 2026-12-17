@@ -7,6 +7,7 @@ import type {
   CodeEngineCommit,
   Granted,
 } from "@githost/engine/contract";
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import * as IssuesImport from "../src/issues/issues-import.ts";
 import * as IssuesImportSql from "../src/issues/issues-import-sql.ts";
@@ -556,6 +557,140 @@ describe("issues import", () => {
         }),
       ]);
     });
+  });
+
+  it("credits a noreply address the mapping names to that account only, and finds a comment's commit the record has stale", async () => {
+    const MAP = "9".repeat(40);
+    const LEAD = 66;
+    // This deployment's own noreply address for the builder, on its commits here.
+    const host = new URL(env.PUBLIC_ORIGIN).hostname;
+    const builder = String(AGENT) + "+acme.builder@noreply." + host;
+    const own = (c: CodeEngineCommit): CodeEngineCommit => ({
+      ...c,
+      author: { ...c.author, email: builder },
+    });
+    const mapping = (text: string): Story => ({
+      ...PLAIN,
+      history: [own(closed), own(added)],
+      mapping: commit(
+        MAP,
+        String(OWNER) + "+owner@noreply.githost.test",
+        T0 - 4 * HOUR,
+        "owner",
+      ),
+      texts: new Map([...PLAIN.texts, [MAP, text]]),
+    });
+    const run = (story: Story) =>
+      withCollab(async (plain) => {
+        const access = withDirectory(withEngine(plain, [], story), {
+          "acme/builder": AGENT,
+          "acme/sweep": SWEEP,
+        });
+        const number = seed(access);
+        const { sql } = access.context;
+        // Another of the owner's agents re-pushed the builder's commits (a history push): no
+        // verified push of the builder's own.
+        sql.exec("DELETE FROM commit_pushes WHERE oid IN (?, ?)", ADD, CLOSE);
+        ProvenanceSql.recordCommits(
+          sql,
+          [ADD, CLOSE],
+          {
+            act: actOf(LEAD, OWNER),
+            reason: "push",
+            session: null,
+          },
+          1,
+          T0,
+        );
+        ProvenanceSql.recordCommits(sql, [MAP], person(OWNER), 3, T0);
+        // The record's comment row still names the commit from before the rewrite.
+        sql.exec(
+          "UPDATE record_files SET added_sha = ? WHERE path = ?",
+          "e".repeat(40),
+          COMMENT,
+        );
+        return IssuesImport.importIssue(
+          access,
+          acting(OWNER, "admin"),
+          PATH,
+          T0,
+        ).then(
+          ({ issue }) => {
+            const id = sql
+              .exec<{ id: number }>(
+                "SELECT comment_id AS id FROM issue_comments WHERE number = ?",
+                number,
+              )
+              .one().id;
+            return { issue, comment: IssuesSql.selectComment(sql, 1, id) };
+          },
+          (x: unknown) => x,
+        );
+      });
+
+    // Unmapped: the builder's opening is ghost, and a comment the walk can't place keeps a name,
+    // never the record's raw signer.
+    await withCollab(async (plain) => {
+      const access = withDirectory(withEngine(plain, [], PLAIN), {});
+      seed(access);
+      const { sql } = access.context;
+      sql.exec(
+        "UPDATE record_files SET added_sha = ?, added_at = ? WHERE path = ?",
+        "e".repeat(40),
+        T0 - 5 * HOUR,
+        COMMENT,
+      );
+      await IssuesImport.importIssue(access, acting(OWNER, "admin"), PATH, T0);
+      const identity = sql
+        .exec<{ source: string }>(
+          "SELECT source FROM issue_import_credits WHERE part LIKE 'comment/%'",
+        )
+        .one().source;
+      expect(identity).toBe("sweep");
+    });
+
+    // Mapped by its own noreply address: the builder's parts are the builder's; the comment's
+    // commit, found by author and time, is credited by its own rules (the mapping names sweep).
+    const ok = await run(
+      mapping(
+        "identities:\n  " +
+          builder +
+          ": acme/builder\n  sweep@agents.invalid: acme/sweep\n",
+      ),
+    );
+    expect(ok).toMatchObject({
+      issue: {
+        author: { accountId: AGENT },
+        importedFrom: { sha: ADD, credit: "mapped", mappedIn: MAP },
+      },
+      comment: {
+        author: { accountId: SWEEP },
+        importedFrom: {
+          sha: NOTE,
+          identity: "sweep <sweep@agents.invalid>",
+          credit: "mapped",
+        },
+      },
+    });
+
+    // A noreply address mapped to any other account is refused, whole.
+    for (const wrong of [
+      builder + ": acme/sweep",
+      String(SWEEP) + "+acme.builder@noreply." + host + ": acme/builder",
+    ])
+      expect(
+        await run(mapping("identities:\n  " + wrong + "\n")),
+      ).toMatchObject({ status: 409 });
+    // Another host's noreply (GitHub's) is an ordinary email to map, whatever its id.
+    expect(
+      await run(
+        mapping(
+          "identities:\n  " +
+            String(SWEEP) +
+            "+builder@users.noreply.github.com: acme/builder\n",
+        ),
+      ),
+    ).toMatchObject({ issue: { importedFrom: { credit: "ghost" } } });
   });
 
   it("maps only commits githost recorded pushed by the mapping's own push", async () => {
