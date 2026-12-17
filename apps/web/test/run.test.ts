@@ -145,8 +145,8 @@ void test('what happened to it, after its name or as "It"', () => {
     "It is out of budget",
   );
   assert.equal(
-    notNowWords("tiler", { ...failed, words: "lost contact with its machine" }),
-    "tiler lost contact with its machine",
+    notNowWords("tiler", { ...failed, words: "lost contact with its computer" }),
+    "tiler lost contact with its computer",
   );
   assert.equal(
     notNowWords("tiler", { ...failed, words: "no machine was free to run it" }),

@@ -198,7 +198,7 @@ void test("words from a session that's over, or one the agent has left for anoth
         agentId: 2,
         run: {
           kind: "over",
-          words: "lost contact with its machine",
+          words: "lost contact with its computer",
           cause: "machine-lost",
           next: "restart",
           at: NOW,
