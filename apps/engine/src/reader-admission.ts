@@ -14,7 +14,7 @@ export const BUILD_BASE_BYTES = 400 * 2 ** 20;
 export const BUILD_BYTES_PER_OBJECT = 256;
 /** What every build shares once per process (eng-load: the block and object caches). */
 export const SHARED_BYTES = 128 * 2 ** 20;
-/** A reader's memory: standard-4's, the largest engine class (engine-size.ts ENGINE_CLASSES takes it from here). */
+/** A reader's memory: standard-4's, the largest engine class (engine-classes.ts ENGINE_CLASSES takes it from here). */
 export const READER_MEMORY = 12 * 2 ** 30;
 
 /** How long a try that has a second choice waits for room before it's told the reader is busy. */

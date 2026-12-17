@@ -2,7 +2,7 @@
 // deadline that frees the place, and builds too large for a reader never admitted.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ENGINE_CLASSES } from "../src/engine-size.ts";
+import { ENGINE_CLASSES } from "../src/engine-classes.ts";
 import {
   Admission,
   buildWeight,
