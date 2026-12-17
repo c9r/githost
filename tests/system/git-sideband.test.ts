@@ -170,6 +170,47 @@ void describe("git reads the Worker's packfile section", () => {
     await git(dir, "fsck", "--strict");
   });
 
+  void it("clones through the lines a clone waiting for its cover hears, --progress", async () => {
+    // As git-routes.ts waitLines writes them: the first line, then a count every few seconds, each
+    // on band 2 and between keepalives, then the pack. git shows them as the remote's, and clones.
+    answer = () => [
+      pkt("packfile\n"),
+      band(
+        2,
+        enc.encode("githost: building one pack for this repository's clones\n"),
+      ),
+      KEEPALIVE,
+      band(
+        2,
+        enc.encode(
+          "githost: building one pack for this repository's clones, 5 s so far\r",
+        ),
+      ),
+      KEEPALIVE,
+      ...framed(pack),
+      FLUSH,
+    ];
+    const dir = join(tmp, "waited");
+    const { stderr } = await run(
+      "git",
+      ["-c", "protocol.version=2", "clone", "--progress", url, dir],
+      {
+        cwd: tmp,
+        encoding: "utf8",
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      },
+    );
+    ok(
+      stderr.includes(
+        "remote: githost: building one pack for this repository's clones",
+      ),
+      stderr,
+    );
+    ok(stderr.includes("5 s so far"), stderr);
+    strictEqual((await git(dir, "rev-parse", "HEAD")).trim(), head);
+    await git(dir, "fsck", "--strict");
+  });
+
   void it("stops with the Worker's words when the pack is cut short", async () => {
     const half = pack.length >> 1;
     answer = () => [
