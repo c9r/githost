@@ -26,7 +26,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:603",
     check:
       "A claims seal presented from outside is refused before anything reads the request.",
-    system: "apps/git/src/serve.ts:642",
+    system: "apps/git/src/serve.ts:646",
     anchor: "if (isSeal(credential))",
     status: "different",
     how: "[G-git-1] As strong since git-caller-auth-1 (49c9c465b) and git-job-seal-1 (364a07459): identify refuses any seal presented from outside with git's 401 challenge before the body is read, except a job's seal, which is the system's job token (main's ghs_) and goes to repo to be verified whole and held to its live job (can.ts); a Basic, Bearer or token credential past 256 characters is refused by auth (422), which git now answers with the same 401 challenge, never a 500.",
@@ -37,7 +37,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/index.ts:615",
     check: "Declared Content-Length over 100 MB gets 413.",
-    system: "apps/git/src/serve.ts:457",
+    system: "apps/git/src/serve.ts:461",
     anchor: "refsForInfo(route.repo, service, v2),",
     status: "different",
     how: '[G-git-2] Same 100 MB cap. Main answered a 413 whose text git never shows (it prints "RPC failed; HTTP 413"); the system reads the command list and the rest of the body, then refuses in report-status, so git prints the cap and each ref rejected, and a client without report-status still gets the 413. On githost.ai the edge\'s own 413 comes first (notebooks/push-limits.md).',
@@ -48,7 +48,7 @@ const GIT: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/git.ts:482",
     check: "A chunked push body is counted and refused past 100 MB.",
-    system: "apps/git/src/serve.ts:462",
+    system: "apps/git/src/serve.ts:466",
     anchor: "if (isRefusedResult(r)) return refusedResponse(r, caller);",
     status: "same",
     how: "[G-git-3] Both count the raw (pre-gunzip) bytes; the refusal is G-2's.",
@@ -121,7 +121,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:89",
     check:
       'Credential places: Bearer, `token`, Basic, session cookie, and the ACCEPTANCE_TOKEN admin bearer. A malformed Authorization header is "invalid", so 401.',
-    system: "apps/git/src/serve.ts:606",
+    system: "apps/git/src/serve.ts:610",
     anchor: "if (credential === MALFORMED) return challenge();",
     status: "different",
     how: "[G-git-9] As strong since git-caller-auth-1 (49c9c465b): git reads Basic, `Bearer <t>` and `token <t>`, and a header nothing reads (another scheme, bad base64, a blank token) gets the 401 challenge, never anonymous service. Differences, none adding authority: a Basic pair without `:` is taken as a token alone (main refused it 401), so it still has to verify; a session cookie is not read over git, so its caller is anonymous (public reads only, which dropping the cookie gets anyway); the acceptance admin bearer has no git path and is challenged (stricter; nothing in the battery clones with it).",
@@ -192,7 +192,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/authorize.ts:275",
     check:
       "Anonymous git: GitLimiter per IP (IPv6 /64), 200 per 10 s, 429 with Retry-After in plain words, charged only once the request is served.",
-    system: "apps/git/src/serve.ts:619",
+    system: "apps/git/src/serve.ts:623",
     anchor: "await deps.admitAnonymous(ip, start)",
     status: "different",
     how: "[G-git-15] Anonymous git has its own limits per IP (IPv6 /64), answered 429 with Retry-After, as main; both now split them (main alike): a GET info/refs begins a conversation, 100 per 10 s (GitStartLimiter), where git prints the refusal's words, and the POSTs that follow, 300 per 10 s (GitLimiter). Stricter: the system charges every anonymous request at identify, including git's credential-less probe and requests that end in a challenge or 404, so on one address authenticated git's probes can spend the bucket; main never charged a challenged probe.",
@@ -580,7 +580,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5247",
     check: 'Compare-and-swap on each ref\'s old value: "stale info".',
-    system: "apps/repo/src/refs/refs-sql.ts:354",
+    system: "apps/repo/src/refs/refs-sql.ts:364",
     anchor: "write: Refs.Write,",
     status: "same",
     how: "[G-git-49] ",
@@ -604,7 +604,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1382",
     check:
       "Command list at most 1 MiB, refused as report-status `unpack <reason>` so git prints it.",
-    system: "apps/git/src/serve.ts:519",
+    system: "apps/git/src/serve.ts:523",
     anchor:
       'if (e instanceof ListTooLong && e.capabilities.includes("report-status"))',
     status: "same",
@@ -728,7 +728,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:208",
     check:
       "The upload-pack request is parsed by crates/wire; malformed gives 400.",
-    system: "apps/git/src/serve.ts:425",
+    system: "apps/git/src/serve.ts:429",
     anchor: "return answer;",
     status: "same",
     how: "[G-git-61] SYSTEM is slightly stricter on `deepen`.",
@@ -1677,7 +1677,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:838",
     check:
       "Every release/tag read route requires contents:read, checked by the v3 router's authorize()+can() before the handler.",
-    system: "apps/repo/src/releases/releases-ops.ts:83",
+    system: "apps/repo/src/releases/releases-ops.ts:87",
     anchor:
       "async function readerMayWrite(access: Repo.ContextAccess): Promise<boolean> {",
     status: "same",
@@ -1689,7 +1689,7 @@ const RELEASES: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/releases/routes.ts:839",
     check: "Every release/asset write requires contents:write.",
-    system: "apps/repo/src/releases/releases-ops.ts:99",
+    system: "apps/repo/src/releases/releases-ops.ts:103",
     anchor: "async function writer(",
     status: "same",
     how: "[G-release-2] Draft-hiding added on writes: a non-writer gets 404, not 403, for a draft (releases-ops.ts:108).",
@@ -1712,7 +1712,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:351",
     check:
       "Publishing a release whose tag doesn't exist checks contents:write on refs/tags/<tag> (ref scope, protected patterns) as a push would.",
-    system: "apps/repo/src/releases/releases-ops.ts:106",
+    system: "apps/repo/src/releases/releases-ops.ts:110",
     anchor: "return await can(",
     status: "same",
     how: "[G-release-4] PF6 fixed in bcca4cf72 (guards-1): settleTag creates only the ref can() checked, and answers 409 if the tag went away meanwhile.",
@@ -1725,7 +1725,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:8137",
     check:
       "The tag is created compare-and-swap from ZERO_ID inside the release transaction; a moved tag → 409.",
-    system: "apps/repo/src/releases/releases-ops.ts:314",
+    system: "apps/repo/src/releases/releases-ops.ts:297",
     anchor: "const [result] = RefsOps.apply(",
     status: "same",
     how: "[G-release-5] ",
@@ -1737,7 +1737,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:378",
     check:
       "tag_name: string ≤250, non-empty, refs/tags/<tag> a valid ref name.",
-    system: "apps/repo/src/releases/releases-ops.ts:419",
+    system: "apps/repo/src/releases/releases-ops.ts:402",
     anchor: "tag: 250,",
     status: "same",
     how: "[G-release-6] Fixed in 1c9263a4d (release-parity-2): boundText refuses tag_name past 250 characters on create and update (:331, :368), before validTag.",
@@ -1748,7 +1748,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:8135",
     check: "A tag holds at most one release.",
-    system: "apps/repo/src/releases/releases-ops.ts:426",
+    system: "apps/repo/src/releases/releases-ops.ts:409",
     anchor: "function boundText(fields: Releases.Patch): void {",
     status: "same",
     how: "[G-release-7] ",
@@ -1760,7 +1760,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:385",
     check:
       "target_commitish ≤250 chars and must be a branch, tag, full ref or existing commit when the tag is to be created.",
-    system: "apps/repo/src/releases/releases-ops.ts:149",
+    system: "apps/repo/src/releases/releases-ops.ts:154",
     anchor: "async function commitAt(",
     status: "same",
     how: "[G-release-8] 250 characters on create and every update; a branch, a tag, either's full ref name, or a commit here (one engine read, after the caller may write), else 422. apps/repo/test/releases.test.ts",
@@ -1772,7 +1772,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:387",
     check:
       "Release name ≤1000 chars, body ≤125,000 chars; request bodies over 100 MB refused 413.",
-    system: "apps/repo/src/releases/releases-ops.ts:422",
+    system: "apps/repo/src/releases/releases-ops.ts:405",
     anchor: "body: 125_000,",
     status: "same",
     how: "[G-release-9] Fixed in 1c9263a4d (release-parity-2): name ≤1,000 and body ≤125,000 characters, 422, on create and update. A body over 100 MB is still refused (422 by these bounds), but buffered first: api's missing 100 MB request cap is G-325 (G-rest-50)'s row.",
@@ -1795,7 +1795,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:143",
     check:
       "Drafts (and their assets) only to writers: list, by id, by tag, assets list, asset JSON, asset download.",
-    system: "apps/repo/src/releases/releases-ops.ts:364",
+    system: "apps/repo/src/releases/releases-ops.ts:347",
     anchor: "const drafts = await readerMayWrite(access);",
     status: "same",
     how: "[G-release-11] SYSTEM also hides `uploading` assets from non-writers (432, 651).",
@@ -1841,7 +1841,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:500",
     check:
       'Asset name: characters outside [A-Za-z0-9._+@~-] become ".", all-dots refused, ≤255.',
-    system: "apps/repo/src/releases/releases-ops.ts:616",
+    system: "apps/repo/src/releases/releases-ops.ts:620",
     anchor: "-gone.bytes,",
     status: "different",
     how: "[G-release-15] As strong for what the rule guards: names keep `\"`, spaces and unicode (1..255, no / \\ or control characters), but Content-Disposition is escaped at output (releases-service.ts attachment()) and R2 keys use ids, so there's no header injection or traversal. `name=..` is accepted, though its browser_download_url is collapsed by clients, so it can't be downloaded by that link.",
@@ -1852,7 +1852,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/routes.ts:30",
     check: "Asset label ≤1000 chars.",
-    system: "apps/repo/src/releases/releases-ops.ts:632",
+    system: "apps/repo/src/releases/releases-ops.ts:636",
     anchor: "async function listAssets(",
     status: "different",
     how: "[G-release-16] Stricter: a label is at most 255 characters, so a 300-character label gets 422 where main took up to 1000.",
@@ -1863,7 +1863,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/store.ts:43",
     check: "At most 1000 assets per release.",
-    system: "apps/repo/src/releases/releases-ops.ts:764",
+    system: "apps/repo/src/releases/releases-ops.ts:768",
     anchor: "const actor = authorOf(",
     status: "same",
     how: "[G-release-17] ",
@@ -1875,7 +1875,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:311",
     check:
       "Asset name unique per release; an unfinished (starter) asset of the same name is taken over at once, its upload aborted.",
-    system: "apps/repo/src/releases/releases-ops.ts:785",
+    system: "apps/repo/src/releases/releases-ops.ts:789",
     anchor:
       'if (same.state !== "uploading" || same.updatedAt + STALE_UPLOAD_MS > now)',
     status: "different",
@@ -1888,7 +1888,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:8271",
     check:
       "Owner's storage plan: room reserved before any byte is stored, 403 when over.",
-    system: "apps/repo/src/releases/releases-ops.ts:608",
+    system: "apps/repo/src/releases/releases-ops.ts:612",
     anchor: "ReleasesActor.enqueueDelete(",
     status: "same",
     how: "[G-release-19] PF2 fixed in bcca4cf72 (guards-1): an asset reserves its bytes at the owner's Tenant before anything is stored (403 past the plan), settled on completion and released on delete.",
@@ -1901,9 +1901,10 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:553",
     check:
       "Single upload: Content-Length required (411) and ≤100 MB (MAX_REQUEST_BODY) per request; larger assets via multipart.",
-    system: null,
-    status: "declined",
-    how: "[G-release-20] Declined (plat-fetch): GitHub's upload-a-release-asset contract is one request per asset, up to 2 GiB, which the system keeps (packages/rest/src/releases.ts MAX_ASSET_BYTES) with Content-Length required (411) and the exact-length stream and the owner's reserve bounding what it stores. What one request may carry in production is the zone's Maximum Upload Size, a deploy setting (100 MB Free and Pro, 200 MB Business, up to 5 GB Enterprise: developers.cloudflare.com/workers/platform/limits, read 2026-12-15), and the edge answers 413 past it. Main's 100 MB cap and multipart path for larger assets were githost's own, not GitHub's; porting multipart is feature work, not parity. A 0-byte asset stays 422 (main 201), and Content-Type is required, as GitHub's docs require it.",
+    system: "apps/repo/src/releases/releases-service.ts:250",
+    anchor: "async function uploadAssetPart(",
+    status: "different",
+    how: "[G-release-20] GitHub's upload-a-release-asset contract is one request per asset, up to 2 GiB, which the system keeps (packages/rest/src/releases.ts MAX_ASSET_BYTES) with Content-Length required (411) and the exact-length stream and the owner's reserve bounding what it stores. What one request may carry in production is the zone's Maximum Upload Size, a deploy setting (100 MB Free and Pro, 200 MB Business, up to 5 GB Enterprise: developers.cloudflare.com/workers/platform/limits, read 2026-12-15), and the edge answers 413 past it. A larger asset goes in parts, as on main (docs/api/releases.md): begun and completed at the Repo, each part (at most 64 MiB, Content-Length required) streamed through RepoService to R2's multipart upload. A 0-byte asset stays 422 (main 201), and Content-Type is required, as GitHub's docs require it.",
     owner: "plat-fetch",
   },
   {
@@ -1912,7 +1913,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:573",
     check:
       "Stored size recorded as R2 reports it; nothing compares it with the size reserved.",
-    system: "apps/repo/src/releases/releases-service.ts:165",
+    system: "apps/repo/src/releases/releases-service.ts:183",
     anchor: "const { readable, writable } = new FixedLengthStream(bytes);",
     status: "different",
     how: "[G-release-21] Stronger: the body is streamed through FixedLengthStream(bytes) (short body 400) and complete refuses a size other than the one reserved, so an asset can't be stored past its reservation; on main a multipart start with size=0 reserved nothing and up to 10,000 parts could be stored past the plan.",
@@ -1924,10 +1925,10 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:588",
     check:
       "Multipart: size an integer ≥0; part_size 5 MiB..64 MiB; part number 1..10000; part length 1..PART; parts only on a `starter` asset with an upload id.",
-    system: "apps/repo/src/releases/releases-service.ts:165",
-    anchor: "const { readable, writable } = new FixedLengthStream(bytes);",
+    system: "apps/repo/src/releases/releases-ops.ts:960",
+    anchor: "function partsTarget(",
     status: "different",
-    how: "[G-release-22] Moot: the system has no multipart upload (those routes answer 404); one exact-length stream up to 2 GiB replaces it, held to the reserve (the plan's reserve row) and the length it declared, so there are no parts to bound. Its per-request size is the single-upload row.",
+    how: "[G-release-22] An upload in parts (releases-ops.ts beginAsset, assetPart, completeAssetParts): its size 1 byte to 2 GiB (main ≥0), reserved at the begin as a single upload is; part_size answered as 64 MiB, and R2 holds every part but the last to one size of at least 5 MiB; a part number 1..10000 and a part's length 1..64 MiB, as main; parts only on an `uploading` asset with an upload id, as main, and only from its uploader. The complete refuses a size other than the one reserved (422, the asset removed), so parts can't store past the plan.",
     owner: "plat-fetch",
   },
   {
@@ -1939,7 +1940,7 @@ const RELEASES: readonly Row[] = [
     system: "apps/repo/src/releases/releases-actor.ts:73",
     anchor: 'if (asset === undefined || asset.state !== "uploading") return;',
     status: "different",
-    how: "[G-release-23] Stricter since 1c9263a4d (release-parity-2): every reserve queues releases/expire-upload, which removes an upload still unfinished STALE_UPLOAD_MS (1 h) later, its bytes uncounted and R2 key deleted; a failed upload is aborted at once, and release/asset delete uncounts every asset. Breaks an upload that takes over an hour (a 2 GiB asset under ~0.6 MB/s), which main's 1-day multipart allowed.",
+    how: "[G-release-23] Stricter since 1c9263a4d (release-parity-2): every reserve queues releases/expire-upload, which removes an upload still unfinished STALE_UPLOAD_MS (1 h) later, its bytes uncounted and R2 key deleted; a failed upload is aborted at once, and release/asset delete uncounts every asset. Breaks a single-request upload that takes over an hour (a 2 GiB asset under ~0.6 MB/s); an upload in parts stays alive while its parts come (each bumps updated_at, which expire-upload re-checks). An upload in parts removed (expired, deleted, or its release deleted) leaves its parts in R2 to the bucket's lifecycle rule, which aborts an incomplete multipart upload after 7 days by default, where main aborted it at once.",
     owner: "plat-fetch",
   },
   {
@@ -1948,7 +1949,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:706",
     check:
       "Download answers `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, because the uploader chose the content type.",
-    system: "apps/repo/src/releases/releases-service.ts:261",
+    system: "apps/repo/src/releases/releases-service.ts:345",
     anchor: '"X-Content-Type-Options": "nosniff",',
     status: "same",
     how: "[G-release-24] Fixed in 1c9263a4d (release-parity-2): the download answers nosniff beside attachment(); the web front's middleware sets nosniff on every response too.",
@@ -1972,7 +1973,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/releases/routes.ts:450",
     check: "Release and asset ids must be positive integers, else 404.",
-    system: "apps/api/src/rest/releases-ops.ts:31",
+    system: "apps/api/src/rest/releases-ops.ts:36",
     anchor: "function idOf(segment: string): number {",
     status: "same",
     how: "[G-release-26] ",
@@ -2020,7 +2021,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:746",
     check:
       "Renaming an asset re-applies the name rule and per-release uniqueness.",
-    system: "apps/repo/src/releases/releases-ops.ts:645",
+    system: "apps/repo/src/releases/releases-ops.ts:649",
     anchor:
       'const asset = ReleasesSql.selectAsset(sql, assetId) ?? notFound("Asset");',
     status: "same",
@@ -2033,7 +2034,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:491",
     check:
       "Deleting a release deletes its asset bytes (one batched R2 delete) and aborts its open uploads; deleting an asset reports storage.",
-    system: "apps/repo/src/releases/releases-ops.ts:466",
+    system: "apps/repo/src/releases/releases-ops.ts:448",
     anchor: "invalid(ALREADY_EXISTS);",
     status: "same",
     how: "[G-release-31] ",
@@ -2660,7 +2661,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1686",
     check:
       "Superseded attempt's runner told to stop; finished job stays finished.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:557",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:599",
     anchor:
       'if (before.attempt !== run.attempt || before.status === "completed")',
     status: "same",
@@ -3202,7 +3203,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:22",
     check:
       "every completed run attempt is charged to the owner's monthly CI minutes, once by key, with 80%/100% notices.",
-    system: "apps/repo/src/ci/ci-jobs-ops.ts:424",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:466",
     anchor: "CiChargeOps.queueCharge(context, runId, run.attempt, now);",
     status: "same",
     how: "[G-ci-100] As strong for the reserve since ci-attempts-1 (a2d5a83ad in f8f82df5c): the transaction that completes an attempt queues its charge, sent to the payer's Tenant and applied once by its key (ci:<repo>:run:<run>:<attempt>), so admitCi sees the minutes. A charge that crosses 80% or 100% queues its notice in its own transaction (usage/notice, once a period), and auth tells the payer's people (notice-ops.ts). apps/repo/test/tenant-domain.test.ts",

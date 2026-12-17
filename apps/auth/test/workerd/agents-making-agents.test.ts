@@ -1093,6 +1093,54 @@ describe("handing an agent on", () => {
     expect((await reassign(lead, worker, second.id)).status).toBe(404);
   });
 
+  it("the owner's list follows a moved agent's creator, handed on and taken back", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT, 5_000_000),
+      ),
+    );
+    const worker = madeOf(await makes(lead, body("worker", READ, 1_000_000)));
+    const second = madeOf(await makes(lead, body("second", GRANT, 2_000_000)));
+    const all = [lead, worker, second];
+    const below = async (who: Agent) =>
+      (
+        await send(
+          ACCOUNTS.person,
+          await verified(who.id, who.token),
+          "GET",
+          "/agents?tree=1&under=" + String(worker.id),
+        )
+      ).status;
+    const creatorAtOwner = () =>
+      within(
+        ACCOUNTS.person,
+        (c) => AgentsSql.selectOwned(c.sql, worker.id)?.creatorId,
+      );
+    expect([await below(lead), await below(second)]).toEqual([200, 403]);
+    // Handed to the second, it's the second's to look below too; the lead still leads them both.
+    expect((await reassign(lead, worker, second.id)).status).toBe(202);
+    await settle(all);
+    expect(await creatorAtOwner()).toBe(second.id);
+    expect([await below(lead), await below(second)]).toEqual([200, 200]);
+    // Taken back by its person, it's below neither agent any more.
+    const adopted = await send(
+      worker.id,
+      await principalSeal("person", "session"),
+      "PUT",
+      "/creator",
+      { creatorId: ACCOUNTS.person },
+    );
+    expect(adopted.status).toBe(200);
+    await settle(all);
+    expect(await creatorAtOwner()).toBe(ACCOUNTS.person);
+    expect([await below(lead), await below(second)]).toEqual([403, 403]);
+  });
+
   it("reads spend in bulk at the owner as at each agent, after a reassign and after an adopt (program #389)", async () => {
     await world();
     const person = await principalSeal("person", "session");
