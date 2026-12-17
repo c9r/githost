@@ -29,7 +29,7 @@ applies at the agent's next start, as a change to a GitHub codespace applies whe
 
 | Property                                                                | What it does on githost                                                                              |
 | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `containerEnv`, `remoteEnv`                                             | Set in the agent's environment and its shells. Names starting `GITHOST_` are githost's own, and dropped. |
+| `containerEnv`, `remoteEnv`                                             | Set in the agent's environment and its shells. Names githost and Claude Code set themselves are dropped: `PATH`, `HOME` and the like, and names starting `GITHOST`, `CLAUDE` or `ANTHROPIC_`. |
 | `features`                                                              | Each feature is installed, in the spec's order.                                                       |
 | `onCreateCommand`, `updateContentCommand`, `postCreateCommand`          | Run once, after the repository is cloned, as a new codespace runs them.                               |
 | `postStartCommand`                                                      | Run each time the machine starts.                                                                     |
@@ -37,7 +37,12 @@ applies at the agent's next start, as a change to a GitHub codespace applies whe
 | `waitFor`                                                               | When the machine counts as available. By default, after `updateContentCommand`.                      |
 | `hostRequirements` (`cpus`, `memory`, `storage`)                        | The smallest machine type that meets it. It raises the agent's size, and never lowers one chosen for it. |
 
-The machine types are standard-1 to standard-4, the same list `gh codespace create` offers.
+The machine types are standard-1 to standard-4, the same list `gh codespace create` offers. A larger machine
+costs more, so `hostRequirements` lets a repository's maintainers set a floor on what an agent working there
+spends, as it does for a GitHub codespace.
+
+To add to `PATH`, do it in a lifecycle command or a shell profile, such as a `postCreateCommand` that appends
+to `~/.bashrc`: githost's own processes keep theirs.
 
 ## What isn't honored yet, and why
 
