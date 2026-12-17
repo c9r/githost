@@ -1430,6 +1430,7 @@ async function roadmap(
       ...view.roadmap,
       startField: query.startField ?? view.roadmap.startField,
       targetField: query.targetField ?? view.roadmap.targetField,
+      markers: query.markers ?? view.roadmap.markers,
     },
   });
   return ProjectsGrid.roadmap({

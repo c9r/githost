@@ -1,10 +1,12 @@
 // The releases aspect's routes: within the repository's object `r<repoId>` (RELEASES_ROUTES), and
-// RepoService's two streams (RELEASES_SERVICE_ROUTES), which carry an asset's bytes between the
+// RepoService's three streams (RELEASES_SERVICE_ROUTES), which carry an asset's bytes between the
 // caller and R2 so they never pass through the object. A tag travels as one path segment, its
 // slashes encoded (`v1%2Frc`).
 //
-// Bounds: each object route makes at most can()'s one Tenant call. The upload is 3 calls (the
-// object's reserve, R2's put, the object's complete); the download 2 (the object, R2's get).
+// Bounds: each object route makes at most can()'s one Tenant call, but an upload in parts' begin (3:
+// can(), the storage plan, R2's create) and complete (2: can(), R2's complete). The upload is 3 calls
+// (the object's reserve, R2's put, the object's complete); a part 2 (the object, R2's uploadPart);
+// the download 2 (the object, R2's get).
 import {
   anonymous,
   job,
@@ -122,6 +124,15 @@ const RELEASES_ROUTES: readonly Route[] = [
   },
   {
     aspect: "releases",
+    method: "POST",
+    path: "/releases/:releaseId(\\d+)/assets/uploads",
+    accepts: callers,
+    subrequests: 3,
+    summary:
+      "An upload in parts begun: {name, label?, contentType, bytes} → 201 {asset, partSize}, the asset `uploading` (contents:write). Reserved as for RepoService's reserve, with the same 422s (can() 1, the storage plan 1), then R2's multipart upload created at its key (1), whose id the row keeps and no caller sees.",
+  },
+  {
+    aspect: "releases",
     method: "GET",
     path: "/releases/assets/:assetId(\\d+)",
     accepts: readers,
@@ -168,6 +179,24 @@ const RELEASES_ROUTES: readonly Route[] = [
   {
     aspect: "releases",
     method: "POST",
+    path: "/releases/assets/:assetId(\\d+)/parts",
+    accepts: [ASSETS],
+    subrequests: 1,
+    summary:
+      "RepoService only, on the caller's seal: where a part of the caller's upload in parts goes, {key, uploadId} (contents:write). Its updated_at bumped, so an upload still sending parts doesn't expire. 403 not its uploader; 409 complete, or not uploaded in parts.",
+  },
+  {
+    aspect: "releases",
+    method: "POST",
+    path: "/releases/assets/:assetId(\\d+)/parts/complete",
+    accepts: callers,
+    subrequests: 2,
+    summary:
+      "{parts: [{partNumber, etag}]} → AssetVal `uploaded` (contents:write, its uploader): R2's multipart upload completed (can() 1, R2 1). 400 parts R2 refuses (the upload stays); 422 a size other than the one reserved, the asset removed; 403 not its uploader; 409 not uploaded in parts. An uploaded asset is answered again.",
+  },
+  {
+    aspect: "releases",
+    method: "POST",
     path: "/releases/assets/:assetId(\\d+)/download",
     accepts: [ASSETS],
     subrequests: 1,
@@ -186,6 +215,15 @@ const RELEASES_SERVICE_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "Upload an asset: `?name=&label=`, the body its bytes, Content-Type and Content-Length required (411 without the length) → 201 AssetVal. The object reserves (1), R2 stores the body as it streams (1), the object completes (1).",
+  },
+  {
+    aspect: "releases",
+    method: "PUT",
+    path: "/repos/:repoId(\\d+)/releases/assets/:assetId(\\d+)/parts/:partNumber(\\d+)",
+    accepts: callers,
+    subrequests: 2,
+    summary:
+      "A part of an upload in parts, 1 to 10000, the body its bytes, 1 byte to 64 MiB with a Content-Length (411 without, 413 larger) → {partNumber, etag}. The object checks the caller is its uploader and keeps the upload alive (1), R2 stores the part as it streams (1). 400 a body of another length.",
   },
   {
     aspect: "releases",
