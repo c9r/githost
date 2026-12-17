@@ -232,7 +232,9 @@ const head = pull.head.sha ?? "";
 // Provenance (GET pull's sessions): whom each agent that pushed acts for, and the sessions of the
 // pushes to this branch, which say why.
 const owners = ownersOf(pull.provenance, [pull.user, ...comments.map((c) => c.user), ...reviews.items.map((r) => r.user), ...reviewComments.items.map((c) => c.user)]);
-const sessions = pull.provenance?.sessions ?? [];
+// Only sessions with a link to show: one without (no URL, or one that isn't a URL) draws nothing,
+// and a heading over nothing reads as a fault.
+const sessions = (pull.provenance?.sessions ?? []).filter((x) => URL.canParse(x.url));
 // The head's checks (commitChecks: the first page, failing first, and the combined status), and
 // the base's required ones as the merge gate read them; past the page, the commit lists the rest.
 const headChecks = data.headChecks;
