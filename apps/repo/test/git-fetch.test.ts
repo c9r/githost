@@ -861,7 +861,7 @@ describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", (
     ]);
   });
 
-  it("sends a whole clone whose packs sum past FLIGHT_MAX_BYTES to the engine: the sum double-counts, and the flight bounds it", async () => {
+  it("sends a whole clone whose packs sum to many GiB to the engine: no plan-time refusal by size", async () => {
     const { engine, calls } = fakeEngine();
     const got = await postFetch(
       await gitClaim(true),

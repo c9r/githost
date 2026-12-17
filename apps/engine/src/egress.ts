@@ -16,7 +16,9 @@
 //   PUT    /internal/flights/<repo>/<hash>/<n|failed>    a flight's part (at most PART), or its
 //                                                         failed marker (crates/engine flight.rs)
 //   DELETE /internal/flights/<repo>/<hash>/<n|failed>    one, once its followers are done
+//   …      /internal/flights/<repo>/<hash>/<n>/uploads…  a part past PART: the four multipart routes
 //   PUT    /internal/packs/<repo>/cover-<name>/<n>       a cover's part, built as a flight (at most PART)
+//   …      /internal/packs/<repo>/cover-<name>/<n>/uploads…  a cover's part past PART, the same way
 // A pack's index uses the same routes at its own key, `<repo>/<id>.idx` (packstore.ts validIndexKey).
 // Search index segments use the same five routes at /internal/search/<repo>/<name>.seg; the R2 key
 // is the path after /internal/. CI keys too, at /internal/ci/<repo>/…, each opened by its own key
@@ -241,15 +243,38 @@ export async function egress(
   });
 }
 
+/** A part's multipart routes after its path: `/uploads`, `/uploads/<id>`, `…/<piece>`, `…/complete`. */
+const UPLOADS = String.raw`(\/uploads(?:\/([^/]+)(?:\/(\d+|complete))?)?)?`;
+
+/**
+ * The last part's metadata, its pack's length and trailer, which the follower checks: on its put,
+ * or on the start of its multipart upload, whose object keeps it. Undefined for any other part.
+ */
+function lastPart(req: Request): Record<string, string> | undefined {
+  const total = req.headers.get("x-githost-flight-total");
+  const trailer = req.headers.get("x-githost-flight-trailer");
+  return total !== null &&
+    /^\d{1,15}$/.test(total) &&
+    trailer !== null &&
+    /^[0-9a-f]{40}$/.test(trailer)
+    ? { total, trailer }
+    : undefined;
+}
+
 /**
  * A flight's part: `flights/<repo>/<hash>/<n>` (n < 40) or `…/failed` (program
  * projects/platform/notebooks/clone-via-r2.md). Put and deleted, never read here (the Worker reads
  * them from R2 itself), and only under the call's own repository: a reader's token names the
  * repository it serves, a writer's its own. Not lasting (no `p` needed): nothing a repository lists,
- * and R2's lifecycle rule on `flights/` takes what's left.
+ * and R2's lifecycle rule on `flights/` takes what's left. A part past PART (they grow with the
+ * pack, flight.rs part_size) is a multipart upload of pieces, owned as any (uploads.ts): still one
+ * object, which the follower reads with one get.
  */
-const FLIGHT_PATH =
-  /^\/internal\/flights\/([^/]+)\/([0-9a-f]{64})\/([0-9]|[1-3][0-9]|failed)$/;
+const FLIGHT_PATH = new RegExp(
+  String.raw`^\/internal\/flights\/([^/]+)\/([0-9a-f]{64})\/([0-9]|[1-3][0-9]|failed)` +
+    UPLOADS +
+    "$",
+);
 
 async function flightEgress(
   req: Request,
@@ -259,11 +284,22 @@ async function flightEgress(
 ): Promise<Response> {
   const m = FLIGHT_PATH.exec(url.pathname);
   if (m === null) return notFound();
-  const [, repo, hash, name] = m;
+  const [, repo, hash, name, uploads, uploadId, part] = m;
   if (repo === undefined || hash === undefined || name === undefined)
     return notFound();
   if (repo !== scope.w) return forbidden();
   const key = `flights/${repo}/${hash}/${name}`;
+  if (uploads !== undefined)
+    return name === "failed"
+      ? notFound()
+      : objectCall(req, c, scope, {
+          key,
+          upload: true,
+          uploadId,
+          part,
+          contentType: undefined,
+          customMetadata: lastPart(req),
+        });
   if (req.method === "DELETE") {
     await c.packs.delete(key);
     return new Response(null, { status: 204 });
@@ -277,18 +313,11 @@ async function flightEgress(
         status: 411,
       },
     );
-  // The last part says the pack's length and trailer, which the follower checks.
-  const total = req.headers.get("x-githost-flight-total");
-  const trailer = req.headers.get("x-githost-flight-trailer");
-  const last =
-    total !== null &&
-    /^\d{1,15}$/.test(total) &&
-    trailer !== null &&
-    /^[0-9a-f]{40}$/.test(trailer);
+  const customMetadata = lastPart(req);
   await c.packs.put(
     key,
     req.body,
-    last ? { customMetadata: { total, trailer } } : {},
+    customMetadata === undefined ? {} : { customMetadata },
   );
   return new Response(null, { status: 201 });
 }
@@ -300,8 +329,11 @@ async function flightEgress(
  * deletes its parts (POST /packs/delete-parts), never the engine. The last part says the pack's
  * length and trailer, as a flight's does, for the clones following it.
  */
-const COVER_PART_PATH =
-  /^\/internal\/packs\/([^/]+)\/(cover-[A-Za-z0-9-]{1,80})\/([0-9]|[1-3][0-9])$/;
+const COVER_PART_PATH = new RegExp(
+  String.raw`^\/internal\/packs\/([^/]+)\/(cover-[A-Za-z0-9-]{1,80})\/([0-9]|[1-3][0-9])` +
+    UPLOADS +
+    "$",
+);
 
 async function coverPartEgress(
   req: Request,
@@ -310,28 +342,31 @@ async function coverPartEgress(
   c: EgressContext,
 ): Promise<Response> {
   const m = COVER_PART_PATH.exec(url.pathname);
-  const [, repo, name, n] = m ?? [];
+  const [, repo, name, n, uploads, uploadId, part] = m ?? [];
   if (repo === undefined || name === undefined || n === undefined)
     return notFound();
-  if (req.method !== "PUT") return notFound();
   if (repo !== scope.w || !scope.p) return forbidden();
+  if (uploads !== undefined)
+    return objectCall(req, c, scope, {
+      key: storedPackKey(`${repo}/${name}/${n}`),
+      upload: true,
+      uploadId,
+      part,
+      contentType: undefined,
+      customMetadata: lastPart(req),
+    });
+  if (req.method !== "PUT") return notFound();
   const len = Number(req.headers.get("content-length"));
   if (req.body === null || !(len > 0 && len <= PART))
     return new Response(
       `body of 1..${String(PART)} bytes with a length required\n`,
       { status: 411 },
     );
-  const total = req.headers.get("x-githost-flight-total");
-  const trailer = req.headers.get("x-githost-flight-trailer");
-  const last =
-    total !== null &&
-    /^\d{1,15}$/.test(total) &&
-    trailer !== null &&
-    /^[0-9a-f]{40}$/.test(trailer);
+  const customMetadata = lastPart(req);
   await c.packs.put(
     storedPackKey(`${repo}/${name}/${n}`),
     req.body,
-    last ? { customMetadata: { total, trailer } } : {},
+    customMetadata === undefined ? {} : { customMetadata },
   );
   return new Response(null, { status: 201 });
 }
@@ -346,7 +381,12 @@ interface ObjectAt {
   readonly part: string | undefined;
   /** The object's Content-Type in R2, set when it's written; undefined: none. */
   readonly contentType: string | undefined;
+  /** The object's custom metadata, set when it's written (a flight's last part); undefined: none. */
+  readonly customMetadata?: Record<string, string> | undefined;
 }
+
+/** R2's most pieces in one multipart upload: a piece's number is 1 to this. */
+const PIECES_MAX = 10_000;
 
 /** The one R2 call a request makes, once its access is checked. */
 async function objectCall(
@@ -356,10 +396,14 @@ async function objectCall(
   at: ObjectAt,
 ): Promise<Response> {
   const { key, upload: isUpload, uploadId, part } = at;
-  const meta =
-    at.contentType === undefined
+  const meta = {
+    ...(at.contentType === undefined
       ? {}
-      : { httpMetadata: { contentType: at.contentType } };
+      : { httpMetadata: { contentType: at.contentType } }),
+    ...(at.customMetadata === undefined
+      ? {}
+      : { customMetadata: at.customMetadata }),
+  };
   const sized = (): number | Response => {
     const len = Number(req.headers.get("content-length"));
     return req.body !== null && len > 0 && len <= PART
@@ -402,14 +446,20 @@ async function objectCall(
   if (uploadId !== undefined) {
     const up = c.packs.resumeMultipartUpload(key, uploadId);
     if (part !== undefined && part !== "complete" && req.method === "PUT") {
+      const piece = Number(part);
+      if (!(piece >= 1 && piece <= PIECES_MAX)) return notFound();
       const len = sized();
       if (len instanceof Response) return len;
       if (req.body === null) return notFound();
-      const p = await up.uploadPart(Number(part), req.body);
+      const p = await up.uploadPart(piece, req.body);
       return json({ partNumber: p.partNumber, etag: p.etag });
     }
     if (part === "complete" && req.method === "POST") {
       const parts = await req.json<R2UploadedPart[]>();
+      if (!Array.isArray(parts) || parts.length > PIECES_MAX)
+        return new Response(`at most ${String(PIECES_MAX)} pieces\n`, {
+          status: 400,
+        });
       await up.complete(parts);
       await c.uploads.ended(scope.w, uploadId);
       return new Response(null, { status: 201 });

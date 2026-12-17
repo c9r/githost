@@ -572,8 +572,15 @@ if (packsName !== undefined) {
     expire("expire-fetch-tmp", "tmp/", 1 * day),
     // A clone's pack in parts (crates/engine flight.rs, program clone-via-r2.md), deleted once its
     // followers are done, at most about 20 minutes on; a flight its engine's restart cut is never
-    // deleted, so this takes it.
-    expire("expire-flights", "flights/", 1 * day),
+    // deleted, so this takes it. A part past one request's body is a multipart upload: one a crash
+    // left incomplete goes after a day too, not R2's seven (EngineDomain's owner aborts it at the
+    // token's deadline first, src/uploads.ts).
+    {
+      ...expire("expire-flights", "flights/", 1 * day),
+      abortMultipartUploadsTransition: {
+        condition: { type: "Age", maxAge: 1 * day },
+      },
+    },
     // CI's logs, logs ZIPs, artifacts and caches (`ci/<repo>/…`) past the longest retention a
     // repository may set (MAX_RETENTION_DAYS, 90) that a missed sweep left behind. A cache entry
     // made longer ago than this goes too, used or not, and the next restore misses.
@@ -596,7 +603,13 @@ if (packsName !== undefined) {
   // Imports, restores, artifacts, caches and the engine upload in parts. Each upload's owner aborts
   // it once it fails or is abandoned (docs/selfhost/deploy.md); this rule is the backstop for an
   // abort R2 refused. Put one back if it's gone.
-  if (!rules.some((r) => r.abortMultipartUploadsTransition !== undefined))
+  if (
+    !rules.some(
+      (r) =>
+        r.abortMultipartUploadsTransition !== undefined &&
+        r.conditions.prefix === "",
+    )
+  )
     want.push(abortMultipart("abort-multipart", 7 * day));
   const same = (x: LifecycleRule, y: LifecycleRule) =>
     JSON.stringify(x) === JSON.stringify(y);

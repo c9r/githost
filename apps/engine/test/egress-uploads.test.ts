@@ -374,6 +374,138 @@ void describe("a flight's parts (crates/engine flight.rs, program clone-via-r2.m
   });
 });
 
+/**
+ * A part stored as a multipart upload through the egress, as GatewayParts sends one past PART: its
+ * start (with the last part's total and trailer), its pieces, its completion. → each step's status.
+ */
+async function multipart(
+  kind: "reader" | "writer",
+  token: string,
+  at: string,
+  pieces: readonly string[],
+  last?: { total: string; trailer: string },
+): Promise<number[]> {
+  const worker = await mf.getWorker("via");
+  const send = (method: string, path: string, body?: string, more = {}) =>
+    worker.fetch(`http://gateway.internal${at}${path}`, {
+      method,
+      headers: {
+        "x-via": kind,
+        "x-githost-egress": token,
+        ...(body === undefined
+          ? {}
+          : { "content-length": String(Buffer.byteLength(body)) }),
+        ...more,
+      },
+      body: body ?? null,
+    });
+  const start = await send(
+    "POST",
+    "/uploads",
+    undefined,
+    last === undefined
+      ? {}
+      : {
+          "x-githost-flight-total": last.total,
+          "x-githost-flight-trailer": last.trailer,
+        },
+  );
+  if (start.status !== 201) return [start.status];
+  const uploadId: unknown = Reflect.get(await body(start), "uploadId");
+  assert.ok(typeof uploadId === "string");
+  const statuses = [start.status];
+  const done: object[] = [];
+  for (const [i, piece] of pieces.entries()) {
+    const r = await send("PUT", `/uploads/${uploadId}/${String(i + 1)}`, piece);
+    statuses.push(r.status);
+    if (r.status === 200) done.push(await body(r));
+    else await r.arrayBuffer();
+  }
+  const end = await worker.fetch(
+    `http://gateway.internal${at}/uploads/${uploadId}/complete`,
+    {
+      method: "POST",
+      headers: { "x-via": kind, "x-githost-egress": token },
+      body: JSON.stringify(done),
+    },
+  );
+  await end.arrayBuffer();
+  statuses.push(end.status);
+  return statuses;
+}
+
+/** A piece that isn't the last: R2's least, 5 MiB. */
+const PIECE_MIN = "p".repeat(5 * 2 ** 20);
+
+void describe("a part past one request's body (flight.rs PIECE, the size bar)", () => {
+  void it("is a multipart upload of pieces, one object at the part's key, the last with its total and trailer", async () => {
+    const bucket = await mf.getR2Bucket("packs");
+    const hash = "f".repeat(64);
+    const trailer = "a".repeat(40);
+    const e = await mintEgress(secrets, REPO, [], false);
+    assert.ok(e !== undefined);
+    // A reader's Container and a writer's both store a flight's large part this way.
+    for (const [kind, n] of [
+      ["writer", "3"],
+      ["reader", "4"],
+    ] as const) {
+      const at = `/internal/flights/${REPO}/${hash}/${n}`;
+      assert.deepEqual(
+        await multipart(kind, e.token, at, [PIECE_MIN, "two"], {
+          total: String(PIECE_MIN.length + 3),
+          trailer,
+        }),
+        [201, 200, 200, 201],
+        kind,
+      );
+      const stored = await bucket.get(`flights/${REPO}/${hash}/${n}`);
+      assert.ok(stored !== null);
+      assert.equal(await stored.text(), PIECE_MIN + "two");
+      assert.deepEqual(stored.customMetadata, {
+        total: String(PIECE_MIN.length + 3),
+        trailer,
+      });
+    }
+    // A piece past R2's 10,000, a failed marker's upload, another repository's: refused.
+    const at = `/internal/flights/${REPO}/${hash}/5`;
+    const statuses = await multipart("writer", e.token, at, []);
+    assert.equal(statuses[0], 201);
+    assert.equal(
+      await via("writer", e.token, "PUT", `${at}/uploads/x/10001`, {
+        body: "x",
+      }),
+      404,
+    );
+    assert.equal(
+      await via("writer", e.token, "POST", `/internal/flights/${REPO}/${hash}/failed/uploads`),
+      404,
+    );
+    assert.equal(
+      await via("writer", e.token, "POST", `/internal/flights/r9/${hash}/0/uploads`),
+      403,
+    );
+  });
+
+  void it("a cover's large part: a lasting writer's only, at packs/", async () => {
+    const bucket = await mf.getR2Bucket("packs");
+    const job = await mintEgress(secrets, REPO, [], true);
+    const fetch = await mintEgress(secrets, REPO, [], false);
+    assert.ok(job !== undefined && fetch !== undefined);
+    const at = `/internal/packs/${REPO}/cover-2-big/0`;
+    assert.deepEqual(
+      await multipart("writer", job.token, at, [PIECE_MIN, "part"]),
+      [201, 200, 200, 201],
+    );
+    const stored = await bucket.get(`packs/${REPO}/cover-2-big/0`);
+    assert.ok(stored !== null);
+    assert.equal(await stored.text(), PIECE_MIN + "part");
+    assert.deepEqual(
+      await multipart("writer", fetch.token, `/internal/packs/${REPO}/cover-2-big/1`, ["x"]),
+      [403],
+    );
+  });
+});
+
 void describe("a cover's parts, built as a flight (cover.rs flown, program cover-flight.md)", () => {
   void it("are put by a lasting writer under its own repository only, at packs/, the last with its total and trailer", async () => {
     const bucket = await mf.getR2Bucket("packs");
