@@ -1372,7 +1372,25 @@ describe("handing an agent on", () => {
       ),
     );
     const worker = madeOf(await makes(lead, body("worker", READ, 1_000_000)));
-    const second = madeOf(await makes(lead, body("second", READ)));
+    // One with no budget, which the lead didn't make: its person's, adopted by the lead.
+    const second = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("second", READ),
+      ),
+    );
+    const adopted = await send(
+      second.id,
+      await verified(lead.id, lead.token),
+      "PUT",
+      "/creator",
+      { creatorId: lead.id },
+    );
+    expect(adopted.status).toBe(200);
+    await settle([{ ...lead, id: ACCOUNTS.person }, lead, worker, second]);
     // With none of its own, the second spends from its new maker's.
     expect(await within(second.id, (c) => LedgerSql.from(c))).toBe(lead.id);
     const moved = await reassign(lead, worker, second.id);
