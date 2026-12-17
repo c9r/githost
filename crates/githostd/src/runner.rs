@@ -2674,6 +2674,10 @@ impl Runner {
             return;
         }
         let Some(dc) = &job.devcontainer else {
+            // A start reads the file afresh: without it, the repository has none now.
+            if job.kind == "start" || job.kind == "fresh" {
+                let _ = std::fs::remove_file(self.codespace_path(&job.agent.login, "json"));
+            }
             return;
         };
         let Some(dir) = goal_dir(job) else {
@@ -4383,6 +4387,33 @@ fn goal_line(g: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_codespace_runs_in_its_goal_repositorys_clone() {
+        let job = |goal: serde_json::Value, urls: &[&str]| -> Job {
+            serde_json::from_value(json!({
+                "id": "j", "kind": "start",
+                "agent": { "login": "o/a", "name": "a", "email": "a@x" },
+                "goal": goal,
+                "repos": urls.iter().map(|u| json!({ "url": u })).collect::<Vec<_>>(),
+            }))
+            .unwrap()
+        };
+        let urls = ["https://h/o/program.git", "https://h/o/app.git"];
+        assert_eq!(
+            goal_dir(&job(json!({ "repo": "o/app" }), &urls)).as_deref(),
+            Some("app")
+        );
+        assert_eq!(
+            goal_dir(&job(json!({ "repo": "o/pp" }), &urls)).as_deref(),
+            Some("program")
+        );
+        assert_eq!(
+            goal_dir(&job(json!(null), &urls)).as_deref(),
+            Some("program")
+        );
+        assert_eq!(goal_dir(&job(json!({ "repo": "o/app" }), &[])), None);
+    }
 
     #[test]
     fn a_goal_line_names_an_issue_a_file_or_words() {
