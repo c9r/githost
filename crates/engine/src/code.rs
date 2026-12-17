@@ -110,6 +110,10 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             }
             return Ok(Out::Json(200, out));
         }
+        if action == PREFIX {
+            let view = view_of()?;
+            return commits_by_prefix(cfg, repo, &view, &o);
+        }
         // A file at a commit on a cold cache: its few objects read by range, nothing filled
         // (by_range.rs). Every other read, and what that one leaves, fills. Cold is the visible
         // packs not all here (the lazy ones are never filled for a read that doesn't need them);
@@ -187,13 +191,39 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
                         None | Some(Value::Null) => vec![],
                         Some(v) => serde_json::from_value(v.clone())?,
                     };
-                    let fenced = if unreadable.is_empty() {
+                    // In a fork, packs borrowed from a repository its writer can't read: fenced out too,
+                    // but for what the fork's last scan reached (`reach`), its own history.
+                    let lent: Vec<String> = match o.get("lent") {
+                        None | Some(Value::Null) => vec![],
+                        Some(v) => serde_json::from_value(v.clone())?,
+                    };
+                    let view_without = |out: &dyn Fn(&String) -> bool| -> Res<View> {
+                        let others: Vec<String> = packs.iter().filter(|k| !out(k)).cloned().collect();
+                        View::of(cfg, repo, &others)
+                    };
+                    let fenced = if unreadable.is_empty() && lent.is_empty() {
                         None
                     } else {
-                        let others: Vec<String> = packs.iter().filter(|k| !unreadable.contains(k)).cloned().collect();
-                        Some(View::of(cfg, repo, &others)?)
+                        Some(view_without(&|k| unreadable.contains(k) || lent.contains(k))?)
                     };
                     let fence = fenced.as_ref().map(|v| api::open(v.dir())).transpose()?;
+                    let reach = match o.get("reach").and_then(Value::as_str) {
+                        Some(k) if !lent.is_empty() => Some(k.to_owned()),
+                        _ => None,
+                    };
+                    let wider = match (&reach, &fenced) {
+                        (Some(_), Some(_)) => Some(view_without(&|k| unreadable.contains(k))?),
+                        _ => None,
+                    };
+                    let judge = match (&reach, &fenced) {
+                        (Some(k), Some(v)) => Some(Judge::of(cfg, repo, v, &Readable { reach: Some(k.clone()), fresh: Vec::new(), ids: Vec::new() })?),
+                        _ => None,
+                    };
+                    let wide = wider.as_ref().map(|v| api::open(v.dir())).transpose()?;
+                    let lent_reach = match (&wide, &judge) {
+                        (Some(w), Some(j)) => Some((w, j)),
+                        _ => None,
+                    };
                     api::refused_for_tokens(super::make::make(cfg, repo, &g, fence.as_ref(), lent_reach, o))?
                 } else {
                     api::refused_for_tokens(api::merge(cfg, repo, g, o, max_objects))?
@@ -257,7 +287,7 @@ fn view_for(cfg: &Cfg, repo: &str, action: &str, o: &Value, packs: &[String], la
     }
     // `lazy` is a subset of `packs` (EngineDomain refuses one that isn't): `packs` is every pack.
     let all = || View::of(cfg, repo, packs);
-    let prefixes = action == "markdown" && o.get("shas").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let prefixes = action == PREFIX || (action == "markdown" && o.get("shas").and_then(Value::as_array).is_some_and(|a| !a.is_empty()));
     if whole || prefixes {
         return all();
     }
@@ -276,10 +306,67 @@ fn view_for(cfg: &Cfg, repo: &str, action: &str, o: &Value, packs: &[String], la
     Ok(view)
 }
 
+/// The action that finds commits by an abbreviated id: Repo's, for a commit named by one that no
+/// ref's tip has (code-ops.ts resolveRef), a page's `/commit/<short id>`.
+const PREFIX: &str = "prefix";
+/// Most commits a prefix answers: past one it's ambiguous, and these are the candidates git names.
+const PREFIX_MAX: usize = 10;
+/// Most prefixes one `prefix` call looks up (a compare names two).
+const PREFIXES_MAX: usize = 10;
+/// Most objects sharing a prefix whose kind is read, to tell its commits: the rest go unread.
+const PREFIX_HEADERS: usize = 64;
+
+/// For each of `prefixes` (7 to 39 hex digits, at most PREFIXES_MAX), the commits stored here that
+/// start with it and that a read by id may be given (readable.rs: one nothing here reaches is as if
+/// never pushed): `{commits: {prefix: [id, …]}}`, by commits_with_prefix.
+fn commits_by_prefix(cfg: &Cfg, repo: &str, view: &View, o: &Value) -> Res<Out> {
+    let asked: Vec<&str> = o.get("prefixes").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    if asked.is_empty() || asked.len() > PREFIXES_MAX {
+        return Ok(Out::Json(400, json!({"error": format!("prefixes must name 1 to {PREFIXES_MAX} ids")})));
+    }
+    if let Some(bad) = asked.iter().find(|p| !(7..=39).contains(&p.len()) || !p.bytes().all(|b| b.is_ascii_hexdigit())) {
+        return Ok(Out::Json(400, json!({"error": format!("{bad}: a prefix is 7 to 39 hex digits")})));
+    }
+    let g = api::open(view.dir())?;
+    let judge = match Readable::of(o)? {
+        Some(r) => Some(Judge::of(cfg, repo, view, &r)?),
+        None => None,
+    };
+    let mut commits = serde_json::Map::new();
+    for p in asked {
+        let prefix = gix::hash::Prefix::from_hex(&p.to_ascii_lowercase()).map_err(|e| format!("prefix: {e}"))?;
+        let found = commits_with_prefix(&g, prefix, |id| judge.as_ref().is_none_or(|j| j.holds(id)))?;
+        commits.insert(p.to_string(), json!(found));
+    }
+    Ok(Out::Json(200, json!({ "commits": commits })))
+}
+
+/// The commits whose ids start with `prefix` that `readable` keeps, sorted, at most PREFIX_MAX:
+/// one is the commit, two or more are ambiguous, as git has it. Other objects that share the
+/// prefix don't count, as git's commit-ish lookup doesn't count them. Every pack's index is searched
+/// (view_for), with no walk: index lookups, whatever the history.
+fn commits_with_prefix(g: &gix::Repository, prefix: gix::hash::Prefix, readable: impl Fn(&ObjectId) -> bool) -> Res<Vec<String>> {
+    let mut found = HashSet::new();
+    g.objects.lookup_prefix(prefix, Some(&mut found)).map_err(|e| format!("prefix: {e}"))?;
+    // Objects ground onto one prefix are cheap to push, so at most PREFIX_HEADERS are read.
+    let mut found: Vec<ObjectId> = found.into_iter().collect();
+    found.sort();
+    found.truncate(PREFIX_HEADERS);
+    let mut commits: Vec<String> = found
+        .into_iter()
+        .filter(|id| g.find_header(*id).is_ok_and(|h| h.kind() == gix::object::Kind::Commit))
+        .filter(|id| readable(id))
+        .map(|id| id.to_string())
+        .collect();
+    commits.sort();
+    commits.truncate(PREFIX_MAX);
+    Ok(commits)
+}
+
 /// Every full object id a code body names, outside the fields that aren't the read's (its packs,
 /// grants and write key). Actions take ids whole (`ObjectId::from_hex`), never by prefix.
 fn named_ids(o: &Value, out: &mut Vec<ObjectId>) {
-    const NOT_READ: [&str; 7] = ["packs", "lazy", "unreadable", "egress_grants", "write", "key", "repo"];
+    const NOT_READ: [&str; 9] = ["packs", "lazy", "unreadable", "lent", "reach", "egress_grants", "write", "key", "repo"];
     match o {
         Value::String(s) if s.len() == 40 => {
             if let Ok(id) = ObjectId::from_hex(s.as_bytes()) {
@@ -2023,6 +2110,46 @@ mod tests {
         assert!(at("blob", c).is_none());
         assert!(at("blob", ObjectId::from_hex(&[b'7'; 40]).unwrap()).is_none());
         assert!(at("object", blob).is_none());
+    }
+
+    #[test]
+    fn a_prefix_finds_the_commits_it_starts_and_nothing_else() {
+        // Two thousand commits, so some four-digit prefix is surely shared (the birthday bound).
+        let r = crate::merge::tests::Repo::new("prefix");
+        let mut stream = String::new();
+        for i in 0..2000 {
+            let msg = format!("c{i}");
+            stream += &format!("commit refs/heads/main\ncommitter a <a@x> {} +0000\ndata {}\n{msg}\n", 1_700_000_000 + i, msg.len());
+        }
+        let mut child = std::process::Command::new("git")
+            .args(["fast-import", "--quiet"])
+            .current_dir(&r.dir)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), stream.as_bytes()).unwrap();
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
+        let g = r.open();
+        let all: Vec<String> = r.git(&["rev-list", "--all"]).lines().map(str::to_owned).collect();
+        assert_eq!(all.len(), 2000);
+        let find = |p: &str, keep: &dyn Fn(&ObjectId) -> bool| commits_with_prefix(&g, gix::hash::Prefix::from_hex(p).unwrap(), keep).unwrap();
+        let sharing = |p: &str| {
+            let mut v: Vec<String> = all.iter().filter(|c| c.starts_with(p)).cloned().collect();
+            v.sort();
+            v
+        };
+        let head = r.head().to_string();
+        // Seven digits of one commit: that commit alone.
+        assert_eq!(find(&head[..7], &|_| true), vec![head.clone()]);
+        // A prefix two commits share: both, so ambiguous.
+        let shared = all.iter().map(|c| &c[..4]).find(|p| sharing(p).len() >= 2).expect("a shared prefix");
+        assert_eq!(find(shared, &|_| true), sharing(shared));
+        // The tree's id names no commit (every commit here has the empty tree).
+        let tree = r.git(&["rev-parse", "HEAD^{tree}"]);
+        assert_eq!(find(&tree[..12], &|_| true), Vec::<String>::new());
+        // What the caller can't read isn't there.
+        assert_eq!(find(&head[..7], &|_| false), Vec::<String>::new());
     }
 
     #[test]

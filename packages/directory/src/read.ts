@@ -579,54 +579,29 @@ export async function agentNamed(
   return (await query(r, agentNamedQuery(ownerId, name))).length > 0;
 }
 
-/** Where a message's two ends stand in the directory (messageEnds). */
+/** Where a message's recipient stands in the directory (messageEnds). */
 export interface MessageEnds {
   /** The recipient's root: a person's is its own id, an agent's its owner's. */
   readonly root: number;
-  /** Whether the recipient's root, and the sender's owner, are organizations. */
-  readonly rootIsOrg: boolean;
-  readonly senderOwnerIsOrg: boolean;
 }
 
 /**
- * Whom a message may reach: the account's root, and which of it and the sender's owner (null for a
- * person) are organizations. Undefined for an organization, a revoked agent, or no such account. A
- * retired agent has its root still: its Inbox passes a message on. One query.
+ * Whether a message reaches the account, and its root: anyone may message any person or agent
+ * (#105). Undefined for an organization, a revoked agent, or no such account. A retired agent has its
+ * root still: its Inbox passes a message on. One query.
  */
 export async function messageEnds(
   r: Reads,
   id: number,
-  senderOwner: number | null,
 ): Promise<MessageEnds | undefined> {
-  const isOrg = (of: string): string =>
-    "(SELECT COUNT(*) FROM accounts o WHERE o.id = " +
-    of +
-    " AND o.type = 'Organization')";
-  const rows = await query<{
-    root: number;
-    rootIsOrg: number;
-    senderOwnerIsOrg: number;
-  }>(r, {
-    sql:
-      (isAgentId(id)
-        ? "SELECT a.owner_id AS root, " + isOrg("a.owner_id")
-        : "SELECT a.id AS root, 0") +
-      " AS rootIsOrg, " +
-      isOrg("?") +
-      " AS senderOwnerIsOrg FROM " +
-      (isAgentId(id)
-        ? "agents a WHERE a.id = ? AND (a.revoked = 0 OR a.retired_at IS NOT NULL)"
-        : "accounts a WHERE a.id = ? AND a.type = 'User'"),
-    params: [senderOwner, id],
+  const rows = await query<{ root: number }>(r, {
+    sql: isAgentId(id)
+      ? "SELECT a.owner_id AS root FROM agents a WHERE a.id = ? AND (a.revoked = 0 OR a.retired_at IS NOT NULL)"
+      : "SELECT a.id AS root FROM accounts a WHERE a.id = ? AND a.type = 'User'",
+    params: [id],
   });
   const [row] = rows;
-  return row === undefined
-    ? undefined
-    : {
-        root: row.root,
-        rootIsOrg: row.rootIsOrg !== 0,
-        senderOwnerIsOrg: row.senderOwnerIsOrg !== 0,
-      };
+  return row === undefined ? undefined : { root: row.root };
 }
 
 export function repoTenantQuery(repoId: number): Query<{ tenant: number }[]> {
@@ -1002,6 +977,53 @@ export async function answersFor(
     params: [agent, recipient, MAX_CLIMB],
   });
   return row !== undefined && row.above !== 0;
+}
+
+/** A person who answers for an agent, as `peopleAbove` finds them. */
+export interface PersonAbove {
+  readonly id: number;
+  readonly login: string;
+}
+
+/**
+ * The people who answer for the live agent `agent`, as the directory says now: those up its chain through who made
+ * it, nearest first, then its owner when that's a person; none revoked or retired, at most `max`. Empty for a retired
+ * or revoked agent. One query, however long the chain. For an agent's ask that a person must answer (repo's key
+ * asks): read here rather than from a seal's chain, which keeps whoever stood there when it was minted.
+ */
+export function peopleAboveQuery(
+  agent: number,
+  max: number,
+): Query<PersonAbove[]> {
+  const live = "g.id = ?1 AND g.retired_at IS NULL AND g.revoked = 0";
+  return {
+    sql:
+      "WITH RECURSIVE up (at, depth) AS (SELECT " +
+      MAKER +
+      ", 1 FROM agents g WHERE " +
+      live +
+      " UNION ALL SELECT " +
+      MAKER +
+      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < ?3), " +
+      "near (at, depth) AS (SELECT at, depth FROM up UNION ALL " +
+      "SELECT g.owner_id, ?3 + 1 FROM agents g WHERE " +
+      live +
+      ") " +
+      "SELECT a.id, a.login FROM near JOIN accounts a ON a.id = near.at " +
+      "WHERE a.type = 'User' AND a.revoked = 0 AND a.retired_at IS NULL " +
+      "GROUP BY a.id ORDER BY MIN(near.depth) LIMIT ?2",
+    params: [isAgentId(agent) ? agent : -1, Math.max(0, max), MAX_CLIMB],
+  };
+}
+
+/** peopleAboveQuery, read. */
+export async function peopleAbove(
+  r: Reads,
+  agent: number,
+  max: number,
+): Promise<readonly PersonAbove[]> {
+  const rows = await query(r, peopleAboveQuery(agent, max));
+  return rows.map((row) => ({ id: row.id, login: row.login }));
 }
 
 /**

@@ -372,10 +372,9 @@ session's role anew (null clears it), and the agent hears it as one line, as it 
 A sleeping session wakes when something it should hear arrives. When an agent has a delivery
 waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
 whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
-agent below it. A message also wakes it from an agent of the same owner (the same person's or
-organization's), or its organization's owner. One from someone who only shares a repository with it
-([Messages](mcp.md)) never does: starting it would spend its owner's money. It waits for the agent's
-next session; one that's already running hears it, and takes a turn for it when idle. A comment that mentions it
+agent below it. A message wakes it from anyone ([Messages](mcp.md): anyone may message anyone),
+itself included, as a handover from its last session; one that's already running hears it, and
+takes a turn for it when idle. A comment that mentions it
 wakes it from anyone who can write to the repository where the agent can too ([Reaching an agent
 from a comment](pulls.md)); a mention by anyone else never does.
 Whoever made an organization's agent wakes it by a change only in the organization's

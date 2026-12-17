@@ -1,0 +1,87 @@
+// A scheduled backup's report (src/backup-run.ts parseReport): names stay, since they're the report's
+// point, and what an error string could carry that reads something doesn't. The first lines are the
+// githost.ai 02:17 run's own (2026-12-17), as backup.ts's client wrote them.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { parseReport, scrubError } from "../src/backup-run.ts";
+
+const ID = "c29aff8d-6218-474c-8e27-eb85a9954f5e";
+const TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v";
+
+void describe("a backup report's errors", () => {
+  void it("keep the 02:17 run's names and statuses, without the export's id", () => {
+    const keys = scrubError(
+      `GET /api/repos/acceptance%2Flive-proof-mxpb2c8x/export/${ID}/keys/keys → 403 {"type":"forbidden","message":"outside a scheduled backup's reads"}`,
+    );
+    assert.equal(
+      keys,
+      `GET /api/repos/acceptance%2Flive-proof-mxpb2c8x/export/<id>/keys/keys → 403 {"type":"forbidden","message":"outside a scheduled backup's reads"}`,
+    );
+    const gone = scrubError(
+      `GET /api/repos/githost%2Fgithost/export/${ID}/object?path=packs%2F%7Bkey%7D%2F1797454837602-177d9588.pack → 404 {"type":"not-found","message":"no such export: it may have expired"}`,
+    );
+    assert.match(gone, /githost%2Fgithost\/export\/<id>\/object\?path=packs/);
+    assert.match(gone, /404 .*no such export: it may have expired/);
+    assert.ok(!gone.includes(ID));
+    assert.equal(
+      scrubError("table people: 2 rows read, the snapshot has 3"),
+      "table people: 2 rows read, the snapshot has 3",
+    );
+  });
+
+  void it("lose what reads something: tokens, seals, credentials in URLs and headers, signed queries", () => {
+    const seal = "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl";
+    const cases: readonly (readonly [string, string])[] = [
+      [`push refused for ${TOKEN}`, "push refused for <token>"],
+      [
+        "github_pat_11ABCDEFG0123456789_abcdefghij in a remote",
+        "<token> in a remote",
+      ],
+      [
+        "clone https://x-access-token:" + TOKEN + "@githost.ai/acme/pin.git",
+        "clone https://…@githost.ai/acme/pin.git",
+      ],
+      [
+        "GET https://bucket.r2.example/p?X-Amz-Signature=abc&X-Amz-Credential=k → 403",
+        "GET https://bucket.r2.example/p?… → 403",
+      ],
+      ["/api/x?token=s3cr3tvalue&page=2 → 500", "/api/x?token=…&page=2 → 500"],
+      [`Authorization: Bearer ${seal}`, "Authorization: …"],
+      [`sent bearer ${seal}`, "sent bearer …"],
+      [`a seal ${seal} expired`, "a seal <seal> expired"],
+    ];
+    for (const [given, kept] of cases)
+      assert.equal(scrubError(given), kept, given);
+  });
+
+  void it("take time bounded by what's kept, however long and odd the error", () => {
+    const t0 = performance.now();
+    const kept = scrubError("a.".repeat(500_000) + "x://" + TOKEN);
+    assert.ok(performance.now() - t0 < 200, "scrubbed in under 200 ms");
+    assert.equal(kept.length, 2000);
+  });
+
+  void it("are scrubbed as a report is parsed, its failures' names kept", () => {
+    const report = parseReport({
+      sha: "0123456789ab",
+      accounts: 138,
+      done: ["githost/program"],
+      failed: [
+        {
+          what: "githost/githost",
+          error: `GET /api/repos/githost%2Fgithost/export/${ID}/object → 404`,
+        },
+      ],
+      uploaded: null,
+      stopped: `not uploaded: GET https://r2.example/x?sig=${TOKEN}`,
+    });
+    assert.ok(report !== undefined);
+    assert.deepEqual(report.failed, [
+      {
+        what: "githost/githost",
+        error: "GET /api/repos/githost%2Fgithost/export/<id>/object → 404",
+      },
+    ]);
+    assert.equal(report.stopped, "not uploaded: GET https://r2.example/x?…");
+  });
+});
