@@ -364,30 +364,26 @@ function finish(
       // may still run: it goes back to running, from the stopping its renewal put it in, and the
       // reconcile settles it from the runner's next report (asleep if the runner doesn't hold it).
       // Taken as renewed, a session still running would be lost to its agent (brand-lead's hour).
-      if (spec.ends !== undefined && result.ended === undefined && !result.ok) {
-        // Unless a stop for it waits: that one settles it.
-        if (JobsSql.countOpenFor(sql, spec.ends) === 0)
-          moved.push(
-            move(context, spec.ends, "running", now, {
-              unstop: true,
-              why: Inbound.NOT_RENEWED,
-            }),
-          );
-      } else if (spec.ends !== undefined)
+      // The new one settles first: an agent has one live session, so the old one goes back only
+      // once the new one has ended.
+      const renewed = spec.ends !== undefined && (result.ok || result.ended !== undefined);
+      if (spec.ends !== undefined && renewed)
         moved.push(
           move(context, spec.ends, "ended", now, {
-                why: "renewed",
-                kept:
-                  result.ended?.kind === "ended"
-                    ? result.ended.kept
-                    : result.kept,
-              }),
+            why: "renewed",
+            kept: result.ended?.kind === "ended" ? result.ended.kept : result.kept,
+          }),
         );
       moved.push(
         result.ok
           ? move(context, j.session, "running", now, opts)
           : move(context, j.session, "ended", now, { why: failed(result) }),
       );
+      // Unless a stop for it waits: that one settles it.
+      if (spec.ends !== undefined && !renewed && JobsSql.countOpenFor(sql, spec.ends) === 0)
+        moved.push(
+          move(context, spec.ends, "running", now, { unstop: true, why: Inbound.NOT_RENEWED }),
+        );
       break;
     case "stop":
       moved.push(

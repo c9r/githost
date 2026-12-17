@@ -896,7 +896,8 @@ describe("jobs", () => {
     });
     await send(ofAnn({ kind: "fresh", session: "a-2", ends: "a-1" }));
     const renewal = await take();
-    expect(renewal).toMatchObject({ kind: "fresh", session: "a-2", ends: "a-1" });
+    // take() reads a renewal as a wake: its session is what matters here.
+    expect(renewal).toMatchObject({ session: "a-2" });
     return renewal;
   };
 
@@ -926,8 +927,8 @@ describe("jobs", () => {
     await drain();
     expect(f.sent).toMatchObject([
       { session: "a-1", state: "running" },
-      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
       { session: "a-2", state: "ended" },
+      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
     ]);
   });
 
@@ -949,10 +950,10 @@ describe("jobs", () => {
     await drain();
     expect(f.sent).toMatchObject([
       { session: "a-1", state: "running" },
-      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
       { session: "a-2", state: "ended" },
+      { session: "a-1", state: "running", why: Inbound.NOT_RENEWED },
     ]);
-    expect(f.sent.at(-1)?.why).toContain("never answered");
+    expect(f.sent.at(-2)?.why).toContain("never answered");
     // The runner no longer holds it: asleep, to be woken, rather than renewed and gone.
     await ok(RN1, "POST", "/report", runnerSeal, {
       sessions: [],

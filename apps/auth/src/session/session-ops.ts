@@ -3357,9 +3357,13 @@ async function sessionMoved(
       return undefined;
     // A renewal its runner never answered: the old session wasn't ended there and may still run, so
     // it goes back from the stopping its renew put it in (`Inbound.NOT_RENEWED`). Not if the agent
-    // was stopped, revoked or retired since: that stopping stands.
+    // was stopped, revoked or retired since, or another session of its is live: that stopping stands.
     const notRenewed = body.why === NOT_RENEWED;
-    if (notRenewed && session.state === "stopping") {
+    if (
+      notRenewed &&
+      session.state === "stopping" &&
+      SessionSql.selectLive(context.sql, ref.accountId) === undefined
+    ) {
       const agent = refreshAgent(context);
       if (
         StopOps.factOf(context) === null &&
