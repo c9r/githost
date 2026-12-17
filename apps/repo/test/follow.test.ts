@@ -4,7 +4,12 @@ import { env } from "cloudflare:workers";
 import type { ReadableStream as CfReadableStream } from "@cloudflare/workers-types";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { FlightPlan } from "@githost/engine/contract";
-import { FOLLOW_OPENS, PART_LOOKS, PARTS_MAX } from "@githost/engine/flights";
+import {
+  FOLLOW_CAP_MS,
+  FOLLOW_OPENS,
+  PART_LOOKS,
+  PARTS_MAX,
+} from "@githost/engine/flights";
 import {
   followAnswer,
   followPack,
@@ -129,6 +134,55 @@ describe("followPack", () => {
     );
     expect(out).toEqual(f.pack);
     expect(opens).toEqual([0]);
+  });
+
+  it("relays a slow client's pack for as long as it takes: FOLLOW_CAP_MS bounds only the build", async () => {
+    const f = await stored(34);
+    // The client takes 6 minutes over each chunk; the build was done before the first.
+    let t = 0;
+    const reader = followPack({
+      bucket: env.packs,
+      repo: f.repo,
+      prefix: `flights/${f.repo}/${f.plan.hash}`,
+      plan: f.plan,
+      sleep: soon,
+      now: () => t,
+      open: async () =>
+        events([
+          { stored: 0 },
+          { stored: 1 },
+          { stored: 2 },
+          { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+        ]),
+    }).getReader();
+    const chunks: Uint8Array[] = [];
+    for (;;) {
+      const r = await reader.read();
+      if (r.done) break;
+      chunks.push(r.value);
+      t += 6 * 60_000;
+    }
+    expect(t).toBeGreaterThan(FOLLOW_CAP_MS);
+    expect(Uint8Array.from(chunks.flatMap((c) => [...c]))).toEqual(f.pack);
+  });
+
+  it("ends when the build itself keeps it waiting past FOLLOW_CAP_MS", async () => {
+    const f = await stored(34);
+    // A minute each time the clock is read: the engine's `{}`s come, but no part is ever stored.
+    let t = 0;
+    await expect(
+      read(
+        followPack({
+          bucket: env.packs,
+          repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
+          plan: f.plan,
+          sleep: soon,
+          now: () => (t += 60_000),
+          open: async () => events(Array.from({ length: 40 }, () => ({}))),
+        }),
+      ),
+    ).rejects.toThrow(/longer than 10 minutes to build/);
   });
 
   it("opens a cut follow again from the first part not seen stored", async () => {
