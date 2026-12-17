@@ -1721,6 +1721,8 @@ export interface CoverResult {
   bytes: number;
   /** A cover built as a flight: its parts, `<prefix>/<n>` for n below `parts`, `total` bytes. */
   parted?: PartedPack;
+  /** Re-headed from its sources (rehead.rs), nothing counted; absent for a counted cover. */
+  reheaded?: true;
 }
 
 /** A mirror's push (push.rs): each ref's outcome, and what it cost. */

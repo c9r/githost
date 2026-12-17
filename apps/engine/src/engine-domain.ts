@@ -652,6 +652,7 @@ function coverResult(value: unknown): CoverResult | undefined {
   const bytes: unknown = Reflect.get(value, "bytes");
   if (typeof key !== "string" || !count(objects) || !count(bytes))
     return undefined;
+  const reheaded = Reflect.get(value, "reheaded") === true;
   const parted: unknown = Reflect.get(value, "parted");
   if (parted === undefined) return { key, objects, bytes };
   const prefix: unknown =
@@ -672,7 +673,13 @@ function coverResult(value: unknown): CoverResult | undefined {
     parts > 0 &&
     count(total) &&
     total === bytes
-    ? { key, objects, bytes, parted: { prefix, parts, total } }
+    ? {
+        key,
+        objects,
+        bytes,
+        parted: { prefix, parts, total },
+        ...(reheaded ? { reheaded: true as const } : {}),
+      }
     : undefined;
 }
 
