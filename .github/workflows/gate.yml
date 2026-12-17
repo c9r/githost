@@ -67,9 +67,10 @@ jobs:
             echo "$HOME/.githost-bin" >> "$GITHUB_PATH"
           fi
       # Rust where the machine has none: a job Container's rustup comes without a toolchain, and the
-      # install's postinstall runs cargo. Stable, as the program builds with, and the wasm target
-      # the build needs. The repository's variables, unset, reach the job as '' (above): each falls
-      # back to where the tool would put it in the job's own home.
+      # install's postinstall runs cargo. The toolchain the program builds with (the charter's 1.98.1,
+      # as suites.yml pins it), and the wasm target the build needs. The repository's variables, unset,
+      # reach the job as '' (above): each falls back to where the tool would put it in the job's own
+      # home, which is where suites.yml's cache keeps them.
       - name: Rust
         run: |
           for v in CARGO_HOME:.cargo RUSTUP_HOME:.rustup CARGO_TARGET_DIR:target XDG_CACHE_HOME:.cache; do
@@ -81,11 +82,32 @@ jobs:
             fi
           done
           if ! cargo --version > /dev/null 2>&1; then
-            rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
-            rustup default stable
+            rustup toolchain install 1.98.1 --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+            rustup default 1.98.1
           fi
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          echo "RUST=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
           cargo --version
+      # A job Container starts empty, so a cold gate builds everything (about 35 minutes). main's
+      # suites run (suites.yml, on every push) saves what cargo fetched and built; this restores it.
+      # The paths and key are suites.yml's exactly: an entry's version is a hash of its paths, so any
+      # other set would never match. Only restore: a gate's own save would land in its pull request's
+      # or merge group's scope, which nothing else reads, and spend the repository's 10 GiB on it.
+      - name: Rust cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/githost
+            target
+          key: rust-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**') }}
+          restore-keys: rust-${{ env.RUST }}-
+      # pnpm's store, from setup-node's cache as suites.yml saves it on main (keyed by the lockfile).
+      # The machine's own Node stays: with no node-version, setup-node only caches.
+      - uses: actions/setup-node@v7
+        with:
+          cache: pnpm
       # From the store when it has what the lockfile names (a machine keeping one, PNPM_STORE), and
       # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
