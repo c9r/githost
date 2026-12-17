@@ -233,3 +233,35 @@ void test("a tool's answer on a later page comes back as an answer, for the page
     { id: "t9", result: "done", error: true, at: T0 + 4 * 60_000 },
   ]);
 });
+
+void test("a delivery that wakes an idle session arrives wrapped by Claude Code, and reads as the delivery; the plugin's own prompts aren't shown", () => {
+  const woke =
+    "The githost plugin sent a message:\ngithost delivery 9f: a message for you.\n- Message from githost/runner-cloud (agent):\n  > **#111** is done:\n  >\n  > - one\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above.";
+  const nudge =
+    "The githost plugin sent a message:\ngithost: you've done work since you last said what you're on. You said:\n> Reading.\nIs this still what you're on?\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above.";
+  const { rows } = parse(
+    [woke, nudge]
+      .map((content, i) =>
+        line({
+          type: "user",
+          timestamp: iso(i),
+          message: { role: "user", content },
+        }),
+      )
+      .join("\n") + "\n",
+  );
+  assert.deepEqual(
+    rows.map((r) => r.kind),
+    ["delivery"],
+  );
+  const [d] = rows;
+  assert.ok(d?.kind === "delivery");
+  assert.deepEqual(d.parts, [
+    {
+      kind: "message",
+      from: "githost/runner-cloud",
+      who: "agent",
+      text: "**#111** is done:\n\n- one",
+    },
+  ]);
+});

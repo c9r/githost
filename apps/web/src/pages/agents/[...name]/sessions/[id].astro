@@ -73,15 +73,23 @@ const newer = read.renewedBy ?? undefined;
 const older = read.older;
 const resumedFrom = read.resumedFrom;
 const here = sessionPath(name, id);
+/** The value most of `xs` are, or null when there are none. */
+function commonest(xs: readonly string[]): string | null {
+  const n = new Map<string, number>();
+  for (const x of xs) n.set(x, (n.get(x) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+}
 const acts = sessionActs([...read.events], { id, start: s.startedAt, end: s.endedAt, url: here });
 // The conversation's words render in its goal's repository, where its `#n` and `@name` mean what
-// they say; with no goal there, they read as written.
+// they say; with no goal there, in the repository its work touched most (a lead's session with no
+// goal heard dozens of messages, and they read as raw Markdown otherwise); with neither, as written.
 // Its goal's title is read with it, so the page says what the work is, not only its number.
 const goalFull = s.goal !== null && "repo" in s.goal ? s.goal.repo : null;
-const repo = await goalRepo(services, goalFull);
+const renderIn = goalFull ?? commonest(read.events.map((e) => e.repo));
+const repo = await goalRepo(services, renderIn);
 const [first, issueTitle] = await Promise.all([
   rowsOf(services, read.transcript, 1, repo),
-  repo !== null && s.goal !== null && "number" in s.goal ? goalTitle(services, repo, s.goal.number) : Promise.resolve(null),
+  goalFull !== null && repo !== null && s.goal !== null && "number" in s.goal ? goalTitle(services, repo, s.goal.number) : Promise.resolve(null),
 ]);
 // The top says what it did last where people read, and, asleep, that it's done for now and what
 // wakes it: a person watching only this page read "Asleep" as stuck when the agent had answered
@@ -98,7 +106,7 @@ const tabs = [
   ...PROFILE_TABS.map((t) => ({ label: t.label, href: t.key === "overview" ? agentPath(name) : `${agentPath(name)}?tab=${t.key}`, icon: t.icon, current: false, count: null })),
   { label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: true, count: null },
 ];
-const api = `/-/read/transcript?${new URLSearchParams({ agent: name, session: id, ...(goalFull !== null ? { repo: goalFull } : {}) })}`;
+const api = `/-/read/transcript?${new URLSearchParams({ agent: name, session: id, ...(renderIn !== null ? { repo: renderIn } : {}) })}`;
 const ended = !isLive ? endedWords(s, newer?.startedBy ?? null) : null;
 const goalLink = s.goal === null ? null : goalHref(s.goal);
 const note = flash(Astro.url);
@@ -273,6 +281,23 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .tx-subjects li + li { margin-top: 2px; }
   .tx-quote { margin: var(--space-1) 0 var(--space-2); padding-left: var(--space-3); border-left: 3px solid var(--border-default); color: var(--fg-default); }
   .tx-quote .tx-md { max-width: 68ch; }
+  /* A long message from someone else shows its first lines, and the rest on asking. */
+  .tx-fold { grid-column: 2; min-width: 0; display: grid; justify-items: start; }
+  .tx-fold > .tx-md { grid-column: 1; }
+  .tx-folded > .tx-md { max-height: 14em; overflow: hidden; position: relative; }
+  .tx-folded > .tx-md::after { content: ""; position: absolute; inset: auto 0 0; height: 3.5em; background: linear-gradient(transparent, var(--fold-bg, var(--bg-page))); pointer-events: none; }
+  .tx-from .tx-folded > .tx-md { --fold-bg: var(--bg-canvas); }
+  .tx-fold-btn { margin-top: var(--space-1); padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-sm); color: var(--fg-accent); cursor: pointer; }
+  .tx-fold-btn:hover { text-decoration: underline; }
+  .tx-fold-btn:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; border-radius: 2px; }
+  /* A run of what it heard, one row with a count until it's opened. */
+  .tx-heard { scroll-margin-block: var(--space-8); min-width: 0; }
+  .tx-heard > details > summary { display: flex; align-items: center; gap: var(--space-3); cursor: pointer; list-style: none; color: var(--fg-muted); font-size: var(--text-sm); }
+  .tx-heard > details > summary::-webkit-details-marker { display: none; }
+  .tx-heard > details > summary:hover .tx-heard-words { color: var(--fg-default); text-decoration: underline; }
+  .tx-heard > details > summary .tx-when { margin-left: auto; }
+  .tx-heard-words { min-width: 0; overflow-wrap: anywhere; }
+  .tx-heard-list { margin-top: var(--space-4); padding-left: var(--space-4); border-left: 2px solid var(--border-muted); }
   /* What it did between its words: one quiet line, its steps under it when opened. */
   .tx-steps { padding-left: calc(1.75rem + var(--space-3)); font-size: var(--text-sm); color: var(--fg-muted); }
   .tx-steps > details > summary { cursor: pointer; width: fit-content; max-width: 100%; }
@@ -306,7 +331,8 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .tx .jump-latest .btn { pointer-events: auto; box-shadow: var(--shadow-overlay); }
   @media (max-width: 37.49rem) {
     /* On a phone the words take the width: the mark stays in the head, the body starts under it. */
-    .tx-md { grid-column: 1 / -1; }
+    .tx-md, .tx-fold { grid-column: 1 / -1; }
+    .tx-fold > .tx-md { grid-column: 1; }
     .tx-from .tx-md { padding: var(--space-3); }
     .tx-steps, .tx-note, .tx-bar { padding-left: 0; }
   }

@@ -204,9 +204,19 @@ const GOAL = /^githost goal \S+: /;
 const MACHINE =
   /^\s*<(?:system-reminder|command-name|command-message|command-args|local-command-stdout|local-command-caveat|task-notification)>/;
 
-/** Text the session was given, with Claude Code's reminders taken out. */
+/** Text the session was given, with Claude Code's reminders taken out, and its wrapping of what a
+ * plugin submitted ("The githost plugin sent a message:" … "This is how Claude Code surfaces …"):
+ * that's how a delivery that wakes an idle session arrives. */
 const unreminded = (text: string): string =>
-  text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
+  text
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
+    .trim()
+    .replace(/^The [\w.-]+ plugin sent [^\n]*:\s*\n/, "")
+    .replace(/\n\s*This is how Claude Code surfaces [\s\S]*$/, "")
+    .trim();
+/** The plugin's own prompts to the session ("githost: you've done work since you last said what
+ * you're on…"): bookkeeping between it and the platform, which the session's answer shows. */
+const PLUGIN_PROMPT = /^githost: /;
 
 /** The runner's first prompt: who started it and their words; null when it isn't one. */
 export function briefOf(
@@ -299,7 +309,8 @@ function goalOf(text: string): string | null {
 function toldRow(text: string, n: number, at: number | null): Row | null {
   if (MACHINE.test(text) && unreminded(text) === "") return null;
   const words = unreminded(text);
-  if (words === "" || MACHINE.test(words)) return null;
+  if (words === "" || MACHINE.test(words) || PLUGIN_PROMPT.test(words))
+    return null;
   const d = deliveryOf(words);
   if (d !== null) return { kind: "delivery", n, at, id: d.id, parts: d.parts };
   const g = goalOf(words);
