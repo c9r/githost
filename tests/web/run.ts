@@ -2727,9 +2727,11 @@ jobs:
         ["/acceptance/blank/log", "No ref updates"],
         ["/acceptance/blank/pulls", "No pull requests yet"],
         ["/acceptance/blank/issues", "No open issues"],
-        // Projects opens on the board: with no project yet it says how one starts, or shows its empty
+        // Projects lists the linked Projects: none yet, and how one is linked.
+        ["/acceptance/blank/projects", "No projects linked to this repository"],
+        // The folders' board: with no project yet it says how one starts, or shows its empty
         // columns; never an error.
-        ["/acceptance/blank/projects", "Board"],
+        ["/acceptance/blank/projects/board", "Board"],
       ];
       for (const [path, text] of blanks) {
         const r = await b.get(path);
@@ -5233,7 +5235,7 @@ jobs:
         name: AGENT_LOGIN("builder"),
         token: builder.token,
       });
-      const page = "/acceptance/starts/projects";
+      const page = "/acceptance/starts/projects/board";
       const form = await wb.get(page);
       expect(
         form.html.includes("Start project"),
@@ -5271,7 +5273,7 @@ jobs:
           again.html.includes("path=field-notes%2FSTATUS.md"),
         `again: ${again.status} ${again.location}`,
       );
-      const blank = await wb.get("/acceptance/blank/projects");
+      const blank = await wb.get("/acceptance/blank/projects/board");
       expect(
         blank.status === 200 && !blank.html.includes("Start project"),
         "an empty repository offers a form that can't work",
@@ -5650,13 +5652,17 @@ jobs:
           "/acceptance/rec/record/projects/maps/notes.md",
           "/acceptance/rec/issues/projects/maps/notes.md",
         ],
-        ["/acceptance/rec/board", "/acceptance/rec/projects"],
+        ["/acceptance/rec/board", "/acceptance/rec/projects/board"],
         [
           "/acceptance/rec/board/projects/maps?by=assignees",
           "/acceptance/rec/projects/projects/maps?by=assignees",
         ],
-        // The board's old addresses under /projects: a project's board is its own address now.
-        ["/acceptance/rec/projects/board", "/acceptance/rec/projects"],
+        // The board's old addresses under /projects: a project's board is its own address now, and
+        // every folder's board is /projects/board (the tab lists the linked Projects).
+        [
+          "/acceptance/rec/projects?layout=table",
+          "/acceptance/rec/projects/board?layout=table",
+        ],
         [
           "/acceptance/rec/projects/projects/maps/board?lanes=assignee",
           "/acceptance/rec/projects/projects/maps?lanes=assignee",
@@ -5668,9 +5674,24 @@ jobs:
           `${from}: ${moved.status} ${moved.location} (wanted 301 ${to})`,
         );
       }
-      // Projects opens on every project's board; its picker offers each project's board, and the
-      // tab is current.
-      const projects = await b.get("/acceptance/rec/projects");
+      // Projects lists the linked Projects (none here), with one line to the folders' board, and
+      // the tab is current.
+      const tab = await b.get("/acceptance/rec/projects");
+      expect(
+        tab.status === 200 &&
+          shows(tab.html, "No projects linked to this repository") &&
+          /href="\/acceptance\/rec\/projects\/board"[^>]*>Folders</.test(
+            tab.html,
+          ) &&
+          /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Projects</.test(
+            tab.html,
+          ),
+        `the Projects tab lists linked Projects, with a Folders line: ${tab.status}`,
+      );
+      const tabv = await audit("/acceptance/rec/projects", tab.html);
+      expect(tabv.length === 0, tabv.join("\n    "));
+      // Every folder's board: its picker offers each project's board, and the tab is current.
+      const projects = await b.get("/acceptance/rec/projects/board");
       expect(
         projects.status === 200 &&
           projects.html.includes("ppick-btn") &&
@@ -5681,7 +5702,7 @@ jobs:
           /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Projects</.test(
             projects.html,
           ),
-        `the Projects tab opens on the board, with the picker: ${projects.status}`,
+        `the folders' board, with the picker: ${projects.status}`,
       );
       // A project folder named board: its board is …/board/board, its page …/board/overview.
       const folder = await b.get("/acceptance/rec/projects/board/overview");
@@ -5694,7 +5715,10 @@ jobs:
           folderBoard.html.includes("ppick-btn"),
         `a folder named board: its page ${folder.status}, its board ${folderBoard.status}`,
       );
-      const projv = await audit("/acceptance/rec/projects", projects.html);
+      const projv = await audit(
+        "/acceptance/rec/projects/board",
+        projects.html,
+      );
       expect(projv.length === 0, projv.join("\n    "));
       // A repository's root is its Overview, so Code opens at /tree, the files at the top.
       expect(
@@ -10338,6 +10362,233 @@ jobs:
       inBudget(`${home}/views/1`, empty);
       v = await audit(`${home}/views/1`, empty.html);
       expect(v.length === 0, v.join("\n    "));
+    },
+  );
+
+  // A repository's Projects tab (program projects/design/projects-ux/VIEWS.md, "Routes"): its linked
+  // Projects as GitHub's tab lists them, recently updated first, searched by title, Open / Closed;
+  // a private one only to the owner's people; the empty state where none is linked; Link a project
+  // for a writer. The folders' board is a line away, at /projects/board.
+  await check(
+    "projects tab: a repository's linked Projects listed and searched; Open and Closed; private ones only to the owner's people; the empty state; Link a project; each axe-clean and in budget",
+    async () => {
+      const routes = pageRoutes(join(root, "apps/web/src/pages"));
+      const inBudget = (path: string, got: Page): void => {
+        const file = must(
+          routes.match(path) ?? undefined,
+          `the page for ${path}`,
+        );
+        const ceiling = must(CEILINGS[file], `${file}'s ceiling`);
+        expect(
+          got.calls <= ceiling,
+          `${path}: ${got.calls} subrequests > ${ceiling}`,
+        );
+      };
+      const gql = async <T>(query: string): Promise<T> => {
+        const r = await api<{ data: T | null; errors?: { message: string }[] }>(
+          "POST",
+          "/api/graphql",
+          { body: { query } },
+        );
+        expect(
+          r.errors === undefined && r.data !== null,
+          `graphql: ${JSON.stringify(r.errors)}`,
+        );
+        return r.data;
+      };
+      await api("POST", "/api/orgs", {
+        body: { login: "pt-org", owners: ["ada"] },
+      });
+      for (const name of ["tab", "bare"])
+        await api("POST", "/api/v3/orgs/pt-org/repos", {
+          body: { name, private: false },
+        });
+      const { organization, repository } = await gql<{
+        organization: { id: string };
+        repository: { id: string };
+      }>(
+        'query{organization(login:"pt-org"){id} repository(owner:"pt-org",name:"tab"){id}}',
+      );
+      const make = async (
+        title: string,
+        set: string,
+      ): Promise<{ id: string; number: number }> => {
+        const made = await gql<{
+          createProjectV2: { projectV2: { id: string; number: number } };
+        }>(
+          `mutation{createProjectV2(input:{ownerId:${JSON.stringify(organization.id)},title:${JSON.stringify(title)}}){projectV2{id number}}}`,
+        );
+        const p = made.createProjectV2.projectV2;
+        if (set !== "")
+          await gql(
+            `mutation{updateProjectV2(input:{projectId:${JSON.stringify(p.id)},${set}}){projectV2{id}}}`,
+          );
+        return p;
+      };
+      const link = (p: { id: string }) =>
+        gql(
+          `mutation{linkProjectV2ToRepository(input:{projectId:${JSON.stringify(p.id)},repositoryId:${JSON.stringify(repository.id)}}){repository{id}}}`,
+        );
+      // Made in this order, so the last made is the most recently updated: Launch week, Old plans
+      // (closed), then Roadmap 2027 (public, with a short description) first.
+      const launch = await make("Launch week", "");
+      const old = await make("Old plans", "closed:true");
+      const roadmap = await make(
+        "Roadmap 2027",
+        'public:true,shortDescription:"What ships when, by quarter"',
+      );
+      await make("Unlinked idea", "");
+      for (const p of [launch, old, roadmap]) await link(p);
+      const tab = "/pt-org/tab/projects";
+      // The list's own rows: Link a project's menu names the owner's Projects too.
+      const rows = (html: string): string =>
+        /<section class="lsheet[\s\S]*?<\/section>/.exec(html)?.[0] ?? "";
+      const page = await b.get(tab);
+      expect(page.status === 200, `${tab}: ${page.status}`);
+      const at = (t: string) => rows(page.html).indexOf(`>${t}<`);
+      expect(
+        at("Roadmap 2027") > 0 &&
+          at("Roadmap 2027") < at("Launch week") &&
+          !shows(rows(page.html), "Old plans"),
+        "the open Projects, recently updated first, and not the closed one",
+      );
+      expect(
+        page.html.includes(`href="/orgs/pt-org/projects/${roadmap.number}"`) &&
+          shows(page.html, "What ships when, by quarter") &&
+          shows(page.html, `#${roadmap.number}`) &&
+          shows(page.html, "updated") &&
+          page.html.includes('href="/pt-org"'),
+        "a row's link, short description, number, last update or owner",
+      );
+      expect(
+        /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Open<[\s\S]*?>2<[\s\S]*?>Closed<[\s\S]*?>1</.test(
+          page.html,
+        ),
+        "the Open / Closed toggle, Open chosen, with both counts",
+      );
+      expect(
+        shows(page.html, "Private"),
+        "a private Project isn't marked so for the owner",
+      );
+      expect(
+        /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Projects</.test(
+          page.html,
+        ),
+        "the Projects tab isn't current",
+      );
+      expect(
+        !page.html.includes('href="/pt-org/tab/projects/board"'),
+        "a Folders line on a repository with no project folders",
+      );
+      inBudget(tab, page);
+      let v = await audit(tab, page.html);
+      expect(v.length === 0, v.join("\n    "));
+      // Its link opens the Project: a redirect to its first view.
+      const opened = await b.get(`/orgs/pt-org/projects/${roadmap.number}`);
+      expect(
+        opened.status === 302 &&
+          (opened.location ?? "").endsWith(
+            `/orgs/pt-org/projects/${roadmap.number}/views/1`,
+          ),
+        `the row's link: ${opened.status} ${opened.location}`,
+      );
+      // Closed: the closed one.
+      const closedPath = `${tab}?${new URLSearchParams({ query: "is:closed" }).toString()}`;
+      expect(
+        page.html.includes(`href="${closedPath.replace(/&/g, "&amp;")}"`),
+        "the Closed toggle doesn't link is:closed",
+      );
+      const closed = await b.get(closedPath);
+      expect(
+        closed.status === 200 &&
+          shows(rows(closed.html), "Old plans") &&
+          !shows(rows(closed.html), "Launch week") &&
+          /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Closed</.test(
+            closed.html,
+          ),
+        `the closed ones: ${closed.status}`,
+      );
+      inBudget(closedPath, closed);
+      v = await audit(closedPath, closed.html);
+      expect(v.length === 0, v.join("\n    "));
+      // A search by title, in any case; one that matches nothing says so.
+      const searchPath = `${tab}?${new URLSearchParams({ query: "is:open ROADMAP" }).toString()}`;
+      const searched = await b.get(searchPath);
+      expect(
+        searched.status === 200 &&
+          shows(rows(searched.html), "Roadmap 2027") &&
+          !shows(rows(searched.html), "Launch week") &&
+          searched.html.includes('value="is:open ROADMAP"'),
+        `a search: ${searched.status}`,
+      );
+      inBudget(searchPath, searched);
+      v = await audit(searchPath, searched.html);
+      expect(v.length === 0, v.join("\n    "));
+      const nothing = await b.get(
+        `${tab}?${new URLSearchParams({ query: "zebra" }).toString()}`,
+      );
+      expect(
+        nothing.status === 200 &&
+          shows(nothing.html, "No projects match this search"),
+        `a search that matches nothing: ${nothing.status}`,
+      );
+      // A stranger sees the public one only, and no Link a project.
+      const stranger = browser();
+      const seen = await stranger.get(tab);
+      expect(
+        seen.status === 200 &&
+          shows(seen.html, "Roadmap 2027") &&
+          !shows(seen.html, "Launch week") &&
+          !shows(seen.html, "Link a project"),
+        `a stranger's tab: ${seen.status}`,
+      );
+      inBudget(tab, seen);
+      // The empty state, with Link a project for a writer, which offers the owner's open Projects.
+      const barePath = "/pt-org/bare/projects";
+      const bare = await b.get(barePath);
+      expect(
+        bare.status === 200 &&
+          shows(bare.html, "No projects linked to this repository") &&
+          shows(bare.html, "linkProjectV2ToRepository") &&
+          shows(bare.html, "Link a project") &&
+          !bare.html.includes('class="lstate'),
+        `the empty state: ${bare.status}`,
+      );
+      inBudget(barePath, bare);
+      v = await audit(barePath, bare.html);
+      expect(v.length === 0, v.join("\n    "));
+      const offered = must(
+        new RegExp(
+          `name="project" value="(\\d+)"[^>]*>\\s*<input type="hidden" name="title" value="Unlinked idea"`,
+        ).exec(bare.html)?.[1],
+        "Link a project's Unlinked idea",
+      );
+      const linked = await b.post(barePath, {
+        op: "link",
+        project: offered,
+        title: "Unlinked idea",
+      });
+      expect(
+        linked.status === 303 && (linked.location ?? "").startsWith(barePath),
+        `Link a project: ${linked.status} ${linked.location}`,
+      );
+      const after = await b.get(
+        must(linked.location ?? undefined, "where Link a project went"),
+      );
+      expect(
+        shows(after.html, "Linked Unlinked idea.") &&
+          shows(after.html, "Unlinked idea") &&
+          !shows(after.html, "No projects linked to this repository"),
+        "the linked Project isn't listed",
+      );
+      inBudget(barePath, after);
+      // The board's old address keys and posts move to the folders' board.
+      const moved = await b.get(`${tab}?layout=table`);
+      expect(
+        moved.status === 301 &&
+          moved.location === "/pt-org/tab/projects/board?layout=table",
+        `an old board address: ${moved.status} ${moved.location}`,
+      );
     },
   );
 

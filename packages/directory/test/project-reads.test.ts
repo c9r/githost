@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { reads, type Reads } from "../src/d1.ts";
+import { repoLinkedProjects } from "../src/project-reads.ts";
+import { DIRECTORY_MIGRATIONS } from "../src/schema.ts";
+import { SqliteD1 } from "./sqlite-d1.ts";
+
+const MIGRATIONS = join(import.meta.dirname, "..", "migrations", "directory");
+
+// Repository 10 has Projects linked from acme (3, an org: two public, one private, one closed) and
+// from bob (4: one private); repository 11 has one of its own. Ids and numbers per owner.
+function fresh(): Reads {
+  const d1 = new SqliteD1();
+  assert.equal(d1.migrate(MIGRATIONS), DIRECTORY_MIGRATIONS.length);
+  d1.db.exec(
+    "INSERT INTO accounts (id, login, login_lc, type, created_at) VALUES " +
+      "(3, 'acme', 'acme', 'Organization', 1), (4, 'bob', 'bob', 'User', 1);" +
+      "INSERT INTO projects (id, owner_id, number, title, title_lc, public, closed, folder, short_description, created_at, updated_at) VALUES " +
+      "(1, 3, 1, 'Roadmap', 'roadmap', 1, 0, '10:projects/maps', 'What ships when', 1, 500), " +
+      "(2, 3, 2, 'Launch', 'launch', 1, 0, NULL, NULL, 1, 700), " +
+      "(3, 3, 3, 'Secret plans', 'secret plans', 0, 0, NULL, NULL, 1, 900), " +
+      "(4, 3, 4, 'Old road', 'old road', 1, 1, NULL, NULL, 1, 800), " +
+      "(5, 4, 1, 'Bob road', 'bob road', 0, 0, NULL, NULL, 1, 600), " +
+      "(6, 3, 5, 'Elsewhere', 'elsewhere', 1, 0, NULL, NULL, 1, 999);" +
+      "INSERT INTO project_links (project_id, repo_id, at) VALUES (1, 10, 1), (2, 10, 1), (3, 10, 1), (4, 10, 1), (5, 10, 1), (6, 11, 1);",
+  );
+  return reads(d1);
+}
+
+const stranger = { viewerId: undefined, insideOf: undefined };
+const all = { query: "", closed: false, first: 30, after: undefined };
+
+void describe("a repository's linked Projects", () => {
+  void it("lists the open ones a stranger may see, recently updated first, with both counts", async () => {
+    const page = await repoLinkedProjects(fresh(), 10, stranger, all);
+    assert.deepEqual(
+      page.projects.map((p) => p.title),
+      ["Launch", "Roadmap"],
+    );
+    assert.equal(page.open, 2);
+    assert.equal(page.closed, 1);
+    assert.equal(page.next, undefined);
+    assert.equal(page.projects[1].folder, "10:projects/maps");
+    assert.equal(page.projects[1].shortDescription, "What ships when");
+    assert.equal(page.projects[1].ownerLogin, "acme");
+  });
+
+  void it("shows private ones to their owner's people and to their own owner", async () => {
+    const r = fresh();
+    const inside = await repoLinkedProjects(
+      r,
+      10,
+      { viewerId: undefined, insideOf: 3 },
+      all,
+    );
+    assert.deepEqual(
+      inside.projects.map((p) => p.title),
+      ["Secret plans", "Launch", "Roadmap"],
+    );
+    const bob = await repoLinkedProjects(
+      r,
+      10,
+      { viewerId: 4, insideOf: undefined },
+      all,
+    );
+    assert.deepEqual(
+      bob.projects.map((p) => p.title),
+      ["Launch", "Bob road", "Roadmap"],
+    );
+    assert.equal(bob.open, 3);
+  });
+
+  void it("lists the closed ones, and searches titles in any case", async () => {
+    const r = fresh();
+    const closed = await repoLinkedProjects(r, 10, stranger, {
+      ...all,
+      closed: true,
+    });
+    assert.deepEqual(
+      closed.projects.map((p) => p.title),
+      ["Old road"],
+    );
+    const road = await repoLinkedProjects(r, 10, stranger, {
+      ...all,
+      query: "ROAD",
+    });
+    assert.deepEqual(
+      road.projects.map((p) => p.title),
+      ["Roadmap"],
+    );
+    assert.equal(road.open, 1);
+    assert.equal(road.closed, 1);
+    const none = await repoLinkedProjects(r, 10, stranger, {
+      ...all,
+      query: "100%_",
+    });
+    assert.equal(none.projects.length + none.open + none.closed, 0);
+  });
+
+  void it("pages by its cursor", async () => {
+    const r = fresh();
+    const seen = { viewerId: 4, insideOf: 3 };
+    const one = await repoLinkedProjects(r, 10, seen, { ...all, first: 2 });
+    assert.deepEqual(
+      one.projects.map((p) => p.title),
+      ["Secret plans", "Launch"],
+    );
+    assert.deepEqual(one.next, { updatedAt: 700, id: 2 });
+    const two = await repoLinkedProjects(r, 10, seen, {
+      ...all,
+      first: 2,
+      after: one.next,
+    });
+    assert.deepEqual(
+      two.projects.map((p) => p.title),
+      ["Bob road", "Roadmap"],
+    );
+    assert.equal(two.next, undefined);
+  });
+});

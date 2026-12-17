@@ -89,21 +89,28 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls
   "[owner]/[repo]/index.astro": 15, // the Overview: who is added directly, repo (with its description), refs, the ref log (30), open pulls (100), the README, the status-and-projects summary, the status rendered, the read marker, the watches, plus the shell's fixed calls (was 10, when a root was one or the other)
   "[owner]/[repo]/record/[...path].astro": 3, // where the Record tab's pages were: a 301, past the shell's fixed calls
-  // The Projects page (lib/board-page.ts), every project's or one's: the shell's and the repository's
-  // fixed calls, the board, the projects for the picker, then the issue folder's README (or, with no
-  // board, the record, to tell a missing project from an unset board): 9. A move or a drop adds the
-  // card's blob read and the commit, and redirects before the README; Start a project adds POST
-  // /projects. Filters, swimlanes and the list are drawn from the same board read.
+  // The Projects tab (lib/projects/repo-projects.ts): the repository's linked Projects. The shell's 2,
+  // the repository (2), the caller's standing with its owner (1, signed in and not the owner: whether
+  // the owner's private Projects show), then one directory batch, a page of 30 with the Open and
+  // Closed counts (1); beside them the record's first page of project folders (1, the Folders line)
+  // and, for a writer, the owner's Projects Link a project offers (1): 8 whatever the number linked.
+  // A link that's refused draws the page after its write (+1); one that's made redirects first. The
+  // board's old posts and view keys here redirect (307, 301) to /projects/board before any read.
   "[owner]/[repo]/projects/index.astro": 9,
   "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), what someone said to a guess (only when someone has) and the one just sent, plus the shell's fixed calls
-  "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, above), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
+  "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, below), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   // An issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare
   // assignee is), the file rendered, plus the shell's fixed calls: 9. A post that's made redirects (the
   // entry and the state). A refused comment, edit, close or reopen draws the page again from the post's
   // own read, with what was typed kept: the page's 9, plus the people its comment names (1) and the
   // refused write (1). A refused delete or Convert redirects.
   "[owner]/[repo]/issues/[...path].astro": 11,
-  // The older board address: a 301, or the board (9, above) of a folder named board or overview.
+  // A folder's board (lib/board-page.ts), every project folder's at /projects/board, or one named
+  // board or overview: the shell's and the repository's fixed calls, the board, the projects for the
+  // picker, then the issue folder's README (or, with no board, the record, to tell a missing project
+  // from an unset board): 9. A move or a drop adds the card's blob read and the commit, and redirects
+  // before the README; Start a project adds POST /projects. Filters, swimlanes and the list are
+  // drawn from the same board read. Elsewhere, the older address: a 301.
   "[owner]/[repo]/projects/[...path]/board.astro": 9,
   "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
   "[owner]/[repo]/issues/[n].astro": 10, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
