@@ -243,6 +243,16 @@ export async function run(t: Helpers): Promise<void> {
             body: { role: "editor" },
           },
         );
+        // Read after it answers (202 with `pending`): wait for the new guide before the wake.
+        for (let i = 0; i < 80; i++) {
+          const r = await s.client.callTool({ name: "session", arguments: {} });
+          if (
+            (r.structuredContent as { session: Session }).session.guide
+              ?.role === "editor"
+          )
+            break;
+          await new Promise((res) => setTimeout(res, 250));
+        }
         const recast = new Courier(port(s.host));
         assert.equal(await recast.begin(), true);
         assert.equal(s.transcript.length, 3, "the role, once");
@@ -266,7 +276,12 @@ export async function run(t: Helpers): Promise<void> {
             body: { role: "editor" },
           },
         );
-        assert.equal(await new Courier(port(s.host)).begin(), true);
+        // Its guide is read after the PATCH answers: wake until the recast has been said.
+        for (let i = 0; i < 40 && s.transcript.length < 4; i++) {
+          assert.equal(await new Courier(port(s.host)).begin(), true);
+          if (s.transcript.length < 4)
+            await new Promise((res) => setTimeout(res, 250));
+        }
         assert.equal(
           s.transcript.length,
           4,

@@ -17,7 +17,6 @@ type Guide = {
 type S = {
   id: string;
   state: string;
-  pending?: string[];
   failed?: string | null;
   ended_why?: string | null;
   role?: string | null;
@@ -101,7 +100,6 @@ export async function run(t: Helpers): Promise<void> {
         }
         throw new Error("no job for the runner");
       };
-      const guideRead = (s: S) => !(s.pending ?? []).includes("guide");
 
       // No such role: the start answers, then ends failed, naming the file.
       const none = await call(
@@ -115,7 +113,7 @@ export async function run(t: Helpers): Promise<void> {
       eq(none.status, 202, `a missing role starts (${none.text})`);
       const failed = await settled(
         "a missing role ends the start failed",
-        (s) => s.state === "failed",
+        (s) => s.state === "ended" && s.failed !== null,
       );
       t.expect(
         /roles\/nobody\.md/.test(`${failed.failed} ${failed.ended_why}`),
@@ -140,7 +138,10 @@ export async function run(t: Helpers): Promise<void> {
           body: { runner: runner.id, role: "lead", program },
         },
       );
-      let s = await settled("the guide read", guideRead);
+      let s = await settled(
+        "the guide read",
+        (x) => x.id === started.id && x.role === "lead" && x.guide != null,
+      );
       eq(s.id, started.id, "the live session");
       eq(s.role, "lead", "its role");
       const g = s.guide!;
@@ -179,7 +180,7 @@ export async function run(t: Helpers): Promise<void> {
       );
       s = await settled(
         "the renewal's guide read",
-        (x) => x.id === renewed.id && guideRead(x),
+        (x) => x.id === renewed.id && x.guide?.commit === second,
       );
       eq(s.id, renewed.id, "the renewed session");
       eq([s.role, s.guide?.commit], ["lead", second], "its role, read again");
@@ -201,7 +202,7 @@ export async function run(t: Helpers): Promise<void> {
       );
       const set = await settled(
         "the new role's guide read",
-        (x) => x.role === "worker" && guideRead(x),
+        (x) => x.role === "worker" && x.guide?.role === "worker",
       );
       eq(set.role, "worker", "set anew");
       t.expect((set.guide?.text ?? "").includes("You build."), "its guide");
@@ -220,7 +221,7 @@ export async function run(t: Helpers): Promise<void> {
       );
       const big = await settled(
         "the big role's guide read",
-        (x) => x.role === "big" && guideRead(x),
+        (x) => x.role === "big" && x.guide?.role === "big",
       );
       const bt = big.guide?.text ?? "";
       eq(big.guide?.cut, true, "cut");
