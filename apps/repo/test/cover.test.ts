@@ -982,18 +982,9 @@ describe("a clone's cover", () => {
 
   it("keeps a cover when a rewrite replaces a pack it was built from, built from the rewrite's packs", async () => {
     await messy(984, []);
-    const asked = await inRepo(984, (c) => CoverOps.ask(c, Date.now()));
-    if (asked === undefined) throw new Error("no cover");
-    const jobId = asked.jobId;
-    const key = await inRepo(
-      984,
-      (c) => CoverSql.selectCoverByJob(c.sql, jobId)?.key ?? "",
-    );
-    await finish(984, jobId, {
-      ok: true,
-      kind: "cover",
-      value: { key, objects: 25, bytes: 2500 },
-    });
+    // The base, asked once the whole cover the first clone asked for is ready.
+    const jobId = await wholeThenBase(984);
+    await built(984, jobId, 25, 2500);
     await inRepo(984, (c) => {
       const [old, gone] = CoverSql.selectCoverByJob(c.sql, jobId)?.packs ?? [];
       if (old === undefined || gone === undefined) throw new Error("no packs");
