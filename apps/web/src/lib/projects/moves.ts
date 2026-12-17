@@ -150,10 +150,21 @@ export interface AddForm {
   readonly field: number | undefined;
 }
 
-export type WriteForm = MoveForm | SetForm | AddForm;
+/**
+ * A new date field, as a roadmap with none offers it (GitHub's Date fields › New field): its name. The
+ * roadmap then uses it (projects-grid.ts datesGuessed), so the next step is giving an item a date.
+ */
+export interface FieldForm {
+  readonly op: "field";
+  readonly name: string;
+}
+
+export type WriteForm = MoveForm | SetForm | AddForm | FieldForm;
 
 /** The most values one form sets: a column and a lane, or a roadmap bar's two ends. */
 const MAX_VALUES = 8;
+/** The longest field name a form gives. */
+const MAX_FIELD_NAME = 100;
 /** GitHub's longest draft title. */
 const MAX_TITLE = 256;
 
@@ -198,6 +209,13 @@ export function writeFormOf(
   if (values === undefined)
     return { bad: "the form's values aren't ones this page sets" };
   const field = id(get("field"));
+  if (op === "field") {
+    const name = get("name").trim();
+    if (name === "") return { bad: "a field needs a name" };
+    if (name.length > MAX_FIELD_NAME)
+      return { bad: `a field's name is at most ${MAX_FIELD_NAME} characters` };
+    return { op, name };
+  }
   if (op === "add") {
     const title = get("title").trim();
     if (title === "") return { bad: "a draft needs a title" };

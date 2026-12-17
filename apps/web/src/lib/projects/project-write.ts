@@ -10,12 +10,14 @@
 //   Project's fields are read first.
 // - `op=add`: a draft by its title, then its column's and lane's values (a second PATCH, without
 //   `expect`: nobody else has seen it yet).
+// - `op=field`: a date field by its name, as a roadmap with none offers it.
 //
 // A 409 (someone changed the item since the page was drawn) changes nothing, and says what the item
 // is now; the redirect's page draws it as it is.
 //
 // Bounds, in subrequests, beside the shell's: the directory's number (1), then one write (1); for
-// `op=set` the fields and the write (2); for `op=add` the draft and its values (2). The page the redirect lands on is a request of its own.
+// `op=set` the fields and the write (2); for `op=add` the draft and its values (2); for `op=field`
+// the field (1). The page the redirect lands on is a request of its own.
 
 import { HttpError } from "@githost/lib/http-error";
 import * as ProjectsClient from "@githost/repo/projects-client";
@@ -41,6 +43,7 @@ import {
   valueOfKey,
   writeFormOf,
   type AddForm,
+  type FieldForm,
   type KeySet,
   type MoveForm,
   type Outcome,
@@ -332,6 +335,28 @@ async function add(
   }
 }
 
+/** A date field, made: the roadmap uses it from the next read, so it says what to do next. */
+async function newField(
+  s: Services,
+  projectId: number,
+  form: FieldForm,
+): Promise<Outcome> {
+  await onProject(s, "project field create", (a) =>
+    ProjectsClient.createField(a, projectId, {
+      name: form.name,
+      dataType: "DATE",
+      options: [],
+      iteration: null,
+    }),
+  );
+  return {
+    kind: "added",
+    item: undefined,
+    said: `Added the date field “${form.name}”. Give an item a date on its row.`,
+    undo: undefined,
+  };
+}
+
 const refused = (said: string): Outcome => ({
   kind: "refused",
   item: undefined,
@@ -374,7 +399,9 @@ export async function projectWrite(
           ? await move(s, found.id, form)
           : form.op === "set"
             ? await set(s, found.id, form)
-            : await add(s, found.id, form);
+            : form.op === "field"
+              ? await newField(s, found.id, form)
+              : await add(s, found.id, form);
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     outcome = refusedBy(e);
