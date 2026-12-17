@@ -6390,8 +6390,6 @@ mod merge_fetch_tests {
         assert_eq!(sent.len(), 3 + 4 + 3, "3 commits, 4 trees, 3 blobs: {sent:?}");
     }
 
-    /// Only a whole clone with no restricted reader shares a flight: anything that narrows or thins
-    /// the pack, or a reader whose wants are judged, builds its own.
     #[test]
     fn a_receives_done_line_names_its_refs_and_how_many_past_the_cap() {
         let c = |n: &str| githost_wire::Command { old: "0".repeat(40), new: "1".repeat(40), name: n.to_owned() };
@@ -6402,6 +6400,8 @@ mod merge_fetch_tests {
         assert!(said.ends_with("refs/heads/q7 +3 more"), "{said}");
     }
 
+    /// Only a whole clone with no restricted reader shares a flight: anything that narrows or thins
+    /// the pack, or a reader whose wants are judged, builds its own.
     #[test]
     fn only_an_unrestricted_whole_clone_shares_a_flight() {
         let id = ObjectId::from_hex(b"1111111111111111111111111111111111111111").unwrap();
