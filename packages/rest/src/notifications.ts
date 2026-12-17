@@ -119,6 +119,19 @@ function peopleOf(t: Thread): number[] {
   return ids;
 }
 
+/**
+ * The reader, when a quote may name them: their login picks the passage that mentions them
+ * (saidShape). Asked only then, so a page with nothing written reads no more names than before.
+ */
+const readerOf = (reader: number, threads: readonly Thread[]): number[] =>
+  threads.some((t) =>
+    (t.change?.items ?? []).some(
+      (c) => c.kind === "wrote" && c.passages.length > 0,
+    ),
+  )
+    ? [reader]
+    : [];
+
 /** A thread shaped with the names found; undefined when its repository is no longer in the directory. */
 function shapeThread(
   deps: Pick<Deps, "origin">,
@@ -161,7 +174,7 @@ export async function shapeThreads(
   const names = await namesOf(
     deps,
     threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
-    threads.length === 0 ? [] : [reader, ...threads.flatMap(peopleOf)],
+    [...readerOf(reader, threads), ...threads.flatMap(peopleOf)],
   );
   return threads.flatMap((t) => shapeThread(deps, t, names, reader) ?? []);
 }
@@ -197,9 +210,10 @@ async function threadPage(
   const names = await namesOf(
     deps,
     answer.threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
-    answer.threads.length === 0
-      ? []
-      : [ref.accountId, ...answer.threads.flatMap(peopleOf)],
+    [
+      ...readerOf(ref.accountId, answer.threads),
+      ...answer.threads.flatMap(peopleOf),
+    ],
   );
   return {
     // A thread whose repository has left the directory (a deletion in flight) is left out.
@@ -275,7 +289,7 @@ export async function getThread(
   const ref = inboxOf(deps);
   const t = await inboxThread(deps.inbox, ref, threadIdOf(threadId));
   const names = await namesOf(deps, t.repo === null ? [] : [t.repo.repoId], [
-    ref.accountId,
+    ...readerOf(ref.accountId, [t]),
     ...peopleOf(t),
   ]);
   const shaped = shapeThread(deps, t, names, ref.accountId);
@@ -408,7 +422,7 @@ export async function namedDelivery(
   const names = await namesOf(
     deps,
     threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
-    threads.length === 0 ? [] : [reader, ...threads.flatMap(peopleOf)],
+    [...readerOf(reader, threads), ...threads.flatMap(peopleOf)],
   );
   return {
     delivery: deliveryShape(taken.delivery, {
