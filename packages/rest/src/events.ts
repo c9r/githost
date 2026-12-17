@@ -163,7 +163,10 @@ function typed(
     const about = aboutOf(s, e, true);
     if (about === null) return null;
     const pull = { number: about.number, pull_request: about.object };
-    if (action === "merged")
+    // A merge is GitHub's one PullRequestEvent `closed` with `merged` true: the pull's closing says
+    // merged and names the merge's commit, and pulls.merged beside it is githost's own.
+    if (action === "merged") return null;
+    if (action === "closed" && p["merged"] === true)
       return {
         type: "PullRequestEvent",
         payload: {

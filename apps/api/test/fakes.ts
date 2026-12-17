@@ -1082,7 +1082,19 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           expiresAt: null,
           makesRepos: false,
         },
-        chosen: null,
+        // mona (101) chose it narrower than it holds, on one repository and a time limit.
+        chosen: {
+          by: 101,
+          at: Date.UTC(2026, 11, 16, 9),
+          grant: {
+            scopes: { contents: "read" },
+            repos: [501],
+            refs: null,
+            paths: null,
+            expiresAt: Date.UTC(2027, 0, 1),
+            makesRepos: false,
+          },
+        },
       } satisfies Agents.GrantAnswer,
     };
   if (s.method === "GET" && s.path === "/plan/usage")
@@ -2666,6 +2678,7 @@ async function fakeTenant(
         invitations: all.filter((i) => kind === null || i.kind === kind),
         more: false,
         omitted: false,
+        administers: true,
       } satisfies Reach.InvitationsAnswer,
     };
   }
