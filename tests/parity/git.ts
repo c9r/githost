@@ -5441,7 +5441,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/code/v3.ts:112",
     check:
-      'Ref resolution: empty repo 409 "Git Repository is empty", unknown ref 404; names, refs/heads, refs/tags, 40-hex, unique abbreviated ref targets.',
+      'Ref resolution: empty repo 409 "Git Repository is empty", unknown ref 404; names, refs/heads, refs/tags, 40-hex, abbreviated commit ids (any commit, by one engine prefix lookup; ambiguous 422).',
     system: "apps/repo/src/code/code-ops.ts:125",
     anchor: "function resolveRef(",
     status: "different",

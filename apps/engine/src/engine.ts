@@ -438,7 +438,8 @@ export type CodeAction =
   | "tree-delta"
   | "tree-commits"
   | "push-hooks"
-  | "search";
+  | "search"
+  | "prefix";
 /** A grant for code reads, with the packs it fills only on a miss (CodeRequest's `lazy`). */
 export interface CodeGranted extends Granted {
   /**
@@ -884,6 +885,15 @@ export type CodeRecordIssuesAsk =
 
 /** Each JSON action's parameters (as a surface sends them: refs by name) and its answer. */
 export interface CodeActions {
+  /**
+   * The commits whose ids start with each of `prefixes` (code.rs commits_by_prefix): 7 to 39 hex
+   * digits, at most 10. Each answers at most 10 commits, sorted: one is the commit, more are
+   * ambiguous, none is no such commit (or none the caller may read by its id).
+   */
+  prefix: {
+    params: { prefixes: string[] };
+    answer: { commits: Record<string, string[]> };
+  };
   /**
    * Files' text at a commit (code.rs blobs): each path's blob id (null: no file there) and its text
    * (null past the engine's per-file or total cap). At most MAX_BLOBS paths.
