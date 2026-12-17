@@ -72,9 +72,11 @@ const canJoin =
     : false;
 const create = me ? createMenu(me) : [];
 const mine = me ? avatarMenu(me) : [];
-/** Narrow screens show the current section beside the brand (the inline sections are in the drawer). The drawer marks it with aria-current. */
+/** Narrow screens show the current section (or the page, `label`) beside the brand (the inline sections are in the drawer). The drawer marks it with aria-current. */
 const current = section === HOME.key ? HOME : (SECTIONS.find((s) => s.key === section) ?? null);
-const title = current?.label ?? label;
+// A page outside the sections (Notifications, Settings, an organization) or under Home but not it
+// (Pull requests, Reviews) names itself, so every page says where you are.
+const title = label ?? current?.label;
 const q = path === "/search" ? (Astro.url.searchParams.get("q") ?? "") : "";
 ---
 <header class="app-header">
