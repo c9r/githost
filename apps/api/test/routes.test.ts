@@ -3522,6 +3522,7 @@ const CASES: readonly Case[] = [
         undefined,
         "person",
       ],
+      ["GET", "/:session_id", "/" + SESSION, undefined, "person"],
       [
         "GET",
         "/:session_id/transcript",
