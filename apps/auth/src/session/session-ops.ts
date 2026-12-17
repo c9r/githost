@@ -1155,6 +1155,10 @@ async function startAs(
       });
     renewed = live;
   } else {
+    // Asleep only for want of budget, and funded since (requireRunnable refused it otherwise): it's
+    // woken where it stopped, with its memory, rather than refused as busy (githost#126).
+    if (live !== undefined && Session.waitsOnBudget(live))
+      return await wakeFunded(access, live, by);
     if (live !== undefined) throw busy();
     resumes = resumable(sql, accountId, body);
   }
@@ -1815,6 +1819,21 @@ function requireUnspent(
         : " (it handed " + Budget.usd(state.allotted) + " to agents it made)") +
       ": fund it first",
   });
+}
+
+/** A start on a session asleep for want of budget, funded since: its wake, and the session. */
+async function wakeFunded(
+  access: Account.ContextAccess,
+  live: Session.Val,
+  by: Pick<Principal, "id" | "login">,
+): Promise<Session.Started> {
+  await enqueueWake(access, live, by);
+  const woken = SessionSql.select(access.context.sql, live) ?? live;
+  return {
+    ...Session.viewOf(woken),
+    pending: pendingOf(access.context, live),
+    again: false,
+  };
 }
 
 const busy = (): HttpError =>
