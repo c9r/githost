@@ -200,10 +200,13 @@ export async function secretsPost(
       else selected = named.ids;
     }
   }
-  const again = (status: number) => ({
-    form: { typed, problems, more: 0 },
-    status,
-  });
+  // A value typed isn't sent back with the form, so it's asked for again beside its field.
+  const again = (status: number) => {
+    if (value !== "" && problems.value === undefined)
+      problems.value =
+        "Give the value again: githost doesn’t send a secret back.";
+    return { form: { typed, problems, more: 0 }, status };
+  };
   if (Object.keys(problems).length > 0) return again(422);
   const change: SecretChange = {
     ...(value === "" ? {} : { value }),
@@ -220,9 +223,6 @@ export async function secretsPost(
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     problems.form = e.status === 403 ? notYours(level) : sentence(e.message);
-    if (value !== "")
-      problems.value =
-        "Give the value again: githost doesn’t send a secret back.";
     return again(e.status);
   }
   return {

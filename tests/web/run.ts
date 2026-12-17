@@ -8967,6 +8967,140 @@ jobs:
     },
   );
 
+  // Codespaces secrets at a person's, an organization's and a repository's level: saved through the form, listed
+  // by name with what an agent gets, never shown back (a refused form asks for the value again), changed and
+  // deleted. Each page is asked at its worst case: a secret selected for repositories, its form naming them.
+  await check(
+    "codespaces secrets: add one at each level, see its name and never its value, choose repositories, where it may go, refused beside its field, delete; axe-clean",
+    async () => {
+      const value = "made-up-" + randomBytes(12).toString("hex");
+      const me = browser(adaClaimed.session);
+      const clean = (what: string, r: Page): Page => {
+        expect(
+          !JSON.stringify(r).includes(value),
+          `${what} has the value in it`,
+        );
+        return r;
+      };
+      const get = async (path: string) => clean(path, await me.get(path));
+      const post = async (path: string, fields: Record<string, string>) =>
+        clean(
+          `${path} ${fields["action"] ?? "save"}`,
+          await me.post(path, fields),
+        );
+      const audited = async (path: string, html: string) => {
+        const v = await audit(path, html);
+        expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
+      };
+      const text = (html: string) =>
+        html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      const levels = [
+        { here: "/settings/codespaces", repos: "ada/e2e-new" },
+        { here: "/orgs/guild/settings/secrets/codespaces", repos: "" },
+        { here: "/ada/e2e-new/settings/secrets/codespaces", repos: undefined },
+      ];
+      for (const { here, repos } of levels) {
+        const empty = await get(here);
+        expect(
+          empty.status === 200 &&
+            text(empty.html).includes("Codespaces secrets"),
+          `${here}: ${empty.status}`,
+        );
+        await audited(here, empty.html);
+        const form = await get(`${here}?new=1`);
+        await audited(`${here}?new=1`, form.html);
+        // A name GitHub keeps for itself: refused beside the field, the value asked for again, never refilled.
+        const refused = await post(here, {
+          action: "save",
+          name: "GITHUB_TOKEN",
+          value,
+          limited: "0",
+        });
+        expect(
+          refused.status === 422 &&
+            text(refused.html).includes(
+              "Names that start with GITHUB_ are GitHub’s.",
+            ) &&
+            text(refused.html).includes("Give the value again"),
+          `${here}: a GITHUB_ name: ${refused.status}`,
+        );
+        const fields: Record<string, string> = {
+          action: "save",
+          name: "e2e_token",
+          value,
+          limited: "0",
+        };
+        if (repos !== undefined && repos !== "") fields["repos"] = repos;
+        if (here.startsWith("/orgs/")) fields["visibility"] = "private";
+        const saved = await post(here, fields);
+        expect(
+          saved.status === 303 && (saved.location ?? "").includes("E2E_TOKEN"),
+          `${here}: saving: ${saved.status} ${text(saved.html).slice(0, 300)}`,
+        );
+        const listed = await get(here);
+        expect(
+          text(listed.html).includes("E2E_TOKEN") &&
+            text(listed.html).includes("Agents see its value."),
+          `${here}: the list doesn't show the secret and what agents get`,
+        );
+        await audited(here, listed.html);
+        // Where it may go: a stand-in, and the row says where the value goes.
+        const placed = await post(here, {
+          action: "save",
+          was: "E2E_TOKEN",
+          limited: "1",
+          hosts: "api.example.com",
+          how: "bearer",
+          use: "any",
+          ...(repos !== undefined && repos !== "" ? { repos } : {}),
+          ...(here.startsWith("/orgs/") ? { visibility: "private" } : {}),
+        });
+        expect(
+          placed.status === 303,
+          `${here}: where it may go: ${placed.status} ${text(placed.html).slice(0, 300)}`,
+        );
+        const changing = await get(`${here}?name=E2E_TOKEN`);
+        expect(
+          text(changing.html).includes(
+            "Agents get a stand-in; the value goes only to api.example.com",
+          ) &&
+            (repos === undefined ||
+              repos === "" ||
+              changing.html.includes(repos)),
+          `${here}: the change form doesn't say where it goes, or name its repositories`,
+        );
+        await audited(`${here}?name=E2E_TOKEN`, changing.html);
+        const asking = await get(`${here}?confirm=delete&name=E2E_TOKEN`);
+        expect(
+          asking.html.includes("Delete E2E_TOKEN?"),
+          `${here}: no confirmation`,
+        );
+        const deleted = await post(here, {
+          action: "delete",
+          was: "E2E_TOKEN",
+        });
+        expect(
+          deleted.status === 303 &&
+            !(await get(here)).html.includes("E2E_TOKEN"),
+          `${here}: deleting: ${deleted.status}`,
+        );
+      }
+      // A subscriber's names: only at a person's own account.
+      const atOrg = await post("/orgs/guild/settings/secrets/codespaces", {
+        action: "save",
+        name: "REMOTE_CONTROL_CREDENTIALS_JSON",
+        value,
+        visibility: "all",
+        limited: "0",
+      });
+      expect(
+        atOrg.status === 422 &&
+          text(atOrg.html).includes("kept only at a person’s own account"),
+        `the sign-in at an organization: ${atOrg.status}`,
+      );
+    },
+  );
+
   await check(
     "org settings (owners only): base role, add a member, make owner, remove via Confirm; a team: create, add a member, grant a repository; axe-clean",
     async () => {
