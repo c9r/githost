@@ -22,7 +22,7 @@ const start = {
     fresh: false,
     resume: false,
   },
-  status: 201,
+  status: 202,
   answer: {
     id: "s1",
     runner: "r1",
@@ -45,6 +45,8 @@ const start = {
     unheardAt: null,
     wakeRefused: null,
     waitsUntil: null,
+    remoteControl: false,
+    remoteControlUrl: null,
     failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
@@ -132,6 +134,8 @@ const sessionById = {
     unheardAt: null,
     wakeRefused: null,
     waitsUntil: null,
+    remoteControl: false,
+    remoteControlUrl: null,
     failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
@@ -221,6 +225,49 @@ const disk = {
   answer: null,
   match: [],
 } satisfies Fixture<Inbound.RunnerDiskMessage, null>;
+
+const removed = {
+  name: "the session-moved consumer tells a remove's answer",
+  method: "POST",
+  route: "/session/removed",
+  path: "/session/removed",
+  account: "agent",
+  caller: {
+    kind: "service",
+    iss: "auth",
+    purpose: "runner-queue/moved",
+    for: "agent",
+  },
+  body: {
+    kind: "runner/removed",
+    agentId: ACCOUNTS.agent,
+    runner: "r1",
+    job: "j1",
+    by: ACCOUNTS.person,
+    path: "program/.git",
+    ok: false,
+    bytes: null,
+    saved: null,
+    why: "no such folder",
+    at: 1,
+  },
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<Inbound.RunnerRemovedMessage, null>;
+
+const removeStranger = {
+  name: "a stranger can't remove an agent's folder",
+  method: "POST",
+  route: "/remove",
+  path: "/remove",
+  account: "agent",
+  caller: { kind: "seal", as: "stranger", token: "session" },
+  body: { path: "program/.git" },
+  status: 404,
+  answer: { message: "Not Found" },
+  match: ["message"],
+} satisfies Fixture<{ readonly path: string }, unknown>;
 
 const wakeCheck = {
   name: "the wake consumer finds no session to wake",
@@ -330,8 +377,22 @@ const ends = {
   caller: { kind: "runner", runner: "r1", owner: "person" },
   body: null,
   status: 200,
-  answer: { revokedAt: null, retiredAt: null, stoppedAt: null, spentAt: null },
-  match: ["revokedAt", "retiredAt", "stoppedAt", "spentAt"],
+  answer: {
+    revokedAt: null,
+    retiredAt: null,
+    stoppedAt: null,
+    spentAt: null,
+    remoteControl: false,
+    remoteControlBy: null,
+  },
+  match: [
+    "revokedAt",
+    "retiredAt",
+    "stoppedAt",
+    "spentAt",
+    "remoteControl",
+    "remoteControlBy",
+  ],
 } satisfies Fixture<null, Session.Ends>;
 
 const usage = {
@@ -890,6 +951,8 @@ const SESSION_FIXTURES = {
   liftStop,
   moved,
   disk,
+  removed,
+  removeStranger,
   wakeCheck,
   mod,
   listed,

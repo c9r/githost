@@ -235,11 +235,15 @@ async function keyEgress(
  * door (which builds the Request) can't set it and whoever does the sending must. Whatever wires a
  * ContainerEgress for the key door passes this as `send`.
  */
-const egressSend: Door.Send = (request) =>
-  // encodeResponseBody is a workerd fetch option. The engine's runtime RequestInit has it; the test
-  // tsconfig compiles against Node's, which doesn't, so it's widened here for both.
-  // oxlint-disable-next-line typescript/no-unnecessary-type-assertion
-  fetch(request, { encodeResponseBody: "manual" } as RequestInit);
+const egressSend: Door.Send = (request) => fetch(request, MANUAL);
+
+/**
+ * encodeResponseBody is a workerd fetch option: the engine's runtime RequestInit has it, Node's (which the
+ * test tsconfig compiles against) doesn't, so the init states it beside RequestInit, true under both.
+ */
+const MANUAL: RequestInit & { readonly encodeResponseBody: "manual" } = {
+  encodeResponseBody: "manual",
+};
 
 export type {
   KeyAnswer as Answer,

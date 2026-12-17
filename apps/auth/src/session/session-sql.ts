@@ -13,6 +13,10 @@ import migration0004 from "../../migrations/session/0004-mod-start.sql";
 import migration0005 from "../../migrations/session/0005-listed-goal.sql";
 import migration0006 from "../../migrations/session/0006-waits-until.sql";
 import migration0007 from "../../migrations/session/0007-moment-told.sql";
+import migration0008 from "../../migrations/session/0008-prepare.sql";
+import migration0009 from "../../migrations/session/0009-remote-control.sql";
+import migration0010 from "../../migrations/session/0010-remote-control-url.sql";
+import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -25,12 +29,32 @@ const sessionMigrations: readonly Migration[] = [
   { aspect: "session", version: 5, name: "listed-goal", sql: migration0005 },
   { aspect: "session", version: 6, name: "waits-until", sql: migration0006 },
   { aspect: "session", version: 7, name: "moment-told", sql: migration0007 },
+  { aspect: "session", version: 8, name: "prepare", sql: migration0008 },
+  {
+    aspect: "session",
+    version: 9,
+    name: "remote-control",
+    sql: migration0009,
+  },
+  {
+    aspect: "session",
+    version: 10,
+    name: "remote-control-url",
+    sql: migration0010,
+  },
+  {
+    aspect: "session",
+    version: 11,
+    name: "prepare-grant",
+    sql: migration0011,
+  },
 ];
 
 const COLUMNS =
   "accountId, id, runner, runnerOwnerId, harness, state, since, startedAt, startedBy, goal, " +
   "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
-  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil";
+  "goalSetAt, goalSetBy, goalVersion, endedBy, wokenBy, wokenAt, kept, lastMoveSeq, wakeRefused, cause, waitsUntil, " +
+  "remoteControlUrl, activity, activitySince, activityAt, metered";
 
 /** A session row with its guide's columns: the one SELECT every read shares. */
 const SELECT =
@@ -220,7 +244,7 @@ function insertSession(
       "INSERT INTO Session (" +
         COLUMNS +
         ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
-        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL) RETURNING id",
+        "NULL, NULL, ?, ?, 0, NULL, NULL, NULL, NULL, 0, NULL, ?, NULL, NULL, NULL, NULL, NULL, ?) RETURNING id",
       def.accountId,
       def.id,
       def.runner,
@@ -597,6 +621,192 @@ function upsertGuide(
     .toArray();
 }
 
+/**
+ * A session's start or recast still being prepared from the agent's queue (session/prepare): the
+ * role whose guide is still to be read, as `by` may, then a start's runner job (JSON, as the ops
+ * write it). Gone once both are done.
+ */
+interface SessionPrepare {
+  readonly session: string;
+  readonly byId: number;
+  readonly byLogin: string;
+  /** The starter's owner (an agent's), null for a person: where the Repo finds its grant. */
+  readonly byOwner: number | null;
+  /** The role whose guide is still to be read; undefined once read, or when there's none. */
+  readonly role:
+    | { readonly program: string; readonly role: string }
+    | undefined;
+  /** The runner job still to queue, JSON; undefined for a recast, or once queued. */
+  readonly job: string | undefined;
+  /** A recast asked at this time, whose line and wake follow its guide; undefined for a start. */
+  readonly recast: { readonly at: number; readonly was: string } | undefined;
+  readonly askedAt: number;
+  readonly giveUpAt: number;
+}
+
+type SessionPrepareRow = {
+  readonly session: string;
+  readonly byId: number;
+  readonly byLogin: string;
+  readonly byOwner: number | null;
+  readonly role: string | null;
+  readonly program: string | null;
+  readonly job: string | null;
+  readonly recastAt: number | null;
+  readonly recastWas: string | null;
+  readonly askedAt: number;
+  readonly giveUpAt: number;
+};
+
+/** The session's preparation still to do, if any. */
+function selectPrepare(
+  sql: SqlStorage,
+  ref: Session.Ref,
+): SessionPrepare | undefined {
+  const row = sql
+    .exec<SessionPrepareRow>(
+      "SELECT session, byId, byLogin, byOwner, role, program, job, recastAt, recastWas, " +
+        "askedAt, giveUpAt " +
+        "FROM SessionPrepare WHERE accountId = ? AND session = ?",
+      ref.accountId,
+      ref.id,
+    )
+    .toArray()[0];
+  if (row === undefined) return undefined;
+  return {
+    session: row.session,
+    byId: row.byId,
+    byLogin: row.byLogin,
+    byOwner: row.byOwner,
+    role:
+      row.role === null || row.program === null
+        ? undefined
+        : { program: row.program, role: row.role },
+    job: row.job ?? undefined,
+    recast:
+      row.recastAt === null
+        ? undefined
+        : { at: row.recastAt, was: row.recastWas ?? "" },
+    askedAt: row.askedAt,
+    giveUpAt: row.giveUpAt,
+  };
+}
+
+/** Write the session's preparation as it stands now (a new one, or what's left of one). */
+function upsertPrepare(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  p: SessionPrepare,
+): void {
+  sql.exec(
+    "INSERT INTO SessionPrepare (accountId, session, byId, byLogin, byOwner, role, program, " +
+      "job, recastAt, recastWas, askedAt, giveUpAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT (accountId, session) DO UPDATE SET byId = excluded.byId, byLogin = excluded.byLogin, " +
+      "byOwner = excluded.byOwner, " +
+      "role = excluded.role, program = excluded.program, job = excluded.job, " +
+      "recastAt = excluded.recastAt, recastWas = excluded.recastWas, askedAt = excluded.askedAt, " +
+      "giveUpAt = excluded.giveUpAt",
+    ref.accountId,
+    ref.id,
+    p.byId,
+    p.byLogin,
+    p.byOwner,
+    p.role?.role ?? null,
+    p.role?.program ?? null,
+    p.job ?? null,
+    p.recast?.at ?? null,
+    p.recast?.was ?? null,
+    p.askedAt,
+    p.giveUpAt,
+  );
+}
+
+/** The session's preparation done, or let go. */
+function deletePrepare(sql: SqlStorage, ref: Session.Ref): void {
+  sql.exec(
+    "DELETE FROM SessionPrepare WHERE accountId = ? AND session = ?",
+    ref.accountId,
+    ref.id,
+  );
+}
+
+/** The start key a start by hand recorded on the session; undefined for any other. */
+function selectStartKey(sql: SqlStorage, ref: Session.Ref): string | undefined {
+  return (
+    sql
+      .exec<{ startKey: string | null }>(
+        "SELECT startKey FROM Session WHERE accountId = ? AND id = ?",
+        ref.accountId,
+        ref.id,
+      )
+      .toArray()[0]?.startKey ?? undefined
+  );
+}
+
+/** Who turned the agent's Remote Control on (migrations/session/0009); undefined while it's off. */
+function selectRemoteControlBy(
+  sql: SqlStorage,
+  accountId: number,
+): number | undefined {
+  return sql
+    .exec<{
+      setBy: number;
+    }>("SELECT setBy FROM RemoteControl WHERE accountId = ?", accountId)
+    .toArray()[0]?.setBy;
+}
+
+/** Whether the agent's sessions run under Remote Control. */
+function selectRemoteControl(sql: SqlStorage, accountId: number): boolean {
+  return selectRemoteControlBy(sql, accountId) !== undefined;
+}
+
+/** Turn the agent's Remote Control on (by a person, at a time) or off. */
+function setRemoteControl(
+  sql: SqlStorage,
+  accountId: number,
+  on: { readonly by: number; readonly at: number } | undefined,
+): void {
+  if (on === undefined) {
+    sql.exec("DELETE FROM RemoteControl WHERE accountId = ?", accountId);
+    return;
+  }
+  sql.exec(
+    "INSERT INTO RemoteControl (accountId, setBy, setAt) VALUES (?, ?, ?) " +
+      "ON CONFLICT (accountId) DO UPDATE SET setBy = excluded.setBy, setAt = excluded.setAt",
+    accountId,
+    on.by,
+    on.at,
+  );
+}
+
+/** Note a live session's Remote Control link: whether it's new to it. */
+function setRemoteControlUrl(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  url: string,
+): boolean {
+  return (
+    sql.exec(
+      "UPDATE Session SET remoteControlUrl = ? WHERE accountId = ? AND id = ? " +
+        "AND state != 'ended' AND remoteControlUrl IS NOT ?",
+      url,
+      ref.accountId,
+      ref.id,
+      url,
+    ).rowsWritten > 0
+  );
+}
+
+/** Record what a start by hand was asked (session-ops.ts startKey). */
+function setStartKey(sql: SqlStorage, ref: Session.Ref, key: string): void {
+  sql.exec(
+    "UPDATE Session SET startKey = ? WHERE accountId = ? AND id = ?",
+    key,
+    ref.accountId,
+    ref.id,
+  );
+}
+
 /** A session's role cleared: it runs with no guide. */
 function clearGuide(sql: SqlStorage, ref: Session.Ref): void {
   sql
@@ -904,7 +1114,19 @@ export type {
   SessionMove as Move,
   SessionPruned as Pruned,
 };
+export type { SessionPrepare as Prepare };
 export {
+  selectLastMetered,
+  setActivity,
+  setRemoteControlUrl,
+  deletePrepare,
+  selectPrepare,
+  selectStartKey,
+  setStartKey,
+  selectRemoteControl,
+  selectRemoteControlBy,
+  setRemoteControl,
+  upsertPrepare,
   selectRenewedBy,
   sessionMigrations as migrations,
   advanceMoveSeq,

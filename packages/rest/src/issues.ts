@@ -33,14 +33,15 @@ import {
   type Page,
   type PageQuery,
 } from "./page.ts";
+import { RENDER_CALLS, withBodyHtml, withOneBodyHtml } from "./rendered.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   createIssue: 3,
-  getIssue: 3,
+  getIssue: 3 + RENDER_CALLS,
   editIssue: 3,
   createComment: 3,
-  listComments: 3,
+  listComments: 3 + RENDER_CALLS,
   createReaction: 3,
   createLabel: 2,
   createMilestone: 3,
@@ -156,7 +157,7 @@ const viewerIds = (
 /**
  * A comment as the caller may see whom it mentioned and whether each heard it (program#379): all of
  * them to its author, or to the person an author agent works for; to anyone else, the agents they
- * own (`owner/…`); to a stranger, none.
+ * own (`owner/…`) and their own entry, if they were mentioned themselves; to a stranger, none.
  */
 function mentionedFor(
   deps: Deps,
@@ -170,8 +171,10 @@ function mentionedFor(
   if (v.accountId === c.author.accountId || v.accountId === c.author.ownerId)
     return c;
   const mine = s.people(v.accountId).login.toLowerCase() + "/";
-  const own = mentioned.filter((m) =>
-    s.people(m.accountId).login.toLowerCase().startsWith(mine),
+  const own = mentioned.filter(
+    (m) =>
+      m.accountId === v.accountId ||
+      s.people(m.accountId).login.toLowerCase().startsWith(mine),
   );
   return own.length === 0 ? rest : { ...rest, mentioned: own };
 }
@@ -222,11 +225,14 @@ export async function getIssue(
   owner: string,
   name: string,
   number: number,
+  /** GitHub's `Accept: …html+json`: its body rendered too, as `body_html` (≤3 calls more). */
+  html = false,
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const issue = await IssuesClient.get(collab(deps), repo.id, number);
-  return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
+  const shaped = issueShape(await shaping(deps, repo, issueIds(issue)), issue);
+  return await withOneBodyHtml(deps, repo, shaped, issue.body, html);
 }
 
 const STATES = ["open", "closed"] as const;
@@ -301,6 +307,8 @@ export async function listComments(
   name: string,
   number: number,
   q: PageQuery,
+  /** GitHub's `Accept: …html+json`: each body rendered too, as `body_html` (≤3 calls more). */
+  html = false,
 ): Promise<Page<ReturnType<typeof commentShape>>> {
   const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
@@ -316,7 +324,13 @@ export async function listComments(
     ...viewerIds(deps, page.items),
   ]);
   return {
-    items: page.items.map((c) => commentFor(deps, s, c)),
+    items: await withBodyHtml(
+      deps,
+      repo,
+      page.items.map((c) => commentFor(deps, s, c)),
+      page.items.map((c) => c.body),
+      html,
+    ),
     next: page.next === null ? null : cursorOf("pulls", page.next),
   };
 }
@@ -870,13 +884,12 @@ export async function importIssue(
   if (path === undefined || path === "") throw invalid("path is required");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
-  const { issue, made } = await IssuesClient.importIssue(
+  const { issue, status } = await IssuesClient.importIssue(
     collab(deps),
     repo.id,
     path,
-    flag(b, "partial") ?? false,
   );
-  return { issue: await shapedIssue(deps, repo, issue), made };
+  return { issue: await shapedIssue(deps, repo, issue), status };
 }
 
 /** `DELETE /repos/:owner/:repo/issues/:number/sub_issue {sub_issue_id}`: the parent after. 3 calls. */
@@ -971,6 +984,7 @@ function sourceShape(s: Shaping, source: Issues.Source) {
       number,
       title: source.title,
       state: source.state,
+      closed_at: source.closedAt === null ? null : iso(source.closedAt),
       url: `${api}/issues/${number}`,
       html_url: `${s.origin}/${s.repo.owner}/${s.repo.name}/${source.isPull === true ? "pull" : "issues"}/${number}`,
       ...(source.isPull === true
@@ -1059,6 +1073,11 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? { reason: d.code, detail: d.detail }
       : {}),
     ...(d.event === "auto_merge_refused" ? { reason: d.reason } : {}),
+    // Ours: which review thread was resolved or reopened (its first comment's id).
+    ...(d.event === "review_thread_resolved" ||
+    d.event === "review_thread_unresolved"
+      ? { thread_id: d.threadId }
+      : {}),
     // Ours: a commit closes it by its words, and the path rule held it open (issues-closing.ts).
     ...(d.event === "referenced" && d.heldOpen !== undefined
       ? { held_open: d.heldOpen }

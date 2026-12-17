@@ -131,7 +131,7 @@ const notifications: Tool = {
         : answer.threads.filter((t) => t.reason === reason);
     // As GET /notifications answers them (docs/api/v3.md): `id`, `updated_at`, `watch.id`.
     const names = { origin: ctx.links, directory: ctx.directory };
-    const shaped = await shapeThreads(names, threads);
+    const shaped = await shapeThreads(names, threads, inboxOf(ctx).accountId);
     return toolResult(false, {
       threads: shaped.map(({ repository, ...t }) => ({
         repo: repository?.full_name ?? null,
@@ -325,6 +325,7 @@ const takeDelivery: Tool = {
       ...(await namedDelivery(
         { directory: ctx.directory, origin: ctx.links },
         answer,
+        inboxOf(ctx).accountId,
       )),
     });
   },
@@ -404,7 +405,12 @@ const send: Tool = {
     ] as const);
     const ids = new Map<string, number>();
     for (const row of [...people, ...agents]) ids.set(row.asked, row.id);
-    const sent: { to: string; id: string; retired?: string }[] = [];
+    const sent: {
+      to: string;
+      id: string;
+      retired?: string;
+      held?: InboxClient.Held;
+    }[] = [];
     const refused: { to: string; status: number; error: string }[] = [];
     for (const login of to) {
       const id = ids.get(login.toLowerCase());
@@ -421,13 +427,20 @@ const send: Tool = {
             { text, repoId: null },
           ),
         );
-        sent.push(
-          answer.to === undefined
+        sent.push({
+          ...(answer.to === undefined
             ? { to: login, id: answer.messageId }
-            : { to: answer.to.login, id: answer.messageId, retired: login },
-        );
+            : { to: answer.to.login, id: answer.messageId, retired: login }),
+          ...(answer.held === undefined ? {} : { held: answer.held }),
+        });
       } catch (error) {
-        if (!(error instanceof HttpError) || error.status >= 500) throw error;
+        // A grant still on its way home, past ctx.call's one wait, refuses this recipient alone:
+        // whoever above you took it already has it, and is told so (githost#77).
+        if (
+          !(error instanceof HttpError) ||
+          (error.status >= 500 && error.type !== "grant-pending")
+        )
+          throw error;
         refused.push({ to: login, status: error.status, error: error.message });
       }
     }
@@ -446,7 +459,17 @@ const send: Tool = {
           (sent.length > 0
             ? "; sent to " + sent.map((s) => s.to).join(", ")
             : "");
-    return toolResult(sent.length === 0, { sent, refused }, lead);
+    const held = sent.find((s) => s.held !== undefined)?.held;
+    return toolResult(
+      sent.length === 0,
+      { sent, refused },
+      held === undefined
+        ? lead
+        : lead +
+            ". githost refuses your other acts (" +
+            held.why +
+            "), so you may message only your person and the agents above you; each message says so",
+    );
   },
 };
 

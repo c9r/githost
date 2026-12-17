@@ -1,13 +1,14 @@
 ---
 /**
- * An agent's stream on its overview (program#384): what it said it was on, with what it took for
- * granted; the notes its people and its chain wrote to it, each with whether it has heard it; what it
- * wrote to a person; and its sessions' moments. Newest first, on a rail like a conversation's:
- * what someone wrote is a sheet with its writer's mark, a moment is a quiet line. Facts (heard or
- * not, the issue it's on, what it assumed) are in ink; gray is for when and for explanation.
+ * An agent's stream on its overview (program#384), after its "On" card (OnCard, its newest status):
+ * what it said it was on before that; the notes its people and its chain wrote to it, each with
+ * whether it has heard it; what it wrote to a person; and its sessions' moments. Newest first, on a
+ * rail like a conversation's: what someone wrote is a sheet with its writer's mark, a moment is a
+ * quiet line. Facts (heard or not, the issue it was on) are in ink; gray is for when and for
+ * explanation.
  *
  * The page reads it (lib/account/profile.ts, AgentProfile.stream: one call, the newest
- * STREAM_SHOWN) and puts the note box (NoteBox) above it.
+ * STREAM_SHOWN) and puts the "On" card and the note box (NoteBox) above it.
  *
  * @example <Stream stream={a.stream} login="ines/builder-7" short="builder-7" viewer="ines" />
  */
@@ -17,7 +18,6 @@ import { issueFilePath } from "../../lib/record";
 import Icon from "../Icon.astro";
 import type { IconName } from "../icons";
 import IdentityMark from "../IdentityMark.astro";
-import Label from "../Label.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 
@@ -43,6 +43,8 @@ const moment = (e: Session): { icon: IconName; words: string; tone: "quiet" | "a
       return { icon: "play", words: "Back at work", tone: "quiet" };
     case "waiting":
       return { icon: "clock", words: "Waiting for its Claude usage limit to reset", tone: "quiet" };
+    case "remote-control":
+      return { icon: "device-mobile", words: "Under Remote Control: its person can talk to it live in the Claude app", tone: "quiet" };
     // A stop someone chose is a plain fact, as quiet as a start; attention for what nobody chose (its
     // budget, a start or wake that didn't happen, a lost computer), red only for a fault in its work.
     case "failed":
@@ -69,8 +71,6 @@ const moment = (e: Session): { icon: IconName; words: string; tone: "quiet" | "a
 };
 const isAgent = (l: string) => l.includes("/");
 const name = (l: string) => (l === viewer ? "You" : l);
-// The newest status is where it stands now; older ones are what it was on.
-const latest = stream.entries.find((e): e is Status => e.kind === "status")?.id;
 const statusHref = (on: NonNullable<Status["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
 const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
 ---
@@ -95,18 +95,10 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
         <span class="sx-rail-icon" aria-hidden="true"><Icon name="pulse" /></span>
         <article class="sx-card sx-status" aria-label={`${short}'s status`}>
           <header class="sx-card-head">
-            <span><strong>Status</strong>{e.issue !== null && <> on <a class="sx-on" href={statusHref(e.issue)}>{statusName(e.issue)}</a></>}{e.id === latest && <> <Label size="sm" variant="accent">Latest</Label></>}</span>
+            <span><strong>Status</strong>{e.issue !== null && <> on <a class="sx-on" href={statusHref(e.issue)}>{statusName(e.issue)}</a></>}</span>
             <span class="sx-when"><Time at={e.at} /></span>
           </header>
           <p class="sx-text">{e.text}</p>
-          {e.assuming.length > 0 && (
-            <div class="sx-assuming">
-              <p class="sx-label" id={`${e.id}-a`}>Assuming</p>
-              <ul aria-labelledby={`${e.id}-a`}>
-                {e.assuming.map((g, i) => <li>{g}{e.answered.includes(i + 1) && <> <Label size="sm" variant="success">answered</Label></>}</li>)}
-              </ul>
-            </div>
-          )}
         </article>
       </li>
     ) : e.kind === "note" ? (
@@ -171,9 +163,6 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
   .sx-heard :global(svg) { color: var(--fg-success); }
   .sx-heard.is-not { font-weight: var(--fw-medium); }
 
-  .sx-assuming { padding: 0 var(--card-pad) var(--space-3); }
-  .sx-label { margin: 0 0 var(--space-1); font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-default); }
-  .sx-assuming ul { margin: 0; padding-left: 1.25rem; font-size: var(--text-sm); display: flex; flex-direction: column; gap: var(--space-1); overflow-wrap: anywhere; }
 
   /* A session's moment: a quiet line on the rail, its mark toned by what it means. */
   .sx-ev { align-items: center; font-size: var(--text-sm); }

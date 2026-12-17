@@ -189,7 +189,7 @@ export const REPO_TABS: readonly RepoTab[] = [
     count: (c) => c.openPulls,
     enabled: true,
   },
-  /** The repository's projects (its folders with a status or plan), and the board of all of them. */
+  /** The repository's linked Projects (GitHub's Projects v2); its project folders' board is /projects/board. */
   {
     key: "projects",
     label: "Projects",
@@ -327,6 +327,7 @@ export const TOP_LEVEL = [
   "seen",
   "settings",
   "signin",
+  "users",
 ] as const;
 
 /** A profile's tabs (people and agents): Overview, Repositories, Activity. */

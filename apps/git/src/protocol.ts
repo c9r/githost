@@ -63,6 +63,19 @@ export type Service = "upload-pack" | "receive-pack";
 /** The most a receive-pack command list may take (system-design: git refuses a head over 1 MB). */
 export const MAX_RECEIVE_HEAD = 1024 * 1024;
 
+/**
+ * A band-2 line as git's client prints it. git's sideband demux holds a partial line until a `\r`
+ * (a counter redrawn in place) or a `\n` (a line said) arrives, so a progress line without either
+ * would wait unseen behind the next one: a clone waiting for its pack would see nothing until the
+ * count began. A line that ends neither way is a line said, and ends with `\n`. The empty line stays
+ * empty: it's a keepalive, never printed.
+ */
+export function terminated(progress: string): string {
+  return progress === "" || progress.endsWith("\n") || progress.endsWith("\r")
+    ? progress
+    : `${progress}\n`;
+}
+
 /** The side-band payload size a client asked for: v2 and side-band-64k 65515, side-band 995, else 0. */
 export function sidebandMax(v2: boolean, caps: readonly string[]): number {
   if (v2 || caps.includes("side-band-64k")) return 65515;
@@ -455,7 +468,9 @@ export function renderFetch(
             if (inSection() && (!progress || line.progress === ""))
               return c.enqueue(KEEPALIVE);
             if (progress && max > 0)
-              return c.enqueue(sideband(encoder.encode(line.progress), max, 2));
+              return c.enqueue(
+                sideband(encoder.encode(terminated(line.progress)), max, 2),
+              );
             continue;
           }
           if ("stream" in line) {
@@ -643,18 +658,39 @@ export function renderReceive(
   return new ReadableStream<Uint8Array>(
     {
       async pull(c) {
-        let line = await answer.line(isReceiveLine);
-        // Progress the client didn't ask for is skipped here, so this pull still enqueues.
-        while (
-          line !== null &&
-          "progress" in line &&
-          (call.quiet || call.max === 0)
-        )
+        // An answer that breaks or ends before its report (repo or the engine gone mid-push) is
+        // said on band 3, so git prints why rather than "unexpected disconnect": whether the push
+        // landed isn't known here. Without a sideband there's nowhere to say it.
+        const cut = (why: string) => {
+          if (call.max === 0) throw new Error(`push answer cut short: ${why}`);
+          c.enqueue(
+            sideband(
+              encoder.encode(
+                `githost: the push's answer was cut short (${oneLine(why)}); fetch to see whether it landed, then push again\n`,
+              ),
+              call.max,
+              3,
+            ),
+          );
+          c.close();
+        };
+        let line;
+        try {
           line = await answer.line(isReceiveLine);
-        if (line === null) return c.close();
+          // Progress the client didn't ask for is skipped here, so this pull still enqueues.
+          while (
+            line !== null &&
+            "progress" in line &&
+            (call.quiet || call.max === 0)
+          )
+            line = await answer.line(isReceiveLine);
+        } catch (e) {
+          return cut(e instanceof Error ? e.message : String(e));
+        }
+        if (line === null) return cut("it ended before its report");
         if ("progress" in line)
           return c.enqueue(
-            sideband(encoder.encode(line.progress), call.max, 2),
+            sideband(encoder.encode(terminated(line.progress)), call.max, 2),
           );
         if ("refused" in line) {
           c.enqueue(
@@ -675,7 +711,11 @@ export function renderReceive(
         const messages = [
           ...(line.report.messages ?? []),
           ...(line.report.links ?? []).map(
-            (l) => l.text + ": " + call.site + l.path,
+            (l) =>
+              l.text +
+              ": " +
+              (l.root === true ? new URL(call.site).origin : call.site) +
+              l.path,
           ),
           ...(link === undefined
             ? []
@@ -973,7 +1013,8 @@ export function isReceiveLine(v: unknown): v is ReceiveLine {
             isRecord(l) &&
             typeof l.text === "string" &&
             typeof l.path === "string" &&
-            l.path.startsWith("/"),
+            l.path.startsWith("/") &&
+            (l.root === undefined || l.root === true),
         ))) &&
     (r.messages === undefined ||
       (Array.isArray(r.messages) &&

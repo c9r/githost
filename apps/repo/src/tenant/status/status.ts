@@ -2,7 +2,6 @@
 // and what it's taking for granted when it has them. Every one is kept, at the agent's home.
 
 import type * as Ingest from "../ingest/ingest.ts";
-import type * as Guesses from "./guesses.ts";
 
 /** The most characters a status's sentence may be. */
 const MAX_TEXT = 500;
@@ -33,7 +32,7 @@ type StatusIssue = StatusNamed & { readonly repoId: number };
 interface StatusDef {
   readonly text: string;
   readonly issue: StatusIssue | null;
-  /** One belief each, as the agent put it; answered by its position here. */
+  /** One belief each, as the agent put it. */
   readonly assuming: readonly string[];
 }
 
@@ -53,8 +52,8 @@ interface StatusBelief {
 }
 
 /**
- * A belief the agent's last status on the same issue said and the new one doesn't, nobody
- * answered: the agent is asked, once, how it turned out, and says so in its next status.
+ * A belief the agent's last status on the same issue said and the new one doesn't: the agent is
+ * asked, once, how it turned out, and says so in its next status.
  */
 interface StatusDropped {
   readonly status: number;
@@ -84,42 +83,8 @@ interface StatusRemovedFrom extends StatusRemoved {
   readonly repoId: number;
 }
 
-/**
- * A guess of this status that someone answered, and which repository holds the answer. Never its
- * words, nor the file's path, which can hold some: those are for whoever reads that repository, and
- * the Tenant can't judge that its reader does. The repository says them (answers' `about`).
- */
-interface StatusAnswered extends Guesses.Mark {
-  /** The repository holding the answer. */
-  readonly repoId: number;
-  /**
-   * Whoever answered, when that's the repository the status named and githost knows. A front shows it
-   * only to someone who reads the repository.
-   */
-  readonly byId: number | null;
-}
-
-/**
- * What a repository says about a guess: the answer it holds, or null when it holds none any more.
- * `n` is the guess's place in the status, from 1.
- */
-interface StatusAnsweredFrom {
-  readonly repoId: number;
-  readonly agentId: number;
-  readonly n: number;
-  readonly answer: {
-    readonly at: number;
-    /** Whoever pushed it here, as githost saw; null when that isn't known. */
-    readonly byId: number | null;
-  } | null;
-}
-
-/**
- * A status as kept. Its words never change; removed, they're gone and the rest stays. `answered`
- * grows as its guesses are answered.
- */
+/** A status as kept. Its words never change; removed, they're gone and the rest stays. */
 interface StatusVal extends StatusDef {
-  readonly answered: readonly StatusAnswered[];
   /** Unique at this Tenant, so a status is named by its agent (whose owner says which) and its id. */
   readonly id: number;
   readonly at: number;
@@ -154,6 +119,8 @@ interface StatusSessionNow {
   readonly until: number | null;
   /** The runner's or Claude Code's own words, as a failure's or a lost runner's; null for none. */
   readonly detail: string | null;
+  /** Who stopped or retired it, by account id: an ended moment's, when someone did; null otherwise. */
+  readonly by: number | null;
   readonly at: number;
 }
 
@@ -198,8 +165,7 @@ interface StatusLatest {
   readonly status: StatusVal | null;
   /**
    * Its last status before that on the same issue that was assuming something, when `status` says no
-   * assumptions: a status that leaves a guess out doesn't say anyone checked it. Null otherwise, and once each of
-   * its guesses had been answered before `status`: the agent has moved on.
+   * assumptions: a status that leaves a guess out doesn't say anyone checked it. Null otherwise.
    */
   readonly earlier: StatusVal | null;
   /**
@@ -325,8 +291,6 @@ export type {
   StatusBelief as Belief,
   StatusSaid as Said,
   StatusRemovedFrom as RemovedFrom,
-  StatusAnswered as Answered,
-  StatusAnsweredFrom as AnsweredFrom,
   StatusVal as Val,
   StatusOf as Of,
   StatusListQuery as ListQuery,

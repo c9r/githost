@@ -7,10 +7,11 @@
  *
  * @example <Comment id="issuecomment-4" user={c.user} at={c.created_at} body={c.body} html={c.body_html} reactions={c.reactions} target="comment:4" canReact />
  */
-import type { Reactions as R, User } from "../../lib/collab";
+import type { ImportedFrom, Mentioned, Reactions as R, User } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
 import IdentityMark from "../IdentityMark.astro";
-import { agentPath } from "../../lib/format";
+import { agentPath, moment, sessionPath } from "../../lib/format";
+import Icon from "../Icon.astro";
 import { markWords, type ReachMark } from "../../lib/reach";
 import Label from "../Label.astro";
 import Time from "../Time.astro";
@@ -52,21 +53,37 @@ interface Props {
   deleting?: { action: string; entry: string; cancel: string; consequence: string; base?: string | undefined } | undefined;
   /** The agents its author asked to look now: the verb grows, "commented and asked builder-7 to look now". A plain send has no mark. */
   reach?: ReachMark[] | undefined;
+  /** Where it was imported from, and the repository's commit page prefix (`/<owner>/<repo>/commit/`) to
+      link its commits: a line under the head says whose commit it was and why it's credited as it is. */
+  imported?: { from: ImportedFrom; commits: string } | undefined;
+  /** The agents it mentions that the viewer may see heard (lib/collab.ts heardBy): a line at its foot says which have heard it, and when. */
+  heard?: Mentioned[] | undefined;
 }
-const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, note, edited = null, actions, editing, deleting, reach = [] } = Astro.props;
+const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, note, edited = null, actions, editing, deleting, reach = [], imported, heard = [] } = Astro.props;
+// Why an imported part names whom it does, after "Imported from <identity>'s commit <sha>".
+const credited = imported === undefined ? null : ({
+  push: "which they pushed themselves.",
+  mapped: "credited by the owner's identity mapping at",
+  placeholder: "credited to an identity from before githost.",
+  ghost: "which githost can't tie to an account.",
+} as const)[imported.from.credit];
 // "and asked builder-7 and scout to look now": what its author did (lib/reach.ts markWords).
 const asked = markWords(reach.filter((m) => m.act === "now").map((m) => m.agent));
 const joinOf = (i: number, n: number) => (i === 0 ? "" : i === n - 1 ? " and " : ", ");
 const editedAt = edited !== null ? ms(edited) : NaN;
 // A review that is only its verdict (no body, nothing below it) is a row, not a card with an empty
 // body: it gets a row's padding and centers its line, whether or not it has a border.
+// Who has heard it, and who hasn't yet (program#393, journeys 2 and 8): an agent by its own name.
+const shortName = (login: string) => login.slice(login.indexOf("/") + 1);
+const heardYet = heard.filter((m) => m.at !== null);
+const notYet = heard.filter((m) => m.at === null);
 const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !target;
 ---
 <div class:list={["comment-item", `comment-${variant}`, bare && "comment-bare"]}>
   <span class="comment-avatar"><IdentityMark name={user.login} kind={kindOf(user)} size={32} /></span>
   <article class="comment" id={id} aria-labelledby={`${id}-h`}>
     <header class="comment-head">
-      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb}{asked !== null && <>{asked.lead}{asked.names.map((a, i) => <>{joinOf(i, asked.names.length)}<a class="comment-reached" href={agentPath(a)}>{a}</a></>)}{asked.tail}</>}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}{Number.isFinite(editedAt) && <span class="comment-edited" title={`Edited ${new Date(editedAt).toISOString().slice(0, 16).replace("T", " ")} UTC`}> · edited</span>}</span></p>
+      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb}{asked !== null && <>{asked.lead}{asked.names.map((a, i) => <>{joinOf(i, asked.names.length)}<a class="comment-reached" href={agentPath(a)}>{a}</a></>)}{asked.tail}</>}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}{Number.isFinite(editedAt) && <span class="comment-edited" title={`Edited ${moment(editedAt)}`}> · edited</span>}</span></p>
       {/* A review's verb says its verdict ("requested changes at 62409087") and its card's edge
           carries the tone: a "changes requested" badge beside the verb said it again. */}
       {isAuthor && <Label size="sm">Author</Label>}
@@ -80,6 +97,14 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
         </Menu>
       )}
     </header>
+    {imported !== undefined && (
+      <p class="comment-imported">
+        Imported from <span class="comment-identity">{imported.from.identity}</span>'s commit{" "}
+        {imported.from.sha === null ? "(unknown)" : <a href={imported.commits + imported.from.sha}><code>{imported.from.sha.slice(0, 7)}</code></a>},{" "}
+        {credited}
+        {imported.from.credit === "mapped" && imported.from.mapped_in !== null && <>{" "}<a href={imported.commits + imported.from.mapped_in}><code>{imported.from.mapped_in.slice(0, 7)}</code></a>.</>}
+      </p>
+    )}
     {deleting !== undefined && (
       <Confirm id={`${id}-delete`} title="Delete this comment?" action={deleting.action} value="delete-comment" confirm="Yes, delete the comment" cancel={deleting.cancel}>
         {deleting.consequence}
@@ -103,6 +128,16 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
       <slot />
       {target && <Reactions reactions={reactions} target={target} can={canReact} anchor={id} />}
     </div>}
+    {heard.length > 0 && editing === undefined && (
+      <ul class="comment-heard" aria-label="Who has heard it">
+        {heardYet.map((m) => (
+          <li class="heard-yes"><Icon name="check" /><a class="heard-who" href={agentPath(m.agent)}>{shortName(m.agent)}</a> heard it {m.session !== null ? <a href={sessionPath(m.agent, m.session)}><Time at={ms(m.at ?? "")} /></a> : <Time at={ms(m.at ?? "")} />}</li>
+        ))}
+        {notYet.map((m) => (
+          <li class="heard-not"><span class="heard-dot" aria-hidden="true"></span><a class="heard-who" href={agentPath(m.agent)}>{shortName(m.agent)}</a> hasn't heard it yet</li>
+        ))}
+      </ul>
+    )}
   </article>
 </div>
 <style>
@@ -126,6 +161,20 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   .comment-verb a.comment-reached { color: var(--fg-default); font-weight: var(--fw-medium); }
   .comment-verb a.comment-reached:hover { color: var(--fg-accent); text-decoration: underline; }
   .comment-edited { color: var(--fg-muted); }
+  /* Who has heard it: each agent's name in ink (a fact about this comment), the time muted; one not
+     heard yet keeps a dot, the line the reader looks for. Wraps as a run of short facts. */
+  .comment-heard { list-style: none; margin: 0; padding: var(--space-2) 0 0; border-top: 1px solid var(--border-muted); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-meta); color: var(--fg-muted); }
+  .comment-heard li { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 24px; }
+  .comment-heard a { color: inherit; }
+  .comment-heard a.heard-who { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: none; }
+  .comment-heard a:hover { color: var(--fg-accent); text-decoration: underline; }
+  .comment-heard :global(svg) { color: var(--fg-success); flex-shrink: 0; }
+  .comment-heard .heard-not { color: var(--fg-default); }
+  .heard-dot { width: 0.5rem; height: 0.5rem; border-radius: var(--radius-full); background: var(--fg-attention); flex: none; }
+  .comment-imported { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .comment-imported a { color: inherit; }
+  .comment-imported a:hover { color: var(--fg-accent); }
+  .comment-identity { color: var(--fg-default); overflow-wrap: anywhere; }
   .comment-head :global(.comment-menu) { margin-block: calc(-1 * var(--space-1)); /* spacing: the 28px toggle sits on the head's 24px line without growing it */ }
   .comment-head :global(.comment-menu .menu-danger) { color: var(--fg-danger); }
   .comment-head :global(.comment-menu .menu-danger:hover) { background: var(--bg-danger-subtle); }
@@ -136,6 +185,12 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   /* The head's links are 24px targets: a narrow head wraps the time under the name, and two 21px
      lines stacked put the targets too close (WCAG 2.5.8). */
   .comment-who :global(.who > a), .comment-verb a { display: inline-block; line-height: 24px; }
+  /* A byline's agent login stays whole ("prod-budget", never "prod-" over "budget"): where the head
+     runs out, the agent Label wraps after the name instead (#68). The byline shows the agent by its
+     short name, so it fits; one wider than the head still ends in the global ellipsis, the link's
+     title whole. */
+  .comment-who :global(.who) { flex-wrap: wrap; }
+  .comment-who :global(.who.who-agent > a) { white-space: nowrap; overflow-wrap: normal; }
   .comment-body { display: flex; flex-direction: column; gap: var(--gap-rows); font-size: var(--text-body); line-height: var(--lh-body); }
   /* A bare verdict: a row, its line centered, its mark centered beside it. */
   .comment-bare { align-items: center; }

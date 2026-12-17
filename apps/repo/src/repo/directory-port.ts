@@ -4,6 +4,8 @@
 // subrequest, and each is idempotent: a second call changes nothing and doesn't error. One read,
 // for merge/compute: CODEOWNERS' names to ids (@githost/directory/read, plat-fetch).
 
+import type * as DirectoryRead from "@githost/directory/read";
+
 /** The most names one `codeOwners` call takes (the directory's MAX_LOOKUP). */
 const MAX_OWNER_NAMES = 100;
 
@@ -14,7 +16,7 @@ interface DirectoryCodeOwners {
     readonly login: string;
     readonly organization: boolean;
   } | null;
-  /** `login` names to accounts, `owner/name` names to owned agents. Retired agents are left out. */
+  /** `login` names to accounts, `owner/name` names to owned agents, retired ones too (a login is never freed). */
   readonly ids: ReadonlyMap<string, number>;
 }
 
@@ -54,6 +56,15 @@ interface DirectoryPort {
     names: readonly string[],
   ): Promise<DirectoryCodeOwners>;
   /**
+   * The owner's imported identities (placeholder agents) among bare `names`, by name lowercased, in
+   * one D1 query, at most MAX_OWNER_NAMES names (@githost/directory/read placeholdersByNames). Only
+   * placeholders, never a real agent of the name: what an import credits an old author to.
+   */
+  placeholders(
+    ownerId: number,
+    names: readonly string[],
+  ): Promise<ReadonlyMap<string, number>>;
+  /**
    * Logins by account id (a person's or an organization's login, an agent's `owner/name`), in one
    * D1 batch: what a commit's git identity names (MergePath's squash author). An id not found is
    * left out.
@@ -83,6 +94,21 @@ interface DirectoryPort {
    * The site administrators' ids, the first hundred by login, and `ownerId`'s login (null when it
    * isn't found), in one D1 batch: who hears that a repository's database is filling, and its name.
    */
+  /**
+   * Whom an agent's ask goes to, and where: `saverId` when that's a live person (who saved a key of the name), the
+   * people who answer for `agentId` as the directory says now, nearest first, at most `max` (@githost/directory/read
+   * peopleAbove), and `ownerId`'s login (null when it isn't found), in one D1 batch. Repo's key asks.
+   */
+  askHearers(
+    ownerId: number,
+    agentId: number,
+    max: number,
+    saverId: number | null,
+  ): Promise<{
+    readonly owner: string | null;
+    readonly saver: DirectoryRead.PersonAbove | null;
+    readonly people: readonly DirectoryRead.PersonAbove[];
+  }>;
   siteAdmins(ownerId: number): Promise<{
     readonly owner: string | null;
     readonly ids: readonly number[];

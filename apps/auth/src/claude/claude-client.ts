@@ -55,4 +55,76 @@ async function spend(
   return response.json<Claude.Spend>();
 }
 
-export { getKey, putKey, removeKey, spend };
+/** `POST /claude-login`: the owner's sign-in, sealed, for the container the engine's claim names. */
+async function askLogin(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Claude.LoginAsk,
+): Promise<Claude.LoginGiven> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/claude-login",
+    {
+      json: body,
+    },
+  );
+  return response.json<Claude.LoginGiven>();
+}
+
+/** `PUT /claude-login`: a refreshed pair, sealed, from the holder. */
+async function putLogin(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Claude.LoginPut,
+): Promise<Claude.LoginHeld> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/claude-login",
+    {
+      json: body,
+    },
+  );
+  return response.json<Claude.LoginHeld>();
+}
+
+/** `POST /claude-login/lease`: the holder, still there. */
+async function renewLogin(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Claude.LoginRenew,
+): Promise<Claude.LoginHeld> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/claude-login/lease",
+    { json: body },
+  );
+  return response.json<Claude.LoginHeld>();
+}
+
+/** `DELETE /claude-login/lease`: let it go. */
+async function releaseLogin(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: { readonly boot: string },
+): Promise<void> {
+  await Client.callAccount(access, ref, "DELETE", "/claude-login/lease", {
+    json: body,
+  });
+}
+
+export {
+  askLogin,
+  getKey,
+  putKey,
+  putLogin,
+  releaseLogin,
+  removeKey,
+  renewLogin,
+  spend,
+};

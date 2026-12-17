@@ -24,6 +24,7 @@ import {
   renderFetch,
   type Quiet,
   renderReceive,
+  terminated,
 } from "../src/protocol.ts";
 import type { RefsResult } from "@githost/repo/packs";
 import { pkt, WireError } from "../src/wire/wire.ts";
@@ -683,13 +684,47 @@ describe("fetch", () => {
       ),
       true,
     );
+    // Said without an ending, it reaches the wire as a line git prints at once.
     expect(out).toContain(
-      "2|githost: building one pack for this repository's clones",
+      "2|githost: building one pack for this repository's clones\n",
     );
     expect(out.at(-1)).toBe(
       "3|githost: the pack for this clone couldn't be built (out of disk); try again\n",
     );
     expect(out.some((p) => p.startsWith("ERR "))).toBe(false);
+  });
+
+  it("ends a progress line with \\n when it has no ending, keeping \\r, \\n and the keepalive as they are", async () => {
+    const stream = fetchStream.response.find(
+      (l) => typeof l !== "string" && "stream" in l,
+    );
+    const lines = [
+      stream,
+      { progress: "githost: waiting, 5 s so far" },
+      { progress: "Counting objects: 7\r" },
+      { progress: "Counting objects: 7, done.\n" },
+      { progress: "" },
+      { error: "githost: stop here" },
+    ];
+    const out = pkts(
+      await all(
+        renderFetch(
+          new Framed(
+            new Response(lines.map((l) => JSON.stringify(l) + "\n").join(""))
+              .body ?? new ReadableStream(),
+          ),
+          v2Call,
+        ),
+      ),
+      true,
+    );
+    const band2 = out.filter((p) => p.startsWith("2|"));
+    expect(band2).toEqual([
+      "2|githost: waiting, 5 s so far\n",
+      "2|Counting objects: 7\r",
+      "2|Counting objects: 7, done.\n",
+    ]);
+    expect(terminated("")).toBe("");
   });
 
   it("takes a pack line with or without its length, and nothing else in it", () => {
@@ -851,6 +886,38 @@ describe("receive", () => {
     expect(await render(false)).not.toContain("shallow");
   });
 
+  it("says on band 3 why a push's answer broke or ended before its report, so git doesn't just hang up", async () => {
+    const call = {
+      max: 65515,
+      quiet: false,
+      shallow: false,
+      site: "https://githost.example/acme/kiosk",
+    };
+    const progress = enc.encode(
+      `${JSON.stringify({ progress: "Resolving deltas\n" })}\n`,
+    );
+    let sent = false;
+    const broken = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (sent) return c.error(new Error("Network connection lost."));
+        sent = true;
+        c.enqueue(progress);
+      },
+    });
+    const cut = pkts(await all(renderReceive(new Framed(broken), call)), true);
+    expect(cut).toEqual([
+      "2|Resolving deltas\n",
+      "3|githost: the push's answer was cut short (Network connection lost.); fetch to see whether it landed, then push again\n",
+    ]);
+    const ended = pkts(
+      await all(renderReceive(new Framed(answer([], raw)), call)),
+      true,
+    );
+    expect(ended).toEqual([
+      "3|githost: the push's answer was cut short (it ended before its report); fetch to see whether it landed, then push again\n",
+    ]);
+  });
+
   it("renders progress on band 2 and the report as report-status", async () => {
     const out = await all(
       renderReceive(new Framed(answer(receiveOk.response, raw)), {
@@ -891,6 +958,11 @@ describe("receive", () => {
                       text: "Opened pull request #13 (refs/for/main)",
                       path: "/pull/13",
                     },
+                    {
+                      text: "If they held a secret, change it first, then have an administrator remove them for good",
+                      path: "/docs/api/archived-refs#removing-one-for-good",
+                      root: true,
+                    },
                   ],
                   link: {
                     text: "overlap: see pull request #12",
@@ -914,6 +986,7 @@ describe("receive", () => {
     expect(lines[0]).toBe(
       "2|overlap: src/map.ts also changing on maps\n" +
         "Opened pull request #13 (refs/for/main): https://githost.example/acme/kiosk/pull/13\n" +
+        "If they held a secret, change it first, then have an administrator remove them for good: https://githost.example/docs/api/archived-refs#removing-one-for-good\n" +
         "overlap: see pull request #12: https://githost.example/acme/kiosk/pull/12/files\n",
     );
     expect(lines.slice(1).every((l) => !l.startsWith("2|"))).toBe(true);

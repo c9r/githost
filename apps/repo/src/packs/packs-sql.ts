@@ -22,6 +22,10 @@ import migration0011 from "../../migrations/packs/0011-reach.sql";
 import migration0012 from "../../migrations/packs/0012-receive-upload.sql";
 import migration0013 from "../../migrations/packs/0013-cover-base.sql";
 import migration0014 from "../../migrations/packs/0014-cover-floor.sql";
+import migration0015 from "../../migrations/packs/0015-cover-reach.sql";
+import migration0016 from "../../migrations/packs/0016-cover-flight.sql";
+import migration0017 from "../../migrations/packs/0017-cover-rehead.sql";
+import migration0018 from "../../migrations/packs/0018-jobs-started.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -50,6 +54,10 @@ const packsMigrations: readonly Migration[] = [
   },
   { aspect: "packs", version: 13, name: "cover-base", sql: migration0013 },
   { aspect: "packs", version: 14, name: "cover-floor", sql: migration0014 },
+  { aspect: "packs", version: 15, name: "cover-reach", sql: migration0015 },
+  { aspect: "packs", version: 16, name: "cover-flight", sql: migration0016 },
+  { aspect: "packs", version: 17, name: "cover-rehead", sql: migration0017 },
+  { aspect: "packs", version: 18, name: "jobs-started", sql: migration0018 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -88,8 +96,29 @@ const UNKNOWN_TIP = "unknown";
  * pushed since the last scan unreadable by id until the next: a CI checkout of a main that had moved on.
  */
 const MOVED_TIP = "moved";
+/**
+ * The same mark naming its tip, `moved:<old tip>`, which a reach check once cleared. None is written
+ * now, but packs marked so keep it until a scan or a rewrite clears it, read as MOVED_TIP is.
+ */
+const MOVED_PREFIX = "moved:";
+/** Whether a stray mark is a move's (MOVED_TIP or `moved:<tip>`): what it covers may be read by id. */
+const isMoveMark = (mark: string): boolean =>
+  mark === MOVED_TIP || mark.startsWith(MOVED_PREFIX);
 /** More stray tips than this aren't named: every fetch reads the row. */
 const MAX_STRAY = 64;
+
+/**
+ * A pack's stray tips as kept, at most MAX_STRAY: past it, the named moves fold into MOVED_TIP (still
+ * readable by id), and past it still, the whole list is UNKNOWN_TIP.
+ */
+function capStray(tips: readonly string[]): string[] {
+  const all = [...new Set(tips)];
+  if (all.length <= MAX_STRAY) return all;
+  const folded = [
+    ...new Set(all.map((t) => (t.startsWith(MOVED_PREFIX) ? MOVED_TIP : t))),
+  ];
+  return folded.length <= MAX_STRAY ? folded : [UNKNOWN_TIP];
+}
 
 /**
  * What's known of the objects a new pack shares with the listed ones. `counted`: `duplicates` of them
@@ -228,7 +257,7 @@ function insertPack(
   const counted = overlap.kind === "counted" ? overlap.duplicates : 0;
   const duplicates = unseen ? Math.max(counted, 1) : counted;
   const cut = duplicates === 0 ? pack.cut : null;
-  const stray = [...new Set(pack.stray)];
+  const stray = capStray(pack.stray ?? []);
   sql.exec(
     "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged, stray, hidden, judged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     pack.key,
@@ -240,11 +269,7 @@ function insertPack(
     cut === null ? null : cut.bottom.join(","),
     cut === null ? null : cut.heads.join(","),
     pack.merged === null ? null : pack.merged.join(","),
-    stray.length === 0
-      ? null
-      : stray.length > MAX_STRAY
-        ? UNKNOWN_TIP
-        : stray.join(","),
+    stray.length === 0 ? null : stray.join(","),
     pack.hidden === true ? 1 : 0,
     pack.judged === true ? 1 : 0,
   );
@@ -799,9 +824,10 @@ function selectReadable(sql: SqlStorage): {
   const reach = selectReach(sql);
   const fresh = sql
     .exec<{ key: string }>(
-      "SELECT key FROM packs WHERE (stray IS NULL OR stray = ?2) AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
+      // Every mark a move's: MOVED_TIP or `moved:<tip>`. The others are object ids (hex) or UNKNOWN_TIP,
+      // so a mark starting with anything but "m" is one a read by id mayn't be given.
+      "SELECT key FROM packs WHERE (stray IS NULL OR (',' || stray) NOT GLOB '*,[^m]*') AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
       reach?.seq ?? null,
-      MOVED_TIP,
     )
     .toArray()
     .map((r) => r.key);
@@ -1007,6 +1033,16 @@ function selectLastReclaimJob(
     : { state: row.state, lastError: row.last_error };
 }
 
+/** The kind of the newest pack job that ended (swapped or refused), if any did. */
+function selectLastEndedKind(sql: SqlStorage): Job["kind"] | undefined {
+  const [row] = sql
+    .exec<{ kind: Job["kind"] }>(
+      "SELECT kind FROM pack_jobs WHERE state IN ('swapped', 'refused') ORDER BY started_at DESC LIMIT 1",
+    )
+    .toArray();
+  return row?.kind;
+}
+
 /** The pack job running now, if one is (at most one runs). */
 function selectRunningKind(sql: SqlStorage): Job["kind"] | undefined {
   const [row] = sql
@@ -1167,9 +1203,17 @@ function isRoot(
   );
 }
 
+/** selectRootsAmong's statement: the ids, a JSON array, as its one parameter. */
+const rootsAmongSql = (queries: readonly string[]): string =>
+  `SELECT DISTINCT j.value AS oid FROM json_each(?) j WHERE ${queries
+    .map((q) => `EXISTS (SELECT 1 FROM (${q}) r WHERE r.oid = j.value)`)
+    .join(" OR ")}`;
+
 /**
- * Which of `oids` a root query's rows are at: one statement for all of them, each query read once
- * (a fetch's wants can be every ref, or thousands of blobs).
+ * Which of `oids` a root query's rows are at: one statement for all of them, each query asked per id.
+ * SQLite folds each query into its probe, so a root table indexed on the column it selects (refs,
+ * kept tips and pulls are, on every root column) answers by index: the cost is the ids asked,
+ * never the repository's every ref. A query over an unindexed column is read once per id.
  */
 function selectRootsAmong(
   sql: SqlStorage,
@@ -1177,15 +1221,9 @@ function selectRootsAmong(
   oids: readonly string[],
 ): Set<string> {
   if (oids.length === 0 || queries.length === 0) return new Set();
-  const among = queries
-    .map((q) => `j.value IN (SELECT r.oid FROM (${q}) r)`)
-    .join(" OR ");
   return new Set(
     sql
-      .exec<{ oid: string }>(
-        `SELECT DISTINCT j.value AS oid FROM json_each(?) j WHERE ${among}`,
-        JSON.stringify(oids),
-      )
+      .exec<{ oid: string }>(rootsAmongSql(queries), JSON.stringify(oids))
       .toArray()
       .map((r) => r.oid),
   );
@@ -1218,7 +1256,8 @@ function selectRootsPage(
  * does. Its cut stays true when only unreachable objects left: what's kept links only to what's
  * kept or to the bottom's history; duplicates left to older packs (`deduplicated`) can break that,
  * so then it has none. `merged` gains the old pack: the copy holds only its objects, so a push
- * checked against the old pack doesn't count as overlapping it (insertPack).
+ * checked against the old pack doesn't count as overlapping it (insertPack). A hidden pack's output
+ * is visible, so the visible packs after it are marked as having duplicates.
  */
 function replaceInPlace(
   sql: SqlStorage,
@@ -1232,6 +1271,15 @@ function replaceInPlace(
   /** Whether some of it went into a hidden pack: a head among it may have, so the cut goes. */
   split = false,
 ): void {
+  // A hidden pack comes out visible, in its place. Every visible pack listed after it counted its
+  // duplicates without it (insertPack and the scan's held_older skip hidden packs), so a 0 there
+  // no longer says it shares nothing with an older pack: a stream beside this one could send an
+  // object twice, and a merge of this one would drop what the newer holds yet keep a cut (plan.ts
+  // mergedCut). Each is marked as having some until the next scan counts it exactly.
+  sql.exec(
+    "UPDATE packs SET duplicates = 1 WHERE duplicates = 0 AND hidden = 0 AND seq > (SELECT seq FROM packs WHERE key = ? AND hidden = 1)",
+    old,
+  );
   sql.exec(
     `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, stray = NULL, hidden = 0, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 || split ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
     out.key,
@@ -1637,6 +1685,7 @@ export type {
 };
 export {
   isRoot,
+  rootsAmongSql,
   selectRootsAmong,
   COLLECT_GRACE_MS,
   REPACKED,
@@ -1692,6 +1741,7 @@ export {
   endJob,
   markWork,
   clearWork,
+  selectLastEndedKind,
   selectLastReclaimJob,
   selectNamed,
   selectReclaimPacks,
@@ -1710,6 +1760,7 @@ export {
   REMOVAL_ROOTS,
   selectRootsPage,
   nameStray,
+  isMoveMark,
   markUnknown,
   MOVED_TIP,
   hasHidden,

@@ -84,11 +84,16 @@ async function engineWith(token: string): Promise<Miniflare> {
   const built = await builtWorker(DIR);
   const ring = keys.service.engine;
   assert.ok(ring !== undefined);
-  const egress = (of?: typeof MINE) => ({
+  const egress = (of?: typeof MINE, boot = true) => ({
     type: "worker" as const,
     worker: built.config.name,
     exportName: "ContainerEgress",
-    props: of === undefined ? {} : { of },
+    props:
+      of === undefined
+        ? {}
+        : boot
+          ? { of, boot: "11111111-1111-4111-8111-111111111111" }
+          : { of },
   });
   const engine = new Miniflare({
     workers: [
@@ -96,7 +101,13 @@ async function engineWith(token: string): Promise<Miniflare> {
         config: {
           name: "container",
           compatibilityDate: built.config.compatibilityDate,
-          env: { Mine: egress(MINE), Other: egress(OTHER), Unnamed: egress() },
+          env: {
+            Mine: egress(MINE),
+            Other: egress(OTHER),
+            Unnamed: egress(),
+            // A container started before starts had a boot, its intercept carried over a deploy as it was.
+            Older: egress(MINE, false),
+          },
           manifest: {
             mainModule: "container.js",
             modules: {
@@ -242,6 +253,23 @@ void describe("ContainerEgress", () => {
       assert.equal(last.headers.cookie, undefined);
       assert.equal(last.headers["x-api-key"], undefined);
     }
+  });
+
+  void it("serves a container started before starts had a boot, all but the sign-in", async () => {
+    const r = await call("POST", "/api/runner/jobs/take", SENT, "Older");
+    assert.deepEqual(r, { status: 200, body: "answer" });
+    assert.deepEqual(await claimOn(asked.at(-1)), CLAIM);
+    const login = await call(
+      "GET",
+      "http://login.internal/claude-login",
+      {},
+      "Older",
+    );
+    assert.equal(login.status, 404);
+    assert.equal(
+      (await call("POST", "/api/runner/report", {}, "Unnamed")).status,
+      403,
+    );
   });
 
   void it("answers nothing else: CI's calls, the key's own question, the API, git", async () => {

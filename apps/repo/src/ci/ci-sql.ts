@@ -32,6 +32,7 @@ import migration0025 from "../../migrations/ci/0025-annotations-gone.sql";
 import migration0026 from "../../migrations/ci/0026-jobs-apart.sql";
 import migration0027 from "../../migrations/ci/0027-pull-target.sql";
 import migration0028 from "../../migrations/ci/0028-carried-logs.sql";
+import migration0029 from "../../migrations/ci/0029-job-size.sql";
 import type * as Merge from "../merge/merge.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -72,6 +73,7 @@ const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 26, name: "jobs-apart", sql: migration0026 },
   { aspect: "ci", version: 27, name: "pull-target", sql: migration0027 },
   { aspect: "ci", version: 28, name: "carried-logs", sql: migration0028 },
+  { aspect: "ci", version: 29, name: "job-size", sql: migration0029 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -744,6 +746,29 @@ function selectChecksAt(
     )
     .toArray()
     .map((r) => fromCheckRow(repoId, r, retention));
+}
+
+/** The newest check run named `name` at `head`, if there is one. */
+function selectCheckNamed(
+  sql: SqlStorage,
+  repoId: number,
+  head: Repo.Oid,
+  name: string,
+): Ci.CheckVal | undefined {
+  const row = sql
+    .exec<CheckRow>(
+      "SELECT " +
+        CHECK_COLUMNS +
+        " FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id" +
+        CHECK_RUN_JOIN +
+        " WHERE l.head_oid = ? AND l.name = ?",
+      ProvenanceSql.codeOf(sql, head),
+      name,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : fromCheckRow(repoId, row, retentionMs(sql));
 }
 
 /** The most check runs a commit's count walks (countChecksAt). */
@@ -1664,6 +1689,7 @@ export {
   setNeeds,
   updateCheck,
   selectChecksAt,
+  selectCheckNamed,
   selectChecksByState,
   countChecksAt,
   MAX_COUNTED_CHECKS,

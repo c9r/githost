@@ -1,0 +1,65 @@
+---
+/**
+ * A Project's view page (VIEWS.md): the app's frame at its full page width, as the current board
+ * has it; the Project's title and short description; the views and the filter (ViewBar); then the
+ * view in its layout, drawn from the page's one read (lib/projects/project-page.ts). A layout reads
+ * nothing. Above the view, what the viewer's last write did (ProjectFlash); for someone who may
+ * write, the drag (ProjectDrag). An empty Project still draws its layout for them, to add to.
+ *
+ * @example <ProjectView page={page} base="/orgs/acme/projects/1" />
+ */
+import Layout from "../../layouts/Layout.astro";
+import Blankslate from "../Blankslate.astro";
+import Label from "../Label.astro";
+import BoardLayout from "./BoardLayout.astro";
+import TableLayout from "./TableLayout.astro";
+import ViewBar from "./ViewBar.astro";
+import ProjectFlash from "./ProjectFlash.astro";
+import ProjectDrag from "./ProjectDrag.astro";
+import type { ProjectPage } from "../../lib/projects/project-page";
+import type { LayoutProps } from "../../lib/projects/layout";
+import type { Grid } from "@githost/repo/projects";
+import { orgPath, profilePath } from "../../lib/format";
+
+interface Props {
+  page: ProjectPage;
+  /** The Project's path, `/orgs/:org/projects/:n` or `/users/:user/projects/:n`. */
+  base: string;
+}
+const { page: p, base } = Astro.props;
+const { project, view, grid } = p;
+const owner = project.ownerLogin;
+const props: LayoutProps<Grid> = { project, view, read: grid, href: p.href, can: p.can, gap: p.gap, marked: p.outcome?.item };
+// The board's column field, which the outcome names an item's place by (a table's one column has none).
+const columnField = grid.columns.some((c) => c.key === "all") ? undefined : grid.applied.verticalGroupBy[0];
+const filtered = (grid.applied.filter ?? "") !== "";
+const empty = grid.total === 0;
+---
+<Layout title={`${view.name} · ${project.title}`} crumbs={[{ label: owner, href: project.ownerType === "Organization" ? orgPath(owner) : profilePath(owner) }, { label: project.title }]}>
+  <div class="pj stack">
+    <header class="pj-head">
+      <h1 class="pj-title">{project.title}{project.closedAt !== null && <Label>Closed</Label>}{!project.public && <Label>Private</Label>}</h1>
+      {project.shortDescription !== null && project.shortDescription !== "" && <p class="pj-desc muted">{project.shortDescription}</p>}
+    </header>
+    <ViewBar views={p.views} current={view.number} tabHref={(n) => `${base}/views/${n}`} href={p.href} filter={grid.applied.filter} errors={grid.filterErrors} shown={grid.total} />
+    {view.layout === "roadmap" && p.href.overrides.layout === undefined && <p class="small muted">This view is a roadmap. Until the roadmap layout arrives, its items are shown as a table.</p>}
+    <ProjectFlash outcome={p.outcome} action={p.href.with({})} field={columnField} />
+    {empty && !(p.can.write && !filtered) ? (
+      filtered ? (
+        <Blankslate level={2} icon="filter" title="No items match this filter">Change the filter, or <a href={p.href.with({ filter: "" })}>clear it</a>.</Blankslate>
+      ) : (
+        <Blankslate level={2} icon="project" title="No items yet">Issues, pull requests and drafts added to {project.title} show here.</Blankslate>
+      )
+    ) : p.layout === "board" ? (
+      <BoardLayout {...props} />
+    ) : (
+      <TableLayout {...props} />
+    )}
+  </div>
+  {p.can.write && <ProjectDrag />}
+</Layout>
+<style>
+  .pj-head { display: grid; gap: var(--space-1); }
+  .pj-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-xl); overflow-wrap: anywhere; }
+  .pj-desc { margin: 0; }
+</style>

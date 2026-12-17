@@ -3,7 +3,7 @@
 // own object (repo's ProjectDomain, `p<id>`) is the one writer, and decides access: these rows say
 // only where a Project is and what it's called, so a list shows what the Project lets the caller see
 // once the caller opens it.
-import { query, type Query, type Reads } from "./d1.ts";
+import { batch, query, type Query, type Reads } from "./d1.ts";
 
 /** A Project as the directory names it. */
 export interface DirectoryProject {
@@ -206,6 +206,100 @@ export async function repoProjects(
     ],
   });
   return pageOf(rows, first);
+}
+
+/** Who is asking, for which Projects a list may show them: the public ones, and some private. */
+export interface ProjectsSeen {
+  /** The viewer's account; undefined for a stranger. Their own private Projects show. */
+  readonly viewerId: number | undefined;
+  /** An owner whose private Projects show too (the viewer isn't outside it); undefined for none. */
+  readonly insideOf: number | undefined;
+}
+
+/** A repository's Projects tab: open or closed, titles holding `query`, recently updated first. */
+export interface LinkedQuery {
+  /** Words the title must hold, without regard to case; "" for any. */
+  readonly query: string;
+  readonly closed: boolean;
+  /** How many, ≤ MAX_PROJECTS_PAGE. */
+  readonly first: number;
+  /** The last row of the page before (its update, then its id), or undefined for the first. */
+  readonly after: LinkedCursor | undefined;
+}
+
+/** Where a page of a repository's linked Projects left off. */
+export interface LinkedCursor {
+  readonly updatedAt: number;
+  readonly id: number;
+}
+
+export interface LinkedPage {
+  readonly projects: readonly DirectoryProject[];
+  /** How many the query matches, open and closed, of those the caller may see. */
+  readonly open: number;
+  readonly closed: number;
+  /** The cursor of the page after this one; undefined on the last. */
+  readonly next: LinkedCursor | undefined;
+}
+
+/**
+ * A repository's linked Projects as its Projects tab lists them (GitHub's repository Projects:
+ * recently updated first, an Open / Closed toggle with both counts, a search by title), only those
+ * the caller may see: public, the caller's own, and `seen.insideOf`'s. The page and the counts in
+ * one batch: one subrequest, whatever the number linked.
+ */
+export async function repoLinkedProjects(
+  r: Reads,
+  repoId: number,
+  seen: ProjectsSeen,
+  q: LinkedQuery,
+): Promise<LinkedPage> {
+  const first = Math.min(Math.max(q.first, 0), MAX_PROJECTS_PAGE);
+  const where =
+    "l.repo_id = ? AND p.title_lc LIKE ? ESCAPE '\\' AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?)";
+  const params = [
+    repoId,
+    like(q.query),
+    seen.viewerId ?? null,
+    seen.insideOf ?? null,
+  ];
+  const counted: Query<{ closed: number; n: number }[]> = {
+    sql:
+      "SELECT p.closed AS closed, count(*) AS n FROM project_links l JOIN projects p ON p.id = l.project_id WHERE " +
+      where +
+      " GROUP BY p.closed",
+    params,
+  };
+  const paged: Query<ProjectRow[]> = {
+    sql:
+      "SELECT " +
+      COLUMNS +
+      " FROM project_links l JOIN projects p ON p.id = l.project_id JOIN accounts a ON a.id = p.owner_id WHERE " +
+      where +
+      " AND p.closed = ? AND (? IS NULL OR p.updated_at < ? OR (p.updated_at = ? AND p.id < ?))" +
+      " ORDER BY p.updated_at DESC, p.id DESC LIMIT ?",
+    params: [
+      ...params,
+      q.closed ? 1 : 0,
+      q.after?.updatedAt ?? null,
+      q.after?.updatedAt ?? 0,
+      q.after?.updatedAt ?? 0,
+      q.after?.id ?? 0,
+      first + 1,
+    ],
+  };
+  const [counts, rows] = await batch(r, [counted, paged]);
+  const shown = rows.slice(0, first).map(project);
+  const last = shown.at(-1);
+  return {
+    projects: shown,
+    open: counts.find((c) => c.closed === 0)?.n ?? 0,
+    closed: counts.find((c) => c.closed === 1)?.n ?? 0,
+    next:
+      rows.length > first && last !== undefined
+        ? { updatedAt: last.updatedAt, id: last.id }
+        : undefined,
+  };
 }
 
 function pageOf(

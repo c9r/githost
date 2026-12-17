@@ -196,10 +196,9 @@ an issue, `"issues.labeled"` that one.
   ```
 
   A hook notifies at most 5 times a run, so tell the newest five, or gather the rest in one notice.
-  githost's own repository runs this as its `mainMoved` mod, in its
-  [`.githost/register.ts`](https://githost.ai/githost/githost/blob/main/.githost/register.ts): it
-  groups the work by person, names four of them with their branches, and tells everyone past them
-  in one shared notice.
+  It earns its place where work lands by hand. Where every landing already goes through a queue that
+  merges the default branch in and checks again (githost's own repository does this), the notice
+  only repeats what the queue is about to do. Don't run both.
 
 - **Saved work sets nothing off:** a push to `ended/…`, where a stopped agent's unfinished work is kept.
 - **A draft release is heard only while whoever landed `register.ts` can write here,** since
@@ -274,7 +273,10 @@ an issue, `"issues.labeled"` that one.
   Otherwise nothing is started, and the run says why: `didn't start owner/agent: owner/agent is
   already running, and a mod starts only an agent that isn't`, say, first in its message. A refused
   start doesn't fail the run: it keeps its outcome, what the hook logged (after the refusal), and its
-  notices and comments. The run says `started owner/agent` when it was.
+  notices and comments. When it's accepted, the run says `asked githost to start owner/agent
+  (session …)`: the session is starting, and runs once its role's guide is read and its runner takes
+  it. A start that can't finish ends `failed`, and whoever made the agent is told, naming the hook and
+  the repository.
 
   So make the agent without starting it: **New agent** under **Settings › Agents**, or
   `POST /api/v3/user/agents` ([Agents](agents.md#create-an-agent)) with `"budget_usd"` in its
@@ -490,8 +492,11 @@ cy opens a pull request into `main` (`POST /api/v3/repos/acceptance/notes/pulls`
 ```
 remote: register.ts's hook decidedBy refused refs/heads/main:
 remote:   decisions/sqlite.md: say who decided it (a decided_by: line in its front matter)
- ! [remote rejected] main -> main (refused by hook decidedBy)
+ ! [remote rejected] main -> main (refused by hook decidedBy: decisions/sqlite.md: say who decided it (a decided_by: line in its front matter))
 ```
+
+The `! [remote rejected]` line carries the refusal's first line (up to 100 characters), so lead with
+what to fix: it's the line that survives when someone pipes `git push` through `tail`.
 
 (git pads `remote:` lines with spaces at the end: trim them before comparing.) With the line added,
 the push lands, and a few seconds later the reaction shows:

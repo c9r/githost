@@ -20,6 +20,7 @@ import Breadcrumbs, { type Crumb } from "../components/Breadcrumbs.astro";
 import RepoHeader, { type Props as RepoHeaderProps } from "../components/RepoHeader.astro";
 import UnderlineNav from "../components/UnderlineNav.astro";
 import Mermaid from "../components/Mermaid.astro";
+import LocalTimes from "../components/LocalTimes.astro";
 import { CODE_VIEWS, type SectionKey } from "../lib/nav";
 import { icon } from "../lib/icons";
 
@@ -76,6 +77,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
+    <LocalTimes />
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -235,9 +237,9 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
           b.addEventListener("click", () => nav.scrollBy({ left: (b.dataset.dir === "start" ? -0.7 : 0.7) * nav.clientWidth, behavior: "smooth" }));
       }
 
-      // Rendered Markdown: a code block or table that scrolls sideways takes focus, so keyboard
-      // users can scroll it (axe scrollable-region-focusable). Engine HTML carries no tabindex.
-      for (const el of document.querySelectorAll<HTMLElement>(".markdown pre, .markdown table")) {
+      // Rendered Markdown: a code block, table or formula that scrolls sideways takes focus, so
+      // keyboard users can scroll it (axe scrollable-region-focusable). Engine HTML carries no tabindex.
+      for (const el of document.querySelectorAll<HTMLElement | MathMLElement>(".markdown pre, .markdown table, .markdown math[display=block], .markdown .math-inline")) {
         if (el.scrollWidth > el.clientWidth) el.tabIndex = 0;
       }
 

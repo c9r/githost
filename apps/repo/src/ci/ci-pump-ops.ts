@@ -370,6 +370,7 @@ async function jobFor(
     vars: CiSecretsOps.varsOf(context),
     secrets,
     allSecrets: job.secrets === "all",
+    instance: job.instance,
     keys: keys.keys,
     shadowed: keys.shadowed,
     everyKey: plan.trusted && job.secrets === "all",

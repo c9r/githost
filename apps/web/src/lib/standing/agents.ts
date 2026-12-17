@@ -74,11 +74,6 @@ function statusHere(s: Said.Val, repoId: number, repo: string): Status | null {
         session: null,
         sessionNow: null,
         agentNow: null,
-        // Where an answer kept elsewhere is, isn't this repository's to say.
-        answered: s.answered.map((a) => ({
-          ...a,
-          repoId: a.path === null ? null : repoId,
-        })),
       };
 }
 

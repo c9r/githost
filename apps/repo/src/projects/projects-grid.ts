@@ -28,17 +28,17 @@ interface GridInput {
 const lc = (s: string): string => s.toLowerCase();
 
 const factsOf = (i: Projects.ItemVal): Projects.ContentFacts | undefined =>
-  i.content.type === "DraftIssue" ? undefined : i.content.facts;
+  Projects.contentFacts(i.content);
 
 const titleOf = (i: Projects.ItemVal): string =>
   i.content.type === "DraftIssue"
     ? i.content.draft.title
-    : i.content.facts.title;
+    : (factsOf(i)?.title ?? "");
 
 const assigneesOf = (i: Projects.ItemVal): readonly Projects.ProjectPerson[] =>
   i.content.type === "DraftIssue"
     ? i.content.draft.assignees
-    : i.content.facts.assignees;
+    : (factsOf(i)?.assignees ?? []);
 
 const valueOf = (i: Projects.ItemVal, fieldId: number) =>
   i.values.find((v) => v.fieldId === fieldId);
@@ -322,6 +322,9 @@ function sorted(
 
 // ---- rows ----
 
+/** A redacted item's title, as GitHub's own board words it. */
+const REDACTED_TITLE = "You don't have permission to access this item";
+
 function rowOf(
   i: Projects.ItemVal,
   visible: ReadonlySet<number>,
@@ -341,6 +344,27 @@ function rowOf(
       draft: false,
       issueType: null,
       assignees: i.content.draft.assignees,
+      labels: [],
+      parent: null,
+      subIssues: { total: 0, completed: 0 },
+      updatedAt: i.updatedAt,
+      itemUpdatedAt: i.updatedAt,
+      values,
+    };
+  if (i.content.type === "Redacted")
+    return {
+      itemId: i.itemId,
+      position: i.position,
+      type: "Redacted",
+      title: REDACTED_TITLE,
+      number: null,
+      repo: null,
+      state: null,
+      stateReason: null,
+      merged: false,
+      draft: false,
+      issueType: null,
+      assignees: [],
       labels: [],
       parent: null,
       subIssues: { total: 0, completed: 0 },
@@ -405,12 +429,24 @@ function offsetOf(prefix: string, cursor: string | null): number {
 function appliedOf(
   view: Projects.ViewVal,
   q: Projects.GridQuery,
+  fields: readonly Projects.FieldVal[],
 ): Projects.Grid["applied"] {
+  const layout = q.layout ?? view.layout;
+  // A board's columns: the query's, else the view's, else Status (a table saved without any).
+  const status = fields.find((f) => f.name === "Status")?.fieldId;
+  const columns =
+    q.verticalGroupBy ??
+    (layout === "board" &&
+    view.verticalGroupBy.length === 0 &&
+    status !== undefined
+      ? [status]
+      : view.verticalGroupBy);
   return {
+    layout,
     filter: q.filter ?? view.filter,
     sortBy: q.sortBy ?? view.sortBy,
     groupBy: q.groupBy ?? view.groupBy,
-    verticalGroupBy: q.verticalGroupBy ?? view.verticalGroupBy,
+    verticalGroupBy: columns,
   };
 }
 
@@ -442,7 +478,7 @@ function build(input: GridInput): {
   >;
 } {
   const { view, fields, query } = input;
-  const applied = appliedOf(view, query);
+  const applied = appliedOf(view, query, fields);
   const { items: matched, errors } = matching(input, applied);
   // GitHub's slice panel: the slice field's values under the filter, each counted; then the slice.
   const sliceField =
@@ -495,7 +531,7 @@ function build(input: GridInput): {
   };
   // Columns are a board's: a table or a roadmap is one column.
   const colField =
-    view.layout === "board" ? fieldOf(applied.verticalGroupBy) : undefined;
+    applied.layout === "board" ? fieldOf(applied.verticalGroupBy) : undefined;
   const rowField = fieldOf(applied.groupBy);
   const colKeys = (i: Projects.ItemVal): string[] => {
     if (colField === undefined) return [ALL];
@@ -677,16 +713,18 @@ function roadmap(
   const { view, fields, query } = input;
   const startId = query.startField ?? view.roadmap.startField;
   const targetId = query.targetField ?? view.roadmap.targetField;
+  const markers = query.markers ?? view.roadmap.markers;
   const win = query.window;
   const { grid: g, cells } = build({
     ...input,
     view: { ...view, layout: "roadmap" },
+    query: { ...query, layout: "roadmap" },
   });
   const fieldOf = (id: number | null) =>
     id === null ? undefined : fields.find((f) => f.fieldId === id);
   const startField = fieldOf(startId);
   const targetField = fieldOf(targetId);
-  const dateFields = view.roadmap.markers.flatMap((m) =>
+  const dateFields = markers.flatMap((m) =>
     m.kind === "date" ? [m.fieldId] : [],
   );
   const byId = new Map(input.items.map((i) => [i.itemId, i]));
@@ -740,8 +778,7 @@ function roadmap(
   const iterIds = new Set<number>();
   for (const f of [startField, targetField])
     if (f?.dataType === "ITERATION") iterIds.add(f.fieldId);
-  for (const m of view.roadmap.markers)
-    if (m.kind === "iteration") iterIds.add(m.fieldId);
+  for (const m of markers) if (m.kind === "iteration") iterIds.add(m.fieldId);
   const iterations = fields.flatMap((f) =>
     iterIds.has(f.fieldId) && f.iteration !== null
       ? [
@@ -755,7 +792,7 @@ function roadmap(
   );
   // The milestones of the items the filter keeps, with a due date, once each (repository and title).
   const milestones = new Map<string, Projects.Roadmap["milestones"][number]>();
-  if (view.roadmap.markers.some((m) => m.kind === "milestone"))
+  if (markers.some((m) => m.kind === "milestone"))
     for (const byCol of cells.values())
       for (const i of byCol.get(ALL) ?? []) {
         const f = factsOf(i);
@@ -773,7 +810,12 @@ function roadmap(
   const { columns: _columns, groups: _groups, applied, ...rest } = g;
   return {
     ...rest,
-    applied: { ...applied, startField: startId, targetField: targetId },
+    applied: {
+      ...applied,
+      startField: startId,
+      targetField: targetId,
+      markers,
+    },
     groups,
     iterations,
     milestones: [...milestones.values()].sort((a, b) =>
@@ -793,15 +835,20 @@ function viewItems(
 } {
   const { items } = matching(
     input,
-    appliedOf(input.view, {
-      filter: null,
-      sortBy: null,
-      groupBy: null,
-      verticalGroupBy: null,
-      perCell: 1,
-      page: { groups: { after: null } },
-      slice: null,
-    }),
+    appliedOf(
+      input.view,
+      {
+        layout: null,
+        filter: null,
+        sortBy: null,
+        groupBy: null,
+        verticalGroupBy: null,
+        perCell: 1,
+        page: { groups: { after: null } },
+        slice: null,
+      },
+      input.fields,
+    ),
   );
   const from = offsetOf("V", q.after);
   const page = items.slice(from, from + q.first);

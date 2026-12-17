@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  notNowWords,
   runOf,
   speaksNow,
   type Moment,
@@ -38,6 +39,10 @@ void test("no session known is unknown, and still counts as what it's on", () =>
 
 void test("its session running, or asleep, is at work; asleep until a time is waiting", () => {
   assert.deepEqual(runOf(of("a", at("started", 1))), { kind: "at-work" });
+  // A new Remote Control link is a running session's moment: still at work.
+  assert.deepEqual(runOf(of("a", at("remote-control", 1))), {
+    kind: "at-work",
+  });
   assert.deepEqual(runOf(of("a", at("resumed", 1))), { kind: "at-work" });
   assert.deepEqual(
     runOf(of("a", at("waiting", 1, { why: "limit", until: 9 }))),
@@ -60,14 +65,11 @@ void test("an ended or failed session is over, in a fixed word, with the runner'
   };
   assert.equal(
     words(at("ended", 1, { why: "runner-lost" })),
-    "its runner was lost",
+    "lost contact with its machine",
   );
   assert.equal(words(at("ended", 1, { why: "stopped" })), "stopped");
-  assert.equal(words(at("ended", 1, { why: "budget" })), "out of budget");
-  assert.equal(
-    words(at("failed", 1, { why: "start" })),
-    "its session couldn't start",
-  );
+  assert.equal(words(at("ended", 1, { why: "budget" })), "ran out of budget");
+  assert.equal(words(at("failed", 1, { why: "start" })), "couldn't start");
   assert.equal(
     words(
       at("failed", 1, {
@@ -75,11 +77,11 @@ void test("an ended or failed session is over, in a fixed word, with the runner'
         detail: "API Error: 529 overloaded\nretrying…",
       }),
     ),
-    "its last turn failed: API Error: 529 overloaded",
+    "Claude refused its last turn: API Error: 529 overloaded",
   );
   assert.equal(
     words(at("failed", 1, { why: "turn", detail: "" })),
-    "its last turn failed",
+    "Claude refused its last turn",
   );
   const long = words(at("failed", 1, { why: "turn", detail: "x".repeat(200) }));
   assert.ok(long.length < 120 && long.endsWith("…"));
@@ -110,7 +112,7 @@ void test("at work in a newer session is back, without having said on what; a re
       session: "b",
     }),
   );
-  assert.equal(r.kind === "over" ? r.words : r.kind, "out of budget");
+  assert.equal(r.kind === "over" ? r.words : r.kind, "ran out of budget");
 });
 
 void test("its own session's word is newer than an older one's elsewhere", () => {
@@ -121,4 +123,42 @@ void test("its own session's word is newer than an older one's elsewhere", () =>
       kind: "at-work",
     },
   );
+});
+
+void test('what happened to it, after its name or as "It"', () => {
+  const failed = {
+    kind: "over",
+    words: "its last turn failed",
+    cause: "turn-failed",
+    next: "restart",
+    at: 0,
+    detail: undefined,
+  } as const;
+  assert.equal(notNowWords("tiler", failed), "tiler's last turn failed");
+  assert.equal(notNowWords("It", failed), "Its last turn failed");
+  assert.equal(
+    notNowWords("It", { ...failed, words: "stopped" }),
+    "It was stopped",
+  );
+  assert.equal(
+    notNowWords("It", { ...failed, words: "out of budget" }),
+    "It is out of budget",
+  );
+  assert.equal(
+    notNowWords("tiler", { ...failed, words: "lost contact with its machine" }),
+    "tiler lost contact with its machine",
+  );
+  assert.equal(
+    notNowWords("tiler", { ...failed, words: "no machine was free to run it" }),
+    "tiler: no machine was free to run it",
+  );
+  assert.equal(
+    notNowWords("tiler", { ...failed, words: "its access was revoked" }),
+    "tiler: its access was revoked",
+  );
+  assert.equal(
+    notNowWords("pricer", { kind: "back", at: 0 }),
+    "pricer is at work again without saying on what",
+  );
+  assert.equal(notNowWords("router", { kind: "at-work" }), undefined);
 });

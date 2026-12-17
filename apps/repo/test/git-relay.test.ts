@@ -2,7 +2,7 @@
 // breaks before the pack is piped (RepoDomain's lines ending, a line that isn't a plan, the engine
 // refusing the concat), git's answer ends in an error. It never stays open for git to time out on.
 import { describe, expect, it } from "vitest";
-import { waited } from "../src/git/git-service.ts";
+import { waited, wholeError } from "../src/git/git-service.ts";
 import { Lines } from "../src/git/git-lines.ts";
 
 const encoder = new TextEncoder();
@@ -116,7 +116,35 @@ describe("RepoService's relay of a clone's wait", () => {
     });
   });
 
-  it("relays the pack with its length after the plan", async () => {
+  it("relays the stored pack, its pack line with it, for the plan after the wait", async () => {
+    const concat = {
+      packs: ["r1/cover.pack"],
+      objects: 1,
+      scope: { read: ["r1"], keys: ["r1/cover.pack"], forget: [] },
+      grant: "g",
+    };
+    const plans: unknown[] = [];
+    const got = await read(
+      waited(
+        linesOf({ stream: STREAM, concat, bytes: 14 }),
+        (plan) => {
+          plans.push(plan);
+          return Promise.resolve(
+            streamOf(
+              JSON.stringify({ pack: true, bytes: 14 }) + "\nPACK the cover",
+            ),
+          );
+        },
+        noBuild,
+      ),
+    );
+    expect(plans).toEqual([{ stream: STREAM, concat, bytes: 14 }]);
+    expect(got).toEqual({
+      text: JSON.stringify({ pack: true, bytes: 14 }) + "\nPACK the cover",
+    });
+  });
+
+  it("says the stored pack's error as a line, and ends", async () => {
     const concat = {
       packs: ["r1/cover.pack"],
       objects: 1,
@@ -126,12 +154,12 @@ describe("RepoService's relay of a clone's wait", () => {
     const got = await read(
       waited(
         linesOf({ stream: STREAM, concat, bytes: 14 }),
-        () => Promise.resolve(streamOf("PACK the cover")),
+        () => Promise.resolve({ error: "githost: the readers are full" }),
         noBuild,
       ),
     );
     expect(got).toEqual({
-      text: JSON.stringify({ pack: true, bytes: 14 }) + "\nPACK the cover",
+      text: JSON.stringify({ error: "githost: the readers are full" }) + "\n",
     });
   });
 
@@ -188,5 +216,24 @@ describe("RepoService's relay of a clone's wait", () => {
       waited(linesOf(ENGINE), noConcat, () => Promise.resolve(cut)),
     );
     expect(got).toEqual({ error: "the engine's stream was cut" });
+  });
+});
+
+describe("an engine's whole answer to a clone that waited", () => {
+  const pkt = (text: string): string =>
+    (text.length + 4).toString(16).padStart(4, "0") + text;
+
+  it("is the engine's own refusal when it's an ERR line: busy says when to come back", async () => {
+    const busy =
+      "githost: the server is busy (builds waited 120s); try again in a minute";
+    expect(await wholeError(streamOf(pkt(`ERR ${busy}\n`)))).toBe(busy);
+  });
+
+  it("never promises another try for an answer that isn't a refusal", async () => {
+    const said = await wholeError(
+      streamOf(pkt("packfile\n") + "PACK the engine's own"),
+    );
+    expect(said).toMatch(/can't be sent/);
+    expect(said).not.toMatch(/try again/);
   });
 });

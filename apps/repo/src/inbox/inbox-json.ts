@@ -30,6 +30,7 @@ const SUBJECT_TYPES: readonly Inbox.SubjectType[] = [
   "RepositoryInvitation",
   "OrganizationInvitation",
   "Hook",
+  "KeyAsk",
 ];
 
 const REASONS: readonly Inbox.Reason[] = [
@@ -50,12 +51,10 @@ const REASONS: readonly Inbox.Reason[] = [
   "hook",
   "next",
   "goal_closed",
-  "decision",
-  "answer",
-  "reply",
   "goal",
   "message",
   "budget",
+  "key_ask",
   "watch_done",
 ];
 
@@ -177,7 +176,7 @@ function slotStateOf(v: unknown): Inbox.SlotState | undefined {
 }
 
 const EDITED_FIELDS = ["title", "body", "labels", "milestone"] as const;
-const STATES = ["open", "closed", "decided", "merged"] as const;
+const STATES = ["open", "closed", "merged"] as const;
 const MERGES = ["auto_merge", "queue"] as const;
 const VERDICTS = ["approved", "changes_requested", "commented"] as const;
 
@@ -199,33 +198,12 @@ function onceOf(v: unknown): Inbox.WatchOnceCopy | undefined {
     : undefined;
 }
 
-const isStrOrNull = (v: unknown): v is string | null => v === null || isStr(v);
-
-/** An answer as a change carries it; a slot's facet holds the same without its kind (slots-ops.ts). */
-function answerOf(
-  kind: "answered" | "told",
-  v: Readonly<Record<string, unknown>>,
-): Inbox.Change | undefined {
-  const { choice, words, byId, number, why } = v;
-  if (!isStrOrNull(words) || !isIntOrNull(byId)) return undefined;
-  const belief = v.belief === true;
-  const repo = isStr(v.repo) ? v.repo : null;
-  if (kind === "answered")
-    return isStrOrNull(choice) && isStrOrNull(v.was)
-      ? { kind, choice, was: v.was, words, byId, belief }
-      : undefined;
-  return isStr(choice) && isIntOrNull(number) && isStr(why)
-    ? { kind, choice, words, byId, belief, number, repo, why }
-    : undefined;
-}
-
 function changeOf(v: unknown): Inbox.Change | undefined {
   if (!isObject(v)) return undefined;
   const on = typeof v.on === "boolean" ? v.on : undefined;
   switch (v.kind) {
     case "assigned":
     case "review_requested":
-    case "asked":
     case "draft":
     case "next":
       return on === undefined ? undefined : { kind: v.kind, on };
@@ -247,30 +225,14 @@ function changeOf(v: unknown): Inbox.Change | undefined {
         : undefined;
     case "mentioned":
       return { kind: "mentioned" };
-    case "feedback":
-      return { kind: "feedback" };
+    case "wrote":
+      return wroteIn(v);
     case "merge_off": {
       const what = oneOf(MERGES, v.what);
       return what === undefined || !isStr(v.by)
         ? undefined
         : { kind: "merge_off", what, by: v.by };
     }
-    case "answered":
-    case "told":
-      return answerOf(v.kind, v);
-    case "replied":
-      return isInt(v.byId) && isStrOrNull(v.text) && isStrOrNull(v.question)
-        ? {
-            kind: "replied",
-            byId: v.byId,
-            text: v.text,
-            question: v.question,
-          }
-        : undefined;
-    case "recorded":
-      return isStr(v.to) ? { kind: "recorded", to: v.to } : undefined;
-    case "through":
-      return isStr(v.app) ? { kind: "through", app: v.app } : undefined;
     case "goal":
       return isStr(v.to) ? { kind: "goal", to: v.to } : undefined;
     case "message":
@@ -464,6 +426,44 @@ function stored<T>(
   return text === null ? undefined : read(parseText(text));
 }
 
+const WROTE_WHATS: readonly string[] = ["comment", "review_comment", "review"];
+const isWhat = (v: unknown): v is Inbox.WroteWhat =>
+  typeof v === "string" && WROTE_WHATS.includes(v);
+
+/** A `wrote` change off the wire (a stored line's items); undefined when it isn't one. */
+function wroteIn(v: Record<string, unknown>): Inbox.Wrote | undefined {
+  return isWhat(v.what) &&
+    isInt(v.id) &&
+    isInt(v.by) &&
+    isInt(v.at) &&
+    isStr(v.words) &&
+    typeof v.more === "boolean" &&
+    isStrs(v.passages)
+    ? {
+        kind: "wrote",
+        what: v.what,
+        id: v.id,
+        by: v.by,
+        at: v.at,
+        words: v.words,
+        more: v.more,
+        passages: v.passages,
+      }
+    : undefined;
+}
+
+/** The facet a written text is kept under in a slot: `wrote:<what>:<id>`. */
+const wroteKey = (what: Inbox.WroteWhat, id: number): string =>
+  "wrote:" + what + ":" + String(id);
+
+/** A `wrote:<what>:<id>` facet's value as its change; undefined when it's been taken back (""). */
+function wroteOf(key: string, value: string): Inbox.Wrote | undefined {
+  const [, what, id] = key.split(":");
+  if (value === "" || !isWhat(what)) return undefined;
+  const v = parseText(value);
+  return isObject(v) ? wroteIn({ ...v, what, id: Number(id) }) : undefined;
+}
+
 export type { Facets };
 export {
   REASONS,
@@ -487,4 +487,6 @@ export {
   stored,
   subjectOf,
   watchMatchOf,
+  wroteKey,
+  wroteOf,
 };

@@ -4,36 +4,29 @@
  * age, and the way to put one right. Never cut: what nobody checked is often the last thing an agent
  * writes. It holds nothing back and warns of nothing. Once merged it stays, as what was assumed then.
  *
- * @example <Assumed author={pull.user} assumed={assumed} under={under} correctAt="#comment-body" />
+ * @example <Assumed author={pull.user} assumed={assumed} correctAt="#comment-body" />
  */
 import Time from "../Time.astro";
 import Who from "../Who.astro";
-import Answer from "./Answer.astro";
 import Belief from "./Belief.astro";
 import { kindOf, type User } from "../../lib/collab";
 import { agentShown } from "../../lib/format";
 import type { Assumed } from "../../lib/standing/assumed";
-import type { Under } from "../../lib/standing/telling";
 interface Props {
   author: User;
   assumed: readonly Assumed[];
-  /** What's under each: what someone said to it, or the way to say it. */
-  under: (a: Assumed) => Under;
   merged?: boolean;
-  /** The comment box's address, for what can't be answered in place; undefined where the viewer can't comment. */
+  /** The comment box's address, where a belief is put right; undefined where the viewer can't comment. */
   correctAt?: string | undefined;
 }
-const { author, assumed, under, merged = false, correctAt } = Astro.props;
+const { author, assumed, merged = false, correctAt } = Astro.props;
 const owner = author.agent_owner?.login;
 const called = agentShown(author.login, owner);
-const shown = assumed.map((a) => ({ ...a, ...under(a) }));
-// One still open is answered in a comment.
-const elsewhere = shown.some((a) => a.answer === null);
 ---
 <div class:list={["assumed", { merged }]}>
   <h3><Who name={author.login} kind={kindOf(author)} size={16} saidFor={owner} /> {merged ? "was" : "is"} assuming</h3>
-  <ul>{shown.map((a) => <li><Belief text={a.text} answered={a.answer !== null} /> <span class="at"><Time at={a.at} /></span>{a.answer !== null && <Answer answer={a.answer} sentTo={a.sent ? called : undefined} />}</li>)}</ul>
-  {correctAt !== undefined && elsewhere && <p class="ink-links">If you know otherwise, <a href={correctAt}>tell {called}</a>.</p>}
+  <ul>{assumed.map((a) => <li><Belief text={a.text} /> <span class="at"><Time at={a.at} /></span></li>)}</ul>
+  {correctAt !== undefined && <p class="ink-links">If you know otherwise, <a href={correctAt}>tell {called}</a>.</p>}
 </div>
 <style>
   .assumed { padding: var(--space-4) var(--card-pad); border-top: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }

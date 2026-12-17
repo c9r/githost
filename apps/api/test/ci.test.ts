@@ -542,12 +542,34 @@ describe("a job's log download", () => {
     expect(r.headers.get("content-length")).toBe("6");
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     expect(r.headers.get("cache-control")).toBe("private, no-store");
+    expect(r.headers.get("x-githost-log-complete")).toBe("true");
     expect(await r.text()).toBe("job 7\n");
     const read = w.sent.filter((s) => s.to === "repo-service");
     expect(read.map((s) => [s.method, s.path])).toEqual([
       ["GET", "/ci/" + "501" + "/jobs/7/log"],
     ]);
     expect(read[0]?.authorization).toMatch(/^Bearer /);
+  });
+
+  it("answers a running job with what it has written so far, marked incomplete, linked on", async () => {
+    const w = fakeWorld();
+    const r = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/actions/jobs/9/logs",
+      {
+        auth: "Bearer " + w.accounts.person.token,
+      },
+    );
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(r.headers.get("x-githost-log-complete")).toBe("false");
+    expect(r.headers.get("link")).toBe(
+      "<" +
+        ORIGIN +
+        '/api/v3/repos/acceptance/pin/actions/jobs/9/logs/live?after=3>; rel="next"',
+    );
+    expect(r.body).toBe("one\ntwo\nthree\n");
   });
 
   it("is 404 for a job id that isn't one, or a repository that isn't, before RepoService", async () => {

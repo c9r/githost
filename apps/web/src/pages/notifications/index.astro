@@ -115,6 +115,18 @@ const repos = inbox.filter((r) => !isOrg(r));
 const orgs = inbox.filter(isOrg);
 if (repo !== null && !repos.includes(repo) && !orgs.includes(repo)) repos.unshift(repo);
 
+/**
+ * Whom an agent acts for, said only where it isn't obvious (#392 item 4): in its owner's own
+ * repository, or when its owner is one whose repositories fill this inbox (the reader works there),
+ * the agent goes by its own name.
+ */
+const workIn = new Set(recent.map((t) => t.repository.full_name.split("/")[0] ?? ""));
+const whose = (actor: { readonly login: string; readonly owner?: string | undefined }, where?: string): { forWhom?: string; saidFor?: string; where?: string } => {
+  const owner = actor.owner ?? (actor.login.includes("/") ? actor.login.split("/")[0] : undefined);
+  if (owner === undefined) return {};
+  return workIn.has(owner) ? { saidFor: owner } : where === undefined ? { forWhom: owner } : { forWhom: owner, where };
+};
+
 /** The UI names acceptance repositories by their bare name (lib/format.ts). */
 const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full);
 
@@ -128,6 +140,7 @@ const ICON: Record<string, IconName | undefined> = {
   Discussion: "comment",
   RepositoryInvitation: "person",
   OrganizationInvitation: "organization",
+  KeyAsk: "key",
 };
 const KIND: Record<string, string | undefined> = {
   PullRequest: "Pull request",
@@ -139,6 +152,7 @@ const KIND: Record<string, string | undefined> = {
   Discussion: "Discussion",
   RepositoryInvitation: "Invitation",
   OrganizationInvitation: "Invitation",
+  KeyAsk: "Key asked for",
 };
 const numberOf = Inbox.numberOf;
 /** What the subject is: a record file with no number is a file, not an issue. */
@@ -155,6 +169,7 @@ const REASON: Record<string, string> = {
   ci_activity: "CI activity",
   manual: "subscribed",
   invitation: "invited",
+  key_ask: "asks you for a key",
   subscribed: "watching",
   reply: "replied to your answer",
 };
@@ -248,7 +263,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                     {more !== "" && <p class="nt-preview">{more}</p>}
                     <p class="meta">
                       <span>Message</span>
-                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} forWhom={t.actor.owner} /></span>}
+                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /></span>}
                       <span class="nt-dot"><Time at={updatedAt(t)} /></span>
                     </p>
                   </div>
@@ -285,7 +300,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
               <li class:list={["thread", { unread: t.unread }]}>
                 <span class="nt-kind" title="Account notice"><Icon name="alert" /></span>
                 <div class="nt-body">
-                  <a class="title" href={t.subject.url.startsWith("http") ? new URL(t.subject.url).pathname + new URL(t.subject.url).hash : t.subject.url}>
+                  <a class="title" href={Inbox.localOf(t.subject.html_url)}>
                     {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
                   </a>
                   <p class="meta">
@@ -338,7 +353,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                       <p class="meta">
                         <span>{kindOf(t) ?? "Notification"}{numberOf(t) !== null ? ` #${numberOf(t)}` : ""}</span>
                         <span class="nt-dot">{t.summary ?? REASON[t.reason] ?? t.reason}</span>
-                        {t.actor && <span class="nt-dot by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} /></span>}
+                        {t.actor && <span class="nt-dot by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor, full)} /></span>}
                         <span class="nt-dot"><Time at={updatedAt(t)} /></span>
                       </p>
                     </div>

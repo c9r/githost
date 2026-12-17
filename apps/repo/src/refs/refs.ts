@@ -1,7 +1,7 @@
 // The refs aspect's types: a repository's refs, the commands a push, merge or commit runs against
 // them, and their results. The compare-and-swap runs inside the caller's transactionSync, with the
 // pack row (plat-pack's receive) or the merge's commit, so refs never point at objects not listed.
-import type { Role } from "../repo/actions.ts";
+import type * as Acts from "../acts/acts.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** The all-zero id: a ref that doesn't exist (as `old`, a create; as `new`, a delete). */
@@ -73,6 +73,8 @@ interface RefListQuery {
   readonly prefix: string;
   /** The last name of the previous page, or "". */
   readonly after: string;
+  /** Names descending, `after` then the page's last and lowest name. */
+  readonly descending?: boolean | undefined;
   readonly limit: number;
   readonly skip?: number | undefined;
 }
@@ -115,9 +117,11 @@ interface StandsFor {
 /** Who moves the refs and why: recorded on each command's ref_log row. */
 interface RefWrite {
   /**
-   * Everything the new tips reach was found in packs a clone is given, never a hidden one (a git
-   * push, whose receive sees only those: clone-carries.md, step 2). Absent: it may reach into a
-   * hidden pack, which is then marked until reclaim's scan looks.
+   * Everything the new tips reach was found in packs a clone is given, never a hidden one: a git
+   * push whose receive found what it names in unmarked packs (clone-carries.md, step 2), or a
+   * commit or merge made here only from trees roots a clone may reach already hold, and what it
+   * stores itself (readable-ops visibleAmong). Absent: it may reach into a hidden pack, which is
+   * then marked until reclaim's scan looks, unless every new tip is such a root already.
    */
   readonly visibleOnly?: true | undefined;
   /** Who writes, and what their credential let them (acts.ts); Acts.nobody for githost's own. */

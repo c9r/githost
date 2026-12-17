@@ -403,9 +403,17 @@ struct Record {
     deduplicated: usize,
     extras: Vec<Extra>,
     /// The pack of what only roots past `visible` reach, when the job was asked to keep it apart
-    /// (`kept`, null when there was none of it); absent when it wasn't asked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// (`kept`, null when there was none of it); absent when it wasn't asked. Read with
+    /// `present`: serde's own reading of a null is the outer None, which lost "asked, none apart"
+    /// on every collect, and the Repo DO took each such rewrite for an engine from before the split
+    /// (every pack marked, every cover dropped: githost/githost, 2026-12-17).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
     kept: Option<Option<Extra>>,
+}
+
+/// A field that's present, null or not: Some of what it holds. Absent is the field's default.
+fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(d: D) -> Result<Option<Option<T>>, D::Error> {
+    <Option<T> as serde::Deserialize>::deserialize(d).map(Some)
 }
 
 /// `POST /repos/<repo>/rewrite`: None while the job runs (the call that starts it waits START_WAIT
@@ -842,6 +850,18 @@ fn drop_jobs(cfg: &Cfg, repo: &str, keys: &[String]) {
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn a_record_keeps_asked_with_none_apart() {
+        // A rewrite asked to keep roots apart that found nothing to keep apart answers `kept: null`;
+        // its record, read back by every collect, must still say so, or the Repo DO takes it for an
+        // engine from before the split and marks every pack in doubt.
+        let rec = Record { pack: "p".into(), roots: vec![], visible: Some(0), objects: 0, bytes: 0, deduplicated: 0, extras: vec![], kept: Some(None) };
+        let back: Record = serde_json::from_slice(&serde_json::to_vec(&rec).unwrap()).unwrap();
+        assert_eq!(back.kept.map(|k| k.is_none()), Some(true));
+        let asked_not: Record = serde_json::from_str(r#"{"pack":"p","roots":[],"objects":0,"bytes":0,"deduplicated":0,"extras":[]}"#).unwrap();
+        assert!(asked_not.kept.is_none());
+    }
+
     /// Run git in `dir` with `input` on stdin → its trimmed output.
     pub(crate) fn git(dir: &Path, args: &[&str], input: &str) -> String {
         let mut c = std::process::Command::new("git")
@@ -1190,6 +1210,40 @@ pub(crate) mod tests {
         let f = serde_json::json!({"keys": [k("old")], "packs": [k("out"), k("pushed"), k("x3")]});
         forget(&cfg, repo, &serde_json::to_vec(&f).unwrap()).unwrap();
         assert!(!with_ext(&base, "json").exists() && !with_ext(&base, "reach").exists(), "the job's files go with its pack");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// r105, 2026-12-17: a rewrite's pack forgotten here before a push began, by a list made before
+    /// the Repo DO's swap. Opened for that push (open_listed), it's left out rather than failing
+    /// the push, and never read from R2; opened for anything else, it fails as before.
+    #[test]
+    fn a_listed_pack_forgotten_before_the_request_is_left_out_not_read() {
+        let root = std::env::temp_dir().join(format!("forgotten-listed-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (url, seen) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let blob = |s: &str| git(&src, &["hash-object", "-w", "--stdin"], s);
+        let (one, two) = (blob("one\n"), blob("two\n"));
+        let (repo, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        pack(&cfg, repo, &src, &k("old"), &[&one]);
+        pack(&cfg, repo, &src, &k("pushed"), &[&two]);
+        // No request holds the packs: the forget leaves no in-use record of the marker it drops.
+        let f = serde_json::json!({"keys": [k("old")], "packs": [k("out"), k("pushed")]});
+        forget(&cfg, repo, &serde_json::to_vec(&f).unwrap()).unwrap();
+        assert!(!marker(&cfg, repo, &k("old")).exists() && tombstone(&cfg, repo, &k("old")).exists());
+        let gets = || seen.lock().unwrap().iter().filter(|c| c.0 == "GET").count();
+        let before = gets();
+        let _using = crate::Using::new(&cfg, repo);
+        let packs = crate::ranged::open_listed(&cfg, repo, &[k("old"), k("pushed")]).expect("the push goes on");
+        assert_eq!(packs.iter().map(|p| p.key().to_owned()).collect::<Vec<_>>(), vec![k("pushed")]);
+        assert_eq!(gets(), before, "nothing read from R2 for it");
+        // A repack or a fork's copy, which leave out what a kept pack holds or slice by position,
+        // fail instead (rev-eng): their meaning never changes quietly.
+        assert!(crate::ranged::open(&cfg, repo, &[k("old"), k("pushed")]).is_err());
+        assert_eq!(gets(), before, "nor for them");
         std::fs::remove_dir_all(root).ok();
     }
 

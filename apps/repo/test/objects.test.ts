@@ -9,12 +9,16 @@ import type {
 } from "@githost/engine/contract";
 import type { Claims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as Objects from "../src/objects/objects.ts";
 import { MADE_KEPT_MS, MAX_UNUSED_OBJECTS } from "../src/objects/objects.ts";
 import * as ObjectsActor from "../src/objects/objects-actor.ts";
 import * as ObjectsOps from "../src/objects/objects-ops.ts";
 import * as ObjectsSql from "../src/objects/objects-sql.ts";
+import * as ForksSql from "../src/forks/forks-sql.ts";
+import { visibleAmong, visibleQueries } from "../src/packs/readable-ops.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
@@ -56,6 +60,8 @@ interface World {
   readonly reached: Set<string>;
   /** Run as the engine makes an object. */
   during: () => void;
+  /** What `make` answers instead of making, when set: the engine's refusal. */
+  refuse: Engine.Answer<unknown> | null;
 }
 
 /** A repository with main at MAIN in one pack, and an engine that makes BLOB, TREE and COMMIT. */
@@ -85,8 +91,9 @@ function world(base: Repo.ContextAccess): World {
     [STRANGER, "commit"],
   ]);
   const reached = new Set<string>();
-  const w: Pick<World, "during" | "scan"> = {
+  const w: Pick<World, "during" | "refuse"> = {
     during: () => {},
+    refuse: null,
   };
   const made = {
     blob: { oid: BLOB, names: [] },
@@ -100,6 +107,7 @@ function world(base: Repo.ContextAccess): World {
     calls.push([action, params]);
     if (action === "make") {
       w.during();
+      if (w.refuse !== null) return w.refuse;
       const { kind } = params["object"] as Objects.MakeObject;
       if (kind === "tag") throw new Error("no tags here");
       kinds.set(made[kind].oid, kind);
@@ -233,6 +241,251 @@ const settled = (w: World): number[] =>
 afterEach(() => vi.restoreAllMocks());
 
 describe("POST /objects", () => {
+  it("asks every root a read by id or a ref write looks for by index, never by reading the table", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { context } = w.access;
+      const plan = (queries: readonly string[]) =>
+        context.sql
+          .exec<{ detail: string }>(
+            "EXPLAIN QUERY PLAN " + PacksSql.rootsAmongSql(queries),
+            JSON.stringify([MAIN]),
+          )
+          .toArray()
+          .map((r) => r.detail)
+          .filter(
+            (d) => !d.startsWith("CORRELATED") && !d.includes("DISTINCT"),
+          );
+      return {
+        readable: plan([...RefsSql.ROOTS, ...PullsSql.ROOTS]),
+        visible: plan(visibleQueries(context.entity.repoId)),
+      };
+    });
+    for (const steps of [out.readable, out.visible]) {
+      // The ids themselves, then a SEARCH by index for each root query: no SCAN of a root table.
+      expect(steps[0]).toMatch(/^SCAN j\b/);
+      expect(steps.slice(1).length).toBeGreaterThan(0);
+      for (const step of steps.slice(1))
+        expect(step).toMatch(/^SEARCH \w+ USING (COVERING )?INDEX /);
+    }
+  });
+
+  it("counts as a root a clone reaches a ref's commit or tag target, never a review ref's", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { sql } = w.access.context;
+      sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/tags/v1', ?, ?), ('refs/reviews/1/head', ?, NULL)",
+        BLOB,
+        TREE,
+        STRANGER,
+      );
+      return [
+        ...visibleAmong(w.access.context, [
+          MAIN,
+          BLOB,
+          TREE,
+          STRANGER,
+          MISSING,
+        ]),
+      ].sort();
+    });
+    expect(out).toEqual([MAIN, BLOB, TREE].sort());
+  });
+
+  it("marks the hidden packs for a ref only when what it points at may name what they alone hold", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { sql } = w.access.context;
+      const add = (key: string, stray: readonly string[], hidden = false) =>
+        PacksSql.insert(
+          sql,
+          {
+            key,
+            objects: 1,
+            bytes: 100,
+            agent: "octo",
+            cut: null,
+            merged: null,
+            stray,
+            hidden,
+          },
+          PacksSql.UNCOUNTED,
+          0,
+        );
+      add("r1001/hidden.pack", [], true);
+      const marked = () =>
+        PacksSql.select(sql).find((p) => p.key === "r1001/hidden.pack")
+          ?.stray ?? [];
+      const clear = () =>
+        sql.exec(
+          "UPDATE packs SET stray = NULL WHERE key = 'r1001/hidden.pack'",
+        );
+      w.reached.add(STRANGER);
+      // A root a clone reaches already: nothing new to reach.
+      await point(w, "refs/heads/again", MAIN);
+      const atRoot = marked();
+      // A commit the receive found in unmarked packs alone.
+      await point(w, "refs/heads/stranger", STRANGER);
+      const inClosed = marked();
+      // Another, relying on a pack a refused push left: it may name what only a hidden one holds.
+      add("r1001/refused.pack", [MISSING]);
+      const other = "6".repeat(40);
+      w.kinds.set(other, "commit");
+      w.reached.add(other);
+      await point(w, "refs/heads/other", other);
+      const onRefused = marked();
+      clear();
+      return { atRoot, inClosed, onRefused };
+    });
+    expect(out.atRoot).toEqual([]);
+    expect(out.inClosed).toEqual([]);
+    expect(out.onRefused).toEqual([PacksSql.UNKNOWN_TIP]);
+  });
+
+  it("in a fork, fences out what's borrowed from a repository its writer can't read, asking only when an id is named", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { context } = w.access;
+      const { sql } = context;
+      ForksSql.setNetwork(sql, 77);
+      const own = `r${String(context.entity.repoId)}/`;
+      const add = (key: string) =>
+        PacksSql.insert(
+          sql,
+          {
+            key,
+            objects: 1,
+            bytes: 100,
+            agent: "fork",
+            cut: null,
+            merged: null,
+          },
+          PacksSql.UNCOUNTED,
+          0,
+        );
+      add("r7/parent.pack");
+      add("r8/grandparent.pack");
+      const asked: number[] = [];
+      const as = (readable: ReadonlySet<number>): Repo.ContextAccess => ({
+        ...w.access,
+        context: {
+          ...context,
+          ports: {
+            ...context.ports,
+            forks: {
+              ...context.ports.forks,
+              lend: (owner: number) => {
+                asked.push(owner);
+                return Promise.resolve(
+                  readable.has(owner) ? { keys: [] } : ("unreadable" as const),
+                );
+              },
+            },
+          },
+        },
+      });
+      const fenced = () =>
+        w.calls
+          .filter(([a]) => a === "make")
+          .map(([, p]) => ({
+            unreadable: p["unreadable"],
+            lent: p["lent"],
+            reach: p["reach"],
+          }))
+          .at(-1);
+      // The fork's last scan, whose reachable set says what of the lent packs is its own.
+      PacksSql.setReach(sql, { key: `${own}scan.reach`, seq: 1 }, 0);
+      const made = (access: Repo.ContextAccess, object: Objects.Ask) =>
+        ObjectsOps.make(access, { object, api: "https://x/api" }, 10);
+      await made(as(new Set([8])), blob);
+      const byContent = { asked: [...asked], fenced: fenced() };
+      await made(as(new Set([8])), tree);
+      const byId = {
+        asked: [...asked].sort((a, b) => a - b),
+        fenced: fenced(),
+      };
+      asked.length = 0;
+      await made(as(new Set([7, 8])), tree);
+      const reading = {
+        asked: [...asked].sort((a, b) => a - b),
+        fenced: fenced(),
+      };
+      for (const n of [9, 10, 11]) add(`r${String(n)}/more.pack`);
+      asked.length = 0;
+      const deep = await refused(made(as(new Set([7, 8, 9, 10, 11])), tree));
+      return { own, byContent, byId, reading, deep, deepAsked: asked.length };
+    });
+    expect(out.own).not.toBe("r7/");
+    // Content alone names nothing: nobody is asked.
+    const none = { unreadable: [], lent: undefined, reach: undefined };
+    expect(out.byContent).toEqual({ asked: [], fenced: none });
+    // The parent can't be read by this writer: what only its packs hold is answered as not here,
+    // but for what the fork's own last scan reached (make.rs `lent`).
+    expect(out.byId).toEqual({
+      asked: [7, 8],
+      fenced: {
+        unreadable: [],
+        lent: ["r7/parent.pack"],
+        reach: `${out.own}scan.reach`,
+      },
+    });
+    expect(out.reading).toEqual({ asked: [7, 8], fenced: none });
+    // Past MAX_LENDERS nobody is asked: the route's bound (objects-routes.ts) counts at most 4.
+    expect(out.deepAsked).toBe(0);
+    expect(out.deep).toMatch(
+      /^422 this fork's history is held by more repositories/,
+    );
+  });
+
+  it("fences out the packs a reader mayn't be given, never one only what's made here marks", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { sql } = w.access.context;
+      const add = (key: string, stray: readonly string[], hidden = false) =>
+        PacksSql.insert(
+          sql,
+          {
+            key,
+            objects: 1,
+            bytes: 100,
+            agent: "octo",
+            cut: null,
+            merged: null,
+            stray,
+            hidden,
+          },
+          PacksSql.UNCOUNTED,
+          0,
+        );
+      add("r1001/unknown.pack", [PacksSql.UNKNOWN_TIP]);
+      add("r1001/moved.pack", [PacksSql.MOVED_TIP]);
+      add("r1001/refused.pack", [MISSING]);
+      add("r1001/hidden.pack", [], true);
+      await make(w, blob);
+      await make(w, tree);
+      await make(w, commit(MAIN));
+      const fenced = w.calls
+        .filter(([a]) => a === "make")
+        .map(([, p]) => p["unreadable"]);
+      const marked = () =>
+        PacksSql.select(sql).find((p) => p.key === "r1001/hidden.pack")?.stray;
+      const before = marked();
+      await point(w, "refs/heads/topic", COMMIT);
+      return { fenced, before, after: marked() };
+    });
+    // Each make's: the made blob's and tree's packs, marked by what's made here, are named freely.
+    expect(out.fenced).toEqual(
+      Array.from({ length: 3 }, () => [
+        "r1001/unknown.pack",
+        "r1001/refused.pack",
+      ]),
+    );
+    // A ref at what's made may reach into a hidden pack through what it names: the write marks it.
+    expect(out.before).toBeUndefined();
+    expect(out.after).toEqual([PacksSql.UNKNOWN_TIP]);
+  });
+
   it("keeps what's made as one root, charged to the payer, until a ref lands on it", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
@@ -288,6 +541,45 @@ describe("POST /objects", () => {
     if (author?.kind !== "commit") throw new Error("no commit made");
     expect(author.author.name).toBe("octo");
     expect(author.committer).toEqual(author.author);
+  });
+
+  it("secret scanning: an object the engine refuses for holding a githost credential is refused by where it is, and the holder's Account is sent its hash", async () => {
+    const HASH = "5".repeat(64);
+    const HOLDER = 4242;
+    const sent: unknown[] = [];
+    const spy = vi
+      .spyOn(env.CredentialLeakedQueue, "sendBatch")
+      .mockImplementation(async (messages) => {
+        sent.push(...[...messages].map((m) => m.body));
+        return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+      });
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      w.refuse = {
+        ok: false,
+        status: 422,
+        message: "this write holds githost credentials (1 found)",
+        detail: {
+          tokens: [{ account: HOLDER, hash: HASH, object: BLOB }],
+          tokensMore: false,
+        },
+      };
+      const found = await refused(make(w, blob));
+      return { found, kept: ObjectsSql.isMade(w.access.context.sql, BLOB) };
+    }).finally(() => spy.mockRestore());
+    expect(out.found).toMatch(
+      /^422 Secret scanning refused a git object: it holds a githost credential/,
+    );
+    expect(out.found).toContain("object " + BLOB.slice(0, 12));
+    expect(out.kept).toBe(false);
+    expect(JSON.stringify(sent)).toContain('"where":"in a git object to ');
+    expect(sent).toEqual([
+      expect.objectContaining({
+        kind: "credential-leaked",
+        accountId: HOLDER,
+        hashes: [HASH],
+      }),
+    ]);
   });
 
   it("refuses past the repository's limit of unused objects, before it reserves anything", async () => {

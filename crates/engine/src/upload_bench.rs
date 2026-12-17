@@ -11,6 +11,11 @@
 //! (MB/s per get; default unlimited), so the times are the engine's work plus what the network to
 //! R2 is set to cost. A whole clone (every ref, nothing in common) is then built into a counting
 //! sink: first with an empty cache, then again with the cache that left.
+//!
+//! Each build's memory is its peak anonymous memory (RssAnon, sampled every 5 ms), which is what
+//! the builds' gate weighs (flight.rs BUILD_PER_OBJECT). Not RSS: that is mostly the mmapped
+//! packs, pages the kernel reclaims, and read as a build's memory it made a build look ten times
+//! its cost (eng-load's notebook, 2026-12-17).
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -44,6 +49,29 @@ pub(crate) fn gateway(dir: PathBuf, net: Net, gets: std::sync::Arc<std::sync::at
         }
     });
     url
+}
+
+/// `gateway`, also saying the most gets it has had in flight at once: (now, most).
+pub(crate) fn gateway_peak(dir: PathBuf, net: Net) -> (String, std::sync::Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let peak = std::sync::Arc::new((std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0)));
+    std::thread::spawn({
+        let peak = peak.clone();
+        move || {
+            for req in server.incoming_requests() {
+                let (dir, peak) = (dir.clone(), peak.clone());
+                let now = peak.0.fetch_add(1, SeqCst) + 1;
+                peak.1.fetch_max(now, SeqCst);
+                std::thread::spawn(move || {
+                    serve(req, &dir, net);
+                    peak.0.fetch_sub(1, SeqCst);
+                });
+            }
+        }
+    });
+    (url, peak)
 }
 
 fn serve(mut req: tiny_http::Request, dir: &Path, net: Net) {
@@ -162,21 +190,54 @@ fn spec(wants: &[ObjectId]) -> FetchSpec {
     FetchSpec { wants: wants.to_vec(), common: Vec::new(), client_shallow: Default::default(), deepen: None, filter: filter::Filter::default(), tags: Vec::new() }
 }
 
-fn report(label: &str, t: Instant, ready: Duration, built: &Built, sink: &Sink) {
-    eprintln!("bench {label}: packs ready in {ready:?}; {built}; first pack byte at {:?}, {} MB in {:?}", sink.first.unwrap_or_default(), sink.bytes / 1_000_000, t.elapsed());
+fn report(label: &str, t: Instant, ready: Duration, built: &Built, sink: &Sink, anon: u64) {
+    eprintln!(
+        "bench {label}: packs ready in {ready:?}; {built}; first pack byte at {:?}, {} MB in {:?}; peak anon {} MiB",
+        sink.first.unwrap_or_default(),
+        sink.bytes / 1_000_000,
+        t.elapsed(),
+        anon >> 20
+    );
+}
+
+/// A field of this process's /proc/self/status, in kB (0 where there's none: not Linux).
+fn status_kb(field: &str) -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    status.lines().find_map(|l| l.strip_prefix(field)).and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok()).unwrap_or(0)
+}
+
+/// The most anonymous memory this process holds while `f` runs, in bytes, sampled every 5 ms.
+fn peak_anon<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let sampler = s.spawn(|| {
+            let mut peak = 0;
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                peak = peak.max(status_kb("RssAnon:"));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            peak.max(status_kb("RssAnon:"))
+        });
+        let out = f();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        (out, sampler.join().unwrap_or(0) << 10)
+    })
 }
 
 /// One whole clone's build on `cfg`'s cache, as upload-pack does it on a warm engine: the view
 /// (with its fill), then the pack.
 fn clone_filled(cfg: &Cfg, keys: &[String], wants: &[ObjectId], label: &str) {
     let t = Instant::now();
-    let view = View::of(cfg, "r", keys).unwrap();
-    let ready = t.elapsed();
-    let db = view.odb().unwrap();
-    let mut sink = Sink { started: t, bytes: 0, first: None };
-    let mut built = Built::default();
-    write_pack(&db, &spec(wants), None, &mut sink, &mut built).unwrap();
-    report(label, t, ready, &built, &sink);
+    let ((ready, built, sink), anon) = peak_anon(|| {
+        let view = View::of(cfg, "r", keys).unwrap();
+        let ready = t.elapsed();
+        let db = view.odb().unwrap();
+        let mut sink = Sink { started: t, bytes: 0, first: None };
+        let mut built = Built::default();
+        write_pack(&db, &spec(wants), None, &mut sink, &mut built).unwrap();
+        (ready, built, sink)
+    });
+    report(label, t, ready, &built, &sink, anon);
 }
 
 #[test]
@@ -195,7 +256,7 @@ fn upload_bench() {
     let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
     let wants = tips(&src);
     let size: u64 = keys.iter().map(|k| std::fs::metadata(root.join("remote").join(k.replace('/', "_"))).unwrap().len()).sum();
-    eprintln!("bench: {} packs, {} MB, {} tips; gets wait {:?}, at {:?} MB/s", keys.len(), size / 1_000_000, wants.len(), net.rtt, net.mbps);
+    eprintln!("bench: {} packs, {} MB, {} tips; gets wait {:?}, at {:?} MB/s; anon {} MiB before", keys.len(), size / 1_000_000, wants.len(), net.rtt, net.mbps, status_kb("RssAnon:") >> 10);
 
     clone_filled(&cfg, &keys, &wants, "filled, cold");
     clone_filled(&cfg, &keys, &wants, "filled, warm");

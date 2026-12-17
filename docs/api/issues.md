@@ -390,9 +390,8 @@ keeps an index, empty, so the push that adds its first one is told of. A pass te
 50 issues and compares at most 20 columns: the rest change the index silently.
 
 The same pass sends one `githost.record` event per push to the feed, with what it did:
-`{issues: {opened, moved, closed, assigned, commented}, decisions: {asked, answered}, notes,
-paths}`. `moved` is a change of column other than closing; `notes` counts Markdown files added or
-changed outside the issue and decision folders and `.githost/` (on the default branch); `paths` names
+`{issues: {opened, moved, closed, assigned, commented}, notes, paths}`. `moved` is a change of column other than closing; `notes` counts Markdown files added or
+changed outside the issue folders and `.githost/` (on the default branch); `paths` names
 up to 5 of the files counted. It's sent only when one agent pushed since the last pass (its
 actor), and only when something counted. None of this costs a request: the pass appends the
 events in its own transaction, and they leave with the repository's next outbox flush.
@@ -442,29 +441,76 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
 
 ### Importing an issue file: `POST /api/v3/repos/:owner/:repo/issues/import`
 
-`{path, partial}` makes the issue file at `path`, on the default branch, a numbered issue. It keeps the
+`{path}` makes the issue file at `path`, as the record reads it, a numbered issue. It keeps the
 number the file holds. Only a repository admin may do it. The caller names the file and nothing
-else; githost reads the rest from its own record of the file and from the repository's history:
+else; githost reads the rest from its own record of the file and from the repository's history: The file is read where the record reads it: the default branch, or the project's own branch when the repository's config has projects keep their issues there (`branch: project/{name}`). The import pins that branch's tip when it makes the issue, and every later call walks from that commit. The identity mapping is always the default branch's.
 
 - The title, state, labels, assignees and parent are the file's front matter as it is now.
-- The body is the file's text as the commit that added it wrote it.
+- The body starts as the file's text as the commit that added it wrote it, and is walked forward
+  through the file's later commits, one commit per call (below).
 - Each comment file becomes a comment, dated by the commit that added it.
 - Each change the record's history keeps to the state, labels or assignees becomes its timeline
   event.
 
-Each part is credited by the commit it came from. An account is credited only when that commit's
-verified pusher is the account its author email names. A commit carried in by someone else's push,
-as a history move carries every older commit, is credited to nobody (ghost), and the identity the
-commit names is kept beside the part.
+Each part is credited by the commit it came from:
 
-An import announces nothing: no notification, subscription, webhook or feed entry. Importing the
-same file again answers the issue (200) and changes nothing; the first import answers 201. A file
-whose history and comments together pass 100 commits is refused (413), never cut short.
+1. An account is credited when that commit's verified pusher is the account its author email names.
+2. Otherwise, the repository owner's identity mapping may name the account: the file
+   `.githost/imported-identities.yml` on the default branch, an `identities:` map from an identity's
+   email to one of the owner's agents (`owner/name`). It counts only when the commit that last
+   changed it is a person's own, pushed by them, and that person is the repository's owner or an
+   owner of the organization that is. A mapping that fails that, or names what isn't the owner's
+   agent, refuses the import (409) rather than being half taken. At most 100 identities (413). It
+   maps only commits githost recorded pushed at or before the mapping's own push: an email is
+   anyone's to write in a later commit. It may name a githost noreply address too
+   of this deployment (`<id>+<owner>.<name>@noreply.githost.ai`), for an agent's own commits that someone else pushed,
+   as a history push does, but only to the account that address names, by id and login (409
+   otherwise). Another host's noreply address, GitHub's included, is an ordinary email to map.
+3. Otherwise, a commit by a legacy agent address, `<name>@agents.invalid`, is credited to the owner's
+   imported identity of that name, a placeholder agent (`POST /api/v3/orgs/:org/agents/placeholders`),
+   never to a real agent of the name. Only for commits githost recorded pushed before the import
+   began, by the repository's owner or one of the owner's own agents.
+4. Otherwise the part is credited to nobody (ghost). A commit carried in by someone else's push, as a
+   history move carries every older commit, lands here unless the mapping or a placeholder names it.
 
-Not yet carried: the body's later commits. The body is the text as the file was opened, so for now
-an import must say `partial: true` (422 without), and no real repository should be imported until
-that's done, since an import is final. Once
-imported, the path is never numbered again, so the file can be deleted when every issue is in.
+A comment's commit is the one the record says added its file. If the record still holds a commit that
+a history push replaced, the walked commit with the same author name and time stands in for it, and
+is credited by its own author and push; with none, the comment is ghost under the author's name.
+
+The identity the commit named is kept beside the part either way. An imported issue and each
+imported comment carry `imported_from`: `{path (the issue's only), sha, identity, credit, mapped_in}`,
+`credit` being `push`, `mapped`, `placeholder` or `ghost`, and `mapped_in` the mapping's commit for
+`mapped`. The issue's page says the same under each byline. Every import call that writes is an
+entry in the repository's audit log (`import`): the issue, the commit taken, the mapping relied on and
+who committed it, and how many parts were credited each way.
+
+The first call makes the issue (201). Each call after walks one more commit of the file (202) until
+the walk reaches the file's tip, and then answers the issue as it is (200), changing nothing:
+
+- A commit that changes only front matter moves the walk on; its event was made with the issue.
+- The opener's own edit moves the body forward. The text before it is kept as a version.
+- Text someone else added after the body becomes their comment, dated by their commit, and is left
+  out of the body from then on.
+- Someone else's rewrite moves the body forward as their version, never folded into the opener's
+  words.
+
+The import's own record names the commit of every part, comment and body change, for good. The
+versions of the body are kept for the restore window like any edit's; the text of each is the file
+at its commit.
+
+An import announces nothing: no notification, subscription, webhook or feed entry. A file whose
+history and comments together pass 100 commits is refused (413), never cut short.
+
+An import is final. Once imported, the path is never numbered again, so the file can be deleted when every issue is in.
+
+Calling it again on a path whose walk is done credits the import again: each imported part is
+credited by the same rules, from the same pinned commit, with the identity mapping as it stands now.
+Only who each part is credited to can change: its author or actor, and its `imported_from`. Numbers,
+bodies, comments, events, their order, and anything written on the issue since are never touched. An
+`import` audit entry with `step: "recredited"` lists each part that changed, before and after, and
+the mapping read. When every credit is as it was, it writes nothing and answers 200 as before; when
+something changed, it also answers 200. So after a mapping fix, importing every path again brings the
+credits up to date.
 
 ### Numbers for issue files
 

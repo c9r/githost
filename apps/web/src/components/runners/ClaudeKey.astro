@@ -12,7 +12,7 @@ import Confirm from "../Confirm.astro";
 import Flash from "../Flash.astro";
 import KeyPaste from "../keys/KeyPaste.astro";
 import type { ClaudeKey, ClaudeRefusal } from "../../lib/account/claude-key";
-import { longDate } from "../../lib/format";
+import Time from "../Time.astro";
 
 interface Props {
   claude: ClaudeKey;
@@ -59,7 +59,7 @@ const anthropic = "https://console.anthropic.com/settings/keys";
     ) : (
       <div class="set-sheet"><div class="set-body stack">
         <h3 class="ck-name">{claude.key!.kind === "token" ? "Claude subscription token" : "Claude API key"}</h3>
-        <p class="ck-plain">Only to talk to Claude. {who} added it on <time datetime={new Date(claude.key!.addedAt).toISOString()}>{longDate(claude.key!.addedAt)}</time>.</p>
+        <p class="ck-plain">Only to talk to Claude. {who} added it on <Time at={claude.key!.addedAt} format="long" />.</p>
         {removing ? (
           <Confirm id="claude-remove" title="Remove the Claude key?" action={`${here}#claude`} value="claude-remove" confirm="Remove it" cancel={`${here}#claude`}>
             Agents running on githost stop at their next request to Claude. They keep their files and conversation. The key still works at Anthropic until you end it there.

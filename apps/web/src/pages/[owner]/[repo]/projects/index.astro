@@ -1,13 +1,161 @@
 ---
 /**
- * The Projects tab: every project's issues as a board (or `?view=list`), the project chosen in the
- * picker at the top (components/record/ProjectsPage.astro, lib/board-page.ts). A project's own page
- * is /projects/<path>; its status and plan, /projects/<path>/overview; the root's, the Overview.
+ * The Projects tab: the repository's linked Projects, as GitHub's tab lists them (program
+ * projects/design/projects-ux/VIEWS.md, "Routes"), each board one click away. A search box (GitHub's
+ * `is:open` and title words), Open / Closed, recently updated first, 30 to a page. A Project that is
+ * the board of a folder here links that folder's board; the folders' own board is one "Folders" line,
+ * at /projects/board (lib/projects/repo-projects.ts says what it reads).
  */
-import ProjectsPage from "../../../../components/record/ProjectsPage.astro";
-import { boardPage } from "../../../../lib/board-page";
+import Blankslate from "../../../../components/Blankslate.astro";
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import Icon from "../../../../components/Icon.astro";
+import Label from "../../../../components/Label.astro";
+import ListState from "../../../../components/ListState.astro";
+import Menu from "../../../../components/Menu.astro";
+import MenuFilter from "../../../../components/MenuFilter.astro";
+import Popover from "../../../../components/Popover.astro";
+import Pagination from "../../../../components/Pagination.astro";
+import Time from "../../../../components/Time.astro";
+import Who from "../../../../components/Who.astro";
+import ListRow from "../../../../components/collab/ListRow.astro";
+import ListSheet from "../../../../components/collab/ListSheet.astro";
+import Layout from "../../../../layouts/Layout.astro";
+import { cursorLinks, withCursor } from "../../../../lib/cursor-trail";
+import { repoParam } from "../../../../lib/format";
+import { flash } from "../../../../lib/page";
+import { atLeast, exactly } from "../../../../lib/paging";
+import { boardPath, projectsPath } from "../../../../lib/record";
+import { cursorText, folderHere, projectHref, repoProjectsTab, tabHref, withState } from "../../../../lib/projects/repo-projects";
 
-const page = await boardPage(Astro, "");
-if (page instanceof Response) return page;
+const name = repoParam(Astro.params);
+const tab = await repoProjectsTab(Astro, name);
+if (tab instanceof Response) return tab;
+const { found, query: q, page, linkable } = tab;
+const repo = found.detail;
+const note = tab.refused === undefined ? flash(Astro.url) : null;
+const here = tabHref(name, q.text);
+const paging = cursorLinks(tab.at, page.next === undefined ? null : cursorText(page.next), (c, t) => withCursor(here, c, t));
+const searching = q.words !== "";
+// New project refused: the form comes back open with what was typed and why.
+const newRefused = tab.refused?.op === "create" ? tab.refused : undefined;
+const owner = name.slice(0, name.indexOf("/"));
+// The empty state's one line on how a project gets here, by what this viewer may do.
+const howTo =
+  tab.canCreate && linkable !== undefined ? `Start one with New project, or link one of ${owner}'s with Link a project.`
+  : tab.canCreate ? "Start one with New project."
+  : linkable !== undefined ? `Link one of ${owner}'s with Link a project.`
+  : "A project's admin can link one here.";
+// None linked at all: the empty state alone, without a toggle that filters nothing.
+const none = !searching && page.open + page.closed === 0;
+const caption = `${q.closed ? "Closed" : "Open"} projects${searching ? ` matching “${q.words}”` : ""}, recently updated first`;
 ---
-<ProjectsPage page={page} />
+<Layout title={`Projects · ${name}`} repo={{ name, tab: "projects", detail: repo, openPulls: found.openPulls }}>
+  <h1 class="sr-only">Projects</h1>
+  <div class="stack-lg">
+    {/* GitHub's head of the tab: the search, then what the viewer may do, on one line. */}
+    {(!none || linkable !== undefined || tab.canCreate) && <div class="rp-bar">
+      {!none && <form class="rp-search" role="search" method="get" action={projectsPath(name)}>
+        <label for="rp-query" class="sr-only">Search projects</label>
+        <span class="rp-field"><Icon name="search" /><input id="rp-query" class="input" type="search" name="query" value={q.text} placeholder="Search all projects" autocomplete="off" spellcheck="false" maxlength="200" /></span>
+        <Button type="submit">Search</Button>
+      </form>}
+      <div class="rp-acts">
+      {linkable !== undefined && (
+        <Menu label="Link a project" caret align="end" class="rp-link" open={linkable.q !== ""}>
+          <p class="menu-head" id="link-project">Link a project to this repository</p>
+          {(linkable.q !== "" || linkable.more) && <MenuFilter name="link_q" value={linkable.q} label="Find a project" shown={linkable.projects.length} total={linkable.more ? atLeast(linkable.projects.length) : exactly(linkable.projects.length)} noun={["project", "projects"]} hash="link-project" focus={linkable.q !== ""} />}
+          {linkable.projects.length === 0 ? <p class="menu-note">{linkable.q !== "" ? "No open project of the owner's matches." : `${owner} has no open projects to link.`}</p> : (
+            <ul class="menu-list">
+              {linkable.projects.map((p) => (
+                <li>
+                  <form method="post" action={projectsPath(name)}>
+                    <input type="hidden" name="op" value="link" />
+                    <input type="hidden" name="project" value={p.id} />
+                    <input type="hidden" name="title" value={p.title} />
+                    <button type="submit" class="menu-item"><Icon name="table" /><span class="rp-link-title">{p.title}</span><span class="muted">#{p.number}</span></button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Menu>
+      )}
+      {tab.canCreate && (
+        <Popover class="rp-new" buttonClass="btn btn-primary" align="end" open={newRefused !== undefined}>
+          <Fragment slot="button">New project</Fragment>
+          <form method="post" action={projectsPath(name)} class="rp-new-form stack-sm">
+            <input type="hidden" name="op" value="create" />
+            <label for="rp-new-title">Project name</label>
+            <input class="input" type="text" id="rp-new-title" name="title" value={newRefused?.title ?? ""} required maxlength="256" autocomplete="off" aria-describedby="rp-new-note" {...(newRefused !== undefined ? { "aria-invalid": "true", "aria-errormessage": "rp-new-err", "data-focus-on-load": "" } : {})} />
+            {newRefused !== undefined && <p class="rp-new-err small" id="rp-new-err">{newRefused.text}</p>}
+            <p class="small muted" id="rp-new-note">Owned by {owner} and linked to this repository.</p>
+            <p class="rp-new-acts"><button type="submit" class="btn btn-sm btn-primary">Create project</button></p>
+          </form>
+        </Popover>
+      )}
+      </div>
+    </div>}
+    {tab.refused !== undefined && <Flash variant="danger" title={tab.refused.op === "create" ? "Not created." : "Not linked."} focus={tab.refused.op === "link"}>{tab.refused.text}</Flash>}
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    {none ? (
+      <Blankslate level={2} icon="table" title="No projects linked to this repository">
+        {howTo}
+      </Blankslate>
+    ) : (
+      <>
+        <ListSheet caption={caption} empty={page.projects.length === 0}>
+          <ListState slot="tabs" label="Project state" items={[
+            { label: "Open", href: tabHref(name, withState(q, false)), icon: "table", count: page.open, current: !q.closed },
+            { label: "Closed", href: tabHref(name, withState(q, true)), icon: "check", count: page.closed, current: q.closed },
+          ]} />
+          <p slot="filters" class="rp-sort small muted"><Icon name="sort-desc" />Recently updated</p>
+          <Blankslate slot="empty" level={2} icon="table" title={searching ? "No projects match this search" : q.closed ? "No closed projects" : "No open projects"}>
+            {searching ? <>Try other words, or <a href={tabHref(name, q.closed ? "is:closed" : "is:open")}>clear the search</a>.</> : q.closed ? "None of the projects linked here is closed." : "Every project linked here is closed."}
+          </Blankslate>
+          {page.projects.map((p) => {
+            const folder = folderHere(p, found.repoId);
+            return (
+              <ListRow kind="run" look={{ v: p.closed ? "done" : "success", icon: "table", word: p.closed ? "Closed" : "Open" }} state={p.closed ? "closed" : "open"} href={projectHref(p)} title={p.title} class="rp-row">
+                {!p.public && <Label slot="labels" size="sm">Private</Label>}
+                {p.shortDescription !== undefined && p.shortDescription !== "" && <Fragment slot="desc">{p.shortDescription}</Fragment>}
+                <Fragment slot="meta">
+                  <span><Who name={p.ownerLogin} kind={p.ownerType} size={16} /></span>
+                  <span class="sep" aria-hidden="true">·</span>
+                  <span>#{p.number}</span>
+                  <span class="sep" aria-hidden="true">·</span>
+                  <span>updated <Time at={p.updatedAt} /></span>
+                  {folder !== undefined && <><span class="sep" aria-hidden="true">·</span><span class="rp-folder"><Icon name="file-directory-fill" />Folder: <a href={boardPath(name, folder)}>{folder}</a></span></>}
+                </Fragment>
+              </ListRow>
+            );
+          })}
+        </ListSheet>
+        <Pagination label="Project pages" newest={paging.newest} newer={paging.newer} older={paging.older} />
+      </>
+    )}
+    {tab.folders && <p class="rp-folders"><Icon name="file-directory-fill" />This repository's project folders have <a href={tab.foldersHref}>their own board</a>.</p>}
+  </div>
+</Layout>
+<style>
+  .rp-bar { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; }
+  .rp-search { display: flex; gap: var(--space-2); align-items: center; flex: 1 1 20rem; min-width: 0; }
+  .rp-acts { display: flex; gap: var(--space-2); margin-inline-start: auto; }
+  .rp-field { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+  .rp-field > :global(svg) { position: absolute; left: var(--space-2); color: var(--fg-muted); pointer-events: none; }
+  .rp-field > .input { width: 100%; padding-left: calc(var(--space-2) * 2 + 16px); }
+  .rp-sort { display: inline-flex; align-items: center; gap: var(--space-1); margin: 0; min-height: 24px; }
+  .rp-folder { display: inline-flex; align-items: baseline; gap: var(--space-1); }
+  .rp-folder > :global(svg) { align-self: center; flex-shrink: 0; color: var(--fg-muted); }
+  /* One sentence that wraps as prose; the icon rides its first line, muted like the meta icons. */
+  .rp-folders { margin: 0; }
+  .rp-folders > :global(svg) { color: var(--fg-muted); vertical-align: text-bottom; margin-inline-end: var(--space-1); }
+  .rp-link-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .rp-new-form { width: min(20rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
+  .rp-new-form p { margin-bottom: 0; }
+  .rp-new-form label { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
+  .rp-new-form .input { width: 100%; }
+  .rp-new-err { color: var(--fg-danger); }
+  .rp-new-acts { display: flex; justify-content: flex-end; }
+  :global(.rp-link .menu-panel) { max-width: min(24rem, calc(100vw - 2rem)); }
+</style>

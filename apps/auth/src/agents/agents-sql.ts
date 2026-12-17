@@ -9,6 +9,7 @@ import migration0004 from "../../migrations/agents/0004-revoked.sql";
 import migration0005 from "../../migrations/agents/0005-by-creator.sql";
 import migration0006 from "../../migrations/agents/0006-member-left.sql";
 import migration0007 from "../../migrations/agents/0007-retired-name.sql";
+import migration0008 from "../../migrations/agents/0008-placeholder.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -20,10 +21,11 @@ const agentsMigrations: readonly Migration[] = [
   { aspect: "agents", version: 5, name: "by-creator", sql: migration0005 },
   { aspect: "agents", version: 6, name: "member-left", sql: migration0006 },
   { aspect: "agents", version: 7, name: "retired-name", sql: migration0007 },
+  { aspect: "agents", version: 8, name: "placeholder", sql: migration0008 },
 ];
 
 const OWNED_COLUMNS =
-  "accountId, name, nameLc, displayName, creatorId, createdAt, made, revokedAt";
+  "accountId, name, nameLc, displayName, creatorId, createdAt, made, revokedAt, placeholder";
 
 /** An owned agent as stored: made as 0 or 1. */
 type OwnedRow = {
@@ -35,6 +37,7 @@ type OwnedRow = {
   createdAt: number;
   made: number;
   revokedAt: number | null;
+  placeholder: number;
 };
 
 /** One of the owner's agents, at the owner's object. */
@@ -46,6 +49,8 @@ interface Owned {
   readonly createdAt: number;
   readonly made: boolean;
   readonly revokedAt: number | null;
+  /** A placeholder for an identity from before githost: retired from the start (POST /agents/placeholders). */
+  readonly placeholder: boolean;
 }
 
 function fromOwnedRow(row: OwnedRow): Owned {
@@ -57,6 +62,7 @@ function fromOwnedRow(row: OwnedRow): Owned {
     createdAt: row.createdAt,
     made: row.made === 1,
     revokedAt: row.revokedAt,
+    placeholder: row.placeholder === 1,
   };
 }
 
@@ -85,6 +91,19 @@ function retiredNameHeld(sql: SqlStorage, name: string): boolean {
   );
 }
 
+/** The owner's retired agent that had `name` (any case), placeholder or real; undefined when none. */
+function selectRetiredByName(sql: SqlStorage, name: string): Owned | undefined {
+  const row = sql
+    .exec<OwnedRow>(
+      "SELECT " +
+        OWNED_COLUMNS +
+        " FROM OwnedAgent WHERE nameLc = ? AND retiredAt IS NOT NULL ORDER BY retiredAt LIMIT 1",
+      name.toLowerCase(),
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromOwnedRow(row);
+}
+
 /** One of the owner's agents by id, made or under way, live or revoked; undefined when none. */
 function selectOwned(sql: SqlStorage, accountId: number): Owned | undefined {
   const row = sql
@@ -106,7 +125,7 @@ function insertOwned(
       .exec<OwnedRow>(
         "INSERT INTO OwnedAgent (" +
           OWNED_COLUMNS +
-          ") VALUES (?, ?, ?, ?, ?, ?, 0, NULL) RETURNING " +
+          ") VALUES (?, ?, ?, ?, ?, ?, 0, NULL, ?) RETURNING " +
           OWNED_COLUMNS,
         owned.accountId,
         owned.name,
@@ -114,6 +133,7 @@ function insertOwned(
         owned.displayName,
         owned.creatorId,
         owned.createdAt,
+        owned.placeholder ? 1 : 0,
       )
       .one(),
   );
@@ -127,6 +147,28 @@ function deleteUnmade(sql: SqlStorage, accountId: number): void {
       accountId,
     )
     .toArray();
+}
+
+/**
+ * A placeholder is constructed: made, and retired as of `at` (its name held for good, as a retired
+ * agent's is). It never counts among the owner's live agents. Undefined when it was made already.
+ */
+function markPlaceholderMade(
+  sql: SqlStorage,
+  accountId: number,
+  at: number,
+): Owned | undefined {
+  const row = sql
+    .exec<OwnedRow>(
+      "UPDATE OwnedAgent SET made = 1, retiredAt = ?, markedAt = ? " +
+        "WHERE accountId = ? AND made = 0 AND placeholder = 1 RETURNING " +
+        OWNED_COLUMNS,
+      at,
+      at,
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromOwnedRow(row);
 }
 
 function markMade(sql: SqlStorage, accountId: number): Owned | undefined {
@@ -544,6 +586,37 @@ function selectHeads(
 }
 
 /**
+ * Each of these agents' chains as this owner's record has it: its creator, its creator's, and so on
+ * up through this owner's agents to the first account that isn't one, nearest first. Only made agents,
+ * retired or not, answer: an id this owner doesn't hold, or one half-made, is left out. Each move keeps
+ * `creatorId` current (markListed), so this is the agent's own AgentTree chain. Bounded by the
+ * deepest chain (MAX_CLAIMS_CHAIN).
+ */
+function selectChains(
+  sql: SqlStorage,
+  ids: readonly number[],
+): ReadonlyMap<number, readonly number[]> {
+  const rows = sql
+    .exec<{ id: number; upId: number; depth: number }>(
+      "WITH RECURSIVE Up (id, upId, depth) AS (" +
+        "SELECT accountId, creatorId, 1 FROM OwnedAgent WHERE made = 1 AND accountId IN (SELECT value FROM json_each(?)) " +
+        "UNION ALL SELECT Up.id, o.creatorId, Up.depth + 1 FROM Up JOIN OwnedAgent o ON o.accountId = Up.upId " +
+        "WHERE Up.depth < ?) " +
+        "SELECT id, upId, depth FROM Up ORDER BY id, depth",
+      JSON.stringify(ids),
+      MAX_CLAIMS_CHAIN,
+    )
+    .toArray();
+  const chains = new Map<number, number[]>();
+  for (const { id, upId } of rows) {
+    const chain = chains.get(id);
+    if (chain === undefined) chains.set(id, [upId]);
+    else chain.push(upId);
+  }
+  return chains;
+}
+
+/**
  * The live agents whose chains `headId` heads, nearest first, then by name: `limit` of their names,
  * and how many there are.
  */
@@ -569,9 +642,12 @@ function selectHeadedBy(
 }
 
 export {
+  selectChains,
   selectHeads,
   selectHeadedBy,
   retiredNameHeld,
+  selectRetiredByName,
+  markPlaceholderMade,
   agentsMigrations as migrations,
   putMemberLeft,
   selectMemberLeft,

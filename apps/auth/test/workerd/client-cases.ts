@@ -129,6 +129,22 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
         sent,
       ),
   },
+  aLeakedHashThatNamesNothingIsCounted: {
+    f: CredentialF.aLeakedHashThatNamesNothingIsCounted,
+    call: (sent) =>
+      CALLS["POST /credential/leaked"](
+        CredentialF.aLeakedHashThatNamesNothingIsCounted,
+        sent,
+      ),
+  },
+  repoEndsLeakedCredentialsThroughAuthService: {
+    f: CredentialF.repoEndsLeakedCredentialsThroughAuthService,
+    call: (sent) =>
+      CALLS["POST /service/credential/leaked"](
+        CredentialF.repoEndsLeakedCredentialsThroughAuthService,
+        sent,
+      ),
+  },
   gitVerifiesAPersonalTokenThroughAuthService: {
     f: CredentialF.gitVerifiesAPersonalTokenThroughAuthService,
     call: (sent) =>
@@ -639,6 +655,11 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.rebuild,
     call: (sent) => CALLS["POST /agents/restore"](AgentsF.rebuild, sent),
   },
+  placeholder: {
+    f: AgentsF.placeholder,
+    call: (sent) =>
+      CALLS["POST /agents/placeholders"](AgentsF.placeholder, sent),
+  },
   list: {
     f: AgentsF.list,
     call: (sent) => CALLS["GET /agents"](AgentsF.list, sent),
@@ -785,6 +806,23 @@ const CLAUDE_CASES: Readonly<Record<keyof typeof ClaudeF, Case>> = {
     f: ClaudeF.remove,
     call: (sent) => CALLS["DELETE /claude-key"](ClaudeF.remove, sent),
   },
+  loginAsk: {
+    f: ClaudeF.loginAsk,
+    call: (sent) => CALLS["POST /claude-login"](ClaudeF.loginAsk, sent),
+  },
+  loginPut: {
+    f: ClaudeF.loginPut,
+    call: (sent) => CALLS["PUT /claude-login"](ClaudeF.loginPut, sent),
+  },
+  loginRenew: {
+    f: ClaudeF.loginRenew,
+    call: (sent) => CALLS["POST /claude-login/lease"](ClaudeF.loginRenew, sent),
+  },
+  loginRelease: {
+    f: ClaudeF.loginRelease,
+    call: (sent) =>
+      CALLS["DELETE /claude-login/lease"](ClaudeF.loginRelease, sent),
+  },
   spend: {
     f: ClaudeF.spend,
     call: (sent) => CALLS["POST /claude/spend"](ClaudeF.spend, sent),
@@ -823,6 +861,14 @@ const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
   moved: {
     f: SessionF.moved,
     call: (sent) => CALLS["POST /session/moved"](SessionF.moved, sent),
+  },
+  removed: {
+    f: SessionF.removed,
+    call: (sent) => CALLS["POST /session/removed"](SessionF.removed, sent),
+  },
+  removeStranger: {
+    f: SessionF.removeStranger,
+    call: (sent) => CALLS["POST /remove"](SessionF.removeStranger, sent),
   },
   disk: {
     f: SessionF.disk,

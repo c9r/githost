@@ -34,6 +34,7 @@ import * as JobsOps from "../packs/jobs-ops.ts";
 import * as AuditBypass from "../audit/audit-bypass.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { visibleAmong } from "../packs/readable-ops.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
@@ -260,6 +261,12 @@ async function queuePathsRefusal(
   return pathsRefusal(access, gate, pre, borrowed);
 }
 
+/** Whether every one of `oids` is a root a clone may reach already (readable-ops visibleAmong). */
+function roots(access: Repo.ContextAccess, oids: readonly string[]): boolean {
+  const among = visibleAmong(access.context, oids);
+  return oids.every((o) => among.has(o));
+}
+
 /** A git identity for an account: its login, and the host's noreply address with its id. */
 function identityOf(
   login: string,
@@ -483,6 +490,13 @@ async function engineMerge(
     },
   );
   if (!r.ok) {
+    const leaked = Leaked.foundIn(r.detail);
+    if (leaked !== null)
+      return refused(
+        422,
+        "credentials",
+        (await Leaked.refusal(access, leaked, "a merge")).message,
+      );
     return refused(
       r.status === 422 || r.status === 409 ? r.status : 503,
       "unavailable",
@@ -589,6 +603,12 @@ function apply(
       },
       reason: "merge",
       session: null,
+      // Made from its base's and its head's trees alone: when a clone may reach both, it reaches
+      // into no hidden pack. Not a fork's head, which isn't this repository's root (its carried
+      // objects were looked for in every listed pack, hidden ones too).
+      ...(roots(access, [tip ?? ZERO_OID, pre.head])
+        ? { visibleOnly: true }
+        : {}),
     };
     // Judged by a registration another write has replaced since: go again.
     if (hooks !== null && !PushHooksOps.judgedByCurrent(sql, hooks))
@@ -653,6 +673,7 @@ function apply(
           "push",
           fullRef(pre.baseRef),
         );
+      if (made.method === "squash") ProvenanceSql.markSquashed(sql, made.oid);
       RefsOps.recordPushed(
         access,
         { ref: fullRef(pre.baseRef), old: tip ?? ZERO_OID, new: made.oid },
@@ -829,9 +850,14 @@ async function queueGroup(
         message: r.message,
       });
     }
+    const leaked = Leaked.foundIn(r.detail);
+    const credentials =
+      leaked === null
+        ? null
+        : (await Leaked.refusal(access, leaked, "a merge")).message;
     return end(
-      { ok: false, failed: r.message },
-      "merge refused",
+      { ok: false, failed: credentials ?? r.message },
+      credentials !== null ? "githost credentials found" : "merge refused",
     );
   }
   const out = r.value;
@@ -914,7 +940,13 @@ async function queueGroup(
       },
       at,
     );
-    return { ok: true, oid: out.oid };
+    return {
+      ok: true,
+      oid: out.oid,
+      login: logins.get(by) ?? null,
+      // A fork's head carried what it lacks here, looked for in every listed pack, hidden ones too.
+      ...(fork ? {} : { from: [ask.onto, ask.head] }),
+    };
   });
 }
 
@@ -985,6 +1017,11 @@ async function queuePrepareLand(
   return { ok: true, acting, bypass: answer.bypass !== null };
 }
 
+/** What a landing's prepare kept for `ask`, let go of when it won't apply (QueuePath.forgetLand). */
+function queueForgetLand(ask: QueuePath.LandAsk): void {
+  landing.delete(landingKey(ask));
+}
+
 /**
  * A landing's apply, inside the queue's transaction: the base from the group's base to its head
  * (RefsOps.apply, the one door), the pull merged as the enqueuer, its head deleted when the
@@ -1030,6 +1067,7 @@ function queueApplyLand(
     "push",
     fullRef(ask.base),
   );
+  if (ask.method === "squash") ProvenanceSql.markSquashed(sql, ask.groupHead);
   // Before the push is recorded, as every other landing does: its own `push` hooks hear it.
   const pull = PullsSql.selectRow(sql, ask.number);
   if (hooks !== null)
@@ -1067,7 +1105,8 @@ function queueApplyLand(
 function queueWriteRefs(
   access: Repo.ContextAccess,
   writes: readonly QueuePath.RefWrite[],
-  by: Repo.Actor,
+  act: Acts.Def,
+  from?: readonly Repo.Oid[],
 ): void {
   if (writes.length === 0) return;
   const results = RefsOps.apply(
@@ -1079,10 +1118,14 @@ function queueWriteRefs(
       forced: true,
     })),
     {
-      by,
-      kind: by.ownerId === null ? "user" : "agent",
+      act,
       reason: "queue",
       session: null,
+      // A group made from its `onto` and a head here alone, both roots a clone reaches still: as a
+      // pull's merge (mergePull), it reaches into no hidden pack.
+      ...(from !== undefined && roots(access, from)
+        ? { visibleOnly: true }
+        : {}),
     },
     Date.now(),
     true,
@@ -1095,6 +1138,7 @@ function queueWriteRefs(
 export type { MergeAs as As };
 export {
   queueApplyLand,
+  queueForgetLand,
   queueGroup,
   queuePrepareLand,
   queueWriteRefs,

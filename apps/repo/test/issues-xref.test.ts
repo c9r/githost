@@ -421,6 +421,7 @@ describe("cross-references: into the target", () => {
             state: null,
             draft: null,
             mergedAt: null,
+            closedAt: null,
             // Kept with the event, so whoever reads the issue meets what it said, not only where.
             sentence: "Needs acme/self#1.",
           },
