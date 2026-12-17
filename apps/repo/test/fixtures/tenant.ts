@@ -729,8 +729,9 @@ const TENANT_FIXTURES = {
     answer: {
       members: [ACCOUNTS.person, ACCOUNTS.member],
       owners: [ACCOUNTS.person],
+      caller: null,
     },
-    match: ["members", "owners"],
+    match: ["members", "owners", "caller"],
   } satisfies Fixture<Reach.WhichBody, Reach.WhichAnswer>,
   accountPagesTheOrgsOwners: {
     name: "Account pages the org's owners, to deliver its notice",

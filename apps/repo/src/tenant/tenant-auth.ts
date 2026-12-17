@@ -5,6 +5,7 @@
 // claims): an admin's action on repo's state arrives as auth's service claim for purpose `admin`.
 import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
 import type * as Directory from "./directory/directory.ts";
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../repo/mint.ts";
 import { noGrant, storedGrant } from "./reach/reach-grant.ts";
@@ -89,9 +90,15 @@ function isOwner(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
 }
 
 /**
- * The owner, or any member of the org: who may read the Tenant's people and teams. An agent is inside
- * an org only as its role is judged: it, everyone in its chain and its person are each members, and
- * its grant and token read every repository, so one narrowed to some doesn't read who's here.
+ * The owner, or any member of the org: who may read the Tenant's people and teams, a member's view.
+ * An agent is inside an org when its grant and token read every repository (so one narrowed to some
+ * doesn't read who's here; a retired or revoked agent's grant reads nothing) and it belongs: the org
+ * owns it, or its owner is a person who is an active member now (#64, rev-auth's rule). Every agent
+ * in its chain has its owner (auth: an agent makes agents for its own owner only), so the owner
+ * answers for the chain's agents; each person in a person's agent's chain (the top) must be an
+ * active member too, while a person at the top of an org's chain needn't still be. An agent that is
+ * itself a member, with everyone in its chain and its person, is inside as before. Read at the
+ * call from this Tenant's rows, never cached.
  */
 function isInside(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
   if (isOwner(access, p)) return true;
@@ -99,12 +106,28 @@ function isInside(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
   if (t.kind === "User") return p.kind === "agent" && p.owner === t.tenantId;
   const { sql } = access.context;
   if (p.kind !== "agent") return ReachSql.selectMember(sql, p.id) !== undefined;
-  const owner = p.owner === null || p.owner === t.tenantId ? [] : [p.owner];
-  return (
-    [p.id, ...p.chain, ...owner].every(
-      (id) => ReachSql.selectMember(sql, id) !== undefined,
-    ) && refusalWithin(access, p, null, "metadata", "read") === null
-  );
+  if (refusalWithin(access, p, null, "metadata", "read") !== null) return false;
+  const member = (id: number): boolean =>
+    ReachSql.selectMember(sql, id) !== undefined;
+  const belongs =
+    p.owner === t.tenantId ||
+    (p.owner !== null &&
+      member(p.owner) &&
+      p.chain.every((id) => isAgentId(id) || member(id)));
+  if (belongs) return true;
+  const owner = p.owner === null ? [] : [p.owner];
+  return [p.id, ...p.chain, ...owner].every(member);
+}
+
+/**
+ * How a principal inside stands here: "owner" by its own row (isOwner), else "member". What the
+ * members routes tell a caller of itself, so rest needn't find an agent among the member rows.
+ */
+function standingOf(
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+): "owner" | "member" {
+  return isOwner(access, p) ? "owner" : "member";
 }
 
 /**
@@ -403,6 +426,7 @@ export {
   heldGrant,
   homeGrant,
   isInside,
+  standingOf,
   rankWithin,
   reposWithin,
   refusalWithin,

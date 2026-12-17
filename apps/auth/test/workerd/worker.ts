@@ -90,6 +90,8 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       return Response.json({
         members: asked.filter((id) => members.includes(Number(id))),
         owners: asked.filter((id) => owners.includes(Number(id))),
+        // auth asks as a service: no caller of its own.
+        caller: null,
       });
     }
     // Where an agent was given a saved key, as its home answers it, from what a test stored (`keyed`: the

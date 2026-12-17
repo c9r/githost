@@ -369,6 +369,13 @@ void describe("CI on serve:system, the real runner", () => {
       git(other, "fetch", "-q", "--depth", "1", withToken(base), forkOnly),
       /not our ref/,
     );
+    // Whole as well as shallow: a fetch with no depth goes another way to the engine.
+    const whole = join(tmp, "ci-other-whole");
+    await git(tmp, "init", "-q", whole);
+    await rejects(
+      git(whole, "fetch", "-q", withToken(base), forkOnly),
+      /not our ref/,
+    );
   });
 
   void it("fails a push's run, saying why, when the runner has no sandbox", async (t) => {
