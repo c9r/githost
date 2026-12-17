@@ -1131,6 +1131,66 @@ fn on_tmpfs(p: &Path) -> bool {
     }
 }
 
+/// Where Claude Code keeps its conversations: `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`.
+fn claude_projects() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude")
+        })
+        .join("projects")
+}
+
+/// The folder name Claude Code gives a working directory's conversations: each character that
+/// isn't a letter or digit made `-` (a long one is also truncated and hashed, which `project_dir`
+/// covers by the known file's folder).
+fn project_name(workdir: &Path) -> String {
+    workdir
+        .display()
+        .to_string()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// The newest write, in seconds since the epoch, to any conversation file in `dir` or a folder in
+/// it (a conversation's subagents write beside it), or None when there's none to see.
+fn newest_write(dir: &Path) -> Option<i64> {
+    let secs = |p: &Path| {
+        std::fs::metadata(p)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+    };
+    let mut newest: Option<i64> = None;
+    let mut look = |p: &Path| {
+        if p.extension().is_some_and(|e| e == "jsonl")
+            && let Some(t) = secs(p)
+        {
+            newest = Some(newest.map_or(t, |n| n.max(t)));
+        }
+    };
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            for inner in std::fs::read_dir(&p).into_iter().flatten().flatten() {
+                let q = inner.path();
+                if q.is_dir() {
+                    for deep in std::fs::read_dir(&q).into_iter().flatten().flatten() {
+                        look(&deep.path());
+                    }
+                } else {
+                    look(&q);
+                }
+            }
+        } else {
+            look(&p);
+        }
+    }
+    newest
+}
+
 /// How githost's plugin answers in the model's place once the agent's budget is spent
 /// (plugins/githost/hooks/register.ts, SPENT): the turn ends with it.
 const BUDGET_SPENT: &str = "This agent's budget is spent";
@@ -3905,8 +3965,14 @@ impl Runner {
                     && !beginning
                     && row
                         .map(|r| {
-                            let quiet = self.quiet_for(&s);
-                            let after = self.cfg.idle_sleep_secs as i64;
+                            let (quiet, seen) = self.quiet_for(&s);
+                            // Unable to see where the session writes, it can't tell idle from busy:
+                            // it waits the long bound rather than sleep one mid-conversation.
+                            let after = if seen {
+                                self.cfg.idle_sleep_secs as i64
+                            } else {
+                                (self.cfg.idle_sleep_secs as i64).max(crate::harness::WAITING_SECS)
+                            };
                             // Held at its budget: Claude Code can still list it as working, which
                             // would keep it up (and its container's minutes going) WAITING_SECS.
                             r.may_sleep(quiet, after)
@@ -4169,27 +4235,33 @@ impl Runner {
 
     // ---- transcripts ----
 
-    /// Seconds since the session last did anything: its transcript's last write, or its launch
-    /// or wake, whichever is later.
-    fn quiet_for(&self, s: &Session) -> i64 {
-        let wrote = self
+    /// Seconds since the session last did anything, and whether its writes could be seen at all.
+    /// Its last write is the newest conversation file in its own project folder, not the one file
+    /// githostd last knew the id of: a respawn, a resume that continues as a copy, or a turn from the
+    /// Claude app under Remote Control can write a file under an id githostd hasn't recorded, and
+    /// an older file's time read as the session's made one that had just answered look long idle
+    /// (#145, the lead put to sleep mid-conversation). Its launch or wake counts too.
+    fn quiet_for(&self, s: &Session) -> (i64, bool) {
+        let wrote = self.project_dir(s).and_then(|d| newest_write(&d));
+        let last = wrote.unwrap_or(0).max(s.woken).max(s.started);
+        (now() - last, wrote.is_some())
+    }
+
+    /// The folder Claude Code keeps this session's conversations in: the known file's folder, or
+    /// the one named for its working directory.
+    fn project_dir(&self, s: &Session) -> Option<PathBuf> {
+        if let Some(dir) = self
             .transcript_path(s)
-            .and_then(|p| std::fs::metadata(p).ok())
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        let last = wrote.max(s.woken).max(s.started);
-        now() - last
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+        {
+            return Some(dir);
+        }
+        let dir = claude_projects().join(project_name(&s.workdir));
+        dir.is_dir().then_some(dir)
     }
 
     fn transcript_path(&self, s: &Session) -> Option<PathBuf> {
-        let base = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".claude")
-            });
-        let projects = base.join("projects");
+        let projects = claude_projects();
         let copied = self.with_state(|st| st.copied_from.clone());
         // The copy's own file once it has one; until then, what it copied (a few copies deep, at most).
         let mut id = s.native.session_id.clone();
@@ -4204,13 +4276,7 @@ impl Runner {
 
     fn conversation_file(projects: &Path, id: &str, workdir: &Path) -> Option<PathBuf> {
         let file = format!("{id}.jsonl");
-        let cwd: String = workdir
-            .display()
-            .to_string()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect();
-        let p = projects.join(&cwd).join(&file);
+        let p = projects.join(project_name(workdir)).join(&file);
         if p.exists() {
             return Some(p);
         }
@@ -4662,6 +4728,34 @@ fn goal_line(g: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_is_as_recent_as_the_newest_conversation_in_its_folder_not_the_file_it_last_knew() {
+        let d = std::env::temp_dir().join(format!("githostd-newest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("sub/subagents")).unwrap();
+        let at = |p: &Path, secs: u64| {
+            std::fs::write(p, b"{}\n").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs))
+                .unwrap();
+        };
+        // Nothing written: nothing seen, so the sweep can't call it idle on this alone.
+        assert_eq!(newest_write(&d), None);
+        assert_eq!(newest_write(&d.join("missing")), None);
+        // The file githostd knew (old), and the one a respawn or the app's turn wrote (new).
+        at(&d.join("known.jsonl"), 1_000);
+        at(&d.join("respawned.jsonl"), 5_000);
+        at(&d.join("notes.txt"), 9_000);
+        assert_eq!(newest_write(&d), Some(5_000));
+        // A subagent's file counts too.
+        at(&d.join("sub/subagents/a.jsonl"), 7_000);
+        assert_eq!(newest_write(&d), Some(7_000));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn a_codespace_runs_in_its_goal_repositorys_clone() {

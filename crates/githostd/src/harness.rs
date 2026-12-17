@@ -90,7 +90,7 @@ impl Row {
 }
 
 /// How long a session that isn't in a turn, but is read as still waiting on something, is left up.
-const WAITING_SECS: i64 = 30 * 60;
+pub const WAITING_SECS: i64 = 30 * 60;
 
 pub struct Claude {
     pub program: String,
