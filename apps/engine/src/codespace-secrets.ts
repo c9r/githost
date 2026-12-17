@@ -17,6 +17,7 @@
 import { refusedName } from "@githost/lib/key-names";
 import { openBox } from "@githost/lib/sealed-box";
 import * as AgentGithost from "./agent-githost.ts";
+import * as AgentKeys from "./agent-keys.ts";
 
 /** The names that take Remote Control's place in Claude Code, so a container under it never has them. */
 const NOT_UNDER_REMOTE_CONTROL: ReadonlySet<string> = new Set([
@@ -36,9 +37,25 @@ const STANDARD_NAMES: ReadonlySet<string> = new Set([
   "CLAUDE_CODE_OAUTH_TOKEN",
 ]);
 
-/** Why a secret's name can't be a variable in the container, or null when it can. */
-const refused = (name: string): string | null =>
-  STANDARD_NAMES.has(name) ? null : refusedName(name);
+/** A variable's name as GitHub takes a secret's: letters, digits and `_`, not starting with a digit. */
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Why a secret's name can't be a variable in the container, or null when it can. The third layer, after the
+ * store's PUT and githostd (rev-auth): a name of no variable's shape; githost's own (GITHOST_…, GITHOSTD_…, and
+ * whatever agentStart sets, which is all GITHOST_…); CLAUDE_ENV_FILE, where githostd puts the agent's commands'
+ * variables; a variable the key door sets for trust (agent-keys.ts TRUST_ENV), whether or not this start has
+ * keys; and lib's list of what programs read for something else, but for the three standard Claude names.
+ * A saved key's stand-in keeps its name too (besides, below).
+ */
+function refused(name: string): string | null {
+  if (!NAME.test(name)) return "not a variable's name";
+  if (name.startsWith("GITHOST_") || name.startsWith("GITHOSTD_"))
+    return "githost's own";
+  if (name === "CLAUDE_ENV_FILE") return "githostd's own";
+  if (name in AgentKeys.TRUST_ENV) return "the key door's own";
+  return STANDARD_NAMES.has(name) ? null : refusedName(name);
+}
 
 /** What a box is sealed for: as repo's codespaces.ts boxContext (the engine depends on lib only). */
 const boxContext = (scope: string, name: string): string =>

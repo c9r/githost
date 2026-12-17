@@ -12,6 +12,7 @@ import {
   construct,
   makeWorld,
   principalSeal,
+  send,
   serviceSeal,
   stubOf,
 } from "./replay.ts";
@@ -37,6 +38,9 @@ async function world(): Promise<void> {
     { agentId: ACCOUNTS.agent, by: ACCOUNTS.person, runner: null },
   );
   expect(picked.status).toBe(200);
+  // Its session, open: what the start's answer reads its goal from.
+  const started = await send(SESSION_FIXTURES.start);
+  expect(started.status, JSON.stringify(started.body)).toBe(202);
 }
 
 async function call(
@@ -108,9 +112,9 @@ describe("POST /runner/start-secrets", () => {
     await runInDurableObject(stubOf("agent"), (_i, state) => {
       StopSql.putMark(state.storage.sql, ACCOUNTS.agent, {
         at: 1,
-        by: { accountId: ACCOUNTS.person, kind: "person" },
+        by: { id: ACCOUNTS.person, login: "mona", rank: "owner" },
         why: "test",
-      } as never);
+      });
     });
     expect((await ask()).status).toBe(404);
     await world();

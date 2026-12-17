@@ -185,10 +185,28 @@ void describe("CodespaceSecrets.forStart", () => {
       await entry("GITHOST_URL", "r12", "https://made-up.example"),
       await entry("ANTHROPIC_BASE_URL", "r12", "https://made-up.example"),
       await entry("CLAUDE_CONFIG_DIR", "r12", "/tmp/made-up"),
+      await entry("CLAUDE_ENV_FILE", "r12", "/tmp/made-up"),
+      await entry("GITHOSTD_TOKEN", "r12", "made-up"),
+      await entry("GITHOST_PASS_ENV", "r12", "LD_PRELOAD"),
+      await entry("GITHOST_SECRET_ENV", "r12", "PATH"),
+      await entry("NODE_EXTRA_CA_CERTS", "r12", "/tmp/made-up.pem"),
+      await entry("REQUESTS_CA_BUNDLE", "r12", "/tmp/made-up.pem"),
+      await entry("BAD-NAME", "r12", "made-up"),
+      await entry("1ST", "r12", "made-up"),
+      await entry("WITH SPACE", "r12", "made-up"),
     ];
     const { githost } = githostWith(() => answered(secrets));
     const got = await CodespaceSecrets.forStart(githost, OF, OPENS);
     assert.deepEqual(got.env, {});
+    const all = logged.join("\n");
+    for (const name of [
+      "CLAUDE_ENV_FILE",
+      "GITHOSTD_TOKEN",
+      "NODE_EXTRA_CA_CERTS",
+      "BAD-NAME",
+    ])
+      assert.ok(all.includes(name), name);
+    assert.doesNotMatch(all, /made-up/);
   });
 
   void it("starts without secrets when api doesn't answer, and logs no value", async () => {
