@@ -8,7 +8,8 @@ import { JOIN_ERRORS, claimInProgress, joinPending, noSignInInfo, shownAs } from
 
 // Nobody's provider answer is waiting (signed out, expired, or come here by hand): there's no
 // username to choose, so start at sign-in.
-if (!joinPending(Astro.cookies)) return Astro.redirect("/signin", 303);
+// Signed in already, they have an account: sign-in's signed-in sheet says so, as an answer to joining.
+if (!joinPending(Astro.cookies)) return Astro.redirect(Astro.locals.me !== null ? "/signin?join=1" : "/signin", 303);
 
 const q = Astro.url.searchParams;
 const login = (q.get("login") ?? "").slice(0, 39);
