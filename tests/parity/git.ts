@@ -2881,7 +2881,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:373",
     check:
       "enqueue refuses a revoked runner, and an agent whose owner isn't the runner's owner.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:44",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:48",
     anchor:
       'if (r.revokedAt !== null) return refuse("revoked", "This runner was removed");',
     status: "same",
@@ -2893,7 +2893,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/runners/runner-queue-sql.ts:382",
     check: "at most MAX_OPEN_JOBS (1000) open jobs per runner.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:50",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:54",
     anchor: "if (!ends && JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)",
     status: "different",
     how: "[G-ci-74] A stop or retire is never refused for a full queue, so a full one can't keep an agent running.",
@@ -2917,7 +2917,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:456",
     check:
       "take: a revoked runner gets nothing; start/wake wait for room under capacity.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:196",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:202",
     anchor: "const room = context.entity.capacity - JobsSql.busy(sql);",
     status: "same",
     how: "[G-ci-76] Same: take gives a revoked runner nothing, and starts and wakes wait for room under the capacity. Both are current now that the settings pages write them to the queue (the G-240 and G-241 rows).",
@@ -2928,7 +2928,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/runners/runner-queue-sql.ts:491",
     check: "a job whose lease lapsed MAX_TRIES (10) times fails.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:183",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:189",
     anchor: "for (const dead of JobsSql.selectDead(sql, now))",
     status: "same",
     how: "[G-ci-77] ",
@@ -2939,7 +2939,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:246",
     check: "`wait` is 0..WAIT_MAX_S (50 s)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:509",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:517",
     anchor: "const pair = new WebSocketPair();",
     status: "different",
     how: "[G-ci-78] Moot and as strong: the system doesn't long-poll; a take returns at once and the runner waits on a hibernatable WebSocket, so there's no wait to bound.",
@@ -2951,7 +2951,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:217",
     check:
       "a runner reaches only its own queue (the queue named by its verified credential)",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:466",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:474",
     anchor:
       "requireRunner(opened: OpenedClaims | undefined, live: boolean): void {",
     status: "same",
@@ -2964,7 +2964,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/api/agents.ts:234",
     check:
       "Main's RunnerQueue methods are reached only from the runners routes (a person, or an org owner) and the sessions routes (mayRun), so an agent can't enqueue, revoke or resize a runner's queue directly.",
-    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:450",
+    system: "apps/repo/src/runner-queue/runner-queue-domain.ts:458",
     anchor: 'if (c?.kind === "user") {',
     status: "same",
     how: "RunnerQueue's owner check admits only a person: the row's owner, or an owner of the org on the row. An agent's seal gets 404 at construct, revoke, capacity and POST /jobs, even its owner's agent, as at auth's runner routes. Stops and starts reach the queue only through auth's session and wake seals, after mayRun there, or through repo's dispatch. Tested in runner-queue-domain.test.ts (\"never an agent\").",
@@ -2976,7 +2976,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:84",
     check:
       "a job result's strings are capped (native_id 200, workdir 1000, error 2000, why 500, kept repo/ref 300, sha 64, notes 3×300, swept command 500); kept and swept are cut to 50.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:313",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:345",
     anchor: 'error: cutStr(body, "error", MAX_ERROR),',
     status: "same",
     how: "[G-ci-81] main's per-field numbers: native_id 200, workdir 1000, repo/ref 300, sha 64, reclaimed path 1000, kept/swept 50; error 2000, why 500, notes 3×300 and command 500 are cut as main kept them. Ours refuses an identifier past its cap (400) where main dropped it: stricter, never storing more.",
@@ -2988,7 +2988,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:158",
     check:
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:376",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:409",
     anchor: "!upTo(MAX_SESSION)(s.session) ||",
     status: "same",
     how: "[G-ci-82] ≤200 sessions and ≤500 folders (413); session id ≤64 and agent ≤100, and a folder's bytes ≥ 0, else refused, as main; a session's why is cut to 500.",
@@ -3000,7 +3000,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:254",
     check:
       "ack: a job id is 16 hex characters, and only this queue's jobs; else 404.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:333",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:343",
     anchor: "const j = JobsSql.selectJob(context.sql, id);",
     status: "same",
     how: "[G-ci-83] ",
@@ -3011,7 +3011,7 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/runners/runner-api.ts:264",
     check: "state is running or asleep, for a session on this runner.",
-    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:335",
+    system: "apps/repo/src/runner-queue/runner-queue-parse.ts:368",
     anchor: "function parseState(body: Json): StateBody {",
     status: "same",
     how: "[G-ci-84] ",

@@ -44,6 +44,7 @@ import * as BootSql from "./boot/boot-sql.ts";
 import * as JobsOps from "./jobs/jobs-ops.ts";
 import * as JobsSql from "./jobs/jobs-sql.ts";
 import * as UntakenActor from "./jobs/untaken-actor.ts";
+import * as AnswerActor from "./jobs/answer-actor.ts";
 import * as DiskOps from "./disk/disk-ops.ts";
 import * as OutboxActor from "./outbox/outbox-actor.ts";
 import * as OutboxSql from "./outbox/outbox-sql.ts";
@@ -71,7 +72,8 @@ type RunnerQueueMessage =
   | OutboxActor.Message
   | BootActor.Message
   | ForgetActor.Message
-  | UntakenActor.Message;
+  | UntakenActor.Message
+  | AnswerActor.Message;
 
 async function receive(
   access: Queue.ReceiveAccess<Ctx.Context>,
@@ -86,6 +88,8 @@ async function receive(
       return ForgetActor.receive(access, message);
     case "jobs/untaken":
       return UntakenActor.receive(access, message);
+    case "jobs/answer":
+      return AnswerActor.receive(access, message);
     default:
       throw new Error(
         "Unknown actor-queue message: " + JSON.stringify(message),
@@ -98,6 +102,7 @@ const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...BootActor.policies,
   ...ForgetActor.policies,
   ...UntakenActor.policies,
+  ...AnswerActor.policies,
 };
 
 const json = (body: unknown, status = 200): Response =>

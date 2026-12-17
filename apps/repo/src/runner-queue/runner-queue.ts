@@ -64,6 +64,7 @@ const JOB_KINDS = [
   "stop",
   "retire",
   "resume",
+  "remove",
 ] as const;
 type JobKind = (typeof JOB_KINDS)[number];
 
@@ -130,6 +131,10 @@ interface Job {
     | undefined;
   /** Whose act queued it; none for a wake a delivery asked for. */
   readonly by?: string | undefined;
+  /** A remove's: the folder to remove, relative to the agent's folder (`<root>/<login>`), inside it. */
+  readonly path?: string | undefined;
+  /** A remove's: the account of whoever asked, who hears its answer. */
+  readonly by_id?: number | undefined;
   readonly transcripts?: false | undefined;
   /** A wake's: how its container stopped in the middle of its work, in words (boot/cut-ops.ts). */
   readonly cut?: string | undefined;
@@ -201,6 +206,8 @@ interface JobResult {
   readonly reclaimed?:
     | { readonly bytes: number; readonly path: string }
     | undefined;
+  /** A remove's: whether its saved home was saved again without the folder; false says `why`. */
+  readonly saved?: boolean | undefined;
 }
 
 const SESSION_STATES = [

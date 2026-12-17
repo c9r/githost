@@ -7,6 +7,7 @@ import type * as RunnerQueue from "../runner-queue.ts";
 import * as SessionsOps from "../sessions/sessions-ops.ts";
 import * as SessionsSql from "../sessions/sessions-sql.ts";
 import * as ForgetActor from "../boot/forget-actor.ts";
+import * as AnswerActor from "./answer-actor.ts";
 import * as JobsSql from "./jobs-sql.ts";
 
 function refuse(type: RunnerQueue.EnqueueRefusal, message: string): never {
@@ -111,7 +112,7 @@ function enqueue(
     // A retire for a session this queue has forgotten still deletes the agent's folder: the
     // session is noted again, ended, for the job to name.
     if (
-      spec.kind === "retire" &&
+      (spec.kind === "retire" || spec.kind === "remove") &&
       SessionsSql.selectSession(sql, spec.session) === undefined
     )
       SessionsSql.insertSession(sql, {
@@ -125,9 +126,14 @@ function enqueue(
     const s = SessionsSql.selectSession(sql, spec.session);
     if (s === undefined || s.agentId !== body.agentId)
       return refuse("no-session", "No such session for that agent here");
-    if (s.state === "ended" && spec.kind !== "retire")
+    // A remove is for the agent's folder, which outlives its sessions.
+    if (s.state === "ended" && spec.kind !== "retire" && spec.kind !== "remove")
       return refuse("ended", "That session has ended");
-    const waiting = JobsSql.selectWaiting(sql, spec.session, spec.kind);
+    // Each remove is its own: two for different folders are two jobs.
+    const waiting =
+      spec.kind === "remove"
+        ? undefined
+        : JobsSql.selectWaiting(sql, spec.session, spec.kind);
     if (waiting !== undefined) return { jobId: waiting };
     const untaken = ends ? JobsSql.selectUntaken(sql, spec.session) : undefined;
     if (untaken !== undefined) {
@@ -300,6 +306,10 @@ function finish(
           kept: result.kept,
         }),
       );
+      break;
+    case "remove":
+      // No session moves: whoever asked hears how it went, and the agent too.
+      AnswerActor.queueAnswer(context, j, result, now);
       break;
     case "retire":
       moved.push(

@@ -753,6 +753,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "Stop the agent, with a session or without one (its person owner, its chain, an owner of its organization, or an administrator: its organization's Tenant 1, their own Account 1). Until it's started again every token of its own may read and save its work, and nothing else. Its grant version and the stop reach its home Tenant (1) first, so it bites on the agent's next request; then RunnerQueue's stop job (1). The agents it made pass up to its creator, from its `tree/step` saga; starting it again doesn't bring them back.",
   },
   {
+    aspect: "session",
+    method: "POST",
+    path: "/remove",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 3,
+    summary:
+      "Remove a folder from the agent's home, {path} relative to its folder: whoever may stop it (StopOps.standingOf, its organization's Tenant 1), never the agent itself. A job on its newest session's runner (1), its container booted for it if none is up; answered 202 {job}, and how it went is delivered later to whoever asked and to the agent (POST /session/removed).",
+  },
+  {
     aspect: "stop",
     method: "DELETE",
     path: "/stop",
@@ -870,6 +879,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "A runner moved the session (githost-session-moved): applied if its seq is newer. A move to asleep tells the agent's Inbox (POST /asleep, 1); one asleep on its owner's Claude limit (`until`) also tells whoever made the agent (1), and its wakes wait till then.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/removed",
+    accepts: [service(["auth"], "runner-queue/moved")],
+    subrequests: 2,
+    summary:
+      "A remove job's answer (githost-session-moved's runner/removed): whoever asked is told (1), and the agent (1).",
   },
   {
     aspect: "session",

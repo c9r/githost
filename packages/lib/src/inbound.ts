@@ -129,6 +129,30 @@ interface InboundRunnerDiskMessage {
   readonly at: number;
 }
 
+/**
+ * A remove job's answer (RunnerQueue's answer-actor.ts): a folder in the agent's home removed, or
+ * not. Account tells whoever asked (`by`) and the agent.
+ */
+interface InboundRunnerRemovedMessage {
+  readonly kind: "runner/removed";
+  readonly agentId: number;
+  readonly runner: string;
+  /** The job's id: a message told twice is one answer. */
+  readonly job: string;
+  /** Whoever asked; null when it isn't known. */
+  readonly by: number | null;
+  /** The path asked for, relative to the agent's folder. */
+  readonly path: string;
+  readonly ok: boolean;
+  /** Bytes freed; null when it failed. */
+  readonly bytes: number | null;
+  /** Whether the saved home no longer has it; null when it failed. */
+  readonly saved: boolean | null;
+  /** Why the save didn't, or why it failed, in the runner's words. */
+  readonly why: string | null;
+  readonly at: number;
+}
+
 /** Someone who answers for a mod's code: a person, or an agent (one with an owner). */
 interface InboundModStartPerson {
   readonly id: number;
@@ -352,6 +376,24 @@ function isRunnerDiskMessage(v: unknown): v is InboundRunnerDiskMessage {
   );
 }
 
+/** Is `v` a remove job's answer, which auth's `githost-session-moved` consumer accepts too? */
+function isRunnerRemovedMessage(v: unknown): v is InboundRunnerRemovedMessage {
+  return (
+    isRecord(v) &&
+    v["kind"] === "runner/removed" &&
+    isId(v["agentId"]) &&
+    typeof v["runner"] === "string" &&
+    typeof v["job"] === "string" &&
+    (v["by"] === null || isId(v["by"])) &&
+    typeof v["path"] === "string" &&
+    typeof v["ok"] === "boolean" &&
+    (v["bytes"] === null || isBytes(v["bytes"])) &&
+    (v["saved"] === null || typeof v["saved"] === "boolean") &&
+    isNullableString(v["why"]) &&
+    isBytes(v["at"])
+  );
+}
+
 /** Is `v` a message auth's `githost-session-moved` consumer accepts? */
 function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
   return (
@@ -382,6 +424,7 @@ export type {
   InboundSessionState as SessionState,
   InboundKeptWork as KeptWork,
   InboundRunnerDiskMessage as RunnerDiskMessage,
+  InboundRunnerRemovedMessage as RunnerRemovedMessage,
   InboundSessionMovedMessage as SessionMovedMessage,
   InboundMemberLeftMessage as MemberLeftMessage,
   InboundUsageMetric as UsageMetric,
@@ -401,6 +444,7 @@ export {
   SESSION_STATES,
   isWakeQueueMessage,
   isRunnerDiskMessage,
+  isRunnerRemovedMessage,
   isSessionMovedMessage,
   isMemberLeftMessage,
   isUsageNoticeMessage,

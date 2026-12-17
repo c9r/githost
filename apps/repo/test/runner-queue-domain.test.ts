@@ -31,6 +31,7 @@ const A = ACCOUNTS;
 interface Fakes {
   readonly sent: Inbound.SessionMovedMessage[];
   readonly disks: Inbound.RunnerDiskMessage[];
+  readonly removed: Inbound.RunnerRemovedMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
   readonly forgets: Ctx.Boot[];
@@ -55,6 +56,7 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
   const f: Fakes = {
     sent: [],
     disks: [],
+    removed: [],
     reads: [],
     boots: [],
     forgets: [],
@@ -123,6 +125,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       async sendDisk(message) {
         if (f.failSends) throw new Error("queue unavailable");
         f.disks.push(message);
+      },
+      async sendRemoved(message) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.removed.push(message);
       },
       async orgOwners(orgId, ids) {
         f.reads.push("owners " + String(orgId));
@@ -1967,6 +1973,59 @@ describe("a container runner", () => {
     await free(0.3);
     await free(0.12);
     expect(told()).toEqual([0.14, 0.04, 0.04, 0.12]);
+  });
+
+  it("removes a folder from the agent's home, and tells its answer to whoever asked", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const job = firstJob("c-1");
+    const remove = (path: string): Promise<Response> =>
+      call(CN, "POST", "/jobs", session("session"), {
+        ...job,
+        spec: {
+          kind: "remove",
+          agent: job.spec.agent,
+          session: "c-1",
+          path,
+          by: "ann",
+          by_id: 101,
+        },
+      });
+    for (const path of ["", "/etc", ".", "./", "../x", "a/../../b", "a\0b"])
+      expect((await remove(path)).status, path).toBe(400);
+    expect((await remove("program/./.git/")).status).toBe(201);
+    await later(0);
+    const taken = await takeAs();
+    expect(taken).toMatchObject({
+      kind: "remove",
+      session: "c-1",
+      path: "program/.git",
+    });
+    await ok(CN, "POST", "/jobs/" + idOf(taken) + "/ack", seal, {
+      ok: true,
+      reclaimed: { bytes: 5_000_000_000, path: "/home/ann/program/.git" },
+      saved: false,
+      why: "disk full",
+    });
+    await later(0);
+    expect(f.removed).toEqual([
+      expect.objectContaining({
+        kind: "runner/removed",
+        agentId: 901,
+        job: idOf(taken),
+        by: 101,
+        path: "program/.git",
+        ok: true,
+        bytes: 5_000_000_000,
+        saved: false,
+        why: "disk full",
+      }),
+    ]);
+    // The session is as it was: a remove moves none.
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      sessions: [{ id: "c-1", state: "running" }],
+    });
   });
 
   it("wakes a session cut off in the middle, saying how, and gives up after three in a row", async () => {
