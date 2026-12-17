@@ -29,6 +29,7 @@ import type { R2UploadedPart } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as TranscriptLeaks from "./transcript-leaks.ts";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
@@ -204,8 +205,19 @@ async function appendTranscript(
   if (!("ok" in first)) return first;
   const ref = { accountId: context.entity.accountId, session };
   const objectKey = Transcript.partKey(ref, start, crypto.randomUUID());
-  if (length > 0)
-    await context.env.transcripts.put(objectKey, bytes, {
+  // githost's own credentials in it are redacted before it's stored (transcript-leaks.ts).
+  const scanned =
+    length > 0
+      ? await TranscriptLeaks.scanAppend(
+          access,
+          ref,
+          start,
+          new Uint8Array(bytes),
+          now,
+        )
+      : null;
+  if (scanned !== null)
+    await context.env.transcripts.put(objectKey, scanned.stored, {
       httpMetadata: { contentType: "application/x-ndjson" },
     });
   // After the put: what the record holds now decides.
@@ -236,6 +248,8 @@ async function appendTranscript(
       now,
     );
     if (dropped > 0) scheduleAfterChange(context);
+    if (scanned !== null)
+      TranscriptSql.upsertTail(context.sql, ref, start + length, scanned.tail);
     const t = transcriptOf(context, session);
     if (length > 0) noteRun(context, t);
     return { bytes: t.bytes, final: t.finalAt !== null };

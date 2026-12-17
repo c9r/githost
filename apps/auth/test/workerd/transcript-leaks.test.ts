@@ -1,0 +1,153 @@
+// githost credentials in a transcript append (src/transcript/transcript-leaks.ts): redacted before
+// they're stored; those of anyone outside the agent's chain ended at once; the agent's own and its
+// person's left working, unless one was split across appends, whose first half is stored already.
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import * as Account from "../../src/account/account.ts";
+import { AccountDomain } from "../../src/account/account-domain.ts";
+import * as SessionSql from "../../src/session/session-sql.ts";
+import { whereFor } from "../../src/transcript/transcript-leaks.ts";
+import { SESSION_FIXTURES } from "../fixtures/session.ts";
+import {
+  ACCOUNTS,
+  type Account as FixtureAccount,
+} from "../fixtures/fixture.ts";
+import {
+  makeWorld,
+  rawToken,
+  runnerSeal,
+  storeRunner,
+  stubOf,
+} from "./replay.ts";
+
+const AGENT = ACCOUNTS.agent;
+
+async function world(): Promise<void> {
+  await makeWorld(SESSION_FIXTURES.start);
+  await storeRunner("person", false);
+  await runInDurableObject(
+    env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
+    (instance) => {
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      const ref = { accountId: AGENT, id: "s1" };
+      const at = Date.now();
+      SessionSql.insert(
+        context.sql,
+        {
+          ...ref,
+          runner: "r1",
+          runnerOwnerId: ACCOUNTS.person,
+          startedBy: ACCOUNTS.person,
+          goal: null,
+          message: null,
+          renews: null,
+          resumes: null,
+          metered: false,
+        },
+        at,
+      );
+      SessionSql.move(context.sql, ref, "running", at, {});
+    },
+  );
+  const listed = await env.transcripts.list({
+    prefix: "transcripts/" + String(AGENT) + "/",
+  });
+  if (listed.objects.length > 0)
+    await env.transcripts.delete(listed.objects.map((o) => o.key));
+}
+
+async function append(start: number, text: string): Promise<void> {
+  const r = await stubOf("agent").fetch(
+    "https://auth/transcripts/s1?start=" + String(start),
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + (await runnerSeal("r1", "person")),
+      },
+      body: text,
+    },
+  );
+  expect(r.status, await r.clone().text()).toBe(200);
+  await r.body?.cancel();
+}
+
+/** Every byte stored for s1, in order. */
+async function stored(): Promise<string> {
+  const listed = await env.transcripts.list({
+    prefix: "transcripts/" + String(AGENT) + "/",
+  });
+  const parts = await Promise.all(
+    listed.objects.map(async (o) => ({
+      key: o.key,
+      text: (await (await env.transcripts.get(o.key))?.text()) ?? "",
+    })),
+  );
+  // Keys hold each part's start, zero-padded: in key order is in offset order.
+  return parts
+    .sort((a, b) => a.key.localeCompare(b.key))
+    .map((p) => p.text)
+    .join("");
+}
+
+async function verifies(as: FixtureAccount, token: string): Promise<number> {
+  const r = await stubOf(as).fetch("https://auth/verify", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ aud: ["repo"], rid: "test", meter: null }),
+  });
+  await r.body?.cancel();
+  return r.status;
+}
+
+const secretOf = (token: string): string => token.slice(4, 47);
+
+describe("a transcript append holding githost credentials", () => {
+  it("stores them redacted, ends a stranger's, and leaves the agent's person's working", async () => {
+    await world();
+    const stranger = await rawToken("admin", "personal", "admin");
+    const person = await rawToken("person", "personal", "person");
+    const line = `{"out":"ADMIN=${stranger} OWNER=${person}"}\n`;
+    await append(0, line);
+    const text = await stored();
+    expect(text.length).toBe(line.length);
+    expect(text).not.toContain(secretOf(stranger));
+    expect(text).not.toContain(secretOf(person));
+    expect(text).toContain("*".repeat(43));
+    expect(await verifies("admin", stranger)).toBe(401);
+    expect(await verifies("person", person)).toBe(200);
+  });
+
+  it("ends the agent's own token when it's split across two appends", async () => {
+    await world();
+    const own = await rawToken("agent", "personal", "agent");
+    const first = `{"out":"T=${own.slice(0, 30)}`;
+    const second = `${own.slice(30)}"}\n`;
+    await append(0, first);
+    await append(first.length, second);
+    expect(await verifies("agent", own)).toBe(401);
+    // What could still be redacted was: none of the second half's secret is stored.
+    expect(await stored()).not.toContain(own.slice(30, 47));
+  });
+
+  it("leaves the agent's own token working when it's whole in one append", async () => {
+    await world();
+    const own = await rawToken("agent", "personal", "agent");
+    await append(0, `{"out":"T=${own}"}\n`);
+    expect(await stored()).not.toContain(secretOf(own));
+    expect(await verifies("agent", own)).toBe(200);
+  });
+
+  it("names the session only to the agent's own people", () => {
+    const chain = new Set<number>([AGENT, ACCOUNTS.person]);
+    expect(whereFor(chain, ACCOUNTS.person, "s-1")).toContain("s-1");
+    const told = whereFor(chain, ACCOUNTS.admin, "s-1");
+    expect(told).not.toContain("s-1");
+    expect(told).not.toContain("your agent");
+  });
+});

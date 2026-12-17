@@ -544,6 +544,37 @@ function selectHeads(
 }
 
 /**
+ * Each of these agents' chains as this owner's record has it: its creator, its creator's, and so on
+ * up through this owner's agents to the first account that isn't one, nearest first. Only made agents,
+ * retired or not, answer: an id this owner doesn't hold, or one half-made, is left out. Each move keeps
+ * `creatorId` current (markListed), so this is the agent's own AgentTree chain. Bounded by the
+ * deepest chain (MAX_CLAIMS_CHAIN).
+ */
+function selectChains(
+  sql: SqlStorage,
+  ids: readonly number[],
+): ReadonlyMap<number, readonly number[]> {
+  const rows = sql
+    .exec<{ id: number; upId: number; depth: number }>(
+      "WITH RECURSIVE Up (id, upId, depth) AS (" +
+        "SELECT accountId, creatorId, 1 FROM OwnedAgent WHERE made = 1 AND accountId IN (SELECT value FROM json_each(?)) " +
+        "UNION ALL SELECT Up.id, o.creatorId, Up.depth + 1 FROM Up JOIN OwnedAgent o ON o.accountId = Up.upId " +
+        "WHERE Up.depth < ?) " +
+        "SELECT id, upId, depth FROM Up ORDER BY id, depth",
+      JSON.stringify(ids),
+      MAX_CLAIMS_CHAIN,
+    )
+    .toArray();
+  const chains = new Map<number, number[]>();
+  for (const { id, upId } of rows) {
+    const chain = chains.get(id);
+    if (chain === undefined) chains.set(id, [upId]);
+    else chain.push(upId);
+  }
+  return chains;
+}
+
+/**
  * The live agents whose chains `headId` heads, nearest first, then by name: `limit` of their names,
  * and how many there are.
  */
@@ -569,6 +600,7 @@ function selectHeadedBy(
 }
 
 export {
+  selectChains,
   selectHeads,
   selectHeadedBy,
   retiredNameHeld,

@@ -4981,6 +4981,43 @@ mod drop_merged_tests {
         std::fs::remove_dir_all(data).ok();
     }
 
+    /// A fork pull's head fetched from its base, with the fork's packs lent for the call: what the
+    /// lent packs hold is served only by what vouches for it. The head is the pull's, so it's served;
+    /// another of the fork's objects is judged by the base's own readable set, which no lent pack is
+    /// part of, and is refused.
+    #[test]
+    fn a_lent_pack_serves_the_head_it_was_lent_for_and_nothing_else_by_its_id() {
+        let data = std::env::temp_dir().join(format!("lent-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
+        let r = "r";
+        let id = |text: &str| gix::objs::compute_hash(gix::hash::Kind::Sha1, Kind::Blob, text.as_bytes()).unwrap();
+        put_real(&cfg, r, "r/own.pack", "the base's\n");
+        put_real(&cfg, r, "r/lent-head.pack", "the pull's head\n");
+        put_real(&cfg, r, "r/lent-other.pack", "another fork branch\n");
+        let (head, other) = (id("the pull's head\n"), id("another fork branch\n"));
+        let keys: Vec<String> = ["r/own.pack", "r/lent-head.pack", "r/lent-other.pack"].map(String::from).to_vec();
+        // As the Repo DO grants it: the base's packs fresh, the lent ones in the view alone.
+        let readable = readable::Readable { reach: None, fresh: vec!["r/own.pack".into()], ids: Vec::new() };
+        let fetch = |wants: &[ObjectId], ids: Vec<String>| {
+            let body = wants.iter().map(|w| format!("0032want {w}\n")).collect::<String>() + "00000009done\n";
+            let (cfg, keys, readable) = (cfg.clone(), keys.clone(), readable.clone());
+            asked(&body.clone(), move |req| {
+                let view = View::of(&cfg, "r", &keys).unwrap();
+                let judge = (readable::Judge::of(&cfg, "r", &view, &readable).unwrap(), ids);
+                upload_pack(&cfg, &view, "r", body.as_bytes(), false, "", None, Some(&judge), false, req)
+            })
+        };
+        // The head alone: vouched for by the pull, so nothing to judge, and served: a pack, and no
+        // refusal.
+        let (status, read) = fetch(&[head], Vec::new());
+        assert_eq!(status, 200);
+        assert!(read.as_ref().is_ok_and(|t| t.contains("PACK") && !t.contains("ERR")), "{read:?}");
+        // Beside it, another of the fork's: in a lent pack, but not the base's to serve.
+        let (_, read) = fetch(&[head, other], vec![other.to_string()]);
+        assert!(read.unwrap().contains(&format!("not our ref {other}")));
+        std::fs::remove_dir_all(data).ok();
+    }
+
     /// Back-date a file, as one an earlier process left.
     fn age(p: &Path) {
         let t = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);

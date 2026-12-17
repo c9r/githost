@@ -5,16 +5,18 @@
 //   push) for receive-pack, whose advertisement needs write. ≤ 1 subrequest (can()'s reach).
 // - `POST /git/fetch` (FetchHead → FetchPlan, or NDJSON lines to a caller that accepts them, which
 //   a full clone waiting for its cover is told it waits by: packs/cover-ops.ts): S(git, fetch) and
-//   read; the plan and its pack grant (git-fetch.ts). The wait makes no call, however long. ≤ 1 subrequest (can()'s reach), or for a fork pull's own run, which needs none,
-//   ≤ 3 (ci-checkout.ts): whether this repository holds the wants no ref is at, the head's loan of
-//   its packs, and when that's refused, whether this repository holds the run's commit.
+//   read; the plan and its pack grant (git-fetch.ts). The wait makes no call, however long. ≤ 1 subrequest (can()'s reach), and one
+//   loan for each fork pull head it wants, ≤ MAX_LENT (git-fetch.ts); or for a fork pull's own run,
+//   which needs no reach, ≤ 3 (ci-checkout.ts): whether this repository holds the wants no ref is
+//   at, the head's loan of its packs, and when that's refused, whether this repository holds the
+//   run's commit.
 // - `POST /git/receive/start` (ReceiveStart → ReceiveStarted) and `POST /git/receive/commit`
 //   (ReceiveCommit → {report}): S(git, push), a push's two halves (git-receive.ts). Start ≤ 2 (the
 //   reach, the reservation); commit 0 (its settle goes by queue).
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
-import { borrowedByRun } from "../ci/ci-checkout.ts";
+import { borrowedByRun, isJobs } from "../ci/ci-checkout.ts";
 import type { Env } from "../cloudflare.ts";
 import type {
   FetchHead,
@@ -147,6 +149,8 @@ async function fetchPlan(
     subjectOf(access).accountId,
     borrowed,
     canWait,
+    // A job's fork commits are its run's alone (ci-checkout.ts): a pull_request_target job's never.
+    !isJobs(access),
   );
 }
 
@@ -301,6 +305,7 @@ async function refs(
       entity.repoId,
       req.refPrefixes,
       req.peel,
+      !push,
     ),
     capabilities: push ? [...RECEIVE_CAPABILITIES] : [],
   };
