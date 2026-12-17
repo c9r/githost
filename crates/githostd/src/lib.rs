@@ -17,5 +17,8 @@ pub mod secrets;
 pub mod session_env;
 pub mod sweep;
 pub mod trust;
+pub mod tunnel;
+pub mod tunnel_grpc;
+pub mod tunnel_sshd;
 pub mod util;
 pub mod web_door;

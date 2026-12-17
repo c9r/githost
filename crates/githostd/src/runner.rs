@@ -1432,6 +1432,8 @@ impl Runner {
         ) else {
             return;
         };
+        // What an earlier githostd's tunnels left (tunnel_sshd.rs): their sshds died with it.
+        crate::tunnel_sshd::sweep();
         match crate::machine_door::serve(door.clone(), crate::machine_door::PORT) {
             Ok(_) => *self.machine_door.lock().unwrap() = Some(door),
             Err(e) => {

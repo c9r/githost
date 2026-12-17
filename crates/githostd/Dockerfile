@@ -28,13 +28,14 @@ COPY crates/githostd crates/githostd
 COPY crates/wire crates/wire
 COPY crates/commit crates/commit
 COPY crates/source-hash.rs crates/source-hash.rs
+COPY vendor/russh vendor/russh
 RUN for c in crates/*/; do [ -d "$c/src" ] || { mkdir "$c/src" && : > "$c/src/lib.rs" && echo 'fn main() {}' > "$c/src/main.rs"; }; done
 RUN cargo build --release --locked -p githostd
 
 FROM node:24-trixie-slim AS agent
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bash bubblewrap build-essential ca-certificates curl git jq less openssh-client pkg-config \
+      bash bubblewrap build-essential ca-certificates curl git jq less openssh-client openssh-server pkg-config \
       procps python3 python3-pip python3-pytest python3-venv ripgrep socat sudo tini unzip xz-utils \
  && rm -rf /var/lib/apt/lists/*
 # GitHub's CLI, from GitHub's own repository (Debian's lags): the first thing people and agents reach
@@ -68,6 +69,17 @@ RUN npm install -g @anthropic-ai/claude-code@2.1.348 && npm cache clean --force 
 # The agent is an ordinary user, as on a person's machine, who may become root.
 RUN userdel -r node && useradd -m -u 1000 -s /bin/bash agent \
  && echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent && chmod 0440 /etc/sudoers.d/agent
+# `gh codespace ssh` and `cp` land in an sshd githostd starts as the agent (tunnel_sshd.rs). sshd
+# refuses a locked account (useradd's `!`), so the agent's is `*`: unlocked, and still no password
+# anyone could log in with; githostd's sshd takes keys only. The image's own host keys go: nothing
+# uses them, and every container would share them.
+RUN usermod -p '*' agent && rm -f /etc/ssh/ssh_host_*
+# A gh ssh session's environment (the door shell's, codespace secrets included) is a file githostd
+# keeps in memory and names in GITHOST_SSH_ENV. A login shell reads it from profile.d; `ssh host cmd`
+# runs bash with a socket for stdin, which reads /etc/bash.bashrc and nothing else (not BASH_ENV), so
+# the same line goes at that file's top, before its "not interactive" return.
+COPY crates/githostd/ssh-env.sh /etc/profile.d/githost-ssh-env.sh
+RUN cat /etc/profile.d/githost-ssh-env.sh /etc/bash.bashrc > /tmp/bashrc && mv /tmp/bashrc /etc/bash.bashrc
 # Rust as the official image lays it out (rustup's minimal profile at RUSTUP_HOME and CARGO_HOME), with what a Rust workspace's checks use: clippy, rustfmt, and the
 # wasm32 target Workers' Rust compiles to. The agent owns both, so rustup and cargo install need no sudo.
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
