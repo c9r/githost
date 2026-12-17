@@ -1834,6 +1834,39 @@ describe("RepoService POST /git/receive", () => {
     ]);
   });
 
+  it("attributes a refs/for push's commits to its pusher, carried by the pull request's head", async () => {
+    const r = await repository("private", [["refs/heads/main", A]]);
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        commits: [B],
+        tips: h.commands.map((c) => ({
+          oid: c.new,
+          kind: "commit",
+          peeled: null,
+          subject: "Add b",
+        })),
+      }),
+    );
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/for/main", old: ZERO_OID, new: B }],
+      engine,
+    );
+    const rows = await sql(r.repoId, (s) =>
+      s
+        .exec<{ oid: string; ref: string | null; agent_id: number | null }>(
+          "SELECT oid, ref, agent_id FROM commit_pushes ORDER BY oid",
+        )
+        .toArray()
+        .map((x) => ({ ...x })),
+    );
+    // A merge that lands B later (a fast-forward) finds it already the proposer's.
+    expect(rows).toEqual([
+      { oid: B, ref: "refs/pull/1/head", agent_id: OWNER_ID },
+    ]);
+  });
+
   it("attaches a session by API to the pusher's commits once, refusing others' and unknown ones by name", async () => {
     const r = await repository("private");
     const S = "https://claude.ai/code/session_01Later";

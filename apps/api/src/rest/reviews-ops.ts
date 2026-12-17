@@ -176,10 +176,14 @@ async function postReaction(
 ): Promise<Response> {
   const commentId = numberOf(id);
   const { deps, body } = await writing(call);
-  return json(
-    await Reviews.createCommentReaction(deps, owner, name, commentId, body),
-    201,
+  const r = await Reviews.createCommentReaction(
+    deps,
+    owner,
+    name,
+    commentId,
+    body,
   );
+  return json(r.reaction, r.created ? 201 : 200);
 }
 
 /**

@@ -1197,13 +1197,32 @@ describe("pulls: threads and merging", () => {
           )
           .toArray()
           .map((r): unknown => JSON.parse(r.payload)),
+        closed: sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'pulls.closed'",
+          )
+          .toArray()
+          .map((r): unknown => JSON.parse(r.payload)),
         timeline: sql
           .exec<{ n: number }>(
             "SELECT count(*) AS n FROM issue_events WHERE event = 'merged'",
           )
           .one().n,
+        order: sql
+          .exec<{ event: string }>(
+            "SELECT event FROM issue_events WHERE number = ? AND event IN ('merged', 'closed') ORDER BY event_id",
+            n,
+          )
+          .toArray()
+          .map((r) => r.event),
       };
     });
+    // GitHub's order, merged and then closed; the closing says merged and names the merge's commit
+    // in the feed, its one PullRequestEvent for the merge.
+    expect(out.order).toEqual(["merged", "closed"]);
+    expect(out.closed).toMatchObject([
+      { event: "closed", merged: true, commitOid: C },
+    ]);
     // The feed says how and into what, with the base as a full ref; the timeline keeps the merge.
     expect(out.feed).toEqual([
       {
