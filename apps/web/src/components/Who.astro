@@ -44,7 +44,7 @@ const owner = forWhom ?? saidFor;
 const shown = agent ? agentShown(name, owner) : name;
 ---
 <span class:list={["who", agent && "who-agent"]}>
-  {mark && <IdentityMark name={name} kind={imported ? "unknown" : kind} size={size} />}
+  {mark && <IdentityMark name={name} kind={kind} size={size} />}
   {link ? <a href={accountPath(name, imported ? "agent" : kind)} title={name}>{shown}</a> : <span title={shown === name ? undefined : name}>{shown}</span>}
   {imported && <Label size="sm" class="kind-label" title="Wrote this before githost, brought in with the record.">imported</Label>}
   {agent && (showKind ? <Label size="sm" class="kind-label">agent</Label> : <span class="sr-only"> (agent)</span>)}
