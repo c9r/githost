@@ -1248,6 +1248,14 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
     {
         return Ok(Out::Json(413, json!({"error": "blob too large", "size": h.size()})));
     }
+    // A large blob counts against the builds' memory while it's read and answered (flight.rs).
+    let permit = match g.find_header(id) {
+        Ok(h) if kind == "blob" && h.kind() == gix::object::Kind::Blob => match crate::flight::blob_permit(h.size(), o.get("encoding").and_then(Value::as_str) == Some("base64")) {
+            Ok(p) => p,
+            Err(busy) => return Ok(api::busy_answer(&busy)),
+        },
+        _ => crate::flight::BlobPermit(None),
+    };
     let Ok(obj) = g.find_object(id) else { return Ok(api::not_found("object")) };
     match kind {
         "blob" => {
@@ -1259,7 +1267,7 @@ fn object(g: &gix::Repository, o: &Value) -> Res<Out> {
                 Some("base64") => base64(&obj.data).into_bytes(),
                 _ => obj.detach().data,
             };
-            Ok(Out::Blob { data, oid: id.to_string(), size })
+            Ok(Out::Blob { data, oid: id.to_string(), size, permit })
         }
         "tree" => {
             let Ok(tree) = obj.peel_to_tree() else { return Ok(api::not_found("tree")) };
@@ -1736,6 +1744,7 @@ mod tests {
             egress: String::new(),
             grants: std::sync::Arc::default(),
             fill: std::sync::Arc::default(),
+            wait: crate::flight::WAIT_CAP,
         };
         let status = |body: Value| match handle(&cfg, "merge", &serde_json::to_vec(&body).unwrap(), None) {
             Out::Json(s, _) => s,
@@ -1776,6 +1785,7 @@ mod tests {
             egress: String::new(),
             grants: std::sync::Arc::default(),
             fill: std::sync::Arc::default(),
+            wait: crate::flight::WAIT_CAP,
         };
         // An empty repository and no params: each action may refuse its input, but none may be
         // unknown.
@@ -2246,7 +2256,7 @@ mod tests {
         let (status, v) = json(api::log_capped(&g, &deep, std::time::Duration::ZERO, 1000).unwrap());
         assert_eq!((status, v["cap"].as_str()), (422, Some("time")));
         // Compare: merge base and counts as before; past the cap, a 422.
-        let cfg = Cfg { data: r.dir.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Default::default(), fill: Default::default() };
+        let cfg = Cfg { data: r.dir.join("data"), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Default::default(), fill: Default::default(), wait: crate::flight::WAIT_CAP };
         let o = json!({"base": main.to_string(), "head": side.to_string(), "files": false});
         let (status, v) = json(compare_capped(&cfg, &g, &o, long, 1000).unwrap());
         assert_eq!(status, 200);
