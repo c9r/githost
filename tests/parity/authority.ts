@@ -261,7 +261,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check: "Acceptance repositories stay private.",
-      system: "apps/repo/src/repo/repo-ops.ts:259",
+      system: "apps/repo/src/repo/repo-ops.ts:262",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -329,7 +329,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:85",
       check:
         "Assignees and requested reviewers must be assignable (422 otherwise).",
-      system: "apps/repo/src/issues/issues-http.ts:93",
+      system: "apps/repo/src/issues/issues-http.ts:98",
       anchor: "422 naming those who aren't.",
       status: "same",
       how: "",
@@ -2370,7 +2370,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "Fine-grained tokens are refused on POST /users/:agent/sessions/:id/usage and POST /user/sessions/:id/usage (the router's write rule; the route has no opt-in).",
-      system: "apps/auth/src/usage/usage-ops.ts:182",
+      system: "apps/auth/src/usage/usage-ops.ts:150",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -2503,7 +2503,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:1381",
+      system: "apps/auth/src/session/session-ops.ts:1386",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2526,7 +2526,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4259",
       check:
         "Start refuses an agent that already has a live session (409 busy); renew needs its live, non-starting session and stays on its runner (account.ts:4261-4267).",
-      system: "apps/auth/src/session/session-ops.ts:933",
+      system: "apps/auth/src/session/session-ops.ts:938",
       anchor: "if (body.fresh) {",
       status: "same",
       how: "",
@@ -2538,7 +2538,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-queue-sql.ts:373",
       check:
         "Enqueue (start/renew/stop/wake) refuses a removed runner and a runner whose owner isn't the agent's owner: a runner runs only its owner's agents.",
-      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:45",
+      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:75",
       anchor: "if (r.ownerId !== body.ownerId)",
       status: "same",
       how: "",
@@ -2550,7 +2550,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-queue-sql.ts:382",
       check:
         "A runner's queue holds at most MAX_OPEN_JOBS (1000) open jobs and MAX_LIVE_SESSIONS (200) live sessions; one live session per agent per runner (busy).",
-      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:50",
+      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:80",
       anchor: "if (!ends && JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)",
       status: "different",
       how: "A stop or retire is never refused for a full queue, so a full one can't keep an agent running.",
@@ -2562,7 +2562,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:242",
       check:
         "goal is {repo: owner/name, number>=1} or {repo, path 1..500 chars}, else 422 (start, renew, PATCH).",
-      system: "apps/api/src/rest/sessions-ops.ts:290",
+      system: "apps/api/src/rest/sessions-ops.ts:295",
       anchor:
         "function goalOf(b: Record<string, unknown>): Session.Goal | null | undefined {",
       status: "same",
@@ -2575,7 +2575,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:269",
       check:
         "message is text of at most MAX_MESSAGE (10,000) characters, else 422 (start, renew, PATCH goal).",
-      system: "apps/api/src/rest/sessions-ops.ts:321",
+      system: "apps/api/src/rest/sessions-ops.ts:307",
       anchor: "function messageOf(b: Record<string, unknown>): string | null {",
       status: "same",
       how: "The REST start, renew and PATCH (apps/api/src/rest/sessions-ops.ts messageOf) refuse it before any call; auth refuses it again on the op (parseMessage, session-ops.ts:83).",
@@ -2635,7 +2635,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4907",
       check:
         "Usage report (POST .../sessions/:id/usage): only the agent itself, and with a session token only for that session; the session must exist.",
-      system: "apps/auth/src/usage/usage-ops.ts:164",
+      system: "apps/auth/src/usage/usage-ops.ts:132",
       anchor: "function requireReporter(",
       status: "different",
       how: "Same self and session-token rules; stricter: the session must not be ended (usage-ops.ts:101). Reached over REST by POST /api/v3/users/:agent/sessions/:id/usage and /api/v3/user/sessions/:id/usage (apps/api/src/rest/sessions-ops.ts), which put main's report in auth's terms and pass it to this op on the caller's seal.",
@@ -2647,7 +2647,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:751",
       check:
         "Usage report: at most MAX_TURNS (20) turns, at most MAX_MODELS (8) models per turn, turn id 1..200 chars, model id 1..100 chars, counts safe non-negative integers (422).",
-      system: "apps/auth/src/usage/usage-ops.ts:41",
+      system: "apps/auth/src/usage/usage-ops.ts:34",
       anchor: "const MAX_MODEL = 100;",
       status: "same",
       how: "Reached over REST by POST /api/v3/users/:agent/sessions/:id/usage and /api/v3/user/sessions/:id/usage (apps/api/src/rest/sessions-ops.ts), which put main's report in auth's terms and pass it to this op on the caller's seal.",
@@ -2754,7 +2754,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:2173",
+      system: "apps/auth/src/session/session-ops.ts:2177",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -2766,8 +2766,8 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:114",
       check:
         "Reach names the goal (and reads its title) only when the goal is in ?repo, which the viewer can read; a goal elsewhere isn't named.",
-      system: "apps/api/src/rest/reach-ops.ts:196",
-      anchor: "if (g !== null && lc(g.repo) === lc(full)) {",
+      system: "apps/api/src/rest/reach-ops.ts:198",
+      anchor: 'if (g !== null && "repo" in g && lc(g.repo) === lc(full)) {',
       status: "same",
       how: "",
       owner: "plat-fetch",
@@ -3154,7 +3154,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:111",
       check:
         "POST /users/:login/messages: a revoked recipient, or one that is not a person or agent, is refused 404.",
-      system: "packages/directory/src/read.ts:616",
+      system: "packages/directory/src/read.ts:648",
       anchor: "(a.revoked = 0 OR a.retired_at IS NOT NULL)",
       status: "same",
       how: "",
@@ -3165,7 +3165,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/events/messages.ts:97",
       check: "POST /users/:login/messages: text is 1 to 16384 bytes.",
-      system: "apps/repo/src/inbox/threads/threads-ops.ts:115",
+      system: "apps/repo/src/inbox/threads/threads-ops.ts:120",
       anchor:
         "function messageOf(body: Readonly<Record<string, unknown>>): Inbox.MessageBody {",
       status: "same",
@@ -3177,7 +3177,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/events/messages.ts:105",
       check: "POST /users/:login/messages: a message to oneself is refused.",
-      system: "apps/repo/src/inbox/threads/threads-ops.ts:259",
+      system: "apps/repo/src/inbox/threads/threads-ops.ts:263",
       anchor: "if (sender.id === context.entity.accountId)",
       status: "same",
       how: "",
@@ -4049,8 +4049,8 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:923",
       check:
         "PATCH /repos/:o/:r and DELETE /repos/:o/:r (and /api/repos/:repo PATCH/DELETE) require can(members:admin).",
-      system: "apps/repo/src/repo/repo-ops.ts:226",
-      anchor: 'const { subject } = await can(access, "members:admin");',
+      system: "apps/repo/src/repo/repo-ops.ts:229",
+      anchor: 'const { subject, act } = await can(access, "members:admin");',
       status: "same",
       how: "",
       owner: "plat-actors",
@@ -4072,7 +4072,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check:
         "Acceptance-org repositories can't be made public (PATCH repo, /api/repos/:repo PATCH, create).",
-      system: "apps/repo/src/repo/repo-ops.ts:259",
+      system: "apps/repo/src/repo/repo-ops.ts:262",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -4085,7 +4085,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:219",
       check:
         "A fork of a private repository can't be made public (its parent asked now).",
-      system: "apps/repo/src/repo/repo-ops.ts:252",
+      system: "apps/repo/src/repo/repo-ops.ts:255",
       anchor:
         'return invalid("visibility", "a fork\'s visibility can\'t be changed");',
       status: "different",
@@ -4109,7 +4109,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:257",
       check:
         "PATCH repo: default_branch must be an existing branch (not empty, not refs/...).",
-      system: "apps/repo/src/repo/repo-ops.ts:243",
+      system: "apps/repo/src/repo/repo-ops.ts:246",
       anchor: "`${edit.defaultBranch} is not a branch of this repository`,",
       status: "same",
       how: "",
@@ -4121,7 +4121,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:274",
       check:
         "DELETE repo: acceptance-org repositories can't be deleted (also api.ts:553).",
-      system: "apps/repo/src/repo/repo-ops.ts:329",
+      system: "apps/repo/src/repo/repo-ops.ts:333",
       anchor:
         'return invalid("repository", "acceptance repositories can\'t be deleted");',
       status: "same",
@@ -4696,7 +4696,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:221",
       check:
         'Every issue read route (GET /issues, /issues/:n, /issues/:n/page, /issues/:n/lists, /issues/:n/comments, /issues/comments/:id, reactions lists, /issues/:n/timeline, /labels, /milestones) runs can("issues:read") first: role >= read (visibility floor, grant, token repo list) and a token holding issues:read.',
-      system: "apps/repo/src/issues/issues-http.ts:168",
+      system: "apps/repo/src/issues/issues-http.ts:173",
       anchor: 'const thing = url.searchParams.get("thing");',
       status: "same",
       how: "",
@@ -4708,7 +4708,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:390",
       check:
         'Issue write routes (POST /issues, PATCH /issues/:n, POST /issues/:n/comments, PATCH/DELETE /issues/comments/:id, POST/DELETE reactions) require can("issues:write"): a signed-in caller (anonymous 401) with read role and a token/grant/job holding issues:write.',
-      system: "apps/repo/src/issues/issues-http.ts:164",
+      system: "apps/repo/src/issues/issues-http.ts:169",
       anchor: "access: Repo.ContextAccess,",
       status: "same",
       how: "",
@@ -4720,7 +4720,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:597",
       check:
         'Triage routes (PUT/DELETE /issues/:n/lock, POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, POST/PATCH/DELETE /labels, POST/PATCH/DELETE /milestones) require can("issues:triage"): triage role and issues:write on the token.',
-      system: "apps/repo/src/issues/issues-http.ts:527",
+      system: "apps/repo/src/issues/issues-http.ts:531",
       anchor:
         "// under its base and computed again. In the edit's transaction.",
       status: "same",
@@ -4744,7 +4744,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:105",
       check:
         "PATCH /issues/:n: title, body or state may be changed only by the issue's author or a caller with issues:triage (pulls:triage for a pull).",
-      system: "apps/repo/src/issues/issues-ops.ts:886",
+      system: "apps/repo/src/issues/issues-ops.ts:897",
       anchor: "const own = isAuthor(acting, row.authorId);",
       status: "same",
       how: "",
@@ -4756,7 +4756,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:135",
       check:
         "POST /issues and PATCH /issues/:n set labels, assignees and milestone only for a caller with triage; others' values are dropped.",
-      system: "apps/repo/src/issues/issues-ops.ts:894",
+      system: "apps/repo/src/issues/issues-ops.ts:905",
       anchor:
         'forbidden("only the author or someone with triage access can edit this");',
       status: "different",
@@ -4769,7 +4769,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:268",
       check:
         "PATCH and DELETE /issues/comments/:id (database comments): only the comment's author or a caller with issues:triage.",
-      system: "apps/repo/src/issues/issues-ops.ts:1240",
+      system: "apps/repo/src/issues/issues-ops.ts:1251",
       anchor:
         'if (!isAuthor(acting, row.authorId) && !atLeast(acting, "triage"))',
       status: "same",
@@ -4782,7 +4782,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-numbers.ts:1032",
+      system: "apps/repo/src/record/record-numbers.ts:1101",
       anchor: "async function editComment(",
       status: "different",
       how: "Reachable by REST comment id: editComment and deleteComment (record-numbers.ts) ask can() for contents:write on the default branch, then commit as the caller against the blob read. Everyone who may write there has triage, so it's as strict as author-or-triage, and stricter for an author who has lost write.",
@@ -4794,7 +4794,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1540",
       check:
         "DELETE …/reactions/:reaction: only the reaction's own author (or a site admin) may remove it.",
-      system: "apps/repo/src/issues/issues-ops.ts:1320",
+      system: "apps/repo/src/issues/issues-ops.ts:1331",
       anchor: "acting.actor.accountId,",
       status: "different",
       how: "The system deletes by (subject, caller's account id, content), so a caller can only ever remove their own reaction; no site-admin override. As strong.",
@@ -4817,7 +4817,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1137",
       check:
         'PATCH /issues/:n {state:"open"} on a merged pull request is refused (422 "a merged pull request cannot be reopened"); setState is shared by every route.',
-      system: "apps/repo/src/issues/issues-ops.ts:850",
+      system: "apps/repo/src/issues/issues-ops.ts:861",
       anchor: 'invalid("a merged pull request cannot be reopened");',
       status: "same",
       how: "",
@@ -4829,7 +4829,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1099",
       check:
         "Reopening a pull request (any route, including PATCH /issues/:n) is refused when MAX_TRACKING (100) open pulls already track its head branch.",
-      system: "apps/repo/src/issues/issues-ops.ts:905",
+      system: "apps/repo/src/issues/issues-ops.ts:916",
       anchor: 'if (patch.state === "open" && row.state === "closed")',
       status: "same",
       how: "",
@@ -4841,7 +4841,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:85",
       check:
         "Assignees (POST /issues, PATCH /issues/:n, POST /issues/:n/assignees) and requested reviewers (POST /pulls/:n/requested_reviewers) must be assignable in this repository (a direct collaborator or the caller); any other login is 422.",
-      system: "apps/repo/src/issues/issues-http.ts:437",
+      system: "apps/repo/src/issues/issues-http.ts:443",
       anchor: 'await mustAssign(access, "assignees", open.create.assignees);',
       status: "same",
       how: "",
@@ -4877,7 +4877,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:908",
       check:
         "An issue or pull request carries at most 100 labels; a list past it is refused before any label is created (labels routes, POST/PATCH issues).",
-      system: "apps/repo/src/issues/issues-ops.ts:253",
+      system: "apps/repo/src/issues/issues-ops.ts:274",
       anchor: "if (want.length > Issues.MAX_LABELS)",
       status: "different",
       how: "System checks the resulting set after labelsNamed creates unknown labels, but the whole op runs in transactionSync (issues-ops.ts:519, :741), so the refusal rolls the created labels back. As strong.",
@@ -4888,7 +4888,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/issues/store.ts:1000",
       check: "An issue has at most 10 assignees after the change.",
-      system: "apps/repo/src/issues/issues-ops.ts:309",
+      system: "apps/repo/src/issues/issues-ops.ts:328",
       anchor: "if (unique.length > Issues.MAX_ASSIGNEES)",
       status: "same",
       how: "",
@@ -4913,7 +4913,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:981",
       check:
         "POST /labels and PATCH /labels/:name: name/new_name at most 100 characters, color at most 7, description at most 100.",
-      system: "apps/repo/src/issues/issues-parse.ts:422",
+      system: "apps/repo/src/issues/issues-parse.ts:441",
       anchor: 'name: within(name, "name", MAX_NAME),',
       status: "same",
       how: "",
@@ -4925,7 +4925,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1644",
       check:
         'Label color must be 6 hex digits; label names are unique (422 "label already exists").',
-      system: "apps/repo/src/issues/issues-ops.ts:1448",
+      system: "apps/repo/src/issues/issues-ops.ts:1459",
       anchor: 'conflict("a label named " + name + " exists");',
       status: "same",
       how: "",
@@ -4937,7 +4937,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1078",
       check:
         "POST/PATCH /milestones: title at most 255 characters, description at most 65,536, due_on at most 40 characters and ISO 8601.",
-      system: "apps/repo/src/issues/issues-parse.ts:442",
+      system: "apps/repo/src/issues/issues-parse.ts:461",
       anchor: 'title: within(optStr(b["title"], "title"), "title", 255),',
       status: "same",
       how: "",
@@ -4949,7 +4949,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1762",
       check:
         "Milestone titles are unique; a milestone set on an issue must exist (422).",
-      system: "apps/repo/src/issues/issues-ops.ts:1573",
+      system: "apps/repo/src/issues/issues-ops.ts:1584",
       anchor: "if (taken !== undefined && taken.number !== current?.number)",
       status: "same",
       how: "",
@@ -4960,7 +4960,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/issues/routes.ts:609",
       check: "PUT /issues/:n/lock: lock_reason at most 40 characters.",
-      system: "apps/repo/src/issues/issues-parse.ts:359",
+      system: "apps/repo/src/issues/issues-parse.ts:377",
       anchor: 'reason: optOneOf(LOCK_REASONS, b["reason"], "reason"),',
       status: "different",
       how: "System accepts only the four GitHub reasons (enum), stricter than a 40-character free string.",
@@ -5032,7 +5032,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/issues/routes.ts:570",
       check: "GET /issues/:n/lists: each picker's q is cut to 100 characters.",
-      system: "apps/repo/src/issues/issues-http.ts:496",
+      system: "apps/repo/src/issues/issues-http.ts:500",
       anchor: "slice(0, MAX_PICKER_Q)",
       status: "same",
       how: 'GET /issues/:n/lists cuts q to MAX_PICKER_Q = 100 before the label and milestone pickers (collab-http "narrows the pickers" finds a 100-character label with a longer q).',
@@ -5055,7 +5055,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-numbers.ts:931",
+      system: "apps/repo/src/record/record-numbers.ts:1000",
       anchor: "if (patch.title !== undefined || patch.body !== undefined)",
       status: "same",
       how: "PATCH /issues/:n on an issue file's number refuses a title or body (422), naming the file to commit to (record-numbers.ts edit).",
@@ -5359,7 +5359,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:123",
       check:
         "POST /pulls from a fork (head 'owner:branch' / head_repo) authorizes the caller on the fork and refuses (422) unless they have contents:read there; the fork must be in the base's network (openForkPull).",
-      system: "apps/repo/src/forks/forks-ops.ts:348",
+      system: "apps/repo/src/forks/forks-ops.ts:335",
       anchor: "visibility: context.entity.visibility,",
       status: "different",
       how: "System's base Repo asks the head repository to lend its packs for the caller (forks/lend: can() for that reader, the Tenant role and an agent's home grant, checked on every loan) and refuses 'unreadable' (422) or 'refused' outside the network (:306): the same reader check, done by the fork's object rather than the gateway.",
@@ -5934,7 +5934,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/automerge.ts:94",
       check:
         "Enabling auto-merge refuses a merged, closed or draft pull (422).",
-      system: "apps/repo/src/merge/merge-ops.ts:496",
+      system: "apps/repo/src/merge/merge-ops.ts:556",
       anchor: 'invalid("this pull request is closed");',
       status: "different",
       how: "Merged/closed are refused the same; a draft is accepted, but the gate's unskippable draft blocker (merge-gate.ts:142) keeps it from merging while it is a draft, so the same end holds.",
@@ -5996,7 +5996,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:958",
       check:
         "A push to a pull's head by someone who can't merge into its base turns its auto-merge off (GitHub's rule).",
-      system: "apps/repo/src/merge/merge-ops.ts:344",
+      system: "apps/repo/src/merge/merge-ops.ts:405",
       anchor: "PullsOps.mayJudge(by, pull.baseRef)",
       status: "different",
       how: "Stronger: the enabler's own push and a writer's who may land on the base keep it. Any other turns it off, including a writer held to other branches, a proposal past its pusher's paths, and anyone but the enabler pushing from a fork, whose role here isn't read.",
@@ -6019,7 +6019,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/store.ts:1214",
       check: "Closing a pull turns its auto-merge off.",
-      system: "apps/repo/src/merge/merge-ops.ts:304",
+      system: "apps/repo/src/merge/merge-ops.ts:365",
       anchor:
         'disableAutoMerge(access, null, number, "the pull request was closed", now);',
       status: "same",
@@ -6427,7 +6427,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:166",
       check:
         "Every conversation, column and project commit runs the caller's path check over all edited paths: path grants (a token's, a grant's or an ancestor's paths) and, on the default branch, .githost/register.ts only for an admin (auth/can.ts:441).",
-      system: "apps/repo/src/commits/commits-ops.ts:389",
+      system: "apps/repo/src/commits/commits-ops.ts:406",
       anchor: 'code: paths.code ?? "path_limit",',
       status: "different",
       how: "commitFiles runs answer.paths.check on every edit: path-limited callers are checked exactly as in main. The hooks are no admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -6609,7 +6609,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5437",
       check:
         "Every conversation, column and project commit (conversationCommit to commitFiles) has at most 100 edited files and at most 1 MiB of content (repo.ts:5443).",
-      system: "apps/repo/src/commits/commits-ops.ts:188",
+      system: "apps/repo/src/commits/commits-ops.ts:205",
       anchor: "if (req.edits.length > Commits.MAX_EDITS)",
       status: "same",
       how: "",
@@ -6621,7 +6621,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5458",
       check:
         "Conversation, column and project commits are judged by the repository's push hooks (writeJudged/judgeWrite) as a push of that commit would be, and refused when a hook refuses.",
-      system: "apps/repo/src/commits/commits-ops.ts:561",
+      system: "apps/repo/src/commits/commits-ops.ts:578",
       anchor: ": await PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Same since rev-git's hooks-wire: record, schema, column and project commits all go through CommitsOps.commitFiles, which judges each as a push of it by the caller (PushHooksWrite.judgeWrite, main's judgeWrite), refusing with a 422 and the hooks' lines when a hook refuses; the runs and any registration land in the ref's transaction (commitWrite). Merges are judged in merge-path.ts (A-473).",
@@ -6897,7 +6897,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-overlaps.ts:32",
       check:
         "GET overlaps answers at most 50 rows (per_page clamped to API_ROWS) and says when more were cut.",
-      system: "apps/repo/src/overlap/overlap-ops.ts:1052",
+      system: "apps/repo/src/overlap/overlap-ops.ts:1059",
       anchor: "Overlap.API_ROWS + 1,",
       status: "same",
       how: "",
@@ -6945,7 +6945,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/close.ts:26",
       check:
         "'Closes #n' on a push closes at most 20 issue files per job envelope (CLOSE_BATCH), committing as the pusher.",
-      system: "apps/repo/src/issues/issues-closing.ts:247",
+      system: "apps/repo/src/issues/issues-closing.ts:363",
       anchor: "numbers: numbers.slice(i, i + Record_.CLOSE_BATCH)",
       status: "same",
       how: "The closing pass sends the issue-file numbers a commit names as record/close jobs of at most CLOSE_BATCH = 20, each one engine read and one commit as the pusher or the pull's merger, judged by canStill as they stand now (RecordWrites.closeFiles). It closes the default branch's issue files; one living only on another branch is left open, where the gateway committed on that branch too. closing.test and record-writes.test \"closes the issue files a push names\".",
@@ -7044,7 +7044,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:745",
       check:
         "Every collab route mounted from issues/v3.ts (pulls/routes.ts + issues/routes.ts) and overlaps is refused by can(route.action) (issues:read/write/triage, pulls:read/write/triage, contents:read) before its handler runs.",
-      system: "apps/repo/src/issues/issues-http.ts:79",
+      system: "apps/repo/src/issues/issues-http.ts:83",
       anchor: "return actingOf(access, await can(access, action));",
       status: "different",
       how: "The gate moved from the router into each Repo handler, which calls can()/allows() with its action before its transaction (issues-http.ts:74,145,165; pulls-http.ts:75,100; overlap-http.ts:20; record-http.ts:247). As strong where a handler calls it; per-route coverage, and routes never ported, are in the collab-A/B rows.",
@@ -7129,7 +7129,7 @@ export const area: Area = {
       main: "apps/gateway/src/ceilings.ts:13",
       check:
         "A Repo DO invocation (collab RPCs among them) may make at most 32 subrequests (enforced in serve/tests, counted in production).",
-      system: "apps/repo/src/routes.ts:143",
+      system: "apps/repo/src/routes.ts:147",
       anchor: "const SUBREQUEST_CEILING = 100;",
       status: "different",
       how: "Each Repo route declares a fixed count of subrequests with its bound stated beside it, and the contract test holds every one under SUBREQUEST_CEILING 100 (1% of Workers Paid's 10,000); a route above main's 32 is /git/receive at 31 now and clone-follow's /git/fetch later, each bounded by a constant (git's 100 MB body, the flight's PARTS_MAX), never by repository size. The Worker's limits.subrequests is set to the max (resources.ts), so production enforces the count.",
@@ -7464,7 +7464,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:319",
       check:
         "Legacy /api/* (index.ts:424), /api/billing/* writes (index.ts:415) and git smart HTTP (index.ts:448) run under limited(): a core meter charged 1 per request (writes toward the secondary limit for /api), refusing 403/429 with Retry-After and X-RateLimit-* headers.",
-      system: "apps/git/src/serve.ts:608",
+      system: "apps/git/src/serve.ts:633",
       anchor: "const charged = await deps.chargeSeal(credential, cached, rid);",
       status: "different",
       how: "Every request is charged to its account's core meter, 1 each, as main's limited() does. api and mcp charge every request on a cached seal at the Account (apps/api/src/caller/caller-ops.ts:190, apps/mcp/src/caller/caller-ops.ts:189); api's writes count toward the secondary limit and it answers X-RateLimit-* headers. git charges every request it serves on a cached seal through auth's POST /service/rate/charge (apps/auth/src/ratelimit/ratelimit-service.ts), on S(git, rate) acting on that seal, because git holds no Account binding. A request on a cache miss is charged inside verify. A git refusal is 429 with the account's Retry-After. A credential revoked or expired since git cached its seal answers 401: git drops the seal and challenges, so it stops on its very next request. This is as strong as main. Git doesn't send X-RateLimit-* headers, which git clients don't read, and it answers 429 where main's git path could answer 403.",
@@ -7499,7 +7499,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:433",
       check:
         "/internal/* answers 404 on the public route whenever the EngineDomain container binding exists (production), so the engine/runner door is unreachable from outside.",
-      system: "config/workers.ts:95",
+      system: "config/workers.ts:105",
       anchor: "export const WORKERS: readonly WorkerSpec[] = [",
       status: "different",
       how: "No public route exists for /internal at all: api, mcp and auth take only their listed paths (config/workers.ts:101-141) and everything else is web's pages; the engine is reached only by service binding (repo binds engine, config/workers.ts:145-150). As strong.",
@@ -7852,7 +7852,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:831",
       check:
         "POST /users/:agent/sessions/:sid/usage and /user/sessions/:sid/usage (:837) refuse a fine-grained token.",
-      system: "apps/auth/src/usage/usage-ops.ts:182",
+      system: "apps/auth/src/usage/usage-ops.ts:150",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -7999,7 +7999,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:426",
       check:
         "GraphQL query depth is at most MAX_DEPTH 12 (MAX_DEPTH_EXCEEDED).",
-      system: "apps/api/src/graphql/graphql-plan.ts:543",
+      system: "apps/api/src/graphql/graphql-plan.ts:552",
       anchor: '"MAX_DEPTH_EXCEEDED"',
       status: "same",
       how: "",
@@ -8011,7 +8011,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:433",
       check:
         "GraphQL queries are refused past MAX_NODES 100,000 possible nodes (MAX_NODE_LIMIT_EXCEEDED).",
-      system: "apps/api/src/graphql/graphql-plan.ts:554",
+      system: "apps/api/src/graphql/graphql-plan.ts:563",
       anchor: '"MAX_NODE_LIMIT_EXCEEDED"',
       status: "same",
       how: "",
@@ -8023,7 +8023,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:356",
       check:
         "Every GraphQL connection needs first or last (MISSING_PAGINATION_BOUNDARIES), each 0..100 (EXCESSIVE_PAGINATION, plan.ts:368).",
-      system: "apps/api/src/graphql/graphql-plan.ts:438",
+      system: "apps/api/src/graphql/graphql-plan.ts:447",
       anchor: '"MISSING_PAGINATION_BOUNDARIES",',
       status: "same",
       how: "",
@@ -8035,7 +8035,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:440",
       check:
         "A GraphQL request may touch at most MAX_REPOS 3 repositories, counting every repository named anywhere in arguments, node ids included (scanIds, plan.ts:161-168).",
-      system: "apps/api/src/graphql/graphql-plan.ts:557",
+      system: "apps/api/src/graphql/graphql-plan.ts:566",
       anchor: "if (repos.length > MAX_REPOS)",
       status: "same",
       how: "",
@@ -8047,7 +8047,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/plan.ts:449",
       check:
         "A GraphQL plan whose worst-case subrequests exceed MAX_PLAN 10 is refused; an unbatched source under a list is refused (plan.ts:254), and every `contexts` must share one cursor (plan.ts:300).",
-      system: "apps/api/src/graphql/graphql-plan.ts:569",
+      system: "apps/api/src/graphql/graphql-plan.ts:578",
       anchor: "if (subrequests > MAX_PLAN)",
       status: "same",
       how: "",
@@ -8292,7 +8292,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/supervise.ts:55",
       check:
         "Supervisor tools refuse an agent argument that isn't a login (bare or owner/name, segments ≤99 chars) before any call.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:225",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:229",
       anchor: "if (given === undefined || !LOGIN.test(given))",
       status: "same",
       how: "",
@@ -8304,7 +8304,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/supervise.ts:613",
       check:
         "transcript: offset must be a non-negative integer, and a read is at most TRANSCRIPT_BYTES 40,000 bytes.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1416",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1476",
       anchor:
         'if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0)',
       status: "same",
@@ -8316,7 +8316,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/mcp/supervise.ts:522",
       check: "fund: amount_usd must be a number before the route is called.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1565",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1625",
       anchor: "const usd = a.amount_usd;",
       status: "different",
       how: "Stricter: a positive number, and at least one micro-dollar (supervisor-tools.ts:719-723).",
@@ -8496,7 +8496,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/supervise.ts:155",
       check:
         "MCP `start_agent / agents / agent / stop_agent / renew_agent / set_goal / budget / fund / retire_agent / transcript` acts as the caller through the sessions, agents, budget and retire routes (runners/sessions-routes.ts, api/agents.ts, runners/budget-routes.ts), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:698",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:757",
       anchor: 'name: "start_agent",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",

@@ -144,6 +144,16 @@ function inFlight(sql: SqlStorage, session: string): boolean {
   );
 }
 
+/** How many jobs for `session` aren't done. */
+function countOpenFor(sql: SqlStorage, session: string): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT count(*) AS n FROM jobs WHERE session = ? AND state != 'done'",
+      session,
+    )
+    .one().n;
+}
+
 function insertJob(
   sql: SqlStorage,
   job: {
@@ -216,6 +226,20 @@ function lease(sql: SqlStorage, seq: number, until: number): JobRow {
       seq,
     )
     .one();
+}
+
+/**
+ * The container that held these leases has ended, and nothing it took will be answered: each job is
+ * queued again, to be the next container's first take. Queued, not left leased: a lease, lapsed or
+ * not, would be failed SILENT_MS on as never answered, and a leased start would hold its own place.
+ */
+function releaseHeld(sql: SqlStorage): JobRow[] {
+  return sql
+    .exec<JobRow>(
+      "UPDATE jobs SET state = 'queued', lease_until = NULL WHERE state = 'leased' RETURNING " +
+        COLUMNS,
+    )
+    .toArray();
 }
 
 /** Leases that lapsed for the last time, or SILENT_MS ago (at most 20 a call). */
@@ -337,12 +361,14 @@ export {
   jobsMigrations as migrations,
   busy,
   countOpen,
+  countOpenFor,
   countQueued,
   inFlight,
   insertJob,
   lease,
   markDone,
   pruneDone,
+  releaseHeld,
   selectDead,
   selectJob,
   selectNext,

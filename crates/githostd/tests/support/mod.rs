@@ -74,6 +74,8 @@ pub struct State {
     pub held: usize,
     /// Agents that may read but not push: receive-pack answers them 403, saying so.
     pub read_only: BTreeSet<String>,
+    /// Repositories (`<name>.git`) whose pushes are answered 413, as a push too big for githost is.
+    pub too_large: BTreeSet<String>,
 }
 
 /// Where the fake says it serves MCP: another host than its API, as a deployed githost's is.
@@ -162,6 +164,16 @@ impl Fake {
             .unwrap()
             .tokens
             .insert(login.into(), token.into());
+    }
+
+    /// Answer every push to `name` 413, after advertising its refs as usual.
+    pub fn refuse_pushes(&self, name: &str) {
+        self.state
+            .0
+            .lock()
+            .unwrap()
+            .too_large
+            .insert(format!("{name}.git"));
     }
 
     /// Hold every git request to `<name>.git` until `release`.
@@ -502,6 +514,9 @@ fn handle(
     } else {
         op.to_string()
     };
+    if op == "git-receive-pack" && st.0.lock().unwrap().too_large.contains(repo) {
+        return respond(rq, 413, "text/plain", b"Payload Too Large\n".to_vec());
+    }
     if service == "git-receive-pack" && st.0.lock().unwrap().read_only.contains(&login) {
         return respond(
             rq,
