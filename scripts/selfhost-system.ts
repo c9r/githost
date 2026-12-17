@@ -105,11 +105,12 @@ import { deployInOrder } from "./selfhost/deploy-in-order.ts";
 import {
   CHANGEOVER_MS,
   GUARD_EVERY_MS,
-  checkUser,
+  checkSignedIn,
   guardSignIn,
   rollBack,
   type Before,
 } from "./selfhost/token-guard.ts";
+import { recordDeploy } from "./selfhost/deploy-record.ts";
 import {
   resumePlan,
   standingOf,
@@ -1459,7 +1460,7 @@ const deployed = await deployInOrder(
       ? {
           guard: () =>
             guardSignIn(
-              { probe: () => checkUser(host, guardToken), say },
+              { probe: () => checkSignedIn(host, guardToken), say },
               { forMs: 0, everyMs: 10_000 },
             ),
           rollBack: (uploaded: readonly { worker: string }[]) =>
@@ -1468,19 +1469,29 @@ const deployed = await deployInOrder(
       : {}),
   },
 );
-if (deployed !== null) fail(deployed);
+if (deployed !== undefined) {
+  // Rolled back, or stopped partway on two versions: either way the admins hear it.
+  if (guardToken !== undefined)
+    say(
+      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: deployed.why })}`,
+    );
+  fail(deployed.message);
+}
 // Through the changeover: objects adopt the new code for up to five minutes after an upload, so a
 // fault only the new objects have shows late (2026-12-17's did). Every Worker goes back if it does.
 if (guardToken !== undefined) {
   say(
-    `  sign-in through the changeover: GET /api/v3/user every ${GUARD_EVERY_MS / 1000} s for ${CHANGEOVER_MS / 60_000} minutes`,
+    `  sign-in through the changeover: GET /api/v3/user and MCP whoami every ${GUARD_EVERY_MS / 1000} s for ${CHANGEOVER_MS / 60_000} minutes`,
   );
   const failing = await guardSignIn(
-    { probe: () => checkUser(host, guardToken), say },
+    { probe: () => checkSignedIn(host, guardToken), say },
     { forMs: CHANGEOVER_MS, everyMs: GUARD_EVERY_MS },
   );
   if (failing !== undefined) {
     const back = await rollBackTo(order.map((role) => workerName(role)));
+    say(
+      `  ${await recordDeploy(host, guardToken, { version: commit, outcome: "rolled_back", why: `Sign-in stopped working during the changeover (${failing.name}, ${failing.detail}), so every Worker went back.` })}`,
+    );
     fail(
       [
         `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
@@ -1635,6 +1646,10 @@ step("As an agent: a push, MCP's whoami and a write");
 }
 
 step("Done");
+if (guardToken !== undefined)
+  say(
+    `  the deploy: ${await recordDeploy(host, guardToken, { version: commit, outcome: "held" })}`,
+  );
 if (gaps !== undefined && gaps.assumed.length > 0)
   say(
     `  routes taken as in place, unread (the token can't read the zone's routes):\n    ${gaps.assumed.join("\n    ")}`,
@@ -1728,7 +1743,7 @@ async function resume(): Promise<void> {
     // A deploy cut partway: what it uploaded is live beside what it didn't. Sign-in is asked once;
     // finishing is the deploy's own work, which uploads every Worker and guards from the start.
     const failing = await guardSignIn(
-      { probe: () => checkUser(host, token), say },
+      { probe: () => checkSignedIn(host, token), say },
       { forMs: 0, everyMs: GUARD_EVERY_MS },
     );
     if (failing !== undefined) {
@@ -1746,10 +1761,10 @@ async function resume(): Promise<void> {
     );
   }
   say(
-    `  sign-in for the rest of the changeover: GET /api/v3/user every ${GUARD_EVERY_MS / 1000} s for ${Math.ceil(plan.guardForMs / 1000)} s more`,
+    `  sign-in for the rest of the changeover: GET /api/v3/user and MCP whoami every ${GUARD_EVERY_MS / 1000} s for ${Math.ceil(plan.guardForMs / 1000)} s more`,
   );
   const failing = await guardSignIn(
-    { probe: () => checkUser(host, token), say },
+    { probe: () => checkSignedIn(host, token), say },
     { forMs: plan.guardForMs, everyMs: GUARD_EVERY_MS },
   );
   if (failing !== undefined) {

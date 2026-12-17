@@ -74,6 +74,24 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "A batch of ≤100 events from one stream, applied in one transaction. Answers {acked, refused} or {resendFrom}. Recipients are computed here; the send runs on the next alarm turn.",
   },
+  {
+    aspect: "ingest",
+    method: "GET",
+    path: "/ingest/refused",
+    accepts: [service(["api"], "admin")],
+    subrequests: 0,
+    summary:
+      "The events this Tenant refused and keeps, oldest first, each whole (?after=<next>&limit=≤100): {refused: [{stream, seq, type, refused_at, event}], next}. A site administrator's, through api.",
+  },
+  {
+    aspect: "ingest",
+    method: "POST",
+    path: "/ingest/replay",
+    accepts: [service(["api"], "admin")],
+    subrequests: 0,
+    summary:
+      "{stream: {kind, id}, seq}: a refused event applied again, as delivered now (an authority event that throws denies its agent, as on delivery). {applied: true} forgets it; {applied: false, why} keeps it. 404 not-refused. A site administrator's, through api.",
+  },
   // directory
   {
     aspect: "directory",
@@ -478,9 +496,9 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/reach/access/:repoId",
     accepts: [service(["api"], "acceptance")],
-    subrequests: TOLD_AT_ONCE,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary:
-      "Direct grants in bulk (≤100) for accounts whose home is here, at once, in one transaction: acceptance's writers and readers. No invitations. Idempotent.",
+      "Direct grants in bulk (≤100) at once, in one transaction: acceptance's writers and readers. Another owner's agent's home is learned first, from the directory in one read (none when every one is held), so the grant reaches its lists. No invitations. Idempotent.",
   },
   {
     aspect: "reach",

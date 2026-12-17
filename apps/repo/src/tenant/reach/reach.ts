@@ -656,6 +656,12 @@ interface InvitationsAnswer {
    * the directory's lookup): an owner of one of those may be missing its agents' invitations here.
    */
   readonly omitted: boolean;
+  /**
+   * Whether the viewer administers what was asked: an owner (on a token and grant for every
+   * repository), or with `repoId`, that repository's admin. A repository's own list is its admins'
+   * (docs/api/v3.md, `members:admin`), so REST answers anyone else 404, as for a name that isn't.
+   */
+  readonly administers: boolean;
 }
 
 /** `POST /reach/teams`: a new team; the Tenant picks its id. */

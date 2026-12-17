@@ -19,7 +19,7 @@
 // moves forward (ackThrough), and a batch that doesn't follow on is answered resendFrom, so
 // overlap costs a call and nothing else.
 import * as AuditSql from "@githost/lib/audit-sql";
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, errorText } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Events from "../events/events.ts";
@@ -265,7 +265,10 @@ async function deliver(
     }
     if (status === 404)
       console.warn("replication: " + dest + " isn't there yet: retried");
-    else console.error("replication: delivery to " + dest + " failed", error);
+    else
+      console.error(
+        "replication: delivery to " + dest + " failed: " + errorText(error),
+      );
     return "failed";
   }
   if (answer === undefined) return "done";
