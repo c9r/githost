@@ -2359,6 +2359,7 @@ async function fakeTenant(
         // One agent's whole read counts its unheard notes (timeline-ops.ts).
         unheard:
           s.path.includes("accountId=") && !s.path.includes("with=") ? 1 : null,
+        latest: null,
       } satisfies Timeline.Page,
     };
   }
