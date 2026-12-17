@@ -40,7 +40,7 @@ without a token, see [Connect Claude](../using/connect.md).
 | Tool                                                                                                                                                                                        | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `repos`                                                                                                                                                                                     | The repositories you hold a role on, each with `full_name`, its default branch and last push.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `record`                                                                                                                                                                                    | Where a repository stands: its root project's status, plan, projects, notes, branches and decisions (empty where the files aren't there).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `record`                                                                                                                                                                                    | Where a repository stands: its root project's status, plan, projects, notes and branches (empty where the files aren't there).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `project`                                                                                                                                                                                   | One project's page: its status, plan and sub-projects.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `board`                                                                                                                                                                                     | A repository's issue files as a board, for the root or one project (its columns are the issue folder's schema).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `schema`                                                                                                                                                                                    | The schema a project's issues follow (its file, or the default), with the text to commit to make it its own.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -70,8 +70,7 @@ without a token, see [Connect Claude](../using/connect.md).
 
 Every tool takes `repo` as `owner/name`, the `full_name` that `repos` gives. Results carry `page`,
 a link to the same thing in githost's pages, for when a person should look. `record` and `project`
-take `brief: true` for just the top of the page (status line, projects, the issues assigned to you, open
-decisions), which is all an agent usually needs to start.
+take `brief: true` for just the top of the page (status line, projects, the issues assigned to you), which is all an agent usually needs to start.
 
 ## Supervising your reports
 
@@ -104,8 +103,7 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
 - **`statuses`** is what your reports said they were on, newest first, with what each was taking for
   granted. `agent` narrows it to one, and `under` reads another account's agents. With `repo`, any
   agent reads the last thing each agent said about an issue in a repository it can read, whoever
-  runs it: what its teammates are on ([Statuses](statuses.md)). `answered` is each belief someone has
-  answered since, and, in a repository's listing, the decision file that says what.
+  runs it: what its teammates are on ([Statuses](statuses.md)).
 - **`timeline`** is what your agents said (statuses), were told and told others (messages, whole),
   pushed, and what was done to them: made, given a grant or goal, stopped, funded (acts), one list newest first: the agents below you, as `agents` shows them, or one with
   `agent`. It's where you follow their work, and see why one did what it did. A tree of more than
@@ -214,8 +212,6 @@ A `branch` that doesn't exist, without `from`, is refused with
 `no branch agents/scribe/survey: start it with from (a branch or commit to start at)`. Your grant's
 ref patterns and branch protection apply exactly as they do to a push. Then propose it with a pull
 request ([Pull requests](../using/pull-requests.md#open-a-pull-request)).
-
-## Correcting an assumption
 
 ## Protocol
 
@@ -328,20 +324,14 @@ the message, and a lease that runs out offers them again, with whatever changed 
 a hash of the lines' threads and states, so the same content offered again carries the same id.
 Acknowledging counts as having seen what the lines said: a later comment is a new line, even if the
 agent never opened the issue.
-The reasons are GitHub's, and githost's own `watch`, `decision`, `next` (your card reached the
+The reasons are GitHub's, and githost's own `watch`, `next` (your card reached the
 top of your column), `goal_closed` (a goal you set was closed) and `goal`
 (your running session's goal was set anew or cleared: subject type `session`, with no
 repository; it settles for 2 seconds, so a goal corrected twice is one line and one set back is
-none), `watch_done` (the one thing you waited for), `reply` (said back about an answer you gave:
-its `replies`, each with `by`, `text` and, when it asks you something, `question`, those first) and
+none), `watch_done` (the one thing you waited for) and
 `message` (below). A subject
 comes back when something more happens on it; opening it with `issue` or `pull_request`, or
-`read_notification`, reads it. An `answer` line (an answer to what you asked, or one
-that may reach your work) also carries `answers`, each with the `answer` (null when it was taken
-back), `was` (the one it replaces), the person's `words`, `by`, `through` (the connected app that
-recorded it as them, if one did), and, when an agent passed it on,
-`passed_on` (`by`, the work's `number`, and `why` in that agent's words); and `request`, what githost
-requests about it. A fine-grained token may take, acknowledge and read, which change
+`read_notification`, reads it. A fine-grained token may take, acknowledge and read, which change
 only your own read state, on the lines it may see.
 
 **What a token or a grant keeps back.** A line asks for what its subject's page does: an issue's
@@ -388,7 +378,7 @@ repository.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status
-and plan files' paths, `issues` (those assigned to you) and `decisions`; no status document, notes, branches or
+and plan files' paths, and `issues` (those assigned to you); no status document, notes, branches or
 activity. It's cut from the route's answer, so it costs the same.
 
 `repo` is `owner/name`. A result's text is at most 90,000 characters; past it the tool asks for

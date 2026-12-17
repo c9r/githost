@@ -55,12 +55,7 @@ const COLUMNS =
 
 const HOP_COLUMNS = "decision, from_id AS fromId, to_id AS toId, note, at";
 
-const KINDS: readonly Decisions.Kind[] = [
-  "review",
-  "merge",
-  "run_approval",
-  "ask",
-];
+const KINDS: readonly Decisions.Kind[] = ["review", "merge", "run_approval"];
 const STATES: readonly Decisions.State[] = [
   "open",
   "approved",

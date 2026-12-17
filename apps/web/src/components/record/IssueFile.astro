@@ -281,6 +281,8 @@ const owners = new Map([...conv.entries.map((c) => c.author), ...conv.events.map
           <h2 id="side-board" class="side-h">Board</h2>
           <p class="small"><a href={boardPath(name, project)}>{projectName}</a>{subject.column !== null && <> · {titleOf(subject.column)}</>}</p>
         </section>
+        {/* What the agents spent on it, from the page (an island of its own: components/standing/IssueSpent.astro). */}
+        <slot name="side-end" />
       </aside>
     </div>
   </article>

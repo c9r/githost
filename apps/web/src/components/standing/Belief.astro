@@ -1,20 +1,18 @@
 ---
 /**
  * What an agent is assuming, in its own words, whole. The dotted line marks the belief itself, its
- * first sentence, until someone has said what they know about it; how it knows, and what nobody checked, follow in the same ink.
+ * first sentence; how it knows, and what nobody checked, follow in the same ink.
  *
  * @example <Belief text="Nobody outside calls v1. I checked this repository only." />
  */
 import { splitBelief } from "../../lib/standing/belief";
 interface Props {
   text: string;
-  /** Someone has said what they know: it's no longer marked as a guess to look at. */
-  answered?: boolean;
 }
-const { text, answered = false } = Astro.props;
+const { text } = Astro.props;
 const { belief, rest } = splitBelief(text);
 ---
-<span class:list={["belief", { open: !answered }]}>{belief}</span>{rest !== "" && ` ${rest}`}
+<span class="belief">{belief}</span>{rest !== "" && ` ${rest}`}
 <style>
-  .belief.open { text-decoration: underline dotted 2px var(--fg-attention); text-underline-offset: 0.28em; }
+  .belief { text-decoration: underline dotted 2px var(--fg-attention); text-underline-offset: 0.28em; }
 </style>
