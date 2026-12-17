@@ -60,7 +60,12 @@ export const newForm = (level: Level): SecretForm => ({
   typed: {
     was: undefined,
     name: "",
-    visibility: level.kind === "organization" ? "private" : "all",
+    visibility:
+      level.kind === "organization"
+        ? "private"
+        : level.kind === "user"
+          ? "selected"
+          : "all",
     repos: "",
     limited: false,
     where: EMPTY_KEY,
@@ -76,7 +81,8 @@ export async function changeForm(
   secret: Secret,
 ): Promise<SecretForm> {
   const repos =
-    level.kind !== "repository" && secret.visibility === "selected"
+    level.kind === "user" ||
+    (level.kind === "organization" && secret.visibility === "selected")
       ? await selectedRepos(s, level, secret.name)
       : undefined;
   return {
@@ -182,9 +188,8 @@ export async function secretsPost(
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l !== "");
-  // A person's secret is for the repositories named, or for every one when none is; an organization's says which.
-  const choosing =
-    level.kind === "user" ? lines.length > 0 : visibility === "selected";
+  // A person's secret is only for the repositories named (none: no machine gets it); an organization's says which.
+  const choosing = level.kind === "user" || visibility === "selected";
   if (
     level.kind !== "repository" &&
     choosing &&
@@ -213,8 +218,8 @@ export async function secretsPost(
     ...(place === undefined ? {} : { place }),
     ...(level.kind === "organization"
       ? { visibility }
-      : level.kind === "user" && lines.length === 0
-        ? { visibility: "all" as const }
+      : level.kind === "user"
+        ? { visibility: "selected" as const }
         : {}),
     ...(selected === undefined ? {} : { selected }),
   };
