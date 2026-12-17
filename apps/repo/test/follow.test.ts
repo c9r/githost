@@ -389,6 +389,39 @@ describe("followAnswer", () => {
     );
   });
 
+  it("says it's alive after KEEPALIVE_MS of nothing new, until the pack's first byte", async () => {
+    const f = await stored(34);
+    // A clock that moves a second each time it's read: the quiet lines are seconds apart.
+    let t = 0;
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          plan: f.plan,
+          sleep: soon,
+          now: () => (t += 1_000),
+          open: async () =>
+            events([
+              ...Array.from({ length: 12 }, () => ({})),
+              { stored: 0 },
+              // Once the pack's bytes go, they keep git's line alive themselves.
+              ...Array.from({ length: 12 }, () => ({})),
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        framing,
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    const head = text.slice(0, text.indexOf("PACK:"));
+    expect(head.length).toBeGreaterThan(0);
+    expect(head.replaceAll("P:", "")).toBe("");
+    expect(out.slice(head.length + "PACK:".length)).toEqual(f.pack);
+  });
+
   it("gives the pack line alone when the engine counted nothing it said", async () => {
     const f = await stored(34);
     const out = await read(
