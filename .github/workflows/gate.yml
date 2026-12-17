@@ -38,12 +38,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The gate in parts side by side, each its own machine: unit, the long pole (12 to 19 minutes on
-  # one standard-4), in the parts gate.ts splits it into (`node scripts/gate.ts --unit-parts`, which
-  # this list follows), and the rest of the gate in one more. Each builds what it needs from main's
-  # build cache rather than waiting on one build to be handed round: a warm build is 2 to 5 minutes,
-  # about what moving the build's output between machines would take, and it runs in every part at
-  # once. `gate` (below) is the one check a branch rule or the merge queue requires.
+  # The gate in parts side by side, each its own machine: unit in the parts gate.ts splits it into
+  # (`node scripts/gate.ts --unit-parts`, which this list follows); on main and in the queue, the
+  # heaviest of the other suites each in one more (cargo, api's two shards, web, ui, serve: on one
+  # machine with the rest they took it past its 60 minutes, run 970); and the rest in one. A part
+  # runs its suites under reach (`--part`): one the change doesn't reach passes at once, unbuilt.
+  # A pull request's gate is tsc and unit, so it has no heavy parts. Each builds what it needs from
+  # main's build cache rather than waiting on one build to be handed round: moving the build's
+  # output between machines would cost about what the build does (#132, #136), and it runs in every
+  # part at once. `gate` (below) is the one check a branch rule or the merge queue requires.
   part:
     name: gate ${{ matrix.part }}
     if: github.server_url != 'https://github.com'
@@ -53,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [rest, unit/1, unit/2, unit/3, unit/4, unit/5, unit/6, unit/7, unit/8]
+        part: ${{ fromJSON(github.event_name == 'pull_request' && '["rest","unit/1","unit/2","unit/3","unit/4","unit/5","unit/6","unit/7","unit/8"]' || '["rest","unit/1","unit/2","unit/3","unit/4","unit/5","unit/6","unit/7","unit/8","cargo","api/1","api/2","web","ui","serve"]') }}
     env:
       CARGO_HOME: ${{ vars.CARGO_HOME }}
       RUSTUP_HOME: ${{ vars.RUSTUP_HOME }}
@@ -124,33 +127,37 @@ jobs:
             ~/.cache/githost
             target
             apps/web/.cloudflare/output
-          key: gate-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'crates/**', 'apps/web/src/**', 'apps/web/package.json') }}
-          restore-keys: gate-${{ env.RUST }}-
+          # cargo's part has an entry of its own: its tests build in <target>/gate-cargo, which no
+          # other part builds, so rest's entry (which every other part reads) would never hold it.
+          key: gate-${{ matrix.part == 'cargo' && 'cargo-' || '' }}${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'crates/**', 'apps/web/src/**', 'apps/web/package.json') }}
+          restore-keys: gate-${{ matrix.part == 'cargo' && 'cargo-' || '' }}${{ env.RUST }}-
       # From the store when it has what the lockfile names (a machine keeping one, PNPM_STORE), and
       # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
         run: pnpm install --frozen-lockfile --prefer-offline
-      # A unit part runs whole wherever it's asked. The rest is the gate as it would run, reach
-      # included, less unit; a pull request's is tsc alone (with unit's parts, its gate is tsc,unit).
+      # A part other than rest is its suites, under reach. The rest is the gate as it would run,
+      # reach included, less what has a part of its own; a pull request's is tsc alone (with
+      # unit's parts, its gate is tsc,unit).
       - name: Gate
         env:
           PART: ${{ matrix.part }}
-        # Stopped by its own clock before the job's: a gate that's stopped puts the last lines of
-        # each suite still running in the log (gate.ts, tell), so a hang says where it hung. The
-        # job's own timeout ends it with nothing said (run 970's api/2).
+        # Stopped by its own clock before the job's, and before the merge queue's 45 minutes: a
+        # gate that's stopped puts the last lines of each suite still running in the log (gate.ts,
+        # tell), so a hang says where it hung. A timeout outside it ends it with nothing said (run
+        # 970's api/2).
         run: |
-          gate() { timeout --signal=TERM --kill-after=30s 50m node scripts/gate.ts "$@"; }
+          gate() { timeout --signal=TERM --kill-after=30s 40m node scripts/gate.ts "$@"; }
           if [ "$PART" != rest ]; then
-            gate --only "$PART"
+            gate --part "$PART"
           elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            gate --except unit
+            gate --except unit,cargo,api,web,ui,serve
           else
             gate --only tsc
           fi
       # main's build, for the next gate to start from: after the gate, whatever it found, since the
       # build is done by then. An exact hit has nothing new, and an existing key is never overwritten.
       - name: Save the build cache
-        if: always() && github.event_name == 'push' && matrix.part == 'rest' && steps.build-cache.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'push' && (matrix.part == 'rest' || matrix.part == 'cargo') && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |

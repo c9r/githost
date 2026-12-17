@@ -541,7 +541,7 @@ function tell(name: string, log: string, why: string): void {
   if (!ci || !existsSync(log)) return;
   const lines = readFileSync(log, "utf8").split("\n");
   // Its FAIL lines first (a suite's summary tables can push them out of any tail), then the tail.
-  const fails = lines.filter((l) => /^\s*(FAIL|not ok)\b/.test(l)).slice(0, 50);
+  const fails = lines.filter((l) => /^\s*(FAIL\b|not ok\b|✖|×)/.test(l)).slice(0, 50);
   console.log(
     `::group::${name}: ${fails.length} FAIL lines, then the last ${Math.min(lines.length, 150)} of ${lines.length} log lines`,
   );
