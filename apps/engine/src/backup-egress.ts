@@ -11,14 +11,24 @@
 // parts for one past PART_BYTES), and drop a write in parts it started. It can't delete or list
 // anything, and the bucket's own locks still refuse an overwrite under backups/ and packs/.
 //
+// Every write carries the sha256 the Container computed of what it sent (SHA256_HEADER), and nothing
+// is stored that doesn't match it: a whole object goes to R2 with it, which refuses a body that
+// differs, and a part is hashed here as it streams through and answered 502 if it arrived changed,
+// so the Container sends it again. A HEAD answers the stored object's sha256 (OBJECT_SHA256): the
+// checksum R2 kept, or for one written in parts, which R2 keeps none of, its bytes read back and
+// hashed here. So the Container can tell a stored copy that's whole from one of the same size that
+// isn't (2026-12-17: a pack stored with 4 KiB blocks out of place, at its full length, and kept by
+// every backup after as "already there").
+//
 // At the end of its run the Container says what it did, at POST /report (REPORT_PATH): checked here
 // (lib's parseReport, at most REPORT_MAX_BYTES) and kept by BackupDomain with the run, where only a site
 // administrator reads it (api's GET /api/admin/backup), since it names repositories. One subrequest.
 //
-// At most two subrequests a request: the call itself (to the origin, both ways streamed, a redirect
-// handed back and never followed; or one R2 call, its body streamed at its stated length), and, when it
-// was accepted, telling BackupDomain, which keeps the Container from being stopped as idle while it
-// works (backup-domain.ts IDLE_MS).
+// At most three subrequests a request: the call itself (to the origin, both ways streamed, a redirect
+// handed back and never followed; or one R2 call, its body streamed at its stated length, or for a
+// HEAD of an object R2 kept no sha256 of, two: its head and its bytes), and, when it was accepted,
+// telling BackupDomain, which keeps the Container from being stopped as idle while it works
+// (backup-domain.ts IDLE_MS).
 import {
   REPORT_MAX_BYTES,
   parseReport,
@@ -49,6 +59,10 @@ const BUCKET_PATH = "/bucket/";
  * would look missing and be sent again, into the bucket lock's refusal (rev-eng).
  */
 const OBJECT_SIZE = "x-object-size";
+/** The header a HEAD answers the stored object's sha256 in, as hex. */
+const OBJECT_SHA256 = "x-object-sha256";
+/** The header a write states the sha256 of its body in, as hex: what the Container sent. */
+const SHA256_HEADER = "x-content-sha256";
 
 /**
  * The most one write carries: an object put whole, or one part of one put in parts. A Container's
@@ -63,31 +77,42 @@ interface BucketPart {
   readonly etag: string;
 }
 
+/** A stored object: its size, and its sha256 as hex when R2 kept one (a whole write's; never a write in parts'). */
+interface BucketObject {
+  readonly size: number;
+  readonly sha256: string | null;
+}
+
 /**
  * The backup bucket, as the egress uses it: the engine's R2 binding (index.ts adapts it, each body
  * streamed through a FixedLengthStream of its stated length). One R2 call each.
  */
 interface BackupBucket {
-  /** The object's size, or null when there's none. */
-  head(key: string): Promise<number | null>;
+  /** The object, or null when there's none. */
+  head(key: string): Promise<BucketObject | null>;
+  /** The object's bytes read back and hashed: its size and sha256, or null when there's none. */
+  digest(key: string): Promise<{ size: number; sha256: string } | null>;
   get(key: string): Promise<{
     readonly body: ReadableStream<Uint8Array>;
     readonly size: number;
   } | null>;
+  /** Store it only if it hashes to `sha256` (hex); else throw, and store nothing. */
   put(
     key: string,
     body: ReadableStream<Uint8Array>,
     size: number,
+    sha256: string,
   ): Promise<void>;
   /** A write in parts begun: its id. */
   begin(key: string): Promise<string>;
+  /** A part sent, with the sha256 (hex) of the bytes that went on to R2. */
   part(
     key: string,
     uploadId: string,
     partNumber: number,
     body: ReadableStream<Uint8Array>,
     size: number,
-  ): Promise<BucketPart>;
+  ): Promise<BucketPart & { readonly sha256: string }>;
   complete(
     key: string,
     uploadId: string,
@@ -147,6 +172,16 @@ function sizeOf(req: Request): number | { why: string } {
   return size;
 }
 
+/** The sha256 a write states of its body: 64 hex, lowercased. */
+function sha256Of(req: Request): string | { why: string } {
+  const v = req.headers.get(SHA256_HEADER)?.toLowerCase() ?? "";
+  return /^[0-9a-f]{64}$/.test(v)
+    ? v
+    : {
+        why: `a write to the bucket states its body's sha256 (${SHA256_HEADER}, hex)`,
+      };
+}
+
 /** A part's number, R2's 1 to 10000. */
 function partNumberOf(v: string | null): number | null {
   const n = v === null ? NaN : Number(v);
@@ -173,10 +208,20 @@ async function bucketCall(
   const body = req.body ?? new Blob([]).stream();
   if (req.method === "HEAD" || req.method === "GET") {
     if (req.method === "HEAD") {
-      const size = await bucket.head(key);
-      return size === null
+      const head = await bucket.head(key);
+      if (head === null) return new Response(null, { status: 404 });
+      const whole =
+        head.sha256 === null
+          ? await bucket.digest(key)
+          : { ...head, sha256: head.sha256 };
+      return whole === null
         ? new Response(null, { status: 404 })
-        : new Response(null, { headers: { [OBJECT_SIZE]: String(size) } });
+        : new Response(null, {
+            headers: {
+              [OBJECT_SIZE]: String(whole.size),
+              [OBJECT_SHA256]: whole.sha256,
+            },
+          });
     }
     const got = await bucket.get(key);
     return got === null
@@ -195,7 +240,19 @@ async function bucketCall(
       );
     const size = sizeOf(req);
     if (typeof size !== "number") return refuse(req, size.why, 413);
-    await bucket.put(key, body, size);
+    const sha256 = sha256Of(req);
+    if (typeof sha256 !== "string") return refuse(req, sha256.why, 400);
+    try {
+      await bucket.put(key, body, size, sha256);
+    } catch (e) {
+      // R2 refused it, most likely as not matching its sha256: it arrived changed. Nothing was
+      // stored, and a 502 is sent again by the Container.
+      return refuse(
+        req,
+        `${key} wasn't stored: ${e instanceof Error ? e.message : String(e)}`,
+        502,
+      );
+    }
     return new Response(null, { status: 200 });
   }
   if (req.method === "PUT") {
@@ -204,7 +261,17 @@ async function bucketCall(
       return refuse(req, "a part's number is 1 to 10000", 400);
     const size = sizeOf(req);
     if (typeof size !== "number") return refuse(req, size.why, 413);
-    return json(await bucket.part(key, uploadId, partNumber, body, size));
+    const sha256 = sha256Of(req);
+    if (typeof sha256 !== "string") return refuse(req, sha256.why, 400);
+    const sent = await bucket.part(key, uploadId, partNumber, body, size);
+    // A part that arrived changed is sent again under the same number, which replaces it.
+    if (sent.sha256 !== sha256)
+      return refuse(
+        req,
+        `part ${String(partNumber)} of ${key} arrived changed (sha256 ${sent.sha256}, sent ${sha256})`,
+        502,
+      );
+    return json({ partNumber: sent.partNumber, etag: sent.etag });
   }
   if (req.method === "POST") {
     let parts: unknown;
@@ -366,5 +433,12 @@ async function witnessed(answer: Response): Promise<Response> {
   });
 }
 
-export type { BackupBucket, BucketPart };
-export { BACKUP_EGRESS_HOST, BUCKET_PATH, PART_BYTES, backupEgress };
+export type { BackupBucket, BucketObject, BucketPart };
+export {
+  BACKUP_EGRESS_HOST,
+  BUCKET_PATH,
+  OBJECT_SHA256,
+  PART_BYTES,
+  SHA256_HEADER,
+  backupEgress,
+};

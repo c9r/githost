@@ -100,6 +100,21 @@ void describe("a backup report's errors", () => {
     assert.deepEqual(parseReport(base)?.gone, []);
     assert.equal(parseReport({ ...base, gone: [""] }), undefined);
   });
+
+  void it("read the stored copies an upload found damaged by key, and an older Container's report as none", () => {
+    const base = {
+      sha: "0123456789ab",
+      accounts: null,
+      done: [],
+      failed: [],
+      uploaded: "backups/a",
+      stopped: null,
+    };
+    const key = "githost.ai/packs/2026-12-14/githost/selfhost-check/p.ab";
+    assert.deepEqual(parseReport({ ...base, damaged: [key] })?.damaged, [key]);
+    assert.deepEqual(parseReport(base)?.damaged, []);
+    assert.equal(parseReport({ ...base, damaged: "all" }), undefined);
+  });
 });
 
 void describe("the newest verified run, as the instance's line reads it", () => {
@@ -116,6 +131,7 @@ void describe("the newest verified run, as the instance's line reads it", () => 
       error: "a 404",
     })),
     gone: [],
+    damaged: [],
     uploaded,
     stopped: uploaded === null ? "not uploaded: the disk" : null,
   });

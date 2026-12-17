@@ -130,6 +130,7 @@ const watch = setInterval(() => {
         done: [],
         failed: [],
         gone: [],
+        damaged: [],
         uploaded: null,
         stopped: `the disk is nearly full after exporting ${gib(start.free - now.free)}`,
       }),
@@ -162,14 +163,21 @@ const exported = {
 try {
   const u = await upload(dir, host, sha, target, verifyExport);
   log(
-    `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all; sending took ${u.took.seconds} s, ${u.took.calls} calls at ${u.took.meanMs} ms each, ${u.took.width} at once, the Container's peak ${u.took.peakRssMiB} MiB`,
+    `uploaded ${host}/${u.entry.dir}: ${u.packsSent} packs sent, ${u.packsHeld} already there, ${u.damaged.length} stored copies found damaged and passed over, ${u.others} other files, ${Math.round(u.bytes / 2 ** 20)} MiB, ${Math.round((Date.now() - t0) / 1000)} s in all; sending took ${u.took.seconds} s, ${u.took.calls} calls at ${u.took.meanMs} ms each, ${u.took.width} at once, the Container's peak ${u.took.peakRssMiB} MiB`,
   );
-  await sendReport({ ...exported, uploaded: u.entry.dir, stopped: null });
+  // A damaged copy's key names its repository: the report carries them, the log only counts them.
+  await sendReport({
+    ...exported,
+    damaged: u.damaged,
+    uploaded: u.entry.dir,
+    stopped: null,
+  });
 } catch (e) {
   // Its message may name a repository (a verify that failed): the report carries it, the log doesn't.
   log("not uploaded: see the report");
   await sendReport({
     ...exported,
+    damaged: [],
     uploaded: null,
     stopped: `not uploaded: ${(e as Error).message}`,
   });
