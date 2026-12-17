@@ -483,6 +483,43 @@ describe("an organization's agent with agents: write", () => {
     );
   });
 
+  it("adopts a sibling a person made as its own report, never one above it (#105)", async () => {
+    const a = await ofOrg("a", A_GRANT);
+    const b = await ofOrg("b", B_GRANT);
+    const aSeal = await sealOf(a);
+    const adopted = await send(b.id, aSeal, "PUT", "/creator", {
+      creatorId: a.id,
+    });
+    expect([adopted.status, field(adopted.body, "chain")]).toEqual([
+      200,
+      [a.id, ACCOUNTS.person],
+    ]);
+    // Again, nothing changes.
+    expect(
+      (await send(b.id, aSeal, "PUT", "/creator", { creatorId: a.id })).status,
+    ).toBe(200);
+    // b, under a now and without agents: write, adopts nothing; nor does a adopt itself.
+    expect(
+      (
+        await send(a.id, await sealOf(b), "PUT", "/creator", {
+          creatorId: b.id,
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await send(a.id, aSeal, "PUT", "/creator", { creatorId: a.id })).status,
+    ).toBe(403);
+    // One it made can't take it from above.
+    const d = await make(ACCOUNTS.org, aSeal, "d", A_GRANT);
+    expect(
+      (
+        await send(a.id, await sealOf(d), "PUT", "/creator", {
+          creatorId: d.id,
+        })
+      ).status,
+    ).toBe(403);
+  });
+
   it("is one among a person's own agents too (#105)", async () => {
     const seal = await principalSeal("person", "session");
     const a = await make(ACCOUNTS.person, seal, "a", A_GRANT);

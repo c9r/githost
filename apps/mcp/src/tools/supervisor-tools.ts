@@ -97,7 +97,7 @@ const AGENT = {
 const GRANT = {
   type: "object",
   description:
-    'Make it first, with this grant, anything its owner allows (grants don't nest; only a grant a person chose for you bounds it): `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "budget_usd"?, "make_repositories"?}`. `budget_usd` is what it may spend, out of your own headroom; when you have a budget, it needs one. Leave `grant` out to start an agent that exists.',
+    'Make it first, with this grant, anything its owner allows (only a grant a person chose for you bounds it): `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "budget_usd"?, "make_repositories"?}`. `budget_usd` gives it a budget of its own, set aside out of the one you spend from; left out, it spends from yours. Leave `grant` out to start an agent that exists.',
   properties: {
     permissions: {
       type: "object",
@@ -1400,6 +1400,49 @@ const reassign: Tool = {
   },
 };
 
+const adopt: Tool = {
+  name: "adopt",
+  title: "Take an agent as your report",
+  description:
+    "Take one of your owner's agents as your own report: from then on it answers to you, its chain is yours, and you may fund, steer, stop and set it. You need `agents: write`; never one above you. Its grant stays as it is, except that a grant a person chose for you, if any, holds it too. Its budget stays with whoever allotted it. Taking one you already have changes nothing.",
+  inputSchema: object(
+    {
+      agent: {
+        type: "string",
+        description:
+          "The agent to take: its login (an owned agent's in full, `owner/name`).",
+      },
+    },
+    ["agent"],
+  ),
+  annotations: { title: "Take an agent as your report", ...WRITE_ONCE },
+  purpose: "agents",
+  // The directory read, its Account's PUT /creator.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    // Its Account decides: the caller an agent of its owner with agents: write, not under it.
+    const adopted = await ctx.call("auth", (token) =>
+      AgentsClient.setCreator(
+        at(ctx, token),
+        { accountId: report.id },
+        { creatorId: ctx.principal.id },
+      ),
+    );
+    return toolResult(
+      false,
+      {
+        agent: report.login,
+        creator: ctx.principal.login,
+        chain_length: adopted.chain.length,
+      },
+      report.login + " answers to you now.",
+    );
+  },
+};
+
 const setGrant: Tool = {
   name: "set_grant",
   title: "Set an agent's grant",
@@ -2108,6 +2151,7 @@ export {
   setBudget,
   renewAgent,
   reassign,
+  adopt,
   retireAgent,
   setGoal,
   setGrant,

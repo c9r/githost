@@ -339,7 +339,12 @@ agent refused everywhere at once reads `stopped` on its own user.
 owner of the org that owns it. Its chain becomes `[caller]`; the chains of the agents below it
 follow within seconds. Its grant stays, and a revoke of its old creator no longer reaches it.
 Adopting a revoked agent doesn't restore it: restoring is separate (`POST …/agents/:login/restore`). This
-is the way back for an org's agent whose creator left the org. → `200` with the agent,
+is the way back for an org's agent whose creator left the org.
+
+An agent with `agents: write` may adopt any other agent of its owner that isn't above it, on its
+own credential (MCP's `adopt`): a lead takes on agents a person made, with nobody else's
+credentials. Its chain becomes the adopter's, and a grant a person chose for the adopter, if any,
+holds it from then on, as it holds what the adopter makes. → `200` with the agent,
 its `creator` and its `chain`, by login; again, nothing changes. `403` for anyone else, or an agent with no owner who could adopt
 it; `409` for a retired agent. At most 7 subrequests.
 

@@ -557,12 +557,17 @@ function parseCreator(body: unknown): Agents.CreatorBody {
 
 /**
  * PUT /creator: a person takes an agent back as its creator (main's adopt), typically an org's
- * agent whose creator left the org. Its person owner, or an owner of its organization (its Tenant,
- * 1), on a full credential; never a retired agent (409). The adopter records the child first (1),
+ * agent whose creator left the org: its person owner, or an owner of its organization (its Tenant,
+ * 1). Or an agent of the same owner with agents: write, not under it (DeputyOps.deputyOf, 2), takes
+ * it as its own report (#105: the owner's limit, not the adopter's): its chain becomes the
+ * adopter's, and once it's moved, the choice a person made for the adopter, if any, reaches it (1).
+ * On a full credential; never a retired agent (409). The adopter records the child first (1),
  * so a revoke there always reaches it; then the agent's creator and chain become the adopter's
  * here, its home and owner's list hear on its own queue, and the old creator drops it (1, best
  * effort: once moved, a cascade from the old creator is refused here, since it's no longer the
- * creator). Its own agents' chains keep the creator they named. Bound 3.
+ * creator). Its own agents' chains keep the creator they named. Money of its own goes with it; with
+ * none it spends from the adopter's budget, and a person's adopting asks whether the one it spent from
+ * has a limit (1, and 1 for each it's passed on to). Bound 5 for an agent.
  */
 async function adopt(
   access: Account.ContextAccess,
@@ -580,9 +585,9 @@ async function adopt(
   AccountOps.requireNotSession(access);
   AccountOps.requireFullCredential(access);
   const principal = AccountOps.principalOf(access);
-  if (principal === undefined || principal.kind !== "user")
+  if (principal === undefined)
     throw forbidden(
-      "A person adopts an agent: its owner, or an owner of the org that owns it",
+      "Its owner, an owner of the org that owns it, or another of its owner's agents with agents: write adopts an agent",
     );
   if (body.creatorId !== principal.id)
     throw new HttpError({
@@ -590,9 +595,20 @@ async function adopt(
       type: "invalid",
       message: "creatorId: an agent is adopted by the caller, for themself",
     });
-  if (
-    !AccountOps.isPersonOwner(access) &&
-    !(await AccountOps.isOrgOwner(access))
+  const byAgent = principal.kind === "agent";
+  if (byAgent) {
+    // Its creator already: asked again, nothing changes (below).
+    const mine =
+      AgentsSql.selectTree(context.sql, agent.accountId)?.creatorId ===
+      principal.id;
+    if (!mine && (await DeputyOps.deputyOf(access, now)) === undefined)
+      throw forbidden(
+        "An agent adopts only another of its owner's agents, not one above it, with agents: write",
+      );
+  } else if (
+    principal.kind !== "user" ||
+    (!AccountOps.isPersonOwner(access) &&
+      !(await AccountOps.isOrgOwner(access)))
   )
     throw forbidden(
       "Only its owner, or an owner of the org that owns it, adopts an agent",
@@ -611,9 +627,22 @@ async function adopt(
       type: "not-found",
       message: "Not an agent",
     });
-  const chain = [principal.id];
+  const chain = byAgent ? [principal.id, ...principal.chain] : [principal.id];
+  if (chain.length > MAX_CLAIMS_CHAIN)
+    throw invalid(
+      "an agent's chain is at most " +
+        String(MAX_CLAIMS_CHAIN) +
+        " deep (this one would be " +
+        String(chain.length) +
+        ")",
+    );
   const answer = { accountId: agent.accountId, creatorId: principal.id, chain };
-  if (tree.creatorId === principal.id && tree.chain.length === 1) return answer;
+  if (
+    tree.creatorId === principal.id &&
+    tree.chain.length === chain.length &&
+    tree.chain.every((id, i) => id === chain[i])
+  )
+    return answer;
   await AgentsClient.addChild(
     {
       AccountDomain: context.env.AccountDomain,
@@ -662,6 +691,16 @@ async function adopt(
     } catch (error) {
       console.error("adopt: the old creator kept its child record", was, error);
     }
+  // Its new creator tells it the choice a person made for that creator, if any (tree narrow).
+  if (byAgent)
+    await AgentsClient.addChild(
+      {
+        AccountDomain: context.env.AccountDomain,
+        token: await claimFor(context, "tree", "auth", principal.id, rid),
+      },
+      { accountId: principal.id },
+      { childId: agent.accountId, tokenId: null, arrived: true },
+    );
   return answer;
 }
 
@@ -679,7 +718,7 @@ const conflict = (type: string, message: string): HttpError =>
 /**
  * Who may hand on this account's agents: the account itself (an agent's session may: it's how a lead
  * reorganizes its reports), its person owner, or an owner of its organization (its Tenant, 1). Never
- * a fine-grained token.
+ * a fine-grained token. Another agent with agents: write takes one as its own by adopting it.
  */
 async function requireReassigner(access: Account.ContextAccess): Promise<void> {
   AccountOps.requireFullCredential(access);
