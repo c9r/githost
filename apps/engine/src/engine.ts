@@ -378,6 +378,12 @@ export function flightPartSize(plan: FlightPlan, n: number): number {
 export interface FollowRequest {
   hash: string;
   from: number;
+  /**
+   * A cover's follow (program cover-flight.md), opened as its clone is told to wait, perhaps before
+   * its job reaches the engine: the engine holds it open, saying `{}`, until the flight is known, and
+   * ends it with nothing said after a minute, to be opened again. Absent: unknown is a 404 at once.
+   */
+  wait?: true;
 }
 
 /**
@@ -1594,6 +1600,12 @@ export type Job =
       key: string;
       index?: true;
       beyond?: { key: string; tip: string };
+      /**
+       * A whole cover built as a flight (program cover-flight.md): its parts at `<prefix>/<n>`,
+       * each after part 0 (PART0) `size` bytes, so the clones waiting for it follow it as it's
+       * written. Its flight's hash is sha256 of `<prefix>\nr2`. Never with `index` or `beyond`.
+       */
+      flight?: { prefix: string; size: number };
     }
   /**
    * Build the code search index of `target` (search.rs index): from `base` and its `segments`
@@ -1724,6 +1736,8 @@ export interface CoverResult {
   key: string;
   objects: number;
   bytes: number;
+  /** A cover built as a flight: its parts, `<prefix>/<n>` for n below `parts`, `total` bytes. */
+  parted?: PartedPack;
 }
 
 /** A mirror's push (push.rs): each ref's outcome, and what it cost. */
@@ -1930,10 +1944,24 @@ export interface ImportResult extends ReceiveResult {
 
 // --- EngineService (WorkerEntrypoint, stateless: R2's single writer besides the Container) ---
 
-/** POST /packs/concat: the scope's `keys` back to back as one pack, no inflation. ≤ 8 keys. */
+/**
+ * A pack stored in parts, `<prefix>/<n>` for n below `parts`, `total` bytes together: a cover
+ * written as a flight (program cover-flight.md). Its prefix is the scope's key for it.
+ */
+export interface PartedPack {
+  prefix: string;
+  parts: number;
+  total: number;
+}
+
+/** POST /packs/concat: the scope's packs back to back as one pack, no inflation. */
 export interface ConcatRequest extends Granted {
-  /** The packs to stream, a subset of the scope's keys, oldest first; their summed object count. */
-  packs: string[];
+  /**
+   * The packs to stream, a subset of the scope's keys, oldest first; their summed object count. A
+   * key is a whole pack; a parted pack is read part by part. One R2 get per key and per part, at
+   * most MAX_CONCAT_GETS in all.
+   */
+  packs: (string | PartedPack)[];
   objects: number;
 }
 
