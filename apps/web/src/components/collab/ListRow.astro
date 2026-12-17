@@ -1,7 +1,8 @@
 ---
 /**
  * One row of a pull request or issue list: its state as an icon in a tinted disc (the word for
- * screen readers), the title in ink at reading size with its labels, a meta line (number, who, when,
+ * screen readers), the title in ink at reading size with its labels, an optional line saying what
+ * it is (`desc`: a Project's short description), a meta line (number, who, when,
  * where), an optional "why" sentence (whose move it is, or what stands in the way), and a side
  * (people, comments). The pull request and issue lists share it, so both read alike.
  *
@@ -50,6 +51,7 @@ const s: { icon: IconName; tone: string; word: string } =
   ) : <span class:list={["disc", "lg", "lr-state", DISC[s.tone]]} title={s.word}><Icon name={s.icon} size={16} /><span class="sr-only">{s.word}:</span></span>}
   <div class="lr-main">
     <p class="lr-title"><a href={href}><TitleText text={title} /></a><slot name="labels" /></p>
+    {Astro.slots.has("desc") && <p class="lr-desc"><slot name="desc" /></p>}
     <p class="lr-meta meta-line"><slot name="meta" /></p>
   </div>
   <p class:list={["lr-why", "ink-links", whyTone && `lr-why-${whyTone}`, whyMine && "lr-why-mine"]}>{Astro.slots.has("why") && <>{whyIcon && <Icon name={whyIcon} size={16} />}<span><slot name="why" /></span></>}</p>
@@ -67,6 +69,8 @@ const s: { icon: IconName; tone: string; word: string } =
   .lr-state { justify-self: start; margin-inline-start: var(--sheet-inset); align-self: start; margin-top: 2px; }
   .lr-pos { --tint: var(--bg-subtle); --tone: var(--fg-default); border: 1px solid var(--border-default); font-weight: var(--fw-semibold); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .lr-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  /* What it is in a sentence (a Project's short description), under the title at reading color. */
+  .lr-desc { font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
   .lr p { margin: 0; }
   .lr-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--text-body); line-height: 1.4; }
   .lr-title > a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; min-height: 24px; display: inline-flex; align-items: center; }

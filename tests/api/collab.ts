@@ -202,6 +202,7 @@ interface RepoEvent {
     [k: string]: unknown;
   };
 }
+
 interface PullEventPayload {
   action: string;
   number: number;
@@ -1485,7 +1486,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         .filter(
           (e) => e.type.startsWith("pulls.thread_") && e.payload.number === n,
         )
-        .map((e) => [e.type, e.actor]);
+        .map((e) => [e.type, actorLogin(e.actor)]);
       eq(
         te,
         [
@@ -2881,11 +2882,9 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         0,
         "fork commit on main",
       );
-      // Deleting the fork: its open pull requests keep their head, as "unknown repository". Eight,
-      // three past what the repository deleted event lists: the event marks the first five (attributed
-      // to the deleter); the sixth is found gone when GET pull reads it, the seventh when v3's does
-      // (so the audit measures both routes' first read after the deletion, GET pull's worst case),
-      // the eighth when the pull request page's bundle (…/pulls/:n/page) does.
+      // Deleting the fork: its open pull requests keep their head, as "unknown repository". The
+      // deletion marks every pull it heads (a page of 100 at a time), each head_ref_deleted by the
+      // deleter (port-backup-auth on githost#18); reading the pulls afterwards finds them gone too.
       const heads: string[] = [];
       for (let k = 0; k < 8; k++) {
         await git(fw, "checkout", "-q", "-B", `fy${k}`, f2);
@@ -2935,24 +2934,26 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       for (let i = 0; i < 60 && (by = await deletedBy(fy(0))) === null; i++)
         await new Promise((res) => setTimeout(res, 500));
       eq(by, rita.name, "the event marks the first, attributed to the deleter");
-      eq(await deletedBy(fy(5)), null, "the sixth is past the event's list");
-      // Made again under the same name: another repository, not the pull requests' head.
       eq(
-        (
-          await call("POST", `/api/v3/repos/acceptance/${R}/forks`, {
-            auth: bearer(rita),
-            body: { name: forkName },
-          })
-        ).status,
-        202,
-        "fork again under the name",
+        await deletedBy(fy(5)),
+        rita.name,
+        "the sixth too: every pull it heads",
       );
+      // A deleted repository's name stays held while it can be restored (docs/api/repositories.md,
+      // Deleted repositories), so the fork can't be made again under it; its pulls stay headless.
+      const again = await call("POST", `/api/v3/repos/acceptance/${R}/forks`, {
+        auth: bearer(rita),
+        body: { name: forkName },
+      });
+      eq(again.status, 409, `fork again under the held name ${again.text}`);
+      // A gone head keeps its branch and commit; with no repository its owner is unknown, so the
+      // label's owner isn't checked (the docs say `owner:branch` only of a head that's there).
       const orphan = await ok<Pull>("GET", api(`/pulls/${fy(5)}`), {
         auth: bearer(walt),
       });
       eq(
-        [orphan.head.repo, orphan.head.label, orphan.head.sha, orphan.state],
-        [null, `acceptance-agents:fy5`, heads[5], "open"],
+        [orphan.head.repo, orphan.head.ref, orphan.head.sha, orphan.state],
+        [null, "fy5", heads[5], "open"],
         `deleted fork, found when read ${JSON.stringify(orphan.head)}`,
       );
       expect((await deletedBy(fy(5))) !== null, "head_ref_deleted once found");
@@ -2968,28 +2969,16 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         { auth: bearer(walt) },
       );
       eq(
-        [v3orphan.head.repo, v3orphan.head.label],
-        [null, `acceptance-agents:fy6`],
+        [v3orphan.head.repo, v3orphan.head.ref],
+        [null, "fy6"],
         `v3 finds the fork gone too ${JSON.stringify(v3orphan.head)}`,
       );
       expect(
         (await deletedBy(fy(6))) !== null,
         "head_ref_deleted once v3 found it",
       );
-      const pg = await ok<{ pull: { status: number; body: Pull } }>(
-        "GET",
-        api(`/pulls/${fy(7)}/page`),
-        { auth: bearer(walt) },
-      );
-      eq(
-        [pg.pull.status, pg.pull.body.head.repo, pg.pull.body.head.label],
-        [200, null, `acceptance-agents:fy7`],
-        `the page bundle finds the fork gone too ${JSON.stringify(pg.pull.body.head)}`,
-      );
-      expect(
-        (await deletedBy(fy(7))) !== null,
-        "head_ref_deleted once the page found it",
-      );
+      // (The gateway's `…/pulls/:n/page` bundle was a public route; on the system it's the web's
+      // own read inside apps/repo, not an API, so it isn't checked here: the reads above cover it.)
       await git(
         bw,
         "fetch",
@@ -3084,7 +3073,9 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         "another caller's tag",
       );
       // What each change moves: a comment changes the pull, its issue and the comments; a push or
-      // a check only the pull (the issue and its comments are the same text).
+      // a check only the pull (the issue and its comments are the same text). The tag is the body's
+      // hash (docs/api/v3.md), so the check is a failing one: it turns the pull's mergeable_state
+      // from clean to unstable, where a passing one leaves the body as it was.
       const all = [
         `/pulls/${pr.number}`,
         `/issues/${pr.number}`,
@@ -3092,10 +3083,19 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       ];
       const changed = async (what: string, paths: string[] = all) => {
         for (const path of paths) {
-          const r = await call("GET", V + path, {
+          // What a write moves can be read a moment after it answers (a check reaches the merge
+          // gate, which sets mergeable_state, from the queue), so ask again while it's still 304.
+          let r = await call("GET", V + path, {
             auth: bearer(walt),
             headers: { "if-none-match": must(tags[path], `${path}'s tag`) },
           });
+          for (let i = 0; i < 40 && r.status === 304; i++) {
+            await new Promise((res) => setTimeout(res, 150));
+            r = await call("GET", V + path, {
+              auth: bearer(walt),
+              headers: { "if-none-match": must(tags[path], `${path}'s tag`) },
+            });
+          }
           eq(r.status, 200, `${path} after ${what}`);
           expect(
             r.headers.get("etag") !== tags[path],
@@ -3129,7 +3129,7 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         (
           await call("POST", `${V}/statuses/${head}`, {
             auth: bearer(alice),
-            body: { state: "success", context: "etag" },
+            body: { state: "failure", context: "etag" },
           })
         ).status,
         201,
