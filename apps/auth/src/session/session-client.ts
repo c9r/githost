@@ -215,6 +215,29 @@ async function runnerDisk(
   });
 }
 
+/** `POST /session/removed`: a remove job's answer (auth `runner-queue/moved`). */
+async function runnerRemoved(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Inbound.RunnerRemovedMessage,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/removed", {
+    json: body,
+  });
+}
+
+/** `POST /remove`: remove a folder from the agent's home; answered {job}. */
+async function removeFolder(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: { readonly path: string },
+): Promise<{ readonly job: string }> {
+  const response = await Client.callAccount(access, ref, "POST", "/remove", {
+    json: body,
+  });
+  return response.json<{ readonly job: string }>();
+}
+
 /** `POST /session/mod`: a repository's mod asked to start the agent (auth `mod-start`). */
 async function startByMod(
   access: Client.AccountAccess,
@@ -459,7 +482,9 @@ export {
   listSessions,
   getSessionToken,
   getEnds,
+  removeFolder,
   runnerDisk,
+  runnerRemoved,
   sessionMoved,
   startByMod,
   wakeCheck,

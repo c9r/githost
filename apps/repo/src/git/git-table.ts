@@ -58,9 +58,9 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     path: "/git/fetch",
     whileStopped: true,
     accepts: [service(["git"], "fetch")],
-    subrequests: 3,
+    subrequests: 9,
     summary:
-      "A fetch's plan and its pack grant (FetchHead → FetchPlan): stored packs to stream, the engine's call, or a refusal. Read is required. 1 call (can()'s reach), except a fork pull's own run's: the engine asked whether this repository holds the wants no ref is at (1), the head's loan (1), and when that's refused, whether this repository holds the run's commit (1).",
+      "A fetch's plan and its pack grant (FetchHead → FetchPlan): stored packs to stream, the engine's call, or a refusal. Read is required. 1 call (can()'s reach), and a loan from each fork pull's head repository whose head it wants (≤ 8, git-fetch.ts MAX_LENT); except a fork pull's own run's: the engine asked whether this repository holds the wants no ref is at (1), the head's loan (1), and when that's refused, whether this repository holds the run's commit (1).",
   },
   {
     aspect: "git",

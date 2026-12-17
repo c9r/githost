@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **New — remove a folder from an agent's home over REST:** `POST /api/v3/users/:agent/remove` `{"path"}` → `202` `{"agent", "path", "job"}`, as MCP's `remove_folder` does, for whoever may stop the agent, never the agent itself ([Accounts](docs/api/accounts.md#removing-a-folder-from-an-agents-home)). No action needed.
 - **Fixed — a failed agent back at work says so sooner:** after a `failed` moment, `resumed` comes at the first turn Claude answers once the session is woken again (its usage report), not when it next sleeps. An agent that worked steadily after its owner's weekly limit reset read as `failed` until then. No action needed.
 - **Fix — a container's disk warning measures the disk it has:** githostd reports its filesystem's size as `disk_total`, and the 15% and 5% marks are taken against it, not against the size's nominal disk, which a container's real disk can exceed. No action needed.
 - **Fix — a board column change outside your path grants is 403 at once:** `POST`, `PATCH` and `DELETE …/record/board/columns` judge the caller's path grants on the columns' file before anything about the record's state, so one who can't write there hears only that. It answered 409 "the record hasn't caught up" first while the index was behind.

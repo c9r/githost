@@ -78,6 +78,10 @@ export function shownOf(
   };
 }
 
+/** Larger amounts first, then the lower id, so the order never depends on the rows' order. */
+const largestFirst = (a: number, b: number, idA: number, idB: number): number =>
+  b !== a ? b - a : idA - idB;
+
 /**
  * The owners to ask and, for each, its agents: the owners with the most spent here first, at most
  * MAX_OWNERS, and at most MAX_PER_OWNER agents each, the largest spenders first. A row with no
@@ -99,12 +103,12 @@ export function askOf(
   }
   return new Map(
     [...byOwner.entries()]
-      .sort((x, y) => y[1].total - x[1].total || x[0] - y[0])
+      .sort((x, y) => largestFirst(x[1].total, y[1].total, x[0], y[0]))
       .slice(0, MAX_OWNERS)
       .map(([ownerId, { agents }]) => [
         ownerId,
         [...agents.entries()]
-          .sort((x, y) => y[1] - x[1] || x[0] - y[0])
+          .sort((x, y) => largestFirst(x[1], y[1], x[0], y[0]))
           .slice(0, MAX_PER_OWNER)
           .map(([agentId]) => agentId),
       ]),
