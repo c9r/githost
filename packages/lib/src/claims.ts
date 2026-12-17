@@ -715,6 +715,8 @@ interface ClaimsOpenParams {
   readonly self: IssuerName;
   /** ms since the epoch. */
   readonly now: number;
+  /** The request's method and path, for a refusal's log line only. Undefined: a seal from a body. */
+  readonly route?: string | undefined;
 }
 
 /** What getAuthClaims takes: as opening, with the clock read at the call when `now` is undefined. */
@@ -1416,14 +1418,99 @@ async function verifySeal(
     // A seal already past its expiry is expired, whatever else: a changeover's 503 would have its
     // holder retry a seal that will never open instead of renewing it. Saying so unverified admits
     // nothing.
-    if (
+    const thrown =
       error instanceof HttpError &&
       error.status === 503 &&
       pastExpiry(token, params.now)
-    )
-      throw refused("claims-expired", "The seal has expired");
-    throw error;
+        ? refused("claims-expired", "The seal has expired")
+        : error;
+    if (thrown instanceof HttpError) logRefusal(token, params, nested, thrown);
+    throw thrown;
   }
+}
+
+/** Most seal refusals one isolate logs a minute; past it, one line says how many went unlogged. */
+const REFUSALS_LOGGED_PER_MINUTE = 20;
+const refusalLog = { minute: 0, logged: 0, skipped: 0 };
+
+/**
+ * One line for a seal this Worker refused (401) or couldn't open yet (503), so a failure leaves a
+ * trace in the Worker's logs: the Worker, which check failed (`type`) and why, and what the seal
+ * claims of itself, read unverified: its kind, issuer, key id and audience. Never the seal, which
+ * opens a session while it lives. What it claims is the caller's to write, so each is cut short and
+ * kept to printable characters. At most REFUSALS_LOGGED_PER_MINUTE lines a minute per isolate, so a
+ * burst can't flood the logs; the next line says how many were skipped.
+ */
+function logRefusal(
+  token: string,
+  params: ClaimsOpenParams,
+  nested: boolean,
+  error: HttpError,
+): void {
+  const minute = Math.floor(params.now / 60_000);
+  if (minute !== refusalLog.minute) {
+    if (refusalLog.skipped > 0)
+      console.warn(
+        `claims: ${String(refusalLog.skipped)} more seal refusals at ${params.self} went unlogged`,
+      );
+    refusalLog.minute = minute;
+    refusalLog.logged = 0;
+    refusalLog.skipped = 0;
+  }
+  if (refusalLog.logged >= REFUSALS_LOGGED_PER_MINUTE) {
+    refusalLog.skipped += 1;
+    return;
+  }
+  refusalLog.logged += 1;
+  const said = claimedOf(token);
+  console.warn(
+    `claims: ${params.self} refused a${nested ? " nested" : ""} seal on ${shown(params.route, 128)}, ${String(error.status)} ${error.type ?? "?"}: ${error.message}` +
+      ` (kind ${said.kind}, id ${said.id}, login ${said.login}, purpose ${said.purpose}, iss ${said.iss}, kid ${said.kid}, aud ${said.aud})`,
+  );
+}
+
+/** `v` for a log line: printable ASCII only, cut to `max` ("-" when absent or not a string). */
+function shown(v: unknown, max = 64): string {
+  if (typeof v === "number" && Number.isSafeInteger(v)) return String(v);
+  return typeof v === "string" && v !== ""
+    ? v.replace(/[^\x20-\x7e]/g, "?").slice(0, max)
+    : "-";
+}
+
+/**
+ * What a seal says of itself, read unverified, each shown(): its kind, the principal's id and login
+ * (or a service claim's purpose), issuer, key id and audience.
+ */
+function claimedOf(token: string): {
+  kind: string;
+  id: string;
+  login: string;
+  purpose: string;
+  iss: string;
+  kid: string;
+  aud: string;
+} {
+  const body = unb64url(token.split(".")[1] ?? "");
+  let payload: unknown;
+  try {
+    payload = body === undefined ? undefined : JSON.parse(decoder.decode(body));
+  } catch {
+    payload = undefined;
+  }
+  const said: Record<string, unknown> = isRecord(payload) ? payload : {};
+  const sub: Record<string, unknown> = isRecord(said.sub) ? said.sub : {};
+  const aud = said.aud;
+  return {
+    kind: shown(sub.kind),
+    id: shown(sub.id),
+    login: shown(sub.login),
+    purpose: shown(sub.purpose),
+    iss: shown(said.iss),
+    kid: shown(said.kid),
+    aud: Array.isArray(aud)
+      ? shown(aud.filter((a) => typeof a === "string").join(","))
+      : shown(aud),
+  };
 }
 
 /** Whether `token`'s payload, read without verifying, states an `exp` already past the skew. */
@@ -1605,6 +1692,7 @@ async function getAuthClaims(
     keys: params.keys,
     self: params.self,
     now: params.now ?? Date.now(),
+    route: request.method + " " + new URL(request.url).pathname,
   });
   const stopped = stoppedPrincipal(opened.claims);
   if (

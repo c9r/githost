@@ -2666,6 +2666,7 @@ async function fakeTenant(
         invitations: all.filter((i) => kind === null || i.kind === kind),
         more: false,
         omitted: false,
+        administers: true,
       } satisfies Reach.InvitationsAnswer,
     };
   }
