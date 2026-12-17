@@ -1752,8 +1752,12 @@ impl Runner {
             );
         }
         // The one-time "Enable Remote Control?" can't be asked of a session with no terminal, as
-        // `claude --bg` starts it; the owner said yes by opting the agent in.
+        // `claude --bg` starts it; the owner said yes by opting the agent in. Only in a container:
+        // on a person's own computer the state file is theirs, and so is the question, for every
+        // session they start there. `state_file` is githostd's own HOME's, which is the sessions'
+        // in a container (they run as githostd's user); a launch as another user would need its own.
         if s.agent.remote_control
+            && self.cfg.container.is_some()
             && let Err(e) = crate::trust::consent_to_remote_control(&crate::trust::state_file())
         {
             record(

@@ -11,8 +11,12 @@
 // - The indexed commits are closed under ancestry once a walk ends, so hiding the indexed tip hides
 //   them all, and a push walks only its new commits. A force push walks the new tip down to what it
 //   shares with the index; commits that left the branch stay searchable, as main's did.
-// - A step that fails (a timeout, an engine away) is tried again after RETRY_MS; the walk keeps its
-//   place. Nothing here holds a call inside a transaction.
+// - A step that fails (the engine's log can't page it, a timeout, an engine away) keeps its place
+//   and isn't tried again for RETRY_MS by failures in a row, 1 h, 6 h, then each 24 h, whatever pushes
+//   or queries come meanwhile: each try fills the repository's packs whole, 2 GiB and 40 s on llvm,
+//   whose log can't page at any tip, and a busy repository's pushes would start one each. A transient
+//   failure heals within the hour; a hard one costs a fill a day (plat-git, 2026-12-17). Nothing here
+//   holds a call inside a transaction.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { CodeActions, CodeEngineCommit } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
@@ -34,8 +38,9 @@ const PAGE = 500;
 const WALK_DELAY_MS = 10_000;
 /** A query that finds the index behind asks for a walk at most this often. */
 const ASK_MS = 10 * 60_000;
-/** A step that failed is tried again after this. */
-const RETRY_MS = 5 * 60_000;
+/** After the nth failure in a row, no step for RETRY_MS[n - 1], or RETRY_LAST_MS past them. */
+const RETRY_MS: readonly number[] = [60 * 60_000, 6 * 60 * 60_000];
+const RETRY_LAST_MS = 24 * 60 * 60_000;
 /** As GitHub: only the first 1,000 results of a search are available. */
 const MAX_RESULTS = 1000;
 const PER_PAGE = 30;
@@ -75,6 +80,11 @@ function behindOf(sql: SqlStorage, tip: string | undefined): boolean {
   return w.walkTip !== null || (tip !== undefined && tip !== w.indexedTip);
 }
 
+/** When a step may be tried after `failures` in a row, from `now`. */
+function retryAfter(failures: number, now: number): number {
+  return now + (RETRY_MS[failures - 1] ?? RETRY_LAST_MS);
+}
+
 /** The step's plan, decided in one transaction: what to read, or nothing. */
 type Plan = {
   readonly walkTip: string;
@@ -96,7 +106,8 @@ function planOf(sql: SqlStorage, tip: string | undefined): Plan | undefined {
 
 /**
  * packs/commits: one step of the walk, one engine call. Nothing due yet, or the index at HEAD's
- * branch: nothing. Never throws: a failed step is marked again after RETRY_MS.
+ * branch: nothing; a step due before a failure's retryAt is put off to it. Never throws: a failed
+ * step is put off by RETRY_MS.
  */
 async function walk(context: Repo.Context): Promise<void> {
   const { sql } = context;
@@ -109,6 +120,11 @@ async function walk(context: Repo.Context): Promise<void> {
       return undefined;
     }
     PacksSql.clearWork(sql, COMMITS);
+    const { retryAt } = CommitsSql.selectWalk(sql);
+    if (retryAt !== undefined && retryAt > now) {
+      mark(sql, retryAt);
+      return undefined;
+    }
     return {
       plan: planOf(sql, headTip(sql, context.entity.defaultBranch)),
       packs: PacksSql.select(sql),
@@ -130,12 +146,18 @@ async function walk(context: Repo.Context): Promise<void> {
       throw new Error("the engine's log answered " + String(answer.status));
     commits = answer.value;
   } catch (error) {
-    console.warn(
-      `search: commit walk of r${String(context.entity.repoId)} failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
-    context.storage.transactionSync(() => {
-      mark(sql, Date.now() + RETRY_MS);
+    const failed = Date.now();
+    const w = context.storage.transactionSync(() => {
+      const was = CommitsSql.selectWalk(sql);
+      const failures = was.failures + 1;
+      const next = { ...was, failures, retryAt: retryAfter(failures, failed) };
+      CommitsSql.setWalk(sql, next);
+      mark(sql, next.retryAt);
+      return next;
     });
+    console.warn(
+      `search: commit walk of r${String(context.entity.repoId)} failed (${String(w.failures)} in a row): ${error instanceof Error ? error.message : String(error)}; tried again in ${String(Math.round((w.retryAt - failed) / 3_600_000))} h`,
+    );
     return;
   }
   context.storage.transactionSync(() => {
@@ -153,8 +175,14 @@ async function walk(context: Repo.Context): Promise<void> {
     CommitsSql.setWalk(
       sql,
       done
-        ? { indexedTip: walkTip, walkTip: null, frontier: [] }
-        : { ...w, frontier: next },
+        ? {
+            indexedTip: walkTip,
+            walkTip: null,
+            frontier: [],
+            failures: 0,
+            retryAt: undefined,
+          }
+        : { ...w, frontier: next, failures: 0, retryAt: undefined },
     );
     const tip = headTip(sql, context.entity.defaultBranch);
     if (!done || (tip !== undefined && tip !== walkTip)) mark(sql, Date.now());
@@ -185,7 +213,8 @@ function search(
   const { sql } = context;
   const tip = headTip(sql, context.entity.defaultBranch);
   const behind = behindOf(sql, tip);
-  if (behind) {
+  const { retryAt } = CommitsSql.selectWalk(sql);
+  if (behind && (retryAt === undefined || retryAt <= now)) {
     // No step wanted, or one long overdue (its message dropped): send one now.
     const due = PacksSql.selectWork(sql, COMMITS);
     if (due === undefined || due + ASK_MS <= now) {
