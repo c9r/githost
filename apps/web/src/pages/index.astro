@@ -55,14 +55,14 @@ const seen = home.seen;
 const since = (at: number) => seen === undefined || at > seen;
 const events = home.events.filter((e) => since(e.at) && e.agent !== me?.name && !(e.type === "ref.updated" && queueRef(e.ref)));
 
-/** What an agent did since, in people's terms, newest first: what it opened, merged or said, and the branches it pushed (not ended/, a runner's keep of a stopped session, which isn't work). */
+/** What an agent did since, in people's terms, newest first: what it opened, merged or said, and the branches it pushed. */
 function actsOf(list: readonly GitEvent[]): { text: string; href: string; title?: string }[] {
   const out: { key: string; text: string; href: string; title?: string }[] = [];
   for (const e of [...list].sort((a, b) => b.at - a.at)) {
     const one = (() => {
       switch (e.type) {
         case "ref.updated":
-          return e.new === null || /^0+$/.test(e.new) || !e.ref.startsWith("refs/heads/") || e.ref.startsWith("refs/heads/ended/") ? null : { key: `push ${e.repo} ${e.ref}`, text: `pushed to ${refName(e.ref)}`, href: `${repoPath(e.repo)}/commits/${encodeURIComponent(refName(e.ref))}` };
+          return e.new === null || /^0+$/.test(e.new) || !e.ref.startsWith("refs/heads/") ? null : { key: `push ${e.repo} ${e.ref}`, text: `pushed to ${refName(e.ref)}`, href: `${repoPath(e.repo)}/commits/${encodeURIComponent(refName(e.ref))}` };
         case "pull_request":
           if (e.action === "opened") return { key: `pr ${e.repo} ${e.number}`, text: `opened #${e.number}`, href: pullPath(e.repo, e.number), title: e.title };
           if (e.action === "closed" && e.merged === true) return { key: `pr ${e.repo} ${e.number}`, text: `merged #${e.number}`, href: pullPath(e.repo, e.number), title: e.title };
@@ -100,7 +100,7 @@ function stateOf(now: AgentSaid["now"]): { words: string; tone: "quiet" | "atten
 const AGENTS_SHOWN = 20;
 const byLogin = new Map<string, GitEvent[]>();
 for (const e of events) if (e.kind === "agent") byLogin.set(e.agent, [...(byLogin.get(e.agent) ?? []), e]);
-type AgentRow = { login: string; owner: string | undefined; said: AgentSaid["said"]; read: boolean; now: AgentSaid["now"]; acts: ReturnType<typeof actsOf>; repos: string[]; last: number };
+type AgentRow = { login: string; owner: string | undefined; said: AgentSaid["said"]; now: AgentSaid["now"]; acts: ReturnType<typeof actsOf>; repos: string[]; last: number };
 const listed = new Set<string>();
 const agentRows: AgentRow[] = [];
 for (const a of home.agents) {
@@ -109,14 +109,12 @@ for (const a of home.agents) {
   listed.add(u.login);
   const mine = byLogin.get(u.login) ?? [];
   const last = Math.max(a.said?.at ?? 0, ...mine.map((e) => e.at));
-  agentRows.push({ login: u.login, owner: u.agent_owner?.login, said: a.said, read: true, now: a.now, acts: actsOf(mine), repos: [...new Set(mine.map((e) => e.repo))], last });
+  agentRows.push({ login: u.login, owner: u.agent_owner?.login, said: a.said, now: a.now, acts: actsOf(mine), repos: [...new Set(mine.map((e) => e.repo))], last });
 }
 for (const [login, mine] of byLogin) {
   if (listed.has(login)) continue;
   const owner = mine.map((e) => (e as GitEvent & { on_behalf_of?: { login: string } | string | null }).on_behalf_of).map((o) => (typeof o === "string" ? o : o?.login)).find((o) => o !== undefined);
-  // Seen acting, not read for what it said (not the viewer's to read, or past HOME_OWNERS' pages):
-  // its words aren't known here, so the row claims nothing about them.
-  agentRows.push({ login, owner, said: null, read: false, now: null, acts: actsOf(mine), repos: [...new Set(mine.map((e) => e.repo))], last: Math.max(...mine.map((e) => e.at)) });
+  agentRows.push({ login, owner, said: null, now: null, acts: actsOf(mine), repos: [...new Set(mine.map((e) => e.repo))], last: Math.max(...mine.map((e) => e.at)) });
 }
 const moved = (r: AgentRow) => (r.said !== null && since(r.said.at)) || r.acts.length > 0 || (r.now !== null && since(r.now.at) && stateOf(r.now) !== null);
 // Every agent that has said what it's on stays, so each row carries its status in its own words; what's
@@ -278,7 +276,7 @@ const back = "/";
                   </p>
                   {r.said !== null
                     ? <p class:list={["hm-said", !since(r.said.at) && "hm-old"]}>{r.said.text}</p>
-                    : r.read && <p class="hm-said hm-none">Hasn't said what it's on.</p>}
+                    : <p class="hm-said hm-none">Hasn't said what it's on.</p>}
                   {r.said !== null && <p class="meta-line ink-links"><Time at={r.said.at} />{r.said.issue !== null && <> · on <a href={issueHref(r.said.issue)}>{issueText(r.said.issue)}</a></>}</p>}
                   {r.acts.length > 0 && <p class="meta-line ink-links hm-acts">{seen !== undefined ? "Since: " : "Lately: "}{r.acts.slice(0, 3).map((a, i) => <>{i > 0 && ", "}<a href={a.href} title={a.title}>{a.text}</a></>)}{r.acts.length > 3 && <> and {r.acts.length - 3} more</>}</p>}
                 </div>

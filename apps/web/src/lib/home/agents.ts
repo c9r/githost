@@ -1,6 +1,6 @@
 // Home's agents: the agents the viewer answers for, each with the newest thing it said, in its own
 // words, and where its session stands. Whose: the viewer's own and their organizations' (a person),
-// or, for an agent, the ones it made, at its owner's Tenant. Retired agents aren't listed.
+// or its owner's (an agent, which answers to them). Retired agents aren't listed.
 //
 // Bounds, in subrequests: who the owners are (1: the viewer's Tenant's sources, or the directory for
 // an agent), then each owner's newest words (at most HOME_OWNERS, together). Names are the caller's
@@ -51,27 +51,19 @@ async function ownersOf(s: Services): Promise<readonly number[]> {
   ].slice(0, HOME_OWNERS);
 }
 
-/** What the agents the viewer answers for said last: at most 1 + HOME_OWNERS calls (2 for an agent). */
+/** What the agents the viewer answers for said last: at most 1 + HOME_OWNERS calls. */
 export async function agentsSaid(s: Services): Promise<readonly AgentSaid[]> {
   const owners = await ownersOf(s);
-  // An agent the Tenant lets read every agent's (an owner's) reads them all; one it refuses
-  // (requireAll) answers for the agents it made, read once more: at most 2 calls for an agent, whose
-  // owners are one. Refused and not asked again, Home read nothing for an agent.
-  const viewer = s.viewerId;
-  const agent = viewer !== null && isAgentId(viewer) ? viewer : null;
-  const latest = (tenantId: number, creatorId: number | null) =>
-    onTenant(s, "tenant statuses latest", (a) =>
-      Tenant.latestStatuses(
-        a,
-        { tenantId },
-        { creatorId, repoId: null, after: null, limit: PER_OWNER },
-      ),
-    );
   const pages = await Promise.all(
-    owners.map(async (tenantId) => {
-      const all = await latest(tenantId, null);
-      return all === null && agent !== null ? latest(tenantId, agent) : all;
-    }),
+    owners.map((tenantId) =>
+      onTenant(s, "tenant statuses latest", (a) =>
+        Tenant.latestStatuses(
+          a,
+          { tenantId },
+          { creatorId: null, repoId: null, after: null, limit: PER_OWNER },
+        ),
+      ),
+    ),
   );
   const seen = new Set<number>();
   return pages
