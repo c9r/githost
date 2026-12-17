@@ -8573,9 +8573,10 @@ jobs:
           !agentSaid.includes(agentValue),
         `an agent saving a key: ${agentSave.status} ${agentSaid.slice(0, 200)}`,
       );
-      // An agent's key goes only below the agent: never to workflows, even from a person who may give them keys
-      // (422 agent-saved; an agent can't give workflows a key at all), not to itself (422 not-below; an
-      // agent not below it is refused the same way, once it has access here), and nobody else gives it to an agent, a person included (403 not-saver).
+      // An agent's key goes only below the agent: never to workflows, even from a person who may give them
+      // keys (422 agent-saved; an agent can't give workflows a key at all), not to itself, not to an agent
+      // with access here that isn't below it (422 not-below, each), and nobody else gives it to an agent, a
+      // person included (403 not-saver).
       const agentGives = async (
         path: string,
         auth: string,
@@ -8606,6 +8607,35 @@ jobs:
       expect(
         toOther.status === 422 && toOther.type === "not-below",
         `an agent giving its key to itself: ${toOther.status} ${toOther.type}`,
+      );
+      // ada-bot isn't below keeper; with access to atlas the Tenant lets it hold a key here, so the answer
+      // is the saver's rule itself. Its owner grants it, and takes it back after.
+      const botOnAtlas = `/api/v3/repos/acceptance/atlas/collaborators/${encodeURIComponent("ada/ada-bot")}`;
+      const granted = await fetch(BASE + botOnAtlas, {
+        method: "PUT",
+        headers: {
+          authorization: `Bearer ${adaClaimed.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ permission: "push" }),
+      });
+      await granted.body?.cancel();
+      expect(
+        granted.status === 204,
+        `ada-bot given access to atlas: ${granted.status}`,
+      );
+      const toOtherAgent = await agentGives(
+        `/agents/${encodeURIComponent("ada/ada-bot")}`,
+        asKeeper.authorization,
+      );
+      const ungranted = await fetch(BASE + botOnAtlas, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${adaClaimed.token}` },
+      });
+      await ungranted.body?.cancel();
+      expect(
+        toOtherAgent.status === 422 && toOtherAgent.type === "not-below",
+        `an agent's key given to an agent not below it: ${toOtherAgent.status} ${toOtherAgent.type}`,
       );
       const byPerson = await agentGives(
         `/agents/${encodeURIComponent("ada/ada-bot")}`,

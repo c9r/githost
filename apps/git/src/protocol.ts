@@ -251,6 +251,9 @@ function engineMax(band: 0 | 1 | 2): number {
 /** repo's answer broke its own format: a bug to surface, never a cut to retry. */
 export class MalformedAnswer extends Error {}
 
+/** An empty band-1 packet: zero pack bytes, which git's demuxer takes as a keepalive. */
+const KEEPALIVE = new Uint8Array([0x30, 0x30, 0x30, 0x35, 0x01]);
+
 /**
  * /git/fetch's answer (NDJSON head lines, then bytes) as the client reads it. A refusal can only be
  * the first line, and index.ts reads that one before choosing a status, so here it's an error.
@@ -359,6 +362,13 @@ export function renderFetch(
             return c.close();
           }
           if ("progress" in line) {
+            // Inside the packfile section, an empty line, or any line to a client that asked for no
+            // progress, is git's own keepalive (upload-pack's uploadpack.keepAlive): an empty band-1
+            // packet, so a long count with nothing said isn't a response idle to every hop between.
+            // Never before the section, where git reads pkt-lines and a band byte is an error.
+            const inPack = (sectioned || engined) && max > 0;
+            if (inPack && (!progress || line.progress === ""))
+              return c.enqueue(KEEPALIVE);
             if (progress && max > 0)
               return c.enqueue(sideband(encoder.encode(line.progress), max, 2));
             continue;

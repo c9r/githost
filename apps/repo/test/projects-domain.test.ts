@@ -828,3 +828,161 @@ describe("its items follow their issues", () => {
     ).toBe(401);
   });
 });
+
+describe("a Project's views", () => {
+  it("starts with GitHub's View 1, and keeps tables, boards and roadmaps a writer makes", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Views");
+    const listed = await ok(
+      call<Projects.FramedViews>(projectOf(p.id), owner, "GET", "/views"),
+    );
+    const id = (name: string): number =>
+      listed.fields.find((f) => f.name === name)?.fieldId ?? 0;
+    expect(listed.views).toHaveLength(1);
+    expect(listed.views[0]).toMatchObject({
+      number: 1,
+      name: "View 1",
+      layout: "table",
+      visibleFields: [id("Title"), id("Assignees"), id("Status")],
+      verticalGroupBy: [],
+    });
+    // A board takes Status columns when none are named, as GitHub's does.
+    const board = await ok(
+      call<Projects.FramedView>(projectOf(p.id), owner, "POST", "/views", {
+        name: "Sprint Board",
+        layout: "board",
+        filter: "is:issue is:open label:sprint",
+      }),
+    );
+    expect(board.view).toMatchObject({
+      number: 2,
+      layout: "board",
+      filter: "is:issue is:open label:sprint",
+      verticalGroupBy: [id("Status")],
+    });
+    const refused = async (body: unknown, path = "/views", method = "POST") =>
+      (await call(projectOf(p.id), owner, method, path, body)).status;
+    expect(
+      await refused({ name: "x", layout: "table", groupBy: [id("Title")] }),
+    ).toBe(422);
+    expect(
+      await refused({
+        name: "x",
+        layout: "table",
+        groupBy: [id("Status"), id("Labels")],
+      }),
+    ).toBe(422);
+    expect(
+      await refused({
+        name: "x",
+        layout: "board",
+        verticalGroupBy: [id("Labels")],
+      }),
+    ).toBe(422);
+    expect(
+      await refused({
+        name: "x",
+        layout: "roadmap",
+        visibleFields: [id("Title")],
+      }),
+    ).toBe(422);
+    expect(await refused({ name: "x", layout: "gantt" })).toBe(400);
+    // githost's own settings: a roadmap's date fields, its slice and sums, a board's column limits.
+    const date = await ok(
+      call<Projects.FramedField>(projectOf(p.id), owner, "POST", "/fields", {
+        name: "Due",
+        dataType: "DATE",
+      }),
+    );
+    const estimate = await ok(
+      call<Projects.FramedField>(projectOf(p.id), owner, "POST", "/fields", {
+        name: "Estimate",
+        dataType: "NUMBER",
+      }),
+    );
+    const roadmap = await ok(
+      call<Projects.FramedView>(projectOf(p.id), owner, "POST", "/views", {
+        name: "Roadmap",
+        layout: "roadmap",
+      }),
+    );
+    expect(roadmap.view.visibleFields).toEqual([]);
+    const set = await ok(
+      call<Projects.FramedView>(
+        projectOf(p.id),
+        owner,
+        "PATCH",
+        "/views/" + String(roadmap.view.number),
+        {
+          sliceBy: id("Status"),
+          fieldSums: { fields: [estimate.field.fieldId], count: true },
+          roadmap: {
+            startField: null,
+            targetField: date.field.fieldId,
+            zoom: "quarter",
+            markers: [
+              { kind: "milestone" },
+              { kind: "date", fieldId: date.field.fieldId },
+            ],
+          },
+        },
+      ),
+    );
+    expect(set.view.sliceBy).toBe(id("Status"));
+    expect(set.view.roadmap.zoom).toBe("quarter");
+    expect(
+      await refused(
+        { fieldSums: { fields: [date.field.fieldId] } },
+        "/views/" + String(roadmap.view.number),
+        "PATCH",
+      ),
+    ).toBe(422);
+    await ok(
+      call(projectOf(p.id), owner, "PATCH", "/views/2", {
+        columns: { limits: { someOption: 5 }, hidden: ["none"] },
+      }),
+    );
+    // A deleted field leaves every view it was in.
+    await ok(
+      call(
+        projectOf(p.id),
+        owner,
+        "DELETE",
+        "/fields/" + String(date.field.fieldId),
+      ),
+    );
+    const after = await ok(
+      call<Projects.FramedView>(
+        projectOf(p.id),
+        owner,
+        "GET",
+        "/views/" + String(roadmap.view.number),
+      ),
+    );
+    expect(after.view.roadmap.targetField).toBeNull();
+    expect(after.view.roadmap.markers).toEqual([{ kind: "milestone" }]);
+    // Deleted, a number isn't reused; the last view stays.
+    await ok(call(projectOf(p.id), owner, "DELETE", "/views/2"));
+    await ok(call(projectOf(p.id), owner, "DELETE", "/views/3"));
+    const again = await ok(
+      call<Projects.FramedView>(projectOf(p.id), owner, "POST", "/views", {
+        name: "Again",
+        layout: "table",
+      }),
+    );
+    expect(again.view.number).toBe(4);
+    await ok(call(projectOf(p.id), owner, "DELETE", "/views/4"));
+    expect(
+      (await call(projectOf(p.id), owner, "DELETE", "/views/1")).status,
+    ).toBe(422);
+    // Only a writer makes one.
+    expect(
+      (
+        await call(projectOf(p.id), await sealOf(STRANGER), "POST", "/views", {
+          name: "no",
+          layout: "table",
+        })
+      ).status,
+    ).toBeGreaterThanOrEqual(403);
+  });
+});
