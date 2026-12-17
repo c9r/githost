@@ -41,7 +41,7 @@ pub struct Repo {
 #[derive(Deserialize, Clone, Debug)]
 pub struct Job {
     pub id: String,
-    /// start, resume, wake, fresh, stop, retire, remove.
+    /// start, resume, wake, fresh, stop, retire, remove, open (a person visiting the machine).
     pub kind: String,
     pub agent: Agent,
     /// The session the job is about (for `fresh`, the new one).
@@ -78,6 +78,11 @@ pub struct Job {
     /// For `remove`: the folder to take out of the agent's folder, relative to it.
     #[serde(default)]
     pub path: Option<String>,
+    /// The goal repository's devcontainer.json, read and normalized by githost at a start
+    /// (devcontainer.rs): absent when it has none. In a container, githostd keeps it for the agent's
+    /// later jobs, which don't carry it.
+    #[serde(default)]
+    pub devcontainer: Option<crate::devcontainer::Devcontainer>,
 }
 
 #[derive(Deserialize)]
