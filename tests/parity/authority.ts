@@ -212,7 +212,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:942",
       check:
         "Another owner's agent is granted directly only by its owner or the repository's owner; otherwise it's invited and its owner accepts.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2293",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2299",
       anchor: "TenantAuth.requireOwnCredential(p);",
       status: "same",
       how: "",
@@ -3381,7 +3381,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/tenant-reads.ts:118",
       check:
         "hideRemoved on member removal (DELETE org members/memberships via accounts/orgs.ts:24, admin restore in api.ts:593): the org's Tenant revokes at once (tenant.ts:1644) and the removed person's home hides its fed copies in the same request (tenant.ts:1603).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1089",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1093",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "different",
@@ -3394,7 +3394,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:704",
       check:
         "hideRemoved on direct-collaborator removal (DELETE /repos/:o/:r/collaborators/:u): the owner's Tenant revokes the grant and the person's home hides that repo's fed copies (views, feed, reviews) in the request.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1414",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1418",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "same",
@@ -3793,7 +3793,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:289",
       check:
         "Answering for an agent's invitation (/users/:agent/repository_invitations*, /users/:agent/memberships/orgs*): only its person owner by id, or an owner of the org that owns it; site admins don't; anyone else 404.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2397",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2403",
       anchor: "const { owned, omitted } =",
       status: "different",
       how: "The /users/:agent/... REST routes are not ported; the same rule is enforced at the Tenant accept/decline (answersFor: the agent's person, or an owner of its org, read from the directory; a retired agent has no one answering), which is as strong and refuses retired agents too.",
@@ -3805,7 +3805,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:1519",
       check:
         "An expired repository invitation can't be accepted (accept returns 404); org invitations likewise (account.ts:1227); invitations last 7 days (repo/access.ts:425).",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2443",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2449",
       anchor: "row.inviteeId !== p.id &&",
       status: "same",
       how: "",
@@ -3865,7 +3865,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:749",
       check:
         "DELETE /repos/:o/:r/invitations/:id (cancel) requires can(members:admin) incl. token administration:write.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2280",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2286",
       anchor: "return { invitations: out, more: false, omitted };",
       status: "different",
       how: "REST route not ported (web lib/repo/access.ts:284 cancels via the Tenant); the Tenant's DELETE /reach/invitations/:id requires requireRepoAdmin (administration:write within token and grant, admin rank over the chain), as strong as main.",
@@ -3902,7 +3902,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:308",
       check:
         "GET /user/repository_invitations, /user/memberships/orgs[/:org]: only invitations the caller holds as invitee or as the invited agent's owner.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1052",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1056",
       anchor: "return json(",
       status: "same",
       how: "",
@@ -4025,7 +4025,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:963",
       check:
         "GET /repos/:o/:r/teams requires metadata:read (any reader, public included).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1255",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1259",
       anchor: 'param(params, "repoId"),',
       status: "different",
       how: "REST route not ported; Tenant GET /reach/repos/:repoId/teams requires maintain or admin (requireRepoMaintainer), stricter than main.",
@@ -4512,7 +4512,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:437",
       check:
         "GET /orgs/:org/members: a non-member gets an empty list, since no membership is public.",
-      system: "packages/rest/src/orgs.ts:147",
+      system: "packages/rest/src/orgs.ts:163",
       anchor: "if (!(await standing(deps, org)).member) return emptyPage();",
       status: "same",
       how: "",
@@ -4524,7 +4524,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:103",
       check:
         "GET /orgs/:org (and GET /api/orgs/:org at orgs.ts:173): default_repository_permission (base role), the caller's role, and (on /api/orgs) the team list go only to members.",
-      system: "packages/rest/src/orgs.ts:105",
+      system: "packages/rest/src/orgs.ts:123",
       anchor: "{ ...s, baseRole: s.member ? base : null },",
       status: "same",
       how: "",
@@ -4536,9 +4536,8 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:504",
       check:
         "GET /user/orgs (and GET /api/me/orgs, api.ts:1192) lists only the caller's own memberships, read from their own account.",
-      system: "packages/rest/src/orgs.ts:226",
-      anchor:
-        "if (v === undefined || isAgentId(v.accountId)) return emptyPage();",
+      system: "packages/rest/src/orgs.ts:243",
+      anchor: "if (isAgentId(v.accountId)) return emptyPage();",
       status: "same",
       how: "",
       owner: "plat-fetch",
@@ -4561,7 +4560,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:133",
       check:
         "PATCH /orgs/:org default_repository_permission (and /api/orgs baseRole, orgs.ts:28) must be none, read, write or admin; anything else is refused.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1094",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1098",
       anchor: "if (body.base !== null && !isRole(body.base))",
       status: "different",
       how: "PUT /reach/base takes null or any of the five repository roles (reach.ts:11), so triage and maintain are accepted as well. Only an owner sets it, and every value is a real role no higher than admin, so no invalid rank can result.",
@@ -4573,7 +4572,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:199",
       check:
         "PUT /orgs/:org/memberships/:u role must be member or admin (orgs.ts:35, member or owner).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1056",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1060",
       anchor: "if (!isMemberRole(body.role))",
       status: "same",
       how: "",
@@ -4684,7 +4683,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:168",
       check:
         "These org read routes gate on membership: GET /orgs/:org/members/:u, GET /orgs/:org/memberships/:u, GET /orgs/:org/teams/:slug, GET /orgs/:org/teams/:slug/memberships/:u (v3-orgs.ts:168-350), and GET /api/orgs/:org/teams/:slug/members.",
-      system: "packages/rest/src/orgs.ts:289",
+      system: "packages/rest/src/orgs.ts:306",
       anchor: "if (roleOf(viewer.accountId) === null) throw notFound();",
       status: "different",
       how: "Ported as GET /api/v3/orgs/:org/members/:u, /memberships/:u, /teams/:slug, /teams/:slug/members and /teams/:slug/memberships/:u. Each gives an anonymous caller 401 (signedIn) and a signed-in non-member 404, as judged by the org's Tenant membersWhich (orgs.ts:281, and teamAsking at orgs.ts:339). The Tenant's own reads (members/which, teams/by-slug, teams/:id/members) refuse a non-member 404 again with requireInside. Main's legacy /api/orgs/:org/teams/:slug/members is served at its v3 path. Stronger than main in two ways: a site administrator who isn't a member is refused, where main treated one as owner, and an agent login as the target answers 404.",
@@ -7718,7 +7717,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:759",
       check:
         "Answering one's own invitations — PATCH/DELETE /user/repository_invitations/:id and /users/:u/… (:759-784), PATCH/DELETE /user/memberships/orgs/:org and /users/:u/… (:814-844) — refuse a fine-grained token.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:2417",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:2423",
       anchor:
         "return (await agentsAnswered(access, p, [inviteeId])).agents.has(inviteeId);",
       status: "same",
