@@ -225,6 +225,17 @@ function endingOut(
       };
 }
 
+/** What started it when nobody did by hand, as people say it: a mod's hook is a rule in its repository. */
+function causeOut(
+  c: Session.Cause | null,
+): { kind: "rule"; repo: string; hook: string } | null {
+  if (c === null) return null;
+  switch (c.kind) {
+    case "mod":
+      return { kind: "rule", repo: c.repo.name, hook: c.hook };
+  }
+}
+
 function sessionOut(
   agent: string,
   s: Session.View | Session.Detail,
@@ -239,6 +250,7 @@ function sessionOut(
     since: iso(s.since),
     started_at: iso(s.startedAt),
     started_by: login(s.startedBy),
+    cause: causeOut(s.cause),
     goal: s.goal,
     message: s.message,
     goal_set_at: iso(s.goalSetAt),

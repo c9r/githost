@@ -51,6 +51,7 @@ import { orgRepos } from "./orgs";
 import { listRunners } from "./runners";
 import { goalOfKey } from "../sessions";
 import { agentNamed, budgetFrom, sessionFrom } from "./sessions";
+import { readAgentKeys, type AgentKeys } from "./agent-keys";
 
 const accountAccess = async (s: Services, on: string | null) => ({
   AccountDomain: (await s.env()).AccountDomain,
@@ -440,6 +441,8 @@ export interface AgentProfile {
   readonly stream: AgentStream | null;
   /** The agents it made and still has, with their state, spend and newest words; overview only. */
   readonly started: readonly StartedAgent[];
+  /** What it may use: the keys it was given and whether it holds its owner's Claude login (agent-keys.ts). */
+  readonly uses: AgentKeys;
 }
 
 /** How many of its stream's newest entries the overview reads, and how many it shows. */
@@ -702,8 +705,9 @@ async function readableOf(
  * with them its activity: on the newest page its home's and the merged reads' (whose tail the page
  * follows), 2, and, revoking, the agents it made 1; on an older page its home's 1, again from the
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
- * 2; on the overview its stream 1. Then the names and the repositories 2, and, stopped and not
- * revoking, the agents it started 1, then which repositories the viewer reads 1: 16 at most.
+ * 2; on the overview its stream 1; and what it may use, its keys and its owner's Claude login, 2
+ * (agent-keys.ts). Then the names and the repositories 2, and, stopped and not revoking, the agents
+ * it started 1, then which repositories the viewer reads 1: 18 at most.
  */
 export async function agentProfile(
   s: Services,
@@ -773,6 +777,7 @@ export async function agentProfile(
     left,
     streamRead,
     spentOn,
+    uses,
   ] = await Promise.all([
     onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
     onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
@@ -870,6 +875,8 @@ export async function agentProfile(
           ),
         )
       : Promise.resolve(null),
+    // What it may use, the header's on every tab: its keys and whether it holds the owner's Claude login (2).
+    readAgentKeys(s, { id: agent.id, ownerId: agent.ownerId }),
   ]);
   const chain = [...tree.chain];
   const kept =
@@ -1170,6 +1177,7 @@ export async function agentProfile(
             })
             // Who said something lately first, then the rest by name.
             .sort((x, y) => (y.said?.at ?? 0) - (x.said?.at ?? 0)),
+    uses,
     stream:
       streamRead === null
         ? null

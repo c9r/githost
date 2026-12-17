@@ -232,6 +232,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
   "since": "2026-12-14T09:00:00Z",
   "started_at": "2026-12-14T09:00:00Z",
   "started_by": "maya",
+  "cause": null,
   "goal": {"repo": "maya/field-notes", "number": 12},
   "message": "Start with the index.",
   "renews": null,
@@ -255,6 +256,11 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 has a sentence, not an issue, and when there is an issue it's the better goal, since its comments
 carry corrections to the agent. `message` (up to 10,000 characters) is what the session hears first.
 Both are optional.
+
+`cause` says what started it when nobody did by hand: a rule, a repository's register.ts hook that
+called `$.start`, is `{"kind": "rule", "repo": "githost/program", "hook": "staleStatus"}`, and
+`started_by` is whose act set the rule off. It's null for a start by hand, an agent's lead's included.
+Pages say it as "Started by staleStatus, a rule in githost/program".
 
 `"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
 422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no

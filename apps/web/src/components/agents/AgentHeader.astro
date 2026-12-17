@@ -1,16 +1,21 @@
 ---
 /**
  * An agent's page header (journey 3, projects/design/journeys/j3-agent): its name; its state in one
- * line, with who started it and whose it is where that isn't the viewer; what it may use; its
- * spend against its budget; then the one act people take often (Change goal, or Start a session)
- * and More for the rarer ones (Wake, Renew, Stop, Fund, Suspend, its tokens, Revoke). The acts are
- * the Sessions tab's forms and the page's own posts: this only points at them.
+ * line, with how its newest session started (lib/started.ts) and whose it is where that isn't the
+ * viewer; what it may use, in a line; its spend against its budget; then the one act people take
+ * often (Change goal, or Start a session) and More for the rarer ones (Wake, Renew, Stop, Fund,
+ * Suspend, its tokens, Revoke), with what it may use line by line at its foot: each key with Change
+ * (the key's own page, where it's taken away), and the owner's Claude login with Revoke while it
+ * holds it. The acts are the Sessions tab's forms and the page's own posts: this only points at them.
  *
  * The `acts` slot sits beside Change goal, for an act another page owns (its machine, #394).
  *
  * @example <AgentHeader login="ines/builder-7" short="builder-7" state={s} viewer="ines" … />
  */
+import type { AgentKeys } from "../../lib/account/agent-keys";
 import type { AgentState } from "../../lib/account/agent-state";
+import type { Started } from "../../lib/started";
+import StartedBy from "../sessions/StartedBy.astro";
 import { agentPath, orgPath, profilePath, sessionPath, sessionsPath } from "../../lib/format";
 import { usd, type AgentSession, type Budget } from "../../lib/sessions";
 import Button from "../Button.astro";
@@ -29,15 +34,20 @@ interface Props {
   name?: string | null | undefined;
   state: AgentState;
   viewer: string;
-  /** Who made it, by login: a person or an agent. */
+  /** Who made it, by login: a person or an agent; "started by" where it has had no session. */
   creator: string | null;
+  /** Its newest session: how that started is the line's "started by". */
+  newest?: Started | undefined;
+  /** What it may use; `keys: null` where the viewer may not see its keys. */
+  uses?: AgentKeys | null | undefined;
+  /** Whose Claude login it would hold: its owner's login. */
+  owner?: string | null | undefined;
   /** Its person, the root of its chain. */
   person: string | null;
   /** Its organization, for an organization's agent; null for a person's. */
   org: string | null;
   budget: Budget | null;
   live?: AgentSession | undefined;
-  runner?: string | null | undefined;
   /** Labels after its name: Retired, Revoked, administrator. */
   labels?: readonly { text: string; variant?: "default" | "danger" | "attention" | "accent" }[] | undefined;
   /** The viewer may steer it: start, stop, renew, set its goal (the server still decides). */
@@ -54,7 +64,7 @@ interface Props {
   /** Revoked: where it's restored (its owner's Settings › Agents), for those who may. */
   restore?: string | null | undefined;
 }
-const { login, short, name = null, state, viewer, creator, person, org, budget, live, runner = null, labels = [], canAct, canFund, halted, revoked, retired, tokens, mayRevoke, restore = null } = Astro.props;
+const { login, short, name = null, state, viewer, creator, newest, uses = null, owner = null, person, org, budget, live, labels = [], canAct, canFund, halted, revoked, retired, tokens, mayRevoke, restore = null } = Astro.props;
 const here = agentPath(login);
 const who = (l: string) => (l === viewer ? "you" : l);
 const whoHref = (l: string) => (l.includes("/") ? agentPath(l) : profilePath(l));
@@ -66,8 +76,22 @@ const gone = revoked || retired;
 const steer = canAct && !gone;
 const asleep = state.live && state.state === "asleep" && live !== undefined;
 const running = state.live && state.state !== "stopping";
-// What it may use, in a line: its machine, and a person's Claude login it holds for Remote Control.
-const remote = live !== undefined && live.remoteControl;
+// What it may use: its keys (null: not the viewer's to see) and whether it holds its owner's Claude login now.
+const keys = uses?.keys ?? null;
+const holds = uses?.claudeLogin?.holds === true;
+const whoseLogin = owner === viewer || (owner === null && person === viewer) ? "your" : `${owner ?? person ?? "its owner"}'s`;
+const keyWords = (k: { name: string; repository: string | null }) => (k.repository !== null ? `${k.name} in ${k.repository}` : k.name);
+// The line names two keys at most, then counts the rest: More lists them all.
+const named = keys === null ? [] : keys.slice(0, 2).map(keyWords);
+const rest = keys === null ? 0 : keys.length - named.length;
+const beyond = uses !== null && uses.next !== null;
+const restWords = beyond ? " and more keys" : rest === 1 ? " and 1 more key" : rest > 1 ? ` and ${rest} more keys` : "";
+const usesParts = [
+  ...(named.length > 0 ? [`Uses ${named.join(" and ")}${restWords}`] : []),
+  ...(holds ? [`${named.length > 0 ? "holds" : "Holds"} ${whoseLogin} Claude login for Remote Control`] : []),
+];
+// No keys and no login: said quietly, and only to those who may see its keys.
+const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : keys !== null ? "Uses no saved keys." : null;
 ---
 <header class="ah">
   <div class="ah-top">
@@ -79,16 +103,11 @@ const remote = live !== undefined && live.remoteControl;
           {state.session !== null ? <a href={sessionPath(login, state.session)} class="ah-state-link"><StateLabel kind="session" state={state.state} label={state.label} size="sm" /></a> : <StateLabel kind="session" state={state.state} label={state.label} size="sm" />}
           {state.at !== null && <span>{state.live ? "since " : ""}{state.by !== null && <>by {who(state.by)} </>}<Time at={state.at} /></span>}
         </span>
-        {creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
+        {newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
         {forWhom !== null && <span class="ah-sep">for <a href={profilePath(forWhom)}>{forWhom}</a></span>}
         {org !== null && <span class="ah-sep">in <a href={orgPath(org)}>{org}</a></span>}
       </p>
-      {(runner !== null || remote) && state.live && (
-        <p class="ah-uses">
-          {runner !== null && <>Runs on {live !== undefined ? <a href={sessionPath(login, live.id)}>{runner}</a> : runner}.</>}
-          {remote && <> Holds {person === viewer ? "your" : person !== null ? `${person}'s` : "its person's"} Claude login for Remote Control.</>}
-        </p>
-      )}
+      {usesLine !== null && !gone && <p class="ah-uses">{usesLine}</p>}
       {revoked && !retired && (
         <p class="ah-uses ink-links">It's revoked, so it can't start a session. {restore !== null ? <>Restore it in <a href={restore}>Settings › Agents</a>.</> : "Its owner can restore it."}</p>
       )}
@@ -107,7 +126,7 @@ const remote = live !== undefined && live.remoteControl;
         : !state.live && <Button size="sm" href={sessionsPath(login, { start: "1" })} icon="play">Start a session…</Button>)}
       {canFund && limited && budget.exhausted && <Button size="sm" variant="primary" href={`${sessionsPath(login, { fund: "1" })}#fund`}>Fund…</Button>}
       <slot name="acts" />
-      <Menu label="More" caret class="ah-more">
+      <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
         <ul class="menu-list">
           {steer && !halted && asleep && <li><form method="post" action={sessionsPath(login)}><input type="hidden" name="session" value={live.id} /><button type="submit" class="menu-item" name="action" value="wake"><Icon name="play" />Wake</button></form></li>}
           {steer && !halted && running && <li><a href={sessionsPath(login, { confirm: "renew" })}><Icon name="history" />Renew…</a></li>}
@@ -118,6 +137,27 @@ const remote = live !== undefined && live.remoteControl;
           {steer && !halted && <li><a href={`${here}?confirm=suspend#suspend`} class="ah-danger"><Icon name="stop" />Suspend…</a></li>}
           {mayRevoke && !gone && <li><a href={`${here}?confirm=revoke#revoke`} class="ah-danger"><Icon name="x-circle" />Revoke…</a></li>}
         </ul>
+        {!gone && (keys !== null || holds) && (
+          <div class="menu-foot ah-uses-menu">
+            <p class="ah-uses-h" id="ah-uses-h">What it may use</p>
+            <ul class="ah-keys" aria-labelledby="ah-uses-h">
+              {holds && (
+                <li class="ah-key">
+                  <span class="ah-key-what">Holds {whoseLogin} Claude login<span class="ah-key-when"> · for Remote Control</span></span>
+                  {steer && <a class="ah-key-act ah-danger" href={`${here}?confirm=release#release`}>Revoke</a>}
+                </li>
+              )}
+              {keys !== null && keys.map((k) => (
+                <li class="ah-key">
+                  <span class="ah-key-what"><span class="mono">{k.name}</span>{k.repository !== null && <> in {k.repository}</>}{k.givenBy !== null && <>, given by {who(k.givenBy)}</>}<span class="ah-key-when"> · {k.lastUsedAt !== null ? <>last used <Time at={k.lastUsedAt} /></> : "never used"}</span></span>
+                  {k.href !== null && <a class="ah-key-act" href={k.href} aria-label={`Change ${k.name}${k.repository !== null ? ` in ${k.repository}` : ""}`}>Change</a>}
+                </li>
+              ))}
+              {keys !== null && keys.length === 0 && <li class="ah-key ah-key-none">It has no saved keys.</li>}
+              {beyond && <li class="ah-key ah-key-none">More, in repositories past these, on each repository's Keys settings.</li>}
+            </ul>
+          </div>
+        )}
       </Menu>
     </div>
   )}
@@ -146,6 +186,15 @@ const remote = live !== undefined && live.remoteControl;
   .ah-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
   .ah-acts form { margin: 0; }
   .ah-danger { color: var(--fg-danger) !important; }
+  /* What it may use, at More's foot: quiet lines, each with its one act on the right. */
+  .ah-uses-h { margin: 0 0 var(--space-1); padding: 0 var(--space-2); font-size: var(--text-xs); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+  .ah-keys { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+  .ah-key { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); padding: var(--space-1) var(--space-2); font-size: var(--text-sm); }
+  .ah-key-what { min-width: 0; overflow-wrap: anywhere; }
+  .ah-key-when { color: var(--fg-muted); }
+  .ah-key-none { color: var(--fg-muted); }
+  .ah-key-act { flex-shrink: 0; }
+  :global(.ah-more-panel) { max-width: min(24rem, calc(100vw - 2 * var(--space-4))); }
   @media (max-width: 47.99rem) {
     .ah-top { grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); }
     .ah-top :global(.ah-mark) { --size: 40px !important; }

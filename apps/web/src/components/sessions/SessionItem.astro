@@ -9,6 +9,7 @@
 import Icon from "../Icon.astro";
 import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
+import StartedBy from "./StartedBy.astro";
 import { lookOf } from "../states";
 import { sessionPath } from "../../lib/format";
 import { endedWords, goalWords, shownState, type AgentSession, type Budget } from "../../lib/sessions";
@@ -43,7 +44,7 @@ const ran = ended && s.endedAt !== null && state !== "failed" ? span(new Date(s.
       )}
       {ran !== "" && <span class="sep-item">ran {ran}</span>}
       <span class="sep-item">on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</span>
-      <span class="sep-item">started by {s.startedBy} <Time at={s.startedAt} /></span>
+      <span class="sep-item"><StartedBy s={s} short lower /> <Time at={s.startedAt} /></span>
     </p>
     {s.resumes !== null && s.resumed === false && <p class="session-fresh">Started fresh: {s.freshWhy ?? "it couldn't resume its earlier conversation"}</p>}
     {s.goal !== null && s.message !== null && <p class="session-said">“{s.message}”</p>}

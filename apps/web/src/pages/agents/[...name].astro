@@ -4,7 +4,7 @@
 // person's profile is at `/<login>`: pages/[org].astro rewrites to here and says so in
 // locals.profileAt, and a person's login asked for here answers 301 there, with its tab.
 //
-// Calls (lib/account/profile.ts): an agent's page 15 at most (agentProfile); a person's 2 (their
+// Calls (lib/account/profile.ts): an agent's page 18 at most (agentProfile); a person's 2 (their
 // Account), then together their repositories' first page 3 (the count), the overview's or
 // Activity's acts 3 (4 for a refused cursor) or a later Repositories page 3 (4 for a refused key),
 // and the overview's tokens 1 (auth lists them to the person and an administrator): 9 at most.
@@ -350,7 +350,7 @@ const haltRunner = live === undefined ? null : (() => {
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
   {a !== null && !imported && (
-    <AgentHeader slot="header" login={login} short={short} name={a.name !== null && a.name !== login && a.name !== short ? a.name : null} state={st} viewer={me.name} creator={a.creator ?? null} person={agentPerson} org={a.agent.ownerType === "Organization" ? a.agent.owner : null} budget={budget} live={live} runner={live ? runnerName(live.runner) : null} labels={labels} canAct={canAct} canFund={canFund} halted={halt !== null} revoked={revoked} retired={retired !== null} tokens={tokens !== null ? manageTokens : null} mayRevoke={!isSelf && !gone && tokens !== null} restore={restoreAt} />
+    <AgentHeader slot="header" login={login} short={short} name={a.name !== null && a.name !== login && a.name !== short ? a.name : null} state={st} viewer={me.name} creator={a.creator ?? null} person={agentPerson} org={a.agent.ownerType === "Organization" ? a.agent.owner : null} budget={budget} live={live} newest={sessions[0]} uses={a.uses} owner={a.agent.owner} labels={labels} canAct={canAct} canFund={canFund} halted={halt !== null} revoked={revoked} retired={retired !== null} tokens={tokens !== null ? manageTokens : null} mayRevoke={!isSelf && !gone && tokens !== null} restore={restoreAt} />
   )}
   {imported && (
     <Flash title="From before githost." class="profile-flash retired-at">
@@ -404,6 +404,13 @@ const haltRunner = live === undefined ? null : (() => {
           </div>
         </Fragment>
         From now on it can change nothing on githost, wherever it runs, and it isn't started, until it's lifted. A session it has stops, its work saved first. The agents it started keep working. To move it to another computer, stop its session instead.
+      </Confirm>
+    </div>
+  )}
+  {retired === null && halt === null && canAct && !revoked && confirm === "release" && a?.uses.claudeLogin?.holds === true && (
+    <div class="profile-flash">
+      <Confirm id="release" level={3} title={`Take ${a.agent.owner === me.name ? "your" : `${a.agent.owner}'s`} Claude login back from ${short}?`} action={here} value="stop" confirm="Stop its session" cancel={here}>
+        It holds the login while its session runs under Remote Control, and lets go of it when that session stops. Its computer pushes what it hadn't first, and {short} isn't suspended: start it again without Remote Control and it won't hold the login.
       </Confirm>
     </div>
   )}
