@@ -102,9 +102,14 @@ impl Drop for Fake {
 
 impl Fake {
     pub fn start() -> Fake {
-        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        Fake::start_at("127.0.0.1", "127.0.0.1")
+    }
+
+    /// Listening at the address `bind`, and called `name`.
+    pub fn start_at(bind: &str, name: &str) -> Fake {
+        let server = Arc::new(tiny_http::Server::http(format!("{bind}:0")).unwrap());
         let url = format!(
-            "http://127.0.0.1:{}",
+            "http://{name}:{}",
             server.server_addr().to_ip().unwrap().port()
         );
         let repos = tmp("repos");
