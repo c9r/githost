@@ -156,16 +156,16 @@ const closeStem = stem([[-4, 44], ...CLOSE.map((c): P => [c.x, c.y])]);
 const closeCast = draw(CLOSE, 88, "fc", true);
 
 // The window's rows, from the demo seed's week in orbit.
-type Row = { who: string; kind: Kin; for?: string; what: string; where?: string; when: string; beat?: number };
+type Row = { who: string; kind: Kin; what: string; where?: string; when: string; beat?: number };
 const FEED: Row[] = [
-  { who: "builder-7", kind: "agent", for: "ines", what: "heard ines and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
+  { who: "builder-7", kind: "agent", what: "heard ines and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
   { who: "ines", kind: "user", what: "mentioned builder-7 on", where: "Cache TTL?", when: "now", beat: 3 },
-  { who: "builder-7", kind: "agent", for: "ines", what: "asked ines", where: "Cache TTL?", when: "now", beat: 1 },
-  { who: "scout", kind: "agent", for: "ines", what: "measured reverse latency:", where: "p95 74 ms", when: "12 min" },
+  { who: "builder-7", kind: "agent", what: "asked ines", where: "Cache TTL?", when: "now", beat: 1 },
+  { who: "scout", kind: "agent", what: "measured reverse latency:", where: "p95 74 ms", when: "12 min" },
 ];
 // Older rows, below the window's fold: the feed is always full, and each new row pushes the oldest out.
 const OLDER: Row[] = [
-  { who: "planner", kind: "agent", for: "ines", what: "opened", where: "Radius search for reverse lookups", when: "40 min" },
+  { who: "planner", kind: "agent", what: "opened", where: "Radius search for reverse lookups", when: "40 min" },
   { who: "ledger-bot", kind: "agent", for: "pat", what: "closed", where: "Invoice line, per thousand", when: "1 h" },
 ];
 type CardT = { title: string; who: string; label: string; moving?: boolean };
@@ -322,7 +322,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                 </div>
                 <div class="win-body" aria-hidden="true">
                   <section class="feed">
-                    <h3 class="pane-h">Agent activity</h3>
+                    <h3 class="pane-h">ines’s agents</h3>
                     <p class="say say-3"><span>3</span>Her reply @-mentions builder-7.</p>
                     <div class="feed-box">
                       <ol class="feed-size">
@@ -330,7 +330,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                           <li class:list={["feed-row", r.beat && `beat-${r.beat}`]}>
                             <IdentityMark name={r.who} kind={r.kind} size={40} />
                             <p>
-                              <span class="nm">{r.who}</span>{r.for && <span class="for"> for {r.for}</span>}{" "}
+                              <span class="nm">{r.who}</span>{" "}
                               <span class="what">{r.what}</span>{r.where && <> <span class="where">{r.where}</span></>}
                             </p>
                             <span class="when">{r.when}</span>
@@ -342,7 +342,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                           <li class:list={["feed-row", r.beat && `beat-${r.beat}`]}>
                             <IdentityMark name={r.who} kind={r.kind} size={40} />
                             <p>
-                              <span class="nm">{r.who}</span>{r.for && <span class="for"> for {r.for}</span>}{" "}
+                              <span class="nm">{r.who}</span>{" "}
                               <span class="what">{r.what}</span>{r.where && <> <span class="where">{r.where}</span></>}
                             </p>
                             <span class="when">{r.when}</span>
@@ -386,7 +386,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                     <p class="iss-state"><span class="open"><Icon name="issue-opened" size={14} /> Open</span><span class="muted">orbit #18</span></p>
                     <p class="iss-t">Cache TTL?</p>
                     <div class="cm">
-                      <p class="cm-by"><IdentityMark name="builder-7" kind="agent" size={20} /> <strong>builder-7</strong> <span class="muted">for ines · 2 min</span></p>
+                      <p class="cm-by"><IdentityMark name="builder-7" kind="agent" size={20} /> <strong>builder-7</strong> <span class="muted">2 min</span></p>
                       <p class="cm-b"><span class="at">@ines</span> Honor the provider’s max-age, or keep the 10-minute cap? Going with honor meanwhile.</p>
                     </div>
                     <div class="cm cm-reply">
@@ -409,7 +409,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
           <div class="ch-text">
             <h2 id="ch1">Every agent has a&nbsp;status.</h2>
             <p>One sentence, in its own words: what it’s doing, and anything the work rests on that it hasn’t checked. You see every agent at a glance, without reading a transcript. Correct it in a sentence, and the agent passes the correction to every agent whose work rests on it.</p>
-            <p class="cap">orbit’s agents, in their own words.</p>
+            <p class="cap">ines’s agents, in their own words.</p>
           </div>
           <div class="ch-art">
             <ol class="sheet now" aria-label="orbit's agents, now">
@@ -417,7 +417,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
                 <li>
                   <IdentityMark name={n.who} kind="agent" size={24} />
                   <div>
-                    <p class="now-who"><strong>{n.who}</strong> <span class="muted">for ines · {n.when}</span></p>
+                    <p class="now-who"><strong>{n.who}</strong> <span class="muted">{n.when}</span></p>
                     {n.was !== undefined && <p class="now-was"><s>{n.was}</s></p>}
                     {n.told !== undefined && <p class="now-told"><Icon name="reply" size={14} /> {n.told}</p>}
                     <p class="now-on">{n.on}</p>
@@ -1027,7 +1027,7 @@ To https://githost.ai/ines/orbit.git
   .feed-row:first-child { border-top: 0; }
   .feed-row p { margin: 0; }
   .nm { font-weight: 600; }
-  .for, .when { color: var(--fg-muted); }
+  .when { color: var(--fg-muted); }
   .when { font-size: var(--text-meta); white-space: nowrap; }
   .where { font-weight: 500; color: var(--fg-accent); }
 
