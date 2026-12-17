@@ -1512,7 +1512,7 @@ jobs:
   }
 
   await check(
-    "wiki: an edit in the browser saves as a commit and reads at once; a preview shows the page",
+    "wiki: an edit in the browser saves as a commit and reads at once; a preview shows the page; saves from one base merge, and an overlap reopens on the draft",
     async () => {
       const edit = "/acceptance/atlas/wiki/Product-Status/_edit";
       const form = await b.get(edit);
@@ -1525,7 +1525,25 @@ jobs:
       expect(saved.status === 303 && saved.location === "/acceptance/atlas/wiki/Product-Status", `not saved: ${saved.status} ${saved.location ?? ""}`);
       const read = await b.get("/acceptance/atlas/wiki/Product-Status");
       expect(read.html.includes("<strong>streaming</strong>"), "the saved edit doesn't read");
-      // A second save from the same base merging with the first comes with plat-wiki's merge3 in the save.
+      // A second save from the same base, in other lines: merged with the first, both kept.
+      const other = "# Product Status\n\nThe parser is quote-aware and fast.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nBack to [[Home]].\n";
+      const again = await b.post(edit, { action: "save", base, content: other, message: "Say it's fast" });
+      expect(
+        again.status === 303 && again.location === "/acceptance/atlas/wiki/Product-Status?merged=1",
+        `the second save didn't merge: ${again.status} ${again.location ?? ""}`,
+      );
+      const both = await b.get("/acceptance/atlas/wiki/Product-Status?merged=1");
+      expect(
+        both.html.includes("quote-aware and fast") && both.html.includes("<strong>streaming</strong>") && both.html.includes("both edits are kept"),
+        "the merge didn't keep both",
+      );
+      // A third from the same base, in a line both changed: not saved; the editor reopens on the draft.
+      const clash = "# Product Status\n\nThe parser is quote-aware and slow.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nBack to [[Home]].\n";
+      const refused = await b.post(edit, { action: "save", base, content: clash, message: "Say it's slow" });
+      expect(
+        refused.status === 200 && refused.html.includes("Nothing is saved yet") && refused.html.includes("quote-aware and slow") && refused.html.includes("<strong>streaming</strong>"),
+        `the overlap didn't reopen on the draft: ${refused.status}`,
+      );
     },
   );
 
