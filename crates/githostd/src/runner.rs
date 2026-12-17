@@ -612,11 +612,21 @@ const SPENT: &str = "this container start already gave back the owner's Claude l
                      not under Remote Control first, and githost gives the login once per container \
                      start, before anything else asks: the session starts in a new container";
 
-/// This container start: the kernel's boot id, new with each container (each its own VM).
+/// This container start: the kernel's boot id, new with each container (each its own VM). Only
+/// Linux has one to read; elsewhere (a person's macOS, which runs no container) it's empty, and a
+/// lease is never adopted.
+#[cfg(not(test))]
 fn boot_id() -> String {
     std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .map(|s| s.trim().to_string())
         .unwrap_or_default()
+}
+/// In tests, one start that every call sees, whatever the OS: the tests are of what githostd does
+/// with a start (adopting a lease, keeping a codespace's features), and on macOS there's no boot id
+/// to read (nor, in a sandbox, a sysctl that would stand for one).
+#[cfg(test)]
+fn boot_id() -> String {
+    "this-container-start".into()
 }
 
 /// The lease as githostd left it in this container start, adopted: still held only if the file
