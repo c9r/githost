@@ -208,6 +208,22 @@ const garbage = (sql: SqlStorage): string[] =>
     .toArray()
     .map((r) => r.key);
 
+/**
+ * A rewrite a moved root refused is collected again a minute on (RECLAIM_COLLECT_MS), not at once:
+ * nothing starts before then. The minute passes here.
+ */
+async function collectDue(
+  c: Repo.Context,
+  started: JobRequest[],
+): Promise<void> {
+  const due = PacksSql.selectWork(c.sql, "reclaim");
+  expect(due).toBeGreaterThan(Date.now() + ReclaimOps.RECLAIM_COLLECT_MS / 2);
+  const before = started.length;
+  await ReclaimOps.reclaim(c);
+  expect(started.length).toBe(before);
+  PacksSql.setWork(c.sql, "reclaim", Date.now());
+}
+
 /** Mark reclaim due now and run its message. */
 async function step(repoId: number): Promise<void> {
   await inRepo(repoId, async (c) => {
@@ -804,8 +820,9 @@ describe("reclaim", () => {
     });
     await inRepo(9264, async (c) => {
       expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("refused");
-      // Scanned a minute ago: the rewrite collects again.
+      // Scanned a minute ago: the rewrite collects again, a minute on.
       PacksSql.setScannedAt(c.sql, Date.now() - 60_000);
+      await collectDue(c, started);
       await ReclaimOps.reclaim(c);
     });
     expect(started[2]?.job.kind).toBe("rewrite");
@@ -834,6 +851,7 @@ describe("reclaim", () => {
     await inRepo(9264, async (c) => {
       expect(PacksSql.selectJob(c.sql, again.job_id)?.state).toBe("refused");
       PacksSql.setScannedAt(c.sql, Date.now() - 11 * 60_000);
+      await collectDue(c, started);
       await ReclaimOps.reclaim(c);
     });
     const second = started[3];
@@ -1176,6 +1194,7 @@ describe("reclaim", () => {
           kept: first.kept,
         });
         expect(queued(c.sql, "packs/reclaim")).toBeGreaterThan(0);
+        await collectDue(c, started);
         await ReclaimOps.reclaim(c);
       });
       const again = rewriteOf(started.at(-1));
@@ -1215,6 +1234,89 @@ describe("reclaim", () => {
         throw new Error("a rewrite that keeps apart");
       expect(list.at(-1)).toMatchObject({ hidden: true, stray: ["unknown"] });
     });
+  });
+
+  it("keeps a job's roots for the next: its copy writes only what changed, drops what's gone, and moves the visible flag", async () => {
+    // githost/githost: every job cleared the roots and copied them whole, about 18,000 rows written
+    // a job, a job every 20 s. Thousands of kept tips here, as a busy repository has.
+    const started: JobRequest[] = [];
+    await repository(9271, 2, started);
+    const KEPT = 2_000;
+    await inRepo(9271, (c) => {
+      c.storage.transactionSync(() => {
+        c.sql.exec(
+          "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/topic', ?, NULL)",
+          oid(2),
+        );
+        c.sql.exec(
+          "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, act) VALUES (1, 'feature', ?, 9271, 'main', ?, 0)",
+          oid(4),
+          oid(1),
+        );
+        for (let i = 0; i < KEPT; i++)
+          c.sql.exec(
+            "INSERT INTO kept_tips (seq, ref, oid, peeled, at) VALUES (?, 'refs/heads/old', ?, NULL, 1)",
+            i + 1,
+            oid(10_000 + i),
+          );
+      });
+    });
+    const parts = (req: JobRequest | undefined): [string[], string[]] => {
+      if (req?.job.kind !== "scan") throw new Error("no scan started");
+      const lines = stored.get(req.job.rootsKey) ?? [];
+      const shown = req.job.visible ?? 0;
+      return [lines.slice(0, shown), lines.slice(shown)];
+    };
+    await step(9271);
+    const [shown, rest] = parts(started[0]);
+    expect(shown).toEqual([oid(1), oid(2), oid(4)]);
+    expect(rest).toHaveLength(KEPT);
+    await inRepo(9271, (c) => {
+      PacksSql.endJob(c.sql, started[0]?.job_id ?? "", "swapped", null);
+    });
+
+    // The topic branch is deleted (a kept tip now: no longer visible), main moves on (its old tip
+    // only the pull's base: no longer visible either), and a kept tip expires (no longer a root).
+    await inRepo(9271, async (c) => {
+      c.storage.transactionSync(() => {
+        c.sql.exec("DELETE FROM refs WHERE name = 'refs/heads/topic'");
+        c.sql.exec(
+          "INSERT INTO kept_tips (seq, ref, oid, peeled, at) VALUES (?, 'refs/heads/topic', ?, NULL, 2)",
+          KEPT + 1,
+          oid(2),
+        );
+        c.sql.exec(
+          "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+          oid(3),
+        );
+        c.sql.exec("DELETE FROM kept_tips WHERE seq = 1");
+      });
+      // The copy for the next job: every root read, only the changes written.
+      const cursors: { readonly rowsWritten: number }[] = [];
+      const counted = new Proxy(c.sql, {
+        get(target, key, receiver) {
+          if (key !== "exec")
+            return Reflect.get(target, key, receiver) as unknown;
+          return (query: string, ...bindings: unknown[]) => {
+            const cursor = target.exec(query, ...bindings);
+            cursors.push(cursor);
+            return cursor;
+          };
+        },
+      });
+      await ReclaimOps.copyRoots({ ...c, sql: counted });
+      const written = cursors.reduce((n, x) => n + x.rowsWritten, 0);
+      // One root gone, one new, two flags moved, with their index entries: never the 2,000.
+      expect(written).toBeGreaterThan(0);
+      expect(written).toBeLessThan(20);
+    });
+    await step(9271);
+    const [shownNow, restNow] = parts(started[1]);
+    expect(shownNow).toEqual([oid(3), oid(4)]);
+    expect(restNow).toContain(oid(1));
+    expect(restNow).toContain(oid(2));
+    expect(restNow).not.toContain(oid(10_000));
+    expect(restNow).toHaveLength(KEPT + 1);
   });
 
   it("marks a hidden pack a visible root reaches into at a scan, and clears it only once none does", async () => {

@@ -117,6 +117,7 @@ import { routeObjects } from "../objects/objects-http.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { RECEIVE_HEADER } from "../git/git-receive.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -636,6 +637,9 @@ class RepoDomain extends DurableObject<Env> {
 }
 
 export type { AspectRouter };
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(RepoDomain);
+
 export { RepoDomain, ASPECT_ROUTES, MIGRATIONS };
 
 const RECEIVE_START = "/git/receive/start";

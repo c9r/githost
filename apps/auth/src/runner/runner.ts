@@ -29,6 +29,11 @@ const CONTAINER_NAME = "githost container";
 const CONTAINER_RUNNER = "githost";
 /** A runner is online when it called within this long. */
 const ONLINE_MS = 3 * 60_000;
+/**
+ * A runner's lastUsedAt is written at most this often: unlike a token's (Credential.TOUCH_MS), it's
+ * how a runner is seen online, so it moves well within ONLINE_MS.
+ */
+const SEEN_MS = 60_000;
 
 /** A runner as its owner sees it. */
 interface RunnerView {
@@ -348,6 +353,7 @@ export {
   MAX_RUNNER_NAME,
   MAX_RUNNERS,
   ONLINE_MS,
+  SEEN_MS,
   RUNNER_KINDS,
   chooseRunner as choose,
   fromRunnerRow as fromRow,

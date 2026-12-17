@@ -270,7 +270,7 @@ async function look(
   await ReclaimOps.copyRoots(context, step.queries);
   const at = Date.now();
   const started = context.storage.transactionSync(() => {
-    const count = PacksSql.countJobRoots(sql);
+    const { count } = PacksSql.countJobRoots(sql);
     if (count > ReclaimOps.MAX_ROOTS) {
       fail(
         context,

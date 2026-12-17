@@ -54,6 +54,7 @@ import * as PlanSql from "../plan/plan-sql.ts";
 import * as CapsDomain from "../caps/caps-domain.ts";
 import * as CapsSql from "../caps/caps-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
+import * as RateLimitMemory from "../ratelimit/ratelimit-memory.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
 import * as RunnerDomain from "../runner/runner-domain.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
@@ -76,6 +77,7 @@ import * as Account from "./account.ts";
 import * as AccountActor from "./account-actor.ts";
 import * as AccountOps from "./account-ops.ts";
 import * as AccountSql from "./account-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -199,6 +201,7 @@ class AccountDomain extends DurableObject<Env> {
       selfName: this.self(),
       entity,
       activeStream: undefined,
+      rate: RateLimitMemory.empty(),
     };
     return this.context;
   }
@@ -823,5 +826,8 @@ const exists = (): HttpError =>
     type: "constructed",
     message: "This account is already constructed",
   });
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(AccountDomain);
 
 export { AccountDomain, alarmSubrequests };

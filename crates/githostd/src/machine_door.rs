@@ -891,7 +891,7 @@ impl Pty {
         let mut envp: Vec<*const libc::c_char> = envs.iter().map(|e| e.as_ptr()).collect();
         envp.push(std::ptr::null());
         let argv = [argv0.as_ptr(), std::ptr::null()];
-        let ws = libc::winsize {
+        let mut ws = libc::winsize {
             ws_row: rows,
             ws_col: cols,
             ws_xpixel: 0,
@@ -904,8 +904,9 @@ impl Pty {
                 &mut master,
                 &mut slave,
                 std::ptr::null_mut(),
-                std::ptr::null(),
-                &ws,
+                // Mutable pointers: macOS declares them so, and Linux's const ones take them too.
+                std::ptr::null_mut(),
+                &mut ws,
             )
         };
         if r != 0 {

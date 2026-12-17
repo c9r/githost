@@ -134,6 +134,7 @@ import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
 import type * as Usage from "./usage/usage.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -624,6 +625,7 @@ class TenantDomain extends DurableObject<Env> {
       sql: this.ctx.storage.sql,
       entity,
       activeStream: undefined,
+      askers: new Map(),
     };
     // Once an instance wakes: what its migrations left pending (search's backfill) is queued.
     FactsOps.resume(this.context, Date.now());
@@ -2018,5 +2020,8 @@ class TenantDomain extends DurableObject<Env> {
     }
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(TenantDomain);
 
 export { MIGRATIONS, TenantDomain };

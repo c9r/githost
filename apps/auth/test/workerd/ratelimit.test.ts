@@ -1,10 +1,10 @@
 // The rate limits as time passes (src/ratelimit/ratelimit-ops.ts), on a real Account's storage with
 // the clock given: the primary window is fixed, from its first counted request to its reset, and the
 // secondary limit slides. tests/api/limits.ts holds the rest end to end, where no window ends.
-import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import type { Meter } from "@githost/lib/ratelimit";
 import { beforeEach, describe, expect, it } from "vitest";
+import * as RateLimitMemory from "../../src/ratelimit/ratelimit-memory.ts";
 import * as RateLimitOps from "../../src/ratelimit/ratelimit-ops.ts";
 import * as Account from "../../src/account/account.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
@@ -24,40 +24,43 @@ const meter = (m: Partial<Meter> = {}): Meter => ({
   ...m,
 });
 
-/** `fn` with the agent's Account storage and a charge at `at` ms past T0. */
+/** `fn` with the agent's Account storage, a fresh wake's memory, and a charge at `at` ms past T0. */
 async function onAccount(
   fn: (
     charge: (
       at: number,
       m?: Partial<Meter>,
     ) => ReturnType<typeof RateLimitOps.charge>,
-    sql: SqlStorage,
+    store: RateLimitMemory.Store,
   ) => void,
 ): Promise<void> {
   await runInDurableObject(
     env.AccountDomain.getByName(Account.objectName({ accountId: ACCOUNT })),
     (_instance, state) => {
-      const { sql } = state.storage;
+      const store: RateLimitMemory.Store = {
+        sql: state.storage.sql,
+        rate: RateLimitMemory.empty(),
+      };
       fn(
         (at, m) =>
-          RateLimitOps.charge(sql, {
+          RateLimitOps.charge(store, {
             accountId: ACCOUNT,
             meter: meter(m),
             tokenId: null,
             now: T0 + at,
           }),
-        sql,
+        store,
       );
     },
   );
 }
 
 const capped = (
-  sql: SqlStorage,
+  store: RateLimitMemory.Store,
   caps: { core?: number; writesPerMinute?: number; writesPerHour?: number },
 ) =>
   RateLimitOps.setCaps(
-    sql,
+    store,
     ACCOUNT,
     {
       caps: {
@@ -76,8 +79,8 @@ describe("rate limits as time passes", () => {
   });
 
   it("holds the primary limit to the window's end, then starts a new one with the next request", async () => {
-    await onAccount((charge, sql) => {
-      capped(sql, { core: 2 });
+    await onAccount((charge, store) => {
+      capped(store, { core: 2 });
       const first = charge(0);
       expect(first.core).toEqual({
         limit: 2,
@@ -111,8 +114,8 @@ describe("rate limits as time passes", () => {
   });
 
   it("slides the secondary limit: a write is refused until the oldest leaves the minute, and the hour", async () => {
-    await onAccount((charge, sql) => {
-      capped(sql, { writesPerMinute: 2, writesPerHour: 3 });
+    await onAccount((charge, store) => {
+      capped(store, { writesPerMinute: 2, writesPerHour: 3 });
       const write = (at: number) => {
         const s = charge(at, { write: true });
         return [s.refused, s.retryAfter, s.core.used];
