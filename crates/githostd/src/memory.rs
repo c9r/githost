@@ -31,6 +31,10 @@ type Res<T> = Result<T, String>;
 
 /// A pack's size before compression, about. A larger file spans several.
 const PACK: usize = 16 << 20;
+/// Packs a restore reads at once. Each is a round trip to githost and R2, which one after another
+/// made most of a wake's wait (brand-lead's 1.3 to 2 GB home: 131 to 203 s on standard-1). At most
+/// this many packs, compressed and not, are in memory at once: about 0.3 GB.
+const FETCHES: usize = 8;
 const MANIFEST: &str = "manifest";
 const VERSION: u32 = 1;
 
@@ -276,7 +280,27 @@ pub struct Saved {
     pub sent: usize,
 }
 
+/// What a restore put back and where its time went, for githostd's record of the wake.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Restored {
+    pub packs: usize,
+    pub files: usize,
+    pub bytes: u64,
+    /// Reading the manifest.
+    pub manifest_ms: u128,
+    /// Folders, links and empty files made.
+    pub layout_ms: u128,
+    /// The packs read and written out, from the first asked for to the last written.
+    pub packs_ms: u128,
+    /// Of that, the time spent waiting for packs and decompressing them, summed over the readers.
+    pub reading_ms: u128,
+    /// Times and modes set.
+    pub times_ms: u128,
+}
+
 pub struct Memory {
+    /// How the last restore went.
+    pub restored: Restored,
     root: PathBuf,
     /// Paths under the root that aren't kept: caches the harness or a tool makes again.
     skip: Vec<PathBuf>,
@@ -447,6 +471,7 @@ impl Packer<'_> {
 impl Memory {
     pub fn new(root: &Path, skip: Vec<PathBuf>, store: Box<dyn Store>) -> Memory {
         Memory {
+            restored: Restored::default(),
             root: root.into(),
             skip,
             store,
@@ -472,6 +497,8 @@ impl Memory {
 
     /// Put the saved memory back. False: there is none, so the agent is new here.
     pub fn restore(&mut self) -> Res<bool> {
+        let clock = std::time::Instant::now();
+        let mut stats = Restored::default();
         let Some((raw, tag)) = read_unpacked(self.store.as_ref(), MANIFEST)? else {
             self.tag = Expect::Absent;
             return Ok(false);
@@ -485,6 +512,8 @@ impl Memory {
                 m.version
             ));
         }
+        stats.manifest_ms = clock.elapsed().as_millis();
+        let clock = std::time::Instant::now();
         let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
         // Folders first, writable until everything is in them (a manifest's order puts each
         // folder before what it holds).
@@ -520,20 +549,79 @@ impl Memory {
                 }
             }
         }
-        for (pack, files) in wants {
-            let (bytes, _) = read_unpacked(self.store.as_ref(), pack)?
-                .ok_or_else(|| format!("the saved memory's {pack} is missing"))?;
-            for (p, off, part) in files {
-                let b = bytes
-                    .get(part.at as usize..(part.at + part.len) as usize)
-                    .ok_or_else(|| format!("{pack} is short for {}", p.display()))?;
-                fs::File::options()
-                    .write(true)
-                    .open(&p)
-                    .and_then(|f| f.write_all_at(b, off))
-                    .map_err(|e| at(&p, e))?;
+        stats.layout_ms = clock.elapsed().as_millis();
+        stats.packs = wants.len();
+        stats.files = m
+            .entries
+            .values()
+            .filter(|e| matches!(e, Entry::File { .. }))
+            .count();
+        let clock = std::time::Instant::now();
+        // FETCHES readers, each taking the next pack and writing out what it gives: every part is
+        // its own place in its own file, so no two writes meet.
+        let wants: Vec<(&str, Vec<(PathBuf, u64, &Part)>)> = wants.into_iter().collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let failed = std::sync::Mutex::new(None::<String>);
+        let reading = std::sync::atomic::AtomicU64::new(0);
+        let written = std::sync::atomic::AtomicU64::new(0);
+        let store = self.store.as_ref();
+        std::thread::scope(|scope| {
+            for _ in 0..FETCHES.min(wants.len()) {
+                scope.spawn(|| {
+                    let one = |(pack, files): &(&str, Vec<(PathBuf, u64, &Part)>)| -> Res<()> {
+                        let t = std::time::Instant::now();
+                        let got = read_unpacked(store, pack);
+                        reading.fetch_add(
+                            t.elapsed().as_millis() as u64,
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
+                        let (bytes, _) =
+                            got?.ok_or_else(|| format!("the saved memory's {pack} is missing"))?;
+                        for (p, off, part) in files {
+                            let b = bytes
+                                .get(part.at as usize..(part.at + part.len) as usize)
+                                .ok_or_else(|| format!("{pack} is short for {}", p.display()))?;
+                            fs::File::options()
+                                .write(true)
+                                .open(p)
+                                .and_then(|f| f.write_all_at(b, *off))
+                                .map_err(|e| at(p, e))?;
+                            written.fetch_add(part.len, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        Ok(())
+                    };
+                    loop {
+                        // One failure ends the restore: the others stop at their next pack.
+                        if failed
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .is_some()
+                        {
+                            return;
+                        }
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(want) = wants.get(i) else { return };
+                        if let Err(e) = one(want) {
+                            failed
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .get_or_insert(e);
+                            return;
+                        }
+                    }
+                });
             }
+        });
+        if let Some(e) = failed
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            return Err(e);
         }
+        stats.packs_ms = clock.elapsed().as_millis();
+        stats.reading_ms = u128::from(reading.into_inner());
+        stats.bytes = written.into_inner();
+        let clock = std::time::Instant::now();
         // Times and modes last, the deepest first, so a folder closes after what it holds.
         for (rel, e) in m.entries.iter_mut().rev() {
             let p = under(&self.root, rel)?;
@@ -560,6 +648,8 @@ impl Memory {
                 }
             }
         }
+        stats.times_ms = clock.elapsed().as_millis();
+        self.restored = stats;
         self.last = m;
         Ok(true)
     }
@@ -1039,6 +1129,9 @@ mod tests {
 
         let mut m = mem(&b, &store);
         assert!(m.restore().unwrap());
+        // Read at once, one pack to each reader: all three, and every byte of the four files.
+        assert_eq!((m.restored.packs, m.restored.files), (3, 4));
+        assert_eq!(m.restored.bytes, (big.len() + 10 + 1) as u64);
         assert_eq!(fs::read(b.join("work/big")).unwrap(), big);
         assert_eq!(fs::read(b.join("work/empty")).unwrap(), b"");
         assert_eq!(fs::read(b.join("work/closed/read-only")).unwrap(), b"x");

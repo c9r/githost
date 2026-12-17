@@ -826,6 +826,18 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
         },
         from.elapsed().as_millis()
     );
+    // Where a wake's wait went, kept with the agent's record and echoed (counts only).
+    let r = &memory.restored;
+    record(
+        home,
+        json!({
+            "restored": found, "ms": from.elapsed().as_millis() as u64,
+            "packs": r.packs, "files": r.files, "bytes": r.bytes,
+            "manifest_ms": r.manifest_ms as u64, "layout_ms": r.layout_ms as u64,
+            "packs_ms": r.packs_ms as u64, "reading_ms": r.reading_ms as u64,
+            "times_ms": r.times_ms as u64,
+        }),
+    );
     // One saved before these were skipped has them still.
     for p in &processes {
         if p.is_dir() {
