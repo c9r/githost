@@ -10,8 +10,8 @@ import { describe, expect, it } from "vitest";
 import type {
   DurableObjectState,
   DurableObjectStorage,
-  SqlStorage,
   SqlStorageCursor,
+  SqlStorageValue,
 } from "@cloudflare/workers-types";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
@@ -38,16 +38,23 @@ interface Metered {
 }
 
 function meter(storage: DurableObjectStorage): Metered {
-  const cursors: SqlStorageCursor<Record<string, never>>[] = [];
+  const cursors: { readonly rowsRead: number; readonly rowsWritten: number }[] =
+    [];
   let alarmWrites = 0;
-  const sql = storage.sql;
-  const metered = {
-    exec: (query: string, ...bindings: unknown[]) => {
-      const cursor = sql.exec(query, ...bindings);
-      cursors.push(cursor as never);
-      return cursor;
+  const metered = new Proxy(storage.sql, {
+    get(target, key) {
+      if (key !== "exec") return Reflect.get(target, key) as unknown;
+      const exec = <T extends Record<string, SqlStorageValue>>(
+        query: string,
+        ...bindings: unknown[]
+      ): SqlStorageCursor<T> => {
+        const cursor = target.exec<T>(query, ...bindings);
+        cursors.push(cursor);
+        return cursor;
+      };
+      return exec;
     },
-  } as unknown as SqlStorage;
+  });
   const meteredStorage = new Proxy(storage, {
     get(target, key) {
       if (key === "sql") return metered;

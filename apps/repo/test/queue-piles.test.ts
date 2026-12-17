@@ -206,14 +206,22 @@ describe("work asked for while it waits", () => {
       QueueSql.ack(sql, second);
       expect(waiting(sql, "test/t")).toEqual([]);
       // Different payloads are different messages: nothing a trigger carries is lost.
-      QueueSql.enqueue(sql, { type: "test/t", n: 1 } as never, {
-        priority: 1,
-        scheduled: now,
-      });
-      QueueSql.enqueue(sql, { type: "test/t", n: 2 } as never, {
-        priority: 1,
-        scheduled: now,
-      });
+      QueueSql.enqueue(
+        sql,
+        { type: "test/t" as const, n: 1 },
+        {
+          priority: 1,
+          scheduled: now,
+        },
+      );
+      QueueSql.enqueue(
+        sql,
+        { type: "test/t" as const, n: 2 },
+        {
+          priority: 1,
+          scheduled: now,
+        },
+      );
       expect(waiting(sql, "test/t")).toEqual([now, now]);
     });
   });
