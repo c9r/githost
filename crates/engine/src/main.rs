@@ -5182,7 +5182,7 @@ mod drop_merged_tests {
                 req.respond(tiny_http::Response::empty(403)).ok();
             }
         });
-        let cfg = Cfg { data: data.clone(), gateway: url, inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let cfg = Cfg { data: data.clone(), gateway: url, inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default(), wait: crate::flight::WAIT_CAP };
         let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
         put_real(&cfg, r, &k("a"), "one\n");
         put_real(&cfg, r, &k("b"), "two\n");
