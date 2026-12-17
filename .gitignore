@@ -20,3 +20,6 @@ gate.*/
 
 # tests/web/run.ts: a failed run's serve log, kept for reading.
 .web-logs/
+
+# TypeScript incremental build output
+*.tsbuildinfo
