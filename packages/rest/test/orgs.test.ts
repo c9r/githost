@@ -190,9 +190,13 @@ void describe("userOrgs", () => {
     assert.equal(second.next, null);
     within(again.counts, BOUNDS.userOrgs, 2);
   });
-  void it("answers nothing to an anonymous caller or an agent, with no call", async () => {
+  void it("refuses an anonymous caller and answers an agent nothing, with no call", async () => {
+    // GitHub's /user/orgs wants a sign-in (orgs-rest-1): an anonymous caller is 401.
     const anon = world();
-    assert.deepEqual(await userOrgs(anon.deps, {}), { items: [], next: null });
+    await assert.rejects(
+      userOrgs(anon.deps, {}),
+      (e: unknown) => e instanceof HttpError && e.status === 401,
+    );
     within(anon.counts, BOUNDS.userOrgs, 0);
     const agent = world({ accountId: AGENT });
     assert.deepEqual(await userOrgs(agent.deps, {}), {

@@ -11,14 +11,13 @@
 // - refresh tokens rotate; the replaced one may be retried once within 60 s (that retry ends the pair
 //   the first use made), and any other reuse revokes the grant;
 // - a connector token works at /mcp only, as the owner, with the connector's tools; the API and git
-//   refuse it; its `decide` is the owner's commit, labeled `Via: claude-chat` with the app's name;
+//   refuse it; what it writes, as a `comment`, is the owner's;
 // - every tool, the agents' and the connector's, meets the Connectors Directory's criteria, and the
 //   server says what it is (title, description, website, icons);
-// - views: show_decision and view_decide are listed only to a client that draws views (2026 `_meta`,
-//   or a 2025 client's signed session id); show_decision's binding lets its view decide, once, the
-//   file as shown, as the owner labeled `Via: view`; a forged, foreign, stale or replayed one can't;
-// - in Chromium and WebKit, pr-type's decision view, drawn by ext-apps' own host (AppBridge) from a
-//   live show_decision, decides with a real tap as the owner;
+// - views (show_open, show_project, view_mark_seen) are listed only to a client that draws views
+//   (2026 `_meta`, or a 2025 client's signed session id);
+// - in Chromium and WebKit, the project view, drawn by ext-apps' own host (AppBridge), marks seen as
+//   the owner;
 // - Settings → Connections lists it, and ending it stops its tokens at once.
 // The time rules (code and token lifetimes, the grace window, the idle and one-year limits) are unit
 // tests over the same functions (apps/auth/test/workerd/oauth.test.ts).
@@ -765,8 +764,7 @@ export async function run(t: Helpers): Promise<void> {
         "an agent's tool is unknown to the connector",
       );
 
-      // Retired: `decide` as the owner's commit labeled `Via: claude-chat`. The decision tools are
-      // gone (back-word 34edaa379, parity A-717); the connector answers with `comment`, as the owner.
+      // The connector answers with `comment`, as the owner.
       const said = await toolCall(as, "comment", {
         repo,
         number,
@@ -821,8 +819,7 @@ export async function run(t: Helpers): Promise<void> {
           },
           raw: JSON.stringify({ jsonrpc: "2.0", id: 9, method, params }),
         });
-      // The views since the decision views went (back-word 34edaa379, parity A-718/A-719): show_open,
-      // show_project and view_mark_seen (docs/api/mcp.md, "Views").
+      // The views: show_open, show_project and view_mark_seen (docs/api/mcp.md, "Views").
       const VIEWS = ["show_open", "show_project", "view_mark_seen"];
       const viewNames = (tools: ListedTool[] | undefined) =>
         (tools ?? []).map((x) => x.name).filter((n) => VIEWS.includes(n));
@@ -933,9 +930,7 @@ export async function run(t: Helpers): Promise<void> {
           !/<script[^>]+src=/i.test(doc.text),
         `the open page: ${page.text.slice(0, 200)}`,
       );
-      // Retired: show_decision's binding and view_decide's refusals (forged, foreign, stale, replayed)
-      // and its owner commit labeled `Via: view`; view_decide is gone (parity A-719). The one binding
-      // left, view_mark_seen's, is checked in the next check.
+      // view_mark_seen's binding is checked in the next check.
 
       // A session id githost doesn't know is 404 with a JSON-RPC error, as MCP's Streamable HTTP
       // transport says, so a client whose session expired initializes again and gets its views back
@@ -1014,8 +1009,7 @@ export async function run(t: Helpers): Promise<void> {
         );
       }
 
-      // What's open: a question (an issue that mentions the owner) is a row, newest first. The
-      // decision rows and their view_decide taps are gone (parity A-718, A-719).
+      // What's open: a question (an issue that mentions the owner) is a row, newest first.
       const question = await toolCall(bearer(agent), "open_issue", {
         repo,
         title: "A question for you",
@@ -1345,10 +1339,10 @@ export async function run(t: Helpers): Promise<void> {
     },
   );
 
-  // The decision view in a real MCP Apps host: ext-apps' own AppBridge (the host side of the
-  // protocol pr-type's view speaks), on a loopback page in Chromium and WebKit. The page's server
-  // relays /mcp to githost with the connection's token, as a chat's backend does; the host draws
-  // show_decision's result and passes the view's tools/call through. A tap decides as the owner.
+  // The views in a real MCP Apps host: ext-apps' own AppBridge (the host side of the protocol the
+  // views speak), on a loopback page in Chromium and WebKit. The page's server relays /mcp to githost
+  // with the connection's token, as a chat's backend does; the host draws the view's result and
+  // passes its tools/call through.
   await check(
     "oauth: in Chromium and WebKit, the project view in an MCP Apps host marks seen as the owner, and the open view lists what names them",
     async () => {
@@ -1557,8 +1551,6 @@ export async function run(t: Helpers): Promise<void> {
             // behind another for a few frames and then stops, and the view's frame not at all, so a
             // tap went by what was last on screen and the view's ready signal would never come.
             await page.bringToFront();
-            // Retired: the decision view's tap (show_decision, view_decide) and the For you row's
-            // answer (parity A-718, A-719); the project and open views are what's left to draw.
             // The project view: something new since it was marked seen, and Mark seen moves the marker.
             const status = await blobAt(repo, `projects/alpha/STATUS.md`);
             const moved = await toolCall(bearer(agent), "commit_files", {
