@@ -6,7 +6,7 @@
 //
 //   GET    /claude-login        {claudeAiOauth, generation}, once per container start; 404 for anything later, or
 //                               when this agent may not hold it; 409 {until} while another agent holds it
-//   PUT    /claude-login        {claudeAiOauth, generation}: 200 {kept}; 409 when it no longer holds that lease
+//   PUT    /claude-login        {claudeAiOauth, generation}: 204 kept, 200 {kept: false} when not newer; 409 lost
 //   POST   /claude-login/lease  {generation}: 204; 409 lost; 404 when it may no longer hold it (drop the file)
 //   DELETE /claude-login/lease  204
 //
@@ -166,8 +166,9 @@ const generationOf = (body: unknown): number => {
 function heldAnswer(answer: unknown, put: boolean): Response {
   const kind = kindOf(answer);
   if (kind === "held")
-    return put
-      ? json({ kept: Reflect.get(Object(answer), "kept") === true })
+    // Kept, or renewed: 204. A PUT that wasn't newer: 200 {kept: false} (githostd's Store::put reads it so).
+    return put && Reflect.get(Object(answer), "kept") !== true
+      ? json({ kept: false })
       : new Response(null, { status: 204 });
   return kind === "lost" ? json({ lost: true }, 409) : notHere();
 }

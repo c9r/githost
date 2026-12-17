@@ -162,14 +162,15 @@ void describe("the owner's sign-in at login.internal", () => {
     const { githost, sent } = githostOf((s) =>
       field(s.body, "generation") === 3
         ? { kind: "held", until: 2, kept: true }
-        : { kind: "lost" },
+        : field(s.body, "generation") === 4
+          ? { kind: "held", until: 2, kept: false }
+          : { kind: "lost" },
     );
     const kept = await call(githost, "PUT", "/claude-login", {
       claudeAiOauth: fresh,
       generation: 3,
     });
-    assert.equal(kept.status, 200);
-    assert.deepEqual(await kept.json(), { kept: true });
+    assert.equal(kept.status, 204);
     const put = sent[0];
     assert.ok(put !== undefined);
     assert.equal(put.method, "PUT");
@@ -185,6 +186,13 @@ void describe("the owner's sign-in at login.internal", () => {
       ),
       fresh,
     );
+    // Not newer than the one kept: 200, kept false.
+    const older = await call(githost, "PUT", "/claude-login", {
+      claudeAiOauth: fresh,
+      generation: 4,
+    });
+    assert.equal(older.status, 200);
+    assert.deepEqual(await older.json(), { kept: false });
     const lost = await call(githost, "PUT", "/claude-login", {
       claudeAiOauth: fresh,
       generation: 2,
