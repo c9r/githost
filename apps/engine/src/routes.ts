@@ -91,8 +91,9 @@ const SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/packs/put",
     accepts: [packs],
-    subrequests: 1,
-    summary: "One R2 put of a framed pack of at most MAX_PUT bytes.",
+    subrequests: 2,
+    summary:
+      "One R2 put of a framed pack of at most MAX_PUT bytes, and one of its index when it comes with one.",
   },
   {
     aspect: "logs",
