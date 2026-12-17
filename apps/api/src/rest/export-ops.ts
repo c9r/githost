@@ -15,7 +15,8 @@
 //   GET    /api/repos/:r/export/:id/shut-out?after=n         → {agents, unnamed, next}
 //   DELETE /api/repos/:r/export/:id                          → 204
 //
-// Each JSON answer carries `Content-Digest: sha-256=:…:` (RFC 9530), which backup.ts checks before it
+// Each JSON answer carries `Content-Digest: sha-256=:…:` (RFC 9530), of the body before the edge's
+// content coding, if any (clients check the decoded body), which backup.ts checks before it
 // parses the page and fetches again once on a mismatch: what a backup stores rests on what arrived, not
 // on every hop between (r112's commit_pushes page arrived its full length and not JSON, 2026-12-17).
 // An object's bytes stream through unbuffered, as before.
