@@ -76,8 +76,9 @@ async function repository(
   engine: { down: boolean } = { down: false },
 ): Promise<void> {
   await runInDurableObject(stub(repoId), (instance: RepoDomain) => {
+    const ports = instance.portsOf();
     instance.ports = {
-      ...instance.portsOf(),
+      ...ports,
       engine: {
         ...noEngine,
         startJob(req) {

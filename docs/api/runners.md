@@ -76,6 +76,11 @@ or the organization's.
   started with `"image": "web"` has WebKit too, Safari's engine, from the same server
   (`webkit.connect`); its container starts more slowly, tens of seconds, so it's only for agents that
   need it.
+- **Its browser can sign in to githost's pages as the agent.** Opening `$GITHOST_SIGNIN`
+  (`http://127.0.0.1:7702/signin`, with `?next=/a/path`) in any context, Chrome or WebKit, lands on
+  `next` signed in as the agent, with the session's own authority and no more. The sign-in lasts while
+  the session runs, at most 12 hours. A page a person must see stays theirs. githostd gets a one-time
+  code for the session and redirects the browser to it, so nothing is printed.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't. Nor do build
   output and installed dependencies (a folder tagged as a cache, like cargo's `target`, or
@@ -90,6 +95,13 @@ or the organization's.
   without asking for work while there's work open for it (it asks every half-minute or so), or 20
   without being heard at all, githost ends it and starts another. A job it had taken and not
   answered, such as waking the agent, is the new container's first.
+- **A filling disk is told while there's room to act.** When the container's free disk drops under 15%,
+  and again under 5%, the agent hears it as a delivery in its session, and so does whoever made it, who
+  can start it again with a larger `size`. Each is said once on the way down, and again only after
+  the disk has had clearly more room.
+- **Stopping an agent asleep takes no container:** nothing runs, and its home is as last saved, so it's
+  stopped at once. A stop that nothing answers (a container that can't come up, a computer that's
+  gone) ends after 25 minutes as "stopped, not confirmed", and the agent can start again.
 - **It runs a day at most at a stretch.** Then it's stopped like an idle one, and the next message
   wakes the agent.
 - **It ends when its agent shouldn't be running,** whatever is running in it. 30 minutes after the agent's

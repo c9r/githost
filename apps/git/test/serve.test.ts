@@ -1051,6 +1051,30 @@ describe("failedResponse", () => {
     }
   });
 
+  it("answers a busy repository 503 with Retry-After: a hop that failed, an overloaded object", async () => {
+    for (const status of [502, 504]) {
+      const res = failedResponse(new HttpError({ status, message: "hop" }));
+      expect(res.status).toBe(503);
+      expect(res.headers.get("retry-after")).toBe("5");
+      expect(await res.text()).toBe(
+        "githost is busy with this repository just now. Try again shortly.\n",
+      );
+    }
+    const told = failedResponse(
+      new HttpError({ status: 504, message: "hop", retryAfter: 12 }),
+    );
+    expect(told.headers.get("retry-after")).toBe("12");
+    for (const mark of [{ overloaded: true }, { retryable: true }]) {
+      const res = failedResponse(Object.assign(new Error("object"), mark));
+      expect(res.status).toBe(503);
+      expect(res.headers.get("retry-after")).toBe("5");
+    }
+    const unmarked = failedResponse(
+      Object.assign(new Error("object"), { retryable: false }),
+    );
+    expect(unmarked.status).toBe(500);
+  });
+
   it("keeps a refusal's own status and reason, never a 500", async () => {
     const stopped = failedResponse(
       new HttpError({

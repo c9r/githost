@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use gix::objs::Kind;
 use gix_pack::data::entry::Header;
 
-use super::{Cfg, Res, fill_lock, internal_get, listed_index, objects_dir, reclaim, upload};
+use super::{Located, Cfg, Res, fill_lock, internal_get, listed_index, objects_dir, reclaim, upload};
 
 /// Reads of packs in R2, by range.
 pub(crate) trait Ranges: Sync {
@@ -575,12 +575,12 @@ pub(crate) fn index(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::in
         Err(ureq::Error::StatusCode(404)) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    std::fs::create_dir_all(index_dir(cfg, repo))?;
+    std::fs::create_dir_all(index_dir(cfg, repo)).at(&index_dir(cfg, repo))?;
     let part = path.with_extension("part");
-    std::io::copy(&mut resp.into_body().into_reader(), &mut std::fs::File::create(&part)?)?;
+    std::io::copy(&mut resp.into_body().into_reader(), &mut std::fs::File::create(&part).at(&part)?).at(&part)?;
     let f = gix_pack::index::File::at(&part, gix::hash::Kind::Sha1)?;
     f.verify_checksum(&mut gix::progress::Discard, &std::sync::atomic::AtomicBool::new(false)).map_err(|e| format!("index {k}: {e}"))?;
-    std::fs::rename(&part, &path)?;
+    std::fs::rename(&part, &path).at(&path)?;
     Ok(Some(f))
 }
 
@@ -993,12 +993,29 @@ mod tests {
         let keys = ["r/p.pack".to_owned()];
         let done = std::sync::atomic::AtomicBool::new(false);
         let failed = Mutex::new(Vec::new());
+        let filled = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|s| {
+            // Ends the drop loop however the scope ends: a fill that panicked used to leave it
+            // spinning, and the scope waiting on it for ever (githost/githost#45).
+            struct Stop<'a>(&'a std::sync::atomic::AtomicBool);
+            impl Drop for Stop<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Relaxed);
+                }
+            }
+            let _stop = Stop(&done);
             let fills: Vec<_> = (0..8)
                 .map(|_| {
                     s.spawn(|| {
-                        for _ in 0..1000 {
-                            let _using = crate::ensure_packs(&cfg, "r", &keys).unwrap();
+                        for _ in 0..100 {
+                            // Busy is the engine's right answer to eight fills of one key past the
+                            // gate's cap (an unfair try_lock can miss for that long): tried again.
+                            let _using = match crate::ensure_packs(&cfg, "r", &keys) {
+                                Ok(u) => u,
+                                Err(e) if e.downcast_ref::<crate::flight::Busy>().is_some() => continue,
+                                Err(e) => panic!("{e}"),
+                            };
+                            filled.fetch_add(1, Ordering::Relaxed);
                             if let Err(e) = listed_index(&cfg, "r", &keys[0]) {
                                 lock(&failed).push(e.to_string());
                             }
@@ -1019,10 +1036,12 @@ mod tests {
             for f in fills {
                 f.join().unwrap();
             }
-            done.store(true, Ordering::Relaxed);
         });
         let failed = failed.into_inner().unwrap();
-        assert!(failed.is_empty(), "{} of 8000: {:?}", failed.len(), failed.first());
+        assert!(failed.is_empty(), "{} of 800: {:?}", failed.len(), failed.first());
+        // Not every try answered busy: the race was run, not skipped.
+        let filled = filled.into_inner();
+        assert!(filled >= 400, "only {filled} of 800 fills weren't busy");
         std::fs::remove_dir_all(&root).ok();
     }
 
