@@ -13,12 +13,14 @@ import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as Money from "./money.ts";
 import * as Claude from "../../src/claude/claude.ts";
+import * as RunnerSql from "../../src/runner/runner-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS, type Account as Named } from "../fixtures/fixture.ts";
 import {
   construct,
   makeWorld,
   principalSeal,
+  runnerSeal,
   sentTo,
   serviceSeal,
   storeRunner,
@@ -474,6 +476,117 @@ describe("a start's pick", () => {
     expect(await sentTo(env.RunnerQueueDomain, "r" + runnerId)).toMatchObject([
       { body: { container: { runnerId, image: "web" } } },
     ]);
+  });
+
+  it("runs an agent under Remote Control only at the word of the person whose login it is, until a person turns it off", async () => {
+    await world();
+    await storeRunner("person", false);
+    // The login's person may start agents on the person's laptop, as the person would allow.
+    await runInDurableObject(stubOf("person"), (_i, state) => {
+      RunnerSql.changeAllowed(
+        state.storage.sql,
+        { accountId: ACCOUNTS.person, id: "r1" },
+        {
+          allowedId: ACCOUNTS.admin,
+          change: "added",
+          changedBy: ACCOUNTS.person,
+          through: "session",
+          at: Date.now(),
+        },
+      );
+    });
+    const body = {
+      goal: null,
+      message: null,
+      role: null,
+      runner: null,
+      fresh: false,
+      resume: false,
+      remoteControl: true,
+    };
+    // The agent answers to its owner, so the login is theirs. The administrator
+    const byOwner = await call(
+      "agent",
+      await seal("person"),
+      "POST",
+      "/session",
+      body,
+    );
+    expect(byOwner.status).toBe(403);
+    expect(field(byOwner.body, "type")).toBe(
+      "remote-control-login-person-only",
+    );
+    const bad = await call("agent", await seal("admin"), "POST", "/session", {
+      ...body,
+      remoteControl: "yes",
+    });
+    expect(bad.status).toBe(422);
+
+    const jobs = async (): Promise<unknown[]> => {
+      await runDurableObjectAlarm(stubOf("agent"));
+      return (await sentTo(env.RunnerQueueDomain, "rr1")).map((s): unknown => {
+        const spec: unknown = Reflect.get(
+          Object(Reflect.get(Object(s), "body")),
+          "spec",
+        );
+        return spec;
+      });
+    };
+    const ends = async (): Promise<unknown> =>
+      (
+        await call(
+          "agent",
+          await runnerSeal("r1", "person"),
+          "GET",
+          "/session/ends",
+        )
+      ).body;
+    const started = await call(
+      "agent",
+      await seal("admin"),
+      "POST",
+      "/session",
+      body,
+    );
+    expect(started.status).toBe(202);
+    expect(await jobs()).toMatchObject([
+      { kind: "start", agent: { login: "mona/scout", remote_control: true } },
+    ]);
+    // Who turned it on, for the Claude login store's check on every call.
+    expect(await ends()).toMatchObject({
+      remoteControl: true,
+      remoteControlBy: ACCOUNTS.admin,
+    });
+    // A renew that says nothing keeps it, whoever asks.
+    const kept = await call("agent", await seal("person"), "POST", "/session", {
+      ...body,
+      fresh: true,
+      remoteControl: undefined,
+    });
+    expect(kept.status).toBe(202);
+    expect((await jobs())[1]).toMatchObject({
+      kind: "fresh",
+      agent: { remote_control: true },
+    });
+    // Off spends nothing: the owner turns it off.
+    const off = await call("agent", await seal("person"), "POST", "/session", {
+      ...body,
+      fresh: true,
+      remoteControl: false,
+    });
+    expect(off.status).toBe(202);
+    const ended = (await jobs())[2];
+    expect(ended).toMatchObject({ kind: "fresh" });
+    expect(
+      Reflect.get(
+        Object(Reflect.get(Object(ended), "agent")),
+        "remote_control",
+      ),
+    ).toBe(undefined);
+    expect(await ends()).toMatchObject({
+      remoteControl: false,
+      remoteControlBy: null,
+    });
   });
 
   it("says what to do when there's neither", async () => {
