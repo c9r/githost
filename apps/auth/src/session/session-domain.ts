@@ -24,6 +24,30 @@ async function postMachineWake(
   return new Response(null, { status: 202 });
 }
 
+/** GET /codespace: the agent's machine as GitHub's codespace shows it, for one who may open it. */
+async function getCodespace(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await SessionOps.codespaceOf(access));
+}
+
+/** POST /codespace/start: its machine woken, the agent left asleep; then its codespace. */
+async function postCodespaceStart(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  return AccountOps.json(await SessionOps.startCodespace(access));
+}
+
+/** POST /codespace/stop: an asleep agent's machine asked down (409 while its agent works). */
+async function postCodespaceStop(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  return AccountOps.json(await SessionOps.stopCodespace(access));
+}
+
+/** GET /codespaces?after=&limit=&repo=, at a person: their agents' machines they may open. */
+function getCodespaces(access: Account.ContextAccess, url: URL): Response {
+  return AccountOps.json(SessionOps.listCodespaces(access, url.searchParams));
+}
+
 /** POST /session: start the agent's session (or renew it). */
 async function postSession(
   access: Account.ContextAccess,
@@ -263,6 +287,10 @@ export {
   deleteStop,
   machine,
   postMachineWake,
+  getCodespace,
+  getCodespaces,
+  postCodespaceStart,
+  postCodespaceStop,
   getList,
   getReach,
   getSession,

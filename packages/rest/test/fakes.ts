@@ -324,6 +324,24 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
     }
     if (method === "GET" && url.pathname === "/agents/helper" && id === MONA)
       return AGENT_KEY;
+    // Mona's agent's machine (program#394): auth's machine rule, as far as the fake knows, is Mona.
+    if (method === "GET" && url.pathname === "/codespaces" && id === MONA) {
+      if (viewer?.accountId !== MONA) throw notFound();
+      const repo = url.searchParams.get("repo");
+      const all =
+        repo === null || repo.toLowerCase() === "mona/kiosk"
+          ? [CODESPACE_LISTED]
+          : [];
+      return { codespaces: all, next: null, total: all.length };
+    }
+    if (url.pathname.startsWith("/codespace") && id === AGENT) {
+      if (viewer?.accountId !== MONA) throw notFound();
+      if (method === "GET" && url.pathname === "/codespace") return CODESPACE;
+      if (method === "POST" && url.pathname === "/codespace/start")
+        return { ...CODESPACE, running: false, wokenAt: CODESPACE_NOW };
+      if (method === "POST" && url.pathname === "/codespace/stop")
+        return { ...CODESPACE, running: true, stopping: true };
+    }
     if (method === "GET" && url.pathname === "/tree" && id === AGENT)
       return treeFor(viewer, near);
     if (method === "GET" && url.pathname === "/tree" && id === RETIRED_AGENT)
@@ -335,6 +353,31 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
     throw notFound();
   };
 }
+
+/** When the codespace fixtures were read: a wake just before it says Starting. */
+export const CODESPACE_NOW = 1_800_000_000_000;
+
+/** Mona's agent's machine, as her list keeps it: asleep, on mona/kiosk. */
+export const CODESPACE_LISTED = {
+  agentId: AGENT,
+  displayName: "Helper",
+  createdAt: 1_700_000_000_000,
+  session: { state: "asleep", since: 1_700_000_100_000, session: "s1" },
+  machine: { size: "standard-2", loginOf: null, repo: "mona/kiosk" },
+  activitySince: 1_700_000_200_000,
+} as const;
+
+/** The same, as its own Account reads it: its container up for a visit. */
+export const CODESPACE = {
+  agentId: AGENT,
+  ownerId: MONA,
+  displayName: "Helper",
+  createdAt: 1_700_000_000_000,
+  session: { state: "asleep", since: 1_700_000_100_000, session: "s1" },
+  machine: { size: "standard-2", loginOf: null, repo: "mona/kiosk" },
+  running: true,
+  wokenAt: CODESPACE_NOW - 60_000,
+} as const;
 
 /** A page after `after` of `xs` by `id`, `limit` long, with the last id when there are more. */
 function idPage<T>(

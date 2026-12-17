@@ -17,6 +17,8 @@ import migration0008 from "../../migrations/session/0008-prepare.sql";
 import migration0009 from "../../migrations/session/0009-remote-control.sql";
 import migration0010 from "../../migrations/session/0010-remote-control-url.sql";
 import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
+import migration0012 from "../../migrations/session/0012-machine.sql";
+import { isAgentSize, type AgentSize } from "@githost/lib/agent-size";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -48,6 +50,7 @@ const sessionMigrations: readonly Migration[] = [
     name: "prepare-grant",
     sql: migration0011,
   },
+  { aspect: "session", version: 12, name: "machine", sql: migration0012 },
 ];
 
 const COLUMNS =
@@ -981,7 +984,7 @@ function clearListed(
 const LISTED_COLUMNS =
   "state, since, session, usageRequests, usageInput, usageOutput, usageCacheCreation, " +
   "usageCacheRead, activity, activitySince, budget, budgetSpent, budgetAllotted, budgetUnpriced, " +
-  "budgetExhaustedAt, goal";
+  "budgetExhaustedAt, goal, machineSize, machineLoginOf, machineRepo";
 
 type ListedRow = Session.CompactRow & {
   readonly usageRequests: number | null;
@@ -1046,7 +1049,7 @@ function upsertListed(
       .exec(
         "INSERT INTO SessionListed (accountId, agentId, generation, " +
           LISTED_COLUMNS +
-          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
           "ON CONFLICT (accountId, agentId) DO UPDATE SET " +
           "generation = excluded.generation, state = excluded.state, since = excluded.since, " +
           "session = excluded.session, usageRequests = excluded.usageRequests, " +
@@ -1056,7 +1059,9 @@ function upsertListed(
           "activitySince = excluded.activitySince, budget = excluded.budget, " +
           "budgetSpent = excluded.budgetSpent, budgetAllotted = excluded.budgetAllotted, " +
           "budgetUnpriced = excluded.budgetUnpriced, " +
-          "budgetExhaustedAt = excluded.budgetExhaustedAt, goal = excluded.goal " +
+          "budgetExhaustedAt = excluded.budgetExhaustedAt, goal = excluded.goal, " +
+          "machineSize = excluded.machineSize, machineLoginOf = excluded.machineLoginOf, " +
+          "machineRepo = excluded.machineRepo " +
           "WHERE excluded.generation > SessionListed.generation " +
           "RETURNING agentId",
         accountId,
@@ -1078,6 +1083,9 @@ function upsertListed(
         budget === null ? null : JSON.stringify(budget.unpriced),
         budget?.exhaustedAt ?? null,
         body.goal,
+        body.machine?.size ?? null,
+        body.machine?.loginOf ?? null,
+        body.machine?.repo ?? null,
       )
       .toArray().length > 0
   );
@@ -1115,6 +1123,156 @@ export type {
   SessionPruned as Pruned,
 };
 export type { SessionPrepare as Prepare };
+// ---- The agent's machine (program#394, GitHub's Codespaces REST)
+
+/** At the agent: its container's size as its last start left it; null with no machine. */
+function selectMachine(
+  sql: SqlStorage,
+  accountId: number,
+): { readonly size: AgentSize | null; readonly wokenAt: number | null } {
+  const row = sql
+    .exec<{
+      machineSize: string | null;
+      machineWokenAt: number | null;
+    }>(
+      "SELECT machineSize, machineWokenAt FROM SessionState WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return {
+    size: isAgentSize(row?.machineSize) ? row.machineSize : null,
+    wokenAt: row?.machineWokenAt ?? null,
+  };
+}
+
+/** At the agent: a start left it a machine of `size`, or none (null: a start on a computer). True when it changed. */
+function setMachineSize(
+  sql: SqlStorage,
+  accountId: number,
+  size: AgentSize | null,
+): boolean {
+  ensureState(sql, accountId);
+  return (
+    sql.exec(
+      "UPDATE SessionState SET machineSize = ? WHERE accountId = ? AND machineSize IS NOT ?",
+      size,
+      accountId,
+      size,
+    ).rowsWritten > 0
+  );
+}
+
+/** At the agent: someone woke its machine for a visit, at `at`. */
+function setMachineWoken(sql: SqlStorage, accountId: number, at: number): void {
+  ensureState(sql, accountId);
+  sql.exec(
+    "UPDATE SessionState SET machineWokenAt = ? WHERE accountId = ?",
+    at,
+    accountId,
+  );
+}
+
+type CodespaceRow = Session.CompactRow & {
+  readonly agentId: number;
+  readonly machineSize: string;
+  readonly machineLoginOf: number | null;
+  readonly machineRepo: string | null;
+  readonly activitySince: number | null;
+};
+
+const CODESPACE_WHERE =
+  "WHERE accountId = ? AND machineSize IS NOT NULL " +
+  "AND (machineLoginOf IS NULL OR machineLoginOf = ?) " +
+  "AND (? IS NULL OR machineRepo = ? COLLATE NOCASE) ";
+
+/**
+ * At an owner: a page of its agents that have a machine, by id after `after`, leaving out any that runs on
+ * someone else's Claude login than `reader`'s, and only those whose latest goal is in `repo` when given.
+ * With how many there are in all, as the same filter counts them.
+ */
+function selectCodespaces(
+  sql: SqlStorage,
+  accountId: number,
+  q: {
+    readonly reader: number;
+    readonly repo: string | null;
+    readonly after: number;
+    readonly limit: number;
+  },
+): {
+  readonly rows: Omit<Session.CodespaceListed, "displayName" | "createdAt">[];
+  readonly total: number;
+} {
+  const rows = sql
+    .exec<CodespaceRow>(
+      "SELECT agentId, state, since, session, machineSize, machineLoginOf, machineRepo, activitySince " +
+        "FROM SessionListed " +
+        CODESPACE_WHERE +
+        "AND agentId > ? ORDER BY agentId LIMIT ?",
+      accountId,
+      q.reader,
+      q.repo,
+      q.repo,
+      q.after,
+      q.limit,
+    )
+    .toArray();
+  const total = sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM SessionListed " + CODESPACE_WHERE,
+      accountId,
+      q.reader,
+      q.repo,
+      q.repo,
+    )
+    .one().n;
+  return {
+    rows: rows.flatMap((row) =>
+      isAgentSize(row.machineSize)
+        ? [
+            {
+              agentId: row.agentId,
+              session: Session.compactOfRow(row),
+              machine: {
+                size: row.machineSize,
+                loginOf: row.machineLoginOf,
+                repo: row.machineRepo,
+              },
+              activitySince: row.activitySince,
+            },
+          ]
+        : [],
+    ),
+    total,
+  };
+}
+
+/** At an owner: one agent's machine as it told it, if it has one. */
+function selectCodespace(
+  sql: SqlStorage,
+  accountId: number,
+  agentId: number,
+): Session.MachineListed | undefined {
+  const row = sql
+    .exec<{
+      machineSize: string | null;
+      machineLoginOf: number | null;
+      machineRepo: string | null;
+    }>(
+      "SELECT machineSize, machineLoginOf, machineRepo FROM SessionListed WHERE accountId = ? AND agentId = ?",
+      accountId,
+      agentId,
+    )
+    .toArray()[0];
+  return row === undefined || !isAgentSize(row.machineSize)
+    ? undefined
+    : {
+        size: row.machineSize,
+        loginOf: row.machineLoginOf,
+        repo: row.machineRepo,
+      };
+}
+
 export {
   selectLastMetered,
   setActivity,
@@ -1162,4 +1320,9 @@ export {
   upsertGuide,
   upsertListed,
   writeCompact,
+  selectMachine,
+  setMachineSize,
+  setMachineWoken,
+  selectCodespaces,
+  selectCodespace,
 };

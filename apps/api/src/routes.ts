@@ -527,6 +527,69 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/user/codespaces",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "GitHub's codespaces, as the caller's agents' machines they may open (program#394): ?repository_id= (the directory, 1), the person's GET /codespaces (1), the agents' names and their goals' repositories (2). {total_count, codespaces}, Link-paged by cursor; none for an agent. rest listOwnCodespaces.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/codespaces",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The caller's agents' machines whose latest goal is in this repository: the person's GET /codespaces?repo= (1), names and repositories (2). rest listOwnCodespaces.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/codespaces/machines",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's machine types (the agent sizes) for a repository the caller reads: the directory and the Repo (2). rest repoMachines.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/codespaces/:codespace_name",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One codespace, an agent's machine, named <owner>-<name>-<id base36>: the agent's GET /codespace (1, its machine rule; an asleep agent's container asked), its names and repository (2); 404 when the name's words aren't the agent's. rest getOwnCodespace.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/user/codespaces/:codespace_name/start",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "GitHub's start: the name checked (the directory, 1), the agent's POST /codespace/start (1: its machine woken by an `open` job, the agent left asleep), names and repository (2). 409 no-machine with no live session. rest actOnCodespace.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/user/codespaces/:codespace_name/stop",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "GitHub's stop: the name checked (1), the agent's POST /codespace/stop (1: an asleep agent's machine woken for a visit sent down; 409 agent-working while its agent works), names and repository (2). rest actOnCodespace.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/codespaces/:codespace_name/machines",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The machine types a codespace may run on, for one who may open it (getOwnCodespace's 3). {total_count, machines}.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/user/agents",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,

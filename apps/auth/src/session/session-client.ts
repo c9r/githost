@@ -517,7 +517,61 @@ async function wakeMachine(
   await Client.callAccount(access, ref, "POST", "/machine/wake", null);
 }
 
+/** `GET /codespace`: the agent's machine as GitHub's codespace shows it (program#394). One subrequest. */
+async function getCodespace(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Session.Codespace> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/codespace",
+    null,
+  );
+  return response.json<Session.Codespace>();
+}
+
+/** `POST /codespace/start` or `/stop`: GitHub's start or stop, and the codespace after. One subrequest. */
+async function codespaceAct(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  act: "start" | "stop",
+): Promise<Session.Codespace & { readonly stopping?: boolean }> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/codespace/" + act,
+    null,
+  );
+  return response.json<Session.Codespace & { readonly stopping?: boolean }>();
+}
+
+/** `GET /codespaces`, at a person: a page of their agents' machines they may open. One subrequest. */
+async function listCodespaces(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: {
+    readonly after: number;
+    readonly limit: number;
+    readonly repo: string | null;
+  },
+): Promise<Session.CodespacesPage> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/codespaces" + query(q),
+    null,
+  );
+  return response.json<Session.CodespacesPage>();
+}
+
 export {
+  getCodespace,
+  codespaceAct,
+  listCodespaces,
   machine,
   wakeMachine,
   getWholeTranscript,

@@ -339,6 +339,21 @@ void describe("an agent's container", () => {
     assert.equal(w.alarm, w.now + Life.CHECK_MS);
   });
 
+  void it("is asked down once by a person's codespace stop, and ended if it stays", async () => {
+    const w = new World();
+    // Nothing up: nothing to stop.
+    assert.equal(w.life.askStop("visit-stopped"), false);
+    w.work = { open_jobs: 0, sessions: [{ state: "asleep" }] };
+    await w.life.boot(OF);
+    assert.equal(w.life.askStop("visit-stopped"), true);
+    assert.equal(w.life.askStop("visit-stopped"), true);
+    assert.deepEqual([w.signals, w.destroyed], [[15], 0]);
+    for (let i = 0; i < Life.STOP_CHECKS; i++) await w.tick();
+    assert.deepEqual([w.signals, w.destroyed], [[15], 1]);
+    // githost asked for it, so nothing is woken.
+    assert.deepEqual(w.reports.at(-1), {});
+  });
+
   void it("stops one that has run its longest, though it says it's working", async () => {
     const w = new World();
     w.work = { open_jobs: 0, sessions: [{ state: "stopping" }] };

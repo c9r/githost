@@ -417,6 +417,35 @@ class ContainerLife {
   }
 
   /** The alarm: the container gone unseen is told, and one that runs is checked. */
+  /**
+   * A person stopped its codespace (program#394) while its agent was asleep: asked to stop as an idle
+   * one is (SIGTERM, on which githostd saves and exits), once, and ended STOP_CHECKS later if it's still
+   * there. A session started meanwhile is cut, and githost wakes it, as for any stop. False when it
+   * isn't up.
+   */
+  askStop(why: string): boolean {
+    const ports = this.#ports;
+    const record = ports.read();
+    if (
+      record === undefined ||
+      !record.up ||
+      this.#booting !== null ||
+      !ports.container.running
+    )
+      return false;
+    if (record.stopping !== null) return true;
+    ports.write({ ...record, stopping: 0 });
+    console.log(
+      JSON.stringify({
+        event: "container-stop",
+        agent: record.of.agentId,
+        why,
+      }),
+    );
+    ports.container.signal(SIGTERM);
+    return true;
+  }
+
   async check(): Promise<void> {
     const ports = this.#ports;
     const record = ports.read();

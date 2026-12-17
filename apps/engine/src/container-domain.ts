@@ -15,6 +15,9 @@
 //                  `container.machine` for the agent, who decided they may: carried to githostd's door
 //     101 | 2xx     the door's answer (a shell is a WebSocket)
 //     409            the machine isn't running
+//   GET /machine/state             {running}: whether its container runs (a codespace's state), here
+//   POST /machine/down             {stopping}: a person's codespace stop, asked of githostd as an idle
+//                  container's is (SIGTERM: it saves and exits); auth sends it only for an asleep agent
 //
 // The container is on the internet, as its agent would be on a person's computer, and holds no
 // lasting secret: what needs one goes through ContainerEgress (agent-egress.ts).
@@ -267,9 +270,14 @@ class ContainerDomain extends DurableObject<EngineEnv> {
    * the door while the container runs; an asleep agent's machine is woken by repo, never here.
    */
   private async machine(request: Request, op: string): Promise<Response> {
-    if (!MachineDoor.isMachineOp(op))
+    const own = op === "state" || op === "down";
+    if (!own && !MachineDoor.isMachineOp(op))
       throw new HttpError({ status: 404, message: "Not found" });
-    if (!MachineDoor.allowed(op, request.method))
+    if (
+      own
+        ? request.method !== (op === "state" ? "GET" : "POST")
+        : !MachineDoor.allowed(op, request.method)
+    )
       throw new HttpError({ status: 405, message: "Method not allowed" });
     const keys = await importIssuerKeys(
       this.env.PRINCIPAL_PUBLIC_KEYS,
@@ -289,6 +297,14 @@ class ContainerDomain extends DurableObject<EngineEnv> {
       });
     const { container } = this.ctx;
     const key = kv.get<string>(DOOR_KEY);
+    // Answered here, not by the door: whether it runs (a codespace's state), and a person's stop.
+    if (op === "state")
+      return Response.json({ running: container?.running === true });
+    if (op === "down")
+      return Response.json({
+        stopping: this.life?.askStop("visit-stopped") === true,
+      });
+    if (!MachineDoor.isMachineOp(op)) throw new Error("unreachable");
     if (container?.running !== true || key === undefined)
       throw new HttpError({
         status: 409,

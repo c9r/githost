@@ -106,6 +106,17 @@ function selectRetiredByName(sql: SqlStorage, name: string): Owned | undefined {
   return row === undefined ? undefined : fromOwnedRow(row);
 }
 
+/** Whether one of the owner's agents is retired (0007's retiredAt); false when it isn't the owner's. */
+function isRetired(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec<{
+        retiredAt: number | null;
+      }>("SELECT retiredAt FROM OwnedAgent WHERE accountId = ?", accountId)
+      .toArray()[0]?.retiredAt != null
+  );
+}
+
 /** One of the owner's agents by id, made or under way, live or revoked; undefined when none. */
 function selectOwned(sql: SqlStorage, accountId: number): Owned | undefined {
   const row = sql
@@ -672,6 +683,7 @@ function selectHeadedBy(
 }
 
 export {
+  isRetired,
   selectChains,
   selectHeads,
   selectHeadedBy,

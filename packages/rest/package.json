@@ -46,6 +46,7 @@
     "./search-query": "./src/search-query.ts",
     "./push": "./src/push.ts",
     "./agents": "./src/agents.ts",
+    "./codespaces": "./src/codespaces.ts",
     "./plans": "./src/plans.ts",
     "./limits": "./src/limits.ts"
   },
