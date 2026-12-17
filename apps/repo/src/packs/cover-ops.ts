@@ -66,6 +66,9 @@ const COVERS_KEPT = 8;
 /** A rest this share of its base's bytes asks for a new base: the default branch has moved on. */
 const REBASE_SHARE = 0.1;
 
+/** The least time between a base and the next one a rest asks for: a base costs a whole clone's build. */
+const REBASE_AFTER_MS = 30 * 60_000;
+
 /**
  * What a rest holds, and answers to: the branches and tags, what `git clone` asks for (its
  * ref-prefixes). Another ref (land.ts's queue refs, a pull's head, a review ref) moving or going
@@ -554,10 +557,15 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
       `packs: r${String(context.entity.repoId)} cover ${cover.kind} ready: ${String(result.objects)} objects, ${String(result.bytes)} bytes, in ${String(now - cover.startedAt)} ms${result.ms === undefined ? "" : ` (${result.ms})`}`,
     );
     // The default branch has moved on past the base by this much: a new base, beside the one serving.
+    // Only where it has moved (a rest of other branches stays the size it is whatever the base), and
+    // no sooner than REBASE_AFTER_MS after the last: else each rest asks a base whose rest asks again,
+    // a whole base built every minute or two (githost/program, 2026-12-16, 11 GiB in 40 minutes).
     if (
       cover.kind === "rest" &&
       base !== undefined &&
-      result.bytes > base.bytes * REBASE_SHARE
+      result.bytes > base.bytes * REBASE_SHARE &&
+      now - base.startedAt > REBASE_AFTER_MS &&
+      RefsSql.select(sql, base.ref ?? "")?.oid !== base.tip
     )
       askBase(context, PacksSql.select(sql), now);
     return true;

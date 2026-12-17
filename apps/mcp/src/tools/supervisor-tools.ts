@@ -584,8 +584,8 @@ const agents: Tool = {
         since: iso(g.session.since),
         now: nowOut(now.get(g.key.accountId)),
         may_start: g.mayStart,
-        // A goal on a repository the caller can't read says nothing of it.
-        on: goalShown(g.goal, reads, a["org"] === undefined) ? g.goal : null,
+        // A goal on a repository the caller can't read says nothing of it; words, to who answers for it.
+        on: goalShown(g.goal, reads, g.mayStart) ? g.goal : null,
         ...(g.usage === null ? {} : { reported_usage: g.usage }),
         ...(g.budget === null ? {} : { budget: budgetView(g.budget) }),
       })),
@@ -651,16 +651,17 @@ function goalRepo(goal: string): string {
 
 /**
  * Whether a goal key is the caller's to see: an issue's or file's when they read its repository; one
- * in words only in their own tree, where they answer for the agent (an organization's members see
- * its repositories' goals, not words said to agents they don't answer for).
+ * in words when they answer for the agent (`may_start`: its owner, the organization's owner, or one in
+ * its chain, who read its transcript too). An organization's other members see its repositories'
+ * goals, not words said to agents they don't answer for.
  */
 function goalShown(
   goal: string | null,
   reads: ReadonlySet<string>,
-  ownTree: boolean,
+  answersFor: boolean,
 ): goal is string {
   if (goal === null) return false;
-  return goal.startsWith('"') ? ownTree : reads.has(goalRepo(goal));
+  return goal.startsWith('"') ? answersFor : reads.has(goalRepo(goal));
 }
 
 /** Which of the page's goals' repositories the caller reads, lower-cased: one read, or none. */
