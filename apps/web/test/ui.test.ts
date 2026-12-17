@@ -2186,6 +2186,16 @@ void describe("server rendering", () => {
     assert.match(file.headers.get("location") ?? "", /\/blob\?/);
   });
 
+  void test("the error page says the page didn't load, never 'Something went wrong'", async () => {
+    const res = await fetch(`${base}/500`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 500);
+    const page = await res.text();
+    assert.match(page, /This page didn(’|'|&#39;)t load/);
+    assert.doesNotMatch(page, /Something went wrong/);
+  });
+
   void test("mid-deploy, a page waits once, then says githost is updating and reloads itself", async () => {
     const res = await fetch(`${base}/acceptance/atlas`, {
       headers: { cookie: `githost_session=${CHANGEOVER_SESSION}` },

@@ -1,5 +1,5 @@
 ---
-// Something went wrong building the page. Says so plainly, offers to try again, and shows the
+// githost couldn't build the page. Says so plainly, without alarm, offers to try again, and shows the
 // error's message only when there is one worth reporting (never a stand-in like "unknown error").
 //
 // A call the page made that was refused (403) or found nothing (404) isn't something going wrong:
@@ -10,10 +10,11 @@
 //
 // A deploy's changeover isn't an error either: githost is updating, and the page reloads itself.
 //
-// Asked for directly there is no error, so there is no such page.
+// Asked for directly (/500, which the ui gate loads to look at it), it's the plain error page.
 import { HttpError } from "@githost/lib/http-error";
 import Button from "../components/Button.astro";
 import ErrorState from "../components/ErrorState.astro";
+import Refused from "../components/Refused.astro";
 import Layout from "../layouts/Layout.astro";
 import { COPY } from "../lib/brand-copy";
 import { dashboardPath } from "../lib/format";
@@ -21,9 +22,7 @@ import { TOP_LEVEL } from "../lib/nav";
 import { UPDATING_RELOAD_S, isChangeover } from "../lib/changeover";
 interface Props { error?: unknown }
 const { error } = Astro.props;
-if (error === undefined && Astro.locals.changeover !== true) return Astro.rewrite("/404");
 const signedIn = Astro.locals.me !== null;
-const agent = Astro.locals.me?.kind === "agent";
 const here = Astro.url.pathname + Astro.url.search;
 // A deploy reaching every Worker (lib/changeover.ts): githost is updating, which isn't anyone's
 // error. Said calmly, and the page reloads itself; the call already waited once (lib/grant.ts).
@@ -64,12 +63,7 @@ const backHref = within === undefined || `/${within}` === Astro.url.pathname ? u
 </Layout>
 ) : status === 403 ? (
 <Layout title="Not yours to see">
-  <ErrorState status={403} title="Not yours to see" icon="lock">
-    <p>{agent
-      ? `This page is outside what this agent may do${within !== undefined ? ` in ${within}` : ""}. Whoever started it can widen that from its page.`
-      : `Your account can't see this page${within !== undefined ? ` in ${within}` : ""}. Someone who manages ${within ?? "it"} can give you access.`}</p>
-    <Fragment slot="actions">{backHref !== undefined && <Button variant="primary" href={backHref}>Back to {within}</Button>}<Button variant={backHref === undefined ? "primary" : "default"} href={dashboardPath()}>Go home</Button></Fragment>
-  </ErrorState>
+  <Refused />
 </Layout>
 ) : status === 404 ? (
 <Layout title="Not found">
@@ -79,9 +73,9 @@ const backHref = within === undefined || `/${within}` === Astro.url.pathname ? u
   </ErrorState>
 </Layout>
 ) : (
-<Layout title="Something went wrong">
-  <ErrorState status={500} title="Something went wrong" icon="alert">
-    <p>githost couldn't show this page. Trying again often works.{message !== undefined && " If it keeps happening, tell whoever runs this instance, with this message:"}</p>
+<Layout title="This page didn't load">
+  <ErrorState status={500} title="This page didn't load" icon="alert">
+    <p>githost couldn't put this page together. Trying again often works.{message !== undefined && " If it keeps happening, tell whoever runs this instance, with this message:"}</p>
     {message !== undefined && <pre class="err-msg" role="alert">{message}</pre>}
     <Fragment slot="actions"><Button variant="primary" href={here}>Try again</Button>{signedIn ? <Button href={dashboardPath()}>Go home</Button> : <Button href="/docs">Docs</Button>}</Fragment>
   </ErrorState>
