@@ -222,6 +222,7 @@ function make(
   more: MoreCell | undefined,
 ): ViewHref {
   const gridQuery = (page: GridQuery["page"], perCell: number): GridQuery => ({
+    layout: o.layout ?? null,
     filter: o.filter ?? null,
     sortBy: o.sortBy ?? null,
     groupBy: o.groupBy ?? null,

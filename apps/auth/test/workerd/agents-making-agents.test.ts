@@ -1093,6 +1093,121 @@ describe("handing an agent on", () => {
     expect((await reassign(lead, worker, second.id)).status).toBe(404);
   });
 
+  it("the owner's list follows a moved agent's creator, handed on and taken back", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT, 5_000_000),
+      ),
+    );
+    const worker = madeOf(await makes(lead, body("worker", READ, 1_000_000)));
+    const second = madeOf(await makes(lead, body("second", GRANT, 2_000_000)));
+    const all = [lead, worker, second];
+    const below = async (who: Agent) =>
+      (
+        await send(
+          ACCOUNTS.person,
+          await verified(who.id, who.token),
+          "GET",
+          "/agents?tree=1&under=" + String(worker.id),
+        )
+      ).status;
+    const creatorAtOwner = () =>
+      within(
+        ACCOUNTS.person,
+        (c) => AgentsSql.selectOwned(c.sql, worker.id)?.creatorId,
+      );
+    expect([await below(lead), await below(second)]).toEqual([200, 403]);
+    // Handed to the second, it's the second's to look below too; the lead still leads them both.
+    expect((await reassign(lead, worker, second.id)).status).toBe(202);
+    await settle(all);
+    expect(await creatorAtOwner()).toBe(second.id);
+    expect([await below(lead), await below(second)]).toEqual([200, 200]);
+    // Taken back by its person, it's below neither agent any more.
+    const adopted = await send(
+      worker.id,
+      await principalSeal("person", "session"),
+      "PUT",
+      "/creator",
+      { creatorId: ACCOUNTS.person },
+    );
+    expect(adopted.status).toBe(200);
+    await settle(all);
+    expect(await creatorAtOwner()).toBe(ACCOUNTS.person);
+    expect([await below(lead), await below(second)]).toEqual([403, 403]);
+  });
+
+  it("reads spend in bulk at the owner as at each agent, after a reassign and after an adopt (program #389)", async () => {
+    await world();
+    const person = await principalSeal("person", "session");
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        person,
+        "POST",
+        "/agents",
+        body("lead", GRANT, 5_000_000),
+      ),
+    );
+    const worker = madeOf(await makes(lead, body("worker", READ, 1_000_000)));
+    const second = madeOf(await makes(lead, body("second", GRANT, 2_000_000)));
+    const all = [lead, worker, second];
+    const ids = all.map((a) => a.id);
+    // Which of the three each viewer may read: asked at the owner at once, and at each agent in turn.
+    const readers = async (seal: string) => {
+      const bulk = await send(
+        ACCOUNTS.person,
+        seal,
+        "GET",
+        "/budget/readers?ids=" + ids.join(","),
+      );
+      const oneByOne: number[] = [];
+      for (const id of ids)
+        if (
+          field(
+            (await send(id, seal, "GET", "/budget/reader")).body,
+            "reader",
+          ) === true
+        )
+          oneByOne.push(id);
+      expect(field(bulk.body, "readers")).toEqual(oneByOne);
+      return oneByOne;
+    };
+    const seen = async () => ({
+      person: await readers(person),
+      lead: await readers(await verified(lead.id, lead.token)),
+      second: await readers(await verified(second.id, second.token)),
+    });
+    expect(await seen()).toEqual({
+      person: ids,
+      lead: ids,
+      second: [second.id],
+    });
+    // Handed to the second, the worker is the second's to read too; the lead still leads them both.
+    expect((await reassign(lead, worker, second.id)).status).toBe(202);
+    await settle(all);
+    expect(await seen()).toEqual({
+      person: ids,
+      lead: ids,
+      second: [worker.id, second.id],
+    });
+    // Taken back by its person, it's neither agent's to read any more.
+    const adopted = await send(worker.id, person, "PUT", "/creator", {
+      creatorId: ACCOUNTS.person,
+    });
+    expect(adopted.status).toBe(200);
+    await settle(all);
+    expect(await seen()).toEqual({
+      person: ids,
+      lead: [lead.id, second.id],
+      second: [second.id],
+    });
+  });
+
   it("refuses what isn't its to hand, the same agent, a budget with nowhere to go, and a chain too deep", async () => {
     await world();
     const lead = madeOf(
