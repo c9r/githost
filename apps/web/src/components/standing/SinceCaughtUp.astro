@@ -1,0 +1,103 @@
+---
+/**
+ * "Since you were last caught up" (lib/standing/since.ts): what githost recorded here since the viewer
+ * last said they were caught up: what landed on the default branch and by whom, the cards that
+ * closed, and whose sessions ended. Then "I'm caught up", which moves their marker to when the page
+ * was read. With no marker yet, one line says what the button is for.
+ *
+ * It's a server island, like Spent: the page already uses 14 of its 15 subrequests at worst, so this
+ * reads with a budget of its own. The page hands it what it already knows (the board's closed cards,
+ * the sessions that ended, with their agents' names); the island reads the rest.
+ *
+ * Subrequests, at most 6: the shell's two, the viewer's marker (1), the default branch's newest
+ * updates (1), and the names of who landed (2, only when anyone did since).
+ */
+import Time from "../Time.astro";
+import { issueFilePath } from "../../lib/record";
+import { agentShown, plural, refLogPath } from "../../lib/format";
+import { people } from "../../lib/repo/collab";
+import { notNowWords, type Run } from "../../lib/standing/run";
+import { anything, branchRef } from "../../lib/standing/since";
+import { readSince } from "../../lib/standing/since-read";
+interface Props {
+  repoId: number;
+  /** owner/name. */
+  repo: string;
+  branch: string | null;
+  /** When the page was read: where "I'm caught up" moves the marker. */
+  at: number;
+  /** The board's closed cards, newest change first (the page passes only the newest few). */
+  closed: readonly { path: string; title: string; changedAt: number | null }[];
+  /** The agents whose session is over, named as the page names them. */
+  over: readonly { agentId: number; name: string; run: Run }[];
+}
+const { repoId, repo, branch, at, closed, over } = Astro.props;
+// What's new differs by viewer: never shared from a cache.
+Astro.response.headers.set("cache-control", "private, no-store");
+
+const s = Astro.locals.services;
+const onBranch = branch === null ? null : branchRef(branch);
+const since = await readSince(s, { repoId, branch, closed, runs: over });
+const landers = (since?.landed ?? []).flatMap((l) => (l.by === null ? [] : [l.by]));
+const who = landers.length === 0 ? null : await people(s, landers);
+const owner = repo.split("/")[0];
+const nameOf = (id: number): string => {
+  const u = who?.(id);
+  if (u === undefined) return "someone";
+  return u.type === "Bot" ? agentShown(u.login, u.agent_owner?.login ?? owner) : u.login;
+};
+/** Of those who landed, how many are named before the rest are counted. */
+const NAMED = 3;
+const landed = since?.landed ?? [];
+const named = landed.slice(0, NAMED).map((l) => `${l.by === null ? "a scheduled job" : nameOf(l.by)}${l.count > 1 ? ` (${l.count})` : ""}`);
+const others = landed.length - named.length;
+const ended = (since?.ended ?? []).flatMap((e) => notNowWords(over.find((o) => o.agentId === e.agentId)?.name ?? "an agent", e.run) ?? []);
+/** "a", "a and b", "a, b and c". */
+const listed = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1) ?? ""}`);
+---
+<section class="since" aria-labelledby="since-h">
+  {since === null ? (
+    <div class="since-first">
+      <p class="since-line">Say when you're caught up here, and next time this page starts with what changed since.</p>
+      <form method="post" action={`/${repo}/standing/caught-up`}>
+        <input type="hidden" name="at" value={String(at)} />
+        <input type="hidden" name="repo" value={String(repoId)} />
+        <button class="btn btn-sm" type="submit">I'm caught up</button>
+      </form>
+    </div>
+  ) : (
+    <>
+      <h2 id="since-h" class="since-h">Since you were last caught up, <Time at={since.at} /></h2>
+      <div class="sheet since-sheet">
+        {!anything(since) && <p class="since-line">Nothing has landed, closed or stopped here since.</p>}
+        {since.landedTotal > 0 && (
+          <p class="since-line ink-links">
+            <a href={refLogPath(repo, onBranch?.ref, {})}>{since.landedMore ? `${since.landedTotal}+` : since.landedTotal} {since.landedTotal === 1 ? "landing" : "landings"}</a>
+            {onBranch !== null && <> on {onBranch.name}</>}, by {named.join(", ")}{others > 0 && <>, and {plural(others, "other")}</>}.
+          </p>
+        )}
+        {since.closed.length > 0 && (
+          <p class="since-line ink-links">
+            Closed: {since.closed.map((c, i) => <>{i > 0 && ", "}<a href={issueFilePath(repo, c.path)}>{c.title}</a></>)}.
+          </p>
+        )}
+        {ended.length > 0 && <p class="since-line">Sessions that ended: {listed(ended)}.</p>}
+        <form method="post" action={`/${repo}/standing/caught-up`} class="since-act">
+          <input type="hidden" name="at" value={String(at)} />
+          <input type="hidden" name="repo" value={String(repoId)} />
+          <button class="btn btn-sm" type="submit">I'm caught up</button>
+        </form>
+      </div>
+    </>
+  )}
+</section>
+<style>
+  /* As the page's own sections (standing.astro), whose styles are scoped to it; as Spent's. */
+  .since { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+  .since-h { margin: 0; font-size: var(--text-lg); letter-spacing: var(--tracking-tight); padding-inline: var(--head-inset); }
+  .since-sheet { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4) var(--card-pad); }
+  .since-line { margin: 0; line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
+  .since-first { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding-inline: var(--head-inset); color: var(--fg-muted); font-size: var(--text-sm); }
+  .since-first .since-line { flex: 1 1 20rem; }
+  .since-act { margin-top: var(--space-1); }
+</style>

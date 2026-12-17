@@ -256,12 +256,26 @@ function stub(object: string, handler: Handler, count: () => void) {
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
+/** Mona's retired agent, mona/old (the directory's display copy names it), and when it retired. */
+export const RETIRED_AGENT = AGENT + 2;
+export const RETIRED_AT = 1_700_000_000_000;
+
 // auth: profiles from auth's fixtures, and the one agent Mona owns.
 const personVal = ACCOUNT_FIXTURES.theAccountItselfSeesEverything.answer;
 const profiles = new Map<number, AccountView>([
   [MONA, ACCOUNT_FIXTURES.anyoneSeesThePublicProfile.answer],
   [ORG, ACCOUNT_FIXTURES.constructAnOrganizationWithItsFirstOwner.answer],
   [AGENT, ACCOUNT_FIXTURES.constructAnAgentWithItsOwner.answer],
+  // mona/old, retired: its profile stays, as auth keeps it.
+  [
+    RETIRED_AGENT,
+    {
+      ...ACCOUNT_FIXTURES.constructAnAgentWithItsOwner.answer,
+      accountId: RETIRED_AGENT,
+      login: "mona/old",
+      retiredAt: RETIRED_AT,
+    },
+  ],
   [
     STRANGER,
     { ...personVal, accountId: STRANGER, login: "stranger", name: "" },
@@ -312,6 +326,12 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
       return AGENT_KEY;
     if (method === "GET" && url.pathname === "/tree" && id === AGENT)
       return treeFor(viewer, near);
+    if (method === "GET" && url.pathname === "/tree" && id === RETIRED_AGENT)
+      return {
+        ...AGENTS_FIXTURES.treeFar.answer,
+        accountId: RETIRED_AGENT,
+        retired: { at: RETIRED_AT, by: "mona", returned: null },
+      } satisfies Tree;
     throw notFound();
   };
 }
