@@ -1034,7 +1034,11 @@ for (const w of WORKERS) {
     if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const k = keys !== undefined ? keyFor(keys, w.role, name) : undefined;
     const kept = live?.vars[name];
-    if (kept !== undefined) vars[name] = kept;
+    // The instance's config says what it means for the names it lists, over what's live: that's how
+    // an operator changes one (CLAUDE_LOGIN_ACCOUNT turned on, or blanked to turn it off again).
+    const configured = cfg.vars?.[name];
+    if (configured !== undefined) vars[name] = configured;
+    else if (kept !== undefined) vars[name] = kept;
     else if (k !== undefined) vars[name] = k;
     else if (live !== undefined && keyFor(keyNames, w.role, name) !== undefined)
       problems.push(
@@ -1048,7 +1052,6 @@ for (const w of WORKERS) {
     else if (name === "R2_BUCKET" && packsBucket !== undefined)
       vars[name] = packsBucket;
     else if (signinVars[name] !== undefined) vars[name] = signinVars[name]!;
-    else if (cfg.vars?.[name] !== undefined) vars[name] = cfg.vars[name]!;
   }
   // A missing value would otherwise deploy and fail only when a request needs it.
   for (const p of secretProblems(r, new Set(declared)))
