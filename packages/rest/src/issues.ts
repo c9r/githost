@@ -337,8 +337,8 @@ export async function listComments(
 
 /**
  * `POST /repos/:owner/:repo/issues/:number/reactions` and
- * `POST /repos/:owner/:repo/issues/comments/:id/reactions {content}`: the caller's reaction.
- * 3 calls.
+ * `POST /repos/:owner/:repo/issues/comments/:id/reactions {content}`: the caller's reaction, and
+ * whether it's new (201) or one they'd already made (200, as GitHub answers). 3 calls.
  */
 export async function createReaction(
   deps: Deps,
@@ -360,9 +360,7 @@ export async function createReaction(
     content,
   );
   const s = await shaping(deps, repo, [r.account]);
-  return {
-    ...reactionShape(s, r),
-  };
+  return { reaction: reactionShape(s, r), created: r.created };
 }
 
 /** `POST /repos/:owner/:repo/labels {name, color?, description?}`. 2 calls. */
