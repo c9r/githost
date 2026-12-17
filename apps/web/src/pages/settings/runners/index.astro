@@ -42,8 +42,8 @@ const [runners, claude] = await Promise.all([listRunners(services, owner), readC
 const showForm = (Astro.url.searchParams.get("new") === "1" && created === null) || formError !== null;
 const note = flash(Astro.url);
 ---
-<SettingsLayout title="Where agents run" current="runners">
-  <PageHeader title="Where agents run">
+<SettingsLayout title="Runners" current="runners">
+  <PageHeader title="Runners">
     <Fragment slot="description">{claude.containers ? "On githost, with your Claude key, or on computers of yours." : "Computers of yours that run your agents’ sessions. One takes work from githost when it’s on; nothing listens on a port."}</Fragment>
   </PageHeader>
   <div class="stack-lg">

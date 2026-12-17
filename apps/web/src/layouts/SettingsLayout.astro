@@ -7,6 +7,9 @@
  * 768px the navigation is one row above the page naming where you are, which opens to the same
  * grouped list (a disclosure: eight entries wrapped into a cloud of pills lost their groups).
  *
+ * An organization's settings (`org`) render under the org's name and tabs, Settings current, as on
+ * GitHub, with orgSettingsNav's pages beside them.
+ *
  * Entries with a `group` (SettingsLink.group, e.g. "Instance" for an administrator's settings)
  * are listed under that group's heading after the ungrouped ones, in registry order.
  * The page column is a reading width (48rem): settings are forms and rows, and a field the width
@@ -15,8 +18,11 @@
  * @example <SettingsLayout title="Access" repo={{ name, detail: repo }} current="access">…</SettingsLayout>
  */
 import Icon from "../components/Icon.astro";
+import IdentityMark from "../components/IdentityMark.astro";
+import UnderlineNav from "../components/UnderlineNav.astro";
 import type { RepoDetail } from "../lib/api";
-import { repoSettingsNav, userSettingsNav, type SettingsLink } from "../lib/nav";
+import { orgPath } from "../lib/format";
+import { orgSettingsNav, orgTabs, repoSettingsNav, userSettingsNav, type SettingsLink } from "../lib/nav";
 import { switches } from "../lib/account/billing";
 import Layout from "./Layout.astro";
 
@@ -26,15 +32,21 @@ interface Props {
   /** Repository settings: the repository's name and, if loaded, its detail and open pull requests
    *  (the tab's count). Omit for the viewer's own settings. */
   repo?: { name: string; detail?: RepoDetail | undefined; openPulls?: number | undefined } | undefined;
+  /** An organization's settings: its login and display name. The page checks the viewer owns it. */
+  org?: { login: string; name?: string | null } | undefined;
   /** The current entry's key ("general", "access", "branches"; "profile", "tokens", "agents"). */
   current: string;
 }
-const { title, repo, current } = Astro.props;
+const { title, repo, org, current } = Astro.props;
 const me = Astro.locals.me;
 // Billing is listed on a host with plans: the sign-in info says, one call a request, shared.
 const plans = repo ? false : (await switches(Astro.locals.services)).plans;
-const links: SettingsLink[] = repo ? repoSettingsNav(repo.name, repo.detail) : userSettingsNav({ admin: me?.admin, human: me?.kind === "user", plans });
-const label = repo ? "Repository settings" : "Your settings";
+const links: SettingsLink[] = repo ? repoSettingsNav(repo.name, repo.detail) : org ? orgSettingsNav(org.login, { plans }) : userSettingsNav({ admin: me?.admin, human: me?.kind === "user", plans });
+const label = repo ? "Repository settings" : org ? `${org.login}’s settings` : "Your settings";
+const short = repo || org ? "Settings" : "Your settings";
+// An org's settings are for its owners: the page has checked, so its tabs are an owner's.
+const tabs = org ? orgTabs(org.login, "owner").map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" })) : null;
+const docTitle = repo ? `${title} · Settings · ${repo.name}` : org ? `${title} · Settings · ${org.login}` : `${title} · Settings`;
 // Ungrouped entries first, then each group under its heading, in the order the registry gives.
 const groups: { title: string | null; links: SettingsLink[] }[] = [];
 for (const l of links) {
@@ -45,11 +57,17 @@ for (const l of links) {
 groups.sort((a, b) => Number(a.title !== null) - Number(b.title !== null));
 const here = links.find((l) => l.key === current);
 ---
-<Layout title={repo ? `${title} · Settings · ${repo.name}` : `${title} · Settings`} repo={repo ? { name: repo.name, tab: "settings", detail: repo.detail, ...(repo.openPulls !== undefined ? { openPulls: repo.openPulls } : {}) } : undefined} section={repo ? undefined : null}>
+<Layout title={docTitle} repo={repo ? { name: repo.name, tab: "settings", detail: repo.detail, ...(repo.openPulls !== undefined ? { openPulls: repo.openPulls } : {}) } : undefined} section={repo ? undefined : null}>
+  {org && tabs && (
+    <div class="settings-org">
+      <a class="settings-org-id" href={orgPath(org.login)}><IdentityMark name={org.login} kind="Organization" size={32} /><span>{org.name ?? org.login}</span></a>
+      <UnderlineNav label={`${org.login}’s pages`} items={tabs} />
+    </div>
+  )}
   <div class="settings">
     {here && (
       <details class="settings-pick">
-        <summary><Icon name={here.icon} /><span class="settings-pick-what">{repo ? "Settings" : "Your settings"}:</span> {here.label}<Icon name="triangle-down" /></summary>
+        <summary><Icon name={here.icon} /><span class="settings-pick-what">{short}:</span> {here.label}<Icon name="triangle-down" /></summary>
         <nav aria-label={label}>
           {groups.map((g) => (
             <>
@@ -63,7 +81,7 @@ const here = links.find((l) => l.key === current);
       </details>
     )}
     <nav class="settings-nav" aria-label={label}>
-      <p class="settings-nav-title" aria-hidden="true">{repo ? "Settings" : "Your settings"}</p>
+      <p class="settings-nav-title" aria-hidden="true">{short}</p>
       {groups.map((g) => (
         <>
           {g.title && <p class="settings-nav-group" aria-hidden="true">{g.title}</p>}
@@ -79,6 +97,23 @@ const here = links.find((l) => l.key === current);
   </div>
 </Layout>
 <style>
+  /* An org's settings: whose they are, then the org's tabs, as on its other pages. */
+  .settings-org {
+    margin-bottom: var(--space-5);
+  }
+  .settings-org-id {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-bottom: var(--space-3);
+    color: var(--fg-default);
+    font-size: var(--text-lg);
+    font-weight: var(--fw-semibold);
+    text-decoration: none;
+  }
+  .settings-org-id:hover span {
+    text-decoration: underline;
+  }
   .settings {
     display: grid;
     /* The sheets take the rest of the column (ui.md, "Widths"); a field keeps a reading width. */

@@ -59,7 +59,7 @@ const note = flash(Astro.url) ?? checkoutNote(Astro.url);
           </div>
           <div class="set-row-side">
             <Button href="/agents" icon="cpu">Agents</Button>
-            {!agent && <Button href={settingsPath("runners")} icon="device-desktop">Where agents run</Button>}
+            {!agent && <Button href={settingsPath("runners")} icon="device-desktop">Runners</Button>}
           </div>
         </div>
       </div>

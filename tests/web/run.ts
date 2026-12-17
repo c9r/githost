@@ -2822,11 +2822,11 @@ jobs:
   );
 
   await check(
-    "repository settings: General, Access, Branches on a side nav, read-only, axe-clean",
+    "repository settings: General, Collaborators, Branches on a side nav, read-only, axe-clean",
     async () => {
       for (const [path, current, texts] of [
         ["/acceptance/atlas/settings", "General", ["Default branch"]],
-        ["/acceptance/atlas/settings/access", "Access", ["builder", "critic"]],
+        ["/acceptance/atlas/settings/access", "Collaborators", ["builder", "critic"]],
         [
           "/acceptance/atlas/settings/branches",
           "Branches",
@@ -2841,7 +2841,7 @@ jobs:
           r.html
             .split('aria-label="Repository settings"')[1]
             ?.split("</nav>")[0] ?? "";
-        for (const t of ["General", "Access", "Branches"])
+        for (const t of ["General", "Collaborators", "Branches"])
           expect(nav.includes(t), `${path}: side nav lacks ${t}`);
         expect(
           new RegExp(
@@ -2851,7 +2851,7 @@ jobs:
         );
         // General has the About form (admins); Access and Branches change only through their own steps.
         // Branches has "Add a rule" (it opens a rule's page, branches/[...pattern].astro).
-        if (current === "Access")
+        if (current === "Collaborators")
           expect(
             !/<form[^>]*method="post"/i.test(
               r.html.split('id="main"')[1] ?? "",
@@ -8399,7 +8399,7 @@ jobs:
       expect(
         none.status === 200 &&
           none.html.includes('id="claude-key"') &&
-          none.html.includes(">Where agents run<"),
+          none.html.includes(">Runners<"),
         `${page}: no Claude key asked for (${none.status})`,
       );
       expect(
@@ -8967,9 +8967,11 @@ jobs:
   );
 
   await check(
-    "org settings (owners only): base role, add a member, make owner, remove via Confirm; a team: create, add a member, grant a repository; axe-clean",
+    "an org, as on GitHub (owners): Settings' Member privileges sets base permissions; People invites, makes owner, removes via Confirm; Teams makes a team, whose page adds a member and a repository and deletes it; axe-clean",
     async () => {
       const page = "/orgs/guild/settings";
+      const privileges = `${page}/member-privileges`;
+      const peoplePage = "/orgs/guild/people";
       expect(
         (await b.get("/guild")).html.includes(`href="${page}"`),
         "no Settings tab for guild's owner",
@@ -8983,28 +8985,36 @@ jobs:
         !(await ob.get("/guild")).html.includes(`href="${page}"`),
         "an outsider sees guild's Settings tab",
       );
+      for (const path of [page, privileges])
+        expect(
+          (await ob.get(path)).status === 404,
+          `an outsider opens ${path}`,
+        );
+      const r = await b.get(privileges);
       expect(
-        (await ob.get(page)).status === 404,
-        "an outsider opens guild's settings",
+        r.status === 200 && r.html.includes("Base permissions"),
+        `${privileges}: ${r.status}`,
       );
-      const r = await b.get(page);
+      let v = await audit(privileges, r.html);
+      expect(v.length === 0, v.join("\n    "));
+      const general = await b.get(page);
       expect(
-        r.status === 200 && r.html.includes("Base role"),
-        `${page}: ${r.status}`,
+        general.status === 200 && general.html.includes('id="org-description"'),
+        `${page}: ${general.status}`,
       );
-      let v = await audit(page, r.html);
+      v = await audit(page, general.html);
       expect(v.length === 0, v.join("\n    "));
       const ok = (x: Page, what: string) =>
         expect(
           x.status === 303 && x.location!.includes("done="),
           `${what}: ${x.status} ${x.location}`,
         );
-      ok(await b.post(page, { action: "base", role: "read" }), "base role");
+      ok(await b.post(privileges, { role: "read" }), "base permissions");
       expect(
-        /<option value="read" selected/.test((await b.get(page)).html),
-        "the base role isn't read",
+        /<option value="read" selected/.test((await b.get(privileges)).html),
+        "the base permissions aren't read",
       );
-      const inv = await b.post(page, {
+      const inv = await b.post(peoplePage, {
         action: "member",
         login: "hale",
         role: "member",
@@ -9017,54 +9027,45 @@ jobs:
       // Only a person joins an organization: hale accepts with their own token.
       await joinOrg("guild", hale);
       ok(
-        await b.post(page, {
+        await b.post(peoplePage, {
           action: "member",
           login: "hale",
           role: "owner",
         }),
         "make hale an owner",
       );
-      const people =
-        (await b.get(page)).html
+      const members = async () =>
+        (await b.get(peoplePage)).html
           .split('id="people-h"')[1]
-          ?.split('id="teams-h"')[0] ?? "";
-      const row = people.split("<li").find((l) => l.includes(">hale<")) ?? "";
+          ?.split('id="invite-h"')[0] ?? "";
+      const row = (await members()).split("<li").find((l) => l.includes(">hale<")) ?? "";
       expect(
         row.includes(">Owner<") && row.includes("Make member"),
         "hale isn't listed as an owner",
       );
-      expect(
-        (await b.get(`${page}?confirm=remove-member&login=hale`)).html.includes(
-          "Yes, remove them",
-        ),
-        "no confirmation",
-      );
+      const asking = await b.get(`${peoplePage}?confirm=remove-member&login=hale`);
+      expect(asking.html.includes("Yes, remove them"), "no confirmation");
+      v = await audit(peoplePage, asking.html);
+      expect(v.length === 0, v.join("\n    "));
       ok(
-        await b.post(page, { action: "remove-member", login: "hale" }),
+        await b.post(peoplePage, { action: "remove-member", login: "hale" }),
         "remove hale",
       );
-      expect(
-        !(
-          (await b.get(page)).html
-            .split('id="people-h"')[1]
-            ?.split('id="teams-h"')[0] ?? ""
-        ).includes(">hale<"),
-        "hale is still a member",
-      );
-      const t = await b.post(page, { action: "team", name: "reviewers" });
+      expect(!(await members()).includes(">hale<"), "hale is still a member");
+      const t = await b.post("/orgs/guild/teams", { name: "reviewers" });
       ok(t, "create a team");
+      const tp = "/orgs/guild/teams/reviewers";
       expect(
-        t.location!.includes("team=reviewers"),
+        t.location!.startsWith(`${tp}?`),
         `not taken to the team: ${t.location}`,
       );
-      const tp = `${page}?team=reviewers`;
       ok(
         await b.post(tp, { action: "team-member", login: "ada" }),
         "add ada to the team",
       );
       const team = await b.get(tp);
       expect(
-        (team.html.split('id="team-h"')[1] ?? "").includes(">ada<"),
+        (team.html.split('id="members-h"')[1] ?? "").includes(">ada<"),
         "ada isn't on the team",
       );
       v = await audit(tp, team.html);
@@ -9089,11 +9090,11 @@ jobs:
       const access = await b.get("/guild/g-repo/settings/access");
       expect(
         (access.html.split('id="teams-h"')[1] ?? "").includes("reviewers"),
-        "g-repo's Access doesn't list reviewers",
+        "g-repo's Collaborators and teams doesn't list reviewers",
       );
       expect(
         (
-          await b.get(`${tp}&confirm=remove-team-member&login=ada`)
+          await b.get(`${tp}?confirm=remove-team-member&login=ada`)
         ).html.includes("Yes, remove them"),
         "no team-member confirmation",
       );
@@ -9105,16 +9106,17 @@ jobs:
         "remove ada from the team",
       );
       expect(
-        (await b.get(`${tp}&confirm=delete-team`)).html.includes(
+        (await b.get(`${tp}?confirm=delete-team`)).html.includes(
           "Yes, delete the team",
         ),
         "no team deletion confirmation",
       );
       ok(await b.post(tp, { action: "delete-team" }), "delete the team");
       expect(
-        !(await b.get(page)).html.includes("team=reviewers"),
+        !(await b.get("/orgs/guild/teams")).html.includes(`href="${tp}"`),
         "the team is still listed",
       );
+      expect((await b.get(tp)).status === 404, "a deleted team still has a page");
     },
   );
 
@@ -9124,7 +9126,7 @@ jobs:
       const page = "/settings/agents";
       const r = await b.get(page);
       expect(
-        r.status === 200 && r.html.includes("Agents you started"),
+        r.status === 200 && r.html.includes("Your agents"),
         `${page}: ${r.status}`,
       );
       let v = await audit(page, r.html);
@@ -9749,8 +9751,8 @@ jobs:
         const r = await b.get(path);
         expect(r.status === 200, `${path}: ${r.status}`);
         expect(
-          r.html.includes(">Where agents run<"),
-          `${path}: no Where agents run in the settings nav`,
+          r.html.includes(">Runners<"),
+          `${path}: no Runners in the settings nav`,
         );
         const v = await audit(path, r.html);
         expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
@@ -10081,7 +10083,7 @@ jobs:
       const org = "/orgs/guild/settings/runners";
       r = await b.get(org);
       expect(
-        r.status === 200 && r.html.includes("Where agents run"),
+        r.status === 200 && r.html.includes(">Runners<"),
         `${org}: ${r.status}`,
       );
       v = await audit(org, r.html);

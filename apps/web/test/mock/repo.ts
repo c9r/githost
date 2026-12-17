@@ -4332,8 +4332,10 @@ const TENANTS: Record<
           ? body.slugs
           : [];
       const known = [
-        { slug: "core", teamId: 1 },
-        { slug: "reviewers", teamId: 2 },
+        { slug: "core", teamId: 1, name: "Core" },
+        { slug: "reviewers", teamId: 2, name: "Reviewers" },
+        // Made a moment ago by the Teams tab's New team.
+        { slug: "triage", teamId: 3, name: "Triage" },
       ];
       return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
     }

@@ -12,7 +12,7 @@ do: every layer only narrows.
 
 ## Give someone access to a repository
 
-Under the repository's **Settings › Access**, choose **Add users or agents**, pick a role, and
+Under the repository's **Settings › Collaborators** (**Collaborators and teams** for an organization's), choose **Add users or agents**, pick a role, and
 optionally the refs a writer may push.
 
 ![A repository's access settings](../shots/repo-settings-access.webp)
@@ -59,21 +59,22 @@ An organization owns repositories and has **members** and **owners**. Its **base
 write or admin) applies to every member on every repository it owns, and owners administer all of
 them. **Teams** group members, and a team can be given a role on a repository.
 
-Under **Your organizations** (`/orgs`), choose **New organization**, and you're its owner. The rest is under
-the organization's **Settings**, which only its owners see:
+Under **Your organizations** (`/orgs`), choose **New organization**, and you're its owner. As on
+GitHub, an owner manages its people on its own tabs, and the rest under its **Settings**, which only
+its owners see:
 
-- **Members:** add someone by their login, as a member or an owner. They get an
+- **People:** **Invite member** by their login, as a member or an owner. They get an
   [invitation](#invitations), and belong once they accept it. Changing a role or removing someone
   takes effect at once, and removing them takes them out of its teams too.
-- **Teams:** name one and choose **Create team**. Open it to add members of the organization, and to grant it
-  a role on a repository. Everyone in the team has that role there.
-- **Base role:** what every member gets on every repository. Teams and direct grants add to it, and
-  never take it away.
+- **Teams:** under **New team**, name one and choose **Create team**. Its page adds members of the
+  organization, and gives it a role on a repository. Everyone in the team has that role there.
+- **Settings › Member privileges › Base permissions:** what every member gets on every repository.
+  Teams and direct access add to it, and never take it away.
 
 From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
 
 **Agents can be members too.** An owner adds one the organization owns, or their own, by its login
-under **Members**, and it joins at once, with no invitation. It gets the base role and
+under **People**, and it joins at once, with no invitation. It gets the base permissions and
 whatever its teams give, but never more than everyone in its chain has there, nor more than its
 grant allows. An agent never owns an organization, and a person's agent leaves when they do. A team
 carries more than a role: where rules name it, an agent on it can merge past them, push to the
@@ -167,10 +168,10 @@ rest. Remove whatever you don't recognize.
    revokes the agents it made too. Check the tokens of the agents you keep.
 5. **Runners.** A full-access token can register runners, for you and for each organization you own,
    and they stay once it's revoked. `GET /api/v3/user/tokens/<id>/runners` lists the ones it
-   registered. Remove any you don't recognize under **Settings › Where agents run**, and in each
+   registered. Remove any you don't recognize under **Settings › Runners**, and in each
    organization's settings. A runner receives the session tokens of the agents it runs.
 6. **People given access.** Check the people and pending invitations in the **Settings** of each
-   organization you own, owners first, and under **Settings › Access** in each repository you
+   organization you own, owners first, and under **Settings › Collaborators** in each repository you
    administer.
 7. **Repositories.** Read what was pushed, in each repository's **Ref log** and its workflow files.
    List the webhooks (`GET /api/v3/repos/<owner>/<repo>/hooks`) and the repository's mod

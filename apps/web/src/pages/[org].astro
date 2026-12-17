@@ -126,10 +126,10 @@ const repoPage: Paged<AccountRepo> | null =
   <Fragment slot="facts">
     {o.createdAt && <><dt>Created</dt><dd><Time at={o.createdAt} format="long" /></dd></>}
     {o.viewerRole && <><dt>You</dt><dd>{o.viewerRole === "owner" ? "Owner" : "Member"}</dd></>}
-    {o.baseRole && <><dt>Members' base role</dt><dd>{roles[o.baseRole]}</dd></>}
+    {o.baseRole && <><dt>Base permissions</dt><dd>{roles[o.baseRole]}</dd></>}
   </Fragment>
-  {o.viewerRole === "owner" && !o.description && <p slot="aside" class="org-describe ink-links"><a href={`${orgSettingsPath(o.login)}#desc-h`}>Say what {o.login} is</a></p>}
-  {madeBaseRead && <Flash variant="success" title={`${o.name ?? o.login} is made.`} focus>Its base role is still Read; change it in <a href={orgSettingsPath(o.login)}>settings</a>.</Flash>}
+  {o.viewerRole === "owner" && !o.description && <p slot="aside" class="org-describe ink-links"><a href={`${orgSettingsPath(o.login)}#org-description`}>Say what {o.login} is</a></p>}
+  {madeBaseRead && <Flash variant="success" title={`${o.name ?? o.login} is made.`} focus>Its base permissions are still Read; change them in <a href={`${orgSettingsPath(o.login)}/member-privileges`}>Member privileges</a>.</Flash>}
   <div class="stack-lg">
   {team !== null && (
     <section aria-labelledby="org-team-h" class="stack-sm">

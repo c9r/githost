@@ -125,7 +125,7 @@ const PAGES: readonly (readonly [
   ["/settings/sign-in", "Sign-in methods"],
   ["/settings/profile", "Profile"],
   ["/settings/repositories", "Repositories"],
-  ["/orgs/acceptance/settings/repositories", "Acceptance"],
+  ["/orgs/acceptance/settings/repositories", "Deleted repositories"],
   ["/orgs", "Your organizations"],
   ["/orgs/acceptance/people", "Acceptance"],
   ["/acceptance/atlas/people", "Members"],
@@ -139,9 +139,9 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/actions/runs/12", "Read headers"],
   ["/acceptance/atlas/actions/runs/13", "Fix the docs link"],
   ["/acceptance/atlas/actions/jobs/22", "test"],
-  ["/settings/runners", "Where agents run"],
+  ["/settings/runners", "Runners"],
   ["/settings/runners/r1", "laptop"],
-  ["/orgs/acceptance/settings/runners", "Acceptance"],
+  ["/orgs/acceptance/settings/runners", "Runners"],
   ["/orgs/acceptance/agents", "Acceptance"],
   ["/settings/watching", "Watching"],
   ["/settings/notifications", "Notifications"],
@@ -149,8 +149,9 @@ const PAGES: readonly (readonly [
   ["/settings/billing?checkout=done", "Billing"],
   ["/settings/notifications?edit=d1", "Notifications"],
   ["/settings/notifications?confirm=remove&id=d1", "Notifications"],
-  ["/orgs/acceptance/settings", "Acceptance"],
-  ["/orgs/acceptance/settings?team=core", "Acceptance"],
+  ["/orgs/acceptance/settings", "General"],
+  ["/orgs/acceptance/settings/member-privileges", "Member privileges"],
+  ["/orgs/acceptance/teams/core", "Acceptance"],
   ["/orgs/acceptance/invitation", "Invitation to acceptance"],
   ["/settings/tokens", "Tokens"],
   ["/settings/tokens?new=1", "Tokens"],
@@ -158,7 +159,7 @@ const PAGES: readonly (readonly [
   ["/settings/tokens?for=ada/builder-1", "Tokens for ada/builder-1"],
   ["/settings/tokens/ending", "Agents whose tokens end"],
   ["/orgs/acceptance/agents?new=1", "Acceptance"],
-  ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
+  ["/orgs/acceptance/settings/runners/r2", "rack"],
   ["/settings/agents", "Agents"],
   ["/settings/agents?new=1", "Agents"],
   ["/settings/agents?confirm=restore&login=ada/old-bot", "Agents"],
@@ -865,7 +866,7 @@ void describe("server rendering", () => {
     ).text();
     assert.match(
       notice,
-      /is made\.[\s\S]*?Its base role is still Read; change it in <a href="\/orgs\/acceptance\/settings"[^>]*>settings<\/a>/,
+      /is made\.[\s\S]*?Its base permissions are still Read; change them in <a href="\/orgs\/acceptance\/settings\/member-privileges"[^>]*>Member privileges<\/a>/,
     );
   });
 
@@ -3472,15 +3473,15 @@ void describe("server rendering", () => {
       people,
       /acceptance\/scout<\/a><span class="label[^"]*"[^>]*>Agent/,
     );
-    assert.doesNotMatch(people, /hopper/);
+    // To an owner it's listed after the members, as GitHub's pending invitations.
+    assert.match(people, /Pending invitations[\s\S]*hopper/);
+    assert.doesNotMatch(people.slice(0, people.indexOf("Pending invitations")), /hopper/);
     assert.match(people, />Owner</);
     // By login, as main lists them.
     assert.match(people, /acceptance\/scout[\s\S]*>ada<[\s\S]*>grace</);
-    // An owner finds the way to add someone here, as well as in the settings.
-    assert.match(
-      people,
-      /href="\/orgs\/acceptance\/settings#people-h"[\s\S]{0,3000}?Add a person/,
-    );
+    // An owner invites someone here, as on GitHub's People tab.
+    assert.match(people, /href="#invite"[\s\S]{0,3000}?Invite member/);
+    assert.match(people, /<form method="post" action="\/orgs\/acceptance\/people"/);
     const teams = await get("/orgs/acceptance/teams");
     assert.match(teams, /Core/);
     assert.match(teams, /2 members/);
@@ -3506,7 +3507,7 @@ void describe("server rendering", () => {
     assert.match(page, /empty-repo/);
     assert.match(page, />Owner</);
     // A member reads the base role, and the Tenant's count of every repository.
-    assert.match(page, /base role<\/dt>\s*<dd[^>]*>Read</);
+    assert.match(page, /Base permissions<\/dt>\s*<dd[^>]*>Read</);
     assert.match(page, /Repositories[\s\S]{0,200}?>2</);
     // identify, the unread count, the org (3, and a member's base role), its repositories, and to a
     // member its team: members and their names (2), agents (1).
@@ -3638,6 +3639,8 @@ void describe("server rendering", () => {
     );
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
+    // An org's agents are its, as its apps are on GitHub: this page leads to each org's Agents tab.
+    assert.match(mine, /Your organizations’ agents[\s\S]*href="\/orgs\/acceptance\/agents"[^>]*>acceptance’s agents</);
     // An org's agents, for its owner: the same panel, on the org's Account.
     assert.match(await get("/orgs/acceptance/agents"), /acceptance\/scout/);
     const orgMade = await post("/orgs/acceptance/agents", {
@@ -4025,10 +4028,10 @@ void describe("server rendering", () => {
     );
   });
 
-  void test("an org's settings read and change its Tenant: base role, members, invitations, teams", async () => {
+  void test("an org's People, Teams and Member privileges read and change its Tenant: base permissions, members, invitations, teams", async () => {
     const cookie = `githost_session=${SESSION}`;
-    const post = (form: Record<string, string>, q = "") =>
-      fetch(`${base}/orgs/acceptance/settings${q}`, {
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
         method: "POST",
         body: new URLSearchParams(form),
         headers: {
@@ -4038,6 +4041,8 @@ void describe("server rendering", () => {
         },
         redirect: "manual",
       });
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
     const done = async (r: Response, re: RegExp) => {
       assert.equal(r.status, 303);
       assert.match(
@@ -4047,76 +4052,48 @@ void describe("server rendering", () => {
         re,
       );
     };
-    const page = await (
-      await fetch(`${base}/orgs/acceptance/settings?team=core`, {
-        headers: { cookie },
-      })
-    ).text();
-    // The base role the Tenant has, its members, hopper's invitation, its teams and core's members.
-    assert.match(page, /<option value="read" selected/);
-    assert.match(page, /acceptance\/scout/);
-    assert.match(page, /hopper/);
-    assert.match(page, /Reviewers/);
-    assert.match(page, /Team Core/);
-    // ada is the only owner: she isn't offered a way to step down.
-    assert.match(page, /The only owner/);
+    // Member privileges: the base permissions the Tenant has, beside the org's other settings.
+    const privileges = await get("/orgs/acceptance/settings/member-privileges");
+    assert.match(privileges, /<option value="read" selected/);
+    assert.match(privileges, /href="\/orgs\/acceptance\/settings\/member-privileges" aria-current="page"/);
+    assert.match(privileges, /href="\/orgs\/acceptance\/settings\/audit-log"/);
     await done(
-      await post({ action: "base", role: "write" }),
+      await post("/orgs/acceptance/settings/member-privileges", { role: "write" }),
       /Members now get write/,
     );
-    await done(
-      await post({ action: "member", login: "grace", role: "owner" }),
-      /grace is an owner/,
-    );
-    await done(
-      await post({ action: "member", login: "hopper", role: "member" }),
-      /hopper is invited/,
-    );
-    await done(
-      await post({ action: "remove-member", login: "grace" }),
-      /grace is no longer a member/,
-    );
-    await done(
-      await post({ action: "cancel-invite", id: "7", login: "hopper" }),
-      /invitation is canceled/,
-    );
-    await done(
-      await post({ action: "team", name: "Triage" }),
-      /Team Triage created/,
-    );
-    await done(
-      await post({ action: "team-member", login: "grace" }, "?team=core"),
-      /grace joined core/,
-    );
-    await done(
-      await post(
-        { action: "team-repo", repo: "atlas", permission: "push" },
-        "?team=core",
-      ),
-      /core now has Write on acceptance\/atlas/,
-    );
-    await done(
-      await post({ action: "delete-team", team: "core" }),
-      /Team core deleted/,
-    );
-    // Someone the directory doesn't know, and a team the org doesn't have, are refused in words.
-    await done(
-      await post({ action: "member", login: "nobody", role: "member" }),
-      /there's no user or agent nobody/,
-    );
+    // People: its members, hopper's invitation; ada is the only owner, so she isn't offered a way to step down.
+    const people = await get("/orgs/acceptance/people");
+    assert.match(people, /acceptance\/scout/);
+    assert.match(people, /hopper/);
+    assert.match(people, /The only owner/);
+    const P = "/orgs/acceptance/people";
+    await done(await post(P, { action: "member", login: "grace", role: "owner" }), /grace is an owner/);
+    await done(await post(P, { action: "member", login: "hopper", role: "member" }), /hopper is invited/);
+    await done(await post(P, { action: "remove-member", login: "grace" }), /grace is no longer a member/);
+    await done(await post(P, { action: "cancel-invite", id: "7", login: "hopper" }), /invitation is canceled/);
+    // Someone the directory doesn't know is refused in words.
+    await done(await post(P, { action: "member", login: "nobody", role: "member" }), /there's no user or agent nobody/);
     // An agent joins at once, and is never an owner: the Tenant's words say so.
-    await done(
-      await post({ action: "member", login: "ada/builder-1", role: "member" }),
-      /builder-1 is a member of acceptance/,
-    );
-    await done(
-      await post({ action: "member", login: "ada/builder-1", role: "owner" }),
-      /Only a person can own an organization/,
-    );
-    await done(
-      await post({ action: "delete-team", team: "nope" }),
-      /there's no team nope/,
-    );
+    await done(await post(P, { action: "member", login: "ada/builder-1", role: "member" }), /builder-1 is a member of acceptance/);
+    await done(await post(P, { action: "member", login: "ada/builder-1", role: "owner" }), /Only a person can own an organization/);
+    // Teams: each leads to its page; an owner makes one there and lands on it.
+    const teams = await get("/orgs/acceptance/teams");
+    assert.match(teams, /href="\/orgs\/acceptance\/teams\/core"/);
+    const made = await post("/orgs/acceptance/teams", { name: "Triage" });
+    assert.equal(made.status, 303);
+    assert.match(made.headers.get("location") ?? "", /^\/orgs\/acceptance\/teams\/triage\?done=/);
+    // A team's page: its members, and an owner's ways to change it.
+    const core = await get("/orgs/acceptance/teams/core");
+    assert.match(core, /Core/);
+    assert.match(core, /Add to team/);
+    const T = "/orgs/acceptance/teams/core";
+    await done(await post(T, { action: "team-member", login: "grace" }), /grace joined Core/);
+    await done(await post(T, { action: "team-repo", repo: "atlas", permission: "push" }), /Core now has Write on acceptance\/atlas/);
+    const deleted = await post(T, { action: "delete-team" });
+    assert.equal(deleted.status, 303);
+    assert.match(decodeURIComponent(deleted.headers.get("location") ?? "").replaceAll("+", " "), /^\/orgs\/acceptance\/teams\?done=Team Core deleted/);
+    // A team the org doesn't have is no page.
+    assert.equal((await fetch(`${base}/orgs/acceptance/teams/nope`, { headers: { cookie } })).status, 404);
   });
 
   void test("billing reads auth's plan and subscription, and sends the browser to Stripe", async () => {
@@ -4159,12 +4136,12 @@ void describe("server rendering", () => {
       ),
       /failed=That didn't work: no billing account yet/,
     );
-    // The org's: Team, subscribed; a checkout says so in words, as main did.
-    const org = await get("/orgs/acceptance/settings");
+    // The org's: Team, subscribed, on its own Billing and plans page; a checkout says so in words, as main did.
+    const org = await get("/orgs/acceptance/settings/billing");
     assert.match(org, /Team plan/);
-    // Its description is its Account's bio: set here by its owners, shown on its page.
+    // Its description is its Account's bio: set in General by its owners, shown on its page.
     assert.match(
-      org,
+      await get("/orgs/acceptance/settings"),
       /id="org-description"[^>]*value="Where the acceptance tests live\."/,
     );
     assert.match(
@@ -4172,7 +4149,6 @@ void describe("server rendering", () => {
       /<p class="profile-bio"[^>]*>Where the acceptance tests live\.<\/p>/,
     );
     const described = await post("/orgs/acceptance/settings", {
-      action: "description",
       description: "Tests.",
     });
     assert.equal(described.status, 303);
@@ -4181,12 +4157,9 @@ void describe("server rendering", () => {
     // In the reader's zone (America/Chicago here, Miniflare's guess): Jan 1, 2027 00:00 UTC is the
     // evening before.
     assert.match(org, /It renews on <time[^>]*>December 31, 2026<\/time>/);
-    // A team's page is about the team.
-    assert.doesNotMatch(
-      await get("/orgs/acceptance/settings?team=core"),
-      /Team plan/,
-    );
-    const orgCheckout = await post("/orgs/acceptance/settings", {
+    // General is about the org, not its plan.
+    assert.doesNotMatch(await get("/orgs/acceptance/settings"), /Team plan/);
+    const orgCheckout = await post("/orgs/acceptance/settings/billing", {
       action: "billing-checkout",
       plan: "team",
     });
@@ -4198,7 +4171,7 @@ void describe("server rendering", () => {
       /failed=That didn't work: already subscribed/,
     );
     // The portal is where its plan changes.
-    const orgPortal = await post("/orgs/acceptance/settings", {
+    const orgPortal = await post("/orgs/acceptance/settings/billing", {
       action: "billing-portal",
     });
     assert.equal(
@@ -4835,11 +4808,11 @@ void describe("server rendering", () => {
         (r.headers.get("location") ?? "").replaceAll("+", " "),
       );
     const page = await get("/orgs/acceptance/settings/issue-types");
-    assert.match(page, /<h2 class="it-h"[^>]*>Issue types<\/h2>/);
+    assert.match(page, /<h1 class="it-h"[^>]*>Issue types<\/h1>/);
     assert.match(page, /Task[\s\S]*A specific piece of work/);
     assert.match(page, /Bug<\/span>\s*<span[^>]*>Disabled<\/span>/);
     // Each row's buttons name their type to a screen reader.
-    assert.match(page, />Enable<span class="sr-only"> Bug<\/span>/);
+    assert.match(page, />Enable<span class="sr-only"[^>]*> Bug<\/span>/);
     assert.match(page, /Add type/);
     assert.match(
       await get("/orgs/acceptance/settings"),
@@ -4985,7 +4958,7 @@ void describe("server rendering", () => {
       page,
       /Through <a href="[^"]*scout"[^>]*>acceptance\/scout<\/a>, which made it/,
     );
-    assert.match(page, /aria-label="Shut out acceptance\/lookout"/);
+    assert.match(page, /aria-label="Remove acceptance\/lookout’s access"/);
     // The visible words lead the name (WCAG 2.5.3); whose is said to screen readers after them.
     assert.match(
       page,
@@ -5003,7 +4976,7 @@ void describe("server rendering", () => {
           maker: "acceptance/scout",
         }),
       ),
-      /done=acceptance\/lookout is shut out of this repository\./,
+      /done=acceptance\/lookout no longer has access here\./,
     );
     assert.match(
       await get("/acceptance/atlas/settings/access?edit=acceptance%2Fcourier"),

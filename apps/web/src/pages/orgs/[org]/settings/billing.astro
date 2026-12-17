@@ -1,0 +1,55 @@
+---
+// An organization's Billing and plans (GitHub's /organizations/<org>/settings/billing), for its
+// owners, on a host with plans (anyone else, or a host without, gets a 404): its plan and what it
+// has used, and with billing on, its subscription, through Stripe Checkout or the customer portal.
+// Subrequests: the org, the switches, its plan and, with billing, its subscription
+// (lib/account/billing.ts); a billing action adds Stripe's redirect.
+import BillingBox from "../../../../components/BillingBox.astro";
+import Flash from "../../../../components/Flash.astro";
+import PlanUsage from "../../../../components/PlanUsage.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
+import { HttpError } from "@githost/lib/http-error";
+import { orgSettingsPath } from "../../../../lib/format";
+import { flash } from "../../../../lib/page";
+import { readOrg } from "../../../../lib/account/orgs";
+import { billingOf, billingRedirect, planOf, switches } from "../../../../lib/account/billing";
+import { checkoutNote, isBillingAction } from "../../../../lib/billing";
+
+const { services } = Astro.locals;
+const o = await readOrg(services, Astro.params.org!);
+if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const on = await switches(services);
+if (!on.plans) return Astro.rewrite("/404");
+const here = `${orgSettingsPath(o.login)}/billing`;
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  try {
+    if (isBillingAction(action) && on.billing) return Astro.redirect(await billingRedirect(services, o.id, action, form, here), 303);
+  } catch (e) {
+    // 502: Stripe refused or couldn't be reached (auth's billing), which the page says in words.
+    if (!(e instanceof HttpError) || (e.status >= 500 && e.status !== 502)) throw e;
+    return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}`, 303);
+  }
+  return Astro.redirect(here, 303);
+}
+const [plan, billing] = await Promise.all([planOf(services, o.id, o.login), on.billing ? billingOf(services, o.id) : Promise.resolve(null)]);
+const note = flash(Astro.url) ?? checkoutNote(Astro.url);
+---
+<SettingsLayout org={{ login: o.login, name: o.name }} title="Billing and plans" current="billing">
+  <div class="stack-lg">
+    <div class="ob-head">
+      <h1 class="ob-h">Billing and plans</h1>
+      <p class="ob-d">CI minutes and storage. Agents’ sessions are paid for where they run, never by this plan: each spends from its own budget, shown on its page and on each repository’s Standing.</p>
+    </div>
+    {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
+    {plan && <PlanUsage plan={plan} level={2} id="plan" />}
+    {billing && <BillingBox billing={billing} action={here} level={2} org />}
+  </div>
+</SettingsLayout>
+<style>
+  .ob-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
+  .ob-h { margin: 0; font-size: var(--text-lg); }
+  .ob-d { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
+</style>

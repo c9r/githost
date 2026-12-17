@@ -4,11 +4,10 @@
 // narrow it, as `?why=repository-made`.
 import Pagination from "../../../../components/Pagination.astro";
 import Time from "../../../../components/Time.astro";
-import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { auditOf, auditWord } from "../../../../lib/account/audit";
 import { readOrg } from "../../../../lib/account/orgs";
-import { orgSettingsPath } from "../../../../lib/format";
-import { orgTabs } from "../../../../lib/nav";
+
 import { keyAt, keyLinks } from "../../../../lib/paging";
 
 const { services } = Astro.locals;
@@ -24,13 +23,11 @@ const at = keyAt(Astro.url);
 const page = await auditOf(services, o.login, o.id, { before: at.after === null ? null : Number(at.after), what, why });
 const links = keyLinks(Astro.url, at, page.next);
 const narrowed = what !== null || why !== null;
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Audit log · ${o.login}`} tabs={tabs}>
+<SettingsLayout org={{ login: o.login, name: o.name }} title={`Audit log`} current="audit-log">
   <div class="stack-lg">
     <div class="al-head">
-      <nav aria-label="Settings" class="small al-back"><a href={orgSettingsPath(o.login)}>← Settings</a></nav>
-      <h2 class="al-h">Audit log</h2>
+      <h1 class="al-h">Audit log</h1>
       <p class="al-d">Who changed who may reach what in {o.login} and its repositories, newest first: roles, members, teams, branch rules and when one was skipped, repositories made. Only owners see it.</p>
       {narrowed && <p class="al-d">Only {what !== null && <strong>{what}</strong>}{what !== null && why !== null && ", "}{why !== null && <strong>{why}</strong>}. <a href={Astro.url.pathname}>Show everything</a></p>}
     </div>
@@ -64,7 +61,7 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     </section>
     <Pagination label="Pages of the audit log" previous={links.previous} following={links.next} />
   </div>
-</ProfileLayout>
+</SettingsLayout>
 <style>
   .al-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
   .al-back a { color: var(--fg-muted); text-decoration: none; }

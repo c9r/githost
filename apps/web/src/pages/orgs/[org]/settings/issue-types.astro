@@ -13,11 +13,10 @@ import Confirm from "../../../../components/Confirm.astro";
 import Flash from "../../../../components/Flash.astro";
 import Icon from "../../../../components/Icon.astro";
 import Label from "../../../../components/Label.astro";
-import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { issueTypePost, issueTypesOf, type IssueType } from "../../../../lib/account/issue-types";
 import { readOrg } from "../../../../lib/account/orgs";
-import { orgSettingsPath } from "../../../../lib/format";
-import { orgTabs } from "../../../../lib/nav";
+
 import { flash } from "../../../../lib/page";
 import { IssueTypes } from "@githost/repo/tenant";
 
@@ -30,7 +29,6 @@ if (Astro.request.method === "POST") return Astro.redirect(await issueTypePost(s
 const types = await issueTypesOf(services, o.id);
 const note = flash(Astro.url);
 const full = types.length >= IssueTypes.MAX_ISSUE_TYPES;
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
 const colorName = (c: IssueType["color"]): string => (c === null ? "No color" : c[0]!.toUpperCase() + c.slice(1));
 const asked = (k: string): number | undefined => {
   const v = Number(Astro.url.searchParams.get(k) ?? "");
@@ -41,18 +39,17 @@ const confirming = asked("confirm");
 const at = (k: string, id: number) => `${here}?${k}=${String(id)}#type-${String(id)}`;
 const enabled = types.filter((t) => t.isEnabled).length;
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Issue types · ${o.login}`} tabs={tabs}>
+<SettingsLayout org={{ login: o.login, name: o.name }} title={`Issue types`} current="issue-types">
   <div class="stack-lg">
     <div class="it-head">
-      <nav aria-label="Settings" class="small it-back"><a href={orgSettingsPath(o.login)}>← Settings</a></nav>
-      <h2 class="it-h">Issue types</h2>
+      <h1 class="it-h">Issue types</h1>
       <p class="it-d">The kinds of issue every {o.login} repository can use. Search finds an issue by its type (<code>type:Bug</code>). A disabled type stays on the issues that have it, but can't be given to more.</p>
     </div>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
     <section aria-labelledby="it-list-h" class="set-sec">
       <div class="set-head">
-        <h3 id="it-list-h">Types</h3>
+        <h2 id="it-list-h">Types</h2>
         {types.length > 0 && <p class="set-count">{enabled === types.length ? `${types.length} of at most ${IssueTypes.MAX_ISSUE_TYPES}` : `${enabled} in use, ${types.length - enabled} disabled`}</p>}
       </div>
       <div class="set-sheet">
@@ -129,7 +126,7 @@ const enabled = types.filter((t) => t.isEnabled).length;
     </section>
 
     <section aria-labelledby="it-new-h" class="set-sec">
-      <h3 id="it-new-h">New type</h3>
+      <h2 id="it-new-h">New type</h2>
       {full ? (
         <div class="set-sheet"><p class="set-empty">{o.login} has {IssueTypes.MAX_ISSUE_TYPES} types, the most it can. Delete one to add another.</p></div>
       ) : (
@@ -154,7 +151,7 @@ const enabled = types.filter((t) => t.isEnabled).length;
       )}
     </section>
   </div>
-</ProfileLayout>
+</SettingsLayout>
 <style>
   .it-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
   .it-back a { color: var(--fg-muted); text-decoration: none; }

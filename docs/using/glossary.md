@@ -32,7 +32,8 @@ request or a decision: ready as it is, changes to make, or someone else's judgme
 **Auto-merge.** A request that githost merge a pull request as soon as nothing blocks it, made as
 the one who asked. [Pull requests](pull-requests.md#merge)
 
-**Base role.** The role an organization gives every member on every repository it owns.
+**Base permissions.** The role an organization gives every member on every repository it owns,
+set under its **Settings › Member privileges**, as on GitHub.
 [Access](access.md#organizations-and-teams)
 
 **Board.** A view of a project's issues, in columns by their `state`: one for each project, and one for the whole repository. It isn't a place of its own; moving a card changes the issue file.

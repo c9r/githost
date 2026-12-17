@@ -140,16 +140,26 @@ function invitesNamed(
     }));
 }
 
+/** The team `slug` names: its id and name, or null when the org has none by that slug. */
+export async function teamBySlug(
+  s: Services,
+  org: OrgRef,
+  slug: string,
+): Promise<{ id: number; slug: string; name: string } | null> {
+  const a = await onTenant(s, "tenant teams which", (t) =>
+    Tenant.teamsWhich(t, { tenantId: org.id }, { slugs: [slug] }),
+  );
+  const team = a.teams.find((x) => x.slug === slug);
+  return team === undefined ? null : { id: team.teamId, slug: team.slug, name: team.name };
+}
+
 /** The team `slug` names: its id, or null when the org has none by that slug. */
 export async function teamIdOf(
   s: Services,
   org: OrgRef,
   slug: string,
 ): Promise<number | null> {
-  const a = await onTenant(s, "tenant teams which", (t) =>
-    Tenant.teamsWhich(t, { tenantId: org.id }, { slugs: [slug] }),
-  );
-  return a.teams.find((x) => x.slug === slug)?.teamId ?? null;
+  return (await teamBySlug(s, org, slug))?.id ?? null;
 }
 
 /** A page of a team's members, by account id. */
@@ -178,6 +188,19 @@ function teamNamed(
     }),
     next: a.next,
   };
+}
+
+/** A page of a team's members, named in one directory call (2 subrequests). */
+export async function teamPeople(
+  s: Services,
+  org: OrgRef,
+  teamId: number,
+  after: number,
+): Promise<{ items: OrgMember[]; next: number | null }> {
+  const t = await teamMemberIds(s, org, teamId, after);
+  s.budget.spend("directory names by id");
+  const n = await namedByIds(await s.directory(), [...t.accountIds]);
+  return teamNamed(t, loginsOf(n, [...t.accountIds]));
 }
 
 /**
