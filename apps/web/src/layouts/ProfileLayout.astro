@@ -5,7 +5,7 @@
  * owner, and a facts list (slot `facts`), plus anything in slot `aside`. Right: the tabs and the
  * page. Below 768px the column stacks above the tabs.
  *
- * With a `header` slot (an agent's page, journey 3): one column instead, the header first, then the
+ * `solo`, with a `header` slot (an agent's page, journey 3): one column instead, the header first, then the
  * tabs and the page, so what it's on comes right after its name at every width.
  *
  * @example
@@ -43,14 +43,16 @@ interface Props {
   labels?: { text: string; variant?: "default" | "danger" | "attention" | "accent" }[];
   /** The tabs, with the current one marked. */
   tabs: UnderlineItem[];
+  /** One column, led by the `header` slot (an agent's page), in place of the card beside the page. */
+  solo?: boolean | undefined;
 }
-const { login, kind, name, owner, person, bio, title, labels = [], tabs } = Astro.props;
+const { login, kind, name, owner, person, bio, title, labels = [], tabs, solo = false } = Astro.props;
 // `unknown`: an imported identity's page (a placeholder for someone from before githost), never an agent's.
 const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : kind === "unknown" ? "Imported" : "Agent";
 const section = Astro.props.section !== undefined ? Astro.props.section : kindWord === "Agent" ? "agents" : null;
 ---
 <Layout title={title ?? login} section={section}>
-  {Astro.slots.has("header") ? (
+  {solo ? (
     <div class="profile-solo">
       <slot name="header" />
       {tabs.length > 1 && <UnderlineNav label={`${login}'s pages`} items={tabs} class="profile-tabs" />}

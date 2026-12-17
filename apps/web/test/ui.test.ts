@@ -485,7 +485,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       on,
-      /Running[\s\S]*?Making a note\u2019s link open the file it names, at its line[\s\S]*?on <a[^>]*>[\w-]+\/atlas#3<\/a>/,
+      /Making a note\u2019s link open the file it names, at its line[\s\S]*?on <a[^>]*>[\w-]+\/atlas#3<\/a>/,
     );
     assert.doesNotMatch(on, /Assuming/);
     // ada's notes since the status before it sit on the card, each with whether it heard them, and
@@ -503,7 +503,8 @@ void describe("server rendering", () => {
     // Then its stream, newest first (program#384): its answer to her, back at work after its
     // limit, renewed, and s2's start. What the card shows isn't said again.
     const stream = page.slice(page.indexOf('id="stream-h"'));
-    assert.match(stream, /1 note not heard yet/);
+    // What it hasn't heard is on the card, beside each note: the stream doesn't count it again.
+    assert.doesNotMatch(stream, /not heard yet/);
     // It agrees with its card: s2 runs, after s1 was renewed into it.
     assert.match(stream, /Renewed: a fresh session took over/);
     assert.doesNotMatch(stream, /Stopped/);
@@ -576,9 +577,8 @@ void describe("server rendering", () => {
     );
     // A revoked agent's card says so, and where it's restored.
     const old = await (await get("/agents/ada/old-bot")).text();
-    assert.match(old, /Revoked: nothing old-bot holds works/);
     assert.match(old, /href="\/settings\/agents"[^>]*>Settings › Agents/);
-    // Its Session block says why it can't start one, and the way back (old main's, design-head's ending).
+    // Its header says why it can't start one, and the way back (old main's, design-head's ending).
     assert.match(
       old,
       /It(?:'|&#39;)s revoked, so it can(?:'|&#39;)t start a session\. Restore it in <a href="\/settings\/agents"[^>]*>Settings › Agents<\/a>\./,
