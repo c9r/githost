@@ -1151,7 +1151,12 @@ jobs:
     // its open ones), with its size, not a bare "Opened" row of Its work, which still stands below.
     [
       "/agents/acceptance-agents/builder",
-      ['id="work-h"', 'class="pull-title"', "Describe the parser", 'class="pull-size"'],
+      [
+        'id="work-h"',
+        'class="pull-title"',
+        "Describe the parser",
+        'class="pull-size"',
+      ],
     ],
     ["/activity", ["builder"]],
     [
@@ -3027,7 +3032,8 @@ jobs:
       expect(r.status === 200, `/agents/ada/ada-bot: ${r.status}`);
       // Its header's line of who started it says whose it is: ada, signed in, reads "started by
       // you", linked to her.
-      const owned = r.html.split('class="ah-line ah-from"')[1]?.split("</p>")[0] ?? "";
+      const owned =
+        r.html.split('class="ah-line ah-from"')[1]?.split("</p>")[0] ?? "";
       expect(
         owned.includes('href="/ada"') && owned.includes(">you<"),
         `no owner on the bot's profile: ${owned.slice(0, 200)}`,

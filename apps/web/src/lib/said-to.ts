@@ -34,7 +34,10 @@ export interface SaidTo {
   /** Its first line past its mentions, as a page quotes it. */
   readonly words: string;
   /** When the agent's session took it in, and which session; null while it hasn't. */
-  readonly heard: { readonly at: number; readonly session: string | null } | null;
+  readonly heard: {
+    readonly at: number;
+    readonly session: string | null;
+  } | null;
 }
 
 /** The viewer's comments among `comments` that mention `agentId`, newest first, at most SAID_TO_SHOWN. */
@@ -61,7 +64,7 @@ export function saidTo(
             },
           ];
     })
-    .sort((a, b) => b.at - a.at || b.commentId - a.commentId)
+    .sort((a, b) => (b.at !== a.at ? b.at - a.at : b.commentId - a.commentId))
     .slice(0, SAID_TO_SHOWN);
 }
 

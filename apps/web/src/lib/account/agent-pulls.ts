@@ -23,7 +23,10 @@ export interface AgentPull {
   /** Every check at its head, rolled up; undefined where none reported. */
   readonly checks: "failing" | "pending" | "passing" | undefined;
   /** The required checks failing at its head, with where each says to look. */
-  readonly failing: readonly { readonly name: string; readonly url: string | undefined }[];
+  readonly failing: readonly {
+    readonly name: string;
+    readonly url: string | undefined;
+  }[];
   readonly review: "none" | "commented" | "approved" | "changes_requested";
   readonly conflicting: boolean;
   /** Whose move it is, and who by login. */
@@ -58,7 +61,10 @@ export function pullOf(
     deletions: p.deletions ?? undefined,
     files: p.changedFiles ?? undefined,
     checks: p.checks ?? undefined,
-    failing: p.failingRequired.map((name, i) => ({ name, url: p.failingUrls[i] ?? undefined })),
+    failing: p.failingRequired.map((name, i) => ({
+      name,
+      url: p.failingUrls[i] ?? undefined,
+    })),
     review: p.reviewState,
     conflicting: p.mergeable === "conflicting",
     move: p.waitingOn.kind,
@@ -77,7 +83,11 @@ export function troubles(p: AgentPull): readonly string[] {
   if (p.state !== "open") return [];
   return [
     ...(p.checks === "failing"
-      ? [p.failing.length > 0 ? `${p.failing.length === 1 ? "a check" : `${String(p.failing.length)} checks`} failing` : "checks failing"]
+      ? [
+          p.failing.length > 0
+            ? `${p.failing.length === 1 ? "a check" : `${String(p.failing.length)} checks`} failing`
+            : "checks failing",
+        ]
       : []),
     ...(p.review === "changes_requested" ? ["changes requested"] : []),
     ...(p.conflicting ? ["conflicts with its base"] : []),

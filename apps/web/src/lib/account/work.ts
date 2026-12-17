@@ -167,7 +167,9 @@ export function asksOf(
       continue;
     if (e.action !== "created" || e.body === null || !mention.test(e.body))
       continue;
-    const href = e.pull ? pullPath(e.repo, e.number) : issuePath(e.repo, e.number);
+    const href = e.pull
+      ? pullPath(e.repo, e.number)
+      : issuePath(e.repo, e.number);
     if (rows.has(href)) continue;
     rows.set(href, {
       title: e.title,

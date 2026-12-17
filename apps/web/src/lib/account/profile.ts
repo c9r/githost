@@ -1025,7 +1025,9 @@ export async function agentProfile(
   const saidWhere = (() => {
     const on = latestRead?.issue ?? null;
     const name = on === null ? undefined : repo(on.repoId);
-    return on === null || name === undefined ? null : { repoId: on.repoId, repo: name };
+    return on === null || name === undefined
+      ? null
+      : { repoId: on.repoId, repo: name };
   })();
   const saidToRead =
     tab === "overview" && saidWhere !== null
@@ -1226,16 +1228,14 @@ export async function agentProfile(
             // Who said something lately first, then the rest by name.
             .sort((x, y) => (y.said?.at ?? 0) - (x.said?.at ?? 0)),
     uses,
-    saidTo:
-      saidToIt === null
-        ? null
-        : saidToIt.filter((x) => reads(x.repo)),
+    saidTo: saidToIt === null ? null : saidToIt.filter((x) => reads(x.repo)),
     pulls:
       pullsRead === null
         ? null
         : pullEntries.flatMap((e) => {
             const name = repo(e.repoId);
-            const p = name === undefined ? null : pullOf(e, name, loginOf, s.viewerId);
+            const p =
+              name === undefined ? null : pullOf(e, name, loginOf, s.viewerId);
             return p === null ? [] : [p];
           }),
     stream:
