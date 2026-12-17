@@ -39,7 +39,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { resolveDeepenNot } from "./deepen-not.ts";
 import * as GitSql from "./git-sql.ts";
-import type { FetchPlan, FetchWait } from "./git.ts";
+import type { EngineCall, FetchPlan, FetchWait } from "./git.ts";
 
 /** What the stream lines say when no shallow history is involved (streams never are). */
 const NO_SHALLOW = { shallow: [], unshallow: [] };
@@ -129,6 +129,38 @@ async function planFetch(
       keys,
     );
 
+  // The engine's build of this fetch's pack: its plan, or a clone's tail's fallback.
+  const engineCall = async (oids: string[]): Promise<EngineCall> => {
+    const engine: UploadPackHead = {
+      ...(await grant()),
+      tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),
+      deepenNot: oids,
+      protocol: head.protocol,
+      ...(readable === undefined ? {} : { readable }),
+      // What the build weighs in a reader's admission (engine-reader.ts): a clone (no haves) sends
+      // about every object, so it weighs the repository's count; a fetch with haves walks and sends
+      // only what's past them, so it weighs the base alone (eng-load, 2026-12-16: the walk and the
+      // count scale with the fetch; the repository shows only as mmapped, reclaimable pages). The
+      // engine's own gate is the bound when this is wrong.
+      ...(head.haves.length === 0 ? { objects: objectsOf(packs) } : {}),
+    };
+    const network = ForksSql.selectNetwork(sql);
+    return {
+      engine,
+      // A flight's follow outlives the call's 10-minute grant (cover-flight.md, "A follow past ten
+      // minutes"): its own, accepted only by /flight/follow and only for this repository's flights,
+      // which the engine looks up by the grant's repo. Only for a reader nothing is judged for
+      // (readable) and no fork's packs are lent to: any flight here holds only what it may read.
+      ...(readable === undefined && keys.length === 0
+        ? { follow: await grant("follow") }
+        : {}),
+      affinity:
+        network === undefined
+          ? storageKey(context.entity.repoId)
+          : "n" + String(network),
+    };
+  };
+
   // A full clone never needs delta search: the stored packs back to back. A clone wants every ref,
   // so include-tag adds nothing the stream lacks.
   // Each clone's path is logged, one line, with why it wasn't streamed from the stored packs: a slow
@@ -159,18 +191,38 @@ async function planFetch(
       };
     }
     // Else the cover, one stored pack of what the advertised refs reach, and the packs listed since
-    // (cover-ops.ts): never a pack the engine builds for this clone alone.
+    // (cover-ops.ts), or when those don't stream, a tail the engine builds beyond it: what the
+    // pushes since brought, never the whole clone's pack.
     const now = Date.now();
     const c = context.storage.transactionSync(() =>
       CoverOps.covered(sql, packs, head.wants, now),
     );
-    if (c !== undefined) {
-      clonePath(`streamed from the cover, not the stored packs: ${declined}`);
+    // A tail is built from exactly the packs the engine's build of this clone would read
+    // (packsFor, as `grant`), by the same walk: it can send nothing that build wouldn't (rev-auth).
+    const served = c;
+    if (served !== undefined) {
+      clonePath(
+        `streamed from the cover${served.tail === undefined ? "" : " and a tail beyond it"}, not the stored packs: ${declined}`,
+      );
       // The next cover, asked while this one serves: queued, started by the repository's alarm.
-      if (CoverOps.renewDue(sql, c)) CoverOps.ask(context, now, head.wants);
-      return {
+      if (CoverOps.renewDue(sql, served))
+        CoverOps.ask(context, now, head.wants);
+      const stream = {
         stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
-        ...(await CoverOps.concatOf(context, forId, packs, c)),
+        ...(await CoverOps.concatOf(context, forId, packs, served)),
+      };
+      if (served.tail === undefined) return stream;
+      return {
+        ...stream,
+        tail: {
+          request: {
+            ...(await grant()),
+            wants: [...head.wants],
+            haves: [...served.tail.haves],
+            exclude: [...served.tail.exclude],
+          },
+          fallback: await engineCall([]),
+        },
       };
     }
     // None: one is asked for, so the clones after this one stream it. A caller that takes lines
@@ -277,34 +329,7 @@ async function planFetch(
   // No refusal at plan time: the packs' summed bytes count an object once per pack that holds it
   // (covers beside what they cover), 4.3 GiB for a 491 MiB clone of githost/githost. A flight has
   // no size ceiling of its own (flight-bounds.ts PIECE_BYTES); the engine's disk bounds it.
-  const engine: UploadPackHead = {
-    ...(await grant()),
-    tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),
-    deepenNot: deepenNot.oids,
-    protocol: head.protocol,
-    ...(readable === undefined ? {} : { readable }),
-    // What the build weighs in a reader's admission (engine-reader.ts): a clone (no haves) sends
-    // about every object, so it weighs the repository's count; a fetch with haves walks and sends
-    // only what's past them, so it weighs the base alone (eng-load, 2026-12-16: the walk and the
-    // count scale with the fetch; the repository shows only as mmapped, reclaimable pages). The
-    // engine's own gate is the bound when this is wrong.
-    ...(head.haves.length === 0 ? { objects: objectsOf(packs) } : {}),
-  };
-  const network = ForksSql.selectNetwork(sql);
-  return {
-    engine,
-    // A flight's follow outlives the call's 10-minute grant (cover-flight.md, "A follow past ten
-    // minutes"): its own, accepted only by /flight/follow and only for this repository's flights,
-    // which the engine looks up by the grant's repo. Only for a reader nothing is judged for
-    // (readable) and no fork's packs are lent to: any flight here holds only what it may read.
-    ...(readable === undefined && keys.length === 0
-      ? { follow: await grant("follow") }
-      : {}),
-    affinity:
-      network === undefined
-        ? storageKey(context.entity.repoId)
-        : "n" + String(network),
-  };
+  return await engineCall(deepenNot.oids);
 }
 
 /**
