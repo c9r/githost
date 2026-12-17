@@ -74,6 +74,24 @@ const TENANT_ROUTES: readonly Route[] = [
     summary:
       "A batch of ≤100 events from one stream, applied in one transaction. Answers {acked, refused} or {resendFrom}. Recipients are computed here; the send runs on the next alarm turn.",
   },
+  {
+    aspect: "ingest",
+    method: "GET",
+    path: "/ingest/refused",
+    accepts: [service(["api"], "admin")],
+    subrequests: 0,
+    summary:
+      "The events this Tenant refused and keeps, oldest first, each whole (?after=<next>&limit=≤100): {refused: [{stream, seq, type, refused_at, event}], next}. A site administrator's, through api.",
+  },
+  {
+    aspect: "ingest",
+    method: "POST",
+    path: "/ingest/replay",
+    accepts: [service(["api"], "admin")],
+    subrequests: 0,
+    summary:
+      "{stream: {kind, id}, seq}: a refused event applied again, as delivered now (an authority event that throws denies its agent, as on delivery). {applied: true} forgets it; {applied: false, why} keeps it. 404 not-refused. A site administrator's, through api.",
+  },
   // directory
   {
     aspect: "directory",
@@ -205,7 +223,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: KEY_REPOS + 1,
     summary:
-      "The saved keys an agent has, at its home (?after=<repoId>): Reach.AgentKeyUses, by repository, from each one's keys object (at most 8 a page), named by the directory, with whether the reader may take them away. For the agent, its chain or the Tenant's owners, on a full credential. 503 rather than leave a repository out.",
+      "The saved keys an agent has, at its home (?after=<repoId>): Reach.AgentKeyUses, by repository, from each one's keys object (at most 8 a page), each key with when the agent last used it; the repositories and who gave each key named by the directory (1), with whether the reader may take them away. For the agent, its chain or the Tenant's owners, on a full credential. 503 rather than leave a repository out.",
   },
   {
     aspect: "reach",
@@ -287,15 +305,6 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The org's teams by id, paged, each with its member count, and the total (a trigger-kept count).",
-  },
-  {
-    aspect: "reach",
-    method: "POST",
-    path: "/reach/together",
-    accepts: [service(["repo"], "authorize")],
-    subrequests: 0,
-    summary:
-      "{accounts: [a, b]} to whether one repository here gave each a role (its owner's, an organization's owner's, a team's or a direct grant; never public or base read), and the other Tenants each stands in when homed here (≤200): an Inbox's check of who may message whom across owners.",
   },
   {
     aspect: "reach",

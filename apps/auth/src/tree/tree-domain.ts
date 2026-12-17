@@ -42,7 +42,7 @@ async function postRechain(
   return new Response(null, { status: 204 });
 }
 
-/** POST /tree/narrow: the creator's grant narrowed; this agent keeps what lies within it. */
+/** POST /tree/narrow: a person chose the creator's grant; this agent keeps what lies within it. */
 async function postNarrow(
   access: Account.ContextAccess,
   request: Request,

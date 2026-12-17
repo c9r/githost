@@ -27,6 +27,11 @@ interface JobsJob {
   readonly secrets: { readonly [name: string]: string };
   /** It has every secret its run may have, since the file doesn't say which it uses. */
   readonly allSecrets: boolean;
+  /**
+   * The Container size its `runs-on` names, undefined for the default. Its object starts the Container
+   * at that size and takes it off before its runner sees the job.
+   */
+  readonly instance: Plan.Instance | undefined;
   readonly githubToken: string;
   /**
    * The saved keys it may use, by stand-in (the keys object's JobAnswer): its object takes them off before

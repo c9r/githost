@@ -1203,9 +1203,17 @@ function isRoot(
   );
 }
 
+/** selectRootsAmong's statement: the ids, a JSON array, as its one parameter. */
+const rootsAmongSql = (queries: readonly string[]): string =>
+  `SELECT DISTINCT j.value AS oid FROM json_each(?) j WHERE ${queries
+    .map((q) => `EXISTS (SELECT 1 FROM (${q}) r WHERE r.oid = j.value)`)
+    .join(" OR ")}`;
+
 /**
- * Which of `oids` a root query's rows are at: one statement for all of them, each query read once
- * (a fetch's wants can be every ref, or thousands of blobs).
+ * Which of `oids` a root query's rows are at: one statement for all of them, each query asked per id.
+ * SQLite folds each query into its probe, so a root table indexed on the column it selects (refs,
+ * kept tips and pulls are, on every root column) answers by index: the cost is the ids asked,
+ * never the repository's every ref. A query over an unindexed column is read once per id.
  */
 function selectRootsAmong(
   sql: SqlStorage,
@@ -1213,15 +1221,9 @@ function selectRootsAmong(
   oids: readonly string[],
 ): Set<string> {
   if (oids.length === 0 || queries.length === 0) return new Set();
-  const among = queries
-    .map((q) => `j.value IN (SELECT r.oid FROM (${q}) r)`)
-    .join(" OR ");
   return new Set(
     sql
-      .exec<{ oid: string }>(
-        `SELECT DISTINCT j.value AS oid FROM json_each(?) j WHERE ${among}`,
-        JSON.stringify(oids),
-      )
+      .exec<{ oid: string }>(rootsAmongSql(queries), JSON.stringify(oids))
       .toArray()
       .map((r) => r.oid),
   );
@@ -1683,6 +1685,7 @@ export type {
 };
 export {
   isRoot,
+  rootsAmongSql,
   selectRootsAmong,
   COLLECT_GRACE_MS,
   REPACKED,

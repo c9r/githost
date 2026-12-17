@@ -2039,6 +2039,7 @@ describe("RepoService, a clone whose cover the packs since don't stream from", (
     const asked: TailRequest[] = [];
     const uploads: unknown[] = [];
     let refuse = false;
+    let unanswered = false;
     // As the engine's answer came: in chunks, never joined.
     const TAIL = [new Uint8Array(30), new Uint8Array(10)];
     const engine: EnginePort = {
@@ -2072,7 +2073,11 @@ describe("RepoService, a clone whose cover the packs since don't stream from", (
         concat: (_, req, tail) => {
           concats.push(req);
           tails.push(tail);
-          return Promise.resolve(streamOf("PACK the cover and its tail"));
+          return unanswered
+            ? Promise.reject(
+                new Error("no answer to a concat with a tail in 30000 ms"),
+              )
+            : Promise.resolve(streamOf("PACK the cover and its tail"));
         },
       },
     };
@@ -2099,6 +2104,16 @@ describe("RepoService, a clone whose cover the packs since don't stream from", (
     expect(await refused.rest()).toBe("PACK the engine's");
     expect(uploads).toHaveLength(1);
     expect(concats).toHaveLength(1);
+
+    // The tail had, but the concat never answering (past its deadline): the engine's build too.
+    refuse = false;
+    unanswered = true;
+    const late = answerReader(await relayed(978, engine, head));
+    expect(await late.line()).toEqual({ stream: NEGOTIATED });
+    expect(await late.line()).toEqual({ pack: true });
+    expect(await late.rest()).toBe("PACK the engine's");
+    expect(uploads).toHaveLength(2);
+    expect(concats).toHaveLength(2);
   });
 });
 

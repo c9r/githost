@@ -12,7 +12,7 @@ import type { Kind } from "../lib/api";
 import { eventsPage, type EventsPage } from "../lib/events/read";
 import { feedRows, ownersIn } from "../lib/feedrows";
 import { leftOut } from "../lib/reviews/read";
-import { accountPath, agentShown, orgPath, plural, repoPath } from "../lib/format";
+import { accountPath, agentShown, orgPath, ownerObvious, plural, repoPath } from "../lib/format";
 
 // The newest 50, live; `?before=<cursor>` the page older than one (on the merged reads: 3 calls
 // either way, lib/events/read.ts), not live: Older pages back through the feed's 90 days, Newest
@@ -35,30 +35,40 @@ const owners = ownersIn(page.events);
 // What the feed shows: a pull request's own ref and a merge's push fold into their acts
 // (lib/feedrows.ts), so the side counts them once.
 const shownEvents = feedRows(page.events).flatMap((r) => ("one" in r ? [r.one] : r.run));
-const who = new Map<string, { kind: Kind; n: number; at: number }>();
+const who = new Map<string, { kind: Kind; n: number; at: number; repos: Set<string> }>();
 const where = new Map<string, number>();
 for (const e of shownEvents) {
-  const w = who.get(e.agent) ?? { kind: e.kind, n: 0, at: 0 };
+  const w = who.get(e.agent) ?? { kind: e.kind, n: 0, at: 0, repos: new Set<string>() };
   w.n++;
+  w.repos.add(e.repo);
   w.at = Math.max(w.at, e.at);
   who.set(e.agent, w);
   where.set(e.repo, (where.get(e.repo) ?? 0) + 1);
 }
 const people = [...who].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]));
+// Whom each agent acts for, said only where it isn't obvious: not when each of its events here is
+// in that owner's repositories, nor for the viewer's own agents (lib/format.ts ownerObvious).
+const saidFor = (name: string, repos: ReadonlySet<string>): string | undefined => {
+  const o = owners.get(name);
+  if (o === undefined) return undefined;
+  const obvious = [...repos].every((r) => ownerObvious(o, r, Astro.locals.me));
+  return obvious ? undefined : o;
+};
+const forOf = new Map(people.map(([name, w]) => [name, saidFor(name, w.repos)]));
 const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 ---
 <Layout title="Activity" section="activity">
-  <PageHeader title="Activity"><Fragment slot="description">What users and agents did in the repositories you can see, newest first.</Fragment></PageHeader>
+  <PageHeader title="Activity"><Fragment slot="description">What people and agents did in the repositories you can see, newest first.</Fragment></PageHeader>
   {leftOut(page.omitted) !== null && <p class="hint">{leftOut(page.omitted)}</p>}
   <div class="act">
     <section aria-labelledby="feed-h" class="act-feed">
       <h2 id="feed-h" class="sr-only">Events</h2>
-      <ActivityFeed client:load live={before === null} src="/-/read/events" initial={page.events} cursor={page.tail ?? ""} />
+      <ActivityFeed client:load viewer={Astro.locals.me === null ? null : { name: Astro.locals.me.name, kind: Astro.locals.me.kind }} live={before === null} src="/-/read/events" initial={page.events} cursor={page.tail ?? ""} />
       <Pagination label="Activity pages" newest={before !== null ? "/activity" : undefined} older={olderHref} />
     </section>
     {people.length > 0 && (
       <aside class="act-side" aria-labelledby="who-h">
-        <h2 id="who-h" class="act-h">Users and agents</h2>
+        <h2 id="who-h" class="act-h">People and agents</h2>
         <p class="act-sub">{before !== null ? `In these ${plural(shownEvents.length, "event")}` : `In the latest ${plural(shownEvents.length, "event")}`}</p>
         <ul class="act-who">
           {people.map(([name, w]) => (
@@ -66,7 +76,7 @@ const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
               <IdentityMark name={name} kind={w.kind} size={24} />
               <span class="act-name">
                 <a href={accountPath(name, w.kind)} title={name}>{agentShown(name, owners.get(name))}</a>{w.kind === "agent" && <span class="sr-only"> (agent)</span>}
-                {owners.get(name) && <span class="act-for">for <a href={orgPath(owners.get(name)!)}>{owners.get(name)}</a></span>}
+                {forOf.get(name) !== undefined && <span class="act-for">for <a href={orgPath(forOf.get(name) ?? "")}>{forOf.get(name)}</a></span>}
               </span>
               <span class="act-n">{w.n}</span>
             </li>

@@ -34,6 +34,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import * as AgentKeys from "./agent-keys.ts";
 import type { EngineEnv } from "./cloudflare.ts";
+import type * as Plan from "./plan.ts";
 import {
   readyOrRefused,
   resumeContainer,
@@ -46,6 +47,7 @@ import { type EgressJob, RUNNER_EGRESS_HOST } from "./runner-egress.ts";
 import {
   JOB_LIMIT_MS,
   RUNNER_IDLE_MS,
+  instanceOf,
   jobStart,
   runnerSecret,
 } from "./runner-start.ts";
@@ -221,10 +223,10 @@ export class JobDomain extends DurableObject<EngineEnv> {
     const { kv } = this.ctx.storage;
     try {
       const keys = await this.keysOf(body);
-      await this.ready(keys);
+      await this.ready(keys, instanceOf(body["instance"]));
       // Stopped while it started: it's given nothing.
       if (this.state() === undefined) {
-        const { keys: _listed, ...job } = body;
+        const { keys: _listed, instance: _size, ...job } = body;
         const res = await this.send("/job", {
           ...job,
           secrets: withStandIns(body["secrets"], keys),
@@ -330,10 +332,17 @@ export class JobDomain extends DurableObject<EngineEnv> {
   }
 
   /** The Container up and answering. The native runner is taken to be. */
-  private async ready(keys: AgentKeys.AgentKeys): Promise<void> {
+  private async ready(
+    keys: AgentKeys.AgentKeys,
+    instance: Plan.Instance | undefined,
+  ): Promise<void> {
     const { container } = this.ctx;
     if (container !== undefined)
-      await readyOrRefused(this.starts, container, this.plan(container, keys));
+      await readyOrRefused(
+        this.starts,
+        container,
+        this.plan(container, keys, instance),
+      );
   }
 
   /** One call to the runner, which is up. */
@@ -367,6 +376,7 @@ export class JobDomain extends DurableObject<EngineEnv> {
   private plan(
     container: Container,
     keys: AgentKeys.AgentKeys,
+    instance: Plan.Instance | undefined,
   ): StartPlan<Fetcher> {
     return {
       name: "JobDomain",
@@ -401,6 +411,7 @@ export class JobDomain extends DurableObject<EngineEnv> {
           image: container.images["runner"],
           secret: this.env.RUNNER_SECRET,
           door: this.door(),
+          instance,
           env: trustOf(keys),
         });
       },

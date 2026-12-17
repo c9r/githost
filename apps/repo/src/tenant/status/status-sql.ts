@@ -41,14 +41,14 @@ type StatusRow = {
  * (account, session), so every read of a status says whether the session it was said in is live.
  */
 const SESSION_NOW =
-  "(SELECT json_object('moment', t.moment, 'why', t.why, 'until', t.until, 'detail', t.detail, 'at', t.at) " +
+  "(SELECT json_object('moment', t.moment, 'why', t.why, 'until', t.until, 'detail', t.detail, 'by', t.by_id, 'at', t.at) " +
   "FROM timeline_session t INDEXED BY timeline_session_of WHERE t.account_id = status.agent_id " +
   "AND t.session = status.session ORDER BY t.at DESC, t.seq DESC LIMIT 1) AS sessionNow";
 
 /** The agent's newest session moment, whichever session: one seek of the index on (account, at). */
 const AGENT_NOW =
   "(SELECT json_object('session', t.session, 'moment', t.moment, 'why', t.why, 'until', t.until, " +
-  "'detail', t.detail, 'at', t.at) " +
+  "'detail', t.detail, 'by', t.by_id, 'at', t.at) " +
   "FROM timeline_session t INDEXED BY timeline_session_at WHERE t.account_id = status.agent_id " +
   "ORDER BY t.at DESC, t.seq DESC LIMIT 1) AS agentNow";
 
