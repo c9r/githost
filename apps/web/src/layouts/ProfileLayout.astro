@@ -41,7 +41,8 @@ interface Props {
   tabs: UnderlineItem[];
 }
 const { login, kind, name, owner, person, bio, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
-const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : "Agent";
+// `unknown`: an imported identity's page (a placeholder for someone from before githost), never an agent's.
+const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : kind === "unknown" ? "Imported" : "Agent";
 ---
 <Layout title={title ?? login} section={section}>
   <div class="profile">

@@ -403,6 +403,7 @@ const WHO: Account.WhoAmI = {
     createdAt: 1,
     revokedAt: null,
     retiredAt: null,
+    placeholder: false,
   },
   session: {
     id: "0123456789abcdef0123",
