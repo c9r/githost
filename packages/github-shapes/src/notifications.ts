@@ -425,6 +425,9 @@ export const REASONS = {
   key_ask: { github: false, tier: "ready_for_you", addressed: true, settle: "ask", told: false },
   invitation: { github: true, tier: "ready_for_you", addressed: false, settle: "ask", told: false },
   budget: { github: false, tier: "ready_for_you", addressed: false, settle: "ask", told: false },
+  // The account's own news: an agent stopped or failed, a plan's notice, a database near its cap.
+  // Each is the person's to act on, and an agent that made agents wakes for its report's failure.
+  account: { github: false, tier: "ready_for_you", addressed: false, settle: "file", told: false },
   watch_done: { github: false, tier: "ready_for_you", addressed: false, settle: "ask", told: false },
   delegated: { github: false, tier: "ready_for_you", addressed: true, settle: "ask", told: true },
   review_requested: { github: true, tier: "ready_for_you", addressed: true, settle: "ask", told: true },
@@ -445,7 +448,6 @@ export const REASONS = {
   state_change: { github: true, tier: "in_it", addressed: false, settle: "file", told: true },
   manual: { github: true, tier: "in_it", addressed: false, settle: "file", told: false },
   author: { github: true, tier: "in_it", addressed: false, settle: "file", told: false },
-  account: { github: false, tier: "machinery", addressed: false, settle: "file", told: false },
 } as const satisfies Readonly<Record<string, ReasonProps>>;
 
 /** A notification reason: one of REASONS. */
