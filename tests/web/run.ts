@@ -5907,7 +5907,7 @@ jobs:
           .find((li) => li.includes("Reading the ferry")) ?? "";
       expect(
         !agents.html.includes(">With something open<") &&
-          rowOfGuide.includes("Review requested") &&
+          rowOfGuide.includes("Ready for your review") &&
           rowOfGuide.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
           rowOfGuide.includes(">Ferry times</a>") &&
           !rowOfGuide.includes("Drawing the") &&
