@@ -602,16 +602,22 @@ const statusSince: Tool = {
     const since = s.acted.flatMap((e) => {
       const r = repos.get(e.repoId);
       if (r === undefined) return [];
+      const about = e.subject?.kind;
       const id = e.subject?.id;
-      const n = id !== undefined && /^[1-9]\d*$/.test(id) ? Number(id) : null;
+      // Only an issue's or a pull request's number is one: the plugin names it "issue #n".
+      const numbered = about === "issue" || about === "pull";
+      const n =
+        numbered && id !== undefined && /^[1-9]\d*$/.test(id)
+          ? Number(id)
+          : null;
       return [
         {
           at: iso(e.at),
           repo: r.owner + "/" + r.name,
           kind: e.kind,
-          ...(e.subject?.kind === "ref" ? { ref: id } : {}),
-          ...(n === null || e.subject?.kind === "ref" ? {} : { number: n }),
-          ...(n !== null && e.subject?.kind === "pull" ? { pull: true } : {}),
+          ...(about === "ref" ? { ref: id } : {}),
+          ...(n === null ? {} : { number: n }),
+          ...(n !== null && about === "pull" ? { pull: true } : {}),
           ...(e.title === null ? {} : { title: e.title }),
           ...(e.head === null ? {} : { head: e.head.slice(0, SHORT) }),
         },
