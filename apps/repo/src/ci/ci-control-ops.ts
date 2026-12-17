@@ -361,12 +361,14 @@ function approve(
 
 /**
  * POST /ci/runs/:id/cancel: the run is marked, and its jobs end or are told to stop. A re-run
- * still waiting to start is cancelled with it. 409 for a run that's done.
+ * still waiting to start is cancelled with it. 409 for a run that's done. `by`: who asked (null
+ * for a workflow's token), kept with the run.
  */
 function cancel(
   access: Repo.ContextAccess,
   runId: number,
   now: number,
+  by: Repo.Actor | null,
 ): Ci.RunVal {
   const { context } = access;
   const { sql } = context;
@@ -386,7 +388,7 @@ function cancel(
       WatchesOnceArm.dispatchMoved(sql, waiting.body);
     } else if (run.status === "completed")
       fail(409, "conflict", "the run has finished: there's nothing to cancel");
-    CiCancelOps.cancelRun(access, runId, now);
+    CiCancelOps.cancelRun(access, runId, now, { kind: "person", by });
     return CiRunsSql.selectRun(sql, repoId, runId) ?? run;
   });
 }

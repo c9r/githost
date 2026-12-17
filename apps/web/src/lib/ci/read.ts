@@ -106,6 +106,18 @@ export function runOf(r: Ci.RunVal, who: People): CiRun {
     run_started_at: iso(r.startedAt),
     check_suite_id: r.suiteId,
     cancel_requested: r.cancelRequested,
+    canceled:
+      r.canceled === null
+        ? null
+        : r.canceled.kind === "person"
+          ? {
+              kind: "person",
+              by:
+                r.canceled.by === null
+                  ? null
+                  : userOf(who, r.canceled.by.accountId),
+            }
+          : r.canceled,
     approved_by: approver === null ? null : { login: approver.login },
     approved_at: r.approved === null ? null : iso(r.approved.at),
     no_secrets: r.noSecrets,
@@ -160,6 +172,9 @@ const runIds = (r: Ci.RunVal): number[] => [
   r.actor.accountId,
   r.triggeringActor.accountId,
   ...(r.approved === null ? [] : [r.approved.by.accountId]),
+  ...(r.canceled?.kind === "person" && r.canceled.by !== null
+    ? [r.canceled.by.accountId]
+    : []),
 ];
 
 /** The filters the Actions tab takes, as repo's run query. */

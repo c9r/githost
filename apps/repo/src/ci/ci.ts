@@ -56,6 +56,15 @@ interface CiDispatchState {
 }
 
 /** Who approved a run that needed approval (a first-time contributor's pull), and when. */
+/**
+ * Why a run was canceled: someone asked (`by`, null for a workflow's token), a newer run of its
+ * concurrency group took its place (`run`), or the merge group it ran for went.
+ */
+type CiCancelWhy =
+  | { readonly kind: "person"; readonly by: Repo.Actor | null }
+  | { readonly kind: "replaced"; readonly run: number }
+  | { readonly kind: "group" };
+
 interface CiApproval {
   readonly by: Repo.Actor;
   readonly at: Repo.Millis;
@@ -85,6 +94,8 @@ interface RunVal extends RunRef, Repo.Versioned {
   readonly conclusion: CiConclusion | null;
   readonly suiteId: number;
   readonly cancelRequested: boolean;
+  /** Why it was canceled, where githost recorded it (runs canceled since it began to). */
+  readonly canceled: CiCancelWhy | null;
   readonly approved: CiApproval | null;
   /** Why its latest attempt's jobs get no secrets and a read-only token; null when they have both. */
   readonly noSecrets: string | null;
@@ -616,6 +627,7 @@ interface CiWorkflowDispatched {
 }
 
 export type {
+  CiCancelWhy as CancelWhy,
   CiWait as Wait,
   WorkflowState,
   CiWorkflowDispatchAsk as WorkflowDispatchAsk,
