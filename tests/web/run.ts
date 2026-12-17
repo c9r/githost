@@ -5796,7 +5796,8 @@ jobs:
       expect(first !== undefined, "no Since you were last caught up island");
       const never = await b.get(first);
       expect(
-        never.status === 200 && never.html.includes("I&#39;m caught up"),
+        never.status === 200 &&
+          /I(&#39;|')m caught up<\/button>/.test(never.html),
         `the island before she's ever caught up: ${never.status}`,
       );
       const stand = await api<{ id: number }>(
@@ -10110,6 +10111,135 @@ jobs:
     },
   );
 
+  // What agents spent on a repository's issues (program #389), at its worst case: Standing's island
+  // (components/standing/Spent.astro) and the issue's (IssueSpent.astro) read the Repo's rows, ask
+  // auth once per owner of the agents that spent, and name the agents, so two owners' agents spend on
+  // one issue: ada's own, and one of an organization she owns, so she reads both budgets. Each starts
+  // a session on its owner's runner with the issue as its goal and reports usage on that session's
+  // token, as githostd's plugin does; auth tells the issue's Repo. Its own runners and agents: the
+  // check above removes its runner.
+  await check(
+    "what the agents spent: two owners' agents report usage on an issue, and Standing's and the issue's islands show it",
+    async () => {
+      // The issue's repository is neither owner's: the Repo asks whether each agent reads there as
+      // its grant stands, with no seal, and an organization's agent on its own organization's
+      // repository is refused there (apps/repo/src/repo/can.ts canNow, `owned`), so its spend is
+      // counted as not said.
+      const repo = "acceptance/ledger";
+      await api("POST", "/acceptance/repos", {
+        body: { name: "ledger", writers: [], readers: [] },
+      });
+      await api("POST", "/api/orgs", {
+        body: { login: "tally", owners: ["ada"] },
+      });
+      const issue = await api<Issue>("POST", `/api/v3/repos/${repo}/issues`, {
+        body: { title: "Reconcile the ledger" },
+      });
+      /** `name`, an agent of `owner` (ada's, or tally's), spends `usd` on the issue. */
+      const spend = async (
+        owner: "/api/v3/user" | "/api/v3/orgs/tally",
+        name: string,
+        usd: number,
+      ): Promise<void> => {
+        const runner = await api<{ id: string; token: string }>(
+          "POST",
+          `${owner}/runners`,
+          { body: { name: `${name} box`, capacity: 1 } },
+        );
+        const made = await api<{ login: string; token: string }>(
+          "POST",
+          `${owner}/agents`,
+          { body: { name } },
+        );
+        // ada's own agent is granted at once; tally's is invited, and ada answers for it as the
+        // organization's owner.
+        const agent = encodeURIComponent(made.login);
+        const invitation = await api<{ id: number } | null>(
+          "PUT",
+          `/api/v3/repos/${repo}/collaborators/${agent}`,
+          { body: { permission: "pull" } },
+        );
+        if (invitation !== null)
+          await api(
+            "PATCH",
+            `/api/v3/users/${agent}/repository_invitations/${invitation.id}`,
+          );
+        const started = await api<{ id: string }>(
+          "POST",
+          `/api/v3/users/${agent}/sessions`,
+          {
+            body: {
+              runner: runner.id,
+              goal: { repo, number: issue.number },
+            },
+          },
+        );
+        // The runner hears of the session once its job is queued, after the start answers.
+        const { token } = await until(
+          () =>
+            api<{ token: string }>(
+              "POST",
+              `/api/runner/sessions/${started.id}/token`,
+              { auth: `Bearer ${runner.token}` },
+            ),
+          (t) => t.token !== "",
+          `${made.login}'s session token`,
+        );
+        await api("POST", `/api/v3/user/sessions/${started.id}/usage`, {
+          auth: `Bearer ${token}`,
+          body: {
+            turns: [
+              {
+                turn: "t1",
+                state: "idle",
+                at: new Date().toISOString(),
+                cost_usd: usd,
+              },
+            ],
+          },
+        });
+      };
+      await spend("/api/v3/user", "tally-ada", 1.25);
+      await spend("/api/v3/orgs/tally", "clerk", 2.5);
+      /** The island `name`'s URL, as page `path` asks for it. */
+      const islandOf = async (path: string, name: string): Promise<string> => {
+        const page = await b.get(path);
+        expect(page.status === 200, `${path}: ${page.status}`);
+        return must(
+          new RegExp(`fetch\\("(/_server-islands/${name}\\?[^"]+)"`).exec(
+            page.html,
+          )?.[1],
+          `${path}'s ${name} island`,
+        );
+      };
+      // auth tells the Repo from its queue, after the report answers.
+      const spentAt = await islandOf(`/${repo}/standing`, "Spent");
+      const spent = await until(
+        () => b.get(spentAt),
+        (r) => r.status === 200 && shows(r.html, "$3.75"),
+        "Standing's Spent island",
+      );
+      expect(
+        shows(spent.html, "Reconcile the ledger") &&
+          shows(spent.html, "and 1 other") &&
+          !shows(spent.html, "of what you can see"),
+        "Spent doesn't show both owners' agents on the issue",
+      );
+      const side = await b.get(
+        await islandOf(`/${repo}/issues/${issue.number}`, "IssueSpent"),
+      );
+      expect(
+        side.status === 200 &&
+          shows(side.html, "Spent on this") &&
+          ["$3.75", "$2.50", "$1.25", "tally-ada", "clerk"].every((t) =>
+            shows(side.html, t),
+          ) &&
+          !shows(side.html, "not shown"),
+        `IssueSpent: ${side.status}, doesn't show both agents' shares`,
+      );
+    },
+  );
+
   // GitHub's Projects v2 on the web (program projects/design/projects-ux/VIEWS.md), read-only: an
   // org's Project with drafts and issues from two of its repositories, some with a Status, a board
   // view beside its first table view; more drafts in one column than a cell's first page, so Load
@@ -10484,6 +10614,47 @@ jobs:
             "Set Status to In Progress on “Sketch the onboarding”.",
           ),
         "op=set didn't set Status",
+      );
+      // The roadmap: a Target date drawn on the view's roadmap, and moved by the dates popover's
+      // post (op=set with the date field's value), each in budget and axe-clean.
+      const target = await api<{ id: number }>("POST", `${rest}/fields`, {
+        body: { name: "Target", data_type: "date" },
+      });
+      await api("PATCH", `${rest}/items/${sketch}`, {
+        body: { fields: [{ id: target.id, value: "2027-01-15" }] },
+      });
+      const roadPath = `${boardPath}?${new URLSearchParams({ layout: "roadmap", target: String(target.id), at: "2027-01-01" }).toString()}`;
+      const road = await b.get(roadPath);
+      expect(
+        road.status === 200 &&
+          /class="[^"]*rm-bar[^"]*"[^>]*data-item="\d+"/.test(road.html) &&
+          shows(road.html, "Sketch the onboarding") &&
+          shows(road.html, "Set dates: Sketch the onboarding") === false,
+        `the roadmap: ${road.status}`,
+      );
+      inBudget(roadPath, road);
+      v = await audit(roadPath, road.html);
+      expect(v.length === 0, v.join("\n    "));
+      const redated = await write({
+        op: "set",
+        item: String(sketch),
+        // The popover's own expect: the Target set above moved the item on.
+        expect: must(
+          new RegExp(
+            `name="item" value="${sketch}"[^>]*>\\s*<input[^>]*name="expect" value="(\\d+)"`,
+          ).exec(road.html)?.[1],
+          "the dates popover's expect",
+        ),
+        [`value:${target.id}`]: "2027-02-01",
+      });
+      const dated = await api<{ fields?: unknown }>(
+        "GET",
+        `${rest}/items/${sketch}?fields=${target.id}`,
+      );
+      expect(
+        shows(redated.html, "Set Target") &&
+          JSON.stringify(dated).includes("2027-02-01"),
+        `the roadmap's date set didn't take: ${JSON.stringify(dated).slice(0, 300)}`,
       );
       // op=add: a draft by its title, in the column it was added in.
       const added = await write({
