@@ -511,7 +511,7 @@ const ENGINE: readonly Row[] = [
     "authorization",
     "index.ts:433",
     "/internal/ answers 404 on the public route.",
-    "apps/engine/src/index.ts:239",
+    "apps/engine/src/index.ts:243",
     "same",
     "",
   ),
