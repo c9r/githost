@@ -286,10 +286,21 @@ function concatenated(
 ): ReadableStream<Uint8Array> {
   const hash = new crypto.DigestStream("SHA-1");
   const hashing = hash.getWriter();
-  const header = packHeader(objects + (tail?.objects ?? 0));
+  const all = objects + (tail?.objects ?? 0);
+  const header = packHeader(all);
   let tailed = 0;
   let i = 0;
   let cur: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  // One line when it ends, however it ends: a clone stream's end is logged nowhere else.
+  const started = Date.now();
+  let sent = header.byteLength;
+  const first = keys[0];
+  const what = `concat ${typeof first === "string" ? first : (first?.prefix ?? "?")}${keys.length > 1 ? ` and ${String(keys.length - 1)} more` : ""}${tail === undefined ? "" : `, a tail of ${String(tail.objects)} objects`}`;
+  const ended = (how: string): void => {
+    console.log(
+      `${what}: ${how} after ${String(sent)} bytes of ${String(all)} objects, in ${String(Date.now() - started)} ms`,
+    );
+  };
   return new ReadableStream<Uint8Array>(
     {
       async start(c) {
@@ -297,40 +308,53 @@ function concatenated(
         await hashing.write(header);
       },
       async pull(c) {
-        for (;;) {
-          if (cur === undefined) {
-            const key = keys[i++];
-            const entry =
-              key === undefined ? tail?.entries[tailed++] : undefined;
-            if (entry !== undefined) {
-              // The tail's entries, after every pack's, chunk by chunk as they came.
-              await hashing.write(entry);
-              c.enqueue(entry);
-              return;
+        try {
+          for (;;) {
+            if (cur === undefined) {
+              const key = keys[i++];
+              const entry =
+                key === undefined ? tail?.entries[tailed++] : undefined;
+              if (entry !== undefined) {
+                // The tail's entries, after every pack's, chunk by chunk as they came.
+                await hashing.write(entry);
+                sent += entry.byteLength;
+                c.enqueue(entry);
+                return;
+              }
+              if (key === undefined) {
+                await hashing.close();
+                const trailer = new Uint8Array(await hash.digest);
+                sent += trailer.byteLength;
+                c.enqueue(trailer);
+                ended("ended");
+                return c.close();
+              }
+              cur = (
+                typeof key === "string"
+                  ? readEntries(packs, key)
+                  : readPartedEntries(packs, key.prefix, key.parts, key.total)
+              ).getReader();
             }
-            if (key === undefined) {
-              await hashing.close();
-              c.enqueue(new Uint8Array(await hash.digest));
-              return c.close();
+            const { done, value } = await cur.read();
+            if (done) {
+              cur = undefined;
+              continue;
             }
-            cur = (
-              typeof key === "string"
-                ? readEntries(packs, key)
-                : readPartedEntries(packs, key.prefix, key.parts, key.total)
-            ).getReader();
+            // Hashed before it's handed on, so the hash never reads bytes the stream has let go of.
+            await hashing.write(value);
+            sent += value.byteLength;
+            c.enqueue(value);
+            return;
           }
-          const { done, value } = await cur.read();
-          if (done) {
-            cur = undefined;
-            continue;
-          }
-          // Hashed before it's handed on, so the hash never reads bytes the stream has let go of.
-          await hashing.write(value);
-          c.enqueue(value);
-          return;
+        } catch (e) {
+          ended(`failed (${e instanceof Error ? e.message : String(e)})`);
+          throw e;
         }
       },
       async cancel(reason) {
+        ended(
+          `cancelled (${reason instanceof Error ? reason.message : String(reason)})`,
+        );
         await cur?.cancel(reason);
         await hashing.abort(reason).catch(() => undefined);
       },

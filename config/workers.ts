@@ -98,6 +98,7 @@ const edge = (
 
 /**
  * The DAG (system-design.md, "No router Worker"): web → git; {web, api, mcp, git} → {auth, repo};
+ * api → engine (the scheduled backup, for a site administrator);
  * auth → repo; repo → {hooks, engine}; hooks and engine → nothing in the platform. web receives the
  * instance's host and hands git's infix paths to git unchanged; no Worker binds anything only
  * locally.
@@ -130,9 +131,12 @@ export const WORKERS: readonly WorkerSpec[] = [
     // The acceptance interface is the local serve's alone.
     local: ["/acceptance/agents", "/acceptance/repos", "/acceptance/repos/*"],
     // KeysDomain: the engine's questions about saved keys come in here (/api/runner/keys, …/keys/use).
+    // engine: a site administrator's look at the scheduled backup, and its start (GET and POST
+    // /api/admin/backup → EngineService /backup).
     binds: [
       edge("auth", ["AccountDomain"]),
       edge("repo", [...REPO_DOMAINS, "KeysDomain"]),
+      edge("engine"),
     ],
     // /api/instance answers `version`: the commit the instance was deployed from.
     version: true,

@@ -11,10 +11,19 @@
 // parts for one past PART_BYTES), and drop a write in parts it started. It can't delete or list
 // anything, and the bucket's own locks still refuse an overwrite under backups/ and packs/.
 //
+// At the end of its run the Container says what it did, at POST /report (REPORT_PATH): checked here
+// (lib's parseReport, at most REPORT_MAX_BYTES) and kept by BackupDomain with the run, where only a site
+// administrator reads it (api's GET /api/admin/backup), since it names repositories. One subrequest.
+//
 // At most two subrequests a request: the call itself (to the origin, both ways streamed, a redirect
 // handed back and never followed; or one R2 call, its body streamed at its stated length), and, when it
 // was accepted, telling BackupDomain, which keeps the Container from being stopped as idle while it
 // works (backup-domain.ts IDLE_MS).
+import {
+  REPORT_MAX_BYTES,
+  parseReport,
+  type BackupReportBody,
+} from "@githost/lib/backup-run";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 
@@ -28,6 +37,9 @@ const HEADERS = [
   "content-type",
   "user-agent",
 ] as const;
+
+/** Where the run's report goes, on githost.internal (scripts/backup-scheduled.ts). */
+const REPORT_PATH = "/report";
 
 /** Where the bucket is, on githost.internal: `/bucket/<host>/<key>` (scripts/backup-upload.ts bindingTarget). */
 const BUCKET_PATH = "/bucket/";
@@ -218,6 +230,36 @@ async function bucketCall(
 }
 
 /** Tell the Container's object that it was heard. It never costs the backup its answer. */
+/** POST /report: the run's report, checked and kept (one call to BackupDomain); 400 or 413 for anything else. */
+async function reportCall(
+  req: Request,
+  report: (body: BackupReportBody) => Promise<void>,
+): Promise<Response> {
+  if (req.method !== "POST") return refuse(req, "the report is a POST", 405);
+  const stated = Number(req.headers.get("content-length") ?? "");
+  if (!Number.isSafeInteger(stated) || stated < 0 || stated > REPORT_MAX_BYTES)
+    return refuse(
+      req,
+      `a report states its content-length, at most ${String(REPORT_MAX_BYTES)} bytes`,
+      413,
+    );
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await req.text());
+  } catch {
+    parsed = undefined;
+  }
+  const body = parseReport(parsed);
+  if (body === undefined)
+    return refuse(
+      req,
+      "a report is {sha, accounts, done, failed: [{what, error}], uploaded, stopped}",
+      400,
+    );
+  await report(body);
+  return new Response(null, { status: 204 });
+}
+
 async function said(heard: Promise<void>): Promise<void> {
   try {
     await heard;
@@ -243,12 +285,15 @@ async function backupEgress(
     mint: () => Promise<string>;
     bucket: BackupBucket;
     heard: () => Promise<void>;
+    /** Keep the run's report with the run (BackupDomain.report). */
+    report: (body: BackupReportBody) => Promise<void>;
     send: (req: Request) => Promise<Response>;
   },
 ): Promise<Response> {
   const url = new URL(req.url);
   if (!to.run || url.hostname !== BACKUP_EGRESS_HOST)
     return refuse(req, "githost.internal answers only the backup's Container");
+  if (url.pathname === REPORT_PATH) return await reportCall(req, to.report);
   if (url.pathname.startsWith(BUCKET_PATH)) {
     const answer = await bucketCall(req, url, to.bucket, to.host);
     if (answer.ok && req.method !== "GET" && req.method !== "HEAD")
@@ -284,7 +329,41 @@ async function backupEgress(
     }),
   );
   if (answer.ok) await said(to.heard());
-  return answer;
+  return witnessed(answer);
+}
+
+/**
+ * The header the egress states, beside api's RFC 9530 `Content-Digest`, the digest of the body as
+ * it reached this Worker: `sha-256=:…:`, in the same form. Three answers have reached the Container
+ * at their full length with other content (program notebook port-backup-auth.md, "The lost start";
+ * the 09:17 run's program-history export, 2026-12-17), and backup.ts can't tell from its own end
+ * which hop changed them. Equal to api's and not to what arrived: between this Worker and the
+ * Container. Unequal to api's: before it, at the edge or in front of api.
+ */
+const EGRESS_DIGEST = "x-egress-digest";
+
+/**
+ * The answer with EGRESS_DIGEST, when api digested it: a JSON page api built whole, so holding it
+ * here costs no more than api did. Anything else (an object's bytes) streams through untouched.
+ */
+async function witnessed(answer: Response): Promise<Response> {
+  if (answer.body === null || !answer.headers.has("content-digest"))
+    return answer;
+  const bytes = await answer.arrayBuffer();
+  const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const headers = new Headers(answer.headers);
+  // The bytes held are fetch's, decoded: workerd states their length, and they carry no coding.
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  headers.set(
+    EGRESS_DIGEST,
+    "sha-256=:" + btoa(String.fromCharCode(...sum)) + ":",
+  );
+  return new Response(bytes, {
+    status: answer.status,
+    statusText: answer.statusText,
+    headers,
+  });
 }
 
 export type { BackupBucket, BucketPart };

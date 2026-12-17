@@ -394,6 +394,8 @@ void test("a page that doesn't match its digest is fetched once more, and the se
       .writeHead(200, {
         "content-type": "application/json",
         "content-digest": digestOf(good),
+        // The engine's egress got what api sent: the change came after it.
+        "x-egress-digest": digestOf(good),
       })
       .end(n === 1 ? bad : good);
   });
@@ -418,7 +420,7 @@ void test("a page that doesn't match its digest is fetched once more, and the se
   // Counts only: never the page's own bytes.
   assert.match(
     said[0] ?? "",
-    /digest .{12}… sent, .{12}… arrived; doesn't parse.*; fetching it again/,
+    /digest .{12}… sent, .{12}… arrived; doesn't parse.*; the egress got what api sent, so it changed after the egress; fetching it again/,
   );
   assert.match(
     said[1] ?? "",
@@ -430,11 +432,13 @@ void test("a page that doesn't match its digest is fetched once more, and the se
 });
 
 void test("a page that misses its digest twice fails, and a start that misses it isn't asked again", async () => {
-  const s = await serve((_n, _b, res) => {
+  const s = await serve((n, _b, res) => {
     res
       .writeHead(200, {
         "content-type": "application/json",
         "content-digest": digestOf("{}"),
+        // The egress got what arrived, not what api sent: the change came before it. The start has none.
+        ...(n <= 2 ? { "x-egress-digest": digestOf('{"a":1}') } : {}),
       })
       .end('{"a":1}');
   });
@@ -442,12 +446,12 @@ void test("a page that misses its digest twice fails, and a start that misses it
   try {
     await assert.rejects(
       client(s.base, "t").json("GET", "/api/repos/o%2Fn/export/x"),
-      /digest .* sent, .* arrived; parses, first NUL none, first invalid UTF-8 none$/,
+      /digest .{12}… sent, (.{12})… arrived; parses, first NUL none, first invalid UTF-8 none; the egress got \1…, so it changed before the egress$/,
     );
     assert.equal(s.seen.length, 2);
     await assert.rejects(
       client(s.base, "t").json("POST", "/api/repos/o%2Fn/export"),
-      /digest .* sent, .* arrived; parses, first NUL none, first invalid UTF-8 none$/,
+      /digest .* sent, .* arrived; parses, first NUL none, first invalid UTF-8 none; the egress stated none$/,
     );
     assert.equal(s.seen.length, 3);
   } finally {

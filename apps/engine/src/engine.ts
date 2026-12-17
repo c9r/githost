@@ -2349,12 +2349,14 @@ export interface EngineDomainClient {
 export interface EngineServiceClient {
   /**
    * POST /packs/concat: the pack stream; with `tail` (a whole pack from POST /tail), its entries
-   * after the packs', counted in the header: `tailBytes` longer than concatBytes says.
+   * after the packs', counted in the header: `tailBytes` longer than concatBytes says. The tail's
+   * chunks are taken out of `tail` (it's left empty) once the body holds them, so a tailed clone
+   * holds its tail once while the call waits, not twice.
    */
   concat(
     access: ServiceAccess,
     req: ConcatRequest,
-    tail?: readonly Uint8Array[],
+    tail?: Uint8Array[],
   ): Promise<ReadableStream<Uint8Array>>;
   deleteKeys(
     access: ServiceAccess,
