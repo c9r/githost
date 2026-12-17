@@ -655,6 +655,11 @@ const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
     f: AgentsF.rebuild,
     call: (sent) => CALLS["POST /agents/restore"](AgentsF.rebuild, sent),
   },
+  placeholder: {
+    f: AgentsF.placeholder,
+    call: (sent) =>
+      CALLS["POST /agents/placeholders"](AgentsF.placeholder, sent),
+  },
   list: {
     f: AgentsF.list,
     call: (sent) => CALLS["GET /agents"](AgentsF.list, sent),

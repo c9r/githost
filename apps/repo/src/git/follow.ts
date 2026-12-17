@@ -47,17 +47,70 @@ const FOLLOW_LINE_BYTES = 2 << 20;
 /** A pack's trailer: the SHA-1 of what came before it. */
 const TRAILER_BYTES = 20;
 
+/** A clone's flight's parts: `flights/<repo>/<hash>`, the engine's FLIGHT_PATH. */
+export function flightPrefix(repo: string, hash: string): string {
+  return `flights/${repo}/${hash}`;
+}
+
+/**
+ * Part n's R2 key: a flight's parts lie under its own `flights/` prefix; a cover's are lasting pack
+ * objects, under `packs/` as every stored pack is (packstore.ts packKey, concat's readStored).
+ */
+export function partKey(prefix: string, n: number): string {
+  return prefix.startsWith("flights/")
+    ? `${prefix}/${String(n)}`
+    : `packs/${prefix}/${String(n)}`;
+}
+
+/** The two shapes a follow's parts may have, each under `repo`'s own name. */
+const FLIGHT_HASH = /^[0-9a-f]{64}$/;
+const COVER_NAME =
+  /^cover-[0-9]+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Whether `prefix` names parts of `repo`'s own: its flight's, `flights/<repo>/<64 hex>`, or a
+ * cover's, `<repo>/cover-<ms>-<uuid>`. An authority boundary: a follow reads only what this says.
+ */
+export function ownPrefix(repo: string, prefix: string): boolean {
+  const flight = `flights/${repo}/`;
+  if (prefix.startsWith(flight))
+    return FLIGHT_HASH.test(prefix.slice(flight.length));
+  const cover = `${repo}/`;
+  return (
+    prefix.startsWith(cover) && COVER_NAME.test(prefix.slice(cover.length))
+  );
+}
+
 /** Why a followed pack was cut short: said to git on band 3. */
 export class FollowError extends Error {}
+
+/**
+ * A cover's follow that ended before its pack began (`once`): the engine never knew its flight, or
+ * its build failed or was cut before a byte. Nothing of the pack was said, so RepoService plans the
+ * clone again (git-service.ts), as it did before covers were followed, rather than cut it.
+ */
+export class NotFollowed extends Error {}
 
 export interface Follow {
   /** The packs bucket: parts are read from it, nothing written. */
   bucket: Pick<R2Bucket, "get">;
-  /** The repository's storage key (`r7`): its flights are under `flights/<repo>/`. */
+  /** The repository's storage key (`r7`): whose objects the follow may read, and nothing else. */
   repo: string;
+  /**
+   * Where the pack's parts are, `<prefix>/<n>`: a clone's flight, `flights/<repo>/<hash>`
+   * (flightPrefix), or a cover built as one, `<repo>/cover-<ms>-<uuid>` (cover-flight.md). Checked
+   * as the repository's own before any read (ownPrefix): a wait line can't point a follow elsewhere.
+   */
+  prefix: string;
   plan: FlightPlan;
   /** Open the follow from part `from`: the engine's NDJSON events, or "unknown". */
   open: (from: number) => Promise<CfReadableStream<Uint8Array> | "unknown">;
+  /**
+   * A cover's follow (cover-flight.md): an engine that still doesn't know the flight after one open
+   * (it waits COVER_FOLLOW_WAIT for it) isn't asked again, and anything that ends the follow before
+   * the pack's first byte is NotFollowed (followAnswer), so the clone is planned again.
+   */
+  once?: true;
   now?: (() => number) | undefined;
   sleep?: ((ms: number) => Promise<void>) | undefined;
 }
@@ -134,6 +187,15 @@ export function followAnswer(
           }
           c.enqueue(r.value);
         } catch (e) {
+          // A cover's follow that ended before its pack: nothing said that a new plan can't follow.
+          if (f.once === true && !packed)
+            return c.error(
+              e instanceof NotFollowed
+                ? e
+                : new NotFollowed(e instanceof Error ? e.message : String(e), {
+                    cause: e,
+                  }),
+            );
           // In pack mode before the error, so git's Worker says it on band 3 whatever it does with a
           // line that breaks.
           if (!packed) {
@@ -189,7 +251,11 @@ async function* follow(
   const sleep =
     f.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const until = now() + FOLLOW_CAP_MS;
-  const key = (n: number): string => `flights/${f.repo}/${f.plan.hash}/${n}`;
+  if (!ownPrefix(f.repo, f.prefix))
+    throw new FollowError(
+      `the pack's parts aren't this repository's (${f.prefix})`,
+    );
+  const key = (n: number): string => partKey(f.prefix, n);
   /** The highest part seen stored, in order. */
   let stored = -1;
   let end: End | undefined;
@@ -200,6 +266,8 @@ async function* follow(
   /** GETs of a part R2 didn't have yet, once the engine forgot the flight. */
   let misses = 0;
   let events: Lines | "unknown" | "cut" = await opened(f, 0);
+  /** Whether the engine has said anything of the flight but that it's there (`{}`). */
+  let known = false;
   let ahead: { n: number; got: Promise<R2ObjectBody | null> } | undefined;
   let gets = 0;
   /** The last count yielded, so a count the engine says again isn't said again. */
@@ -226,6 +294,10 @@ async function* follow(
       throw new FollowError(
         `the pack took longer than ${String(FOLLOW_CAP_MS / 60_000)} minutes to build`,
       );
+    // A cover's flight the engine never knew: a cover job that was busy, lost or failed before its
+    // build began. Its waiters plan again rather than wait out every reopen (rev-eng).
+    if (f.once === true && !known && (events === "cut" || events === "unknown"))
+      throw new NotFollowed("the engine never knew this cover's flight");
     if (events === "cut") {
       if (reopens >= FOLLOW_REOPENS)
         throw new FollowError(
@@ -242,7 +314,9 @@ async function* follow(
       events = "cut";
       return { kind: "quiet" };
     }
-    return eventOf(read.value, stored);
+    const e = eventOf(read.value, stored);
+    if (e.kind !== "quiet") known = true;
+    return e;
   };
 
   /**
@@ -435,7 +509,7 @@ async function opened(
       : new Lines(events, FOLLOW_LINE_BYTES);
   } catch (e) {
     console.log(
-      `follow ${f.repo}/${f.plan.hash}: open from ${String(from)} failed: ${e instanceof Error ? e.message : String(e)}`,
+      `follow ${f.prefix}: open from ${String(from)} failed: ${e instanceof Error ? e.message : String(e)}`,
     );
     return "cut";
   }
@@ -541,4 +615,35 @@ function whole(end: End, relayed: number, tail: Uint8Array): void {
   const hex = [...tail].map((b) => b.toString(16).padStart(2, "0")).join("");
   if (end.total > 0 && hex !== end.trailer)
     throw new FollowError("the pack's trailer isn't the one the engine built");
+}
+
+/**
+ * `primary`'s bytes, or, when it fails with NotFollowed (before any of its pack was said), the
+ * bytes of `fallback()`. Any other failure ends the answer, as it would have.
+ */
+export function orElse(
+  primary: ReadableStream<Uint8Array>,
+  fallback: () => Promise<ReadableStream<Uint8Array>>,
+): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> = primary.getReader();
+  let fell = false;
+  return new ReadableStream<Uint8Array>({
+    async pull(c) {
+      // Until a chunk or the end: a pull that enqueues nothing isn't called again.
+      for (;;) {
+        try {
+          const r = await reader.read();
+          if (r.done) return c.close();
+          return c.enqueue(r.value);
+        } catch (e) {
+          if (fell || !(e instanceof NotFollowed)) return c.error(e);
+          fell = true;
+          reader = (await fallback()).getReader();
+        }
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
 }

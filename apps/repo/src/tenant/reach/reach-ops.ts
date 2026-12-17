@@ -2231,12 +2231,18 @@ async function invitations(
   };
   const out: InvitationListed[] = [];
   const omitted = answered.omitted || asked.length < agents.length;
+  // The org's own list (to join it) is its people's: to anyone outside with none of their own, 404.
+  const outside =
+    q.kind === "org" &&
+    q.repoId === undefined &&
+    !TenantAuth.isInside(access, p);
   for (const r of rows) {
     if (!sees(r)) continue;
     if (out.length === INVITATIONS_LISTED)
       return { invitations: out, more: true, omitted };
     out.push({ ...toInvitation(r), answerable: answers(r.inviteeId) });
   }
+  if (outside && out.length === 0) refuse(404, "not-found", "Not Found");
   // One repository's list is that repository's: to whoever can't read it and wasn't invited to it,
   // it isn't there, as a name that isn't (an empty list would say it exists).
   if (
