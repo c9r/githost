@@ -48,12 +48,13 @@ import {
   type StreamLine,
 } from "./git.ts";
 import {
+  type Concatenated,
   type ConcatRequest,
   type FlightPlan,
   type Forgotten,
   READER_BUSY,
+  MAX_STREAM_BYTES,
   type ReceiveAnswer,
-  tailBytes,
   type TipPaths,
   type UploadPackHead,
   type UploadPackResult,
@@ -236,7 +237,7 @@ async function postFetch(
     const negotiated = line({ stream: plan.stream });
     if (plan.concat === null) return answer([negotiated]);
     if (plan.tail === undefined) {
-      const pack = await engine.service.concat(service, plan.concat);
+      const { pack } = await engine.service.concat(service, plan.concat);
       return answer([negotiated, packLine(plan.bytes), pack]);
     }
     // A tail is the engine's work, seconds: the negotiation goes first, as before a build.
@@ -320,11 +321,12 @@ type StoredPlan = Extract<FetchPlan, { stream: unknown }> & {
 
 /**
  * A stored-pack plan's pack line and pack: the stored packs concatenated, and with a tail (a clone
- * whose cover the packs since don't stream from), the tail fetched from the engine first, held
- * whole (at most MAX_TAIL_BYTES), and spliced after them, the length grown by its entries. Nothing
- * of the pack has gone yet when the tail can't be had (too large, the engine busy or failing), so
- * the engine's pack for the clone goes instead (builtPack, the plan's fallback). Subrequests: the
- * tail's one and the concat's, or the tail's and builtPack's.
+ * whose cover the packs since don't stream from), EngineService asks the engine for the tail and
+ * streams its entries ahead of them, the length grown by them (its x-githost-tail-bytes). Nothing of
+ * the pack has gone yet when the tail can't be had (too large for the stream's room, the engine
+ * busy or failing), so the engine's pack for the clone goes instead (builtPack, the plan's
+ * fallback). A tail that fails once it streams cuts the clone short, which git reports, and
+ * EngineService logs (service.ts concatenated). Subrequests: the concat's, or it and builtPack's.
  */
 async function storedPack(
   env: Env,
@@ -337,35 +339,33 @@ async function storedPack(
   if (plan.tail === undefined)
     return prefixed(
       packLine(plan.bytes),
-      await engine.service.concat(service, plan.concat),
+      (await engine.service.concat(service, plan.concat)).pack,
     );
-  let tail: Uint8Array[];
+  let concatenated: Concatenated;
   try {
-    tail = await engine.domain.tail(
-      { EngineDomain: env.EngineDomain },
-      plan.tail.request,
-    );
-  } catch (e) {
-    console.log(
-      `fetch ${repo}: no tail beyond the cover (${e instanceof Error ? e.message : String(e)}); the engine builds the clone`,
-    );
-    return await builtPack(env, engine, repo, plan.tail.fallback, rest);
-  }
-  const bytes =
-    plan.bytes === undefined
-      ? undefined
-      : plan.bytes + tailBytes(tail.reduce((n, c) => n + c.byteLength, 0));
-  let pack: ReadableStream<Uint8Array>;
-  try {
-    pack = await engine.service.concat(service, plan.concat, tail);
+    concatenated = await engine.service.concat(service, {
+      ...plan.concat,
+      tail: {
+        request: plan.tail.request,
+        // A plan with no length never streams a tail: the engine builds the clone.
+        room: plan.bytes === undefined ? 0 : MAX_STREAM_BYTES - plan.bytes,
+      },
+    });
   } catch (e) {
     // Nothing of the pack has gone yet: the engine's build serves the clone instead.
     console.log(
-      `fetch ${repo}: the cover and its tail weren't concatenated (${e instanceof Error ? e.message : String(e)}); the engine builds the clone`,
+      `fetch ${repo}: no cover and tail beyond it (${e instanceof Error ? e.message : String(e)}); the engine builds the clone`,
     );
     return await builtPack(env, engine, repo, plan.tail.fallback, rest);
   }
-  return prefixed(packLine(bytes), pack);
+  return prefixed(
+    packLine(
+      plan.bytes === undefined
+        ? undefined
+        : plan.bytes + concatenated.tailBytes,
+    ),
+    concatenated.pack,
+  );
 }
 
 /** A plan for the engine's build, with the follow grant its flight's follow opens with, if any. */

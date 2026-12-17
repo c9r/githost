@@ -12,7 +12,7 @@ import type {
 import { unb64url } from "@githost/lib/bytes";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { MAX_PACK_HEAD, splitAt } from "./split-stream.ts";
-import { LAST_CHOICE, MAX_TAIL_BYTES } from "./engine.ts";
+import { LAST_CHOICE } from "./engine.ts";
 import { PARTS_MAX } from "./flight-bounds.ts";
 import type {
   CodeRequest,
@@ -67,10 +67,10 @@ import type {
 import { NEEDS_OBJECTS } from "./engine-size.ts";
 import { jsonWithin } from "./json-within.ts";
 
-/** A code action's JSON answer, at most: past it, the caller's Worker would hold it whole (twice, parsed). */
 /** How long a concat with a tail has to answer (its headers) before the caller builds instead. */
 export const CONCAT_TAIL_ANSWER_MS = 30_000;
 
+/** A code action's JSON answer, at most: past it, the caller's Worker would hold it whole (twice, parsed). */
 export const MAX_CODE_JSON_BYTES = 16 * 1024 * 1024;
 
 type Json = Record<string, unknown>;
@@ -136,7 +136,7 @@ function framed(
 async function post(
   target: { fetch: DurableObjectStub["fetch"] },
   path: string,
-  body: string | ReadableStream<Uint8Array> | Blob,
+  body: string | ReadableStream<Uint8Array>,
   signal?: AbortSignal,
 ): Promise<Response> {
   return target.fetch(`https://engine${path}`, {
@@ -479,8 +479,16 @@ export const engineDomain: Pick<
 
   async tail(access, req: TailRequest) {
     const res = await post(domain(access, req), "/tail", JSON.stringify(req));
-    if (!res.ok) throw await fromHttpErrorResponse(res);
-    return await readCapped(res, MAX_TAIL_BYTES);
+    const body = await streamOf(res);
+    const bytes = lengthOf(res, "x-githost-bytes");
+    if (bytes === undefined || bytes < 32) {
+      await body.cancel().catch(() => undefined);
+      throw new HttpError({
+        status: 502,
+        message: "The engine's tail came with no length",
+      });
+    }
+    return { body, bytes };
   },
 
   async code(access, req: CodeRequest): Promise<CodeResult> {
@@ -647,15 +655,21 @@ export const engineService: Pick<
   | "logGet"
   | "logsDelete"
 > = {
-  async concat(access, req: ConcatRequest, tail) {
-    // With a tail, framed: the request, then the tail's bytes (service.ts concat).
-    if (tail === undefined)
-      return streamOf(
-        await post(access.EngineService, "/packs/concat", JSON.stringify(req)),
-      );
-    // EngineService answers once it has read the whole tail and checked it: seconds at most. Past
-    // CONCAT_TAIL_ANSWER_MS without its headers the call is given up (the caller builds the clone
-    // instead); once they come, the pack streams with no deadline.
+  async concat(access, req: ConcatRequest) {
+    if (req.tail === undefined)
+      return {
+        pack: await streamOf(
+          await post(
+            access.EngineService,
+            "/packs/concat",
+            JSON.stringify(req),
+          ),
+        ),
+        tailBytes: 0,
+      };
+    // EngineService answers once the engine has built the tail and begun to send it: seconds at
+    // most. Past CONCAT_TAIL_ANSWER_MS without its headers the call is given up (the caller builds
+    // the clone instead); once they come, the pack streams with no deadline.
     const abort = new AbortController();
     const timer = setTimeout(() => {
       abort.abort(
@@ -665,14 +679,22 @@ export const engineService: Pick<
       );
     }, CONCAT_TAIL_ANSWER_MS);
     try {
-      return streamOf(
-        await post(
-          access.EngineService,
-          "/packs/concat",
-          framedWhole(req, tail.splice(0)),
-          abort.signal,
-        ),
+      const res = await post(
+        access.EngineService,
+        "/packs/concat",
+        JSON.stringify(req),
+        abort.signal,
       );
+      const pack = await streamOf(res);
+      const tailBytes = lengthOf(res, "x-githost-tail-bytes");
+      if (tailBytes === undefined) {
+        await pack.cancel().catch(() => undefined);
+        throw new HttpError({
+          status: 502,
+          message: "EngineService's tailed concat came with no tail length",
+        });
+      }
+      return { pack, tailBytes };
     } finally {
       clearTimeout(timer);
     }
@@ -814,48 +836,12 @@ export const engineService: Pick<
   },
 };
 
-/**
- * A body's chunks, as they came (never joined: one copy), refused past `max` bytes in all however
- * long the sender says it is: what a Worker holds of it stops at the cap, not at the engine's word.
- */
-async function readCapped(res: Response, max: number): Promise<Uint8Array[]> {
-  if (res.body === null)
-    throw new HttpError({
-      status: 502,
-      message: "The engine answered nothing",
-    });
-  const body = res.body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>(),
-  );
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return chunks;
-    n += value.byteLength;
-    if (n > max) {
-      await reader.cancel().catch(() => undefined);
-      throw new HttpError({
-        status: 413,
-        type: "tail-too-large",
-        message: `The engine's answer is past ${String(max)} bytes`,
-      });
-    }
-    chunks.push(value);
-  }
-}
-
-/**
- * A framed body (engine.ts Framed) whose rest is already in hand: one Blob of known length, so the
- * callee reads it to its end. A tail went as a stream piped through two IdentityTransformStreams,
- * and a concat reading it to its end never saw one (the hung clone on githost.ai, 2026-12-17).
- */
-function framedWhole(head: unknown, rest: readonly Uint8Array[]): Blob {
-  const json = new TextEncoder().encode(JSON.stringify(head));
-  const len = new Uint8Array(4);
-  new DataView(len.buffer).setUint32(0, json.byteLength);
-  return new Blob([len, json, ...rest]);
+/** A length header's value: a whole number of bytes, or undefined when absent or not one. */
+function lengthOf(res: Response, name: string): number | undefined {
+  const raw = res.headers.get(name);
+  if (raw === null || !/^\d{1,16}$/.test(raw)) return undefined;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : undefined;
 }
 
 async function streamOf(res: Response): Promise<ReadableStream<Uint8Array>> {

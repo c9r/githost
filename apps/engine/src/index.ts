@@ -38,12 +38,7 @@ import { planRoute } from "./plan-route.ts";
 import { mintReportClaims } from "./report-claims.ts";
 import { type EgressJob, jobEgress } from "./runner-egress.ts";
 import { egressSend, keyEgress } from "./key-egress.ts";
-import {
-  concatTailRoute,
-  logPutRoute,
-  packsRoute,
-  putRoute,
-} from "./service.ts";
+import { logPutRoute, packsRoute, putRoute } from "./service.ts";
 import workflowWasm from "../build/workflow.wasm";
 
 export { EngineDomain } from "./engine-domain.ts";
@@ -310,21 +305,10 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
           throw new HttpError({ status: 400, message: "No pack" });
         return await putRoute(req.body, { packs: this.env.packs, keys });
       }
-      // A concat with a tail is framed: the request, then the tail's bytes.
-      if (
-        route === "concat" &&
-        req.headers.get("content-type") === "application/octet-stream"
-      ) {
-        if (req.body === null)
-          throw new HttpError({ status: 400, message: "No tail" });
-        return await concatTailRoute(req.body, {
-          packs: this.env.packs,
-          keys,
-        });
-      }
       return await packsRoute(route, await req.json(), {
         packs: this.env.packs,
         keys,
+        EngineDomain: this.env.EngineDomain,
       });
     } catch (e) {
       return toHttpErrorResponse(e);

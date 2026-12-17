@@ -118,7 +118,7 @@ export default {
           );
         case "concat":
           return new Response(
-            await engineService.concat(service, head as ConcatRequest),
+            (await engineService.concat(service, head as ConcatRequest)).pack,
           );
         case "putFramed": {
           // A put as the wire carries it, with the head's `bytes` as given: not the client's

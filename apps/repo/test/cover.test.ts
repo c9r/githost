@@ -12,9 +12,9 @@ import {
   type CodeActions,
   type ConcatRequest,
   JOB_LOST,
+  MAX_STREAM_BYTES,
   type JobRequest,
   type PackJobReport,
-  type TailRequest,
 } from "@githost/engine/contract";
 import type { Principal } from "@githost/lib/claims";
 import type { EnginePort } from "../src/packs/engine-port.ts";
@@ -1507,7 +1507,6 @@ function concatOnly(concats: ConcatRequest[]): EnginePort {
     domain: {
       receivePack: no,
       uploadPack: no,
-      tail: no,
       follow: no,
       code: no,
       importPack: no,
@@ -1516,7 +1515,10 @@ function concatOnly(concats: ConcatRequest[]): EnginePort {
     service: {
       concat: (_, req) => {
         concats.push(req);
-        return Promise.resolve(streamOf("PACK the cover"));
+        return Promise.resolve({
+          pack: streamOf("PACK the cover"),
+          tailBytes: 0,
+        });
       },
     },
   };
@@ -2078,29 +2080,13 @@ describe("RepoService, a clone whose cover the packs since don't stream from", (
       listPack(c.sql, pack(978, 3, null, 1), 2);
     });
     const concats: ConcatRequest[] = [];
-    const tails: (readonly Uint8Array[] | undefined)[] = [];
-    const asked: TailRequest[] = [];
     const uploads: unknown[] = [];
     let refuse = false;
     let unanswered = false;
-    // As the engine's answer came: in chunks, never joined.
-    const TAIL = [new Uint8Array(30), new Uint8Array(10)];
     const engine: EnginePort = {
       ...concatOnly(concats),
       domain: {
         ...concatOnly(concats).domain,
-        tail: (_, req) => {
-          asked.push(req);
-          return refuse
-            ? Promise.reject(
-                new HttpError({
-                  status: 413,
-                  type: "tail-too-large",
-                  message: "the tail is past 32 MiB",
-                }),
-              )
-            : Promise.resolve(TAIL);
-        },
         uploadPack: (_, head) => {
           uploads.push(head);
           return Promise.resolve({
@@ -2113,29 +2099,43 @@ describe("RepoService, a clone whose cover the packs since don't stream from", (
         },
       },
       service: {
-        concat: (_, req, tail) => {
+        concat: (_, req) => {
           concats.push(req);
-          tails.push(tail);
+          if (refuse)
+            return Promise.reject(
+              new HttpError({
+                status: 413,
+                type: "tail-too-large",
+                message: "A tail of 20 GiB is past the stream's room",
+              }),
+            );
           return unanswered
             ? Promise.reject(
                 new Error("no answer to a concat with a tail in 30000 ms"),
               )
-            : Promise.resolve(streamOf("PACK the cover and its tail"));
+            : Promise.resolve({
+                pack: streamOf("PACK the cover and its tail"),
+                // A tail of 40 bytes: its entries, less its header and trailer.
+                tailBytes: 40 - 32,
+              });
         },
       },
     };
     const head = cloneHead(978, [NEXT, BASE]);
     const answer = answerReader(await relayed(978, engine, head));
     expect(await answer.line()).toEqual({ stream: NEGOTIATED });
-    // The length grows by the tail's entries: 40 bytes less its header and trailer.
-    expect(await answer.line()).toEqual({
-      pack: true,
-      bytes: 12 + (2000 - 32) + (150 - 32) + 20 + (40 - 32),
-    });
+    // The length grows by the tail's entries, as EngineService said.
+    const bytes = 12 + (2000 - 32) + (150 - 32) + 20;
+    expect(await answer.line()).toEqual({ pack: true, bytes: bytes + 8 });
     expect(await answer.rest()).toBe("PACK the cover and its tail");
     expect(concats.map((c) => c.packs)).toEqual([[base.key, rest.key]]);
-    expect(tails).toEqual([TAIL]);
-    expect(asked.map((a) => a.exclude)).toEqual([[base.key, rest.key]]);
+    // The tail goes with the concat: EngineService asks the engine for it, with the stream's room.
+    expect(concats.map((c) => c.tail?.request.exclude)).toEqual([
+      [base.key, rest.key],
+    ]);
+    expect(concats.map((c) => c.tail?.room)).toEqual([
+      MAX_STREAM_BYTES - bytes,
+    ]);
     expect(uploads).toEqual([]);
 
     // Refused (too large, the engine busy or failing): nothing of the pack has gone, so the
@@ -2146,9 +2146,9 @@ describe("RepoService, a clone whose cover the packs since don't stream from", (
     expect(await refused.line()).toEqual({ pack: true });
     expect(await refused.rest()).toBe("PACK the engine's");
     expect(uploads).toHaveLength(1);
-    expect(concats).toHaveLength(1);
+    expect(concats).toHaveLength(2);
 
-    // The tail had, but the concat never answering (past its deadline): the engine's build too.
+    // The concat never answering (past its deadline): the engine's build too.
     refuse = false;
     unanswered = true;
     const late = answerReader(await relayed(978, engine, head));
@@ -2156,7 +2156,7 @@ describe("RepoService, a clone whose cover the packs since don't stream from", (
     expect(await late.line()).toEqual({ pack: true });
     expect(await late.rest()).toBe("PACK the engine's");
     expect(uploads).toHaveLength(2);
-    expect(concats).toHaveLength(2);
+    expect(concats).toHaveLength(3);
   });
 });
 

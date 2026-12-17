@@ -2,7 +2,7 @@
 //! beyond the cover it streams, built by the engine as a fetch with the cover's heads for haves,
 //! and less every object the cover's own indexes list (a base's and its rest's).
 //!
-//! The cover streams from R2 and the tail is spliced after it under one header (EngineService's
+//! The tail and the cover, streamed from R2 after it, go under one header (EngineService's
 //! concat), so the two must never hold an object twice: `git index-pack --strict` refuses a
 //! duplicate, and a duplicated delta base breaks even a plain one. Reachability from the haves
 //! can't promise that: a cover can hold what its heads don't reach any more, and a have the engine
@@ -10,19 +10,18 @@
 //! leaves an object out, one index lookup per object counted, as a rest leaves out its base's.
 //!
 //! Not thin: a delta whose base is left out is written whole (write_counts), so the joined pack
-//! names no base outside itself and needs no REF_DELTA reasoning. Small by construction (a push or
-//! a few since the cover), and capped at [`MAX_TAIL_BYTES`], held in memory here and in the Worker
-//! that splices it: past it the tail is refused, and the clone is built by the engine instead.
+//! names no base outside itself and needs no REF_DELTA reasoning. Written whole to a file before
+//! its answer, so it fails before its first byte or not at all, and answered with its length:
+//! EngineService streams it through after the cover, never holding it (no cap: a tail past one was
+//! the engine's build of the whole repository, a 12.7 s first byte on 309 MiB, githost.ai r117).
 
-use std::io::Write;
+use std::io::{Read, Seek, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gix::ObjectId;
 use serde::Deserialize;
 
 use crate::{Cfg, FetchSpec, Res, View, filter, flight, ranged, valid_cover_key, write_pack_with};
-
-/// Most bytes a tail may be: apps/engine/src/engine.ts `MAX_TAIL_BYTES`, which the Worker reads to.
-pub(crate) const MAX_TAIL_BYTES: usize = 8 << 20;
 
 /// Most gets a tail read by range makes (eng-flight's FETCH_GETS for a fetch with haves): a walk that
 /// runs on (a have it can't find) fails there, never makes egress gets without end, and the clone is
@@ -31,18 +30,6 @@ const MOST_GETS: usize = 1000;
 
 /// Most covers a tail is built beyond: a base and its rest.
 const MAX_EXCLUDE: usize = 2;
-
-/// A refusal of a tail past [`MAX_TAIL_BYTES`]: the clone is built whole instead.
-#[derive(Debug)]
-pub(crate) struct TooLarge;
-
-impl std::fmt::Display for TooLarge {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the tail is past {} MiB", MAX_TAIL_BYTES >> 20)
-    }
-}
-
-impl std::error::Error for TooLarge {}
 
 #[derive(Deserialize)]
 struct TailReq {
@@ -57,28 +44,6 @@ struct TailReq {
     exclude: Vec<String>,
 }
 
-/// A writer that refuses past `max` bytes, and says so in `over`.
-struct Capped {
-    buf: Vec<u8>,
-    max: usize,
-    over: bool,
-}
-
-impl Write for Capped {
-    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        if self.buf.len() + b.len() > self.max {
-            self.over = true;
-            return Err(std::io::Error::other(TooLarge));
-        }
-        self.buf.extend_from_slice(b);
-        Ok(b.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 fn oids(hex: &[String], what: &str) -> Res<Vec<ObjectId>> {
     let mut ids = Vec::with_capacity(hex.len());
     for id in hex {
@@ -89,9 +54,10 @@ fn oids(hex: &[String], what: &str) -> Res<Vec<ObjectId>> {
     Ok(ids)
 }
 
-/// `POST /repos/<repo>/tail`: the tail's pack, whole (header, entries, trailer), or an error:
-/// [`TooLarge`], or the gate's `Busy`.
-pub(crate) fn tail(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Vec<u8>> {
+/// `POST /repos/<repo>/tail`: the tail's pack, whole (header, entries, trailer), in a file already
+/// unlinked from the disk (it goes when the answer drops it), or an error: the gate's `Busy`, a read
+/// by range that failed.
+pub(crate) fn tail(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<std::fs::File> {
     let r: TailReq = serde_json::from_slice(body)?;
     if r.exclude.is_empty() || r.exclude.len() > MAX_EXCLUDE {
         return Err(format!("a tail is built beyond 1 to {MAX_EXCLUDE} covers").into());
@@ -118,39 +84,56 @@ pub(crate) fn tail(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Vec<u8>> {
     // All in the cache: read from it. Else by range (ranged.rs), never filled: a cold engine's fill
     // is the whole repository (llvm's 2 GiB, 40 s), and the tail reads only what its walk touches,
     // the pushes since the cover and the commits down to its heads.
-    let (out, how) = if r.packs.iter().all(|k| crate::cached(cfg, repo, k)) {
-        let view = View::of(cfg, repo, &r.packs)?;
-        (tail_pack(&view.odb()?, wants, haves, &held, &mut built)?, "from the cache".to_owned())
-    } else {
-        let gateway = ranged::Gateway(cfg);
-        let store = ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1).most_gets(MOST_GETS);
-        let out = tail_pack(&&store, wants, haves, &held, &mut built);
-        // A read that failed is never taken for an answer: the walk would hide less, or count less.
-        if let Some(f) = store.failure() {
-            return Err(format!("a read by range failed: {f}").into());
-        }
-        let (gets, bytes) = store.cost();
-        (out?, format!("by range, {gets} gets of {bytes} bytes"))
+    let tmp = cfg.data.join("tmp");
+    std::fs::create_dir_all(&tmp)?;
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let path = tmp.join(format!("tail-{}-{}.pack", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    // Removed on every way out; the answer reads it through the handle opened below.
+    let _cleanup = crate::RemoveOnDrop(path.clone());
+    let how = {
+        let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
+        let how = if r.packs.iter().all(|k| crate::cached(cfg, repo, k)) {
+            let view = View::of(cfg, repo, &r.packs)?;
+            tail_pack(&view.odb()?, wants, haves, &held, &mut file, &mut built)?;
+            "from the cache".to_owned()
+        } else {
+            let gateway = ranged::Gateway(cfg);
+            let store = ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1).most_gets(MOST_GETS);
+            let out = tail_pack(&&store, wants, haves, &held, &mut file, &mut built);
+            // A read that failed is never taken for an answer: the walk would hide less, or count less.
+            if let Some(f) = store.failure() {
+                return Err(format!("a read by range failed: {f}").into());
+            }
+            out?;
+            let (gets, bytes) = store.cost();
+            format!("by range, {gets} gets of {bytes} bytes")
+        };
+        file.flush()?;
+        how
     };
+    let mut out = std::fs::File::open(&path)?;
+    let mut head = [0u8; 12];
+    out.read_exact(&mut head)?;
+    out.rewind()?;
     eprintln!(
         "tail {repo}: {} objects, {} bytes beyond {} in {:?}, {how}: {built}",
-        u32::from_be_bytes([out[8], out[9], out[10], out[11]]),
-        out.len(),
+        u32::from_be_bytes([head[8], head[9], head[10], head[11]]),
+        out.metadata()?.len(),
         r.exclude.join(", "),
         t.elapsed()
     );
     Ok(out)
 }
 
-/// What `wants` reach beyond `haves`, less what `held` says the cover holds: a whole pack, at most
-/// [`MAX_TAIL_BYTES`].
+/// What `wants` reach beyond `haves`, less what `held` says the cover holds: a whole pack, into `out`.
 fn tail_pack(
     db: &impl crate::Odb,
     wants: Vec<ObjectId>,
     haves: Vec<ObjectId>,
     held: &dyn Fn(&ObjectId) -> bool,
+    out: &mut dyn Write,
     built: &mut crate::Built,
-) -> Res<Vec<u8>> {
+) -> Res<()> {
     let spec = FetchSpec {
         wants,
         common: haves,
@@ -159,17 +142,13 @@ fn tail_pack(
         filter: filter::Filter::default(),
         tags: Vec::new(),
     };
-    let mut out = Capped { buf: Vec::new(), max: MAX_TAIL_BYTES, over: false };
-    match write_pack_with(db, &spec, None, Some(held), None, &mut out, built) {
-        Ok(_) => Ok(out.buf),
-        Err(_) if out.over => Err(TooLarge.into()),
-        Err(e) => Err(e),
-    }
+    write_pack_with(db, &spec, None, Some(held), None, out, built)?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Capped, TooLarge, tail_pack};
+    use super::tail_pack;
     use crate::reclaim::tests::git;
     use crate::{Indexed, odb_at, write_idx, write_pack_with};
     use gix::ObjectId;
@@ -178,6 +157,13 @@ mod tests {
 
     fn id(hex: &str) -> ObjectId {
         ObjectId::from_hex(hex.as_bytes()).unwrap()
+    }
+
+    /// The tail's pack, written into memory.
+    fn tail_of(db: &impl crate::Odb, wants: Vec<ObjectId>, haves: Vec<ObjectId>, held: &dyn Fn(&ObjectId) -> bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        tail_pack(db, wants, haves, held, &mut out, &mut crate::Built::default()).unwrap();
+        out
     }
 
     fn count(p: &[u8]) -> u32 {
@@ -290,9 +276,9 @@ mod tests {
         );
         let missing = "1234567890123456789012345678901234567890";
         let held = |o: &ObjectId| base_idx.lookup(o).is_some() || rest_idx.lookup(o).is_some();
-        let tail = tail_pack(&db, vec![id(&main3)], vec![id(&main2), id(missing)], &held, &mut crate::Built::default()).unwrap();
+        let tail = tail_of(&db, vec![id(&main3)], vec![id(&main2), id(missing)], &held);
         assert_eq!(count(&tail), 3, "main 3's commit, its tree and its own file");
-        let unskipped = tail_pack(&db, vec![id(&main3)], vec![id(&main2)], &|_| false, &mut crate::Built::default()).unwrap();
+        let unskipped = tail_of(&db, vec![id(&main3)], vec![id(&main2)], &|_| false);
         assert!(count(&unskipped) > 3, "by reachability alone, old and own come again");
         assert!(
             index_pack_strict(&dir.join("twice"), &joined(&[&base, &rest, &unskipped])).is_err(),
@@ -314,7 +300,7 @@ mod tests {
         let ranges = FileRanges(pack);
         let cache = crate::ranged::Cache::default();
         let store = crate::ranged::Store::new(vec![crate::ranged::Pack::new("r/p.pack", idx, None)], &ranges, &cache);
-        let ranged = tail_pack(&&store, vec![id(&main3)], vec![id(&main2), id(missing)], &held, &mut crate::Built::default()).unwrap();
+        let ranged = tail_of(&&store, vec![id(&main3)], vec![id(&main2), id(missing)], &held);
         assert!(store.failure().is_none());
         assert!(store.cost().0 > 0, "read by range");
         // The same objects; a delta git's repack wrote may be copied as it is, so not the same bytes.
@@ -336,14 +322,5 @@ mod tests {
             let (s, e) = (start.min(len) as usize, end.min(len) as usize);
             Ok((all[s..e].to_vec(), len))
         }
-    }
-
-    #[test]
-    fn a_tail_past_its_cap_is_refused_as_too_large() {
-        let mut c = Capped { buf: Vec::new(), max: 10, over: false };
-        c.write_all(b"0123456789").unwrap();
-        let e = c.write_all(b"x").unwrap_err();
-        assert!(c.over);
-        assert!(e.into_inner().is_some_and(|i| i.downcast_ref::<TooLarge>().is_some()));
     }
 }

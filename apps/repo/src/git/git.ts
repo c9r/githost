@@ -50,8 +50,8 @@ type FetchPlan =
       /** The concatenated pack's length (12 + Σ(size − 32) + 20), with `concat`. */
       bytes?: number;
       /**
-       * A clone's tail beyond the cover `concat` streams (cover-ops.ts `tail`): fetched from the
-       * engine first, its entries spliced after the cover's and `bytes` grown by them. `fallback`
+       * A clone's tail beyond the cover `concat` streams (cover-ops.ts `tail`): EngineService asks
+       * the engine for it and streams its entries ahead of the cover's, `bytes` grown by them. `fallback`
        * when it can't be had (too large, the engine busy or failed): the engine's pack for the clone.
        */
       tail?: { request: TailRequest; fallback: EngineCall };

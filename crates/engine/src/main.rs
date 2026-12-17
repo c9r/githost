@@ -928,14 +928,21 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             };
             upload_pack(cfg, &view, &repo, &body, v2, &tags, not.as_deref(), judge.as_ref(), follow, req);
         }
-        // A clone's tail beyond its cover (tail.rs): the pack itself, or why not. Too large or busy
-        // are said apart (413, 503): the clone is built by the engine instead.
+        // A clone's tail beyond its cover (tail.rs): the pack itself, with its length, or why not.
+        // Busy is said apart (503); either way the clone is built by the engine instead.
         "tail" => match tail::tail(cfg, &repo, &body) {
             Ok(pack) => {
+                // Its length said twice: content-length for HTTP, and x-githost-bytes for EngineService,
+                // which splices the tail after a cover and must know before its first byte that the
+                // stream stays within its bounds (service.ts concat), whatever a hop does to the former.
+                let bytes = match pack.metadata() {
+                    Ok(m) => m.len(),
+                    Err(e) => return respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
+                };
                 let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-packfile").unwrap();
-                answer(req, tiny_http::Response::from_data(pack).with_header(ctype));
+                let len = tiny_http::Header::from_bytes("x-githost-bytes", bytes.to_string()).unwrap();
+                answer(req, tiny_http::Response::from_file(pack).with_header(ctype).with_header(len));
             }
-            Err(e) if e.downcast_ref::<tail::TooLarge>().is_some() => respond_json(req, 413, &serde_json::json!({"type": "tail-too-large", "error": e.to_string()})),
             Err(e) if e.downcast_ref::<flight::Busy>().is_some() => respond_json(req, 503, &serde_json::json!({"type": "busy", "error": e.to_string()})),
             Err(e) => respond_json(req, 500, &serde_json::json!({"error": e.to_string()})),
         },

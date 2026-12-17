@@ -62,8 +62,8 @@ before(async () => {
   const packs = [pack(`${a}\n`), pack(`${b}\n^${a}\n`), pack(`${c}\n^${b}\n`)];
   const built = await build({
     stdin: {
-      contents: `import { concatenated, tailOf } from "./service.ts";
-        import { concatBytes, tailBytes } from "./engine.ts";
+      contents: `import { concatenated, streamedTail } from "./service.ts";
+        import { concatBytes } from "./engine.ts";
         import { packKey } from "./packstore.ts";
         export default {
           async fetch(request, env) {
@@ -72,25 +72,42 @@ before(async () => {
               await env.PACKS.put(packKey(url.searchParams.get("key")), await request.arrayBuffer());
               return new Response("ok");
             }
-            const { keys, objects, tail } = await request.json();
+            const { keys, objects, tail, said } = await request.json();
             const sizes = [];
             for (const k of keys)
               sizes.push(typeof k === "string" ? (await env.PACKS.head(packKey(k))).size : k.total);
             let t;
+            let whole;
             if (tail !== undefined) {
+              whole = Uint8Array.from(atob(tail), (c) => c.charCodeAt(0));
+              // In 7-byte chunks, as a body may come: header, entries and trailer across them.
+              let at = 0;
+              const body = new ReadableStream({
+                pull(c) {
+                  if (at >= whole.length) return c.close();
+                  c.enqueue(whole.slice(at, at + 7));
+                  at += 7;
+                },
+              });
               try {
-                // In 7-byte chunks, as a body may come: header, entries and trailer across them.
-                const whole = Uint8Array.from(atob(tail), (c) => c.charCodeAt(0));
-                const chunks = [];
-                for (let at = 0; at < whole.length; at += 7) chunks.push(whole.subarray(at, at + 7));
-                t = await tailOf(chunks);
+                t = await streamedTail(body, said ?? whole.length);
               } catch (e) {
                 return new Response(e.message, { status: 400 });
               }
             }
-            const body = new Uint8Array(await new Response(concatenated(env.PACKS, keys, objects, t)).arrayBuffer());
-            const expected = concatBytes(sizes) + (tail === undefined ? 0 : tailBytes(atob(tail).length));
-            return new Response(body, { headers: { "x-expected": String(expected) } });
+            // The concat's own log lines, said back: a tail failing mid-stream must leave one.
+            const logs = [];
+            const log = console.log;
+            console.log = (...args) => { logs.push(args.join(" ")); log(...args); };
+            try {
+              const body = new Uint8Array(await new Response(concatenated(env.PACKS, "r1", keys, objects, t)).arrayBuffer());
+              const expected = concatBytes(sizes) + (whole === undefined ? 0 : whole.length - 32);
+              return new Response(body, { headers: { "x-expected": String(expected) } });
+            } catch (e) {
+              return new Response(JSON.stringify({ error: e.message, logs }), { status: 502 });
+            } finally {
+              console.log = log;
+            }
           },
         };`,
       resolveDir: fileURLToPath(new URL("../src", import.meta.url)),
@@ -210,7 +227,7 @@ void describe("the concat's length, in the Workers runtime", () => {
     assert.match(verified, /^non delta: \d+ objects/m);
   });
 
-  void it("splices a tail's entries after the packs', counted in the header, and git takes the pack", async () => {
+  void it("splices a tail's entries ahead of the packs', counted in the header, and git takes the pack", async () => {
     const keys = ["r1/p0.pack", "r1/p1.pack"];
     const res = await mf.dispatchFetch("http://concat/concat", {
       method: "POST",
@@ -229,23 +246,54 @@ void describe("the concat's length, in the Workers runtime", () => {
     execFileSync("git", ["-C", dir, "index-pack", "--strict", file]);
   });
 
-  void it("refuses a tail whose trailer isn't its checksum, or that isn't a pack", async () => {
+  void it("refuses a tail that isn't a pack before the concat's first byte", async () => {
+    const res = await mf.dispatchFetch("http://concat/concat", {
+      method: "POST",
+      body: JSON.stringify({
+        keys: ["r1/p0.pack"],
+        objects: 1,
+        tail: b64(new TextEncoder().encode("not a pack, but 32 bytes or more")),
+      }),
+    });
+    assert.equal(res.status, 400);
+    assert.match(await res.text(), /version 2 pack/);
+  });
+
+  void it("fails a tail corrupted, cut short or too long as it streams, and logs the repository and why", async () => {
     const bad = third.bytes.slice();
     bad[bad.length - 1] = (bad[bad.length - 1] ?? 0) ^ 1;
-    for (const tail of [
-      bad,
-      new TextEncoder().encode("not a pack, but 32 bytes or more"),
-    ]) {
+    const cases: { tail: Uint8Array; said?: number; why: RegExp }[] = [
+      { tail: bad, why: /trailer isn't its checksum/ },
+      {
+        tail: third.bytes,
+        said: third.bytes.length + 100,
+        why: /ended after \d+ of its \d+ bytes/,
+      },
+      {
+        tail: third.bytes,
+        said: third.bytes.length - 100,
+        why: /longer than its \d+ bytes/,
+      },
+    ];
+    for (const { tail, said, why } of cases) {
       const res = await mf.dispatchFetch("http://concat/concat", {
         method: "POST",
         body: JSON.stringify({
-          keys: ["r1/p0.pack"],
-          objects: 1,
+          keys: ["r1/p0.pack", "r1/p1.pack"],
+          objects: objects - third.objects,
           tail: b64(tail),
+          said,
         }),
       });
-      assert.equal(res.status, 400);
-      assert.match(await res.text(), /trailer|version 2 pack/);
+      assert.equal(res.status, 502);
+      const got = (await res.json()) as { error: string; logs: string[] };
+      assert.match(got.error, why);
+      assert.equal(got.logs.length, 1);
+      assert.match(
+        got.logs[0] ?? "",
+        /^concat of r1: r1\/p0\.pack and 1 more, a tail of \d+ objects: failed \(/,
+      );
+      assert.match(got.logs[0] ?? "", why);
     }
   });
 });

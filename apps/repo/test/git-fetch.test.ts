@@ -230,7 +230,6 @@ function fakeEngine(
       importPack: () => Promise.reject(new Error("not a fetch")),
       code: () => Promise.reject(new Error("not a fetch")),
       follow: async () => "unknown" as const,
-      tail: () => Promise.reject(new Error("no tail asked")),
       uploadPack: async (_, head, request) => {
         calls.uploadPack.push({
           head,
@@ -251,7 +250,7 @@ function fakeEngine(
     service: {
       concat: async (_, req) => {
         calls.concat.push(req);
-        return streamOf("PACK streamed");
+        return { pack: streamOf("PACK streamed"), tailBytes: 0 };
       },
     },
     reader: {
