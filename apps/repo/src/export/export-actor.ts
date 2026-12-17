@@ -1,5 +1,6 @@
-// The export aspect's actor messages, each scheduled at a start for KEEP_MS on: export/expire drops a
-// snapshot still open then, with its triggers, saved rows and pins; export/restore-expire, a restore's
+// The export aspect's actor messages: export/expire, scheduled at a start for HOLD_MS on, drops a
+// snapshot its client hasn't read for that long, with its triggers, saved rows and pins (and looks
+// again when a read held it longer); export/restore-expire, scheduled for KEEP_MS on, a restore's
 // staging, and its uploads still open.
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";

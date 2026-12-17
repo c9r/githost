@@ -72,12 +72,22 @@ export interface WorkerSpec {
 /** The binding a Worker with `version` reads its version's metadata from. */
 export const VERSION_BINDING = "VERSION";
 
+/**
+ * The commit a deploy uploaded from, as a plain var on every Worker it deploys. It says the same as
+ * VERSION's tag, and outlives it: a version made by setting a secret (`wrangler secret put`, the
+ * dashboard) carries the previous version's bindings, plain vars included, but no tag. So a reader of
+ * the deployed commit (the backup, /version) takes the tag, then this. The deploy sets it from the
+ * environment of `cf build` and `cf deploy` (scripts/selfhost/cf.ts deployArgs), never from what's live.
+ */
+export const COMMIT_VAR = "GITHOST_COMMIT";
+
 /** repo's Domains, as the Workers that call them directly bind them. */
 const REPO_DOMAINS = [
   "RepoDomain",
   "TenantDomain",
   "InboxDomain",
   "RunnerQueueDomain",
+  "ProjectDomain",
 ] as const;
 
 const edge = (
@@ -136,6 +146,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     // Both answer, with no redirect between them: a client drops Authorization crossing hosts.
     apex: ["/mcp", "/.well-known/oauth-protected-resource/mcp"],
     binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
+    // whoami says which commit the instance runs, and since when: agents guess it otherwise.
+    version: true,
   },
   {
     role: "git",
@@ -164,7 +176,12 @@ export const WORKERS: readonly WorkerSpec[] = [
     version: true,
     binds: [
       edge("hooks"),
-      edge("engine", ["EngineDomain", "JobDomain", "ContainerDomain"]),
+      edge("engine", [
+        "EngineDomain",
+        "EngineReader",
+        "JobDomain",
+        "ContainerDomain",
+      ]),
     ],
   },
   {
@@ -180,7 +197,17 @@ export const WORKERS: readonly WorkerSpec[] = [
     dir: "apps/engine",
     // RunnerDomain is retired: defined for one release more, while a repo from before jobs-apart
     // still binds it, and then declared deleted (runner-domain.ts).
-    defines: ["EngineDomain", "JobDomain", "ContainerDomain", "RunnerDomain"],
+    // EngineReader: the pool of read-only engines that build fetches (engine-reader.ts).
+    defines: [
+      "EngineDomain",
+      "EngineReader",
+      "JobDomain",
+      "ContainerDomain",
+      "RunnerDomain",
+      "BackupDomain",
+    ],
+    // A scheduled backup names the commit it was taken on (backup-domain.ts).
+    version: true,
     binds: [],
   },
 ];

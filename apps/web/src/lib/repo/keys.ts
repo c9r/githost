@@ -5,7 +5,7 @@
 // Bounds, in subrequests: keysList 4 (the keys, whether there are workflow secrets, the asks, the names);
 // keyPage 2 (the key, the names), and with the agents it can be given to 1 more (the Tenant's people);
 // keyPushers 2 (the Tenant's people, the agents' names);
-// saveKey, changeKey, removeKey, takeKey, giveWorkflows and takeWorkflows 1; giveKey 2 (the directory's agent, then Repo); keyUses 2
+// saveKey, changeKey, removeKey, takeKey, giveWorkflows, takeWorkflows, giveMirror and takeMirror 1; giveKey 2 (the directory's agent, then Repo); keyUses 2
 // (the record, then the agents' names); keyAsks 2 (the asks, then the agents' names); answerAsk and
 // declineAsk 1.
 import {
@@ -61,6 +61,8 @@ export interface KeyRow {
   readonly userCount: number;
   /** Whether the repository's workflows may use it. */
   readonly workflows: boolean;
+  /** Whether the repository's mirror pushes with it. */
+  readonly mirror: boolean;
   /** When anyone last sent a request with it; null: never. */
   readonly lastUsedAt: number | null;
 }
@@ -119,6 +121,7 @@ export async function keysList(s: Services, r: FoundRepo): Promise<KeyList> {
       users: k.users.map((u) => userOf(s, n, u)),
       userCount: k.userCount,
       workflows: k.workflows !== null,
+      mirror: k.mirror !== null,
       lastUsedAt: k.lastUsedAt,
     })),
     workflowSecrets: secrets.totalCount > 0,
@@ -158,9 +161,18 @@ export interface KeyWorkflows {
   readonly lastUsedAt: number | null;
 }
 
+/** The repository's mirror's use of a key: who gave it, and when its push last used it. */
+export interface KeyMirror {
+  readonly from: string | undefined;
+  readonly fromViewer: boolean;
+  readonly givenAt: number;
+  readonly lastUsedAt: number | null;
+}
+
 /** The last use of a key that ended: whose, who ended it, and when. */
 export interface KeyTaken {
-  /** The agent's `owner/name` and id; null for the repository's workflows. */
+  readonly who: "agent" | "workflows" | "mirror";
+  /** The agent's `owner/name` and id; null for the repository's workflows or its mirror. */
   readonly agent: {
     readonly id: number;
     readonly login: string | undefined;
@@ -185,10 +197,16 @@ export interface KeyPage {
   readonly users: readonly KeyUser[];
   /** Given to the repository's workflows; null: no CI job may use it. */
   readonly workflows: KeyWorkflows | null;
+  /** Given to the repository's mirror; null: it doesn't push with it. */
+  readonly mirror: KeyMirror | null;
+  /** A person saved it, or an agent: an agent's key goes only to agents below it, never workflows or the mirror. */
+  readonly savedByKind: Keys.View["savedByKind"];
   /** The last use that ended; null: none has. */
   readonly taken: KeyTaken | null;
   /** When anyone last sent a request with it; null: never. */
   readonly lastUsedAt: number | null;
+  /** Came back from a backup and not saved again since: it works only on the githost it was saved on. */
+  readonly restored: boolean;
 }
 
 const actOf = (s: Services, n: Named, by: number, at: number): KeyAct => ({
@@ -215,6 +233,7 @@ export async function keyPage(
     k.changedBy,
     ...k.users.flatMap(userIds),
     ...(k.workflows === null ? [] : [k.workflows.givenBy]),
+    ...(k.mirror === null ? [] : [k.mirror.givenBy]),
     ...(k.taken === null
       ? []
       : [
@@ -241,10 +260,21 @@ export async function keyPage(
             until: k.workflows.until,
             lastUsedAt: k.workflows.lastUsedAt,
           },
+    mirror:
+      k.mirror === null
+        ? null
+        : {
+            from: loginOf(n, k.mirror.givenBy),
+            fromViewer: k.mirror.givenBy === s.viewerId,
+            givenAt: k.mirror.givenAt,
+            lastUsedAt: k.mirror.lastUsedAt,
+          },
+    savedByKind: k.savedByKind,
     taken:
       k.taken === null
         ? null
         : {
+            who: k.taken.who.kind,
             agent:
               k.taken.who.kind === "agent"
                 ? { id: k.taken.who.id, login: loginOf(n, k.taken.who.id) }
@@ -255,6 +285,7 @@ export async function keyPage(
             transferred: k.taken.why === "repository-transferred",
           },
     lastUsedAt: k.lastUsedAt,
+    restored: k.restored,
   };
 }
 
@@ -412,6 +443,28 @@ export const giveWorkflows = (
 ): Promise<Keys.View> =>
   onRepo(s, "repo give key to workflows", (a) =>
     KeysClient.giveWorkflowsNamed(a, r.repoId, name, { until }),
+  );
+
+/** Let the repository's mirror push with the key `name` (1). */
+export const giveMirror = (
+  s: Services,
+  r: FoundRepo,
+  name: string,
+): Promise<Keys.View> =>
+  onRepo(s, "repo give key to mirror", (a) =>
+    KeysClient.giveMirrorNamed(a, r.repoId, name),
+  );
+
+/** Take the mirror's use of the key `name` away: its next push doesn't start, and the mirror stops (1). */
+export const takeMirror = (
+  s: Services,
+  r: FoundRepo,
+  name: string,
+): Promise<void> =>
+  gone(
+    onRepo(s, "repo take key from mirror", (a) =>
+      KeysClient.takeMirrorNamed(a, r.repoId, name),
+    ),
   );
 
 /** Take the workflows' use of the key `name` away; a running job's next use fails (1). */

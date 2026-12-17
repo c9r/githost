@@ -30,11 +30,34 @@ type StatusRow = {
   readonly answered: string;
   readonly removedBy: number | null;
   readonly removedAt: number | null;
+  /** JSON of its session's newest moment (SESSION_NOW), or null. */
+  readonly sessionNow: string | null;
+  /** JSON of the agent's newest moment, any session (AGENT_NOW), or null. */
+  readonly agentNow: string | null;
 };
+
+/**
+ * The status's session's newest moment (the timeline's timeline_session): one seek of its index on
+ * (account, session), so every read of a status says whether the session it was said in is live.
+ */
+const SESSION_NOW =
+  "(SELECT json_object('moment', t.moment, 'why', t.why, 'until', t.until, 'detail', t.detail, 'at', t.at) " +
+  "FROM timeline_session t INDEXED BY timeline_session_of WHERE t.account_id = status.agent_id " +
+  "AND t.session = status.session ORDER BY t.at DESC, t.seq DESC LIMIT 1) AS sessionNow";
+
+/** The agent's newest session moment, whichever session: one seek of the index on (account, at). */
+const AGENT_NOW =
+  "(SELECT json_object('session', t.session, 'moment', t.moment, 'why', t.why, 'until', t.until, " +
+  "'detail', t.detail, 'at', t.at) " +
+  "FROM timeline_session t INDEXED BY timeline_session_at WHERE t.account_id = status.agent_id " +
+  "ORDER BY t.at DESC, t.seq DESC LIMIT 1) AS agentNow";
 
 const COLUMNS =
   "seq AS id, at, agent_id AS agentId, session, text, issue_repo_id AS issueRepoId, issue_repo AS issueRepo, " +
-  "issue_number AS issueNumber, issue_path AS issuePath, assuming, answered, removed_by AS removedBy, removed_at AS removedAt";
+  "issue_number AS issueNumber, issue_path AS issuePath, assuming, answered, removed_by AS removedBy, removed_at AS removedAt, " +
+  SESSION_NOW +
+  ", " +
+  AGENT_NOW;
 
 function issueOf(row: StatusRow): Status.Issue | null {
   if (row.issueRepoId === null || row.issueRepo === null) return null;
@@ -66,6 +89,15 @@ function fromRow(row: StatusRow): Status.Val {
       ? assuming.filter((a): a is string => typeof a === "string")
       : [],
     answered: Guesses.newestMarks(marksOf(row)),
+    // Written by SESSION_NOW from timeline_session's checked columns.
+    sessionNow:
+      row.sessionNow === null
+        ? null
+        : (JSON.parse(row.sessionNow) as Status.SessionNow),
+    agentNow:
+      row.agentNow === null
+        ? null
+        : (JSON.parse(row.agentNow) as Status.AgentNow),
     removed:
       row.removedBy === null || row.removedAt === null
         ? null
@@ -74,7 +106,7 @@ function fromRow(row: StatusRow): Status.Val {
 }
 
 /** Who speaks, and when: what githost adds to the agent's own words. */
-interface StatusSaid extends Status.Def {
+interface StatusSaid extends Status.Say {
   readonly at: number;
   readonly agentId: number;
   readonly creatorId: number | null;
@@ -198,17 +230,55 @@ function answeredElsewhere(
   return at.length === 0 ? null : Math.max(...at);
 }
 
-/** Keep what an agent said; a guess it repeats word for word keeps the mark of its answer. */
-function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Val {
+/**
+ * The beliefs of `last` that `assuming` no longer says, and that nobody answered: what the agent is asked about, once, as it says the status that dropped them.
+ */
+function droppedFrom(
+  last: Status.Val,
+  assuming: readonly string[],
+): Status.Dropped[] {
+  return last.assuming.flatMap((belief, i) =>
+    assuming.some((a) => Guesses.sameWords(a, belief)) ||
+    last.answered.some((m) => m.n === i + 1)
+      ? []
+      : [{ status: last.id, n: i + 1, belief }],
+  );
+}
+
+const sameBelief = (a: Status.Belief, b: Status.Belief): boolean =>
+  a.status === b.status && a.n === b.n;
+
+/**
+ * Keep what an agent said; a guess it repeats word for word keeps the mark of its answer. When its
+ * status just before was its last on this issue to assume something, the beliefs this one drops are
+ * returned to be asked about: only then, so each is asked about once.
+ */
+function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Said {
   const { issue } = said;
+  const before = selectLastAssuming(sql, said.agentId, issue);
   const answered =
     said.assuming.length === 0
       ? []
-      : Guesses.carriedMarks(
-          said.assuming,
-          selectLastAssuming(sql, said.agentId, issue).map(guessedOf),
-        );
-  return fromRow(
+      : Guesses.carriedMarks(said.assuming, before.map(guessedOf));
+  const lastRow = before[0];
+  const last = lastRow === undefined ? undefined : fromRow(lastRow);
+  const previous = sql
+    .exec<{ seq: number | null }>(
+      "SELECT MAX(seq) AS seq FROM status INDEXED BY status_agent WHERE agent_id = ?",
+      said.agentId,
+    )
+    .one().seq;
+  const unsaid =
+    last !== undefined && last.id === previous
+      ? droppedFrom(last, said.assuming)
+      : [];
+  const dropped = unsaid.filter(
+    (d) => !said.answers.some((a) => sameBelief(a, d)),
+  );
+  const notDropped = said.answers.filter(
+    (a) => !unsaid.some((d) => sameBelief(a, d)),
+  );
+  const kept = fromRow(
     sql
       .exec<StatusRow>(
         "INSERT INTO status (at, agent_id, creator_id, session, text, issue_repo_id, issue_repo, " +
@@ -228,6 +298,7 @@ function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Val {
       )
       .one(),
   );
+  return { ...kept, dropped, notDropped };
 }
 
 function selectStatus(sql: SqlStorage, id: number): Status.Val | undefined {
@@ -331,7 +402,11 @@ const EARLIER =
 /**
  * For each agent's newest status (the caller bounds them) that named an issue and no longer says what it
  * was assuming, its agent's last one there that did: one index seek each. None where each of that
- * one's guesses had been answered before the agent spoke again.
+ * one's guesses had been answered before the agent spoke again, and none where its guesses were
+ * asked about: insertStatus asks about a dropped belief exactly when the agent's very next status is
+ * on the same issue, and the agent says how it turned out in its own words (the status after, or
+ * `answers`). What's left is a guess dropped without being asked about, as when the agent spoke of
+ * another issue in between: the case this exists for (one more index seek each).
  */
 function selectEarlier(
   sql: SqlStorage,
@@ -351,10 +426,34 @@ function selectEarlier(
   return new Map(
     rows.map(fromRow).flatMap((e) => {
       const newest = latest.get(e.agentId);
-      return newest !== undefined && Guesses.settledBy(e, newest.at)
+      return (newest !== undefined && Guesses.settledBy(e, newest.at)) ||
+        askedAbout(sql, e)
         ? []
         : [[e.agentId, e] as const];
     }),
+  );
+}
+
+/** Whether `e`'s dropped beliefs were asked about: the agent's next status after it is on the same issue. */
+function askedAbout(sql: SqlStorage, e: Status.Val): boolean {
+  const next = sql
+    .exec<{
+      repoId: number | null;
+      number: number | null;
+      path: string | null;
+    }>(
+      "SELECT issue_repo_id AS repoId, issue_number AS number, issue_path AS path FROM status " +
+        "INDEXED BY status_agent WHERE agent_id = ? AND seq > ? ORDER BY seq LIMIT 1",
+      e.agentId,
+      e.id,
+    )
+    .toArray()[0];
+  const { issue } = e;
+  if (next === undefined || issue === null) return false;
+  return (
+    next.repoId === issue.repoId &&
+    next.number === ("number" in issue ? issue.number : null) &&
+    next.path === ("path" in issue ? issue.path : null)
   );
 }
 

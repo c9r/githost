@@ -5,6 +5,7 @@
 // in the base's merge queue now (repo/merge-queue-client.ts). cancel_merge undoes either.
 import { HttpError } from "@githost/lib/http-error";
 import type * as Merge from "@githost/repo/merge";
+import { bypassWords } from "@githost/repo/merge-bypass";
 import * as MergeClient from "@githost/repo/merge-client";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import * as MergeQueueClient from "@githost/repo/merge-queue-client";
@@ -163,8 +164,16 @@ const mergePullRequest: Tool = {
       );
       return toolResult(
         false,
-        { merged: true, sha: done.oid, method: done.method, url: page },
-        "merged as " + done.oid,
+        {
+          merged: true,
+          sha: done.oid,
+          method: done.method,
+          url: page,
+          bypass: done.bypass,
+        },
+        "merged as " +
+          done.oid +
+          (done.bypass === null ? "" : ", " + bypassWords(done.bypass)),
       );
     } catch (error) {
       // The gate refused: the merge box says each blocker and what would meet it. A conflict or

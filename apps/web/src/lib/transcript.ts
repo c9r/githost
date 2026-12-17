@@ -255,6 +255,8 @@ export interface Act {
   href: string;
   /** A short commit id or a ref, shown in mono after it. */
   code?: string | undefined;
+  /** What it said there, in a few words: a comment's or a review's opening, as plain text. */
+  said?: string | undefined;
   icon:
     | "git-commit"
     | "comment"

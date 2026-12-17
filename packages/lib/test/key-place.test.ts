@@ -75,12 +75,18 @@ void test("another host, method or path doesn't", () => {
     ask("DELETE", "/client/v4/accounts/1/workers/scripts/maps"),
     no("path"),
   );
-  // `*` is one segment, and `**` at least one.
+  // `*` is one segment, and `**` zero or more, as in every glob: /x/** takes /x.
   assert.deepEqual(
     ask("PUT", "/client/v4/accounts/1/workers/scripts/a/b"),
     no("path"),
   );
-  assert.deepEqual(ask("GET", "/client/v4/accounts/1/workers"), no("path"));
+  assert.deepEqual(ask("GET", "/client/v4/accounts/1/workers"), {
+    may: true,
+    call: "look",
+  });
+  assert.deepEqual(ask("GET", "/client/v4/accounts/1"), no("path"));
+  // A slash at the end is still a pattern's own: /x/** doesn't take /x/.
+  assert.deepEqual(ask("GET", "/client/v4/accounts/1/workers/"), no("path"));
 });
 
 void test("a path that could be read another way matches nothing", () => {
@@ -378,4 +384,9 @@ void test("what narrows a place, and what widens it", () => {
   assert.equal(within(calls("GET", "/a/**"), calls("GET", "/a/*")), false);
   assert.equal(within(calls("GET", "/a/*"), calls("GET", "/a/**")), true);
   assert.equal(within(calls("GET", "/a/*"), calls("GET", "/a/b")), false);
+  // `**` takes zero segments too, so /a/*/** doesn't cover /a/**, which takes /a; /** and /a/** do.
+  assert.equal(within(calls("GET", "/a/**"), calls("GET", "/a/*/**")), false);
+  assert.equal(within(calls("GET", "/a"), calls("GET", "/a/**")), true);
+  assert.equal(within(calls("GET", "/a/**"), calls("GET", "/**")), true);
+  assert.equal(within(calls("GET", "/a/b/**"), calls("GET", "/a/**")), true);
 });

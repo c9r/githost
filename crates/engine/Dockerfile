@@ -2,8 +2,20 @@
 # repository root (the gateway's containers: buildContext in apps/gateway/resources.ts).
 FROM rust:1.98-slim-bookworm AS build
 WORKDIR /src
+# Only what the binary is built from, so its image's tag (scripts/selfhost/images.ts hashes what's
+# copied here) moves when, and only when, one of those changes: its crate and the workspace crates it
+# depends on, whole. The workspace's other members are their manifests alone, each given an empty
+# lib.rs and main.rs, so cargo loads the workspace and the lockfile is unchanged (--locked); nothing
+# builds them. A member added to the workspace fails this build until it's named here.
 COPY Cargo.toml Cargo.lock ./
-COPY crates ./crates
+COPY crates/runner/Cargo.toml crates/runner/Cargo.toml
+COPY crates/workflow/Cargo.toml crates/workflow/Cargo.toml
+COPY crates/githostd/Cargo.toml crates/githostd/Cargo.toml
+COPY crates/engine crates/engine
+COPY crates/wire crates/wire
+COPY crates/commit crates/commit
+COPY crates/source-hash.rs crates/source-hash.rs
+RUN for c in crates/*/; do [ -d "$c/src" ] || { mkdir "$c/src" && : > "$c/src/lib.rs" && echo 'fn main() {}' > "$c/src/main.rs"; }; done
 RUN cargo build --release --locked -p githost-engine
 
 FROM debian:bookworm-slim

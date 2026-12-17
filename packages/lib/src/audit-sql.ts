@@ -175,6 +175,70 @@ function selectLastEnded(
   return row === undefined ? undefined : (JSON.parse(row.entry) as Audit.Entry);
 }
 
+/** A page's entries, at most. */
+const MAX_PAGE = 100;
+/** The rows one page reads, at most, filtered or not: a filter that matches little gives a short page and `next`. */
+const PAGE_SCAN = 1000;
+
+interface AuditPageQuery {
+  /** Entries before this seq; undefined: from the newest. */
+  readonly before: number | undefined;
+  readonly limit: number;
+  /** Only this kind of change. */
+  readonly what: string | undefined;
+  /** Only what followed from this (`from.why`), as `repository-made`. */
+  readonly why: string | undefined;
+}
+
+/**
+ * A page of entries, newest first, with the names each needs. It reads at most PAGE_SCAN rows, so a
+ * filter that matches few answers a short page, and `next` says where to read on.
+ */
+function selectAuditPage(sql: SqlStorage, q: AuditPageQuery): Audit.Page {
+  const limit = Math.max(1, Math.min(q.limit, MAX_PAGE));
+  const rows = sql
+    .exec<{
+      readonly seq: number;
+      readonly origin: string | null;
+      readonly entry: string;
+    }>(
+      "SELECT seq, origin, entry FROM audit_log WHERE seq < ? ORDER BY seq DESC LIMIT ?",
+      q.before ?? Number.MAX_SAFE_INTEGER,
+      PAGE_SCAN,
+    )
+    .toArray();
+  const entries: Audit.Listed[] = [];
+  let last: number | undefined;
+  for (const r of rows) {
+    last = r.seq;
+    // Written by the audit_entry trigger, or kept as sent by insertCopy.
+    const entry = JSON.parse(r.entry) as Audit.Entry;
+    if (
+      (q.what === undefined || entry.what === q.what) &&
+      (q.why === undefined || entry.from?.why === q.why)
+    ) {
+      const repoId =
+        entry.on.kind === "repository" ? Number(entry.on.id) : undefined;
+      entries.push({
+        seq: r.seq,
+        origin: r.origin,
+        entry,
+        names: accountsNamed(sql, entry),
+        repository:
+          repoId === undefined
+            ? null
+            : selectAuditName(sql, "repository", repoId, entry.at),
+      });
+      if (entries.length === limit) break;
+    }
+  }
+  if (last === undefined) return { entries, next: null };
+  const more =
+    sql.exec("SELECT 1 FROM audit_log WHERE seq < ? LIMIT 1", last).toArray()
+      .length > 0;
+  return { entries, next: more ? last : null };
+}
+
 /** Copies one call carries, at most. */
 const MAX_COPIES = 100;
 
@@ -183,11 +247,11 @@ function accountsNamed(
   sql: SqlStorage,
   entry: Audit.Entry,
 ): Audit.NamedAccount[] {
-  const ids = [
+  const ids = new Set([
     entry.by?.id,
     entry.who?.kind === "account" ? Number(entry.who.id) : undefined,
-  ];
-  return ids.flatMap((id) => {
+  ]);
+  return [...ids].flatMap((id) => {
     const name =
       id === undefined ? null : selectAuditName(sql, "account", id, entry.at);
     return id === undefined || name === null ? [] : [{ id, name }];
@@ -275,7 +339,11 @@ function selectAuditName(
   );
 }
 
-export type { AuditActParams as ActParams, AuditRow as Row };
+export type {
+  AuditActParams as ActParams,
+  AuditRow as Row,
+  AuditPageQuery as PageQuery,
+};
 export {
   MAX_COPIES,
   auditMigrations as migrations,
@@ -284,7 +352,9 @@ export {
   insertAuditEntry as entry,
   noteAuditName as noteName,
   removeAuditNames as removeNames,
+  MAX_PAGE,
   selectAuditAfter as selectAfter,
+  selectAuditPage as selectPage,
   selectLastEnded as lastEnded,
   selectAuditOut as selectOut,
   ackAuditOut as ackOut,

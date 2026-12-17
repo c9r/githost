@@ -1,0 +1,201 @@
+---
+// Your agents that aren't running (or, with ?org=, an organization's you belong to), and why
+// (lib/account/stopped.ts): never started, failed at its start, stopped, out of budget, its runner
+// lost. Each says why in a few words, then the runner's or Claude Code's own; Restart starts one the
+// viewer may start again, on the goal it had, resuming its conversation where its runner holds it.
+// The filter beside /agents' list (program#379).
+import Blankslate from "../../components/Blankslate.astro";
+import Button from "../../components/Button.astro";
+import Flash from "../../components/Flash.astro";
+import IdentityMark from "../../components/IdentityMark.astro";
+import ListState from "../../components/ListState.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import Pagination from "../../components/Pagination.astro";
+import Time from "../../components/Time.astro";
+import Layout from "../../layouts/Layout.astro";
+import { HttpError } from "@githost/lib/http-error";
+import type { AgentsOwner } from "../../lib/account/agents";
+import { myOrgs } from "../../lib/account/orgs";
+import { viewerOwner } from "../../lib/account/people-index";
+import { agentAct } from "../../lib/account/profile";
+import { stoppedPage, whyWords } from "../../lib/account/stopped";
+import { accountPath, agentShown, sessionsPath } from "../../lib/format";
+import { flash } from "../../lib/page";
+import { goalHref, goalWords } from "../../lib/sessions";
+import { keyAt, keyLinks } from "../../lib/paging";
+
+const { services } = Astro.locals;
+// Under /agents/, which an agent's public profile shares, so the middleware lets a stranger through:
+// signed out, it's sign-in, then here.
+if (Astro.locals.me === null) return Astro.redirect(`/signin?${new URLSearchParams({ next: `${Astro.url.pathname}${Astro.url.search}` })}`, 303);
+const orgs = await myOrgs(services);
+const asked = Astro.url.searchParams.get("org");
+const org = asked !== null ? (orgs.find((o) => o.org.toLowerCase() === asked.toLowerCase()) ?? null) : null;
+const owner: AgentsOwner | null = org !== null ? { id: org.id, login: org.org } : await viewerOwner(services, Astro.locals.me?.name);
+if (owner === null) return Astro.rewrite("/404");
+const here = `${Astro.url.pathname}${org !== null ? `?${new URLSearchParams({ org: org.org })}` : ""}`;
+const back = (q: Record<string, string>) => `${here}${here.includes("?") ? "&" : "?"}${new URLSearchParams(q)}`;
+
+// Restart: start it again, on the goal it had (auth carries it), resuming its conversation where
+// its runner holds it. auth decides who may; its refusal comes back as a flash.
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const agent = String(form.get("agent") ?? "").trim();
+  if (String(form.get("action") ?? "") !== "restart" || !/^[^/\s]+\/[^/\s]+$/.test(agent)) return Astro.redirect(here, 303);
+  const short = agent.slice(agent.indexOf("/") + 1);
+  try {
+    await agentAct(services, agent, { kind: "start", runner: null, goal: null, message: null });
+    return Astro.redirect(back({ done: `Restarted ${short}. It starts when its runner takes the work.` }), 303);
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    return Astro.redirect(back({ failed: `${short} wasn't restarted: ${e.message}.` }), 303);
+  }
+}
+
+// The tree's cursor is a path of names; a list's trail separates keys with commas.
+const at = keyAt(Astro.url, (k) => k.length > 0 && k.length <= 2000 && !k.includes(","));
+const page = await stoppedPage(services, owner, at.after);
+const links = keyLinks(Astro.url, at, page?.next ?? null);
+const note = flash(Astro.url);
+const allHref = org !== null ? `/agents?org=${encodeURIComponent(org.org)}` : "/agents";
+const stoppedHref = (o: string | null) => (o !== null ? `/agents/stopped?org=${encodeURIComponent(o)}` : "/agents/stopped");
+const whose = org !== null ? `${org.org}'s agents` : "your agents";
+/** The first line of the runner's words, and whether there's more. */
+const firstLine = (t: string) => { const i = t.indexOf("\n"); return i < 0 ? { line: t, more: false } : { line: t.slice(0, i), more: true }; };
+---
+<Layout title="Agents not running" section="agents">
+  <PageHeader title="Agents" />
+  <div class="st">
+    {orgs.length > 0 && (
+      <ListState label="Whose agents" items={[
+        { label: "Yours", href: stoppedHref(null), current: org === null },
+        ...orgs.map((o) => ({ label: o.org, href: stoppedHref(o.org), current: org?.id === o.id })),
+      ]} />
+    )}
+    <ListState label="Which agents" items={[
+      { label: "All", href: allHref },
+      { label: "Not running", href: stoppedHref(org?.org ?? null), current: true },
+    ]} />
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+    {page === null ? (
+      <p class="st-note">Only those who answer for {owner.login}'s agents see which of them are running.</p>
+    ) : page.rows.length === 0 && at.after === null && page.next === null ? (
+      <Blankslate icon="check-circle" title="Every agent is running" level={2}>
+        None of {whose} has stopped, failed or run out of budget. <a href={allHref}>All agents</a> lists them all.
+      </Blankslate>
+    ) : page.rows.length === 0 ? (
+      <p class="st-note">All {page.scanned} agents on this page are running.{page.next !== null && <> <a href={links.next}>Next</a> has more.</>}</p>
+    ) : (
+      <ul class="st-sheet">
+        {page.rows.map((r) => {
+          const why = whyWords(r.now, r);
+          const said = r.now?.detail ?? null;
+          const words = said === null ? null : firstLine(said);
+          const short = agentShown(r.login, owner.login);
+          return (
+            <li class="st-row">
+              <IdentityMark name={r.login} kind="agent" size={32} />
+              <div class="st-main">
+                <p class="st-who">
+                  <a class="st-name" href={accountPath(r.login, "agent")} title={r.login}>{short}</a><span class="sr-only"> (agent)</span>
+                  <span class:list={["st-why", { "st-failed": r.now?.moment === "failed" }]}>{why}</span>
+                  {r.now !== null && <Time at={r.now.at} />}
+                </p>
+                {words !== null && (
+                  words.more ? (
+                    <details class="st-words">
+                      <summary><span class="st-line">{words.line}</span></summary>
+                      <pre>{said}</pre>
+                    </details>
+                  ) : <p class="st-words"><span class="st-line">{words.line}</span></p>
+                )}
+                {r.on !== null && <p class="st-on">Its goal: {goalHref(r.on) !== null ? <a href={goalHref(r.on)!}>{goalWords(r.on)}</a> : <q>{goalWords(r.on)}</q>}</p>}
+              </div>
+              <div class="st-act">
+                {r.session.state === "exhausted" ? (
+                  r.mayStart && <Button size="sm" href={sessionsPath(r.login, { fund: "1" })}>Fund…</Button>
+                ) : r.mayStart && !r.creatorLeft ? (
+                  <form method="post" action={here}>
+                    <input type="hidden" name="agent" value={r.login} />
+                    <Button size="sm" type="submit" name="action" value="restart" icon="play" aria-label={`Restart ${short}`}>Restart</Button>
+                  </form>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    )}
+    <Pagination label="Agents pages" previous={links.previous} following={links.next} />
+    {page !== null && page.rows.some((r) => r.mayStart && r.session.state !== "exhausted" && !r.creatorLeft) && (
+      <p class="st-foot">Restart starts it again on the goal it had, going on from its last conversation where its runner still holds it.</p>
+    )}
+  </div>
+</Layout>
+<style>
+  .st {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+  .st-note {
+    margin: 0;
+    padding: var(--space-4) var(--card-pad);
+    border: 1px solid var(--border-surface);
+    border-radius: var(--radius-container);
+    background: var(--bg-canvas);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+  .st-foot { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .st-sheet {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border-surface);
+    border-radius: var(--radius-container);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
+  }
+  .st-row {
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-4);
+    align-items: start;
+    padding: var(--space-4) var(--card-pad);
+  }
+  .st-row + .st-row { border-top: 1px solid var(--border-muted); }
+  .st-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+  .st-who {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+  .st-name { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; }
+  .st-why { color: var(--fg-default); }
+  .st-failed { color: var(--fg-danger); }
+  .st-words { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); min-width: 0; }
+  .st-line { font-family: var(--font-mono); font-size: var(--text-xs); overflow-wrap: anywhere; }
+  .st-words summary { cursor: pointer; }
+  .st-words pre {
+    margin: var(--space-2) 0 0;
+    padding: var(--space-2) var(--space-3);
+    max-height: 16rem;
+    overflow: auto;
+    background: var(--bg-inset);
+    border-radius: var(--radius-control);
+    font-size: var(--text-xs);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .st-on { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .st-act { align-self: center; }
+  @media (max-width: 40rem) {
+    .st-row { grid-template-columns: 2rem minmax(0, 1fr); }
+    .st-act { grid-column: 2; justify-self: start; }
+  }
+</style>

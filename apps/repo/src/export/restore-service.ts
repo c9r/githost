@@ -6,6 +6,8 @@
 // - `DELETE …/:id`, `POST …/:id/commit` → the directory, RepoDomain (the commit's one Tenant call is
 //   the Domain's). 2.
 // - `POST …/:id/tables/:table` {columns, rows}, at most 2 × PAGE_BYTES (B-7) → {staged}: 2.
+// - `POST …/:id/keys/:part` {rows}, at most 2 × PAGE_BYTES → {restored, skipped, dropped}: the directory,
+//   RepoDomain (its directory read and the keys object are the Domain's, export-keys.ts). 2.
 // - `PUT …/:id/object?path=`, at most PART with a Content-Length (B-8) → {path, size}: the directory,
 //   RepoDomain (its key), R2's put, RepoDomain (its size). 4.
 // - `POST …/:id/uploads?path=` → 201 {upload, partSize}: the directory, RepoDomain. 2.
@@ -127,6 +129,12 @@ async function routeRestoreService(routing: Routing<Env>): Promise<Response> {
       "POST",
       `/${id}/tables/${encodeURIComponent(arg)}`,
       await bounded(request, 2 * PAGE_BYTES, "a page"),
+    );
+  if (what === "keys" && arg !== "" && isPathEnd(afterArg) && method === "POST")
+    return await call(
+      "POST",
+      `/${id}/keys/${encodeURIComponent(arg)}`,
+      await bounded(request, 2 * PAGE_BYTES, "a page of keys"),
     );
   if (what === "object" && isPathEnd(afterWhat) && method === "PUT") {
     const bytes = lengthOf(request);

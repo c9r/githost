@@ -285,6 +285,36 @@ export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
   };
 }
 
+/** A ready repository as the directory has it now, with its visibility. */
+export interface DirectoryRepoNow extends DirectoryRepo {
+  readonly visibility: "public" | "private" | "internal";
+}
+
+/** Ready repositories by id with their visibility now: one query, for lists kept as snapshots. */
+export function reposNowByIdsQuery(
+  ids: readonly number[],
+): Query<(RepoRow & { visibility: DirectoryRepoNow["visibility"] })[]> {
+  return {
+    sql:
+      "SELECT " +
+      REPO_COLUMNS +
+      ", r.visibility, 0 AS redirected FROM repos r JOIN accounts a ON a.id = r.owner_id " +
+      "WHERE r.id IN (SELECT value FROM json_each(?)) AND r.state = 'ready'",
+    params: [JSON.stringify(capped(ids))],
+  };
+}
+
+export async function reposNowByIds(
+  r: Reads,
+  ids: readonly number[],
+): Promise<Map<number, DirectoryRepoNow>> {
+  if (ids.length === 0) return new Map();
+  const rows = await query(r, reposNowByIdsQuery([...new Set(ids)]));
+  return new Map(
+    rows.map((x) => [x.id, { ...repo(x), visibility: x.visibility }]),
+  );
+}
+
 export async function reposByIds(
   r: Reads,
   ids: readonly number[],
@@ -1164,7 +1194,7 @@ interface ExportRow {
   id: number;
   login: string;
   login_lc: string;
-  type: AccountType;
+  type: AccountType | "Bot";
   created_at: number;
   creator_id: number | null;
   revoked: number;
@@ -1172,26 +1202,46 @@ interface ExportRow {
   login_v: number;
 }
 
-/** Accounts by login_lc after `after` (exclusive), at most `limit`. */
+/** An account as the accounts export lists it: a person, an organization, or an owned agent. */
+export interface ExportedAccount extends Omit<DirectoryAccount, "type"> {
+  /** "Bot" for an owned agent, whose login is "owner/name". */
+  readonly type: AccountType | "Bot";
+}
+
+/**
+ * Accounts and live owned agents by login_lc after `after` (exclusive), at most `limit`. An agent is
+ * "owner/name" from the `agents` table, since `accounts` holds none: without them a backup lost
+ * every agent, and with it every agent's grant and every repository's record of what agents did
+ * (sh-sysdog's drill, githost/program#366). A retired agent isn't listed: nothing can recreate it,
+ * and GET /api/admin/accounts/:name doesn't serve it. Nor is one whose owner is retired.
+ */
 function exportQuery(after: string, limit: number): Query<ExportRow[]> {
   return {
     sql:
+      "SELECT id, login, login_lc, type, created_at, creator_id, revoked, retired_at, login_v FROM (" +
       "SELECT id, login, login_lc, type, created_at, creator_id, revoked, retired_at, login_v " +
-      "FROM accounts WHERE login_lc > ? ORDER BY login_lc LIMIT ?",
+      "FROM accounts WHERE login_lc > ?1" +
+      " UNION ALL " +
+      "SELECT g.id, a.login || '/' || g.name, a.login_lc || '/' || g.name_lc, 'Bot', " +
+      "COALESCE(g.created_at, 0), g.maker_id, g.revoked, NULL, 0 " +
+      "FROM agents g JOIN accounts a ON a.id = g.owner_id " +
+      "WHERE g.retired_at IS NULL AND a.retired_at IS NULL AND a.login_lc || '/' || g.name_lc > ?1" +
+      ") ORDER BY login_lc, id LIMIT ?2",
     params: [after.toLowerCase(), limit],
   };
 }
 
 /**
- * Every account by login_lc after `after` (exclusive), at most EXPORT_PAGE, for the accounts export
- * (docs/selfhost/backup.md): on the primary, so the export misses nothing a write just made. One
- * subrequest. `next` is the key the next page starts after, if there is one.
+ * Every account, and every live owned agent, by login_lc after `after` (exclusive), at most
+ * EXPORT_PAGE, for the accounts export (docs/selfhost/backup.md): on the primary, so the export
+ * misses nothing a write just made. One subrequest. `next` is the key the next page starts after,
+ * if there is one.
  */
 export async function exportAccounts(
   r: Reads,
   after = "",
   limit = EXPORT_PAGE,
-): Promise<{ items: DirectoryAccount[]; next: string | undefined }> {
+): Promise<{ items: ExportedAccount[]; next: string | undefined }> {
   const n = Math.max(1, Math.min(limit, EXPORT_PAGE));
   const [rows] = await primary(r, [exportQuery(after, n + 1)]);
   const page = rows.slice(0, n);

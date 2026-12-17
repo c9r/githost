@@ -30,6 +30,7 @@ export function mockRepo(): WorkerOptions {
         TenantDomain: DO,
         InboxDomain: DO,
         RunnerQueueDomain: DO,
+        ProjectDomain: DO,
       },
       manifest: {
         mainModule: "repo.ts",
@@ -87,6 +88,12 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
       // which builder-1 made, for the part of the tree below it.
       "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc, revoked, created_at) VALUES (1099511627777, 101, 'builder-1', 'builder-1', 0, 1793664000000), (1099511627779, 101, 'old-bot', 'old-bot', 1, NULL), (1099511627785, 101, 'x-sync', 'x-sync', 0, 1793664000000), (1099511627781, 101, 'ledger-bot', 'ledger-bot', 0, 1793664000000)",
     ),
+    // Retired: old-scribe, which builder-1 made (auth's mock tree says who retired it).
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc, revoked, created_at, retired_at) VALUES (1099511627816, 101, 'old-scribe', 'old-scribe', 0, 1793664000000, ?)",
+      )
+      .bind(Date.now() - 30 * 3_600_000),
     // builder-1 reaches 2 repositories as its home counted them (repo's agent_reach); old-bot
     // isn't counted yet.
     db.prepare(

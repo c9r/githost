@@ -103,7 +103,16 @@ export async function agentTree(deps: Deps, t: Tree) {
         ? []
         : [{ login: a.login, id: a.id, type: a.type }];
     }),
-    ...(t.retiredAt === null ? {} : { retired_at: iso(t.retiredAt) }),
+    // Retired: when, by whom (a login as it was then; null: auth, for nobody named), and what its
+    // budget had left, given back to its creator (null: it had no budget).
+    ...(t.retired === null
+      ? {}
+      : {
+          retired_at: iso(t.retired.at),
+          retired_by: t.retired.by,
+          returned_usd:
+            t.retired.returned === null ? null : t.retired.returned / 1_000_000,
+        }),
     cascade: t.cascade === null ? null : cascadeJson(t.cascade),
     stopped: t.stopped === null ? null : stoppedJson(t.stopped, names),
   };

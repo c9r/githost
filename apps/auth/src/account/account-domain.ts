@@ -218,6 +218,10 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.postSessions(access);
       case "POST /sessions/oidc":
         return await CredentialDomain.postSessionsOidc(access);
+      case "POST /browser/code":
+        return await CredentialDomain.postBrowserCode(access, request);
+      case "POST /browser/sessions":
+        return await CredentialDomain.postBrowserSessions(access, request);
       case "DELETE /sessions/current":
         return await CredentialDomain.deleteSessionCurrent(access);
       case "DELETE /credentials":
@@ -279,6 +283,12 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":
         return await AgentsDomain.postMemberLeft(access, request);
+      case "POST /tokens/:tokenId/exported":
+        return CredentialDomain.postTokenExported(
+          access,
+          params["tokenId"] ?? "",
+          await AccountOps.readJson(request),
+        );
       case "POST /tokens/:tokenId/rotate":
         return await CredentialDomain.postTokenRotate(
           access,
@@ -322,6 +332,12 @@ class AccountDomain extends DurableObject<Env> {
         return await TreeDomain.postRechain(access, request);
       case "POST /tree/children":
         return await TreeDomain.postChild(access, request);
+      case "POST /tree/children/:id/reassign":
+        return await TreeDomain.postReassign(
+          access,
+          params["id"] ?? "",
+          request,
+        );
       case "DELETE /tree/children/:id":
         return TreeDomain.deleteChild(access, params["id"] ?? "");
       case "POST /tree/narrow":
@@ -377,7 +393,7 @@ class AccountDomain extends DurableObject<Env> {
       case "DELETE /claude-key":
         return await ClaudeDomain.deleteKey(access);
       case "POST /claude/spend":
-        return await ClaudeDomain.postSpend(access);
+        return await ClaudeDomain.postSpend(access, request);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
       case "POST /session":
@@ -385,7 +401,7 @@ class AccountDomain extends DurableObject<Env> {
       case "DELETE /session":
         return await SessionDomain.deleteSession(access);
       case "PUT /stop":
-        return await SessionDomain.putStop(access);
+        return await SessionDomain.putStop(access, request);
       case "DELETE /stop":
         return await SessionDomain.deleteStop(access);
       case "PUT /session/goal":
@@ -412,6 +428,8 @@ class AccountDomain extends DurableObject<Env> {
         return SessionDomain.getEnds(access);
       case "POST /session/moved":
         return await SessionDomain.postMoved(access, request);
+      case "POST /session/disk":
+        return await SessionDomain.postDisk(access, request);
       case "POST /session/wake-check":
         return await SessionDomain.postWakeCheck(access, request);
       case "POST /session/heard":
@@ -441,6 +459,8 @@ class AccountDomain extends DurableObject<Env> {
         return await UsageDomain.postUsage(access, request);
       case "POST /usage/claude":
         return await UsageDomain.postClaude(access, request);
+      case "GET /usage/goals":
+        return UsageDomain.getGoals(access, url);
       case "GET /usage/days":
         return UsageDomain.getDays(access, url);
       case "GET /budget":
@@ -653,12 +673,15 @@ class AccountDomain extends DurableObject<Env> {
     return AccountOps.json(entity, 201);
   }
 
-  /** Everything to itself, its person owner and an administrator; the public view to anyone else. */
+  /**
+   * Everything to itself, its person owner and an administrator (S(api, instance-export) for one too:
+   * isSiteAdminReading); the public view to anyone else.
+   */
   async getAccount(access: Account.ContextAccess): Promise<Response> {
     const full =
       AccountOps.isSelf(access) ||
       AccountOps.isPersonOwner(access) ||
-      (await AccountOps.isSiteAdmin(access));
+      (await AccountOps.isSiteAdminReading(access));
     const context = this.initContext();
     if (context === undefined) throw notFound();
     return AccountOps.json(

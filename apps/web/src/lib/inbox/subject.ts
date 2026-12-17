@@ -8,10 +8,10 @@ export interface SubjectFacts {
 }
 
 /**
- * A decision's path, when the subject is one: a record file with no number (an issue file's URL is
- * the issue's, …/issues/7), its path in the URL (…/record/file?path=…). Null for anything else.
+ * A record file's path, when the subject is one with no number of its own (an issue file's URL is
+ * the issue's, …/issues/7): its path in the URL (…/record/file?path=…). Null for anything else.
  */
-export function decisionPathOf(s: SubjectFacts): string | null {
+export function filePathOf(s: SubjectFacts): string | null {
   if (
     s.type !== "File" ||
     s.url === null ||
