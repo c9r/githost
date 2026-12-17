@@ -3,7 +3,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { moment } from "../src/lib/format.ts";
-import { knownZone, onlyZoneCookie, runInZone, zoneOf } from "../src/lib/zone.ts";
+import {
+  knownZone,
+  onlyZoneCookie,
+  runInZone,
+  zoneOf,
+} from "../src/lib/zone.ts";
 
 const dec3 = Date.UTC(2026, 11, 3, 14, 3);
 
@@ -17,7 +22,10 @@ void test("a zone is taken only when the runtime knows it", () => {
 });
 
 void test("the cookie's zone first, then Cloudflare's guess", () => {
-  assert.equal(zoneOf("America%2FLos_Angeles", "Europe/Berlin"), "America/Los_Angeles");
+  assert.equal(
+    zoneOf("America%2FLos_Angeles", "Europe/Berlin"),
+    "America/Los_Angeles",
+  );
   assert.equal(zoneOf(undefined, "Europe/Berlin"), "Europe/Berlin");
   assert.equal(zoneOf("%E0%A4%A", "Europe/Berlin"), "Europe/Berlin");
   assert.equal(zoneOf("nowhere", undefined), undefined);

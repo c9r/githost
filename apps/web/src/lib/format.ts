@@ -40,9 +40,9 @@ export function iso(ms: number): string {
 
 /** The zone this render writes moments in, or undefined where it doesn't know. */
 let zoneSource: () => string | undefined = () =>
-  typeof document === "undefined"
-    ? undefined
-    : Intl.DateTimeFormat().resolvedOptions().timeZone;
+  "document" in globalThis
+    ? Intl.DateTimeFormat().resolvedOptions().timeZone
+    : undefined;
 /** Where the server reads each request's zone (lib/zone.ts, once per isolate: a reader, never a zone). */
 export function setZoneSource(source: () => string | undefined): void {
   zoneSource = source;

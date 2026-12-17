@@ -31,8 +31,9 @@ export function knownZone(zone: string | undefined): string | undefined {
   if (zone === undefined || zone === "" || zone.length > 64) return undefined;
   if (!/^[A-Za-z0-9_+\-/]+$/.test(zone)) return undefined;
   try {
-    return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions()
-      .timeZone;
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+    }).resolvedOptions().timeZone;
   } catch {
     return undefined;
   }

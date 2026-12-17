@@ -49,9 +49,15 @@ void test("a moment's day is the reader's day; a calendar day never shifts", () 
   assert.equal(relative(late, late + 40 * 86_400_000), "Dec 3, 2026");
   // Days someone chose, or the API's YYYY-MM-DD, read as written in any zone.
   assert.equal(shortDate("2026-12-04", dec3), "Dec 4");
-  assert.equal(longDay(Date.parse("2026-12-04T23:59:59.999Z")), "December 4, 2026");
+  assert.equal(
+    longDay(Date.parse("2026-12-04T23:59:59.999Z")),
+    "December 4, 2026",
+  );
   setZoneSource(() => "Asia/Tokyo");
-  assert.equal(longDay(Date.parse("2026-12-04T23:59:59.999Z")), "December 4, 2026");
+  assert.equal(
+    longDay(Date.parse("2026-12-04T23:59:59.999Z")),
+    "December 4, 2026",
+  );
   setZoneSource(() => undefined);
 });
 

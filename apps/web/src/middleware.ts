@@ -143,7 +143,9 @@ const over = new Map<string, number>();
 function guessedZone(request: Request): string | undefined {
   const cf: unknown = Reflect.get(request, "cf");
   const zone: unknown =
-    typeof cf === "object" && cf !== null ? Reflect.get(cf, "timezone") : undefined;
+    typeof cf === "object" && cf !== null
+      ? Reflect.get(cf, "timezone")
+      : undefined;
   return typeof zone === "string" ? zone : undefined;
 }
 

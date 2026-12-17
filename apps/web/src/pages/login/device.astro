@@ -70,7 +70,6 @@ if (Astro.request.method === "POST") {
     request = undefined;
   }
 }
-const now = Date.now();
 ---
 <AuthSheet
   title={done !== undefined ? (done.approved ? "Device approved" : "Device denied") : request !== undefined ? `Approve ${request.says}?` : "Approve a device"}
