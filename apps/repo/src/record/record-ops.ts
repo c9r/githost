@@ -130,10 +130,23 @@ function currentTips(sql: SqlStorage): Tips {
 /**
  * A branch moved (RefsOps.applyRefs, inside its transaction). Bumps the generation and arms a
  * compute; before the index's first build, keeps the tips this update left, which the build reads.
+ * When the default branch's history was rewritten (`rewritten`: a forced move, as far as the push's
+ * check knows), the rows' commits may be ones it no longer has: they're forgotten, to be sought
+ * again, and the next pass is a rebuild.
  */
-function refsMoved(access: Repo.ContextAccess, now: number): void {
+function refsMoved(
+  access: Repo.ContextAccess,
+  now: number,
+  rewritten: boolean,
+): void {
   const { sql } = access.context;
   RecordSql.bumpGen(sql);
+  if (rewritten) {
+    RecordSql.forgetCommits(sql);
+    RecordSql.metaSet(sql, "issues_from", undefined);
+    for (const k of ["seek_idle", "seek_after", "seek_found"] as const)
+      RecordSql.metaSet(sql, k, undefined);
+  }
   // Before the index's first build (or after it was dropped, as when the default branch arrives
   // after another), the tips this update left are what the build reads.
   if (
