@@ -17,6 +17,11 @@
 // - Nothing is announced: no subscription, notification, webhook or feed entry. An assignee is
 //   history, as the file named them, and nobody is asked to act.
 //
+// A file the record reads from a project's own branch is imported from there, from the tip pinned
+// when the issue is made. A later merge of that branch into main keeps the issue one, under its
+// number (tested). That such a merge isn't announced as a new issue file is not tested: if one ever
+// is, the fix is in the record's events path, not here.
+//
 // Idempotent by number: importing a file already imported answers the issue and writes nothing.
 // Only a repository admin may import. Bounds: can() 1, then for a file not yet imported its history
 // (1 engine read) and its comment folder's (1, when it has comments), its text when it was added
@@ -231,13 +236,25 @@ async function placeholdersOf(
   return { ownerId, to, before };
 }
 
-/** The default branch's tip. */
-function tipOf(context: Repo.Context): string {
+/**
+ * The tip of `branch` (a short name, as the record names a project's own branch), or of the default
+ * branch for null. The branch is only ever the record's for the path, never the caller's.
+ */
+function tipOf(context: Repo.Context, branch: string | null): string {
   const { sql, entity } = context;
-  const head = RefsSql.selectHead(sql, entity.defaultBranch);
-  const tip = head === undefined ? undefined : RefsSql.select(sql, head)?.oid;
+  const ref =
+    branch === null
+      ? RefsSql.selectHead(sql, entity.defaultBranch)
+      : "refs/heads/" + branch;
+  const tip = ref === undefined ? undefined : RefsSql.select(sql, ref)?.oid;
   if (tip === undefined)
-    return fail(404, "not-found", "the repository has no default branch");
+    return fail(
+      404,
+      "not-found",
+      branch === null
+        ? "the repository has no default branch"
+        : "no branch " + branch,
+    );
   return tip;
 }
 
@@ -381,8 +398,8 @@ async function readFile(
   path: string,
   title: string,
   comments: number,
+  tip: string,
 ): Promise<Read> {
-  const tip = tipOf(context);
   const own = await historyOf(context, tip, path);
   const folder =
     comments === 0
@@ -442,12 +459,10 @@ async function importIssue(
     return { issue: IssuesOps.mustIssue(access, walk.number), outcome };
   }
   const row = RecordSql.selectListed(sql, path);
-  if (row === undefined || row.kind !== "issue" || row.branch !== null)
-    return fail(
-      404,
-      "not-found",
-      path + " is no issue file on the default branch",
-    );
+  // The record's own reading of the path: the default branch, or the project's own branch it reads
+  // that project's issues from (`branch: project/{name}`). Nobody else picks the branch.
+  if (row === undefined || row.kind !== "issue")
+    return fail(404, "not-found", path + " is no issue file the record reads");
   const comments = RecordSql.selectComments(sql, path, MAX_IMPORT_COMMENTS + 1);
   if (comments.length > MAX_IMPORT_COMMENTS)
     fail(
@@ -455,8 +470,16 @@ async function importIssue(
       "too-large",
       path + " has more than " + String(MAX_IMPORT_COMMENTS) + " comments",
     );
-  const read = await readFile(context, path, row.title, comments.length);
-  const mapping = await mappingOf(access, tipOf(context));
+  // Pinned: every later step walks from this commit, never from the branch's tip as it moves.
+  const pinned = tipOf(context, row.branch);
+  const read = await readFile(
+    context,
+    path,
+    row.title,
+    comments.length,
+    pinned,
+  );
+  const mapping = await mappingOf(access, tipOf(context, null));
   const placeholders = await placeholdersOf(
     context,
     read.commits.values(),
@@ -535,6 +558,7 @@ async function importIssue(
       path,
       acting.actor.accountId,
       now,
+      pinned,
     );
     IssuesImportSql.updateWalk(sql, number, read.opening.oid, false, []);
     const credited: Credited[] = [];
@@ -677,7 +701,8 @@ async function step(
   const issue = IssuesSql.selectRow(sql, walk.number);
   if (issue === undefined)
     return fail(404, "not-found", "no issue " + String(walk.number));
-  const tip = tipOf(context);
+  // The commit pinned when the import began (an import from before 0020 was the default branch's).
+  const tip = walk.tip ?? tipOf(context, null);
   const oldestFirst = (await historyOf(context, tip, path)).toReversed();
   const at =
     walk.walked === null
@@ -693,7 +718,10 @@ async function step(
         ", where its import stood",
     );
   const next = oldestFirst[at + 1];
-  const mapping = next === undefined ? undefined : await mappingOf(access, tip);
+  const mapping =
+    next === undefined
+      ? undefined
+      : await mappingOf(access, tipOf(context, null));
   const placeholders = await placeholdersOf(
     context,
     next === undefined ? [] : [next],

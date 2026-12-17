@@ -5,14 +5,15 @@
 // Each pack records its cut (the engine's cut.rs): `bottom`, commits outside it whose history holds
 // everything its objects point to, proved at receive; and `heads`, the ref values it holds. A set
 // of live packs can be streamed when:
-// - every pack in it has a cut, no duplicates (no object twice) and no stray tip (a refused ref's);
+// - every pack in it has a cut, no duplicates (no object twice) and no mark a reader can't read past
+//   (holdsUnreadable: a refused ref's tip, or what nobody can name);
 // - none is hidden (what only kept tips, drafts, decisions and the queue reach: clone-carries.md);
 // - each pack's bottom is a `have`, or a head of a pack in the set;
 // - every `want` is a head of the set.
 // Then everything the wants reach is in the set or in the client's history. Packs outside the set
 // don't matter: a merge on another branch, which has no cut, doesn't stop a fetch of this one.
 import { MAX_STREAM_BYTES } from "@githost/engine/contract";
-import type * as PacksSql from "./packs-sql.ts";
+import * as PacksSql from "./packs-sql.ts";
 
 /** The most packs one fetch streams: one ranged R2 get each, one after another (≤ 6 connections). */
 const MAX_STREAM_PACKS = 8;
@@ -33,13 +34,27 @@ interface StreamPlan {
   readonly common: readonly string[];
 }
 
-/** Whether a pack may hold commits no ref reaches (a push's refused refs): never handed out whole. */
+/** Whether a pack is marked at all: it may hold commits no ref reaches. A hidden pack's test, and a fork's. */
 const isStray = (p: PacksSql.Val): boolean =>
   p.stray !== undefined && p.stray.length > 0;
 
 /**
+ * Whether a visible pack may hold what a reader of this repository mayn't be given: a mark other than
+ * a move's (PacksSql.isMoveMark), such as a refused ref's tip or UNKNOWN_TIP (an administrator's
+ * removal of a kept tip, a rewrite's doubt). Never handed out whole. A move's mark alone isn't: it
+ * says only that a deletion or forced update left its old tip reached by its kept tip, and every
+ * object a kept tip reaches may be read by id by any reader of the repository (selectReadable), who
+ * is the only one a fetch here serves. Handing such a pack out whole then gives that reader nothing
+ * it can't already fetch, and costs only the bytes of what no ref reaches. Without this, on a
+ * repository that deletes or force-pushes every few minutes, almost no pack was ever streamed.
+ */
+const holdsUnreadable = (p: PacksSql.Val): boolean =>
+  p.stray !== undefined && p.stray.some((t) => !PacksSql.isMoveMark(t));
+
+/**
  * Why a full clone isn't streamed from the stored packs as they are, or undefined when it is: the
- * engine (or a cover) must build its pack when there are too many packs, a duplicate, a stray tip,
+ * engine (or a cover) must build its pack when there are too many packs, a duplicate, a pack that
+ * holds what a reader mayn't be given (holdsUnreadable),
  * nothing stored, or more than a stream carries; or when a ref may reach into a hidden pack (one
  * marked since a ref moved), since the packs streamed would then lack what it needs. Logged with
  * each clone that isn't streamed (git-fetch.ts), so a slow first byte says why.
@@ -59,7 +74,7 @@ function cloneDeclined(all: readonly PacksSql.Val[]): string | undefined {
   const duplicated = packs.filter((p) => p.duplicates !== 0);
   if (duplicated.length > 0)
     return `${String(duplicated.length)} packs hold duplicates (${duplicated[0]?.key ?? "?"})`;
-  const stray = packs.filter(isStray);
+  const stray = packs.filter(holdsUnreadable);
   if (stray.length > 0)
     return `${String(stray.length)} packs are marked (${stray[0]?.key ?? "?"}: ${stray[0]?.stray?.slice(0, 3).join(",") ?? ""})`;
   if (objectsOf(packs) >= MAX_PACK_OBJECTS)
@@ -73,9 +88,9 @@ function cloneDeclined(all: readonly PacksSql.Val[]): string | undefined {
  * Why a whole cover isn't re-headed from the stored packs (the engine's rehead.rs: every visible pack
  * back to back under one header, duplicates dropped), or undefined when it is. It holds everything
  * every visible pack holds, so it rests on what planClone's stream rests on: no hidden pack a ref may
- * reach into, and no visible pack marked stray (a refused ref's, or a `moved` mark's: it may hold what
- * no ref reaches, perhaps a removed secret). Unlike a stream, any number of packs and duplicates are
- * fine; the flight's own bounds cap its size.
+ * reach into, and no visible pack holding what a reader mayn't be given (holdsUnreadable: a refused
+ * ref's tip, or a removed secret's UNKNOWN_TIP; a move's mark isn't). Unlike a stream, any number of
+ * packs and duplicates are fine; the flight's own bounds cap its size.
  */
 function reheadDeclined(all: readonly PacksSql.Val[]): string | undefined {
   const marked = all.find((p) => p.hidden && isStray(p));
@@ -83,9 +98,9 @@ function reheadDeclined(all: readonly PacksSql.Val[]): string | undefined {
     return `a hidden pack is marked (${marked.key}): a ref may reach into it`;
   const packs = all.filter((p) => !p.hidden);
   if (packs.length === 0) return "nothing stored";
-  const stray = packs.filter(isStray);
+  const stray = packs.filter(holdsUnreadable);
   if (stray.length > 0)
-    return `${String(stray.length)} packs are marked (${stray[0]?.key ?? "?"}: ${stray[0]?.stray?.join(",") ?? ""})`;
+    return `${String(stray.length)} packs are marked (${stray[0]?.key ?? "?"}: ${stray[0]?.stray?.slice(0, 3).join(",") ?? ""})`;
   if (objectsOf(packs) >= MAX_PACK_OBJECTS)
     return `${String(objectsOf(packs))} objects, more than a pack holds`;
   return undefined;
@@ -112,7 +127,7 @@ function planStream(
   const byHead = new Map<string, PacksSql.Val & { cut: PacksSql.Cut }>();
   for (const p of packs) {
     const cut = p.cut;
-    if (cut !== null && p.duplicates === 0 && !isStray(p) && !p.hidden)
+    if (cut !== null && p.duplicates === 0 && !holdsUnreadable(p) && !p.hidden)
       for (const h of cut.heads) byHead.set(h, { ...p, cut });
   }
   const chosen = new Map<string, PacksSql.Cut>();
@@ -333,6 +348,7 @@ export type { PackLive, StreamPlan };
 export {
   MAX_STREAM_PACKS,
   cloneDeclined,
+  holdsUnreadable,
   isStray,
   RECLAIM_DUP_FLOOR,
   REPACK_MAX_BYTES,
