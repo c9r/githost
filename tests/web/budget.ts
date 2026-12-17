@@ -103,7 +103,6 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/projects/index.astro": 9,
   "[owner]/[repo]/standing/caught-up.ts": 3, // "I'm caught up": the shell's two, the viewer's marker (1); added by repo-pages for back-page's route, which landed without one
   "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), the last few days' comments, for what the viewer asked their agents (only when signed in and some agent has said something here), plus the shell's fixed calls
-  "[owner]/[repo]/standing/caught-up.ts": 3, // "I'm caught up": the viewer's read marker moved (lib/inbox/read.ts markSeen), plus the shell's fixed calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, below), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   // An issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare
   // assignee is), the file rendered, what agents said they're on about it (1) and their names (1, when
