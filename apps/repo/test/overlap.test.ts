@@ -588,7 +588,11 @@ function measuring(
               Array.isArray(paths)
                 ? { paths, truncated: false }
                 : "unrelated" in paths
-                  ? { paths: paths.unrelated, truncated: false, unrelated: true }
+                  ? {
+                      paths: paths.unrelated,
+                      truncated: false,
+                      unrelated: true,
+                    }
                   : { paths: paths.truncated, truncated: true },
             calls,
           );
@@ -646,13 +650,17 @@ describe("overlap: review round 1", () => {
       push(access, agent, "feature", B, changed("own.ts", "mains-since.ts"));
       await foldAll(access);
       expect(calls).toHaveLength(1);
-      expect(calls[0]?.params).toMatchObject({ pairs: [{ ours: A, theirs: B }] });
+      expect(calls[0]?.params).toMatchObject({
+        pairs: [{ ours: A, theirs: B }],
+      });
       expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
       // It merges main in, and main moves on: the push's paths hold main's, the measure doesn't.
       push(access, agent, "feature", C, changed("mains-merged.ts"));
       await foldAll(access);
       expect(calls).toHaveLength(2);
-      expect(calls[1]?.params).toMatchObject({ pairs: [{ ours: A, theirs: C }] });
+      expect(calls[1]?.params).toMatchObject({
+        pairs: [{ ours: A, theirs: C }],
+      });
       expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
       // Main changes the merged-in file again, and the branch pushes on: it doesn't stick.
       access.context.sql.exec(
@@ -661,7 +669,9 @@ describe("overlap: review round 1", () => {
       );
       push(access, agent, "feature", D, changed("mains-merged.ts", "own.ts"));
       await foldAll(access);
-      expect(calls[2]?.params).toMatchObject({ pairs: [{ ours: B, theirs: D }] });
+      expect(calls[2]?.params).toMatchObject({
+        pairs: [{ ours: B, theirs: D }],
+      });
       expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
     });
   });
@@ -758,7 +768,9 @@ describe("overlap: review round 1", () => {
       openPull(access, "feature", B, "stable", D);
       push(access, agent, "feature", C, changed("next.ts", "stables.ts"));
       await foldAll(access);
-      expect(calls.at(-1)?.params).toMatchObject({ pairs: [{ ours: D, theirs: C }] });
+      expect(calls.at(-1)?.params).toMatchObject({
+        pairs: [{ ours: D, theirs: C }],
+      });
     });
   });
 
@@ -1226,7 +1238,10 @@ describe("overlap: the default branch takes the work in (githost#95)", () => {
           return null;
         }
         // The last branch still holds its path.
-        return { paths: p.theirs === oidOf(129) ? ["x.ts"] : [], truncated: false };
+        return {
+          paths: p.theirs === oidOf(129) ? ["x.ts"] : [],
+          truncated: false,
+        };
       }, calls);
       const access: Repo.ContextAccess = {
         ...plain,

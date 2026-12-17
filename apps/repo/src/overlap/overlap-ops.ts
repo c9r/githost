@@ -820,7 +820,8 @@ function pullClosed(
  */
 function queueRemeasure(context: Context): void {
   if (OverlapSql.selectRefsAfter(context.sql, "", 1).length === 0) return;
-  if (OverlapSql.armRemeasure(context.sql)) enqueue(context, "overlap/remeasure");
+  if (OverlapSql.armRemeasure(context.sql))
+    enqueue(context, "overlap/remeasure");
 }
 
 /** A ref's tip, and its base's: its open pull request's base, else the default branch. Null when it isn't measurable work. */
@@ -833,7 +834,9 @@ function pairOf(
   const pull = n ?? prOf(context, ref);
   const row = pull === null ? undefined : PullsSql.selectRow(sql, pull);
   const theirs =
-    n !== undefined ? (row?.headOid ?? null) : (RefsSql.select(sql, ref)?.oid ?? null);
+    n !== undefined
+      ? (row?.headOid ?? null)
+      : (RefsSql.select(sql, ref)?.oid ?? null);
   const base = row?.baseRef ?? context.entity.defaultBranch;
   const ours = RefsSql.select(sql, HEADS + base)?.oid ?? null;
   return theirs === null || ours === null ? null : { ours, theirs };
@@ -895,7 +898,10 @@ async function remeasureStep(
       const held = answers[i] ?? null;
       if (held === null) {
         const k = plan.refs.indexOf(q.ref);
-        after = k > 0 ? (plan.refs[k - 1] ?? null) : OverlapSql.selectRemeasure(sql).after;
+        after =
+          k > 0
+            ? (plan.refs[k - 1] ?? null)
+            : OverlapSql.selectRemeasure(sql).after;
         break;
       }
       if ("error" in held || held.truncated) continue;
@@ -907,9 +913,14 @@ async function remeasureStep(
         OverlapSql.anyPendingOf(sql, q.ref)
       )
         continue;
-      OverlapSql.keepPaths(sql, q.ref, held.unrelated === true ? [] : held.paths);
+      OverlapSql.keepPaths(
+        sql,
+        q.ref,
+        held.unrelated === true ? [] : held.paths,
+      );
     }
-    const done = plan.refs.length < REMEASURE_REFS && after === (plan.refs.at(-1) ?? null);
+    const done =
+      plan.refs.length < REMEASURE_REFS && after === (plan.refs.at(-1) ?? null);
     if (!done) {
       OverlapSql.setRemeasure(sql, plan.base, after ?? "");
       enqueue(context, "overlap/remeasure");

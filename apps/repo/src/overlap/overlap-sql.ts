@@ -626,7 +626,11 @@ function armRemeasure(sql: SqlStorage): boolean {
 }
 
 /** The pass's place: its base and the last ref measured. */
-function setRemeasure(sql: SqlStorage, base: string | null, after: string): void {
+function setRemeasure(
+  sql: SqlStorage,
+  base: string | null,
+  after: string,
+): void {
   sql
     .exec(
       "UPDATE overlap_marks SET remeasure_base = ?, remeasure_after = ? WHERE one = 1 RETURNING one",
@@ -644,7 +648,14 @@ function clearRemeasure(sql: SqlStorage): void {
     .toArray();
 }
 
-export type { PathRow, PendingInsert, PendingKind, PendingRow, Pusher, Remeasure };
+export type {
+  PathRow,
+  PendingInsert,
+  PendingKind,
+  PendingRow,
+  Pusher,
+  Remeasure,
+};
 export {
   selectRefsAfter,
   keepPaths,
