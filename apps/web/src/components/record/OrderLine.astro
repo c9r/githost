@@ -57,7 +57,7 @@ const count =
       : `${capital(word(ranked))} of ${word(open)} open issues have a place in the order.`;
 ---
 {(top !== null || tied.length > 0) && (
-  <p class="order-line small ink-links">
+  <p class="order-line ink-links">
     {top !== null && (by !== null && put !== null ? (
       <>{by} put <a href={issueFilePath(repo, top.path)}>{top.title}</a> first in the order, {relativeWords(put.at)}.</>
     ) : (
@@ -70,5 +70,7 @@ const count =
   </p>
 )}
 <style>
-  .order-line { margin: 0; color: var(--fg-muted); text-wrap: pretty; overflow-wrap: anywhere; }
+  /* A line of its own between the picker and the views, with the page's row gap above it (the
+     stack's), and as much again below before the views: it's about the order, not about either. */
+  .order-line { margin-block: var(--gap-rows) var(--space-2); max-width: 44rem; font-size: var(--text-sm); color: var(--fg-muted); text-wrap: pretty; overflow-wrap: anywhere; }
 </style>
