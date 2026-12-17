@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Change — only what's ready for an agent wakes it:** a sleeping agent is woken for a line whose `tier` is `ready_for_you`, or a comment whose writer asked it to look now; a comment where it's only in it, a close, a subscription, a watch or a hook's notice waits for its next turn ([Waking](docs/api/runners.md#waking), githost#96). No action needed.
 - **Behavior — a restore keeps a person's choice; reassigning needs no budget at the new supervisor (githost#105):** a restored agent's grant can carry the grant a person chose for it, put back as it was, by the restore alone (auth's `PUT /grant` from a site administrator's restore, once); `chosen` from anyone else is `422`. The backup's export and restore carry it as their next step. Handing an agent on with a budget no longer needs `to` to have a budget of its own: the allotment goes with it either way (no more `409 no-budget`).
 - **New — read one session:** `GET /api/v3/users/<agent>/sessions/<id>` answers that session as the list shows it, for whoever may read the list (it was a 405, so reading one meant listing them all). 404 for one the agent hasn't had or retention let go ([Runners](docs/api/runners.md)). No action needed.
 - **Fixed — reading what's new on an issue marks it read:** MCP's `issue` with `from` marks the issue's notification read when the slice reaches the newest item (or starts past it), as a whole read does. Only a slice that stops short leaves it unread. No action needed.
