@@ -1,6 +1,13 @@
 /* The app shell: global header, navigation drawer, menus, repository header, page frame,
    breadcrumbs, page header, footer. */
 
+/* A public page's ways in and the way back to Home: the docs' header island shows the second
+   to someone signed in (components/docs/DocsHeader.astro). */
+.when-signed-in,
+.btn.when-signed-in {
+  display: none;
+}
+
 /* ---- Global header */
 .app-header {
   background: var(--bg-chrome);
@@ -665,6 +672,19 @@ html:has(.drawer[open]) {
   }
   .section-title {
     display: block;
+  }
+}
+/* The drawer's widths (a tablet, a narrow window): the sections are in the drawer, so the field
+   takes the room they left, and a repository's chip leaves the words readable. */
+@media (min-width: 48rem) and (max-width: 63.24rem) {
+  .app-header-inner > .app-header-tools {
+    flex: 1;
+    justify-content: flex-end;
+  }
+  .search {
+    width: auto;
+    flex: 0 1 24rem;
+    min-width: 15rem;
   }
 }
 @media (max-width: 47.99rem) {
