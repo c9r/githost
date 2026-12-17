@@ -993,6 +993,60 @@ describe("a session's Remote Control link", () => {
   });
 });
 
+describe("a RunnerQueue made before the Remote Control link", () => {
+  it("migrates before it reads, so its first ack and report after the upgrade carry the link", async () => {
+    const f = await fresh(RN1);
+    await register(RN1, 2);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const job = await take();
+    // Back to the schema before sessions v4 and outbox v3, as a queue last run by older code holds it,
+    // and a new isolate (no context yet).
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (instance: RunnerQueueDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        sql.exec("ALTER TABLE sessions DROP COLUMN remote_control_url");
+        sql.exec("ALTER TABLE outbox DROP COLUMN remote_control_url");
+        sql.exec(
+          "DELETE FROM _migrations WHERE (aspect = 'sessions' AND version = 4) " +
+            "OR (aspect = 'outbox' AND version = 3)",
+        );
+        instance.context = undefined;
+      },
+    );
+    const link = "https://claude.ai/code/session_upgraded";
+    await ok(RN1, "POST", "/jobs/" + (job?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-a",
+      remote_control_url: link,
+    });
+    await ok(RN1, "POST", "/report", runnerSeal, {
+      sessions: [
+        {
+          session: "a-1",
+          agent: "ann",
+          state: "asleep",
+          remote_control_url: link,
+        },
+      ],
+      folders: [],
+    });
+    await drain();
+    expect(
+      f.sent.map((m) => [m.session, m.state, m.remoteControlUrl ?? null]),
+    ).toEqual([
+      ["a-1", "running", link],
+      ["a-1", "asleep", link],
+    ]);
+  });
+});
+
 describe("a runner that can't keep a budget", () => {
   const agentWith = (budget: boolean) => ({
     login: "ann",
