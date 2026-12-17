@@ -349,7 +349,7 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
               tunnel: {
                 connect: TUNNEL_CONNECT,
                 ports: TUNNEL_PORTS,
-                expiresAt: CODESPACE_NOW + 15 * 60_000,
+                expiresAt: CODESPACE_NOW + 2 * 60_000,
               },
             }
           : CODESPACE;

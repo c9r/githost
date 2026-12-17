@@ -20,8 +20,11 @@ import { importSigningKey, readPrivateRing } from "@githost/lib/claims-sign";
 /** What a tunnel token is for. */
 type TunnelPurpose = "connect" | "ports";
 
-/** How long one lives: a connect re-reads the codespace, and so a fresh one, each time. */
-const TUNNEL_TOKEN_MS = 15 * 60_000;
+/**
+ * How long one lives: a connect re-reads the codespace, and so gets a fresh one, each time. Short, as
+ * it's a bearer credential that ending its person's credentials doesn't end (rev-auth on #394).
+ */
+const TUNNEL_TOKEN_MS = 2 * 60_000;
 /** Clock skew allowed on its expiry. */
 const SKEW_MS = 30_000;
 const PREFIX = "ght1.";

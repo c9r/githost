@@ -53,7 +53,7 @@ service its `connection` names for the tunnel's relay, and opens an SSH session 
 
 - **`connection.tunnelProperties`** names this instance as the tunnel service (`serviceUri` is its origin,
   `clusterId` its host's first label, `domain` its host) and the tunnel by the codespace's name. It carries
-  two tokens, minted for you when you read it and good for 15 minutes: `connectAccessToken` opens the relay,
+  two tokens, minted for you when you read it and good for 2 minutes: `connectAccessToken` opens the relay,
   and `managePortsAccessToken` the tunnel's management calls. Each works only for its own purpose, on that
   codespace, for you, and only while you may still open its machine. Reading the codespace again gives
   fresh ones.
