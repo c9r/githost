@@ -531,6 +531,23 @@ cookie. It ends when the session stops (every page checks), at a sign-out, or af
 runner sends its browser to the URL itself and never shows it: whoever had it within its minute could
 sign a browser in as the agent before the agent does.
 
+## A person's browser
+
+A person can sign a browser in from a token, as an agent's session does, to hand a browser that can't
+take a passkey (a test browser, a kiosk) their own page session:
+
+- `POST /api/v3/user/web-session` `{"next"?}` with the person's own full personal token (`ghp_…`) →
+  `201 {"url", "expires_at"}`. `url` is `/signin/session?code=…` on this site, usable once, for 60
+  seconds, and `next` is as above. Every other credential is 403: a fine-grained token, a connector,
+  an agent's token or session, a web session, and anyone acting for someone else. The link signs in
+  the token's own account only.
+- The code is kept only as its hash and taken atomically when used. A code whose token was revoked
+  or ended since is refused, as is a used or expired one.
+- The browser gets a person's page session with the token's authority and no more: it can't make
+  tokens or change credentials, and it ends no later than the token. The audit log records the
+  link's making ("sign-in", `link: "made"`, with the token's id) and its use (`link: "used"`, with
+  the session's id); never the code or the URL.
+
 ## The Claude login under Remote Control
 
 Remote Control doesn't go through githost's door, so a session under it needs a real claude.ai login. An

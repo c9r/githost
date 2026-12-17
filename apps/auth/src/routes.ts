@@ -145,7 +145,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 0,
     summary:
-      "{session, next?}: a one-time code (60 s) for the agent's own running session to sign its container's browser in with (docs/api/runners.md). Only the agent itself on that session's token (credential `session`). {code, expiresAt}; 403 anyone else, 409 a session that isn't running, 422 a `next` that isn't a path on this site.",
+      "{session, next?}: a one-time code (60 s) for the agent's own running session to sign its container's browser in with (docs/api/runners.md). Only the agent itself on that session's token (credential `session`). {code, expiresAt}; 403 anyone else, 409 a session that isn't running, 422 a `next` that isn't a path on this site. With no session: a person's own web sign-in link, made with their full personal token on their own bare seal and nothing else (403), bound to that token; a `next` that isn't a path on this site is \"/\". Its making is in the audit log.",
   },
   {
     aspect: "credential",
@@ -1517,7 +1517,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     subrequests: 2,
     redirects: ["/signin"],
     summary:
-      "The agent's browser sign-in, from that page only (Origin): the code traded at the agent's Account (POST /browser/sessions, 1) for a browser session, the session cookie set (its credential `browser`, pages only, while the session runs, at most 12 hours), and the browser on to the code's `next`. A used, expired or stopped code goes to /signin?error=agent_code; a post from elsewhere, /signin?error=cross_site.",
+      "A browser sign-in, from that page only (Origin): the code traded at its Account (POST /browser/sessions, 1) for a session (a person's: a web session opened by the token that made the link, ending with it), the session cookie set (its credential `browser`, pages only, while the session runs, at most 12 hours), and the browser on to the code's `next`. A used, expired or stopped code goes to /signin?error=agent_code; a post from elsewhere, /signin?error=cross_site.",
   },
   {
     method: "GET",

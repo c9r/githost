@@ -504,16 +504,22 @@ function browserNext(value: unknown): string {
     value.startsWith("//") ||
     value.includes("\\") ||
     value.length > MAX_NEXT ||
-    hasControl(value)
+    hasControl(value) ||
+    // However a browser resolves it, it stays on this site.
+    new URL(value, NEXT_BASE).origin !== NEXT_BASE
   )
     throw invalid("next: a path on this site, starting with one /");
   return value;
 }
+const NEXT_BASE = "https://githost.invalid";
 
-/** POST /browser/code's body: 422 on anything malformed. */
+/**
+ * POST /browser/code's body: 422 on anything malformed. A person's code names no session.
+ */
 function parseBrowserCodeBody(body: unknown): Credential.BrowserCodeBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { session, next } = body;
+  if (session === undefined) return { session, next: browserNext(next) };
   if (typeof session !== "string" || session === "" || session.length > 128)
     throw invalid("session: the caller's own session");
   return { session, next: browserNext(next) };
@@ -560,6 +566,8 @@ async function mintBrowserCode(
   now: number,
 ): Promise<Credential.BrowserCode> {
   const { context } = access;
+  if (body.session === undefined)
+    return await mintPersonCode(access, body.next, now);
   const principal = AccountOps.principalOf(access);
   if (
     context.entity.type !== "Bot" ||
@@ -596,6 +604,133 @@ async function mintBrowserCode(
   return { code, expiresAt };
 }
 
+/** A person's web sign-in link is refused: one answer for every credential but their own full token. */
+const notPersonsToken = (): HttpError =>
+  new HttpError({
+    status: 403,
+    type: "forbidden",
+    message:
+      "Only a person's own full personal token makes a web sign-in link for them",
+  });
+
+/**
+ * POST /browser/code with no session: a one-time code (60 s) that signs a browser in as this person,
+ * made with their own full personal token, and with nothing else: not a fine-grained token, a
+ * connector, a session they signed in to, an agent, or a service or administrator acting for them.
+ * The code is bound to that token, kept only as its hash, and refused at its use if the token has
+ * ended meanwhile. Its making is in the account's audit log, naming the token, never the code.
+ */
+async function mintPersonCode(
+  access: Account.ContextAccess,
+  next: string,
+  now: number,
+): Promise<Credential.BrowserCode> {
+  const { context } = access;
+  const principal = AccountOps.principalOf(access);
+  // The person's own seal, bare: never a service's claim acting for them.
+  const { caller } = access;
+  if (
+    context.entity.type !== "User" ||
+    caller.kind !== "claims" ||
+    caller.opened.claims.kind !== "user" ||
+    principal === undefined ||
+    !AccountOps.isSelf(access) ||
+    principal.credential.kind !== "token" ||
+    principal.token !== null
+  )
+    throw notPersonsToken();
+  const tokenId = principal.credential.id;
+  const accountId = context.entity.accountId;
+  const code = Credential.mint("b", accountId);
+  const hash = await Credential.hash(code);
+  // After the await: the token as it stands now, a full personal one still live.
+  const entity = refreshEntity(context);
+  const token = CredentialSql.select(context.sql, { accountId, tokenId });
+  if (
+    entity.revokedAt !== null ||
+    token === undefined ||
+    token.kind !== "p" ||
+    !token.full ||
+    !Credential.isLive(token, now)
+  )
+    throw notPersonsToken();
+  const expiresAt = now + BROWSER_CODE_MS;
+  AuditActs.byCaller(access, now, () => {
+    CredentialSql.insertBrowser(context.sql, "BrowserCode", {
+      accountId,
+      hash,
+      // A person has no agent session: the code names the token that made it.
+      session: tokenId,
+      next,
+      createdAt: now,
+      expiresAt,
+    });
+    AuditSql.entry(context.sql, {
+      what: "sign-in",
+      who: null,
+      on: { kind: "account", id: accountId },
+      before: null,
+      after: { token: tokenId, link: "made", expiresAt },
+    });
+  });
+  return { code, expiresAt };
+}
+
+/**
+ * A person's code, taken: a web session opened by the token that made it, ending no later than it,
+ * or undefined when that token has ended or isn't a full one any more. Its use is in the audit log
+ * beside the link's making, naming the token and the session it opened.
+ */
+async function openPersonBrowser(
+  context: Account.Context,
+  code: Credential.BrowserVal,
+  now: number,
+): Promise<Credential.BrowserOpened | undefined> {
+  const accountId = context.entity.accountId;
+  const entity = refreshEntity(context);
+  const opener = CredentialSql.select(context.sql, {
+    accountId,
+    tokenId: code.session,
+  });
+  if (
+    entity.revokedAt !== null ||
+    opener === undefined ||
+    opener.kind !== "p" ||
+    !opener.full ||
+    !Credential.isLive(opener, now)
+  )
+    return undefined;
+  const { opened, tokenId } = await openSessionRow(context, opener, now, {
+    by: { kind: "user", id: accountId, owner: null, chain: [] },
+    through: { kind: "token", id: opener.tokenId, session: null },
+    login: entity.login,
+  });
+  AuditActs.act(
+    context,
+    {
+      actor: {
+        by: { kind: "user", id: accountId, owner: null, chain: [] },
+        through: { kind: "token", id: opener.tokenId, session: null },
+        login: entity.login,
+      },
+      now,
+    },
+    () =>
+      AuditSql.entry(context.sql, {
+        what: "sign-in",
+        who: null,
+        on: { kind: "account", id: accountId },
+        before: null,
+        after: { token: opener.tokenId, link: "used", session: tokenId },
+      }),
+  );
+  return {
+    token: opened.session,
+    expiresAt: opened.expiresAt,
+    next: code.next ?? "/",
+  };
+}
+
 /**
  * POST /browser/sessions: auth's sign-in (service `sign-in`) trades a code for a browser session.
  * The code is taken (read and deleted in one statement) and its session checked and the browser
@@ -617,6 +752,16 @@ async function openBrowser(
   )
     throw codeRefused();
   const hash = await Credential.hash(body.code);
+  if (context.entity.type === "User") {
+    // Taken first, in one statement: a second use, or two at once, finds nothing.
+    const code = CredentialSql.takeBrowserCode(context.sql, accountId, hash);
+    const opened =
+      code === undefined || code.expiresAt <= now
+        ? undefined
+        : await openPersonBrowser(context, code, now);
+    if (opened === undefined) throw codeRefused();
+    return opened;
+  }
   const token = Credential.mint("w", accountId);
   const tokenHash = await Credential.hash(token);
   const opened = context.storage.transactionSync(
@@ -1507,6 +1652,26 @@ async function openSession(
   opener: Pick<Credential.Val, "tokenId" | "expiresAt"> | null,
   now: number,
 ): Promise<Credential.SessionOpened> {
+  return (
+    await openSessionRow(
+      context,
+      opener,
+      now,
+      AuditActs.selfActor(context.entity),
+    )
+  ).opened;
+}
+
+/** openSession, with the session's own token id, and the audit log's actor for its act. */
+async function openSessionRow(
+  context: Account.Context,
+  opener: Pick<Credential.Val, "tokenId" | "expiresAt"> | null,
+  now: number,
+  actor: Audit.Actor,
+): Promise<{
+  readonly opened: Credential.SessionOpened;
+  readonly tokenId: string;
+}> {
   const expiresAt = Math.min(
     now + Credential.SESSION_MS,
     opener?.expiresAt ?? Number.MAX_SAFE_INTEGER,
@@ -1524,17 +1689,20 @@ async function openSession(
       agentsOrg: null,
       expiresAt,
       openedBy: opener?.tokenId ?? null,
-      actor: AuditActs.selfActor(context.entity),
+      actor,
       madeBy: null,
       madeWith: null,
     },
     now,
   );
   return {
-    session: minted.token,
-    expiresAt,
-    slides: opener === null,
-    account: AccountOps.publicView(context.entity),
+    opened: {
+      session: minted.token,
+      expiresAt,
+      slides: opener === null,
+      account: AccountOps.publicView(context.entity),
+    },
+    tokenId: minted.val.tokenId,
   };
 }
 

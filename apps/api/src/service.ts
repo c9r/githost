@@ -738,6 +738,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "web-session"
   )
     return await SessionsOps.ownWebSession(call, c);
+  if (s.length === 2 && a === "user" && b === "web-session")
+    return await SessionsOps.personWebSession(call);
   if (s.length === 2 && a === "user" && b === "statuses")
     return await post(() => StatusesOps.postStatus(call));
   if (s.length === 2 && a === "user" && b === "repos") {
