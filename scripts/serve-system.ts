@@ -159,9 +159,10 @@ interface HeldPort {
 /**
  * `at` if it's free, else an error; with no `at`, a free port from below the ephemeral range
  * (tests/port.ts says why). Held, not let go: a port checked and closed is anyone's again, and the
- * build, the turn and the Workers' start-up come between this and its binding, minutes on a busy
- * machine. Let go, another serve's pick took it in that gap ("Address already in use" from
- * Miniflare after a 200 s build, 2026-12-17). Held, the gap is the moment between `free` and bind.
+ * build, the turn and the Workers' and engine's start-up come between this and its binding, minutes
+ * on a busy machine, in which any other serve's pick can take it (as a fixed $PORT was taken from a
+ * serve during its 200 s build, 2026-12-17: "Address already in use" from Miniflare). Held, the gap
+ * is the moment between `free` and bind.
  */
 async function holdPort(at = 0): Promise<HeldPort> {
   // Connections to a held port are closed at once: nothing is served from it.
@@ -181,9 +182,11 @@ async function holdPort(at = 0): Promise<HeldPort> {
     free: () => (freed ??= new Promise<void>((r) => s.close(() => r()))),
   };
 }
-let webHeld: HeldPort;
+// $PORT is checked, not held: whatever listens on it is taken for the host (tests/battery's "a request
+// sent as soon as the port opens, before ready, succeeds"), and a holder would answer first, with a
+// reset. The ports below are the serve's own, which nothing reaches before their binder starts.
 try {
-  webHeld = await holdPort(port);
+  await (await holdPort(port)).free();
 } catch (e) {
   console.error(
     `error: 127.0.0.1:${String(port)} is not available (${String(e)})`,
@@ -378,7 +381,7 @@ const projects = systemProjects({
       : p,
 );
 try {
-  await Promise.all([webHeld.free(), egressHeld.free()]);
+  await egressHeld.free();
   miniflare = await startWorkers({
     // gh's local hosts last: the first Worker takes what no route does (tests/gh, tests/serve).
     workers: [
