@@ -501,7 +501,7 @@ describe("a schedule acts only for those who can push here now", () => {
 
   it("doesn't run or write once its owner stops the lander, though its grant stands", async () => {
     await withCollab(async (access0) => {
-      const { access, leaf, asked } = standingWorld(access0, {
+      const { access, leaf } = standingWorld(access0, {
         role: "write",
         stopped: null,
       });
