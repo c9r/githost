@@ -97,8 +97,20 @@ const ask = async (
   access: KeysAccess,
   home: Keys.Home,
   body: Keys.AskBody & Keys.Owner,
-): Promise<Keys.Ask> =>
-  (await call(access, home, "POST", "/asks", body)).json<Keys.Ask>();
+): Promise<Keys.Asked> =>
+  (await call(access, home, "POST", "/asks", body)).json<Keys.Asked>();
+
+/** PUT /asks/:id/told. */
+async function told(
+  access: KeysAccess,
+  home: Keys.Home,
+  id: number,
+  people: readonly Keys.Told[],
+): Promise<void> {
+  await call(access, home, "PUT", "/asks/" + String(id) + "/told", {
+    told: people,
+  });
+}
 
 const asks = async (
   access: KeysAccess,
@@ -111,18 +123,18 @@ const answer = async (
   home: Keys.Home,
   id: number,
   body: Keys.AnswerBody,
-): Promise<Keys.View> =>
+): Promise<Keys.Answered> =>
   (
     await call(access, home, "PUT", "/asks/" + String(id), body)
-  ).json<Keys.View>();
+  ).json<Keys.Answered>();
 
-async function decline(
+/** DELETE /asks/:id: the ask as it stood. */
+const decline = async (
   access: KeysAccess,
   home: Keys.Home,
   id: number,
-): Promise<void> {
-  await call(access, home, "DELETE", "/asks/" + String(id));
-}
+): Promise<Keys.Ask> =>
+  (await call(access, home, "DELETE", "/asks/" + String(id))).json<Keys.Ask>();
 
 /** GET /keys/:number/uses?after=: the record of use, a page. */
 const used = async (
@@ -352,6 +364,7 @@ export {
   ask,
   asks,
   decline,
+  told,
   change,
   endJob,
   forget,

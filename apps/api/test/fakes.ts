@@ -1082,6 +1082,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           expiresAt: null,
           makesRepos: false,
         },
+        chosen: null,
       } satisfies Agents.GrantAnswer,
     };
   if (s.method === "GET" && s.path === "/plan/usage")
@@ -2118,6 +2119,32 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         state: "active",
       } satisfies Reach.Member,
     };
+  // The events the Tenant refused: one, and its replay applies.
+  if (s.method === "GET" && s.path.startsWith("/ingest/refused"))
+    return {
+      status: 200,
+      body: {
+        refused: [
+          {
+            stream: { kind: "account", id: 9 },
+            seq: 3,
+            type: "account/grant",
+            refused_at: "2026-12-17T10:00:00.000Z",
+            event: { type: "account/grant", seq: 3 },
+          },
+        ],
+        next: null,
+      },
+    };
+  if (s.method === "POST" && s.path === "/ingest/replay")
+    return {
+      status: 200,
+      body: {
+        applied: true,
+        stream: field(s.body, "stream"),
+        seq: field(s.body, "seq"),
+      },
+    };
   // The org's audit log: one repository made by mona, and more before it.
   if (
     s.method === "GET" &&
@@ -2277,6 +2304,7 @@ async function fakeTenant(
               why: "turn",
               until: null,
               detail: "API Error: 529 overloaded",
+              by: null,
               at: Date.UTC(2026, 11, 3),
             },
           })),
@@ -4819,6 +4847,8 @@ interface FakeOptions {
   readonly project?: ((s: Sent) => Answer | undefined) | undefined;
   /** A repository's keys object's answers (undefined: 404). */
   readonly keys?: ((s: Sent) => Answer | undefined) | undefined;
+  /** The engine's EngineService (the scheduled backup's /backup); 404 unless given. */
+  readonly engine?: ((s: Sent) => Answer | undefined) | undefined;
   /** A test's own Tenant answers, asked before the shared ones (undefined: not this test's). */
   readonly tenant?: ((s: Sent) => Answer | undefined) | undefined;
   /** The VERSION binding a deploy gives api (undefined: none, as in the Vitest pool). */
@@ -5022,6 +5052,12 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
         getByName: (name: string) =>
           fakeStub("keys", name, sent, (st) => options.keys?.(st) ?? NOT_FOUND),
       },
+      EngineService: fakeStub(
+        "engine",
+        "",
+        sent,
+        (st) => options.engine?.(st) ?? NOT_FOUND,
+      ),
       ProjectDomain: {
         getByName: (name: string) =>
           fakeStub(

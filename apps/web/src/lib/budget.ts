@@ -43,6 +43,8 @@ export interface Spender {
 export interface Took {
   readonly what: string;
   readonly ms: number;
+  /** When it was asked, in ms after the page began: which calls waited on which (timingLine). */
+  readonly at: number;
 }
 
 /** The most calls a Server-Timing header names: each call's own entry, then one for the rest. */
@@ -55,6 +57,8 @@ export class Budget implements Spender {
   readonly took: Took[] = [];
   /** What the budget is for, e.g. "GET /repo.git/info/refs", for messages. */
   label = "";
+  /** When the page began (Date.now()): each call's `at` counts from it. */
+  began = Date.now();
   // Declared, not parameter properties, so Node runs this module as it is (type stripping).
   readonly limit: number;
   readonly enforce: boolean;
@@ -78,9 +82,18 @@ export class Budget implements Spender {
     this.log.push(`retry (${String(calls)}): ${what}`);
     return true;
   }
-  /** A call's answer came `ms` after it was asked. */
-  timed(what: string, ms: number): void {
-    this.took.push({ what, ms });
+  /** A call asked at `asked` (Date.now()) answered `ms` later. */
+  timed(what: string, ms: number, asked: number): void {
+    this.took.push({ what, ms, at: asked - this.began });
+  }
+  /** `call`, timed as `what` (a call the page's bindings don't time, such as its chrome's). */
+  async time<T>(what: string, call: () => Promise<T>): Promise<T> {
+    const asked = Date.now();
+    try {
+      return await call();
+    } finally {
+      this.timed(what, Date.now() - asked, asked);
+    }
   }
   spend(what: string): void {
     this.used++;
@@ -122,4 +135,41 @@ export function serverTiming(totalMs: number, took: readonly Took[]): string {
           `more;desc=${quote(String(rest.length) + " more")};dur=${String(rest.reduce((n, t) => n + t.ms, 0))}`,
         ]),
   ].join(", ");
+}
+
+/** The most calls one timing line lists: a page makes at most BUDGET, and its chrome a few. */
+const LOGGED = 40;
+
+/**
+ * One line per signed-in page, logged when its body has streamed (Workers Logs): its route, who
+ * viewed it, its time to headers and to its last byte, and each call as [what, asked at, ms], in
+ * the order asked. A component that reads while it renders finishes after the headers, so
+ * Server-Timing can't name it; this can. Read for #393: is each start page under a second for the
+ * person who leads the agents, and if not, which calls in a row made it slow. The viewer's login
+ * and the calls' paths (an internal id, a login) are in it on purpose, to trace one person's slow
+ * page: it belongs in Workers Logs, for operators, and is never copied anywhere public.
+ */
+export function timingLine(
+  page: {
+    readonly route: string;
+    readonly status: number;
+    readonly viewer: { readonly login: string; readonly kind: string };
+    readonly headersMs: number;
+    readonly doneMs: number;
+    /** The viewer left before the body ended: `doneMs` is when. */
+    readonly abandoned?: true;
+    /** The page failed while its body streamed. */
+    readonly failed?: true;
+  },
+  took: readonly Took[],
+): string {
+  return JSON.stringify({
+    timing: "page",
+    ...page,
+    calls: took
+      .toSorted((a, b) => a.at - b.at)
+      .slice(0, LOGGED)
+      .map((t) => [t.what, t.at, t.ms]),
+    ...(took.length > LOGGED ? { more: took.length - LOGGED } : {}),
+  });
 }

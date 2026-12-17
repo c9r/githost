@@ -40,6 +40,7 @@
     "./ratelimit": "./src/ratelimit.ts",
     "./inbound": "./src/inbound.ts",
     "./versions": "./src/versions.ts",
+    "./backup-run": "./src/backup-run.ts",
     "./code-version": "./src/code-version.ts",
     "./view-query": "./src/view-query.ts",
     "./presign": "./src/presign.ts",

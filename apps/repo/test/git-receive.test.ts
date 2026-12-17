@@ -270,6 +270,8 @@ async function repository(
         move: async () => "moved" as const,
         ended: async () => new Set<number>(),
         siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
+        askHearers: () =>
+          Promise.resolve({ owner: null, saver: null, people: [] }),
         takenNames: async () => new Set<string>(),
         ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),
@@ -1226,9 +1228,14 @@ describe("RepoService POST /git/receive", () => {
         links: [
           {
             text: expect.stringMatching(
-              /^New clones, and anyone with a SHA, can still get the old commits until \w+ \d+, \d{4}\. An administrator can remove them now$/,
+              /^githost keeps the replaced commits until \w+ \d+, \d{4}, and anyone who can read this repository can still get them$/,
             ) as unknown,
             path: "/log",
+          },
+          {
+            text: "If they held a secret, change it first, then have an administrator remove them for good",
+            path: "/docs/api/archived-refs#removing-one-for-good",
+            root: true,
           },
         ],
       },
