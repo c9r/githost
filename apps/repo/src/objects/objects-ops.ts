@@ -342,6 +342,7 @@ async function push(
         propose: { title: null, description: null, topic: null },
         staged: false,
       },
+      // A ref at stored objects brings no pack, so it holds no new token.
       true,
     ),
   );

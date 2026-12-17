@@ -46,6 +46,29 @@ pub(crate) fn gateway(dir: PathBuf, net: Net, gets: std::sync::Arc<std::sync::at
     url
 }
 
+/// `gateway`, also saying the most gets it has had in flight at once: (now, most).
+pub(crate) fn gateway_peak(dir: PathBuf, net: Net) -> (String, std::sync::Arc<(std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize)>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let peak = std::sync::Arc::new((std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0)));
+    std::thread::spawn({
+        let peak = peak.clone();
+        move || {
+            for req in server.incoming_requests() {
+                let (dir, peak) = (dir.clone(), peak.clone());
+                let now = peak.0.fetch_add(1, SeqCst) + 1;
+                peak.1.fetch_max(now, SeqCst);
+                std::thread::spawn(move || {
+                    serve(req, &dir, net);
+                    peak.0.fetch_sub(1, SeqCst);
+                });
+            }
+        }
+    });
+    (url, peak)
+}
+
 fn serve(mut req: tiny_http::Request, dir: &Path, net: Net) {
     let key = req.url().split_once("/internal/packs/").map(|(_, k)| k.replace('/', "_")).unwrap_or_default();
     // A single put (an index stored, `ranged::store_index`): kept as the key's file.

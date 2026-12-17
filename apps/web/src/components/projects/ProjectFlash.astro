@@ -1,0 +1,52 @@
+---
+/**
+ * What the viewer's last write did, above the view (lib/projects/moves.ts Outcome, from the
+ * redirect's address): "Moved “X” to Done", with Undo; "Someone changed “X” meanwhile", with the
+ * item as it is now; a refusal's reason. Undo is a form posting `op=move` back to the place and
+ * values the item had, with the item's time after the move as its `expect`, so a later change,
+ * anyone's, isn't undone with it. Without JavaScript it takes focus as the page loads; with it,
+ * ProjectDrag swaps it in and says it aloud.
+ *
+ * The region is always drawn, empty when there's nothing to say, so ProjectDrag has a place to
+ * swap the next outcome into.
+ *
+ * @example <ProjectFlash outcome={page.outcome} action={href.with({})} field={statusId} />
+ */
+import type { Outcome } from "../../lib/projects/moves";
+import { keySetText } from "../../lib/projects/moves";
+import Flash from "../Flash.astro";
+import Icon from "../Icon.astro";
+
+interface Props {
+  outcome: Outcome | undefined;
+  action: string;
+  /** The board's column field, which Undo's outcome names the item's place by. */
+  field: number | undefined;
+}
+const { outcome: o, action, field } = Astro.props;
+const variant = o === undefined ? "default" : o.kind === "conflict" ? "attention" : o.kind === "refused" ? "danger" : "quiet";
+const title = o?.kind === "conflict" ? "Someone changed this meanwhile." : o?.kind === "refused" ? "Not done." : undefined;
+---
+<div class="pj-flash" data-pj-flash>
+  {o !== undefined && (
+    <Flash variant={variant} title={title} focus>
+      {o.said}
+      {o.undo !== undefined && o.item !== undefined && (
+        <form slot="actions" method="post" action={action} class="pj-undo" data-pj-op="move">
+          <input type="hidden" name="op" value="move" />
+          <input type="hidden" name="undo" value="1" />
+          <input type="hidden" name="item" value={o.item} />
+          <input type="hidden" name="expect" value={o.undo.expect} />
+          <input type="hidden" name="after" value={o.undo.after === null ? "" : o.undo.after} />
+          {field !== undefined && <input type="hidden" name="field" value={field} />}
+          {o.undo.values.map((v) => <input type="hidden" name="v" value={keySetText(v)} />)}
+          <button type="submit" class="btn btn-sm"><Icon name="undo" />Undo</button>
+        </form>
+      )}
+    </Flash>
+  )}
+</div>
+<style>
+  .pj-flash:empty { display: none; }
+  .pj-undo { margin: 0; }
+</style>

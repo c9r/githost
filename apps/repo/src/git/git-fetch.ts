@@ -11,12 +11,21 @@
 // - a want that's a fork pull's head (advertised as refs/pull/<n>/head, git-sql.ts) is the engine's
 //   too, with that head's packs lent for the call, as a fork pull's read is (forks.md, fork reads):
 //   this repository's own packs lack the fork's commits.
-import type { GrantScope, UploadPackHead } from "@githost/engine/contract";
+import {
+  LARGEST_ENGINE_DISK,
+  type GrantScope,
+  type UploadPackHead,
+} from "@githost/engine/contract";
 import type { FetchHead } from "../packs/packs.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
-import { cloneDeclined, objectsOf, planStream } from "../packs/plan.ts";
+import {
+  cloneDeclined,
+  objectsOf,
+  planStream,
+  reheadDeclined,
+} from "../packs/plan.ts";
 import type * as Repo from "../repo/repo.ts";
 import {
   JOB_GRANT_MS,
@@ -165,10 +174,29 @@ async function planFetch(
     // waits for a rest beside a base, a fetch's work, told how it goes; for a base, or with any
     // other caller, the engine builds this one, as before.
     const asked = CoverOps.ask(context, now, head.wants);
+    // Larger than any engine's disk: the engine path would fill until the disk is full and fail
+    // minutes in (it refuses at its first range now). Such a clone waits for the cover, which reads
+    // the stored packs by range, or is told to come back for it.
+    const waits = asked?.waits === true && canWait;
+    const filled = packs.reduce((n, p) => (p.hidden ? n : n + p.bytes), 0);
+    if (!waits && filled > LARGEST_ENGINE_DISK) {
+      clonePath(
+        `refused, no cover ready and ${String(filled)} bytes is past any engine's disk: ${declined}`,
+      );
+      // A cover read from the stored packs (re-headed) needs no engine disk and comes; a counted
+      // one fills them all and can't, so the client is told why rather than to come back.
+      const counted = reheadDeclined(packs);
+      return {
+        error:
+          counted === undefined
+            ? `githost: this repository's packs (${String(filled)} bytes) are larger than an engine's disk, so it can be cloned only from a ready cover; one is being made, try again shortly`
+            : `githost: this repository's packs (${String(filled)} bytes) are larger than an engine's disk, and its cover can't be made from them as they are (${counted}); it can't be cloned until that clears`,
+      };
+    }
     clonePath(
-      `${asked?.waits === true && canWait ? "waits for a cover" : "built by the engine"}, no cover ready: ${declined}`,
+      `${waits ? "waits for a cover" : "built by the engine"}, no cover ready: ${declined}`,
     );
-    if (asked?.waits === true && canWait)
+    if (waits)
       return {
         wait: {
           jobId: asked.jobId,
@@ -244,8 +272,8 @@ async function planFetch(
   );
   if ("error" in deepenNot) return { error: deepenNot.error };
   // No refusal at plan time: the packs' summed bytes count an object once per pack that holds it
-  // (covers beside what they cover), 4.3 GiB for a 491 MiB clone of githost/githost. The flight's
-  // own FLIGHT_MAX_BYTES stops one that really is too large, at its 40th part (clone-via-r2.md).
+  // (covers beside what they cover), 4.3 GiB for a 491 MiB clone of githost/githost. A flight has
+  // no size ceiling of its own (flight-bounds.ts PIECE_BYTES); the engine's disk bounds it.
   const engine: UploadPackHead = {
     ...(await grant()),
     tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),

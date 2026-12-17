@@ -490,6 +490,7 @@ interface PageNode {
   parentElement: PageNode | null;
   type: string;
   matches(selector: string): boolean;
+  closest(selector: string): PageNode | null;
   getAttribute(name: string): string | null;
   append(...nodes: PageNode[]): void;
   prepend(node: PageNode): void;
@@ -506,7 +507,9 @@ declare const document: {
   activeElement: PageNode | null;
   body: PageNode;
   createElement(tag: string): PageNode;
+  getElementById(id: string): PageNode | null;
   querySelector(selector: string): PageNode | null;
+  getElementById(id: string): PageNode | null;
 };
 declare const axe: {
   run(context: unknown, options: unknown): Promise<AxeResults>;
@@ -10326,6 +10329,387 @@ jobs:
       );
       v = await audit(lanesPath, lanes.html);
       expect(v.length === 0, v.join("\n    "));
+      // Writes (VIEWS.md "Writes"), as forms with no JavaScript: each posts to the view and
+      // redirects (303) to it, the outcome in its address, drawn from a fresh read.
+      expect(
+        shown.html.includes("data-pj-board") &&
+          shows(shown.html, "Move “Sketch the onboarding”") &&
+          shows(shown.html, "Add item"),
+        "a writer's board has no Move menu, drag or Add item",
+      );
+      /** A card's `expect` as the page drew it. */
+      const expectOf = (html: string, id: number): string =>
+        must(
+          new RegExp(`data-item="${id}"[^>]*data-expect="(\\d+)"`).exec(
+            html,
+          )?.[1],
+          `item ${id}'s expect`,
+        );
+      /** Which column an item's card is drawn in, by the column heads before it. */
+      const columnOf = (html: string, title: string): string => {
+        const at = html.indexOf(`>${title}<`);
+        const heads = [...html.matchAll(/class="pj-col-name"[^>]*>([^<]*)</g)];
+        return heads.filter((m) => m.index < at).at(-1)?.[1] ?? "";
+      };
+      const before = (html: string, a: string, b2: string): boolean =>
+        html.indexOf(`>${a}<`) < html.indexOf(`>${b2}<`);
+      /** A write, its redirect, and the page it lands on; each in its page's budget. */
+      const write = async (
+        fields: Record<string, string>,
+      ): Promise<{ to: string; html: string }> => {
+        const r = await b.post(boardPath, fields);
+        expect(
+          r.status === 303 &&
+            r.location !== null &&
+            r.location.startsWith(boardPath),
+          `${fields.op}: ${r.status} ${r.location}`,
+        );
+        inBudget(boardPath, r);
+        const to = must(r.location, "the write's redirect");
+        const landed = await b.get(to);
+        expect(landed.status === 200, `${to}: ${landed.status}`);
+        inBudget(to, landed);
+        return { to, html: landed.html };
+      };
+      const stale = expectOf(shown.html, sketch);
+      expect(
+        columnOf(shown.html, "Sketch the onboarding") === "Todo" &&
+          before(shown.html, "Redo the landing page", "Sketch the onboarding"),
+        "Todo isn't landing, then sketch, to start with",
+      );
+      // Move to top, by the Move menu's form.
+      let moved = await write({
+        op: "move",
+        item: String(sketch),
+        expect: stale,
+        field: String(status.id),
+        after: "",
+      });
+      expect(
+        columnOf(moved.html, "Sketch the onboarding") === "Todo" &&
+          before(moved.html, "Sketch the onboarding", "Redo the landing page"),
+        "Move to top didn't put it first in Todo",
+      );
+      expect(
+        shows(
+          moved.html,
+          "Moved “Sketch the onboarding” to the top of Todo.",
+        ) && /<button[^>]*>[\s\S]{0,400}Undo<\/button>/.test(moved.html),
+        "no outcome with Undo after a move",
+      );
+      v = await audit(moved.to, moved.html);
+      expect(v.length === 0, v.join("\n    "));
+      /** The Undo form's fields, as the flash drew them. */
+      const undoOf = (html: string): Record<string, string> => {
+        const form = must(
+          /<form[^>]*class="pj-undo[^"]*"[\s\S]*?<\/form>/.exec(html)?.[0],
+          "the Undo form",
+        );
+        const out: Record<string, string> = {};
+        for (const m of form.matchAll(
+          /<input type="hidden" name="([^"]+)" value="([^"]*)"/g,
+        ))
+          out[m[1] ?? ""] = (m[2] ?? "").replace(/&amp;/g, "&");
+        return out;
+      };
+      // Undo puts it back where it was.
+      let undone = await write(undoOf(moved.html));
+      expect(
+        columnOf(undone.html, "Sketch the onboarding") === "Todo" &&
+          before(
+            undone.html,
+            "Redo the landing page",
+            "Sketch the onboarding",
+          ) &&
+          shows(undone.html, "Put “Sketch the onboarding” back in Todo."),
+        "Undo didn't put it back after landing",
+      );
+      // Across columns: Move to Done, then Undo back to Todo.
+      moved = await write({
+        op: "move",
+        item: String(sketch),
+        expect: expectOf(undone.html, sketch),
+        field: String(status.id),
+        to: option("Done"),
+      });
+      expect(
+        columnOf(moved.html, "Sketch the onboarding") === "Done" &&
+          shows(moved.html, "Moved “Sketch the onboarding” to Done."),
+        "Move to Done didn't move it to Done",
+      );
+      undone = await write(undoOf(moved.html));
+      expect(
+        columnOf(undone.html, "Sketch the onboarding") === "Todo",
+        "Undo didn't put it back in Todo",
+      );
+      // A stale expect: someone changed it meanwhile; nothing moves, and it's drawn as it is now.
+      const clash = await write({
+        op: "move",
+        item: String(sketch),
+        expect: stale,
+        field: String(status.id),
+        to: option("In Progress"),
+      });
+      expect(
+        shows(clash.html, "Someone changed this meanwhile.") &&
+          shows(
+            clash.html,
+            "“Sketch the onboarding” wasn&#39;t moved. Its Status is Todo now.",
+          ) &&
+          columnOf(clash.html, "Sketch the onboarding") === "Todo",
+        "a stale expect wasn't a conflict that left the item as it is",
+      );
+      v = await audit(clash.to, clash.html);
+      expect(v.length === 0, v.join("\n    "));
+      // op=set: a value by its field, with one expect.
+      const set = await write({
+        op: "set",
+        item: String(sketch),
+        expect: expectOf(clash.html, sketch),
+        [`value:${status.id}`]: option("In Progress"),
+      });
+      expect(
+        columnOf(set.html, "Sketch the onboarding") === "In Progress" &&
+          shows(
+            set.html,
+            "Set Status to In Progress on “Sketch the onboarding”.",
+          ),
+        "op=set didn't set Status",
+      );
+      // op=add: a draft by its title, in the column it was added in.
+      const added = await write({
+        op: "add",
+        title: "Write the launch post",
+        field: String(status.id),
+        v: `${status.id}:${option("Todo")}`,
+      });
+      expect(
+        columnOf(added.html, "Write the launch post") === "Todo" &&
+          shows(added.html, "Added “Write the launch post” to Todo."),
+        "op=add didn't add a draft to Todo",
+      );
+      // Lanes by a field a write sets (a single select): a move into another lane sets the lane's
+      // value in the same PATCH as the column's, and the Move menu offers each other lane.
+      const priority = await api<{
+        id: number;
+        options: { id: string; name: { raw: string } }[];
+      }>("POST", `${rest}/fields`, {
+        body: {
+          name: "Priority",
+          data_type: "single_select",
+          single_select_options: [
+            { name: "High", color: "RED" },
+            { name: "Low", color: "GRAY" },
+          ],
+        },
+      });
+      const high = must(
+        priority.options.find((o) => o.name.raw === "High"),
+        "High",
+      ).id;
+      const byPriority = `${boardPath}?group=${priority.id}`;
+      const addedId = must(
+        new URLSearchParams(
+          new URL(added.to, BASE).searchParams.get("done") ?? "",
+        ).get("item") ?? undefined,
+        "the added item",
+      );
+      const laneAt = (html: string, name: string): number =>
+        html.search(new RegExp(`class="pj-hn-name"[^>]*>${name}<`));
+      const prioritized = await b.get(byPriority);
+      expect(
+        prioritized.status === 200 &&
+          /Move to another Priority[\s\S]*?>High</.test(prioritized.html),
+        "lanes by Priority offer no Move to another Priority",
+      );
+      inBudget(byPriority, prioritized);
+      const laneMove = await b.post(byPriority, {
+        op: "move",
+        item: addedId,
+        field: String(status.id),
+        to: option("Done"),
+        laneField: String(priority.id),
+        lane: high,
+      });
+      inBudget(byPriority, laneMove);
+      const laned = await b.get(
+        must(laneMove.location ?? undefined, "the lane move's redirect"),
+      );
+      expect(
+        shows(
+          laned.html,
+          "Moved “Write the launch post” to Done and set Priority to High.",
+        ) &&
+          laneAt(laned.html, "High") <
+            laned.html.indexOf(">Write the launch post<") &&
+          laneAt(laned.html, "Low") >
+            laned.html.indexOf(">Write the launch post<"),
+        "a move into the High lane didn't set Priority with Status",
+      );
+      v = await audit(byPriority, prioritized.html);
+      expect(v.length === 0, v.join("\n    "));
+      // Back where the rest of the check expects it: Todo, and no Priority.
+      await write({
+        op: "move",
+        item: addedId,
+        v: `${priority.id}:none`,
+        field: String(status.id),
+        to: option("Todo"),
+      });
+      // The table: a row's Move menu, its Status as a select that posts op=set, Add item.
+      const writable = await b.get(`${base}/views/1`);
+      expect(
+        new RegExp(
+          `<select name="value:${status.id}"[^>]*aria-label="Status of “Sketch the onboarding”"`,
+        ).test(writable.html) &&
+          shows(writable.html, "Move “Sketch the onboarding”") &&
+          shows(writable.html, "Add item"),
+        "a writer's table has no Status select, Move menu or Add item",
+      );
+      v = await audit(`${base}/views/1`, writable.html);
+      expect(v.length === 0, v.join("\n    "));
+      // A reader sees no Move menu, drag or Add item: critic, no member of pj-org, once the Project
+      // is public.
+      const node = await gql<{ organization: { projectV2: { id: string } } }>(
+        `query{organization(login:"pj-org"){projectV2(number:${n}){id}}}`,
+      );
+      await gql(
+        `mutation{updateProjectV2(input:{projectId:${JSON.stringify(node.organization.projectV2.id)},public:true}){projectV2{id}}}`,
+      );
+      const reader = browser();
+      await reader.post("/signin", {
+        name: AGENT_LOGIN("critic"),
+        token: critic.token,
+      });
+      const read = await reader.get(boardPath);
+      expect(read.status === 200, `a reader's board: ${read.status}`);
+      expect(
+        !read.html.includes("data-pj-board") &&
+          !shows(read.html, "Move “") &&
+          !shows(read.html, "Add item") &&
+          !read.html.includes('name="op"'),
+        "a reader sees move controls",
+      );
+      inBudget(boardPath, read);
+      const refusedPost = await reader.post(boardPath, {
+        op: "move",
+        item: String(sketch),
+        field: String(status.id),
+        to: option("Done"),
+      });
+      expect(
+        refusedPost.status === 303 &&
+          columnOf((await b.get(boardPath)).html, "Sketch the onboarding") ===
+            "In Progress",
+        `a reader's move went through: ${refusedPost.status} ${refusedPost.location}`,
+      );
+      inBudget(boardPath, refusedPost);
+      // Dragging, in a real browser (the platform's Chrome at $PROGRAM_BROWSER; skipped without):
+      // by keyboard (Space, →, Space) and by pointer, each one write that lands where it was dropped.
+      const programBrowser = envOr("PROGRAM_BROWSER", "");
+      if (programBrowser === "")
+        console.log(
+          "  SKIP dragging in a real browser: $PROGRAM_BROWSER is not set",
+        );
+      else {
+        const { chromium } = createRequire(join(root, "package.json"))(
+          "playwright-core",
+        ) as typeof Playwright;
+        const chrome = await chromium.connectOverCDP(programBrowser);
+        try {
+          const ctx = await chrome.newContext({
+            viewport: { width: 1440, height: 900 },
+            reducedMotion: "reduce",
+          });
+          await ctx.addCookies([
+            {
+              name: "githost_session",
+              value: b.cookie.replace(/^githost_session=/, ""),
+              url: BASE,
+            },
+          ]);
+          const page = await ctx.newPage();
+          await page.goto(BASE + boardPath, { waitUntil: "load" });
+          const card = (title: string) =>
+            page.locator("[data-pj-item]", { hasText: title });
+          const flashSays = async (text: string) => {
+            await page
+              .locator("[data-pj-flash] .flash", { hasText: text })
+              .waitFor({ timeout: 10_000 });
+          };
+          // Keyboard: Space on its title lifts it, → takes it to In Progress, Space drops it.
+          await card("Write the launch post").locator(".pj-card-t").focus();
+          await page.keyboard.press("Space");
+          await page
+            .locator("[data-pj-item].is-lifted")
+            .waitFor({ timeout: 5_000 });
+          await page.waitForFunction(
+            () =>
+              document
+                .getElementById("pj-live")
+                ?.textContent?.includes("Picked up") === true,
+            null,
+            { timeout: 5_000 },
+          );
+          await page.keyboard.press("ArrowRight");
+          await page.keyboard.press("Space");
+          await flashSays(
+            "Moved “Write the launch post” to the top of In Progress",
+          );
+          expect(
+            columnOf((await b.get(boardPath)).html, "Write the launch post") ===
+              "In Progress",
+            "a keyboard drop didn't move it to In Progress",
+          );
+          expect(
+            await page.evaluate(
+              () =>
+                document.activeElement
+                  ?.closest("[data-pj-item]")
+                  ?.textContent?.includes("Write the launch post") === true,
+            ),
+            "focus didn't stay on the card a keyboard drag moved",
+          );
+          // Pointer: press, move past 4px, over Done's column, release.
+          const from = must(
+            (await card("Write the launch post").boundingBox()) ?? undefined,
+            "the card's box",
+          );
+          const done = must(
+            (await page
+              .locator(".pj-col", {
+                has: page.locator(".pj-col-name", { hasText: /^Done$/ }),
+              })
+              .boundingBox()) ?? undefined,
+            "Done's box",
+          );
+          await page.mouse.move(from.x + 20, from.y + from.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(from.x + 30, from.y + from.height / 2, {
+            steps: 2,
+          });
+          await page.mouse.move(
+            done.x + done.width / 2,
+            done.y + done.height - 20,
+            { steps: 12 },
+          );
+          await page.mouse.up();
+          await flashSays("Moved “Write the launch post” to Done");
+          expect(
+            columnOf((await b.get(boardPath)).html, "Write the launch post") ===
+              "Done",
+            "a pointer drop didn't move it to Done",
+          );
+          // Undo, in place.
+          await page
+            .locator("[data-pj-flash] button", { hasText: "Undo" })
+            .click();
+          await flashSays("Put “Write the launch post” back in In Progress");
+          await ctx.close();
+        } finally {
+          await chrome.close();
+        }
+      }
       expect(
         (await b.get(`${base}/views/99`)).status === 404,
         "a view that isn't there",
@@ -10355,8 +10739,9 @@ jobs:
       );
       inBudget(home, to);
       const empty = await b.get(`${home}/views/1`);
+      // Empty, its owner still sees the table, to add to.
       expect(
-        empty.status === 200 && shows(empty.html, "No items yet"),
+        empty.status === 200 && shows(empty.html, "Add item"),
         `${home}/views/1: ${empty.status}`,
       );
       inBudget(`${home}/views/1`, empty);

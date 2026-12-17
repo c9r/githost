@@ -8,6 +8,9 @@
  * part of, the visible custom fields' values, its sub-issues done of all, its labels) with its
  * assignees' marks at the end, agents square and people round.
  *
+ * For someone who may write, its Move menu (⋯) at the top right, and what ProjectDrag reads to drag
+ * it: its id, title and `expect`. "Saving…" shows on it while a drag's write is on its way.
+ *
  * @example <ItemCard row={row} fields={fields} spans={false} omit={[statusId]} />
  */
 import type { FieldVal, GridRow } from "@githost/repo/projects";
@@ -16,7 +19,9 @@ import Label from "../Label.astro";
 import TitleText from "../TitleText.astro";
 import FieldValue from "./FieldValue.astro";
 import ItemState from "./ItemState.astro";
+import MoveMenu from "./MoveMenu.astro";
 import { rowHref, rowRef } from "../../lib/projects/rows";
+import type { Steer } from "../../lib/projects/steer";
 
 interface Props {
   row: GridRow;
@@ -26,8 +31,12 @@ interface Props {
   spans: boolean;
   /** Fields whose value the card leaves out: the column's and the swimlane's, which say it already. */
   omit: readonly number[];
+  /** Its Move menu, for someone who may write; undefined for a reader. */
+  steer?: Steer | undefined;
+  /** The viewer's last write was about it: marked with the landing edge. */
+  marked?: boolean;
 }
-const { row: r, fields, spans, omit } = Astro.props;
+const { row: r, fields, spans, omit, steer, marked = false } = Astro.props;
 const href = rowHref(r);
 const ref = rowRef(r, spans);
 const values = r.values.filter((v) => !omit.includes(v.fieldId) && fields.has(v.fieldId));
@@ -36,7 +45,7 @@ const people = r.assignees;
 const names = people.map((p) => p.login).join(", ");
 const facts = r.parent !== null || values.length > 0 || progress !== null || r.labels.length > 0 || people.length > 0;
 ---
-<li class="pj-card" data-item={r.itemId}>
+<li class:list={["pj-card", { steer: steer !== undefined, "pj-landed": marked }]} data-item={r.itemId} {...(steer !== undefined ? { "data-pj-item": "", "data-title": r.title, "data-expect": String(r.itemUpdatedAt) } : {})}>
   <p class="pj-card-m small muted">
     <ItemState row={r} />
     {ref !== "" && <span>{ref}</span>}
@@ -69,9 +78,24 @@ const facts = r.parent !== null || values.length > 0 || progress !== null || r.l
       )}
     </div>
   )}
+  {steer !== undefined && (
+    <>
+      <p class="pj-saving small muted" hidden>Saving…</p>
+      <MoveMenu steer={steer} class="pj-card-move" />
+    </>
+  )}
 </li>
 <style>
   .pj-card { position: relative; display: grid; gap: var(--space-2); padding: var(--space-3) var(--sheet-inset); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-card); box-shadow: 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); }
+  /* The Move menu at the top right, above the stretched link; the lines it sits beside leave it room. */
+  .pj-card.steer > :is(.pj-card-m, .pj-card-t) { padding-inline-end: 2rem; }
+  @media (pointer: coarse) { .pj-card.steer > :is(.pj-card-m, .pj-card-t) { padding-inline-end: 3rem; } }
+  .pj-card :global(.pj-card-move) { position: absolute; top: var(--space-1); right: var(--space-1); z-index: 2; }
+  .pj-saving { margin: 0; }
+  /* Just moved or added: the landing edge, an accent bar at the start that eases out (still, under reduced motion). */
+  .pj-card.pj-landed { box-shadow: inset 3px 0 0 var(--fg-accent); animation: pj-land 2.4s ease-out 0.6s forwards; }
+  @keyframes pj-land { to { box-shadow: inset 3px 0 0 transparent; } }
+  @media (prefers-reduced-motion: reduce) { .pj-card.pj-landed { animation: none; } }
   .pj-card-parent { min-width: 0; overflow-wrap: anywhere; }
   .pj-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: clip; }
   a.pj-card-t::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }

@@ -155,6 +155,13 @@ interface SessionView {
    * then to carry on. Null otherwise.
    */
   readonly waitsUntil: number | null;
+  /** Whether it runs under Remote Control: its runner has said its link. */
+  readonly remoteControl: boolean;
+  /**
+   * Its Remote Control link (`https://claude.ai/code/…`), only for the person whose Claude login it
+   * runs on, the one person it opens for (session-ops.ts withLink). Null for anyone else, or without one.
+   */
+  readonly remoteControlUrl: string | null;
   /**
    * What it can't get past by itself, while that lasts: its last turn failed for good (`turn`), its
    * runner refused to wake it (`wake-refused`), or it never got going (`start`), with the runner's own
@@ -704,6 +711,11 @@ type SessionRow = {
   readonly wakeRefused: string | null;
   readonly cause: string | null;
   readonly waitsUntil: number | null;
+  readonly remoteControlUrl: string | null;
+  readonly activity: string | null;
+  readonly activitySince: number | null;
+  readonly activityAt: number | null;
+  readonly metered: number;
   readonly gRole: string | null;
   readonly gProgram: string | null;
   readonly gCommit: string | null;
@@ -717,6 +729,8 @@ type SessionRow = {
 /** A session as kept: its view, and the last move seq applied to it. */
 interface SessionVal extends SessionView {
   readonly accountId: number;
+  /** Its Remote Control link as kept, whoever reads: the view's is only for the login's person. */
+  readonly link: string | null;
   readonly lastMoveSeq: number;
   /** What it's doing, as last heard; null: nothing heard yet. */
   readonly doing: SessionDoing | null;
@@ -920,6 +934,9 @@ function fromSessionRow(row: SessionRow): SessionVal {
     unheardAt: row.unheardAt,
     wakeRefused: row.wakeRefused,
     waitsUntil: row.waitsUntil,
+    remoteControl: row.remoteControlUrl !== null,
+    remoteControlUrl: null,
+    link: row.remoteControlUrl,
     goalSetAt: row.goalSetAt,
     goalSetBy: row.goalSetBy,
     goalVersion: row.goalVersion,
@@ -969,6 +986,8 @@ function viewOfSession(session: SessionVal): SessionView {
     unheardAt: session.unheardAt,
     wakeRefused: session.wakeRefused,
     waitsUntil: session.waitsUntil,
+    remoteControl: session.remoteControl,
+    remoteControlUrl: session.remoteControlUrl,
     failed: session.failed,
     goalSetAt: session.goalSetAt,
     goalSetBy: session.goalSetBy,

@@ -99,7 +99,7 @@ export const CEILINGS: Record<string, number> = {
   // any read (6); refused, the page after the make (+1). The
   // board's old posts and view keys here redirect (307, 301) to /projects/board before any read.
   "[owner]/[repo]/projects/index.astro": 9,
-  "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), what someone said to a guess (only when someone has) and the one just sent, plus the shell's fixed calls
+  "[owner]/[repo]/standing.astro": 15, // repo (2), its board, record, open pulls and the agents' statuses (2 when another account owns it), the first card's history, which other repositories may be named, people (lib/standing/read.ts), the last few days' comments, for what the viewer asked their agents (only when signed in and some agent has said something here), plus the shell's fixed calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, below), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   // An issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare
   // assignee is), the file rendered, plus the shell's fixed calls: 9. A post that's made redirects (the
@@ -167,7 +167,12 @@ export const CEILINGS: Record<string, number> = {
   // A Project (GitHub's Projects v2, lib/projects/project-page.ts): the shell's 2, the directory's
   // number (1), then the Project's. /projects/:n asks its views (1) for the first, and redirects. A
   // view asks its Grid (1), which answers the tabs and the caller's role too, and a cell's Load more
-  // its page beside the Grid (+1).
+  // its page beside the Grid (+1). A write posts to the view (lib/projects/project-write.ts): the
+  // shell's 2, the directory's number (1), then one PATCH (1); for a set the fields, which say how
+  // to read its values, and the PATCH (2); for Add item the draft and its column's values (2). Then
+  // it redirects (303) to the view, a request of its own. It redirects rather
+  // than drawing the view in the same answer so a reload never posts again and the POST stays under
+  // the GET's ceiling: drawing it there would add the Grid (and a Load more's cell) to the write.
   "orgs/[org]/projects/[n]/index.astro": 4,
   "orgs/[org]/projects/[n]/views/[v].astro": 5,
   "users/[user]/projects/[n]/index.astro": 4,
