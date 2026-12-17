@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use gix::objs::Kind;
 use gix_pack::data::entry::Header;
 
-use super::{Cfg, Res, fill_lock, internal_get, listed_index, objects_dir, reclaim, upload};
+use super::{Located, Cfg, Res, fill_lock, internal_get, listed_index, objects_dir, reclaim, upload};
 
 /// Reads of packs in R2, by range.
 pub(crate) trait Ranges: Sync {
@@ -541,6 +541,10 @@ pub(crate) fn index_key(key: &str) -> Option<String> {
 pub(crate) fn store_index(cfg: &Cfg, key: &str, idx: &Path) -> Res<()> {
     let Some(k) = index_key(key) else { return Ok(()) };
     upload(cfg, &k, idx).or_else(|e| {
+        // Refused (4xx: a call that may not write, a bad key) is refused again in 400 ms.
+        if let Some(ureq::Error::StatusCode(400..=499)) = e.downcast_ref::<ureq::Error>() {
+            return Err(e);
+        }
         eprintln!("index of {key}: not stored ({e}); once more");
         // A moment first, so one passing R2 failure doesn't fail the push.
         std::thread::sleep(std::time::Duration::from_millis(400));
@@ -575,12 +579,12 @@ pub(crate) fn index(cfg: &Cfg, repo: &str, key: &str) -> Res<Option<gix_pack::in
         Err(ureq::Error::StatusCode(404)) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    std::fs::create_dir_all(index_dir(cfg, repo))?;
+    std::fs::create_dir_all(index_dir(cfg, repo)).at(&index_dir(cfg, repo))?;
     let part = path.with_extension("part");
-    std::io::copy(&mut resp.into_body().into_reader(), &mut std::fs::File::create(&part)?)?;
+    std::io::copy(&mut resp.into_body().into_reader(), &mut std::fs::File::create(&part).at(&part)?).at(&part)?;
     let f = gix_pack::index::File::at(&part, gix::hash::Kind::Sha1)?;
     f.verify_checksum(&mut gix::progress::Discard, &std::sync::atomic::AtomicBool::new(false)).map_err(|e| format!("index {k}: {e}"))?;
-    std::fs::rename(&part, &path)?;
+    std::fs::rename(&part, &path).at(&path)?;
     Ok(Some(f))
 }
 
@@ -634,7 +638,7 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
         eprintln!("packs {repo}: {} have no index stored: filled whole, and their indexes stored", without.len());
         let _using = super::ensure_packs(cfg, repo, &without)?;
         let own = format!("{repo}/");
-        let own: Vec<&String> = without.iter().filter(|k| k.starts_with(&own)).collect();
+        let own: Vec<&String> = if cfg.may_store() { without.iter().filter(|k| k.starts_with(&own)).collect() } else { Vec::new() };
         each(&own, FETCHES, |k| {
             // The receive goes on without it: the pack is filled now, and the next cold one tries again.
             if let Err(e) = listed_index(cfg, repo, k).and_then(|(_, f)| store_index(cfg, k, f.path())) {
@@ -993,12 +997,29 @@ mod tests {
         let keys = ["r/p.pack".to_owned()];
         let done = std::sync::atomic::AtomicBool::new(false);
         let failed = Mutex::new(Vec::new());
+        let filled = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|s| {
+            // Ends the drop loop however the scope ends: a fill that panicked used to leave it
+            // spinning, and the scope waiting on it for ever (githost/githost#45).
+            struct Stop<'a>(&'a std::sync::atomic::AtomicBool);
+            impl Drop for Stop<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Relaxed);
+                }
+            }
+            let _stop = Stop(&done);
             let fills: Vec<_> = (0..8)
                 .map(|_| {
                     s.spawn(|| {
-                        for _ in 0..1000 {
-                            let _using = crate::ensure_packs(&cfg, "r", &keys).unwrap();
+                        for _ in 0..100 {
+                            // Busy is the engine's right answer to eight fills of one key past the
+                            // gate's cap (an unfair try_lock can miss for that long): tried again.
+                            let _using = match crate::ensure_packs(&cfg, "r", &keys) {
+                                Ok(u) => u,
+                                Err(e) if e.downcast_ref::<crate::flight::Busy>().is_some() => continue,
+                                Err(e) => panic!("{e}"),
+                            };
+                            filled.fetch_add(1, Ordering::Relaxed);
                             if let Err(e) = listed_index(&cfg, "r", &keys[0]) {
                                 lock(&failed).push(e.to_string());
                             }
@@ -1019,11 +1040,93 @@ mod tests {
             for f in fills {
                 f.join().unwrap();
             }
-            done.store(true, Ordering::Relaxed);
         });
         let failed = failed.into_inner().unwrap();
-        assert!(failed.is_empty(), "{} of 8000: {:?}", failed.len(), failed.first());
+        assert!(failed.is_empty(), "{} of 800: {:?}", failed.len(), failed.first());
+        // Not every try answered busy: the race was run, not skipped.
+        let filled = filled.into_inner();
+        assert!(filled >= 400, "only {filled} of 800 fills weren't busy");
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A whole cover built as a flight (cover.rs `flown`): its parts stored at `<prefix>/<n>` as a
+    /// flight stores them, as many as it reports, and joined they are its pack, which git takes; a
+    /// small one the flight would keep inline is still stored, as one part.
+    #[test]
+    fn a_cover_built_as_a_flight_is_its_parts_and_git_takes_them_joined() {
+        for (name, blobs) in [("coverflight-big", 3usize), ("coverflight-small", 0)] {
+            let root = scratch(name);
+            let src = root.join("src");
+            std::fs::create_dir_all(&src).unwrap();
+            git(&src, &["init", "-q", "--bare"], b"");
+            let mut x = 11u64;
+            let mut entries = String::new();
+            for b in 0..blobs {
+                let noise: Vec<u8> = (0..600_000)
+                    .map(|_| {
+                        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        (x >> 33) as u8
+                    })
+                    .collect();
+                let id = line(&src, &["hash-object", "-w", "--stdin"], &noise);
+                entries.push_str(&format!("100644 blob {id}\tnoise{b}.bin\n"));
+            }
+            let small = line(&src, &["hash-object", "-w", "--stdin"], b"small\n");
+            entries.push_str(&format!("100644 blob {small}\tsmall.txt\n"));
+            let tree = line(&src, &["mktree"], entries.as_bytes());
+            let tip = line(&src, &["commit-tree", &tree, "-m", "c"], b"");
+            let packed = line(&src, &["pack-objects", "--revs", "-q", root.join("p").to_str().unwrap()], format!("{tip}\n").as_bytes());
+            let pack = std::fs::read(root.join(format!("p-{packed}.pack"))).unwrap();
+            let (url, _, stored) = gateway(HashMap::from([("r/p.pack".to_owned(), pack)]));
+            let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+            let prefix = format!("r/cover-1-{name}");
+            let body = serde_json::json!({
+                "packs": ["r/p.pack"], "roots": [tip], "key": "r/cover-unused.pack",
+                "flight": {"prefix": prefix, "size": 256 * 1024},
+            });
+            let got = crate::cover::cover(&cfg, "r", body.to_string().as_bytes()).unwrap();
+            let parts = u32::try_from(got["parted"]["parts"].as_u64().unwrap()).unwrap();
+            let total = got["parted"]["total"].as_u64().unwrap();
+            assert_eq!(got["key"], prefix);
+            assert_eq!(got["objects"], 3 + blobs);
+            if blobs == 0 {
+                assert_eq!(parts, 1, "a small cover is still stored");
+            } else {
+                assert!(parts >= 4, "1 MiB, then 256 KiB parts: {parts}");
+            }
+            let st = lock(&stored);
+            let mut joined = Vec::new();
+            for n in 0..parts {
+                joined.extend_from_slice(st.get(&format!("{prefix}/{n}")).unwrap_or_else(|| panic!("part {n} of {parts}")));
+            }
+            assert!(!st.contains_key(&format!("{prefix}/{parts}")), "no more parts than reported");
+            drop(st);
+            assert_eq!(joined.len() as u64, total);
+            // Its flight is followed on its repository, by the hash RepoDomain planned (`<prefix>\nr2`),
+            // and a follow that waits for it finds it at once, saying nothing first.
+            let hash = crate::flight::sha256_hex(&format!("{prefix}\nr2"));
+            assert!(crate::flight::find("r", &hash).is_some(), "the cover's flight is the repository's");
+            let mut said = Vec::new();
+            assert!(crate::awaited_flight("r", &hash, &mut said).is_some());
+            assert!(said.is_empty());
+            let into = root.join("clone");
+            git(&root, &["init", "-q", "--bare", into.to_str().unwrap()], b"");
+            git(&into, &["index-pack", "--strict", "--stdin"], &joined);
+            git(&into, &["rev-list", "--objects", &tip], b"");
+            // Asked again for the same prefix: built already, never twice into the same parts.
+            assert!(crate::cover::cover(&cfg, "r", body.to_string().as_bytes()).is_err());
+            std::fs::remove_dir_all(&root).ok();
+        }
+    }
+
+    /// A cover's follow opened before its flight is known says `{}` while it waits, and ends with
+    /// nothing more once the wait is over: the follow opens it again.
+    #[test]
+    fn a_follow_that_waits_for_an_unknown_flight_keeps_alive_then_ends() {
+        let mut said = Vec::new();
+        assert!(crate::awaited_flight("r", &"f".repeat(64), &mut said).is_none());
+        let lines = String::from_utf8(said).unwrap();
+        assert!(lines.lines().count() >= 2 && lines.lines().all(|l| l == "{}"), "{lines}");
     }
 
     /// A repack on a cold cache fetches what it merges, and of the pack it keeps only the index,

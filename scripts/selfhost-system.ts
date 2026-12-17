@@ -75,7 +75,7 @@ import {
   type WorkerInstance,
   type WorkerResources,
 } from "../config/resources.ts";
-import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
+import { COMMIT_VAR, edgesIn, WORKERS, type Role } from "../config/workers.ts";
 import { buildWasm, lock } from "./build.ts";
 import {
   checkPush,
@@ -570,6 +570,10 @@ if (packsName !== undefined) {
     // Archives the engine builds (apps/engine/src/packstore.ts), a cache it rebuilds, and an import's
     // object whose delete failed. A fetch's pack is streamed and never stored here.
     expire("expire-fetch-tmp", "tmp/", 1 * day),
+    // A clone's pack in parts (crates/engine flight.rs, program clone-via-r2.md), deleted once its
+    // followers are done, at most about 20 minutes on; a flight its engine's restart cut is never
+    // deleted, so this takes it.
+    expire("expire-flights", "flights/", 1 * day),
     // CI's logs, logs ZIPs, artifacts and caches (`ci/<repo>/…`) past the longest retention a
     // repository may set (MAX_RETENTION_DAYS, 90) that a missed sweep left behind. A cache entry
     // made longer ago than this goes too, used or not, and the next restore misses.
@@ -1124,6 +1128,13 @@ say(`  order: ${order.map(workerName).join(" → ")}`);
 // Every Worker is built before anything is uploaded, so one that doesn't build leaves the instance
 // as it was.
 step("Build every Worker for the instance");
+// Each version carries the commit it's from (its tag, and COMMIT_VAR, which a secret's change keeps),
+// so what serves afterwards can be checked against it. Taken before the build, which bakes in the var.
+const commit = ((): string => {
+  const at = (args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
+})();
 // The wasm git and repo load is staged output that `cf build` bundles as it finds it: left from an
 // earlier checkout, its answers don't fit this one's TypeScript, and every push is refused.
 const unlock = await lock();
@@ -1139,7 +1150,7 @@ try {
 for (const role of order) {
   const r = await run(["build", "--mode", "production"], {
     cwd: roleDir(role),
-    env: { [INSTANCE_ENV]: instanceFile },
+    env: { [INSTANCE_ENV]: instanceFile, [COMMIT_VAR]: commit },
   });
   if (r.code !== 0) fail(`cf build (${role}) failed:\n${said(r)}`);
   say(`  ${workerName(role)}: built`);
@@ -1292,12 +1303,6 @@ const pushWatch =
     : undefined;
 
 step("Deploy");
-// Each version carries the commit it's from, so what serves afterwards can be checked against it.
-const commit = ((): string => {
-  const at = (args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
-})();
 const deployStart = new Date().toISOString();
 const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-system-"));
 process.on("exit", () => rmSync(uploadDir, { recursive: true, force: true }));

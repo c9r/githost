@@ -33,6 +33,7 @@ import {
 import { PARTS_MAX } from "./flight-bounds.ts";
 import {
   JOB_DEADLINE_MS,
+  JOB_LOST,
   LAST_CHOICE,
   SEARCH_MAX_SEGMENTS,
 } from "./engine.ts";
@@ -76,6 +77,7 @@ import { BUSY_WAITS_MS, drained, restartAt, staleStop } from "./restart.ts";
 import { Ingest } from "./ingest.ts";
 import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
 import {
+  PART,
   packKey,
   readWhole,
   sliced,
@@ -361,6 +363,31 @@ function jobOf(raw: unknown, v: Verified): Job {
       const beyond = get("beyond");
       if (index !== undefined && index !== true)
         return bad("A cover's index is true or absent");
+      const flight = get("flight");
+      if (flight !== undefined) {
+        const prefix: unknown =
+          typeof flight === "object" && flight !== null
+            ? Reflect.get(flight, "prefix")
+            : undefined;
+        const size: unknown =
+          typeof flight === "object" && flight !== null
+            ? Reflect.get(flight, "size")
+            : undefined;
+        if (index !== undefined || beyond !== undefined)
+          return bad("Only a whole cover is built as a flight");
+        if (
+          typeof prefix !== "string" ||
+          !coverPrefix(prefix, v.claim.repo) ||
+          typeof size !== "number" ||
+          !Number.isSafeInteger(size) ||
+          size < 1 ||
+          size > PART
+        )
+          return bad(
+            "A cover's flight is {prefix: <repo>/cover-<name>, size: 1 to PART}",
+          );
+        return { kind, rootsKey: rootsKey(), key, flight: { prefix, size } };
+      }
       if (beyond === undefined)
         return { kind, rootsKey: rootsKey(), key, ...(index ? { index } : {}) };
       if (index !== undefined) return bad("A base is built beyond nothing");
@@ -606,9 +633,37 @@ function coverResult(value: unknown): CoverResult | undefined {
   const key: unknown = Reflect.get(value, "key");
   const objects: unknown = Reflect.get(value, "objects");
   const bytes: unknown = Reflect.get(value, "bytes");
-  return typeof key === "string" && count(objects) && count(bytes)
-    ? { key, objects, bytes }
+  if (typeof key !== "string" || !count(objects) || !count(bytes))
+    return undefined;
+  const parted: unknown = Reflect.get(value, "parted");
+  if (parted === undefined) return { key, objects, bytes };
+  const prefix: unknown =
+    typeof parted === "object" && parted !== null
+      ? Reflect.get(parted, "prefix")
+      : undefined;
+  const parts: unknown =
+    typeof parted === "object" && parted !== null
+      ? Reflect.get(parted, "parts")
+      : undefined;
+  const total: unknown =
+    typeof parted === "object" && parted !== null
+      ? Reflect.get(parted, "total")
+      : undefined;
+  return typeof prefix === "string" &&
+    prefix === key &&
+    count(parts) &&
+    parts > 0 &&
+    count(total) &&
+    total === bytes
+    ? { key, objects, bytes, parted: { prefix, parts, total } }
     : undefined;
+}
+
+/** A cover's parts' prefix: `<repo>/cover-<name>`, the name URL- and path-safe (cover.rs). */
+function coverPrefix(prefix: string, repo: string): boolean {
+  return /^cover-[A-Za-z0-9-]{1,80}$/.test(
+    prefix.startsWith(`${repo}/`) ? prefix.slice(repo.length + 1) : "",
+  );
 }
 
 /** A check's answer as the engine gives it (reclaim.rs walk_missing), or undefined. */
@@ -1192,6 +1247,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                       ...(job.beyond === undefined
                         ? {}
                         : { haves: [job.beyond.tip], exclude: job.beyond.key }),
+                      ...(job.flight === undefined
+                        ? {}
+                        : { flight: job.flight }),
                     },
                     rootsKey: job.rootsKey,
                   }
@@ -1393,7 +1451,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (c !== undefined && !c.running) {
       await this.endJob(record, {
         ok: false,
-        error: "the engine stopped: the job was lost",
+        error: JOB_LOST.stopped,
       });
       return;
     }
@@ -1413,7 +1471,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       if (res.status === 404) {
         await this.endJob(record, {
           ok: false,
-          error: "the engine doesn't know the job: it restarted",
+          error: JOB_LOST.restarted,
         });
         return;
       }
@@ -1439,9 +1497,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     }
     await this.endJob(
       record,
-      collected.status >= 200 && collected.status < 300
-        ? jobResult(record.kind, collected.answer)
-        : { ok: false, error: errorOf(collected.answer, collected.status) },
+      collected.status < 200 || collected.status >= 300
+        ? { ok: false, error: errorOf(collected.answer, collected.status) }
+        : jobResult(record.kind, collected.answer),
     );
   }
 
@@ -1754,6 +1812,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return await this.uploadPackVerified(v, head as UploadPackHead, rest, req);
   }
 
+  /** What else its Container's environment says: nothing for a repository's own engine. */
+  protected containerEnv(): Record<string, string> {
+    return {};
+  }
+
   /**
    * POST /flight/follow: framed (UploadPackHead, then `{hash, from}`), under the grant the
    * upload-pack carried. The engine answers from its own flight registry: its NDJSON events as
@@ -1768,7 +1831,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const asked = await smallJson(rest, FOLLOW_ASK_BYTES);
     const hash: unknown = Reflect.get(Object(asked), "hash");
     const from: unknown = Reflect.get(Object(asked), "from");
+    const wait: unknown = Reflect.get(Object(asked), "wait");
     if (
+      (wait !== undefined && wait !== true) ||
       typeof hash !== "string" ||
       !/^[0-9a-f]{64}$/.test(hash) ||
       typeof from !== "number" ||
@@ -1778,11 +1843,22 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     )
       throw new HttpError({
         status: 400,
-        message: "A follow names a flight's hash and the part it's from",
+        message:
+          "A follow names a flight's hash, the part it's from, and whether it waits",
       });
+    return this.followVerified(v, hash, from, wait === true);
+  }
+
+  /** A verified follow, forwarded to the engine: its NDJSON events, or its 404. */
+  protected async followVerified(
+    v: Verified,
+    hash: string,
+    from: number,
+    wait: boolean,
+  ): Promise<Response> {
     return this.forward(
       v,
-      `/flight/${hash}?follow&from=${String(from)}`,
+      `/flight/${hash}?follow&from=${String(from)}${wait ? "&wait" : ""}`,
       new Headers(),
       null,
     );
@@ -2110,6 +2186,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           env: {
             GITHOST_ENGINE_SECRET: await engineInbound(secrets),
             GITHOST_PROXY_KEY: await engineProxyKey(secrets),
+            ...this.containerEnv(),
           },
         };
       },

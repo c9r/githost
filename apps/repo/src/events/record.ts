@@ -3,7 +3,9 @@
 // payer's Tenant, and notify's notifications to each recipient's Inbox. Call it inside the
 // transaction of the write it records, after the write: everything it does is local and
 // synchronous, and delivery is queued.
+import { isAgentId } from "@githost/directory/read";
 import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
 import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as NotifyRecord from "../notify/notify-record.ts";
 import * as ProjectItemsOps from "../project-items/project-items-ops.ts";
@@ -25,6 +27,18 @@ function recordEvent(
   by: Events.By,
 ): number {
   const seq = EventsSql.append(context.sql, event, now);
+  // The agents a comment mentions, each not heard yet until its Inbox says it was (program#379).
+  if (
+    event.type === "issues.comment_created" &&
+    event.subject.kind === "issue-comment" &&
+    event.mentions !== undefined
+  )
+    IssuesSql.insertMentioned(
+      context.sql,
+      event.subject,
+      event.mentions.filter(isAgentId),
+      seq,
+    );
   // The repository's row as the change left it (a rename, a transfer): what the recorders report.
   const repo = RepoSql.select(context.sql);
   if (repo === undefined) return seq;

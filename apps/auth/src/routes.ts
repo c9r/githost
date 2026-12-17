@@ -874,6 +874,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "POST",
+    path: "/session/disk",
+    accepts: [service(["auth"], "runner-queue/moved")],
+    subrequests: 2,
+    summary:
+      "The agent's container's disk dropped past a mark (githost-session-moved's runner/disk): the agent is told (1), and whoever made it (1).",
+  },
+  {
+    aspect: "session",
+    method: "POST",
     path: "/session/wake-check",
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 6,
@@ -946,6 +955,28 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "transcript",
+    method: "GET",
+    path: "/transcripts/:session/whole",
+    accepts: [
+      principal,
+      service(FRONTS, "session"),
+      service(["api"], "transcript-link"),
+    ],
+    subrequests: 3,
+    summary:
+      "A session's whole transcript, streamed from its one R2 object (1), to whoever may read its pages (1 or 2), or to the holder of a download link's `key` (none); 202 with how far it's assembled until it is, its assembly queued (transcript/whole, a window a message).",
+  },
+  {
+    aspect: "transcript",
+    method: "POST",
+    path: "/transcripts/:session/whole/link",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 2,
+    summary:
+      "A download link's key for a session's whole transcript, open WHOLE_LINK_MS, to whoever may read its pages (1 or 2); its assembly asked for too. 201.",
+  },
+  {
+    aspect: "transcript",
     method: "PUT",
     path: "/transcripts/:session",
     accepts: [runner],
@@ -959,6 +990,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [runner],
     subrequests: 1,
     summary: "Append a transcript part (R2 put): the session's runner only.",
+  },
+  {
+    aspect: "budget",
+    method: "GET",
+    path: "/budget/reader",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 2,
+    summary:
+      "Whether the caller may read this agent's budget, as GET /budget decides it (requireBudgetReader: the agent, its person owner, its chain or an organization owner, 1; or a deputy, 2), answered {reader} rather than refused: a page that shows what agents spent on its issues (program #389) asks it of each agent it would show, at most 8, and shows only those.",
   },
   {
     aspect: "budget",
@@ -1061,7 +1101,25 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "budget")],
     subrequests: 8,
     summary:
-      "At an agent above: an agent below with no budget of its own spent (auth `budget`, for that agent). Answers whether this agent's budget holds it; if it does, it takes what's new to it, once however often it's sent. The turn that spends it tells this agent's creator (1).",
+      "Fund this agent: its person owner, a person in its chain or an owner of its organization (the organization's Tenant says, 1), or an administrator (the caller's Account says it is one, 1). One with no budget of its own gets one, and whether the one it spent from was spent is asked there first (1, and 1 for each it's passed on to). Never itself: an agent hands on its own (PUT /budget/children/:id). It's told on its own Inbox from its queue (budget/tell), after the answer, so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
+  },
+  {
+    aspect: "budget",
+    method: "PUT",
+    path: "/budget",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 8,
+    summary:
+      "Set the budget to a number, from the one the caller saw (`was`; changed since, nothing moves): its person owner, an owner of its organization, a person in its chain or a site administrator (as POST /budget/fund, 2), or the agent that made it, lowering only. Never below what it spent and handed on, which a lower number is set to instead, stopping it. A lowering takes what people gave first, then what agents gave, newest first, each back to the budget it came from, from its queue (budget/land). The agent hears it on its Inbox, from its queue (budget/tell).",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/above",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 1,
+    summary:
+      "At an agent below: the budget it spends from was raised (auth `budget`, for that budget's agent, from its queue's budget/raised). When it's the one this agent spends from, it's told so on its own Inbox (1), which wakes it.",
   },
   {
     aspect: "plan",

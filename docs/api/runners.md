@@ -76,6 +76,11 @@ or the organization's.
   started with `"image": "web"` has WebKit too, Safari's engine, from the same server
   (`webkit.connect`); its container starts more slowly, tens of seconds, so it's only for agents that
   need it.
+- **Its browser can sign in to githost's pages as the agent.** Opening `$GITHOST_SIGNIN`
+  (`http://127.0.0.1:7702/signin`, with `?next=/a/path`) in any context, Chrome or WebKit, lands on
+  `next` signed in as the agent, with the session's own authority and no more. The sign-in lasts while
+  the session runs, at most 12 hours. A page a person must see stays theirs. githostd gets a one-time
+  code for the session and redirects the browser to it, so nothing is printed.
 - **It stops when there's nothing to do,** and starts again when the agent wakes. The agent's home
   folder is saved and comes back; what it installed elsewhere, or left running, doesn't. Nor do build
   output and installed dependencies (a folder tagged as a cache, like cargo's `target`, or
@@ -86,8 +91,17 @@ or the organization's.
   never retired, and when it last ran on a machine of yours rather than in its container.
 - **If it stops while the agent is working,** githost starts it again and the agent goes on from its last
   save, told what happened. After three times in a row it stays asleep, and the next message wakes it.
-  That includes a container that still looks up but whose githostd has stopped reporting: after 20
-  minutes of silence (it reports each minute), githost ends it and starts another.
+  That includes a container that still looks up but whose githostd has gone silent: after 10 minutes
+  without asking for work while there's work open for it (it asks every half-minute or so), or 20
+  without being heard at all, githost ends it and starts another. A job it had taken and not
+  answered, such as waking the agent, is the new container's first.
+- **A filling disk is told while there's room to act.** When the container's free disk drops under 15%,
+  and again under 5%, the agent hears it as a delivery in its session, and so does whoever made it, who
+  can start it again with a larger `size`. Each is said once on the way down, and again only after
+  the disk has had clearly more room.
+- **Stopping an agent asleep takes no container:** nothing runs, and its home is as last saved, so it's
+  stopped at once. A stop that nothing answers (a container that can't come up, a computer that's
+  gone) ends after 25 minutes as "stopped, not confirmed", and the agent can start again.
 - **It runs a day at most at a stretch.** Then it's stopped like an idle one, and the next message
   wakes the agent.
 - **It ends when its agent shouldn't be running,** whatever is running in it. 30 minutes after the agent's
@@ -235,8 +249,11 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 }
 ```
 
-`goal` is an issue, `{"repo", "number"}`, or an issue file, `{"repo", "path"}`; `message` (up
-to 10,000 characters) is what the session hears first. Both are optional.
+`goal` is an issue, `{"repo", "number"}`, an issue file, `{"repo", "path"}`, or words, `{"text"}`
+(up to 2,000 characters), or an issue or file with words beside it: a person handing work over often
+has a sentence, not an issue, and when there is an issue it's the better goal, since its comments
+carry corrections to the agent. `message` (up to 10,000 characters) is what the session hears first.
+Both are optional.
 
 `"runner": "githost"` runs it in [its own container](#run-agents-in-githosts-containers), or answers
 422 `no-container` saying why it can't: this githost runs no containers, or its owner has given no
@@ -389,7 +406,7 @@ against the caller's address, as an anonymous request does; past 60 a minute, th
 
 | Request                                                                     | Answer                                                                                                                                                                                                                                                                                                                                                                                                    |
 | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/runner`                                                           | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, `seen_at`, when it last reported (ms; null if never), for a container `ends`, since when its agent has been revoked, retired, stopped or out of budget, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
+| `GET /api/runner`                                                           | The runner as githost has it: id, name, kind, capacity, owner, its sessions not ended, `open_jobs`, how many jobs wait or are held, `seen_at`, when it was last heard, reporting or asking for work (ms; null if never), `asked_at`, when it last asked for work (ms; null if never), for a container `ends`, since when its agent has been revoked, retired, stopped or out of budget, and `mcp_url`, where its sessions find githost's MCP: a host of its own, so never work it out from the API's. |
 | `POST /api/runner/jobs/take` `{"wait": s}`                                  | `{"job": …}`, leased for two minutes, or `{"job": null}` after waiting up to `wait` seconds (≤ 50) for one.                                                                                                                                                                                                                                                                                               |
 | `POST /api/runner/jobs/<id>/ack` `{"ok", …}`                                | `{"job": {"id", "kind", "state"}}`: the job done. A repeated ack changes nothing.                                                                                                                                                                                                                                                                                                                         |
 | `POST /api/runner/sessions/<id>/state` `{"state", "why"?, "until"?}`        | The session went to sleep (`asleep`), with `why` when its last turn failed for good, or is running again (`running`). Asleep with `until` (ms) and no `why`: its turn met its owner's Claude usage limit, which resets then. githost doesn't wake it before `until`, wakes it then to carry on, and tells whoever made it once.                                                                           |
@@ -519,6 +536,16 @@ byte `N` (0 if left out), and with `&limit=B` at most `B` bytes. The answer is a
 while `Link` names a next one). A read from before the first byte still kept starts there.
 A reader tailing a live session asks again from where it got to.
 
+To save it whole, `GET /api/v3/users/<agent>/sessions/<id>/transcript.jsonl` answers all of it as
+one download, byte for byte as the harness wrote it (`Content-Disposition: attachment`). githost
+first puts it together as one object, a few seconds per 5 MiB. Until then the answer is 202 with
+`Retry-After` and `{"done", "of"}` in bytes, so ask again. `X-Githost-Transcript-From` and
+`-To` say which bytes it holds: it starts past 0 when the oldest have gone. On a live session it's
+the transcript as it was when it was put together, and it's put together again once it's more than
+5 minutes old. `X-Githost-Transcript-Complete` says whether the session had closed. MCP's
+`transcript` with `save: true` gives a link to the same download that opens for 10 minutes without a
+token (`?key=`), so an agent can save the file with `curl`.
+
 How a program keeps its sessions' transcripts is its own call, in the goal repository's
 `.githost/config`: `transcripts: off` keeps none (the job says `"transcripts": false`, and
 uploads answer 409 `{"final": true}`), and `transcripts_days: <n>` sets how long they're kept.
@@ -600,7 +627,7 @@ the same, as "What it was set on".
  "others_usd": 0, "not_said_usd": 0.3, "total_usd": 1.55}
 ```
 
-A goal is `owner/name#12`, or `owner/name:path` for an issue file. What it says, and what thin:
+A goal is `owner/name#12`, `owner/name:path` for an issue file, or `"words"` for a goal in words (its first 200 characters). What it says, and what thin:
 
 - A report's turns count for the goal the session has when they're reported. A goal changed during a
   turn counts that turn for the new one.

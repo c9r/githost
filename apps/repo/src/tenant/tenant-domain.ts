@@ -55,6 +55,7 @@ import { MAX_LIST_REPOS } from "./directory/directory.ts";
 import * as FeedSql from "./feed/feed-sql.ts";
 import * as IngestOps from "./ingest/ingest-ops.ts";
 import * as FeedOps from "./feed/feed-ops.ts";
+import type * as Feed from "./feed/feed.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
@@ -637,7 +638,8 @@ class TenantDomain extends DurableObject<Env> {
     requireAccepted(route, opened);
     const key = route.method + " " + route.path;
     // Which code answers (serving.ts), before anything is read or migrated.
-    if (key === "GET /version") return json(codeVersionOf(this.env.VERSION));
+    if (key === "GET /version")
+      return json(codeVersionOf(this.env.VERSION, this.env.GITHOST_COMMIT));
     if (key === "POST /") return this.construct(request);
     if (key === "DELETE /") {
       await this.ctx.storage.deleteAlarm();
@@ -1771,6 +1773,28 @@ class TenantDomain extends DurableObject<Env> {
         // When the Tenant last acted: repo's merge, or someone inside it, never a stranger.
         if (TenantAuth.isPrincipal(access)) TenantAuth.requireInside(access);
         return json(FeedOps.head(context));
+      case "GET /feed/agents/now": {
+        // Not the whole feed (counts, repositories): only where each stands, as its statuses say.
+        const ids = agentIdsOf(url);
+        if (ids === null) contract("ids is required");
+        const agents: { agentId: number; now: Status.AgentNow | null }[] = [];
+        const refused: number[] = [];
+        for (const agentId of ids) {
+          try {
+            StatusOps.requireAgent(access, agentId);
+          } catch (error) {
+            if (!(error instanceof HttpError) || error.status !== 404)
+              throw error;
+            refused.push(agentId);
+            continue;
+          }
+          agents.push({
+            agentId,
+            now: TimelineSql.selectAgentNow(context.sql, agentId),
+          });
+        }
+        return json({ agents, refused } satisfies Feed.AgentsNowAnswer);
+      }
       case "GET /feed/agents":
         // Read-only, so whoever reads the Tenant's people reads it: an org's members too.
         TenantAuth.requireInside(access);

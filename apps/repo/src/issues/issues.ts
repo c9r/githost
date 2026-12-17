@@ -125,9 +125,27 @@ interface IssueFile {
   readonly truncated: boolean;
 }
 
+/**
+ * Where an imported issue or comment came from (issues-import.ts): the commit, the identity it
+ * named, and how githost credited it. `push`: the commit's verified pusher is the account its author
+ * names. `mapped`: the owner's identity mapping, committed at `mappedIn`, names the account.
+ * `placeholder`: the owner's imported identity of that name. `ghost`: none of these.
+ */
+interface IssueImportedFrom {
+  /** The issue file, for the issue; absent for a comment. */
+  readonly path?: string | undefined;
+  readonly sha: string | null;
+  /** The identity as the commit wrote it: `name <email>`. */
+  readonly identity: string;
+  readonly credit: "push" | "mapped" | "placeholder" | "ghost";
+  readonly mappedIn: string | null;
+}
+
 interface IssueVal extends IssueDef, Repo.Versioned {
   /** Absent for an issue that isn't a file (record/record-numbers.ts reads one by its number). */
   readonly file?: IssueFile | undefined;
+  /** Absent for an issue that wasn't imported from a file. */
+  readonly importedFrom?: IssueImportedFrom | undefined;
   /** True for a pull request's issue part. Its pull fields come from the pulls aspect. */
   readonly isPull: boolean;
   readonly authorRelation: IssueAuthorRelation;
@@ -308,6 +326,15 @@ type ReachChoice = "now" | "send";
 /** A comment's judged reach choices, by mentioned account, in mention order (issues-reach.ts). */
 type ReachChoices = ReadonlyMap<Repo.AccountId, ReachChoice>;
 
+/** An agent a comment mentions, and when it heard it: null until its session took the mention in. */
+interface MentionHeard {
+  readonly accountId: Repo.AccountId;
+  readonly heard: {
+    readonly at: Repo.Millis;
+    readonly session: string | null;
+  } | null;
+}
+
 /** An agent a comment asked to look now, as its reads show it. */
 interface ReachMark {
   readonly accountId: Repo.AccountId;
@@ -317,12 +344,19 @@ interface ReachMark {
 interface CommentVal extends CommentRef, CommentDef, Repo.Versioned {
   /** Absent for a comment that isn't a file. */
   readonly file?: IssueFile | undefined;
+  /** Absent for a comment that wasn't imported. */
+  readonly importedFrom?: IssueImportedFrom | undefined;
   readonly authorRelation: IssueAuthorRelation;
   readonly reactions: IssueReactionCounts;
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis | null;
   /** The agents it asked to look now; absent when it asked none. */
   readonly reach?: readonly ReachMark[];
+  /**
+   * The agents it mentions, in mention order, and when each heard it (program#379); absent when it
+   * mentions none. The API shows them to the comment's author, and each to its agent's owner.
+   */
+  readonly mentioned?: readonly MentionHeard[];
 }
 
 interface LabelRef extends Repo.Ref {
@@ -847,6 +881,7 @@ interface Subscription {
 }
 
 export type {
+  MentionHeard,
   SubscribedBy,
   Subscription,
   ReachChoice,
@@ -867,6 +902,7 @@ export type {
   IssueRef as Ref,
   IssueDef as Def,
   IssueFile as File,
+  IssueImportedFrom as ImportedFrom,
   IssueVal as Val,
   IssueSubIssues as SubIssues,
   IssueTypeVal as TypeVal,

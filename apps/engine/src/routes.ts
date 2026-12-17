@@ -21,6 +21,14 @@ import {
 const MAX_CONCAT = 8;
 
 /**
+ * Most R2 gets one concat makes: a key's one, a parted pack's one a part. A clone streams a base
+ * and a rest, each a cover that may be parted (at most COVER_PARTS_MAX parts: RepoDomain sizes a
+ * cover's parts so, cover-flight.md), and the packs since: 2 × 20 + MAX_CONCAT. RepoDomain plans
+ * no stream past it; that clone's pack is built by the engine.
+ */
+const MAX_CONCAT_GETS = 2 * 20 + MAX_CONCAT;
+
+/**
  * What a Container's start waits after each /health that didn't answer, doubling from 100 ms to
  * 6.4 s: about 32 s in all, as long as the 300 tries 100 ms apart that it replaces, in 10 fetches.
  */
@@ -65,9 +73,9 @@ const SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/packs/concat",
     accepts: [packs],
-    subrequests: MAX_CONCAT,
+    subrequests: MAX_CONCAT_GETS,
     summary:
-      "The grant's packs back to back: one ranged R2 get each, at most MAX_CONCAT.",
+      "The grant's packs back to back: one ranged R2 get a key, one a part of a parted pack, at most MAX_CONCAT_GETS.",
   },
   {
     aspect: "packs",
@@ -91,8 +99,9 @@ const SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/packs/put",
     accepts: [packs],
-    subrequests: 1,
-    summary: "One R2 put of a framed pack of at most MAX_PUT bytes.",
+    subrequests: 2,
+    summary:
+      "One R2 put of a framed pack of at most MAX_PUT bytes, and one of its index when it comes with one.",
   },
   {
     aspect: "logs",
@@ -364,6 +373,7 @@ export {
   HEALTH_WAITS_MS,
   JOB_ROUTES,
   MAX_CONCAT,
+  MAX_CONCAT_GETS,
   SERVICE_ROUTES,
   engineMaxSubrequests,
 };

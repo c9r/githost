@@ -84,6 +84,13 @@ export function ownPrefix(repo: string, prefix: string): boolean {
 /** Why a followed pack was cut short: said to git on band 3. */
 export class FollowError extends Error {}
 
+/**
+ * A cover's follow that ended before its pack began (`once`): the engine never knew its flight, or
+ * its build failed or was cut before a byte. Nothing of the pack was said, so RepoService plans the
+ * clone again (git-service.ts), as it did before covers were followed, rather than cut it.
+ */
+export class NotFollowed extends Error {}
+
 export interface Follow {
   /** The packs bucket: parts are read from it, nothing written. */
   bucket: Pick<R2Bucket, "get">;
@@ -98,6 +105,12 @@ export interface Follow {
   plan: FlightPlan;
   /** Open the follow from part `from`: the engine's NDJSON events, or "unknown". */
   open: (from: number) => Promise<CfReadableStream<Uint8Array> | "unknown">;
+  /**
+   * A cover's follow (cover-flight.md): an engine that still doesn't know the flight after one open
+   * (it waits COVER_FOLLOW_WAIT for it) isn't asked again, and anything that ends the follow before
+   * the pack's first byte is NotFollowed (followAnswer), so the clone is planned again.
+   */
+  once?: true;
   now?: (() => number) | undefined;
   sleep?: ((ms: number) => Promise<void>) | undefined;
 }
@@ -157,6 +170,8 @@ export function followAnswer(
             return c.close();
           }
           if (!(r.value instanceof Uint8Array)) {
+            // git's Worker gives an empty progress line as a keepalive.
+            if ("alive" in r.value) return c.enqueue(framing.progress(""));
             said = r.value.counted;
             return c.enqueue(
               framing.progress(`Counting objects: ${String(said)}\r`),
@@ -172,6 +187,15 @@ export function followAnswer(
           }
           c.enqueue(r.value);
         } catch (e) {
+          // A cover's follow that ended before its pack: nothing said that a new plan can't follow.
+          if (f.once === true && !packed)
+            return c.error(
+              e instanceof NotFollowed
+                ? e
+                : new NotFollowed(e instanceof Error ? e.message : String(e), {
+                    cause: e,
+                  }),
+            );
           // In pack mode before the error, so git's Worker says it on band 3 whatever it does with a
           // line that breaks.
           if (!packed) {
@@ -194,6 +218,19 @@ interface Counted {
   counted: number;
 }
 
+/** Nothing new, said so a hop between doesn't take the answer for idle: before the pack only. */
+interface Alive {
+  alive: true;
+}
+
+/**
+ * How often a follow with nothing to say says so, before the pack's first byte. The engine writes a
+ * line about every second, so this is ~5 s while it lives; one gone quiet is cut at FOLLOW_SILENCE_MS
+ * and reopened. What git hears is git's Worker's own: a keepalive after its own KEEPALIVE_MS of
+ * nothing from repo, before the pack and between its parts alike. This keeps repo's hop to it busy.
+ */
+export const KEEPALIVE_MS = 5_000;
+
 interface End {
   total: number;
   trailer: string;
@@ -207,7 +244,9 @@ type Event =
   | { kind: "counted"; n: number }
   | { kind: "quiet" };
 
-async function* follow(f: Follow): AsyncGenerator<Uint8Array | Counted, void> {
+async function* follow(
+  f: Follow,
+): AsyncGenerator<Uint8Array | Counted | Alive, void> {
   const now = f.now ?? Date.now;
   const sleep =
     f.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -227,10 +266,14 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array | Counted, void> {
   /** GETs of a part R2 didn't have yet, once the engine forgot the flight. */
   let misses = 0;
   let events: Lines | "unknown" | "cut" = await opened(f, 0);
+  /** Whether the engine has said anything of the flight but that it's there (`{}`). */
+  let known = false;
   let ahead: { n: number; got: Promise<R2ObjectBody | null> } | undefined;
   let gets = 0;
   /** The last count yielded, so a count the engine says again isn't said again. */
   let counted0 = 0;
+  /** When the follow last said anything before the pack: a keepalive after KEEPALIVE_MS of nothing. */
+  let said = now();
 
   /**
    * Part n's GET, counted: past PARTS_MAX + PART_LOOKS, whatever the flight did, the follow ends
@@ -251,6 +294,10 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array | Counted, void> {
       throw new FollowError(
         `the pack took longer than ${String(FOLLOW_CAP_MS / 60_000)} minutes to build`,
       );
+    // A cover's flight the engine never knew: a cover job that was busy, lost or failed before its
+    // build began. Its waiters plan again rather than wait out every reopen (rev-eng).
+    if (f.once === true && !known && (events === "cut" || events === "unknown"))
+      throw new NotFollowed("the engine never knew this cover's flight");
     if (events === "cut") {
       if (reopens >= FOLLOW_REOPENS)
         throw new FollowError(
@@ -267,7 +314,9 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array | Counted, void> {
       events = "cut";
       return { kind: "quiet" };
     }
-    return eventOf(read.value, stored);
+    const e = eventOf(read.value, stored);
+    if (e.kind !== "quiet") known = true;
+    return e;
   };
 
   /**
@@ -347,13 +396,17 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array | Counted, void> {
       if (next > stored) {
         const e = await take();
         // Said only before the pack's first byte: once bytes go, git's line is the pack's.
-        if (e.kind === "counted") {
-          if (relayed === 0 && e.n > counted0) {
-            counted0 = e.n;
-            yield { counted: e.n };
-          }
+        if (e.kind === "counted" && relayed === 0 && e.n > counted0) {
+          counted0 = e.n;
+          said = now();
+          yield { counted: e.n };
           continue;
         }
+        if (relayed === 0 && now() - said >= KEEPALIVE_MS) {
+          said = now();
+          yield { alive: true };
+        }
+        if (e.kind === "counted") continue;
         const inline = apply(e);
         if (inline !== undefined) {
           if (end === undefined)
@@ -562,4 +615,35 @@ function whole(end: End, relayed: number, tail: Uint8Array): void {
   const hex = [...tail].map((b) => b.toString(16).padStart(2, "0")).join("");
   if (end.total > 0 && hex !== end.trailer)
     throw new FollowError("the pack's trailer isn't the one the engine built");
+}
+
+/**
+ * `primary`'s bytes, or, when it fails with NotFollowed (before any of its pack was said), the
+ * bytes of `fallback()`. Any other failure ends the answer, as it would have.
+ */
+export function orElse(
+  primary: ReadableStream<Uint8Array>,
+  fallback: () => Promise<ReadableStream<Uint8Array>>,
+): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> = primary.getReader();
+  let fell = false;
+  return new ReadableStream<Uint8Array>({
+    async pull(c) {
+      // Until a chunk or the end: a pull that enqueues nothing isn't called again.
+      for (;;) {
+        try {
+          const r = await reader.read();
+          if (r.done) return c.close();
+          return c.enqueue(r.value);
+        } catch (e) {
+          if (fell || !(e instanceof NotFollowed)) return c.error(e);
+          fell = true;
+          reader = (await fallback()).getReader();
+        }
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
 }

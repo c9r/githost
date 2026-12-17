@@ -4,12 +4,12 @@
 // (streamPacks) and internal.ts (delete, list), minus the side-band framing, which git does now.
 // An engine-built fetch pack never passes here: the engine streams it as it writes it.
 //
-// Calls, each fixed: concat ≤ MAX_CONCAT R2 gets; delete 1; list 1; put 1.
+// Calls, each fixed: concat ≤ MAX_CONCAT_GETS R2 gets; delete 1; list 1; put ≤ 2 (the pack, and its index when it has one).
 
 import type { R2Bucket } from "@cloudflare/workers-types";
 import type { IssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import type { ListPage, Purpose } from "./engine.ts";
+import type { ListPage, PartedPack, Purpose } from "./engine.ts";
 import { readFramed } from "./engine-domain.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { storeLog } from "./logs.ts";
@@ -19,10 +19,12 @@ import {
   packKey,
   packOfIndex,
   readEntries,
+  readPartedEntries,
   validReachKey,
   validRootsKey,
 } from "./packstore.ts";
-import { MAX_CONCAT } from "./routes.ts";
+import { MAX_CONCAT, MAX_CONCAT_GETS } from "./routes.ts";
+import { splitAt } from "./split-stream.ts";
 
 /** Most packs a streamed clone concatenates (the route table's, src/routes.ts). */
 export { MAX_CONCAT, concatenated };
@@ -33,6 +35,12 @@ export const MAX_DELETE = 1000;
 const R2_DELETE = 1000;
 /** Most bytes one put stores: a server-side commit's pack (git's own push cap). */
 export const MAX_PUT = 100 * 1024 * 1024;
+/**
+ * The bounds of a put pack's index: a version 2 index of no objects (8 header bytes, the 1,024 of
+ * its fan-out and two checksums) up to one of ~37k, far past a commit of MAX_EDITS files.
+ */
+export const MIN_INDEX = 1072;
+export const MAX_INDEX = 1024 * 1024;
 /** Objects a page of the orphan sweep lists. */
 const LIST_PAGE = 1000;
 
@@ -78,6 +86,27 @@ export async function packsRoute(
 const isStrings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((s) => typeof s === "string");
 
+/** A parted pack as a concat names it: a cover's prefix, its part count, its total bytes. */
+function isParted(v: unknown): v is PartedPack {
+  if (typeof v !== "object" || v === null) return false;
+  const prefix: unknown = Reflect.get(v, "prefix");
+  const parts: unknown = Reflect.get(v, "parts");
+  const total: unknown = Reflect.get(v, "total");
+  return (
+    typeof prefix === "string" &&
+    PARTED_PREFIX.test(prefix) &&
+    typeof parts === "number" &&
+    Number.isSafeInteger(parts) &&
+    parts > 0 &&
+    typeof total === "number" &&
+    Number.isSafeInteger(total) &&
+    total >= 32
+  );
+}
+
+/** A parted pack's prefix: a cover's, `<repo>/cover-<ms>-<uuid>` (cover-flight.md). */
+const PARTED_PREFIX = /^[^/]+\/cover-[A-Za-z0-9-]+$/;
+
 /** The storage key a pack key sits under: `r7` of `r7/….pack`. */
 const prefixOf = (key: string): string => key.slice(0, key.indexOf("/"));
 
@@ -92,8 +121,22 @@ function concat(
   keys: unknown,
   objects: unknown,
 ): Response {
-  if (!isStrings(keys) || keys.length === 0 || keys.length > MAX_CONCAT)
+  if (
+    !Array.isArray(keys) ||
+    keys.length === 0 ||
+    keys.length > MAX_CONCAT ||
+    !keys.every((k) => typeof k === "string" || isParted(k))
+  )
     throw bad(`A concat takes 1 to ${String(MAX_CONCAT)} packs`);
+  const entries: readonly (string | PartedPack)[] = keys;
+  const gets = entries.reduce(
+    (n, k) => n + (typeof k === "string" ? 1 : k.parts),
+    0,
+  );
+  if (gets > MAX_CONCAT_GETS)
+    throw bad(
+      `A concat reads at most ${String(MAX_CONCAT_GETS)} objects; this one ${String(gets)}`,
+    );
   if (
     typeof objects !== "number" ||
     !Number.isSafeInteger(objects) ||
@@ -103,10 +146,12 @@ function concat(
     throw bad("objects isn't a pack's object count");
   const live = new Set(v.scope.keys);
   const read = new Set(v.scope.read);
-  for (const k of keys)
+  for (const e of entries) {
+    const k = typeof e === "string" ? e : e.prefix;
     if (!live.has(k) || !read.has(prefixOf(k)))
       throw outside(`${k} isn't one of the grant's packs`);
-  return new Response(concatenated(packs, keys, objects), {
+  }
+  return new Response(concatenated(packs, entries, objects), {
     headers: { "content-type": "application/x-git-packfile" },
   });
 }
@@ -120,7 +165,7 @@ function concat(
  */
 function concatenated(
   packs: R2Bucket,
-  keys: readonly string[],
+  keys: readonly (string | PartedPack)[],
   objects: number,
 ): ReadableStream<Uint8Array> {
   const hash = new crypto.DigestStream("SHA-1");
@@ -143,7 +188,11 @@ function concatenated(
               c.enqueue(new Uint8Array(await hash.digest));
               return c.close();
             }
-            cur = readEntries(packs, key).getReader();
+            cur = (
+              typeof key === "string"
+                ? readEntries(packs, key)
+                : readPartedEntries(packs, key.prefix, key.parts, key.total)
+            ).getReader();
           }
           const { done, value } = await cur.read();
           if (done) {
@@ -199,6 +248,7 @@ async function deleteKeys(
       (prefixOf(k) !== prefix ||
         !(
           k.endsWith(".pack") ||
+          COVER_PART_KEY.test(k) ||
           validRootsKey(k) ||
           validReachKey(k)
         ))
@@ -217,6 +267,9 @@ async function deleteKeys(
   return { deleted: keys.length };
 }
 
+/** A part of a cover built as a flight: `<repo>/cover-<name>/<n>`, under packs/ (egress.ts). */
+const COVER_PART_KEY = /^[^/]+\/cover-[A-Za-z0-9-]{1,80}\/([0-9]|[1-3][0-9])$/;
+
 /** A code search segment's key, which is its R2 key (search.rs key_name; egress.ts). */
 const SEGMENT_KEY = /^search\/[^/]+\/[A-Za-z0-9-]+\.seg$/;
 
@@ -229,6 +282,8 @@ const PACK_KEY = /^[^/]+\/[A-Za-z0-9._-]+\.pack$/;
 /**
  * POST /packs/put: the framed head (PutRequest) verified, then the pack's bytes streamed to R2 at
  * its key, which must sit under the push grant's write prefix (its own repository) and not exist.
+ * With `index`, its index comes first in the body and is stored beside the pack once the pack is:
+ * so no reader indexes it (engine-reads.md I1), and none sees an index without its pack.
  */
 export async function putRoute(
   body: ReadableStream<Uint8Array>,
@@ -238,9 +293,21 @@ export async function putRoute(
   const v = await verifyGranted(head, ctx.keys, PURPOSES.put ?? []);
   const key: unknown = Reflect.get(Object(head), "key");
   const bytes: unknown = Reflect.get(Object(head), "bytes");
+  const index: unknown = Reflect.get(Object(head), "index");
   const roots = typeof key === "string" && validRootsKey(key);
   if (typeof key !== "string" || !(roots || PACK_KEY.test(key)))
     throw bad("Not a pack's key, or a job's roots");
+  if (
+    index !== undefined &&
+    (roots ||
+      typeof index !== "number" ||
+      !Number.isSafeInteger(index) ||
+      index < MIN_INDEX ||
+      index > MAX_INDEX)
+  )
+    throw bad(
+      `A pack's index is ${String(MIN_INDEX)} to ${String(MAX_INDEX)} bytes, and only a pack has one`,
+    );
   if (
     typeof bytes !== "number" ||
     !Number.isSafeInteger(bytes) ||
@@ -257,6 +324,30 @@ export async function putRoute(
     throw outside(`A ${v.claim.purpose} grant doesn't store ${key}`);
   if (v.claim.write === null || prefixOf(key) !== v.claim.write)
     throw outside(`${key} isn't under the grant's write prefix`);
+  const split =
+    typeof index === "number"
+      ? await splitAt(rest, index).catch(() => {
+          throw bad("The body ended inside the pack's index");
+        })
+      : undefined;
+  if (split !== undefined && !(await wholeIndex(split.first)))
+    throw bad("Not a version 2 pack index, or not whole");
+  // The pack's last 20 bytes, its checksum, kept as it streams: the index must name it.
+  let trailer = new Uint8Array(0);
+  const source =
+    split === undefined
+      ? rest
+      : split.rest.pipeThrough(
+          new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, c) {
+              const joined = new Uint8Array(trailer.length + chunk.length);
+              joined.set(trailer, 0);
+              joined.set(chunk, trailer.length);
+              trailer = joined.slice(Math.max(0, joined.length - 20));
+              c.enqueue(chunk);
+            },
+          }),
+        );
   const sized = new FixedLengthStream(bytes);
   // Together: a body of the wrong length fails the pipe and the put at once, and neither failure
   // is left unhandled.
@@ -264,7 +355,7 @@ export async function putRoute(
     ctx.packs.put(packKey(key), sized.readable, {
       onlyIf: new Headers({ "If-None-Match": "*" }),
     }),
-    rest.pipeTo(sized.writable),
+    source.pipeTo(sized.writable),
   ]);
   if (stored === null)
     throw new HttpError({
@@ -272,7 +363,33 @@ export async function putRoute(
       type: "exists",
       message: `${key} is already stored`,
     });
+  const at = indexKey(key);
+  if (split !== undefined && at !== undefined) {
+    // Another pack's index would fail every read of this one (main.rs fetch_stored checks the
+    // pair): refused, and the pack, stored, is the caller's to collect as a failed try's.
+    const named = split.first.subarray(
+      split.first.length - 40,
+      split.first.length - 20,
+    );
+    if (!sameBytes(named, trailer))
+      throw bad("The index names another pack's checksum");
+    await ctx.packs.put(packKey(at), split.first);
+  }
   return Response.json({ key, bytes: stored.size });
+}
+
+/** Whether `idx` is a version 2 pack index whose own trailing SHA-1 is of the bytes before it. */
+async function wholeIndex(idx: Uint8Array): Promise<boolean> {
+  const view = new DataView(idx.buffer, idx.byteOffset, idx.byteLength);
+  if (view.getUint32(0) !== 0xff744f63 || view.getUint32(4) !== 2) return false;
+  const own = new Uint8Array(
+    await crypto.subtle.digest("SHA-1", idx.subarray(0, idx.length - 20)),
+  );
+  return sameBytes(own, idx.subarray(idx.length - 20));
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 /** POST /logs/put: the framed head read, then the log stored (logs.ts storeLog). */

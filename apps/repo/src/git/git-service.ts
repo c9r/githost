@@ -49,6 +49,7 @@ import {
 } from "./git.ts";
 import {
   type ConcatRequest,
+  type FlightPlan,
   type Forgotten,
   READER_BUSY,
   type ReceiveAnswer,
@@ -68,7 +69,7 @@ import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
 import { SKIP_OPTION } from "../pushhooks/pushhooks.ts";
 import { RECEIVE_HEADER } from "./git-receive.ts";
 import { answer, answerAfter, type Part } from "./git-answer.ts";
-import { flightPrefix, followAnswer } from "./follow.ts";
+import { flightPrefix, followAnswer, orElse } from "./follow.ts";
 import { HEAD_CALLS } from "@githost/engine/flights";
 import { Lines, LINES } from "./git-lines.ts";
 import {
@@ -161,11 +162,11 @@ async function postFetch(
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
-        // No `accept: LINES` yet: a clone with no base and rest ready has the engine build it while
-        // they're asked for (cover-ops.ts), rather than waiting on them. A wait that ends with a rest
-        // failed or superseded ends in an error line, and a busy repository's rests aren't measured
-        // yet; lines come back once such a wait falls back to the engine instead. The relay stays
-        // (waited).
+        // Lines: a full clone waiting for its cover gets its negotiation at once, then the cover's
+        // progress, then the plan that streams it (git-lines.ts). A wait that ends with a rest failed
+        // or superseded falls back to the engine (waited, builtPack); git hears a keepalive through
+        // a quiet stretch and band 3 if the pack is cut (tests/system/git-sideband.test.ts).
+        Accept: LINES,
       },
       body: JSON.stringify(head),
     },
@@ -184,15 +185,47 @@ async function postFetch(
     if (cover === undefined)
       return answer([
         line({ stream: first.wait.stream }),
-        waited(lines, (c) => engine.service.concat(service, c)),
+        waited(
+          lines,
+          (c) => engine.service.concat(service, c),
+          (p) => builtPack(env, engine, storageKey(repoId), p, rest),
+        ),
       ]);
     // The cover is written as a flight (cover-flight.md): followed as the engine writes it, as a
     // clone's flight is, so the clone's first byte comes after one count, not after the whole build.
     // RepoDomain's lines say nothing the follow doesn't.
     await lines.cancel("followed").catch(() => undefined);
+    // A follow that ends before the pack's first byte (the cover failed, the engine never knew its
+    // flight, or lost it) asks RepoDomain again, without lines: its plan now is the cover if it's
+    // ready, or the engine's pack for this clone, served under the negotiation already sent.
+    const replanned = async (): Promise<ReadableStream<Uint8Array>> => {
+      const again = await env.RepoDomain.getByName(storageKey(repoId)).fetch(
+        "https://repo/git/fetch",
+        {
+          method: "POST",
+          headers: {
+            Authorization: request.headers.get("Authorization") ?? "",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(head),
+        },
+      );
+      if (!again.ok) throw await fromHttpErrorResponse(again);
+      const plan = await again.json<FetchPlan>();
+      const body = new Response(`${JSON.stringify(plan)}\n`).body;
+      if (body === null) throw new Error("an empty replan");
+      return waited(
+        new Lines(body),
+        (c) => engine.service.concat(service, c),
+        (p) => builtPack(env, engine, storageKey(repoId), p, rest),
+      );
+    };
     return answer([
       line({ stream: first.wait.stream }),
-      coverFollowed(env, engine.domain, storageKey(repoId), cover),
+      orElse(
+        coverFollowed(env, engine.domain, storageKey(repoId), cover),
+        replanned,
+      ),
     ]);
   }
   if (!isPlan(first)) throw new Error("repo's fetch answer has no plan");
@@ -229,6 +262,9 @@ async function postFetch(
   });
 }
 
+const READERS_FULL =
+  "githost: githost's readers are full; try again in a minute";
+
 /**
  * The engine's answer for a plan, as the lines and bytes git's Worker relays: its protocol lines
  * then its pack, followed from R2 when the engine built it as a flight (follow.ts), else piped as
@@ -243,12 +279,7 @@ async function built(
 ): Promise<Part[]> {
   const head: UploadPackHead = { ...plan.engine, follow: true };
   const b = await build(env, engine, { ...plan, engine: head }, rest);
-  if (b === "busy")
-    return [
-      line({
-        error: "githost: githost's readers are full; try again in a minute",
-      }),
-    ];
+  if (b === "busy") return [line({ error: READERS_FULL })];
   const r = b.result;
   if (r.kind === "whole")
     return [
@@ -261,34 +292,91 @@ async function built(
     r.lines,
   ];
   if (r.kind === "stream") return [...lines, line({ pack: true }), r.pack];
-  const served = b.served;
+  return [...lines, flightPack(env, engine, repo, head, b.served, r.flight)];
+}
+
+/**
+ * A flight's pack line and pack, followed from R2, going back for the parts not there yet to
+ * whoever built it. The pack line comes from the follow, after the engine's count of what goes in it.
+ */
+function flightPack(
+  env: Env,
+  engine: EnginePort,
+  repo: string,
+  head: UploadPackHead,
+  served: string | null,
+  flight: FlightPlan,
+): ReadableStream<Uint8Array> {
   const open = (from: number) =>
     served === null
       ? engine.domain.follow({ EngineDomain: env.EngineDomain }, head, {
-          hash: r.flight.hash,
+          hash: flight.hash,
           from,
         })
       : engine.reader.follow({ EngineReader: env.EngineReader }, served, head, {
-          hash: r.flight.hash,
+          hash: flight.hash,
           from,
         });
-  // The pack line comes from the follow, after the engine's count of what goes in it.
-  return [
-    ...lines,
-    followAnswer(
-      {
-        bucket: env.packs,
-        repo,
-        prefix: flightPrefix(repo, r.flight.hash),
-        plan: r.flight,
-        open,
-      },
-      {
-        progress: (text) => line({ progress: text }),
-        pack: line({ pack: true }),
-      },
-    ),
-  ];
+  return followAnswer(
+    {
+      bucket: env.packs,
+      repo,
+      prefix: flightPrefix(repo, flight.hash),
+      plan: flight,
+      open,
+    },
+    {
+      progress: (text) => line({ progress: text }),
+      pack: line({ pack: true }),
+    },
+  );
+}
+
+/** `first`, then `rest`; a failure in `rest` aborts the whole. */
+function prefixed(
+  first: Uint8Array,
+  rest: ReadableStream<Uint8Array>,
+): ReadableStream<Uint8Array> {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const w = writable.getWriter();
+  void w
+    .write(first)
+    .then(() => {
+      w.releaseLock();
+      return rest.pipeTo(writable);
+    })
+    .catch(() => undefined);
+  return readable;
+}
+
+/**
+ * The engine's pack for a clone that waited for a cover none could serve (the cover failed, or the
+ * repository moved on past the builds one clone waits for): its pack line and pack, since the
+ * negotiation went first, from the wait. The engine's own protocol lines are a full clone's, the
+ * same, and are dropped. A `whole` answer has them inside its body, so it can't follow a negotiation
+ * already sent: said as an error, as is a full reader pool. Subrequests: build's HEAD_CALLS, then
+ * the follow's.
+ */
+async function builtPack(
+  env: Env,
+  engine: EnginePort,
+  repo: string,
+  plan: { engine: UploadPackHead; affinity: string },
+  rest: ReadableStream<Uint8Array>,
+): Promise<ReadableStream<Uint8Array> | { error: string }> {
+  const head: UploadPackHead = { ...plan.engine, follow: true };
+  const b = await build(env, engine, { ...plan, engine: head }, rest);
+  if (b === "busy") return { error: READERS_FULL };
+  const r = b.result;
+  if (r.kind === "whole") {
+    await r.body.cancel().catch(() => undefined);
+    return {
+      error:
+        "githost: the engine answered this clone whole, after its negotiation; try again",
+    };
+  }
+  if (r.kind === "stream") return prefixed(packLine(undefined), r.pack);
+  return flightPack(env, engine, repo, head, b.served, r.flight);
 }
 
 /**
@@ -433,10 +521,14 @@ export function coverFollowed(
       repo,
       prefix: cover.prefix,
       plan: cover.plan,
+      once: true,
       open: (from) =>
+        // `wait`: a follow opened before the cover job reaches the engine waits for its flight
+        // rather than 404ing (plat-pack's EngineDomain follow).
         domain.follow({ EngineDomain: env.EngineDomain }, cover.head, {
           hash: cover.plan.hash,
           from,
+          wait: true,
         }),
     },
     {
@@ -448,13 +540,16 @@ export function coverFollowed(
 
 /**
  * After a wait's negotiation: the progress lines as they come, then the cover's pack with its
- * length, or the error. A plan after a wait always streams (never the engine's, never another
- * negotiation); anything else is said as an error. A failure mid-pack aborts the answer, which git
- * tells the client on band 3.
+ * length, or the engine's pack for this clone when no cover could serve it (builtPack), or the
+ * error. Never another negotiation: anything but a pack's plan or an error is a fault, said as
+ * one. A failure mid-pack aborts the answer, which git tells the client on band 3.
  */
 function waited(
   lines: Lines,
   concat: (c: ConcatRequest) => Promise<ReadableStream<Uint8Array>>,
+  build: (
+    plan: Extract<FetchPlan, { engine: unknown }>,
+  ) => Promise<ReadableStream<Uint8Array> | { error: string }>,
 ): ReadableStream<Uint8Array> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   // Held until the pack is piped: a failure before then aborts through it (the writable itself
@@ -473,6 +568,19 @@ function waited(
       if (isPlan(next) && "error" in next) {
         await w.write(line({ error: next.error }));
         await w.close();
+        return;
+      }
+      if (isPlan(next) && "engine" in next) {
+        const built = await build(next);
+        if ("error" in built) {
+          await w.write(line({ error: built.error }));
+          await w.close();
+          return;
+        }
+        // Its pack line comes with it (builtPack).
+        w.releaseLock();
+        writer = null;
+        await built.pipeTo(writable);
         return;
       }
       if (!isPlan(next) || !("stream" in next) || next.concat === null)

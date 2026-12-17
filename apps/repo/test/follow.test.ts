@@ -8,6 +8,8 @@ import { FOLLOW_OPENS, PART_LOOKS, PARTS_MAX } from "@githost/engine/flights";
 import {
   followAnswer,
   followPack,
+  NotFollowed,
+  orElse,
   ownPrefix,
   partKey,
 } from "../src/git/follow.ts";
@@ -407,6 +409,40 @@ describe("followAnswer", () => {
     );
   });
 
+  it("says it's alive after KEEPALIVE_MS of nothing new, until the pack's first byte", async () => {
+    const f = await stored(34);
+    // A clock that moves a second each time it's read: the quiet lines are seconds apart.
+    let t = 0;
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
+          plan: f.plan,
+          sleep: soon,
+          now: () => (t += 1_000),
+          open: async () =>
+            events([
+              ...Array.from({ length: 12 }, () => ({})),
+              { stored: 0 },
+              // Once the pack's bytes go, they keep git's line alive themselves.
+              ...Array.from({ length: 12 }, () => ({})),
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        framing,
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    const head = text.slice(0, text.indexOf("PACK:"));
+    expect(head.length).toBeGreaterThan(0);
+    expect(head.replaceAll("P:", "")).toBe("");
+    expect(out.slice(head.length + "PACK:".length)).toEqual(f.pack);
+  });
+
   it("gives the pack line alone when the engine counted nothing it said", async () => {
     const f = await stored(34);
     const out = await read(
@@ -556,7 +592,83 @@ describe("coverFollowed", () => {
         '{"pack":true}\n',
     );
     expect(out.slice(at)).toEqual(c.pack);
-    expect(asked).toEqual([{ grant: head.grant, hash: plan.hash, from: 0 }]);
+    expect(asked).toEqual([
+      { grant: head.grant, hash: plan.hash, from: 0, wait: true },
+    ]);
+  });
+
+  /** The cover's follow, the engine's answers faked: what it said, or why it ended, and its opens. */
+  async function unfollowed(
+    answers: () => Promise<CfReadableStream<Uint8Array> | "unknown">,
+  ): Promise<{ ended: unknown; opens: number }> {
+    let opens = 0;
+    const ended = await read(
+      coverFollowed(
+        env,
+        {
+          follow: async () => {
+            opens++;
+            return answers();
+          },
+        },
+        "r4242",
+        {
+          prefix: `r4242/${name}`,
+          plan: { hash: "c".repeat(64), ...PLAN },
+          head,
+        },
+      ),
+    ).then(
+      () => "read",
+      (e: unknown) => e,
+    );
+    return { ended, opens };
+  }
+
+  it("ends NotFollowed, before any pack, when the cover failed, or the engine never knew it or lost it", async () => {
+    // The cover's build failed: the engine's follow says so (note_unflown, or the flight's own end).
+    const failed = await unfollowed(async () =>
+      events([{}, { failed: true, reason: "the readers are full" }]),
+    );
+    expect(failed.ended).toBeInstanceOf(NotFollowed);
+    expect(String(failed.ended)).toContain("the readers are full");
+    // Unknown after the wait (an engine restarted since the cover was asked for): no R2 looks.
+    const unknown = await unfollowed(async () => "unknown");
+    expect(unknown).toEqual({ ended: expect.any(NotFollowed), opens: 1 });
+    // The follow's call failing before it said anything: planned again, never reopened.
+    const cut = await unfollowed(() => Promise.reject(new Error("reset")));
+    expect(cut).toEqual({ ended: expect.any(NotFollowed), opens: 1 });
+  });
+
+  it("is reopened, as a clone's flight is, once the engine has said it knows the cover", async () => {
+    const c = await cover("r4242");
+    let n = 0;
+    const out = await read(
+      coverFollowed(
+        env,
+        {
+          follow: async () => {
+            n++;
+            return n === 1
+              ? events([{ progress: { counted: 50, written: 0 } }], "cut")
+              : events([
+                  { stored: 0 },
+                  { stored: 1 },
+                  { stored: 2 },
+                  { done: true, total: 34, trailer: c.trailer, parts: c.parts },
+                ]);
+          },
+        },
+        "r4242",
+        {
+          prefix: `r4242/${name}`,
+          plan: { hash: "c".repeat(64), ...PLAN },
+          head,
+        },
+      ),
+    );
+    expect(n).toBe(2);
+    expect(out.slice(out.length - 34)).toEqual(c.pack);
   });
 
   it("reads nothing, and asks the engine nothing, when the wait line names another repository's cover", async () => {
@@ -584,5 +696,54 @@ describe("coverFollowed", () => {
     );
     expect(failed).toContain("aren't this repository's");
     expect(asked).toBe(false);
+  });
+});
+
+describe("orElse", () => {
+  const text = (t: string): ReadableStream<Uint8Array> =>
+    new Response(t).body ?? new ReadableStream();
+  const failing = (e: Error): ReadableStream<Uint8Array> =>
+    new ReadableStream({
+      start(c) {
+        c.enqueue(encoder.encode("progress;"));
+      },
+      pull(c) {
+        c.error(e);
+      },
+    });
+
+  it("serves the fallback's bytes after a NotFollowed, and only then asks for them", async () => {
+    let asked = 0;
+    const out = await read(
+      orElse(failing(new NotFollowed("never knew it")), async () => {
+        asked++;
+        return text("PACK the plan's");
+      }),
+    );
+    expect(new TextDecoder().decode(out)).toBe("progress;PACK the plan's");
+    expect(asked).toBe(1);
+    const whole = await read(
+      orElse(text("PACK the cover"), async () => {
+        asked++;
+        return text("never");
+      }),
+    );
+    expect(new TextDecoder().decode(whole)).toBe("PACK the cover");
+    expect(asked).toBe(1);
+  });
+
+  it("ends with any other failure, as the follow would have, and with the fallback's own", async () => {
+    await expect(
+      read(
+        orElse(failing(new Error("cut mid-pack")), async () => text("never")),
+      ),
+    ).rejects.toThrow("cut mid-pack");
+    await expect(
+      read(
+        orElse(failing(new NotFollowed("unknown")), async () =>
+          failing(new NotFollowed("again")),
+        ),
+      ),
+    ).rejects.toThrow("again");
   });
 });

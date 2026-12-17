@@ -10,6 +10,7 @@
 // - packs/reclaim: reclaim's scan or rewrite, started as a Container job (reclaim-ops.ts).
 // - packs/index: code search's index build, started as a Container job (search/search-ops.ts).
 // - packs/commits: a step of commit search's walk, one engine log page (search/commits-ops.ts).
+// - packs/mirror: the mirror's push (mirror-ops.ts).
 // - packs/collect: garbage packs deleted from R2 past their grace, a page at a time (collect-ops.ts).
 // - packs/orphans: packs a job stored and never listed, found a page at a time (orphans-ops.ts).
 import * as ForksSql from "../forks/forks-sql.ts";

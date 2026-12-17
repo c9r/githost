@@ -28,7 +28,14 @@ import type { Claims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
-import { OWNER, eventTypes, withCollab } from "./fixtures/collab-world.ts";
+import {
+  OTHER,
+  OWNER,
+  acting,
+  eventTypes,
+  withCollab,
+} from "./fixtures/collab-world.ts";
+import * as WatchesOps from "../src/watches/watches-ops.ts";
 
 type Rows = [name: string, mode: number, oid: string][];
 
@@ -88,7 +95,27 @@ function world(
       // The fake's answer is the engine's JSON for dirs, which the caller types.
       return Promise.resolve(answer as Engine.Answer<T>);
     },
-    putPack(_granted, key) {
+    putPack(_granted, key, pack, index) {
+      // Every commit's pack comes with its index: a version 2 index of as many objects, naming the
+      // pack's own checksum (crates/commit checks it byte for byte against git index-pack's).
+      const view = new DataView(
+        index.buffer,
+        index.byteOffset,
+        index.byteLength,
+      );
+      const objects = new DataView(pack.buffer, pack.byteOffset).getUint32(8);
+      const same = (a: Uint8Array, b: Uint8Array): boolean =>
+        a.length === b.length && a.every((x, i) => x === b[i]);
+      if (
+        view.getUint32(0) !== 0xff744f63 ||
+        view.getUint32(4) !== 2 ||
+        view.getUint32(8 + 255 * 4) !== objects ||
+        !same(
+          index.subarray(index.length - 40, index.length - 20),
+          pack.subarray(pack.length - 20),
+        )
+      )
+        return Promise.reject(new Error("a pack put without its index"));
       calls.push("put " + key);
       onPut(key);
       return Promise.resolve();
@@ -547,6 +574,45 @@ describe("POST /commits", () => {
     expect(yes.made.ok).toBe(true);
     expect(yes.moved).toBe(true);
     expect(yes.runs).toEqual([["no-notes", "pass"]]);
+  });
+
+  it("tells watches each edited file's blob before and after, so an edit set back can settle as none", async () => {
+    const rows = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      WatchesOps.put(
+        w.access,
+        acting(OTHER, "read"),
+        "w",
+        { ref: null, paths: ["**"] },
+        Date.now(),
+      );
+      const two = await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        expect: one.commit,
+        message: "Edit\n",
+        edits: [edit("README.md", "# web, edited\n"), edit("a.md", "a\n")],
+      });
+      return {
+        one,
+        two,
+        pending: w.access.context.sql
+          .exec<{ paths: string; oids: string | null }>(
+            "SELECT paths, oids FROM watch_pending",
+          )
+          .toArray(),
+      };
+    });
+    const zero = "0".repeat(40);
+    expect(rows.pending).toEqual([
+      {
+        paths: JSON.stringify(["README.md", "a.md"]),
+        oids: JSON.stringify([
+          [rows.one.blobs["README.md"], rows.two.blobs["README.md"]],
+          [zero, rows.two.blobs["a.md"]],
+        ]),
+      },
+    ]);
   });
 
   it("names its author in the ref log, and as the pusher of the hooks it sets off", async () => {

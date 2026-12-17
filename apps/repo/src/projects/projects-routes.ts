@@ -206,6 +206,77 @@ const PROJECTS_ROUTES: readonly Route[] = [
     summary:
       "Projects.FactsTold, from an item's Repo (S(repo, project-facts)): the item's copy of its issue or pull request told again, and GitHub's default workflows (closed or merged → Status Done, from open). → {itemId}; 404 when the Project or its item for the issue is gone. The directory's logins (1).",
   },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedViews: every view, in order (≤ MAX_VIEWS), with the Project and its fields. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/views",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.ViewCreate (createProjectV2View; REST's POST …/views; a writer's) → 201 Projects.FramedView. 422 for a field that isn't here, can't be grouped by, or a second group field. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)",
+    accepts: READ,
+    subrequests: 1,
+    summary: "Projects.FramedView: one view by its number. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "PATCH",
+    path: "/views/:viewNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "Projects.ViewPatch (updateProjectV2View, and githost's own settings: slice, sums, roadmap, columns; a writer's) → Projects.FramedView. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "DELETE",
+    path: "/views/:viewNumber(\\d+)",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "deleteProjectV2View (a writer's) → Projects.FramedView as it was; 422 for a Project's last view. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)/grid",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Grid: a board's or a table's one read (projects-grid.ts). The view, with the query's unsaved overrides (filter, sortBy, groupBy, verticalGroupBy), its items filtered, grouped by columns and paged per cell, \"No <field>\" first; or one cell's next page. The Tenant (1), whatever the items, groups or cells.",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)/roadmap",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Roadmap: a roadmap's one read (projects-grid.ts roadmap). The grid's groups (one column), each with its span over the whole group and a page of rows with their start, target, marker dates and milestone; the iterations and milestones its markers draw. startField/targetField override the saved ones; from/to bound the milestones. The Tenant (1), whatever the items or groups.",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/views/:viewNumber(\\d+)/items",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.FramedItems: GitHub's view items, the view's filter applied, in its order, a page (first, after). The Tenant (1).",
+  },
 ];
 
 export { CONSTRUCT, PROJECTS_ROUTES };

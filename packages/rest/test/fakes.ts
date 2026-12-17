@@ -1521,6 +1521,28 @@ function collabHandler(calls: CollabCall[]): Handler {
         assignees: patch["assignees"] ?? issue.assignees,
       };
     }
+    // A comment by the repository's owner mentioning two of Mona's agents: one heard it in a
+    // session, one hasn't yet (program#379).
+    if (method === "GET" && url.pathname === "/issues/comments/5")
+      return {
+        repoId: KIOSK,
+        commentId: 5,
+        issue: 1,
+        author: { accountId: HUBBER, ownerId: null },
+        authorRelation: "owner",
+        body: "@mona/helper and @mona/scout, look",
+        reactions: { total: 0, counts: {} },
+        createdAt: 1_700_000_000_000,
+        updatedAt: null,
+        version: "1",
+        mentioned: [
+          {
+            accountId: AGENT,
+            heard: { at: 1_700_000_060_000, session: "s-1" },
+          },
+          { accountId: SCOUT, heard: null },
+        ],
+      };
     if (method === "POST" && /^\/issues\/\d+\/comments$/.test(url.pathname))
       return COLLAB_FIXTURES.anAgentComments.answer;
     if (method === "POST" && url.pathname.endsWith("/reactions"))

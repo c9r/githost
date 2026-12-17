@@ -145,7 +145,7 @@ export async function startPost(
   const goal: Goal | null | undefined = parseGoal(values.goal);
   if (goal === undefined)
     return refuse({
-      why: "An issue is owner/repo#12, or an issue file, owner/repo/path/to/issue.md.",
+      why: "An issue is owner/repo#12, an issue file owner/repo/path/to/issue.md, either with words after it; or say what it’s for in words, up to 2,000 characters.",
       at: "goal",
       away: false,
     });

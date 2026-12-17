@@ -8,10 +8,11 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type {
-  ConcatRequest,
-  JobRequest,
-  PackJobReport,
+import {
+  type ConcatRequest,
+  JOB_LOST,
+  type JobRequest,
+  type PackJobReport,
 } from "@githost/engine/contract";
 import type { Principal } from "@githost/lib/claims";
 import type { EnginePort } from "../src/packs/engine-port.ts";
@@ -20,6 +21,7 @@ import * as CoverOps from "../src/packs/cover-ops.ts";
 import * as CoverSql from "../src/packs/cover-sql.ts";
 import * as JobsOps from "../src/packs/jobs-ops.ts";
 import type { FetchHead } from "../src/packs/packs.ts";
+import type { CoverFollow } from "../src/git/git.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -233,14 +235,23 @@ async function built(
   objects: number,
   bytes: number,
 ): Promise<CoverSql.Cover> {
-  const key = await inRepo(
-    repoId,
-    (c) => CoverSql.selectCoverByJob(c.sql, jobId)?.key ?? "",
+  const asked = await inRepo(repoId, (c) =>
+    CoverSql.selectCoverByJob(c.sql, jobId),
   );
+  const key = asked?.key ?? "";
+  // A whole cover is built as a flight: its report says its parts.
   await finish(repoId, jobId, {
     ok: true,
     kind: "cover",
-    value: { key, objects, bytes },
+    value:
+      asked?.flightSize == null
+        ? { key, objects, bytes }
+        : {
+            key,
+            objects,
+            bytes,
+            parted: { prefix: key, parts: 1, total: bytes },
+          },
   });
   const cover = await inRepo(repoId, (c) =>
     CoverSql.selectCoverByJob(c.sql, jobId),
@@ -251,22 +262,51 @@ async function built(
 
 /** A clone's ask, by `ask` itself. */
 async function asked(repoId: number): Promise<CoverOps.Asked> {
-  const a = await inRepo(repoId, (c) => CoverOps.ask(c, Date.now()));
+  const a = await inRepo(repoId, (c) => CoverOps.ask(c, Date.now(), []));
   if (a === undefined) throw new Error("nothing asked for");
   return a;
+}
+
+/**
+ * The first clone's ask, a whole cover built as a flight (30 objects, 3000 bytes), then the base it
+ * asks for once ready: the base's job.
+ */
+async function wholeThenBase(repoId: number): Promise<string> {
+  const w = await asked(repoId);
+  expect(w.waits).toBe(true);
+  expect(w.flight).toBeDefined();
+  await built(repoId, w.jobId, 30, 3000);
+  const b = await inRepo(repoId, (c) =>
+    CoverSql.selectCoverBuilding(c.sql, "base"),
+  );
+  if (b === undefined)
+    throw new Error("no base asked for after the whole cover");
+  return b.jobId;
 }
 
 /** A ready base of main (20 objects, 2000 bytes), then a ready rest beside it (5, 150). */
 async function baseAndRest(
   repoId: number,
 ): Promise<{ base: CoverSql.Cover; rest: CoverSql.Cover }> {
-  const b = await asked(repoId);
-  expect(b.waits).toBe(false);
-  const base = await built(repoId, b.jobId, 20, 2000);
+  const base = await built(repoId, await wholeThenBase(repoId), 20, 2000);
   const r = await asked(repoId);
   expect(r.waits).toBe(true);
+  expect(r.flight).toBeUndefined();
   const rest = await built(repoId, r.jobId, 5, 150);
   return { base, rest };
+}
+
+/** The cover `jobId` as if started an hour ago. */
+function aged(c: Repo.Context, jobId: string): void {
+  c.sql.exec(
+    "UPDATE pack_covers SET started_at = started_at - 3600000 WHERE job_id = ?",
+    jobId,
+  );
+}
+
+/** The base `jobId` as if built when main was behind where it is now (a fast-forward since). */
+function mainMoved(c: Repo.Context, jobId: string): void {
+  c.sql.exec("UPDATE pack_covers SET tip = ? WHERE job_id = ?", BASE, jobId);
 }
 
 /** The ref_log row of a forced update of `ref`. */
@@ -280,15 +320,44 @@ function forced(c: Repo.Context, ref: string): void {
 }
 
 describe("a clone's cover", () => {
-  it("builds a base of the default branch with no clone waiting, then a rest beyond it that clones wait for and stream beside it", async () => {
+  it("builds a whole cover as a flight that the first clone follows, then a base, then a rest beyond it that clones wait for and stream beside it", async () => {
     const started: JobRequest[] = [];
     await messy(951, started);
-    // No base: one is asked for, a whole history's work, so this clone has the engine build its pack.
+    // No base: a whole cover, built as a flight, which this clone follows as it's written.
     const first = lineReader(await fetchPlan(951, cloneHead(951), true));
-    expect(Object.keys((await first()) as object)).toEqual([
-      "engine",
-      "affinity",
-    ]);
+    const whole = await inRepo(951, (c) =>
+      CoverSql.selectCoverBuilding(c.sql, "rest"),
+    );
+    if (whole === undefined) throw new Error("no whole cover asked for");
+    expect(whole).toMatchObject({ kind: "rest", baseId: null });
+    expect(whole.key).toMatch(/^r951\/cover-\d+-[0-9a-f-]+$/);
+    expect(whole.flightSize).toBe(8 << 20);
+    const waited = (await first()) as {
+      wait: { stream: unknown; follow: CoverFollow };
+    };
+    expect(waited.wait.stream).toEqual(NEGOTIATED);
+    const { follow } = waited.wait;
+    expect(follow.prefix).toBe(whole.key);
+    expect(follow.plan).toEqual({
+      hash: follow.plan.hash,
+      part0: 1 << 20,
+      size: 8 << 20,
+      count: 32,
+    });
+    expect(follow.plan.hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(follow.head).toMatchObject({ follow: true, deepenNot: [] });
+    expect(typeof follow.head.grant).toBe("string");
+    await expect(
+      CoverOps.flightPlan({ prefix: whole.key, size: 8 << 20 }),
+    ).resolves.toEqual(follow.plan);
+    await inRepo(951, (c) =>
+      CoverOps.start(c, { type: "packs/cover", jobId: whole.jobId }),
+    );
+    await built(951, whole.jobId, 30, 3000);
+    expect(
+      await inRepo(951, (c) => CoverSql.selectCoverByJob(c.sql, whole.jobId)),
+    ).toMatchObject({ state: "ready", parts: 1 });
+    // Ready, it asks for the base.
     const base = await inRepo(951, (c) =>
       CoverSql.selectCoverBuilding(c.sql, "base"),
     );
@@ -313,6 +382,11 @@ describe("a clone's cover", () => {
       return rest;
     };
     expect(started.map((s) => withoutRoots(s.job))).toEqual([
+      {
+        kind: "cover",
+        key: whole.key + ".pack",
+        flight: { prefix: whole.key, size: 8 << 20 },
+      },
       { kind: "cover", key: base.key, index: true },
     ]);
     await built(951, base.jobId, 20, 2000);
@@ -340,7 +414,7 @@ describe("a clone's cover", () => {
     await inRepo(951, (c) =>
       CoverOps.start(c, { type: "packs/cover", jobId: rest.jobId }),
     );
-    expect(withoutRoots(started[1]?.job)).toEqual({
+    expect(withoutRoots(started[2]?.job)).toEqual({
       kind: "cover",
       key: rest.key,
       beyond: { key: base.key, tip: MAIN },
@@ -380,7 +454,7 @@ describe("a clone's cover", () => {
     expect(plan.concat.scope.keys).toEqual(
       expect.arrayContaining([base.key, rest.key]),
     );
-    expect(started).toHaveLength(2);
+    expect(started).toHaveLength(3);
   });
 
   it("streams the packs listed since beside base and rest; another ref moving away drops the rest alone", async () => {
@@ -447,8 +521,10 @@ describe("a clone's cover", () => {
         NEXT,
       );
     });
+    // No base serves: a whole cover, built as a flight, which the clone follows; the base after it.
     const again = await asked(956);
-    expect(again.waits).toBe(false);
+    expect(again.waits).toBe(true);
+    expect(again.flight).toBeDefined();
     await inRepo(956, (c) => {
       expect(CoverSql.selectCoverByJob(c.sql, base.jobId)?.state).toBe(
         "dropped",
@@ -459,7 +535,9 @@ describe("a clone's cover", () => {
       expect(
         c.sql
           .exec(
-            "SELECT key, reason FROM pack_garbage WHERE key LIKE 'r956/cover-%' ORDER BY reason",
+            "SELECT key, reason FROM pack_garbage WHERE key IN (?, ?) ORDER BY reason",
+            rest.key,
+            base.key,
           )
           .toArray(),
       ).toEqual([
@@ -472,8 +550,15 @@ describe("a clone's cover", () => {
           reason: "a cover dropped: its ref moved away: refs/heads/main",
         },
       ]);
-      expect(CoverSql.selectCoverBuilding(c.sql, "base")).toMatchObject({
+      expect(CoverSql.selectCoverBuilding(c.sql, "rest")).toMatchObject({
         jobId: again.jobId,
+        baseId: null,
+      });
+    });
+    const next = await built(956, again.jobId, 30, 3000);
+    expect(next.parts).toBe(1);
+    await inRepo(956, (c) => {
+      expect(CoverSql.selectCoverBuilding(c.sql, "base")).toMatchObject({
         tip: NEXT,
       });
     });
@@ -481,7 +566,7 @@ describe("a clone's cover", () => {
 
   it("refuses a base whose ref moved away while it was built", async () => {
     await messy(959, []);
-    const b = await asked(959);
+    const b = { jobId: await wholeThenBase(959) };
     await inRepo(959, (c) => {
       forced(c, "refs/heads/main");
     });
@@ -503,13 +588,46 @@ describe("a clone's cover", () => {
     });
   });
 
+  it("asks again at once for a rest its engine lost, but not after a second loss in a row", async () => {
+    await messy(963, []);
+    await built(963, await wholeThenBase(963), 20, 2000);
+    // The base's swap asked for its rest.
+    const first = await inRepo(963, (c) =>
+      CoverSql.selectCoverBuilding(c.sql, "rest"),
+    );
+    if (first === undefined) throw new Error("no rest asked for at the base");
+    await finish(963, first.jobId, {
+      ok: false,
+      error: JOB_LOST.restarted,
+    });
+    const second = await inRepo(963, (c) =>
+      CoverSql.selectCoverBuilding(c.sql, "rest"),
+    );
+    if (second === undefined)
+      throw new Error("the lost rest wasn't asked again");
+    expect(second.jobId).not.toBe(first.jobId);
+    await finish(963, second.jobId, {
+      ok: false,
+      error: JOB_LOST.stopped,
+    });
+    await inRepo(963, (c) => {
+      expect(CoverSql.selectCoverBuilding(c.sql, "rest")).toBeUndefined();
+    });
+  });
+
   it("drops a rest once a pack it was built from leaves the list, and keeps the base", async () => {
     await messy(953, []);
     const { base, rest } = await baseAndRest(953);
     await inRepo(953, (c) => {
       c.sql.exec("DELETE FROM packs WHERE key = ?", pack(953, 1, null).key);
       const live = PacksSql.select(c.sql);
-      expect(CoverOps.covered(c.sql, live, [MAIN], 4)).toBeUndefined();
+      // The rest goes; a clone that wants only the base's tip is served the base alone.
+      expect(CoverOps.covered(c.sql, live, [MAIN], 4)).toMatchObject({
+        base: { id: base.id },
+        rest: undefined,
+        since: [],
+      });
+      expect(CoverOps.covered(c.sql, live, [MAIN, BASE], 4)).toBeUndefined();
       expect(CoverSql.selectCoverByJob(c.sql, rest.jobId)?.state).toBe(
         "dropped",
       );
@@ -517,25 +635,94 @@ describe("a clone's cover", () => {
     });
   });
 
-  it("asks for a new base once a rest grows past a tenth of it, and the rest beside the old one goes once it's ready", async () => {
+  it("builds no new base while main is where the base was, however big the rest", async () => {
+    // githost/program, 2026-12-16: a rest of other heads' history outgrew the base; each rest asked a
+    // base, the same base dropped it, and the next clone asked the same rest, every few minutes.
+    await messy(964, []);
+    const base = await built(964, await wholeThenBase(964), 20, 2000);
+    await inRepo(964, (c) => aged(c, base.jobId));
+    await built(964, (await asked(964)).jobId, 8, 400);
+    await inRepo(964, (c) => {
+      expect(CoverSql.selectCoverBuilding(c.sql, "base")).toBeUndefined();
+    });
+  });
+
+  it("builds no new base sooner than half an hour after the last, though main has moved", async () => {
+    await messy(965, []);
+    const base = await built(965, await wholeThenBase(965), 20, 2000);
+    await inRepo(965, (c) => {
+      mainMoved(c, base.jobId);
+    });
+    await built(965, (await asked(965)).jobId, 8, 400);
+    await inRepo(965, (c) => {
+      expect(CoverSql.selectCoverBuilding(c.sql, "base")).toBeUndefined();
+      expect(CoverSql.selectCoverByJob(c.sql, base.jobId)?.state).toBe("ready");
+    });
+  });
+
+  /** The ready rest dropped (a pack it was built from leaves the list), and a new one asked for and built. */
+  async function restAgain(
+    repoId: number,
+    n: number,
+    objects: number,
+    bytes: number,
+  ): Promise<CoverSql.Cover> {
+    await inRepo(repoId, (c) => {
+      c.sql.exec("DELETE FROM packs WHERE key = ?", pack(repoId, n, null).key);
+      // The rest goes; main's clone may still stream from the base alone.
+      expect(
+        CoverOps.covered(c.sql, PacksSql.select(c.sql), [MAIN], Date.now())
+          ?.rest,
+      ).toBeUndefined();
+    });
+    const r = await asked(repoId);
+    expect(r.waits).toBe(true);
+    return built(repoId, r.jobId, objects, bytes);
+  }
+
+  it("asks for a new base once a rest has grown past a tenth of it since the first rest beside it, with main moved on, and the rest beside the old one goes once it's ready", async () => {
     await messy(960, []);
-    const b = await asked(960);
-    const base = await built(960, b.jobId, 20, 2000);
-    const r = await asked(960);
-    const rest = await built(960, r.jobId, 8, 400);
+    const base = await built(960, await wholeThenBase(960), 20, 2000);
+    await inRepo(960, (c) => {
+      aged(c, base.jobId);
+    });
+    // The first rest beside the base is its floor, whatever its size: no new base.
+    const first = await built(960, (await asked(960)).jobId, 8, 400);
+    await inRepo(960, (c) => {
+      expect(CoverSql.selectCoverByJob(c.sql, base.jobId)?.restFloor).toBe(400);
+      expect(CoverSql.selectCoverBuilding(c.sql, "base")).toBeUndefined();
+      // Main moves on (a fast-forward): the next rest holds what it brought.
+      c.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+        NEXT,
+      );
+    });
+    await inRepo(960, (c) => {
+      listPack(c.sql, pack(960, 3, { bottom: [MAIN], heads: [NEXT] }), 3);
+    });
+    // Grown by 200 bytes, a tenth of the base exactly: not past it.
+    await restAgain(960, 1, 9, 600);
+    expect(
+      await inRepo(960, (c) => CoverSql.selectCoverBuilding(c.sql, "base")),
+    ).toBeUndefined();
+    const rest = await restAgain(960, 3, 10, 700);
     const rebase = await inRepo(960, (c) =>
       CoverSql.selectCoverBuilding(c.sql, "base"),
     );
     if (rebase === undefined) throw new Error("no new base asked for");
+    expect(rebase.tip).toBe(NEXT);
+    expect(first.id).not.toBe(rest.id);
     // Built beside the one serving, which still serves with its rest.
     const plan = await (
-      await fetchPlan(960, cloneHead(960), false)
+      await fetchPlan(960, cloneHead(960, [NEXT, BASE]), false)
     ).json<{ concat: { packs: string[] } }>();
-    expect(plan.concat.packs).toEqual([base.key, rest.key]);
+    expect(plan.concat.packs.slice(0, 2)).toEqual([base.key, rest.key]);
     const newer = await built(960, rebase.jobId, 26, 2400);
     // The old base goes once the new one is ready; its rest goes at the next clone, which waits for
     // one beside the new base.
-    const next = lineReader(await fetchPlan(960, cloneHead(960), true));
+    const next = lineReader(
+      await fetchPlan(960, cloneHead(960, [NEXT, BASE]), true),
+    );
     expect(await next()).toEqual({ wait: { stream: NEGOTIATED } });
     await inRepo(960, (c) => {
       expect(CoverSql.selectCoverByJob(c.sql, base.jobId)?.state).toBe(
@@ -549,6 +736,60 @@ describe("a clone's cover", () => {
         newer.id,
       );
     });
+  });
+
+  it("asks for no new base for a rest that other heads make large, however often it's rebuilt, while main stays where the base is (githost/program's loop)", async () => {
+    await messy(967, []);
+    const base = await built(967, await wholeThenBase(967), 20, 2000);
+    await inRepo(967, (c) => {
+      aged(c, base.jobId);
+    });
+    // Other heads reach far more than main: the rest is several times the base.
+    await built(967, (await asked(967)).jobId, 30, 9000);
+    await inRepo(967, (c) => {
+      listPack(c.sql, pack(967, 3, null), 3);
+      listPack(c.sql, pack(967, 4, null), 4);
+    });
+    await restAgain(967, 1, 31, 9100);
+    await restAgain(967, 3, 32, 9200);
+    await inRepo(967, (c) => {
+      expect(CoverSql.selectCoverBuilding(c.sql, "base")).toBeUndefined();
+      expect(CoverSql.selectCoverReady(c.sql, "base")?.id).toBe(base.id);
+      // Main moved on, but the rest hasn't grown by a tenth of the base since its floor: still none.
+      c.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+        NEXT,
+      );
+    });
+    await restAgain(967, 4, 33, 9150);
+    expect(
+      await inRepo(967, (c) => CoverSql.selectCoverBuilding(c.sql, "base")),
+    ).toBeUndefined();
+  });
+
+  it("builds no new base over two hours of main moving every five minutes while the rest stays its size (githost/program's shape)", async () => {
+    await messy(966, []);
+    const base = await built(966, await wholeThenBase(966), 20, 2000);
+    // Other heads' history: a rest over a tenth of the base from the first, steady after.
+    await built(966, (await asked(966)).jobId, 8, 580);
+    for (let n = 3; n < 27; n++) {
+      await inRepo(966, (c) => {
+        // Five minutes on, and main has moved past the base's tip again.
+        c.sql.exec(
+          "UPDATE pack_covers SET started_at = started_at - 300000 WHERE job_id = ?",
+          base.jobId,
+        );
+        mainMoved(c, base.jobId);
+        listPack(c.sql, pack(966, n, null), n);
+      });
+      await restAgain(966, n === 3 ? 1 : n - 1, 8, 580 + (n % 3) * 20);
+      expect(
+        await inRepo(966, (c) => CoverSql.selectCoverBuilding(c.sql, "base")),
+      ).toBeUndefined();
+    }
+    expect(
+      await inRepo(966, (c) => CoverSql.selectCoverReady(c.sql, "base")?.id),
+    ).toBe(base.id);
   });
 
   it("repacks beside a base being built, or a rest, without the packs they were built from; a ready base holds none", async () => {
@@ -595,9 +836,9 @@ describe("a clone's cover", () => {
     }
   });
 
-  it("tells a waiting clone why when the engine couldn't build the rest", async () => {
+  it("tells a waiting clone why the rest wasn't built, and has the engine build its pack", async () => {
     await messy(954, []);
-    await built(954, (await asked(954)).jobId, 20, 2000);
+    await built(954, await wholeThenBase(954), 20, 2000);
     const res = await fetchPlan(954, cloneHead(954), true);
     const next = lineReader(res);
     expect(await next()).toEqual({ wait: { stream: NEGOTIATED } });
@@ -606,24 +847,24 @@ describe("a clone's cover", () => {
       (c) => CoverSql.selectCoverBuilding(c.sql, "rest")?.jobId ?? "",
     );
     await finish(954, jobId, { ok: false, error: "out of disk" });
-    let line = await next();
-    while (typeof line === "object" && line !== null && "progress" in line)
-      line = await next();
-    expect(line).toEqual({
-      error:
-        "githost: the pack for this clone couldn't be built (engine: out of disk); try again",
-    });
+    // The engine builds this clone's pack instead, under the negotiation already sent.
+    const { said, line } = await pastProgress(next);
+    expect(said.at(-1)).toBe(
+      "githost: the clone pack couldn't be built (engine: out of disk); building this clone's pack instead",
+    );
+    expect(line).toMatchObject({ engine: {}, affinity: "r954" });
     await inRepo(954, (c) => {
       expect(CoverSql.selectCoverByJob(c.sql, jobId)?.state).toBe("failed");
+      const key = CoverSql.selectCoverByJob(c.sql, jobId)?.key;
       expect(
         c.sql
-          .exec("SELECT reason FROM pack_garbage WHERE key LIKE 'r954/cover-%'")
+          .exec("SELECT reason FROM pack_garbage WHERE key = ?", key)
           .toArray(),
       ).toEqual([{ reason: "a cover that failed" }]);
     });
   });
 
-  it("drops every cover, ready or building, when told to, and the waiting clone is told to try again", async () => {
+  it("drops every cover, ready or building, when told to, and the waiting clone gets the engine's pack", async () => {
     await messy(955, []);
     const { base, rest } = await baseAndRest(955);
     // A ref moves away, so the next clone waits on a second rest while the base is still ready.
@@ -656,23 +897,33 @@ describe("a clone's cover", () => {
         "dropped",
       );
     });
-    // The dropped build's late report is refused. With no base, the waiting clone can't be served
-    // stored packs soon, and is told to try again; a new base is asked for.
+    // The dropped build's late report is refused. With no base, the waiting clone waits on a whole
+    // cover built as a flight, asked for as it woke, and streams it from its parts once it's stored.
     await finish(955, building.jobId, {
       ok: true,
       kind: "cover",
       value: { key: building.key, objects: 5, bytes: 150 },
     });
+    const whole = await (async () => {
+      for (let i = 0; i < 100; i++) {
+        const w = await inRepo(955, (c) =>
+          CoverSql.selectCoverBuilding(c.sql, "rest"),
+        );
+        if (w !== undefined && w.jobId !== building.jobId) return w;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error("no whole cover asked for");
+    })();
+    expect(whole).toMatchObject({ baseId: null, flightSize: 8 << 20 });
+    await built(955, whole.jobId, 30, 3000);
     let line = await next();
-    while (typeof line === "object" && line !== null && "progress" in line)
-      line = await next();
-    expect(line).toEqual({
-      error:
-        "githost: this repository changed faster than a pack for its clones was built; try again",
-    });
-    await inRepo(955, (c) => {
-      expect(CoverSql.selectCoverReady(c.sql, "rest")).toBeUndefined();
-      expect(CoverSql.selectCoverBuilding(c.sql, "base")?.kind).toBe("base");
+    while ("progress" in Object(line)) line = await next();
+    expect(line).toMatchObject({
+      concat: {
+        packs: [{ prefix: whole.key, parts: 1, total: 3000 }],
+        objects: 30,
+      },
+      bytes: 3000,
     });
   });
 
@@ -714,8 +965,7 @@ describe("a clone's cover", () => {
 
   it("swaps a rest in while pushes land during its build, and builds again past a move away", async () => {
     await messy(962, []);
-    const b = await asked(962);
-    await built(962, b.jobId, 20, 2000);
+    await built(962, await wholeThenBase(962), 20, 2000);
     const r = await asked(962);
     // Fast-forwards all through the build: it still swaps in.
     await inRepo(962, (c) => {
@@ -759,6 +1009,19 @@ describe("a clone's cover", () => {
     expect((await built(962, again.jobId, 5, 150)).state).toBe("ready");
   });
 });
+
+/** A waiting clone's lines past its progress: what the progress said, and the line after. */
+async function pastProgress(
+  next: () => Promise<unknown>,
+): Promise<{ said: string[]; line: unknown }> {
+  const said: string[] = [];
+  for (;;) {
+    const line = await next();
+    if (typeof line !== "object" || line === null || !("progress" in line))
+      return { said, line };
+    said.push(String(line.progress));
+  }
+}
 
 const encoder = new TextEncoder();
 
@@ -857,8 +1120,54 @@ async function building(
   return cover;
 }
 
+describe("a whole cover built as a flight", () => {
+  it("is never followed by a reader whose wants are checked: the engine builds its pack", async () => {
+    await messy(972, []);
+    // A want that's no ref's: the engine judges it, so the shared pack isn't this reader's.
+    const plan = lineReader(
+      await fetchPlan(972, cloneHead(972, [MAIN, "f".repeat(40)]), true),
+    );
+    expect(Object.keys((await plan()) as object)).toEqual([
+      "engine",
+      "affinity",
+    ]);
+    expect(
+      await inRepo(972, (c) => CoverSql.selectCoverBuilding(c.sql, "rest")),
+    ).toBeUndefined();
+  });
+
+  it("waits, unfollowed, when a clone's wants aren't all the cover's heads", async () => {
+    await messy(973, []);
+    const w = await asked(973);
+    const other = await inRepo(973, (c) =>
+      CoverOps.ask(c, Date.now(), [MAIN, "e".repeat(40)]),
+    );
+    expect(other).toEqual({ jobId: w.jobId, waits: false, flight: undefined });
+  });
+
+  it("leaves each part garbage when it fails, every part a flight may have when it never said", async () => {
+    await messy(974, []);
+    const w = await asked(974);
+    await finish(974, w.jobId, { ok: false, error: "out of disk" });
+    const prefix = w.flight?.prefix ?? "";
+    await inRepo(974, (c) => {
+      const keys = c.sql
+        .exec<{ key: string }>(
+          "SELECT key FROM pack_garbage WHERE substr(key, 1, ?) = ? ORDER BY key",
+          prefix.length + 1,
+          prefix + "/",
+        )
+        .toArray()
+        .map((r) => r.key);
+      expect(keys).toHaveLength(40);
+      expect(keys).toContain(prefix + "/0");
+      expect(keys).toContain(prefix + "/39");
+    });
+  });
+});
+
 describe("RepoService, a clone with no cover ready", () => {
-  it("has the engine build it while a base, then a rest, is asked for, then streams both", async () => {
+  it("waits for a whole cover with no base, planned again when its follow fails, then for the rest beside the base", async () => {
     await messy(971, []);
     const concats: ConcatRequest[] = [];
     const engine = concatOnly(concats);
@@ -870,42 +1179,45 @@ describe("RepoService, a clone with no cover ready", () => {
         uploadPack: (_, head) => {
           uploads.push(head);
           return Promise.resolve({
-            kind: "whole",
-            body: streamOf("the engine's clone"),
+            kind: "stream",
+            lines: new TextEncoder().encode("000dpackfile\n"),
+            pack: streamOf("PACK the engine's"),
+            sideband: 2,
             forgotten: [],
           });
         },
       },
     };
-    // RepoService asks for no lines: a clone never waits on a cover, so with no base and rest
-    // ready the engine builds this one, as before covers, while they're asked for.
-    const engineBuilt = async (): Promise<void> => {
-      const answer = answerReader(await relayed(971, withUpload));
-      // A line before the build, which git's Worker answers git on at once.
-      expect(await answer.line()).toEqual({ progress: "" });
-      expect(await answer.line()).toEqual({
-        engine: { bytes: 0, sideband: 0 },
-      });
-      expect(await answer.line()).toEqual({ pack: true });
-      expect(await answer.rest()).toBe("the engine's clone");
-    };
-    await engineBuilt();
+    // With no base ready, the clone waits on a whole cover built as a flight. Its follow fails
+    // before a byte (this engine follows nothing, as one restarted since would), so RepoService
+    // asks RepoDomain again, without lines, and serves the engine's pack under the negotiation sent.
+    const answer = answerReader(await relayed(971, withUpload));
+    expect(await answer.line()).toEqual({ stream: NEGOTIATED });
+    let first = await answer.line();
+    while ("progress" in Object(first)) first = await answer.line();
+    expect(first).toEqual({ pack: true });
+    expect(await answer.rest()).toBe("PACK the engine's");
+    expect(uploads).toHaveLength(1);
+    expect(concats).toEqual([]);
+    const whole = await building(971, "rest");
+    await built(971, whole.jobId, 30, 3000);
+    concats.length = 0;
     const base = await building(971, "base");
     await built(971, base.jobId, 20, 2000);
-    await engineBuilt();
+    // A base ready asks for its rest at once, a fetch's work: RepoService takes lines, so the next
+    // clone waits for it, told so, and streams both.
     const rest = await building(971, "rest");
-    await built(971, rest.jobId, 5, 150);
-    expect(uploads).toHaveLength(2);
-    expect(concats).toEqual([]);
-    // Both built: the next clone streams them, with their length.
     const next = answerReader(await relayed(971, withUpload));
     expect(await next.line()).toEqual({ stream: NEGOTIATED });
-    expect(await next.line()).toEqual({
+    await built(971, rest.jobId, 5, 150);
+    let line = await next.line();
+    while ("progress" in Object(line)) line = await next.line();
+    expect(line).toEqual({
       pack: true,
       bytes: 12 + (2000 - 32) + (150 - 32) + 20,
     });
     expect(await next.rest()).toBe("PACK the cover");
     expect(concats.map((c) => c.packs)).toEqual([[base.key, rest.key]]);
-    expect(uploads).toHaveLength(2);
+    expect(uploads).toHaveLength(1);
   });
 });

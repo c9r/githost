@@ -285,6 +285,36 @@ export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
   };
 }
 
+/** A ready repository as the directory has it now, with its visibility. */
+export interface DirectoryRepoNow extends DirectoryRepo {
+  readonly visibility: "public" | "private" | "internal";
+}
+
+/** Ready repositories by id with their visibility now: one query, for lists kept as snapshots. */
+export function reposNowByIdsQuery(
+  ids: readonly number[],
+): Query<(RepoRow & { visibility: DirectoryRepoNow["visibility"] })[]> {
+  return {
+    sql:
+      "SELECT " +
+      REPO_COLUMNS +
+      ", r.visibility, 0 AS redirected FROM repos r JOIN accounts a ON a.id = r.owner_id " +
+      "WHERE r.id IN (SELECT value FROM json_each(?)) AND r.state = 'ready'",
+    params: [JSON.stringify(capped(ids))],
+  };
+}
+
+export async function reposNowByIds(
+  r: Reads,
+  ids: readonly number[],
+): Promise<Map<number, DirectoryRepoNow>> {
+  if (ids.length === 0) return new Map();
+  const rows = await query(r, reposNowByIdsQuery([...new Set(ids)]));
+  return new Map(
+    rows.map((x) => [x.id, { ...repo(x), visibility: x.visibility }]),
+  );
+}
+
 export async function reposByIds(
   r: Reads,
   ids: readonly number[],

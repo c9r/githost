@@ -3494,6 +3494,43 @@ describe("roles for an Inbox's settle", () => {
     }
   });
 
+  it("never answers a retired agent assignable or asked", async () => {
+    const o = tenantName("org");
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
+    const asked = (only: "assignable" | "people"): Promise<unknown> =>
+      ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.person, A.orgAgent],
+        [only]: true,
+      });
+    const roles = (ids: readonly number[]) => ({
+      roles: ids.map((accountId) => ({
+        repoId: REPOS.orgRepo,
+        accountId,
+        role: "admin",
+      })),
+    });
+    expect(await asked("assignable")).toEqual(roles([A.person, A.orgAgent]));
+    await deliver(o, { kind: "account", id: A.orgAgent }, [
+      { type: "account/retired", seq: 3, at: 0, accountId: A.orgAgent },
+    ]);
+    expect(await asked("assignable")).toEqual(roles([A.person]));
+    expect(await asked("people")).toEqual(roles([A.person]));
+    // Its role is still what it held, for history: only being named for work is refused.
+    expect(
+      await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.orgAgent],
+      }),
+    ).toEqual(roles([A.orgAgent]));
+  });
+
   it("answers only the assignable pairs when asked: no organization, a reader from outside not, a writer so", async () => {
     // Agents hold their owner's repositories by explicit grants (A-339).
     await ok(
@@ -7955,7 +7992,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       ).toBe(400);
   });
 
-  it("narrows by parent-issue: and by type: as the org names its types now", async () => {
+  it("narrows by parent-issue:, type:, and has:/no: parent-issue, type and sub-issues, as the org names its types now", async () => {
     const t = tenantName("org");
     // The org's types as it starts: Task 1, Bug 2, Feature 3.
     await deliver(t, orgStream, [
@@ -7971,6 +8008,13 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await numbers("&parent=1")).toEqual([3, 2]);
     expect(await numbers("&type=bug")).toEqual([1]);
     expect(await numbers("&parent=1&type=Task")).toEqual([2]);
+    // has: and no: parent-issue, type and sub-issues.
+    expect(await numbers("&hasParent=true")).toEqual([3, 2]);
+    expect(await numbers("&hasParent=false")).toEqual([4, 1]);
+    expect(await numbers("&subIssues=true")).toEqual([1]);
+    expect(await numbers("&subIssues=false")).toEqual([4, 3, 2]);
+    expect(await numbers("&typed=true")).toEqual([2, 1]);
+    expect(await numbers("&typed=false")).toEqual([4, 3]);
     // A rename is the org's one row: search follows it.
     await ok(t, "PUT", "/issue-types/2", as("person"), {
       name: "Defect",
@@ -7978,6 +8022,9 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
     expect(await numbers("&type=bug")).toEqual([]);
     expect(await numbers("&type=defect")).toEqual([1]);
+    // A type the org deletes is none.
+    await ok(t, "DELETE", "/issue-types/1", as("person"));
+    expect(await numbers("&typed=false")).toEqual([4, 3, 2]);
     expect(
       (await call(t, "GET", "/reviews?state=all&type=", as("person"))).status,
     ).toBe(400);
@@ -9251,6 +9298,40 @@ describe("the feed and reviews, as a reader sees them", () => {
     const outside = await call(org, "GET", "/feed/agents", as("stranger"));
     expect(outside.status).toBe(404);
     await outside.text();
+  });
+
+  it("tells an org's agent with a grant for some repositories where the agents it reads stand", async () => {
+    const org = tenantName("org");
+    // The whole feed stays the members': its grant doesn't read every repository (and this 404 is
+    // what MCP's `agents` read as no session known, for every agent).
+    const feed = await call(
+      org,
+      "GET",
+      "/feed/agents?ids=" + String(A.orgAgent),
+      as("orgAgent"),
+    );
+    expect(feed.status).toBe(404);
+    await feed.text();
+    const asked = await call(
+      org,
+      "GET",
+      "/feed/agents/now?ids=" + String(A.orgAgent),
+      as("orgAgent"),
+    );
+    expect(asked.status).toBe(200);
+    expect(await asked.json()).toEqual({
+      agents: [{ agentId: A.orgAgent, now: null }],
+      refused: [],
+    });
+    // A member who isn't in its chain reads its statuses no more than this: refused, by name.
+    expect(
+      await ok(
+        org,
+        "GET",
+        "/feed/agents/now?ids=" + String(A.orgAgent),
+        as("member"),
+      ),
+    ).toEqual({ agents: [], refused: [A.orgAgent] });
   });
 });
 
