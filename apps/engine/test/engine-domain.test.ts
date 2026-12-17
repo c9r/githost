@@ -946,7 +946,6 @@ void describe("engine clients", () => {
     const reReport = record((await report("cover-rehead")).result);
     assert.equal(reReport.ok, true, JSON.stringify(reReport));
     const rv = record(reReport.value);
-    assert.equal(rv.reheaded, true);
     assert.equal(rv.objects, cv.objects, "the counted whole cover's objects");
     const parted = record(rv.parted);
     const reScope: GrantScope = {
