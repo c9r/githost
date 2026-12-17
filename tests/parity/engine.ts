@@ -895,7 +895,7 @@ const ENGINE: readonly Row[] = [
     "size",
     "git.ts:232",
     "A clone streams stored packs only up to 32 GiB in all (MAX_STREAM_BYTES); past it the engine serves it.",
-    "apps/repo/src/packs/plan.ts:67",
+    "apps/repo/src/packs/plan.ts:82",
     "same",
     "",
   ),
