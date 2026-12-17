@@ -8,7 +8,7 @@
  * @example <FileTree files={[{ path: "src/a.ts", status: "modified", additions: 3, deletions: 1 }]} />
  */
 import Icon from "./Icon.astro";
-import { plural } from "../lib/format";
+import { counted } from "../lib/format";
 export interface TreeFile { path: string; status: string; additions: number; deletions: number; threads?: number }
 interface Props {
   files: TreeFile[];
@@ -26,10 +26,15 @@ const letter = (s: string) => (s === "added" ? "A" : s === "removed" || s === "d
 ---
 <nav class="ftree" aria-label="Changed files">
   <div class="ftree-head">
-    <p class="ftree-title">{plural(total, "file")} changed{note}</p>
-    <p class="ftree-sum"><span class="adds">+{adds}<span class="sr-only"> lines added</span></span> <span class="dels">−{dels}<span class="sr-only"> lines removed</span></span><slot /></p>
+    <p class="ftree-title">{counted(total, "file")} changed{note}</p>
+    {/* The sums are the listed files': past them, the line says so rather than pass for the whole change. */}
+    <p class="ftree-sum"><span class="adds">+{adds.toLocaleString("en-US")}<span class="sr-only"> lines added</span></span> <span class="dels">−{dels.toLocaleString("en-US")}<span class="sr-only"> lines removed</span></span>{files.length < total && <> in the {files.length.toLocaleString("en-US")} listed</>}<slot /></p>
     <slot name="more" />
   </div>
+  {/* On a phone the list folds under its summary (a few files stay open): the diffs come first.
+     Wide, it's always open beside them, and the toggle isn't shown. */}
+  <details class="ft-fold" open={files.length <= 8}>
+  <summary class="ft-show">List the {files.length.toLocaleString("en-US")} files</summary>
   <ol class="ftree-list">
     {files.map((f, i) => {
       const cut = f.path.lastIndexOf("/");
@@ -45,6 +50,7 @@ const letter = (s: string) => (s === "added" ? "A" : s === "removed" || s === "d
       );
     })}
   </ol>
+  </details>
 </nav>
 <style>
   @media (min-width: 64rem) { .ftree { position: sticky; top: var(--space-4); max-height: calc(100dvh - 2 * var(--space-4)); overflow: auto; } }
@@ -54,6 +60,12 @@ const letter = (s: string) => (s === "added" ? "A" : s === "removed" || s === "d
   .ftree-title { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
   .ftree-sum, .ftree-head :global(.ftree-sum) { font-size: var(--text-meta); color: var(--fg-muted); }
   .ftree-sum .adds, .ftree-sum .dels, .ft-meta .adds, .ft-meta .dels { font-weight: var(--fw-medium); font-family: var(--font-mono); }
+  .ft-show { padding: var(--space-2) var(--space-4); font-size: var(--text-sm); color: var(--fg-accent); cursor: pointer; min-height: 24px; }
+  .ft-fold[open] > .ft-show { border-bottom: 1px solid var(--border-muted); }
+  @media (min-width: 64rem) {
+    .ft-fold > .ft-show { display: none; }
+    .ft-fold::details-content { content-visibility: visible; display: block; }
+  }
   .ftree-list { list-style: none; margin: 0; padding: var(--space-1) 0; }
   .ftree-list a { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr) auto; gap: var(--space-2); align-items: start; padding: var(--space-2) var(--space-4); color: var(--fg-default); text-decoration: none; }
   .ftree-list a:hover { background: var(--bg-subtle); }
@@ -66,5 +78,5 @@ const letter = (s: string) => (s === "added" ? "A" : s === "removed" || s === "d
   .ft-dir { font-size: var(--text-meta); color: var(--fg-muted); overflow-wrap: anywhere; line-height: 1.35; }
   .ft-meta { display: inline-flex; gap: var(--space-1); align-items: baseline; font-size: var(--text-meta); padding-top: 1px; }
   .ft-nt { display: inline-flex; align-items: baseline; gap: 2px; color: var(--fg-muted); margin-right: var(--space-1); }
-  .ft-nt > :global(svg) { align-self: baseline; position: relative; top: calc((16px - 1cap) / 2); margin-block-start: calc(1cap - 16px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
+  .ft-nt > :global(svg) { align-self: baseline; position: relative; top: calc((12px - 1cap) / 2); margin-block-start: calc(1cap - 12px); flex-shrink: 0; } /* an icon among words: on their baseline, dropped so its middle is their cap height's; its margin keeps it from making the line taller */
 </style>

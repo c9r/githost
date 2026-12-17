@@ -74,6 +74,9 @@ const issueOne: Issues.Val = {
   closedAt: null,
   closedBy: null,
   mergedAt: null,
+  parent: null,
+  subIssues: { total: 0, completed: 0 },
+  type: null,
   version: "1",
 };
 
@@ -106,10 +109,10 @@ const pullTwoStored: Pulls.Stored = {
   requestedReviewers: [],
   requestedTeams: [],
   authorRelation: "collaborator",
-  commits: 0,
-  additions: 0,
-  deletions: 0,
-  changedFiles: 0,
+  commits: null,
+  additions: null,
+  deletions: null,
+  changedFiles: null,
   reviewComments: 0,
   revision: 1,
   sessions: [],
@@ -153,6 +156,7 @@ const COLLAB_FIXTURES = {
           react: signIn,
         },
         reactions: [],
+        subscription: null,
       },
       timeline: {
         total: 0,
@@ -164,6 +168,7 @@ const COLLAB_FIXTURES = {
       },
       labels: { items: [bug], total: 1 },
       milestones: { items: [], total: 0 },
+      types: [],
     },
     // The issue's times and the timeline's events are the Domain's own: checked by shape.
     match: ["viewer", "labels", "milestones"],
@@ -377,6 +382,7 @@ const COLLAB_FIXTURES = {
         strict: false,
         checked: false,
         head: HEAD,
+        code: null,
         tip: null,
         bypassed: [],
         blockers: [],
@@ -404,7 +410,8 @@ const COLLAB_FIXTURES = {
     status: 422,
     answer: {
       type: "validation",
-      message: "auto-merge is turned off for this repository",
+      message:
+        "auto-merge is turned off for this repository: an admin of it can turn it on, with allow_auto_merge set to true (PATCH /api/v3/repos/{owner}/{repo})",
     },
     match: ["type", "message"],
   } satisfies Fixture<Merge.AutoMergeEnable, Pulls.AutoMerge>,

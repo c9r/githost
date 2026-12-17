@@ -26,8 +26,6 @@ interface McpEnv {
   readonly TenantDomain: DurableObjectNamespace;
   readonly InboxDomain: DurableObjectNamespace;
   readonly RunnerQueueDomain: DurableObjectNamespace;
-  /** web: the page cache's purge (not called by this piece). */
-  readonly WebService: Fetcher;
   /** D1, read only: names and listings (repo writes them). */
   readonly directory: D1Database;
   readonly facts: D1Database;
@@ -35,6 +33,8 @@ interface McpEnv {
   readonly AnonLimiter: RateLimit;
   /** Each verified credential, by its hash. */
   readonly CredentialLimiter: RateLimit;
+  /** Credentials checked per IP address: a request whose credential no isolate has a seal for (config/resources.ts verifyLimiter). */
+  readonly VerifyLimiter: RateLimit;
 
   /** mcp's own Ed25519 ring (secrets.md): the service claims it signs. */
   readonly SERVICE_KEYS: string;
@@ -51,6 +51,10 @@ interface McpEnv {
   readonly PUBLIC_ORIGIN: string;
   /** mcp's own origin: the protected resource is `<MCP_ORIGIN>/mcp`, and the Host checks hold to it. */
   readonly MCP_ORIGIN: string;
+  /** This upload's metadata: its tag is the commit the instance was deployed from (whoami). */
+  readonly VERSION?:
+    | { readonly tag: string; readonly timestamp: string }
+    | undefined;
 }
 
 /** A rate-limit binding, as far as the shed uses it. */
@@ -71,6 +75,7 @@ interface McpBindings {
   readonly AuthService: DomainStreamStub;
   readonly AccountDomain: { getByName(name: string): DomainStub };
   readonly RepoDomain: { getByName(name: string): DomainStub };
+  readonly TenantDomain: { getByName(name: string): DomainStub };
   readonly InboxDomain: InboxAccess["InboxDomain"];
   /** repo's service: the merged reads and the code surface (whose answers stream). */
   readonly RepoService: DomainStreamStub;
@@ -78,11 +83,16 @@ interface McpBindings {
   readonly directory: D1Like;
   readonly AnonLimiter: McpLimiter;
   readonly CredentialLimiter: McpLimiter;
+  readonly VerifyLimiter: McpLimiter;
   readonly SERVICE_KEYS: string;
   readonly PRINCIPAL_PUBLIC_KEYS: string;
   readonly SERVICE_PUBLIC_KEYS: string;
   readonly PUBLIC_ORIGIN: string;
   readonly MCP_ORIGIN: string;
+  /** Unset where no deploy bound it (tests, a local serve). */
+  readonly VERSION?:
+    | { readonly tag: string; readonly timestamp: string }
+    | undefined;
 }
 
 export type { McpEnv as Env, McpBindings as Bindings, McpLimiter as Limiter };

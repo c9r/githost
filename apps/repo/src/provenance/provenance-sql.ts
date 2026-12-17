@@ -44,8 +44,8 @@ function recordCommits(
   const by = Acts.actorOf(write.act);
   for (const oid of new Set(oids))
     sql.exec(
-      "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind, owner_id, chain, session, session_via, ref) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "INSERT INTO commit_pushes (oid, agent_id, owner_id, act, seq, at, session, session_via, ref, written_as, stands_for, stands_since) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (oid) DO UPDATE SET session = excluded.session, session_via = excluded.session_via " +
         "WHERE commit_pushes.session IS NULL AND excluded.session IS NOT NULL " +
         "AND commit_pushes.agent_id IS NOT NULL AND commit_pushes.agent_id = excluded.agent_id",
@@ -58,8 +58,39 @@ function recordCommits(
       write.session,
       write.session === null ? null : via,
       refOf(carried, oid),
+      write.as ?? null,
+      write.standsFor?.oid ?? null,
+      write.standsFor?.since ?? null,
     );
 }
+
+/**
+ * SQL for the commit `oid` (a column or a parameter) stands for, or itself: where a check or an
+ * approval at it counts. One seek of commit_pushes' primary key.
+ */
+const codeSql = (oid: string): string =>
+  `COALESCE((SELECT stands_for FROM commit_pushes WHERE oid = ${oid}), ${oid})`;
+
+/** The code commit under `oid` and how many issue commits are between; null when `oid` is one itself. */
+function standsFor(sql: SqlStorage, oid: string): Refs.StandsFor | null {
+  const row = sql
+    .exec<{ oid: string | null; since: number | null }>(
+      "SELECT stands_for AS oid, stands_since AS since FROM commit_pushes WHERE oid = ?",
+      oid,
+    )
+    .toArray()[0];
+  return row === undefined || row.oid === null
+    ? null
+    : { oid: row.oid, since: row.since ?? 1 };
+}
+
+/** The commit `oid` stands for, or itself (codeSql). */
+const codeOf = (sql: SqlStorage, oid: string): string =>
+  standsFor(sql, oid)?.oid ?? oid;
+
+/** Whether `a` and `b` hold the same code: one commit, or only issue commits apart. */
+const sameCode = (sql: SqlStorage, a: string, b: string): boolean =>
+  a === b || codeOf(sql, a) === codeOf(sql, b);
 
 /**
  * A server rewrite (a rebase merge): each new commit is the merger's, carries its original's stored
@@ -111,6 +142,14 @@ interface CommitPush {
   readonly origin: string | null;
   /** The ref that carried it in (refs/heads/main), or null when that isn't known. */
   readonly ref: string | null;
+  /** An issue or a comment githost wrote (Refs.Write.as); null for a push. */
+  readonly as: "issue" | null;
+  /** The `pushed` hook that made it, by name. */
+  readonly hook: string | null;
+  /** The writer's role, only where githost committed for someone who can't push: null is a pusher's. */
+  readonly role: Role | null;
+  /** Whose act it was then (refs migration 0013); null for a rewrite, or from before it was kept. */
+  readonly standing: Events.Standing | null;
   readonly at: number;
   readonly seq: number;
 }
@@ -124,6 +163,7 @@ type CommitPushRow = {
   readonly sessionVia: Via | null;
   readonly origin: string | null;
   readonly ref: string | null;
+  readonly as: "issue" | null;
   readonly at: number;
   readonly seq: number;
 };
@@ -148,7 +188,7 @@ function selectCommitPushes(
     sql
       .exec<CommitPushRow>(
         "SELECT oid, agent_id AS agentId, login, kind, owner_id AS ownerId, chain, session, " +
-          "session_via AS sessionVia, origin, ref, at, seq FROM commit_pushes " +
+          'session_via AS sessionVia, origin, ref, written_as AS "as", hook, role, app, standing, at, seq FROM commit_pushes ' +
           "WHERE oid IN (SELECT value FROM json_each(?))",
         JSON.stringify([...new Set(oids)]),
       )
@@ -300,6 +340,10 @@ function selectOpenPullsAt(
 }
 
 export {
+  codeSql,
+  codeOf,
+  sameCode,
+  standsFor,
   MAX_PULL_SESSIONS,
   ATTACH_PULLS_PAGE,
   addPullSessions,

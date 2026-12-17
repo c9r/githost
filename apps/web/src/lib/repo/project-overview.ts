@@ -12,8 +12,9 @@ import { markSeen } from "../inbox/read";
 import type { Services } from "../services/request";
 import { load } from "../page";
 import { shortRef, type Card } from "../record";
+import { assigneeNames, assigneesOf, namedAssignees } from "../board-order";
 import { boardOf } from "./board";
-import { onRepo, people, type People } from "./collab";
+import { onRepo, peopleAndNames, type People } from "./collab";
 import { repoPage, type FoundRepo } from "./page";
 import { recordOf, recordPeople } from "./record-summary";
 
@@ -28,8 +29,8 @@ const without =
 const strings = (v: string | readonly string[] | undefined): string[] =>
   v === undefined ? [] : typeof v === "string" ? [v] : [...v];
 
-/** An issue assigned to the viewer, as For you lists it: its file, column and date. */
-function forYouCard(f: Record_.ForYouIssue): Card {
+/** An issue assigned to the viewer, as the page lists it: its file, column and date. */
+function assignedCard(f: Record_.AssignedIssue): Card {
   const at = f.changed ?? f.added;
   return {
     path: f.path,
@@ -37,9 +38,8 @@ function forYouCard(f: Record_.ForYouIssue): Card {
     title: f.title,
     column: f.column,
     state: f.state,
-    rank: null,
+    rank: f.rank,
     assignees: strings(f.front["assignees"]),
-    assignees_active: {},
     labels: strings(f.front["labels"]),
     updated: at === null ? null : iso(at.at),
     branch: f.branch,
@@ -49,6 +49,7 @@ function forYouCard(f: Record_.ForYouIssue): Card {
     due: f.due,
     past_due: f.pastDue,
     movable: false,
+    held: null,
     schema: null,
   };
 }
@@ -61,9 +62,9 @@ const notFound = <T>(e: unknown): T | null => {
 /**
  * The project at `project`'s overview, or the not-found page where there's no project there.
  *
- * Calls: the repository (2), the record summary (1), then together the people it names (1), its
- * status and plan rendered (1 each), the read marker (1, signed in), the viewer's watches (1, signed
- * in) and its board (1, a project with issues). At most 9.
+ * Calls: the repository (2), the record summary and the board (1 each), then together the people
+ * they name (1), its status and plan rendered (1 each), the read marker (1, signed in) and the
+ * viewer's watches (1, signed in). At most 9.
  */
 export async function projectOverview(
   Astro: AstroGlobal,
@@ -77,9 +78,14 @@ export async function projectOverview(
   const signedIn = Astro.locals.me !== null;
   const code = await s.code();
   const data = await load(Astro, async () => {
-    const summary = await onRepo(s, "repo record", (a) =>
-      RecordClient.readRecord(a, found.repoId, project),
-    ).catch((e: unknown) => notFound<Record_.Summary>(e));
+    const [summary, read] = await Promise.all([
+      onRepo(s, "repo record", (a) =>
+        RecordClient.readRecord(a, found.repoId, project),
+      ).catch((e: unknown) => notFound<Record_.Summary>(e)),
+      onRepo(s, "repo board", (a) =>
+        RecordClient.readBoard(a, found.repoId, { project }),
+      ).then(boardOf, (e: unknown) => notFound<null>(e)),
+    ]);
     if (summary === null || summary.project === null) return null;
     // The status as the engine renders it, from the branch it was read on.
     const ref = shortRef(
@@ -88,10 +94,16 @@ export async function projectOverview(
     const activity = summary.projectActivity;
     const newest = Math.max(0, ...activity.map((a) => a.at));
     // A project page: its plan's outline and what's being worked (its board), read beside the status.
-    const steering = summary.issues !== null;
-    const [who, statusHtml, planHtml, seenAt, watches, board] =
+    const drawn = summary.issues !== null ? read : null;
+    const assigned = drawn === null ? [] : assigneesOf(drawn);
+    const [{ who, named }, statusHtml, planHtml, seenAt, watches] =
       await Promise.all([
-        people(s, recordPeople(summary)),
+        peopleAndNames(
+          s,
+          recordPeople(summary),
+          assigned,
+          name.split("/")[0] ?? "",
+        ),
         summary.status === null
           ? null
           : code
@@ -117,14 +129,15 @@ export async function projectOverview(
               () => [],
             )
           : [],
-        steering
-          ? onRepo(s, "repo board", (a) =>
-              RecordClient.readBoard(a, found.repoId, { project }),
-            ).then(boardOf, (e: unknown) => notFound<null>(e))
-          : null,
       ]);
+    const board =
+      drawn === null
+        ? null
+        : namedAssignees(drawn, assigneeNames(assigned), named);
     return {
-      record: recordOf(summary, project, who, (i) => i.forYou.map(forYouCard)),
+      record: recordOf(summary, project, who, (i) =>
+        i.assigned.map(assignedCard),
+      ),
       statusHtml,
       planHtml,
       seenAt,
@@ -194,7 +207,7 @@ export async function rootRecord(
       : [],
   ]);
   return {
-    record: recordOf(summary, "", who, (i) => i.forYou.map(forYouCard)),
+    record: recordOf(summary, "", who, (i) => i.assigned.map(assignedCard)),
     statusHtml,
     planHtml: null,
     seenAt,

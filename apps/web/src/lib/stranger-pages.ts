@@ -109,7 +109,10 @@ export function pagesEntrypoint(exports: unknown): PagesEntrypoint | null {
   if (typeof f !== "function") return null;
   return {
     fetch: async (request) => {
-      const out: unknown = await Reflect.apply(f, stub, [request]);
+      // A page's redirect (a write asks a stranger to sign in) is the browser's to follow.
+      const out: unknown = await Reflect.apply(f, stub, [
+        new Request(request, { redirect: "manual" }),
+      ]);
       if (!(out instanceof Response))
         throw new Error("Pages answered something other than a Response");
       return out;

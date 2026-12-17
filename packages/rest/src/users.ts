@@ -4,6 +4,7 @@
 // resolved on its owner's Account object. Repositories come from the owner's Tenant, which
 // answers only those the caller reaches.
 
+import { MAX_MERGED_SKIP } from "@githost/lib/page-skip";
 import {
   getAccount,
   setSiteAdmin,
@@ -15,7 +16,11 @@ import { accountsByIds, isAgentId } from "@githost/directory/read";
 import { orgShape } from "@githost/github-shapes/orgs";
 import { repoListShape } from "@githost/github-shapes/repos";
 import { textOrNull } from "@githost/github-shapes/time";
-import { fullUser, type Account } from "@githost/github-shapes/users";
+import {
+  fullUser,
+  type Account,
+  type AgentOwner,
+} from "@githost/github-shapes/users";
 import { repos as readRepos } from "@githost/repo/reads";
 import { invalid, text, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
@@ -33,13 +38,14 @@ import {
   cursorOf,
   emptyPage,
   keyOf,
-  limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
+  getViewer: 2,
   getUser: 5,
   userRepos: 2,
   accountRepos: 2,
@@ -95,7 +101,13 @@ export async function getUser(deps: Deps, login: string) {
   if (a.type === "Organization")
     return orgShape(
       deps.origin,
-      { id: a.id, login: a.login, name: view.name, createdAt: view.createdAt },
+      {
+        id: a.id,
+        login: a.login,
+        name: view.name,
+        description: view.bio,
+        createdAt: view.createdAt,
+      },
       // GitHub's /users/:org answers the org as anyone sees it, whoever asks.
       { member: false, role: null, baseRole: null },
     );
@@ -103,6 +115,32 @@ export async function getUser(deps: Deps, login: string) {
     id: a.id,
     login: a.login,
     type: "User",
+    ...profileOf(view),
+  });
+}
+
+/**
+ * `GET /user`: the caller, as GitHub's authenticated user (gh's first call): a person, or an agent
+ * (`owner/name`, type Bot) with its owner, as main answered it. 401 for no caller. Calls: auth's
+ * GET / at the caller's own Account (1), then an agent's owner from the directory (1).
+ */
+export async function getViewer(deps: Deps) {
+  const viewer = signedIn(deps);
+  const view = await getAccount(deps.auth, { accountId: viewer.accountId });
+  if (view.type === "Organization") throw notFound();
+  let owner: AgentOwner | undefined;
+  if (view.type === "Bot" && view.ownerId !== null) {
+    const o = (await accountsByIds(deps.directory, [view.ownerId])).get(
+      view.ownerId,
+    );
+    if (o === undefined) throw notFound();
+    owner = { login: o.login, type: o.type };
+  }
+  return fullUser(deps.origin, {
+    id: view.accountId,
+    login: view.login,
+    type: view.type,
+    owner,
     ...profileOf(view),
   });
 }
@@ -117,7 +155,7 @@ export async function userRepos(
   login: string,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof repoListShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = keyOf(q, "name");
   if (login.includes("/")) {
     const parts = splitAgentLogin(login);
@@ -125,7 +163,10 @@ export async function userRepos(
     await agentNamed(deps, parts.owner, parts.name);
     return emptyPage();
   }
-  return tenantRepoPage(deps, await accountNamed(deps, login), after, limit);
+  return tenantRepoPage(deps, await accountNamed(deps, login), after, {
+    limit,
+    skip,
+  });
 }
 
 /**
@@ -137,12 +178,13 @@ export async function accountRepos(
   deps: Deps,
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof repoListShape>>> {
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q, MAX_MERGED_SKIP);
   const after = keyOf(q, "reads");
   if (deps.viewer === undefined) return emptyPage();
   const answer = await readRepos(deps.reads, {
     cursor: after ?? null,
     limit,
+    skip,
   });
   const owners = await accountsByIds(
     deps.directory,

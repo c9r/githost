@@ -14,7 +14,7 @@ import RepoSide from "./repo/RepoSide.astro";
 import RepoStart from "./repo/RepoStart.astro";
 import Layout from "../layouts/Layout.astro";
 import type { CodeHomeData } from "../lib/code-home";
-import { archivePath, branchesPath, cloneUrl, refName, tagsPath } from "../lib/format";
+import { archivePath, branchesPath, cloneUrl, refName, shortRef, tagsPath } from "../lib/format";
 import { viewerCan } from "../lib/can";
 import { recentPushes } from "../lib/propose";
 import { proposedTips } from "../lib/repo/ref-log";
@@ -24,7 +24,7 @@ interface Props extends CodeHomeData {
   /** `?ref=`, if the page was asked for one. */
   asked: string | undefined;
 }
-const { name, asked, repo, openCount, refs, capped, log, openPulls, tree, latestList, entryCommits, readme } = Astro.props;
+const { name, asked, repo, openCount, refs, capped, log, openPulls, added, tree, latestList, entryCommits, readme } = Astro.props;
 const { me } = Astro.locals;
 const ref = asked ?? repo.defaultBranch ?? "";
 const latest = latestList?.[0] ?? null;
@@ -43,7 +43,7 @@ const pushes = viewerCan(repo, "contents:write") ? recentPushes(me?.name, log, p
       ) : (
         <>
           <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
-          <RefBar repo={name} current={current} ref={ref} branches={branches.map((b) => refName(b.name))} tags={tags.map((t) => refName(t.name))} defaultBranch={repo.defaultBranch} href={(r) => `${Astro.url.pathname}?${new URLSearchParams({ ref: r })}`} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped}>
+          <RefBar repo={name} current={current} ref={ref} branches={branches.map((b) => refName(b.name))} tags={tags.map((t) => shortRef(t.name))} defaultBranch={repo.defaultBranch} href={(r) => `${Astro.url.pathname}?${new URLSearchParams({ ref: r })}`} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped}>
             <CloneMenu url={url} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
           </RefBar>
           <FileList repo={name} ref={ref} entries={tree.entries} latest={latest} commits={entryCommits} />
@@ -52,7 +52,7 @@ const pushes = viewerCan(repo, "contents:write") ? recentPushes(me?.name, log, p
       )}
     </div>
     <aside class="stack-lg" aria-label="About this repository">
-      <RepoSide name={name} repo={repo} refs={refs} capped={capped} log={log} openPulls={openPulls} />
+      <RepoSide name={name} repo={repo} refs={refs} capped={capped} log={log} openPulls={openPulls} added={added} />
     </aside>
   </div>
 </Layout>

@@ -16,9 +16,27 @@ import migration0009 from "../../migrations/ci/0009-logs-zip.sql";
 import migration0010 from "../../migrations/ci/0010-dispatch-attempts.sql";
 import migration0011 from "../../migrations/ci/0011-log-retention.sql";
 import migration0012 from "../../migrations/ci/0012-annotations.sql";
+import migration0013 from "../../migrations/ci/0013-log-parts.sql";
+import migration0014 from "../../migrations/ci/0014-concurrency.sql";
+import migration0015 from "../../migrations/ci/0015-secrets.sql";
+import migration0016 from "../../migrations/ci/0016-caches.sql";
+import migration0017 from "../../migrations/ci/0017-artifacts.sql";
+import migration0018 from "../../migrations/ci/0018-placeholders.sql";
+import migration0019 from "../../migrations/ci/0019-dispatch-watch.sql";
+import migration0020 from "../../migrations/ci/0020-group-dispatches.sql";
+import migration0021 from "../../migrations/ci/0021-dispatch-commit.sql";
+import migration0022 from "../../migrations/ci/0022-job-rates.sql";
+import migration0023 from "../../migrations/ci/0023-default-events.sql";
+import migration0024 from "../../migrations/ci/0024-workflow-asks.sql";
+import migration0025 from "../../migrations/ci/0025-annotations-gone.sql";
+import migration0026 from "../../migrations/ci/0026-jobs-apart.sql";
+import migration0027 from "../../migrations/ci/0027-pull-target.sql";
+import migration0028 from "../../migrations/ci/0028-carried-logs.sql";
 import type * as Merge from "../merge/merge.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
+import type * as Plans from "./ci-plans.ts";
 
 const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 1, name: "checks", sql: migration0001 },
@@ -38,6 +56,22 @@ const ciMigrations: readonly Migration[] = [
   },
   { aspect: "ci", version: 11, name: "log-retention", sql: migration0011 },
   { aspect: "ci", version: 12, name: "annotations", sql: migration0012 },
+  { aspect: "ci", version: 13, name: "log-parts", sql: migration0013 },
+  { aspect: "ci", version: 14, name: "concurrency", sql: migration0014 },
+  { aspect: "ci", version: 15, name: "secrets", sql: migration0015 },
+  { aspect: "ci", version: 16, name: "caches", sql: migration0016 },
+  { aspect: "ci", version: 17, name: "artifacts", sql: migration0017 },
+  { aspect: "ci", version: 18, name: "placeholders", sql: migration0018 },
+  { aspect: "ci", version: 19, name: "dispatch-watch", sql: migration0019 },
+  { aspect: "ci", version: 20, name: "group-dispatches", sql: migration0020 },
+  { aspect: "ci", version: 21, name: "dispatch-commit", sql: migration0021 },
+  { aspect: "ci", version: 22, name: "job-rates", sql: migration0022 },
+  { aspect: "ci", version: 23, name: "default-events", sql: migration0023 },
+  { aspect: "ci", version: 24, name: "workflow-asks", sql: migration0024 },
+  { aspect: "ci", version: 25, name: "annotations-gone", sql: migration0025 },
+  { aspect: "ci", version: 26, name: "jobs-apart", sql: migration0026 },
+  { aspect: "ci", version: 27, name: "pull-target", sql: migration0027 },
+  { aspect: "ci", version: 28, name: "carried-logs", sql: migration0028 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -100,8 +134,16 @@ type CheckRow = {
   readonly logBytes: number | null;
   readonly logAt: number | null;
   readonly logGoneAt: number | null;
+  readonly annotationsAt: number | null;
+  readonly annotationsGoneAt: number | null;
+  readonly logParts: number;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
+  readonly summaryBytes: number | null;
+  readonly phase: Plans.Phase | null;
+  readonly tries: number | null;
+  readonly startError: string | null;
+  readonly held: number | null;
 };
 
 const CHECK_COLUMNS =
@@ -113,11 +155,19 @@ const CHECK_COLUMNS =
   "c.output_title AS outputTitle, c.output_summary AS outputSummary, c.output_text AS outputText, " +
   "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
   "c.created_at AS createdAt, c.updated_at AS updatedAt, c.log_bytes AS logBytes, c.log_at AS logAt, " +
-  "c.log_gone_at AS logGoneAt, w.name AS workflowName, r.event AS runEvent";
+  "c.annotations_at AS annotationsAt, c.annotations_gone_at AS annotationsGoneAt, " +
+  "c.log_gone_at AS logGoneAt, c.log_parts AS logParts, w.name AS workflowName, r.event AS runEvent, " +
+  "(SELECT s.bytes FROM ci_summaries s WHERE s.job_id = c.check_id) AS summaryBytes, " +
+  "p.phase AS phase, p.tries AS tries, p.error AS startError, " +
+  "(SELECT n.held FROM ci_plans n WHERE n.run_id = p.run_id) AS held";
 
-/** A job's run and workflow, for its workflowName and runEvent (null for an app's check run). */
+/**
+ * A job's run and workflow, for its workflowName and runEvent (null for an app's check run), and while
+ * it's queued its plan, for what it waits for.
+ */
 const CHECK_RUN_JOIN =
-  " LEFT JOIN ci_runs r ON r.run_id = c.run_id LEFT JOIN ci_workflows w ON w.workflow_id = r.workflow_id";
+  " LEFT JOIN ci_runs r ON r.run_id = c.run_id LEFT JOIN ci_workflows w ON w.workflow_id = r.workflow_id" +
+  " LEFT JOIN ci_job_plans p ON p.job_id = c.check_id AND c.status = 'queued'";
 
 const strings = (json: string | null): string[] => {
   const v: unknown = json === null ? [] : JSON.parse(json);
@@ -130,6 +180,29 @@ const steps = (json: string | null): Ci.Step[] => {
   const v: unknown = json === null ? [] : JSON.parse(json);
   return Array.isArray(v) ? (v as Ci.Step[]) : [];
 };
+
+/** What a queued job's plan says it waits for: null without one, and once it runs. */
+function waitOf(r: CheckRow): Ci.Wait | null {
+  const on = (what: Ci.Wait["for"]): Ci.Wait => ({
+    for: what,
+    tries: r.tries ?? 0,
+    error: r.startError,
+  });
+  switch (r.phase) {
+    case "waiting":
+      return on(r.held === 1 ? "group" : "jobs");
+    case "group":
+    case "place":
+      return on(r.phase);
+    case "starting":
+      return on("start");
+    case "running":
+    case "stopping":
+    case "over":
+    case null:
+      return null;
+  }
+}
 
 /** A check's row as its value, its log's state under the retention `retentionMs` (retentionMs(sql)). */
 function fromCheckRow(
@@ -165,10 +238,13 @@ function fromCheckRow(
       annotations: r.annotations,
       annotationsDropped: r.annotationsDropped,
     },
-    ...logOf(r.logAt, r.logGoneAt, retentionMs, Date.now()),
+    ...liveOf(logOf(r.logAt, r.logGoneAt, retentionMs, Date.now()), r.logParts),
+    annotationsExpiredAt: annotationsExpired(r, retentionMs, Date.now()),
+    logParts: r.logParts,
     workflowName: r.workflowName,
     runEvent: r.runEvent,
-    summaryBytes: null,
+    summaryBytes: r.summaryBytes,
+    waitsFor: waitOf(r),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
@@ -206,6 +282,23 @@ function setRetentionDays(sql: SqlStorage, days: number): void {
   );
 }
 
+/** Whether an admin has allowed pull_request_target (ci_pull_target); not until one has. */
+function selectPullTargetAllowed(sql: SqlStorage): boolean {
+  const row = sql
+    .exec<{ allowed: number }>(
+      "SELECT allowed FROM ci_pull_target WHERE id = 1",
+    )
+    .toArray()[0];
+  return row !== undefined && row.allowed !== 0;
+}
+
+function setPullTargetAllowed(sql: SqlStorage, allowed: boolean): void {
+  sql.exec(
+    "INSERT INTO ci_pull_target (id, allowed) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET allowed = excluded.allowed",
+    allowed ? 1 : 0,
+  );
+}
+
 /** A job's log as its row says: stored until it expires, or none yet. */
 interface CheckLog {
   readonly log: Ci.CheckVal["log"];
@@ -228,6 +321,69 @@ function logOf(
   if (goneAt !== null)
     return { log: "expired", logExpiresAt: Math.min(expires, goneAt) };
   return { log: expires <= now ? "expired" : "stored", logExpiresAt: expires };
+}
+
+/**
+ * When a check run's annotations expired, under the retention as it is now, as its log does; null
+ * while they haven't, or when it has none.
+ */
+function annotationsExpired(
+  r: Pick<
+    CheckRow,
+    "annotations" | "annotationsAt" | "annotationsGoneAt" | "createdAt"
+  >,
+  retentionMs: number,
+  now: number,
+): number | null {
+  if (r.annotations === 0) return null;
+  const expires = (r.annotationsAt ?? r.createdAt) + retentionMs;
+  const at = Math.min(expires, r.annotationsGoneAt ?? Infinity);
+  return at <= now ? at : null;
+}
+
+/** Whether check run `c`'s annotations can still be read: binds the retention's cutoff. */
+const ANNOTATIONS_KEPT =
+  "c.annotations_gone_at IS NULL AND COALESCE(c.annotations_at, c.created_at) > ?";
+
+/**
+ * Delete expired annotations among the oldest `limit`, marking their check runs: how many went. One
+ * check run holds at most MAX_PER_CHECK, and the oldest stored come first, so ones that aren't due
+ * hold back those behind them for a retention at most after they last grew.
+ */
+function pruneAnnotations(sql: SqlStorage, now: number, limit: number): number {
+  const before = now - retentionMs(sql);
+  const due = sql
+    .exec<{ id: number; checkId: number }>(
+      "SELECT a.annotation_id AS id, a.check_id AS checkId FROM " +
+        "(SELECT annotation_id, check_id FROM ci_annotations ORDER BY annotation_id LIMIT ?) a " +
+        "JOIN ci_checks c ON c.check_id = a.check_id WHERE COALESCE(c.annotations_at, c.created_at) <= ?",
+      limit,
+      before,
+    )
+    .toArray();
+  if (due.length === 0) return 0;
+  sql.exec(
+    "UPDATE ci_checks SET annotations_gone_at = ? WHERE annotations_gone_at IS NULL AND check_id IN (SELECT value FROM json_each(?))",
+    now,
+    JSON.stringify([...new Set(due.map((r) => r.checkId))]),
+  );
+  sql.exec(
+    "DELETE FROM ci_annotations WHERE annotation_id IN (SELECT value FROM json_each(?))",
+    JSON.stringify(due.map((r) => r.id)),
+  );
+  return due.length;
+}
+
+/** Whether any annotation is stored, to expire in time. */
+function anyAnnotations(sql: SqlStorage): boolean {
+  return (
+    sql.exec("SELECT 1 FROM ci_annotations LIMIT 1").toArray().length === 1
+  );
+}
+
+/** No whole log yet, but parts uploaded: the log is live (read by its parts). */
+function liveOf(log: CheckLog, parts: number): CheckLog {
+  return log.log === "none" && parts > 0 ? { ...log, log: "live" } : log;
 }
 
 /** The suite of `creator` at `head`: its own, made on its first check there. */
@@ -261,7 +417,26 @@ function suiteFor(
     .one().suiteId;
 }
 
-/** Keep `(head, name)`'s newest check run and its rank. */
+/** Keep `(oid, context)`'s newest status and its rank. */
+function keepStatusLatest(
+  sql: SqlStorage,
+  oid: string,
+  context: string,
+  statusId: number,
+  rank: Rank,
+): void {
+  sql.exec(
+    "INSERT INTO ci_status_latest (oid, context, status_id, rank) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT (oid, context) DO UPDATE SET status_id = excluded.status_id, rank = excluded.rank " +
+      "WHERE excluded.status_id >= ci_status_latest.status_id",
+    ProvenanceSql.codeOf(sql, oid),
+    context,
+    statusId,
+    rank,
+  );
+}
+
+/** Keep `(head, name)`'s newest check run and its rank, filed at the code commit `head` stands for. */
 function keepCheckLatest(
   sql: SqlStorage,
   head: string,
@@ -273,7 +448,7 @@ function keepCheckLatest(
     "INSERT INTO ci_check_latest (head_oid, name, check_id, rank) VALUES (?, ?, ?, ?) " +
       "ON CONFLICT (head_oid, name) DO UPDATE SET check_id = excluded.check_id, rank = excluded.rank " +
       "WHERE excluded.check_id >= ci_check_latest.check_id",
-    head,
+    ProvenanceSql.codeOf(sql, head),
     name,
     checkId,
     rank,
@@ -367,6 +542,116 @@ function insertCheck(
   return made;
 }
 
+/**
+ * Check `check` is no longer its name's newest at its head: a re-run superseded the stand-in it was
+ * (`standIn`, the job key every stand-in has). The newest earlier one by its name is again, but never
+ * another stand-in whose run has moved on, which would say approval is still wanted.
+ */
+function withdrawLatest(
+  sql: SqlStorage,
+  check: Ci.CheckVal,
+  standIn: string,
+): void {
+  sql.exec(
+    "DELETE FROM ci_check_latest WHERE head_oid = ? AND name = ? AND check_id = ?",
+    ProvenanceSql.codeOf(sql, check.headOid),
+    check.name,
+    check.checkId,
+  );
+  const before = sql
+    .exec<{
+      checkId: number;
+      status: Ci.Status;
+      conclusion: Ci.Conclusion | null;
+    }>(
+      "SELECT c.check_id AS checkId, c.status, c.conclusion FROM ci_checks c LEFT JOIN ci_runs r ON r.run_id = c.run_id " +
+        "WHERE c.head_oid = ? AND c.name = ? AND c.check_id < ? " +
+        "AND NOT (c.job_key IS ? AND r.attempt > c.attempt) ORDER BY c.check_id DESC LIMIT 1",
+      check.headOid,
+      check.name,
+      check.checkId,
+      standIn,
+    )
+    .toArray()[0];
+  if (before !== undefined)
+    keepCheckLatest(
+      sql,
+      check.headOid,
+      check.name,
+      before.checkId,
+      checkRank(before.status, before.conclusion),
+    );
+}
+
+/**
+ * Job `job`, which stood for a matrix, is the first of its jobs now: its key and its name, under
+ * which it's the newest at its head.
+ */
+function renameJob(
+  sql: SqlStorage,
+  job: Ci.CheckVal,
+  to: { readonly key: string; readonly name: string },
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_checks SET job_key = ?, name = ?, version = version + 1, updated_at = ? WHERE check_id = ?",
+    to.key,
+    to.name,
+    now,
+    job.checkId,
+  );
+  if (to.name === job.name) return;
+  sql.exec(
+    "DELETE FROM ci_check_latest WHERE head_oid = ? AND name = ? AND check_id = ?",
+    ProvenanceSql.codeOf(sql, job.headOid),
+    job.name,
+    job.checkId,
+  );
+  // An earlier run's job by the old name is the newest by it again.
+  const before = sql
+    .exec<{
+      checkId: number;
+      status: Ci.Status;
+      conclusion: Ci.Conclusion | null;
+    }>(
+      "SELECT check_id AS checkId, status, conclusion FROM ci_checks WHERE head_oid = ? AND name = ? " +
+        "ORDER BY check_id DESC LIMIT 1",
+      job.headOid,
+      job.name,
+    )
+    .toArray()[0];
+  if (before !== undefined)
+    keepCheckLatest(
+      sql,
+      job.headOid,
+      job.name,
+      before.checkId,
+      checkRank(before.status, before.conclusion),
+    );
+  keepCheckLatest(
+    sql,
+    job.headOid,
+    to.name,
+    job.checkId,
+    checkRank(job.status, job.conclusion),
+  );
+}
+
+/** The keys job `jobId` waits on, once a matrix among them is worked out. */
+function setNeeds(
+  sql: SqlStorage,
+  jobId: number,
+  needs: readonly string[],
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_checks SET needs = ?, version = version + 1, updated_at = ? WHERE check_id = ?",
+    JSON.stringify(needs),
+    now,
+    jobId,
+  );
+}
+
 function selectCheck(
   sql: SqlStorage,
   repoId: number,
@@ -426,7 +711,7 @@ function updateCheck(
   sql.exec(
     "UPDATE ci_check_latest SET rank = ? WHERE head_oid = ? AND name = ? AND check_id = ?",
     checkRank(u.status, u.conclusion),
-    before.headOid,
+    ProvenanceSql.codeOf(sql, before.headOid),
     before.name,
     before.checkId,
   );
@@ -442,6 +727,7 @@ function selectChecksAt(
   head: Repo.Oid,
   after: string,
   limit: number,
+  skip = 0,
 ): Ci.CheckVal[] {
   const retention = retentionMs(sql);
   return sql
@@ -450,13 +736,33 @@ function selectChecksAt(
         CHECK_COLUMNS +
         " FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id" +
         CHECK_RUN_JOIN +
-        " WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ?",
-      head,
+        " WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ? OFFSET ?",
+      ProvenanceSql.codeOf(sql, head),
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromCheckRow(repoId, r, retention));
+}
+
+/** The most check runs a commit's count walks (countChecksAt). */
+const MAX_COUNTED_CHECKS = 5000;
+
+/**
+ * How many check runs count at `head` (the newest per name), up to MAX_COUNTED_CHECKS: one walk of
+ * ci_check_latest's primary key, bounded whatever the commit holds. Reported runs are capped at
+ * 1000 a commit (ci-ops.ts) and a workflow's jobs by its run, so the cap isn't reached in
+ * practice; past it the count says MAX_COUNTED_CHECKS.
+ */
+function countChecksAt(sql: SqlStorage, head: Repo.Oid): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_check_latest WHERE head_oid = ? LIMIT ?)",
+      ProvenanceSql.codeOf(sql, head),
+      MAX_COUNTED_CHECKS,
+    )
+    .one().n;
 }
 
 /**
@@ -481,7 +787,7 @@ function selectChecksByState(
         CHECK_RUN_JOIN +
         " WHERE l.head_oid = ?1 AND (l.rank > ?2 OR (l.rank = ?2 AND l.name > ?3)) " +
         "ORDER BY l.rank, l.name LIMIT ?4",
-      head,
+      ProvenanceSql.codeOf(sql, head),
       rank,
       name,
       limit,
@@ -507,7 +813,7 @@ function commitStates(
             "SELECT rank, COUNT(*) AS n FROM ci_check_latest WHERE head_oid = ?1 GROUP BY rank " +
             "UNION ALL SELECT rank, COUNT(*) AS n FROM ci_status_latest WHERE oid = ?1 GROUP BY rank" +
             ") GROUP BY rank",
-          oid,
+          ProvenanceSql.codeOf(sql, oid),
         )
         .toArray()
         .map((r) => [r.rank, r.n] as const),
@@ -591,14 +897,7 @@ function insertStatus(
       now,
     )
     .one();
-  sql.exec(
-    "INSERT INTO ci_status_latest (oid, context, status_id, rank) VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT (oid, context) DO UPDATE SET status_id = excluded.status_id, rank = excluded.rank",
-    s.oid,
-    s.context,
-    row.statusId,
-    statusRank(s.state),
-  );
+  keepStatusLatest(sql, s.oid, s.context, row.statusId, statusRank(s.state));
   return fromStatusRow(repoId, row);
 }
 
@@ -616,9 +915,52 @@ function selectStatusesAt(
         STATUS_COLUMNS +
         " FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id" +
         " WHERE l.oid = ? AND l.context > ? ORDER BY l.context LIMIT ?",
-      oid,
+      ProvenanceSql.codeOf(sql, oid),
       after,
       limit,
+    )
+    .toArray()
+    .map((r) => fromStatusRow(repoId, r));
+}
+
+function selectStatus(
+  sql: SqlStorage,
+  repoId: number,
+  statusId: number,
+): Ci.StatusVal | undefined {
+  const row = sql
+    .exec<StatusRow>(
+      "SELECT " + STATUS_COLUMNS + " FROM ci_statuses s WHERE s.status_id = ?",
+      statusId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromStatusRow(repoId, row);
+}
+
+/**
+ * Every status posted at `oid`, newest first (GitHub's list), before status `before` (0: from the
+ * newest), at most `limit`. One range of ci_statuses_oid, sorted: a commit holds at most
+ * MAX_STATUSES_PER_COMMIT (ci-ops.ts).
+ */
+function selectStatusHistory(
+  sql: SqlStorage,
+  repoId: number,
+  oid: Repo.Oid,
+  before: number,
+  limit: number,
+  skip = 0,
+): Ci.StatusVal[] {
+  return sql
+    .exec<StatusRow>(
+      "SELECT " +
+        STATUS_COLUMNS +
+        " FROM ci_statuses s WHERE s.oid IN (?1, ?5) AND (?2 = 0 OR s.status_id < ?2)" +
+        " ORDER BY s.status_id DESC LIMIT ?3 OFFSET ?4",
+      oid,
+      before,
+      limit,
+      skip,
+      ProvenanceSql.codeOf(sql, oid),
     )
     .toArray()
     .map((r) => fromStatusRow(repoId, r));
@@ -634,13 +976,14 @@ function combinedStatus(
   repoId: number,
   oid: Repo.Oid,
 ): Ci.CombinedStatus {
+  const code = ProvenanceSql.codeOf(sql, oid);
   const rows = sql
     .exec<StatusRow>(
       "SELECT " +
         STATUS_COLUMNS +
         " FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id" +
         " WHERE l.oid = ? ORDER BY l.rank, l.context LIMIT ?",
-      oid,
+      code,
       MAX_COMBINED,
     )
     .toArray();
@@ -648,7 +991,7 @@ function combinedStatus(
   const { worst, total } = sql
     .exec<{ worst: number | null; total: number }>(
       "SELECT MIN(rank) AS worst, count(*) AS total FROM ci_status_latest WHERE oid = ?",
-      oid,
+      code,
     )
     .one();
   const state: Ci.StatusState =
@@ -687,12 +1030,13 @@ function selectRollup(
   cursor: RollupCursor | null,
   limit: number,
 ): Ci.Rollup {
+  const code = ProvenanceSql.codeOf(sql, oid);
   const checkCounts = sql
     .exec<{ status: Ci.Status; conclusion: Ci.Conclusion | null; n: number }>(
       "SELECT c.status AS status, c.conclusion AS conclusion, COUNT(*) AS n FROM ci_check_latest l " +
         "JOIN ci_checks c ON c.check_id = l.check_id WHERE l.head_oid = ? " +
         "GROUP BY c.status, c.conclusion ORDER BY c.status, c.conclusion",
-      oid,
+      code,
     )
     .toArray()
     .map((r): Ci.CheckCount => ({
@@ -705,7 +1049,7 @@ function selectRollup(
       "SELECT s.state AS state, COUNT(*) AS n FROM ci_status_latest l " +
         "JOIN ci_statuses s ON s.status_id = l.status_id WHERE l.oid = ? " +
         "GROUP BY s.state ORDER BY s.state",
-      oid,
+      code,
     )
     .toArray()
     .map((r): Ci.StatusCount => ({ state: r.state, count: r.n }));
@@ -759,17 +1103,22 @@ function selectRollup(
  */
 function runnerState(
   sql: SqlStorage,
+  /** The commit `at` stands for: where its checks are filed. */
   head: Repo.Oid,
+  /** The commit asked about: its own jobs count, whatever was posted under their name since. */
+  at: Repo.Oid,
   context: string,
 ): Merge.CheckState["state"] {
   const job = sql
     .exec<{ status: Ci.Status; conclusion: Ci.Conclusion | null }>(
       "SELECT c.status, c.conclusion FROM ci_checks c JOIN ci_runs r " +
         "ON r.run_id = c.run_id AND r.attempt = c.attempt " +
-        "WHERE c.head_oid = ?1 AND c.name = ?2 AND c.kind = 'job' " +
+        "WHERE (c.head_oid IN (?1, ?3) OR c.check_id = (SELECT check_id FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2)) " +
+        "AND c.name = ?2 AND c.kind = 'job' " +
         "ORDER BY c.check_id DESC LIMIT 1",
       head,
       context,
+      at,
     )
     .toArray()[0];
   if (job !== undefined)
@@ -785,6 +1134,46 @@ function runnerState(
   return report.length > 0 ? "reported" : "pending";
 }
 
+/** What reported a failing context: a check run (a job's has its run), else a status; and its URL. */
+type FailingReport = {
+  readonly checkId: number | null;
+  readonly runId: number | null;
+  readonly url: string | null;
+};
+
+/**
+ * What reports `context` failing at `head`: its failing check run, then its failing status. Two
+ * primary-key probes and their rows.
+ */
+function failingReports(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  context: string,
+): FailingReport[] {
+  return sql
+    .exec<FailingReport>(
+      "SELECT c.check_id AS checkId, c.run_id AS runId, c.details_url AS url FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
+        "WHERE l.head_oid = ?1 AND l.name = ?2 AND l.rank = 0 " +
+        "UNION ALL SELECT NULL AS checkId, NULL AS runId, s.target_url AS url FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id " +
+        "WHERE l.oid = ?1 AND l.context = ?2 AND l.rank = 0",
+      ProvenanceSql.codeOf(sql, head),
+      context,
+    )
+    .toArray();
+}
+
+/** Where a failing `context` at `head` says to look (failingReports): the first URL, or null. */
+function failingLink(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  context: string,
+): string | null {
+  const row = failingReports(sql, head, context).find(
+    (r) => r.url !== null && r.url !== "",
+  );
+  return row?.url ?? null;
+}
+
 /**
  * The states the merge gate reads at `head`: each of `required` (as main's gate read it: passing
  * when its check run or its status passes, else pending while either runs or neither reported,
@@ -798,6 +1187,7 @@ function checkStates(
   required: readonly string[],
   runner: readonly string[],
 ): Merge.CheckState[] {
+  const code = ProvenanceSql.codeOf(sql, head);
   const out: Merge.CheckState[] = [];
   const seen = new Set<string>();
   const byRunner = new Set(runner);
@@ -805,14 +1195,14 @@ function checkStates(
     if (seen.has(context)) continue;
     seen.add(context);
     if (byRunner.has(context)) {
-      out.push({ context, state: runnerState(sql, head, context) });
+      out.push({ context, state: runnerState(sql, code, head, context) });
       continue;
     }
     const ranks = sql
       .exec<{ rank: number }>(
         "SELECT rank FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2 " +
           "UNION ALL SELECT rank FROM ci_status_latest WHERE oid = ?1 AND context = ?2",
-        head,
+        code,
         context,
       )
       .toArray()
@@ -830,7 +1220,7 @@ function checkStates(
         "UNION SELECT context FROM ci_status_latest s WHERE oid = ?1 AND rank = 0 " +
         "AND NOT EXISTS (SELECT 1 FROM ci_check_latest c WHERE c.head_oid = ?1 AND c.name = s.context AND c.rank > 0) " +
         "ORDER BY context LIMIT ?2",
-      head,
+      code,
       MAX_FAILING + required.length,
     )
     .toArray();
@@ -886,7 +1276,23 @@ function appendAnnotations(
   sql: SqlStorage,
   checkId: number,
   list: readonly Ci.AnnotationWrite[],
+  now: number,
 ): AnnotationCounts {
+  // Its earlier ones expired: these begin again, alone. A prune that stopped partway through the
+  // check run leaves some of the expired ones stored, and they go now rather than read again.
+  if (list.length > 0) {
+    sql.exec(
+      "DELETE FROM ci_annotations WHERE check_id = ? AND EXISTS " +
+        "(SELECT 1 FROM ci_checks WHERE check_id = ? AND annotations_gone_at IS NOT NULL)",
+      checkId,
+      checkId,
+    );
+    sql.exec(
+      "UPDATE ci_checks SET annotations_gone_at = NULL, annotations_dropped = 0, annotations = 0 " +
+        "WHERE check_id = ? AND annotations_gone_at IS NOT NULL",
+      checkId,
+    );
+  }
   const before = sql
     .exec<AnnotationCounts>(
       "SELECT annotations, annotations_dropped AS annotationsDropped FROM ci_checks WHERE check_id = ?",
@@ -912,10 +1318,13 @@ function appendAnnotations(
     );
   return sql
     .exec<AnnotationCounts>(
-      "UPDATE ci_checks SET annotations = annotations + ?, annotations_dropped = annotations_dropped + ? " +
+      "UPDATE ci_checks SET annotations = annotations + ?, annotations_dropped = annotations_dropped + ?, " +
+        "annotations_at = CASE WHEN ? > 0 THEN ? ELSE annotations_at END " +
         "WHERE check_id = ? RETURNING annotations, annotations_dropped AS annotationsDropped",
       keep.length,
       list.length - keep.length,
+      keep.length,
+      now,
       checkId,
     )
     .one();
@@ -928,15 +1337,17 @@ function selectAnnotations(
   checkId: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Ci.AnnotationVal[] {
   return sql
     .exec<AnnotationRow>(
       "SELECT " +
         ANNOTATION_COLUMNS +
-        " FROM ci_annotations a WHERE a.check_id = ? AND a.annotation_id > ? ORDER BY a.annotation_id LIMIT ?",
+        " FROM ci_annotations a WHERE a.check_id = ? AND a.annotation_id > ? ORDER BY a.annotation_id LIMIT ? OFFSET ?",
       checkId,
       after,
       limit,
+      skip,
     )
     .toArray()
     .map((r) => fromAnnotationRow(repoId, r));
@@ -953,7 +1364,7 @@ type CommitAnnotationRow = AnnotationRow & {
  * The annotations of `oid`'s newest check run per name (ci_check_latest), only `path`'s when given:
  * at most MAX_FOR_SHA, walked by name and then as made (ci_check_latest's key, then
  * ci_annotations_check or ci_annotations_path, so the LIMIT stops the walk), answered by path and
- * line. The counts are summed over the same newest check runs' rows.
+ * line. The counts are summed over the same newest check runs' rows. Expired ones are in neither.
  */
 function selectCommitAnnotations(
   sql: SqlStorage,
@@ -961,6 +1372,8 @@ function selectCommitAnnotations(
   oid: Repo.Oid,
   path: string | undefined,
 ): Ci.CommitAnnotations {
+  const code = ProvenanceSql.codeOf(sql, oid);
+  const kept = Date.now() - retentionMs(sql);
   const rows = sql
     .exec<CommitAnnotationRow>(
       "SELECT " +
@@ -968,18 +1381,21 @@ function selectCommitAnnotations(
         ", c.name AS checkName, c.kind AS kind, c.run_id AS runId, c.conclusion AS conclusion " +
         "FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
         "JOIN ci_annotations a ON a.check_id = l.check_id " +
-        "WHERE l.head_oid = ?" +
+        "WHERE l.head_oid = ? AND " +
+        ANNOTATIONS_KEPT +
         (path === undefined ? "" : " AND a.path = ?") +
         " ORDER BY l.name, a.annotation_id LIMIT ?",
-      ...(path === undefined ? [oid] : [oid, path]),
+      ...(path === undefined ? [code, kept] : [code, kept, path]),
       MAX_FOR_SHA,
     )
     .toArray();
   const { total, dropped } = sql
     .exec<{ total: number; dropped: number }>(
       "SELECT COALESCE(SUM(c.annotations), 0) AS total, COALESCE(SUM(c.annotations_dropped), 0) AS dropped " +
-        "FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id WHERE l.head_oid = ?",
-      oid,
+        "FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id WHERE l.head_oid = ? AND " +
+        ANNOTATIONS_KEPT,
+      code,
+      kept,
     )
     .one();
   const items = rows
@@ -1013,7 +1429,217 @@ export type {
   JobPlace,
   RollupCursor,
 };
+/**
+ * A suite's conclusion from its checks', GitHub's precedence: the first of these any check
+ * concluded, else success (a suite of skipped and neutral checks reads success, as GitHub's does
+ * once one passed; one of skipped checks only reads skipped).
+ */
+const SUITE_PRECEDENCE: readonly Ci.Conclusion[] = [
+  "action_required",
+  "startup_failure",
+  "cancelled",
+  "timed_out",
+  "failure",
+  "stale",
+];
+
+type SuiteRow = {
+  readonly suiteId: number;
+  readonly headOid: string;
+  readonly headBranch: string | null;
+  readonly creatorId: number;
+  readonly creatorOwnerId: number | null;
+  readonly runId: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly checks: number;
+  readonly open: number;
+  readonly running: number;
+  readonly conclusions: string | null;
+};
+
+function fromSuiteRow(repoId: number, r: SuiteRow): Ci.SuiteVal {
+  const seen = new Set(
+    (r.conclusions ?? "").split(",").filter((c) => c !== ""),
+  );
+  const status: Ci.Status =
+    r.checks === 0 || r.open > 0
+      ? r.running > 0
+        ? "in_progress"
+        : "queued"
+      : "completed";
+  const conclusion: Ci.Conclusion | null =
+    status !== "completed"
+      ? null
+      : (SUITE_PRECEDENCE.find((c) => seen.has(c)) ??
+        (seen.has("success") || seen.has("neutral")
+          ? "success"
+          : seen.has("skipped")
+            ? "skipped"
+            : "neutral"));
+  return {
+    repoId,
+    suiteId: r.suiteId,
+    headOid: r.headOid,
+    headBranch: r.headBranch,
+    creator: { accountId: r.creatorId, ownerId: r.creatorOwnerId },
+    runId: r.runId,
+    status,
+    conclusion,
+    checks: r.checks,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+  };
+}
+
+/**
+ * A suite's columns and its checks' counts, the newest per name only (ci_check_latest), as GitHub's
+ * latest_check_runs_count: one group over ci_checks_suite's range per suite.
+ */
+const SUITE_SELECT =
+  "SELECT s.suite_id AS suiteId, s.head_oid AS headOid, s.head_branch AS headBranch, " +
+  "s.creator_id AS creatorId, s.creator_owner_id AS creatorOwnerId, s.run_id AS runId, " +
+  "s.created_at AS createdAt, s.updated_at AS updatedAt, COUNT(c.check_id) AS checks, " +
+  "COALESCE(SUM(c.status != 'completed'), 0) AS open, COALESCE(SUM(c.status = 'in_progress'), 0) AS running, " +
+  "group_concat(DISTINCT c.conclusion) AS conclusions " +
+  "FROM ci_suites s LEFT JOIN (ci_checks c JOIN ci_check_latest l ON l.check_id = c.check_id) " +
+  "ON c.suite_id = s.suite_id ";
+
+/** Suite `suiteId`, with its status, conclusion and check count from its checks; undefined if none. */
+function selectSuite(
+  sql: SqlStorage,
+  repoId: number,
+  suiteId: number,
+): Ci.SuiteVal | undefined {
+  const row = sql
+    .exec<SuiteRow>(
+      SUITE_SELECT + "WHERE s.suite_id = ? GROUP BY s.suite_id",
+      suiteId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromSuiteRow(repoId, row);
+}
+
+/** Most suites one commit's read answers (GitHub's page). */
+const MAX_COMMIT_SUITES = 100;
+
+/** The suites at commit `oid`, oldest first, at most MAX_COMMIT_SUITES (ci_suites_head's range). */
+function selectCommitSuites(
+  sql: SqlStorage,
+  repoId: number,
+  oid: Repo.Oid,
+): Ci.SuiteVal[] {
+  return sql
+    .exec<SuiteRow>(
+      SUITE_SELECT +
+        "WHERE s.head_oid IN (?, ?) GROUP BY s.suite_id ORDER BY s.suite_id LIMIT ?",
+      oid,
+      ProvenanceSql.codeOf(sql, oid),
+      MAX_COMMIT_SUITES,
+    )
+    .toArray()
+    .map((r) => fromSuiteRow(repoId, r));
+}
+
+/** Most check runs one page of a suite's answers (GitHub's page). */
+const MAX_SUITE_CHECKS_PAGE = 100;
+
+/**
+ * Suite `suiteId`'s check runs after check `after`, oldest first: every one (`latest` false), or only
+ * those that count at their commit, the newest per name (ci_check_latest, as the suite's count is
+ * taken). One walk of ci_checks_suite's range, each row checked on ci_check_latest's key.
+ */
+function selectSuiteChecks(
+  sql: SqlStorage,
+  repoId: number,
+  suiteId: number,
+  latest: boolean,
+  after: number,
+  limit: number,
+  skip = 0,
+): Ci.CheckVal[] {
+  const retention = retentionMs(sql);
+  return sql
+    .exec<CheckRow>(
+      "SELECT " +
+        CHECK_COLUMNS +
+        " FROM ci_checks c" +
+        CHECK_RUN_JOIN +
+        " WHERE c.suite_id = ? AND c.check_id > ?" +
+        (latest
+          ? " AND EXISTS (SELECT 1 FROM ci_check_latest l WHERE l.head_oid = " +
+            ProvenanceSql.codeSql("c.head_oid") +
+            " AND l.name = c.name AND l.check_id = c.check_id)"
+          : "") +
+        " ORDER BY c.check_id LIMIT ? OFFSET ?",
+      suiteId,
+      after,
+      limit,
+      skip,
+    )
+    .toArray()
+    .map((r) => fromCheckRow(repoId, r, retention));
+}
+
+/** How many check runs suite `suiteId` holds, up to MAX_COUNTED_CHECKS: one walk of ci_checks_suite. */
+function countSuiteChecks(sql: SqlStorage, suiteId: number): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_checks WHERE suite_id = ? LIMIT ?)",
+      suiteId,
+      MAX_COUNTED_CHECKS,
+    )
+    .one().n;
+}
+
+/**
+ * What counts at each commit, built again from the check runs and statuses a restore brought: an
+ * export leaves ci_check_latest and ci_status_latest out as derived. Into empty tables.
+ */
+function rebuildLatest(sql: SqlStorage): void {
+  // MAX's row gives the other columns, which SQLite promises for a lone MAX.
+  for (const c of sql
+    .exec<{
+      head: string;
+      name: string;
+      checkId: number;
+      status: Ci.Status;
+      conclusion: Ci.Conclusion | null;
+    }>(
+      "SELECT head_oid AS head, name, MAX(check_id) AS checkId, status, conclusion FROM ci_checks GROUP BY head_oid, name",
+    )
+    // Read whole first: a cursor isn't written under.
+    .toArray())
+    keepCheckLatest(
+      sql,
+      c.head,
+      c.name,
+      c.checkId,
+      checkRank(c.status, c.conclusion),
+    );
+  for (const s of sql
+    .exec<{
+      oid: string;
+      context: string;
+      statusId: number;
+      state: Ci.StatusState;
+    }>(
+      "SELECT oid, context, MAX(status_id) AS statusId, state FROM ci_statuses GROUP BY oid, context",
+    )
+    .toArray())
+    keepStatusLatest(sql, s.oid, s.context, s.statusId, statusRank(s.state));
+}
+
 export {
+  rebuildLatest,
+  countSuiteChecks,
+  failingLink,
+  failingReports,
+  selectCommitSuites,
+  selectSuiteChecks,
+  MAX_SUITE_CHECKS_PAGE,
+  selectSuite,
+  MAX_COMMIT_SUITES,
   DAY_MS,
   DEFAULT_RETENTION_DAYS,
   MIN_RETENTION_DAYS,
@@ -1023,6 +1649,8 @@ export {
   retentionMs,
   selectRetentionDays,
   setRetentionDays,
+  selectPullTargetAllowed,
+  setPullTargetAllowed,
   CHECK_COLUMNS,
   CHECK_RUN_JOIN,
   fromCheckRow,
@@ -1030,13 +1658,20 @@ export {
   MAX_FAILING,
   checkRank,
   insertCheck,
+  renameJob,
+  withdrawLatest,
   selectCheck,
+  setNeeds,
   updateCheck,
   selectChecksAt,
   selectChecksByState,
+  countChecksAt,
+  MAX_COUNTED_CHECKS,
   commitStates,
   MAX_COMBINED,
   insertStatus,
+  selectStatus,
+  selectStatusHistory,
   selectStatusesAt,
   combinedStatus,
   checkStates,
@@ -1045,6 +1680,8 @@ export {
   MAX_PER_CHECK,
   MAX_FOR_SHA,
   appendAnnotations,
+  pruneAnnotations,
+  anyAnnotations,
   selectAnnotations,
   selectCommitAnnotations,
 };

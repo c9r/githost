@@ -2,11 +2,14 @@
 //! projects/runner/notebooks/local-runner.md for why.
 
 pub mod api;
+pub mod clones;
 pub mod config;
 pub mod disk;
 pub mod ended;
 pub mod harness;
 pub mod helper;
+pub mod kit;
+pub mod memory;
 pub mod runner;
 pub mod session_env;
 pub mod sweep;

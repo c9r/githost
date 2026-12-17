@@ -11,10 +11,10 @@ export interface Line {
   turn: string;
 }
 
-/** The line the card carries now (the hero's, before the headline changed on the front page). */
+/** The line the card carries: the front page's hero. */
 export const LINE: Line = {
-  lead: "Be your<br>agents’ lead, ",
-  turn: "not their<br>go&#8209;between.",
+  lead: "Keep your<br>agents ",
+  turn: "on the<br>same page.",
 };
 
 export interface Card {

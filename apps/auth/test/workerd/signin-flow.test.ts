@@ -24,7 +24,7 @@ import { sha256b64url } from "../../src/signin/seal.ts";
 import { fixtureCode } from "../fake-github.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
-import { makeWorld, send } from "./replay.ts";
+import { makeWorld, rawToken, send } from "./replay.ts";
 
 const ORIGIN = "http://127.0.0.1:8787";
 const CLAIM_CODE = "fixture-claim-code-0123456789-abcdef";
@@ -32,12 +32,18 @@ const CLAIM_CODE = "fixture-claim-code-0123456789-abcdef";
 /** A browser's cookie jar: what auth set, by name. */
 class Jar {
   readonly cookies = new Map<string, string>();
+  /** Each cookie's Path, as last set: where the browser would send it. */
+  readonly paths = new Map<string, string>();
+  /** Each cookie's Max-Age, in seconds, as last set. */
+  readonly maxAges = new Map<string, number>();
   take(response: Response): void {
     for (const line of response.headers.getSetCookie()) {
       const [pair = ""] = line.split(";");
       const at = pair.indexOf("=");
       const name = pair.slice(0, at);
       const value = pair.slice(at + 1);
+      this.paths.set(name, /; Path=([^;]*)/.exec(line)?.[1] ?? "");
+      this.maxAges.set(name, Number(/; Max-Age=(\d+)/.exec(line)?.[1] ?? "0"));
       if (/Max-Age=0/.test(line) || value === "") this.cookies.delete(name);
       else this.cookies.set(name, value);
     }
@@ -157,6 +163,10 @@ describe("signing in with GitHub", () => {
     expect(done).toEqual({ status: 303, location: "/dashboard" });
     expect(jar.cookies.has("githost_signin")).toBe(false);
     expect(await sessionWorks(jar)).toBe(true);
+    // The session slides with use, so the browser keeps its cookie as long as it will.
+    expect(jar.maxAges.get("githost_session")).toBe(
+      Credential.SESSION_COOKIE_S,
+    );
   });
 
   it("refuses a callback whose state isn't the flow's, and a start from another site", async () => {
@@ -202,6 +212,26 @@ describe("signing in with GitHub", () => {
           reason: "invite",
           provider: "github",
           as: someone.email,
+        }).toString(),
+    );
+  });
+
+  it("refuses someone new whose email another person signs in with, even where anyone may join", async () => {
+    await seed(
+      "INSERT INTO settings (key, value) VALUES ('join', '\"open\"') " +
+        "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    );
+    const someone = newcomer();
+    const done = await signIn(
+      new Jar(),
+      fixtureCode(someone.id, someone.login, "mona@example.com"),
+    );
+    expect(done.location).toBe(
+      "/join/refused?" +
+        new URLSearchParams({
+          reason: "email_in_use",
+          provider: "github",
+          as: "mona@example.com",
         }).toString(),
     );
   });
@@ -253,6 +283,8 @@ describe("signing in with GitHub", () => {
         }).toString(),
     );
     expect(jar.cookies.has("githost_join")).toBe(true);
+    // Everywhere, so web's /join sees one is pending and shows the form.
+    expect(jar.paths.get("githost_join")).toBe("/");
     const joinCookie = jar.cookies.get("githost_join") ?? "";
 
     const bad = await browse(jar, "POST", "/signin/join", { login: "-no-" });
@@ -264,6 +296,8 @@ describe("signing in with GitHub", () => {
     });
     expect(joined).toEqual({ status: 303, location: "/dashboard" });
     expect(jar.cookies.has("githost_join")).toBe(false);
+    // Cleared where it was set: a browser keeps a cookie cleared at another path.
+    expect(jar.paths.get("githost_join")).toBe("/");
     expect(await sessionWorks(jar)).toBe(true);
 
     const row = await env.signin
@@ -311,6 +345,53 @@ describe("signing in with GitHub", () => {
       next: "/",
     });
     expect(theirs.location).toBe("/settings/sign-in?error=linked_other");
+  });
+
+  it("links nothing for a session a token opened: the identity would outlive the token", async () => {
+    const account = env.AccountDomain.getByName(
+      Account.objectName({ accountId: ACCOUNTS.person }),
+    );
+    const token = await rawToken("person", "personal", "person");
+    const opened = await account.fetch("https://auth/sessions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token },
+    });
+    expect(opened.status).toBe(201);
+    const { session } = await opened.json<{ session: string }>();
+    const stranger = newcomer();
+    const refused = "/settings/sign-in?error=token_session";
+
+    // At the start: it never reaches the provider.
+    const jar = new Jar();
+    jar.cookies.set("githost_session", session);
+    const started = await browse(jar, "POST", "/signin/github", {
+      intent: "link",
+    });
+    expect(started.location).toBe(refused);
+
+    // At the provider's answer: started signed in, then the browser's session is a token's.
+    const swapped = new Jar();
+    await signIn(swapped, fixtureCode(583231, "mona", "mona@example.com"));
+    const begun = await browse(swapped, "POST", "/signin/github", {
+      intent: "link",
+    });
+    const state = new URL(begun.location).searchParams.get("state") ?? "";
+    swapped.cookies.set("githost_session", session);
+    const answered = await browse(
+      swapped,
+      "GET",
+      "/signin/github/callback?" +
+        new URLSearchParams({
+          code: fixtureCode(stranger.id, stranger.login, null),
+          state,
+        }).toString(),
+    );
+    expect(answered.location).toBe(refused);
+    const linked = await env.signin
+      .prepare("SELECT account_id FROM identities WHERE subject = ?")
+      .bind(String(stranger.id))
+      .first();
+    expect(linked).toBe(null);
   });
 
   it("sends a link without a session to sign in first", async () => {

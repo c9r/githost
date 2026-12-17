@@ -16,14 +16,23 @@ import {
   REACTIONS,
   type Reaction,
 } from "@githost/github-shapes/issues";
-import type { Shaping } from "@githost/github-shapes/people";
+import { actor, repoApiUrl, type Shaping } from "@githost/github-shapes/people";
 import { simpleUser, type Account } from "@githost/github-shapes/users";
 import { iso } from "@githost/github-shapes/time";
 import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Issues from "@githost/repo/issues";
 import type { Deps } from "./deps.ts";
-import { invalid, oneOf, text, texts, type Body } from "./body.ts";
-import { namesOf, notFound, writeNames } from "./names.ts";
+import { count, flag, invalid, oneOf, text, texts, type Body } from "./body.ts";
+import { namesOf, notFound, repoAndMentions, writeNames } from "./names.ts";
+import {
+  cursorOf,
+  idKeyOf,
+  keyOf,
+  limitOf,
+  spanOf,
+  type Page,
+  type PageQuery,
+} from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -31,9 +40,37 @@ export const BOUNDS = {
   getIssue: 3,
   editIssue: 3,
   createComment: 3,
+  listComments: 3,
   createReaction: 3,
   createLabel: 2,
   createMilestone: 3,
+  listIssues: 3,
+  listRepoComments: 3,
+  getComment: 3,
+  editComment: 3,
+  deleteComment: 2,
+  listReactions: 3,
+  deleteReaction: 2,
+  listIssueLabels: 2,
+  setIssueLabels: 2,
+  removeIssueLabel: 2,
+  assignIssue: 3,
+  listSubIssues: 3,
+  getParent: 3,
+  addSubIssue: 3,
+  removeSubIssue: 3,
+  reprioritizeSubIssue: 3,
+  lockIssue: 2,
+  listEvents: 3,
+  listTimeline: 3,
+  listLabels: 2,
+  getLabel: 2,
+  editLabel: 3,
+  deleteLabel: 2,
+  listMilestones: 3,
+  getMilestone: 3,
+  editMilestone: 3,
+  deleteMilestone: 2,
 } as const;
 
 export type { Body } from "./body.ts";
@@ -45,6 +82,15 @@ function milestoneOf(b: Body): number | null | undefined {
   if (v === null) return null;
   if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) return v;
   throw invalid("milestone must be a number or null");
+}
+
+/** `type`: an issue type's name, or null to take it off; undefined when absent. */
+function typeOf(b: Body): string | null | undefined {
+  const v = b["type"];
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (typeof v === "string" && v.trim() !== "") return v.trim();
+  throw invalid("type must be an issue type's name or null");
 }
 
 /** The assignees a body names, GitHub's `assignees` or its older single `assignee`. */
@@ -90,10 +136,16 @@ const issueIds = (i: Issues.Val): number[] => [
   ...(i.milestone === null ? [] : actorIds(i.milestone.creator)),
 ];
 
+/** A comment's author, and the agents it asked to look now. */
+const commentIds = (c: Issues.CommentVal): number[] => [
+  ...actorIds(c.author),
+  ...(c.reach ?? []).map((m) => m.accountId),
+];
+
 const collab = (deps: Deps) => deps.collab;
 
 /**
- * `POST /repos/:owner/:repo/issues {title, body?, labels?, assignees?, milestone?}`: an issue,
+ * `POST /repos/:owner/:repo/issues {title, body?, labels?, assignees?, milestone?, type?}`: an issue,
  * opened on the caller's seal. 3 calls.
  */
 export async function createIssue(
@@ -106,13 +158,22 @@ export async function createIssue(
   if (title === undefined || title.trim() === "")
     throw invalid("title is required");
   const assignees = assigneeLogins(b);
-  const { repo, ids } = await writeNames(deps, owner, name, assignees ?? []);
+  const body = text(b, "body");
+  const { repo, ids, mentionsIn } = await writeNames(
+    deps,
+    owner,
+    name,
+    assignees ?? [],
+    [body],
+  );
   const issue = await IssuesClient.open(collab(deps), repo.id, {
     title,
-    body: text(b, "body"),
+    body,
     labels: texts(b, "labels"),
     assignees: idsOf(assignees, ids),
     milestone: milestoneOf(b),
+    type: typeOf(b),
+    ...mentionsIn(body),
   });
   return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
 }
@@ -135,7 +196,7 @@ const REASONS = ["completed", "not_planned", "reopened", "duplicate"] as const;
 
 /**
  * `PATCH /repos/:owner/:repo/issues/:number {title?, body?, state?, state_reason?, labels?,
- * assignees?, milestone?}`. 3 calls.
+ * assignees?, milestone?, type?}`. 3 calls.
  */
 export async function editIssue(
   deps: Deps,
@@ -145,21 +206,32 @@ export async function editIssue(
   b: Body,
 ) {
   const assignees = assigneeLogins(b);
-  const { repo, ids } = await writeNames(deps, owner, name, assignees ?? []);
+  const body = text(b, "body");
+  const { repo, ids, mentionsIn } = await writeNames(
+    deps,
+    owner,
+    name,
+    assignees ?? [],
+    [body],
+  );
   const issue = await IssuesClient.edit(collab(deps), repo.id, number, {
     title: text(b, "title"),
-    body: text(b, "body"),
+    body,
+    ...mentionsIn(body),
     state: oneOf(b, "state", STATES),
     stateReason:
       b["state_reason"] === null ? null : oneOf(b, "state_reason", REASONS),
     labels: texts(b, "labels"),
     assignees: idsOf(assignees, ids),
     milestone: milestoneOf(b),
+    type: typeOf(b),
   });
   return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
 }
 
-/** `POST /repos/:owner/:repo/issues/:number/comments {body}`. 3 calls. */
+/**
+ * `POST /repos/:owner/:repo/issues/:number/comments {body}`. 3 calls.
+ */
 export async function createComment(
   deps: Deps,
   owner: string,
@@ -169,15 +241,36 @@ export async function createComment(
 ) {
   const body = text(b, "body");
   if (body === undefined || body === "") throw invalid("body is required");
-  const repo = await repoByName(deps.directory, owner, name);
-  if (repo === undefined) throw notFound();
+  const { repo, mentionsIn } = await repoAndMentions(deps, owner, name, [body]);
   const comment = await IssuesClient.commentOn(collab(deps), repo.id, number, {
     body,
+    ...mentionsIn(body),
   });
-  return commentShape(
-    await shaping(deps, repo, actorIds(comment.author)),
-    comment,
-  );
+  return commentShape(await shaping(deps, repo, commentIds(comment)), comment);
+}
+
+/** `GET /repos/:owner/:repo/issues/:number/comments`: a page of the comments, oldest first. 3 calls. */
+export async function listComments(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof commentShape>>> {
+  const { limit, skip } = spanOf(q);
+  const cursor = keyOf(q, "pulls");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listComments(collab(deps), repo.id, number, {
+    cursor,
+    limit,
+    skip,
+  });
+  const s = await shaping(deps, repo, page.items.flatMap(commentIds));
+  return {
+    items: page.items.map((c) => commentShape(s, c)),
+    next: page.next === null ? null : cursorOf("pulls", page.next),
+  };
 }
 
 /**
@@ -206,11 +299,7 @@ export async function createReaction(
   );
   const s = await shaping(deps, repo, [r.account]);
   return {
-    // Repo keys a reaction by its subject, person and content; GitHub wants a number.
-    id: r.at,
-    user: simpleUser(s.origin, s.people(r.account)),
-    content: r.content,
-    created_at: iso(r.at),
+    ...reactionShape(s, r),
   };
 }
 
@@ -262,4 +351,852 @@ export async function createMilestone(
     state: oneOf(b, "state", STATES),
   });
   return milestoneShape(await shaping(deps, repo, actorIds(m.creator)), m);
+}
+
+// ---- A-417: the rest of GitHub's issue surface ----
+
+/** GitHub's issue list filters, as read from the query. */
+export interface IssueListQuery extends PageQuery {
+  readonly state: string | null;
+  readonly labels: string | null;
+  readonly assignee: string | null;
+  readonly creator: string | null;
+  readonly mentioned: string | null;
+  readonly milestone: string | null;
+  /** An issue type's name, `none` or `*`. */
+  readonly type: string | null;
+  readonly since: string | null;
+  readonly sort: string | null;
+  readonly direction: string | null;
+}
+
+const LIST_STATES = ["open", "closed", "all"] as const;
+const SORTS = ["created", "updated", "comments"] as const;
+const DIRECTIONS = ["asc", "desc"] as const;
+
+/** `value` if it is one of `values`; 422 naming `key` otherwise; undefined for null. */
+function among<T extends string>(
+  key: string,
+  value: string | null,
+  values: readonly T[],
+): T | undefined {
+  if (value === null) return undefined;
+  const found = values.find((v) => v === value);
+  if (found === undefined)
+    throw invalid(key + " must be one of " + values.join(", "));
+  return found;
+}
+
+/**
+ * `GET /repos/:owner/:repo/issues`: a page of issues and pull requests, as GitHub lists them, with
+ * its filters. The logins it names are read with the repository, in one directory batch; an unknown
+ * one matches nothing. 3 calls.
+ */
+export async function listIssues(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: IssueListQuery,
+): Promise<Page<ReturnType<typeof issueShape>>> {
+  const { limit, skip } = spanOf(q);
+  const cursor = keyOf(q, "pulls");
+  const state = among("state", q.state, LIST_STATES) ?? "open";
+  const sort = among("sort", q.sort, SORTS);
+  const direction = among("direction", q.direction, DIRECTIONS);
+  const since = q.since === null ? undefined : Date.parse(q.since);
+  if (since !== undefined && Number.isNaN(since))
+    throw invalid("since must be an ISO 8601 time");
+  const assignee = q.assignee;
+  const people = [
+    ...(assignee === null || assignee === "none" || assignee === "*"
+      ? []
+      : [assignee]),
+    ...(q.creator === null ? [] : [q.creator]),
+    ...(q.mentioned === null ? [] : [q.mentioned]),
+  ];
+  const { repo, ids } = await writeNames(deps, owner, name, people);
+  const idOf = (login: string): number => ids.get(login.toLowerCase()) ?? 0;
+  let milestone: number | "none" | "any" | undefined;
+  if (q.milestone === null) milestone = undefined;
+  else if (q.milestone === "none") milestone = "none";
+  else if (q.milestone === "*") milestone = "any";
+  else if (/^[1-9]\d{0,15}$/.test(q.milestone)) milestone = Number(q.milestone);
+  else throw invalid("milestone must be a number, none or *");
+  const list = await IssuesClient.list(collab(deps), repo.id, {
+    cursor,
+    limit,
+    skip,
+    state,
+    labels:
+      q.labels === null
+        ? undefined
+        : q.labels
+            .split(",")
+            .map((l) => l.trim())
+            .filter((l) => l !== ""),
+    assignee:
+      assignee === null
+        ? undefined
+        : assignee === "none"
+          ? "none"
+          : assignee === "*"
+            ? "any"
+            : idOf(assignee),
+    author: q.creator === null ? undefined : idOf(q.creator),
+    mentioned: q.mentioned === null ? undefined : idOf(q.mentioned),
+    milestone,
+    type: q.type === null ? undefined : q.type,
+    since,
+    sort,
+    direction,
+    pulls: true,
+    files: true,
+  });
+  const s = await shaping(deps, repo, list.items.flatMap(issueIds));
+  return {
+    items: list.items.map((i) => issueShape(s, i)),
+    next: list.next === null ? null : cursorOf("pulls", list.next),
+  };
+}
+
+/** `GET /repos/:owner/:repo/issues/comments`: a page of the repository's comments. 3 calls. */
+export async function listRepoComments(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: PageQuery,
+  /** GitHub's `since`: only comments changed at or after it (ISO 8601). */
+  sinceAsked: string | null = null,
+): Promise<Page<ReturnType<typeof commentShape>>> {
+  const { limit, skip } = spanOf(q);
+  const cursor = keyOf(q, "pulls");
+  const since = sinceAsked === null ? undefined : Date.parse(sinceAsked);
+  if (since !== undefined && Number.isNaN(since))
+    throw invalid("since must be an ISO 8601 time");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listRepoComments(collab(deps), repo.id, {
+    cursor,
+    limit,
+    skip,
+    since,
+  });
+  const s = await shaping(deps, repo, page.items.flatMap(commentIds));
+  return {
+    items: page.items.map((c) => commentShape(s, c)),
+    next: page.next === null ? null : cursorOf("pulls", page.next),
+  };
+}
+
+/** `GET /repos/:owner/:repo/issues/comments/:id`. 3 calls. */
+export async function getComment(
+  deps: Deps,
+  owner: string,
+  name: string,
+  commentId: number,
+) {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const c = await IssuesClient.getComment(collab(deps), repo.id, commentId);
+  return commentShape(await shaping(deps, repo, commentIds(c)), c);
+}
+
+/** `PATCH /repos/:owner/:repo/issues/comments/:id {body}`: its author or triage. 3 calls. */
+export async function editComment(
+  deps: Deps,
+  owner: string,
+  name: string,
+  commentId: number,
+  b: Body,
+) {
+  const body = text(b, "body");
+  if (body === undefined || body === "") throw invalid("body is required");
+  const { repo, mentionsIn } = await repoAndMentions(deps, owner, name, [body]);
+  const c = await IssuesClient.editComment(collab(deps), repo.id, commentId, {
+    body,
+    ...mentionsIn(body),
+  });
+  return commentShape(await shaping(deps, repo, commentIds(c)), c);
+}
+
+/** `DELETE /repos/:owner/:repo/issues/comments/:id`. 2 calls. */
+export async function deleteComment(
+  deps: Deps,
+  owner: string,
+  name: string,
+  commentId: number,
+): Promise<void> {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  await IssuesClient.deleteComment(collab(deps), repo.id, commentId);
+}
+
+/**
+ * A reaction's id: Repo keys a reaction by its subject, person and content, and GitHub wants a
+ * number, so the id is its time and its content's place in REACTIONS, which DELETE reads back.
+ */
+const reactionId = (r: Issues.ReactionVal): number =>
+  r.at * REACTIONS.length + REACTIONS.indexOf(r.content);
+
+/** The content a reaction's id names, or undefined for an id this host never gave. */
+export const reactionContent = (id: number): Reaction | undefined =>
+  REACTIONS[id % REACTIONS.length];
+
+export function reactionShape(s: Shaping, r: Issues.ReactionVal) {
+  return {
+    id: reactionId(r),
+    node_id: btoa("REA_" + String(reactionId(r))),
+    user: simpleUser(s.origin, s.people(r.account)),
+    content: r.content,
+    created_at: iso(r.at),
+  };
+}
+
+/**
+ * `GET /repos/:owner/:repo/issues/:number/reactions` and `…/issues/comments/:id/reactions
+ * ?content=`: the subject's reactions, the first `per_page`, newest first. 3 calls.
+ */
+export async function listReactions(
+  deps: Deps,
+  owner: string,
+  name: string,
+  subject: "issue" | "issue-comment",
+  subjectId: number,
+  content: string | null,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof reactionShape>>> {
+  const { limit, skip } = spanOf(q);
+  const only = among<Reaction>("content", content, REACTIONS);
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listReactions(
+    collab(deps),
+    repo.id,
+    subject,
+    subjectId,
+    { cursor: keyOf(q, "reactions"), limit, skip, content: only },
+  );
+  const items = page.items;
+  const s = await shaping(
+    deps,
+    repo,
+    items.map((r) => r.account),
+  );
+  return {
+    items: items.map((r) => reactionShape(s, r)),
+    next: page.next === null ? null : cursorOf("reactions", page.next),
+  };
+}
+
+/**
+ * `DELETE /repos/:owner/:repo/issues/:number/reactions/:id` and `…/comments/:id/reactions/:id`:
+ * the caller's reaction of the content the id names (reactionId). 2 calls.
+ */
+export async function deleteReaction(
+  deps: Deps,
+  owner: string,
+  name: string,
+  subject: "issue" | "issue-comment",
+  subjectId: number,
+  id: number,
+): Promise<void> {
+  const content = reactionContent(id);
+  if (content === undefined) throw notFound();
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  await IssuesClient.unreact(
+    collab(deps),
+    repo.id,
+    subject,
+    subjectId,
+    content,
+  );
+}
+
+/** A label shaping with no people: a label names none. */
+const labelShaping = (deps: Deps, repo: DirectoryRepo): Shaping => ({
+  origin: deps.origin,
+  repo: { id: repo.id, owner: repo.owner, name: repo.name },
+  people: (id) => ({ id, login: "ghost", type: "User" }),
+});
+
+/** `GET /repos/:owner/:repo/issues/:number/labels`: the issue's labels. 2 calls. */
+export async function listIssueLabels(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+) {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const issue = await IssuesClient.get(collab(deps), repo.id, number);
+  const s = labelShaping(deps, repo);
+  return issue.labels.map((l) => labelShape(s, l));
+}
+
+/** The label names a labels body gives: `{labels: [...]}`, names or `{name}`s. */
+function labelNames(b: Body): string[] {
+  const names = texts(b, "labels");
+  if (names === undefined) throw invalid("labels is required");
+  return names;
+}
+
+/**
+ * `POST` (add) and `PUT` (replace) `/repos/:owner/:repo/issues/:number/labels {labels}`, and
+ * `DELETE …/labels` (none): the issue's labels after. Unknown names are created, as GitHub does.
+ * 2 calls.
+ */
+export async function setIssueLabels(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  mode: "add" | "replace" | "clear",
+  b: Body,
+) {
+  const names = mode === "clear" ? [] : labelNames(b);
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const issue = await IssuesClient.label(
+    collab(deps),
+    repo.id,
+    number,
+    names,
+    mode === "add" ? "add" : "replace",
+  );
+  const s = labelShaping(deps, repo);
+  return issue.labels.map((l) => labelShape(s, l));
+}
+
+/** `DELETE /repos/:owner/:repo/issues/:number/labels/:name`: the issue's labels after. 2 calls. */
+export async function removeIssueLabel(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  label: string,
+) {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const issue = await IssuesClient.unlabel(
+    collab(deps),
+    repo.id,
+    number,
+    label,
+  );
+  const s = labelShaping(deps, repo);
+  return issue.labels.map((l) => labelShape(s, l));
+}
+
+/**
+ * `POST` and `DELETE /repos/:owner/:repo/issues/:number/assignees {assignees}`: the issue after.
+ * The logins are read with the repository (1), the Repo assigns (1), the names (1). 3 calls.
+ */
+export async function assignIssue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  mode: "add" | "remove",
+  b: Body,
+) {
+  const logins = texts(b, "assignees") ?? [];
+  const { repo, ids } = await writeNames(deps, owner, name, logins);
+  const issue = await IssuesClient.assign(
+    collab(deps),
+    repo.id,
+    number,
+    // An unknown login names no one: nobody to add, nobody to remove.
+    logins.flatMap((l) => {
+      const id = ids.get(l.toLowerCase());
+      return id === undefined ? [] : [id];
+    }),
+    mode,
+  );
+  return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
+}
+
+// ---- sub-issues ----
+//
+// GitHub names a sub-issue by its `id`, which githost's issue shape gives as its number: so
+// `sub_issue_id`, `after_id` and `before_id` are numbers in this repository.
+
+/** A body's issue id: a positive whole number, required. */
+function issueIdOf(b: Body, key: string): number {
+  const n = count(b, key);
+  if (n === undefined) throw invalid(key + " is required");
+  return n;
+}
+
+/** The issue a write answers (the parent, as GitHub's sub-issue writes answer it), shaped. */
+async function shapedIssue(deps: Deps, repo: DirectoryRepo, issue: Issues.Val) {
+  return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
+}
+
+/**
+ * `GET /repos/:owner/:repo/issues/:number/sub_issues`: its sub-issues in their order. A parent has at
+ * most 100, so a page number reaches them all. 3 calls.
+ */
+export async function listSubIssues(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof issueShape>>> {
+  const span = spanOf({ ...q, cursor: undefined });
+  const skip = q.cursor === undefined ? span.skip : idKeyOf(q);
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listSubIssues(collab(deps), repo.id, number, {
+    limit: span.limit,
+    skip,
+  });
+  const s = await shaping(deps, repo, page.items.flatMap(issueIds));
+  return {
+    items: page.items.map((i) => issueShape(s, i)),
+    next: page.next === null ? null : cursorOf("id", skip + span.limit),
+  };
+}
+
+/** `GET /repos/:owner/:repo/issues/:number/parent`: its parent; 404 when it has none. 3 calls. */
+export async function getParent(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+) {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.getParent(collab(deps), repo.id, number),
+  );
+}
+
+/** `POST /repos/:owner/:repo/issues/:number/sub_issues {sub_issue_id, replace_parent?}`: the parent after. 3 calls. */
+export async function addSubIssue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const subIssue = issueIdOf(b, "sub_issue_id");
+  const replaceParent = flag(b, "replace_parent") ?? false;
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.addSubIssue(collab(deps), repo.id, number, {
+      subIssue,
+      replaceParent,
+    }),
+  );
+}
+
+/** `DELETE /repos/:owner/:repo/issues/:number/sub_issue {sub_issue_id}`: the parent after. 3 calls. */
+export async function removeSubIssue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const subIssue = issueIdOf(b, "sub_issue_id");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.removeSubIssue(collab(deps), repo.id, number, subIssue),
+  );
+}
+
+/**
+ * `PATCH /repos/:owner/:repo/issues/:number/sub_issues/priority {sub_issue_id, after_id | before_id}`:
+ * the parent after. 3 calls.
+ */
+export async function reprioritizeSubIssue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const subIssue = issueIdOf(b, "sub_issue_id");
+  const after = count(b, "after_id");
+  const before = count(b, "before_id");
+  if ((after === undefined) === (before === undefined))
+    throw invalid("give one of after_id and before_id");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return shapedIssue(
+    deps,
+    repo,
+    await IssuesClient.moveSubIssue(collab(deps), repo.id, number, {
+      subIssue,
+      after,
+      before,
+    }),
+  );
+}
+
+const LOCK_REASONS = ["off-topic", "too heated", "resolved", "spam"] as const;
+
+/** `PUT /repos/:owner/:repo/issues/:number/lock {lock_reason?}` and `DELETE …/lock`. 2 calls. */
+export async function lockIssue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  locked: boolean,
+  b: Body,
+): Promise<void> {
+  const reason = locked ? oneOf(b, "lock_reason", LOCK_REASONS) : undefined;
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  await IssuesClient.lock(collab(deps), repo.id, number, { locked, reason });
+}
+
+/** The ids an event names: its actor, and whom it assigned or asked to review. */
+function eventIds(e: Issues.EventVal): number[] {
+  const d = e.data;
+  return [
+    ...actorIds(e.actor),
+    ...(d.event === "assigned" || d.event === "unassigned" ? [d.assignee] : []),
+    ...((d.event === "review_requested" ||
+      d.event === "review_request_removed") &&
+    d.reviewer !== null
+      ? [d.reviewer]
+      : []),
+  ];
+}
+
+/**
+ * What mentioned an issue, in its own repository, as GitHub's `source` names it: as it is now. Its
+ * title and state are null where the caller's token doesn't read its kind (the Repo withholds them). One
+ * in another repository isn't here: whether the caller reads that repository isn't known.
+ */
+function sourceShape(s: Shaping, source: Issues.Source) {
+  const { number } = source;
+  const api = repoApiUrl(s.origin, s.repo);
+  return {
+    type: "issue",
+    issue: {
+      number,
+      title: source.title,
+      state: source.state,
+      url: `${api}/issues/${number}`,
+      html_url: `${s.origin}/${s.repo.owner}/${s.repo.name}/${source.isPull === true ? "pull" : "issues"}/${number}`,
+      ...(source.isPull === true
+        ? {
+            pull_request: {
+              url: `${api}/pulls/${number}`,
+              merged_at: source.mergedAt === null ? null : iso(source.mergedAt),
+            },
+          }
+        : {}),
+    },
+  };
+}
+
+/** An issue event as GitHub's issue events and timeline give it. */
+function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
+  const api = repoApiUrl(s.origin, s.repo);
+  const d = e.data;
+  const commit =
+    d.event === "closed"
+      ? d.commitOid
+      : d.event === "referenced" || d.event === "merged"
+        ? d.commitOid
+        : d.event === "head_ref_force_pushed"
+          ? d.after
+          : null;
+  return {
+    id: e.eventId,
+    node_id: btoa("IE_" + String(e.eventId)),
+    url: `${api}/issues/events/${e.eventId}`,
+    issue_url: `${api}/issues/${number}`,
+    actor: e.actor === null ? null : actor(s, e.actor),
+    event: d.event,
+    commit_id: commit,
+    commit_url: commit === null ? null : `${api}/commits/${commit}`,
+    created_at: iso(e.at),
+    ...(d.event === "labeled" || d.event === "unlabeled"
+      ? { label: { name: d.label.name, color: d.label.color } }
+      : {}),
+    ...(d.event === "assigned" || d.event === "unassigned"
+      ? { assignee: actor(s, { accountId: d.assignee, ownerId: null }) }
+      : {}),
+    ...((d.event === "review_requested" ||
+      d.event === "review_request_removed") &&
+    d.reviewer !== null
+      ? {
+          requested_reviewer: actor(s, {
+            accountId: d.reviewer,
+            ownerId: null,
+          }),
+        }
+      : {}),
+    ...(d.event === "milestoned" || d.event === "demilestoned"
+      ? { milestone: { title: d.milestone.title } }
+      : {}),
+    ...(d.event === "renamed" ? { rename: { from: d.from, to: d.to } } : {}),
+    ...(d.event === "issue_type_added" ||
+    d.event === "issue_type_changed" ||
+    d.event === "issue_type_removed"
+      ? {
+          issue_type: d.typeName === null ? null : { name: d.typeName },
+          prev_issue_type: d.fromName === null ? null : { name: d.fromName },
+        }
+      : {}),
+    ...(d.event === "locked" ? { lock_reason: d.lockReason } : {}),
+    ...(d.event === "closed"
+      ? {
+          state_reason: d.stateReason,
+          // Ours: the pull request whose merge closed it.
+          ...(d.pull === null
+            ? {}
+            : {
+                pull_request: {
+                  number: d.pull,
+                  url: `${api}/pulls/${d.pull}`,
+                },
+              }),
+        }
+      : {}),
+    ...(d.event === "cross-referenced" && e.source?.repoId === s.repo.id
+      ? { source: sourceShape(s, e.source) }
+      : {}),
+    // Ours: why it left the merge queue (GitHub's reason, in GraphQL only), and why a push hook
+    // refused its auto-merge.
+    ...(d.event === "removed_from_merge_queue"
+      ? { reason: d.code, detail: d.detail }
+      : {}),
+    ...(d.event === "auto_merge_refused" ? { reason: d.reason } : {}),
+    // Ours: a commit closes it by its words, and the path rule held it open (issues-closing.ts).
+    ...(d.event === "referenced" && d.heldOpen !== undefined
+      ? { held_open: d.heldOpen }
+      : {}),
+    // Ours: a merge past its base's rule, what it skipped and the required checks that hadn't passed.
+    ...(d.event === "merged" && d.bypass !== undefined
+      ? { bypass: d.bypass }
+      : {}),
+  };
+}
+
+/** `GET /repos/:owner/:repo/issues/:number/events`: a page of its events, oldest first. 3 calls. */
+export async function listEvents(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof eventShape>>> {
+  const { limit, skip } = spanOf(q);
+  const cursor = keyOf(q, "pulls");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listEvents(collab(deps), repo.id, number, {
+    cursor,
+    limit,
+    skip,
+  });
+  const s = await shaping(deps, repo, page.items.flatMap(eventIds));
+  return {
+    items: page.items.map((e) => eventShape(s, number, e)),
+    next: page.next === null ? null : cursorOf("pulls", page.next),
+  };
+}
+
+/**
+ * `GET /repos/:owner/:repo/issues/:number/timeline`: a page of its comments (`commented`, the
+ * author as `actor`) and events, in time order. 3 calls.
+ */
+export async function listTimeline(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: PageQuery,
+): Promise<Page<Record<string, unknown>>> {
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "pulls");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listTimeline(collab(deps), repo.id, number, {
+    cursor,
+    limit,
+  });
+  const s = await shaping(
+    deps,
+    repo,
+    page.items.flatMap((i) =>
+      i.kind === "comment" ? commentIds(i.comment) : eventIds(i.event),
+    ),
+  );
+  return {
+    items: page.items.map((i): Record<string, unknown> => {
+      if (i.kind === "event") return eventShape(s, number, i.event);
+      const c = commentShape(s, i.comment);
+      return { ...c, event: "commented", actor: c.user };
+    }),
+    next: page.next === null ? null : cursorOf("pulls", page.next),
+  };
+}
+
+/** `GET /repos/:owner/:repo/labels`: a page of the repository's labels, by name. 2 calls. */
+export async function listLabels(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof labelShape>>> {
+  const { limit, skip } = spanOf(q);
+  const cursor = keyOf(q, "name");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listLabels(collab(deps), repo.id, {
+    cursor,
+    limit,
+    skip,
+  });
+  const s = labelShaping(deps, repo);
+  return {
+    items: page.items.map((l) => labelShape(s, l)),
+    next: page.next === null ? null : cursorOf("name", page.next),
+  };
+}
+
+/** `GET /repos/:owner/:repo/labels/:name`. 2 calls. */
+export async function getLabel(
+  deps: Deps,
+  owner: string,
+  name: string,
+  label: string,
+) {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return labelShape(
+    labelShaping(deps, repo),
+    await IssuesClient.getLabel(collab(deps), repo.id, label),
+  );
+}
+
+/** `PATCH /repos/:owner/:repo/labels/:name {new_name?, color?, description?}`: triage. 2 calls. */
+export async function editLabel(
+  deps: Deps,
+  owner: string,
+  name: string,
+  label: string,
+  b: Body,
+) {
+  const newName = text(b, "new_name");
+  if (newName === "") throw invalid("new_name can't be empty");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  // PUT /labels/:name makes one that isn't there; PATCH edits only one that is.
+  await IssuesClient.getLabel(collab(deps), repo.id, label);
+  const saved = await IssuesClient.saveLabel(collab(deps), repo.id, {
+    name: label,
+    newName,
+    color: text(b, "color")?.replace(/^#/, ""),
+    description: b["description"] === null ? null : text(b, "description"),
+  });
+  return labelShape(labelShaping(deps, repo), saved);
+}
+
+/** `DELETE /repos/:owner/:repo/labels/:name`: triage. 2 calls. */
+export async function deleteLabel(
+  deps: Deps,
+  owner: string,
+  name: string,
+  label: string,
+): Promise<void> {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  await IssuesClient.deleteLabel(collab(deps), repo.id, label);
+}
+
+/** `GET /repos/:owner/:repo/milestones?state=`: a page of milestones. 3 calls. */
+export async function listMilestones(
+  deps: Deps,
+  owner: string,
+  name: string,
+  state: string | null,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof milestoneShape>>> {
+  const { limit, skip } = spanOf(q);
+  const cursor = keyOf(q, "pulls");
+  const which = among("state", state, LIST_STATES) ?? "open";
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const page = await IssuesClient.listMilestones(collab(deps), repo.id, which, {
+    cursor,
+    limit,
+    skip,
+  });
+  const s = await shaping(
+    deps,
+    repo,
+    page.items.flatMap((m) => actorIds(m.creator)),
+  );
+  return {
+    items: page.items.map((m) => milestoneShape(s, m)),
+    next: page.next === null ? null : cursorOf("pulls", page.next),
+  };
+}
+
+/** `GET /repos/:owner/:repo/milestones/:number`. 3 calls. */
+export async function getMilestone(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+) {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const m = await IssuesClient.getMilestone(collab(deps), repo.id, number);
+  return milestoneShape(await shaping(deps, repo, actorIds(m.creator)), m);
+}
+
+/** `PATCH /repos/:owner/:repo/milestones/:number {title?, state?, description?, due_on?}`. 3 calls. */
+export async function editMilestone(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+) {
+  const title = text(b, "title");
+  if (title === "") throw invalid("title can't be empty");
+  const due = b["due_on"] === null ? null : text(b, "due_on");
+  const dueOn = due === undefined || due === null ? due : Date.parse(due);
+  if (typeof dueOn === "number" && Number.isNaN(dueOn))
+    throw invalid("due_on must be an ISO 8601 time");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const m = await IssuesClient.saveMilestone(collab(deps), repo.id, {
+    number,
+    title,
+    description: b["description"] === null ? null : text(b, "description"),
+    dueOn,
+    state: oneOf(b, "state", STATES),
+  });
+  return milestoneShape(await shaping(deps, repo, actorIds(m.creator)), m);
+}
+
+/** `DELETE /repos/:owner/:repo/milestones/:number`. 2 calls. */
+export async function deleteMilestone(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+): Promise<void> {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  await IssuesClient.deleteMilestone(collab(deps), repo.id, number);
 }

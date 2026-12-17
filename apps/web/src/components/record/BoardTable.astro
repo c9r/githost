@@ -1,0 +1,314 @@
+---
+/**
+ * A board's issues as a table: one `<table>`, its columns the fields the view shows (lib/table-fields),
+ * its groups `<tbody>`s. Each group opens with a head row (a fold, the group's name and its count) and,
+ * for someone who may file, closes with "+ Add item", which opens New issue with the group's value
+ * set. The first column numbers the rows in the table's order.
+ *
+ * Each column head is a menu of links: sort ascending or descending, group by it (where it groups),
+ * move it left or right, hide it. Display › Fields brings a hidden one back. Every arrangement is a URL.
+ *
+ * Sorted by priority (the board's order) and grouped by state, a row moves as a card does: it drags
+ * by its number, which turns to a grip under the pointer, or by Space on its title (BoardDrag), into
+ * its place or another state's group. In any other arrangement nothing drags, and Display says why.
+ *
+ * On a phone a row is two lines (the title, then who, labels and due), and the heads give way to
+ * Display.
+ *
+ * @example <BoardTable repo="acme/plans" board={board} group="state" sort={{ key: "priority", desc: false }} fields={DEFAULT_FIELDS} href={p.href} />
+ */
+import Icon from "../Icon.astro";
+import IdentityMark from "../IdentityMark.astro";
+import Label from "../Label.astro";
+import Menu from "../Menu.astro";
+import Time from "../Time.astro";
+import BoardFirst from "./BoardFirst.astro";
+import Due from "./Due.astro";
+import { repoPath } from "../../lib/format";
+import { closedOf, inOrder, markOf, rankNumber, titleOf } from "../../lib/board-order";
+import { issueFilePath, type Board, type Card } from "../../lib/record";
+import type { BoardPage, Group, NowFirst } from "../../lib/board-page";
+import { fieldOf, sortCards, sortWords, type FieldKey, type SortBy } from "../../lib/table-fields";
+import TitleText from "../TitleText.astro";
+
+interface Props {
+  repo: string;
+  board: Board;
+  group: Group;
+  sort: SortBy;
+  fields: FieldKey[];
+  /** The page's URL for a changed arrangement: the heads' menus are links. */
+  href: BoardPage["href"];
+  /** Reordering by dragging, for someone who may: where a drop posts. */
+  steer?: { action: string; focus?: string | undefined; first?: NowFirst | undefined } | undefined;
+  /** Filing an issue from a group, for someone who may: the project it goes in. */
+  file?: { project: string } | undefined;
+}
+const { repo, group, sort, fields, href, steer, file } = Astro.props;
+const board = inOrder(Astro.props.board);
+const done = closedOf(board);
+const rootName = repo.split("/").pop() ?? repo;
+// Every card in the board's order: by state, then rank.
+const ordered = board.columns.flatMap((c) => c.cards);
+const order = new Map(ordered.map((k, i) => [k.path, i]));
+const ctx = { stateIndex: new Map(board.columns.map((c, i) => [c.value, i])) };
+const sorted = (cards: Card[]) => sortCards(cards, sort, order, ctx);
+
+type G = { key: string; name: string; value: string | null; cards: Card[]; folded: boolean };
+let groups: G[];
+// A state with no rows folds to its head: its 0 says it all, and a row dragged there opens it.
+if (group === "state") groups = board.columns.map((c) => ({ key: c.value ?? ":none", name: titleOf(c.value), value: c.value, cards: sorted(c.cards), folded: c.cards.length === 0 || (c.value !== null && c.value === done && c.cards.length > 5) }));
+else if (group === "none") groups = [{ key: "all", name: "", value: null, cards: sorted(ordered), folded: false }];
+else {
+  const m = new Map<string, G>();
+  for (const k of ordered) {
+    const keys = group === "assignee" ? (k.assignees.length > 0 ? k.assignees.map((a) => a.replace(/^@/, "")) : [null]) : group === "project" ? [k.project] : [k.parent?.path ?? null];
+    for (const v of keys) {
+      const key = v ?? ":none";
+      const name = v === null ? (group === "assignee" ? "No one assigned" : "Not part of a goal") : group === "project" ? (v === "" ? rootName : v) : group === "parent" ? (k.parent?.title ?? v) : v;
+      if (!m.has(key)) m.set(key, { key, name, value: v, cards: [], folded: false });
+      m.get(key)!.cards.push(k);
+    }
+  }
+  groups = [...m.values()].sort((a, b) => (a.key === ":none" ? 1 : b.key === ":none" ? -1 : a.name.localeCompare(b.name))).map((g) => ({ ...g, cards: sorted(g.cards) }));
+}
+const draggable = steer !== undefined && group === "state" && sort.key === "priority";
+const slug = board.project.replace(/\W+/g, "-");
+const total = ordered.length;
+const span = fields.length + 1;
+
+/** New issue with the group's value set: its project, who it's for, its state or goal. */
+const addHref = (g: G): string | null => {
+  if (file === undefined) return null;
+  const q = new URLSearchParams({ kind: "file" });
+  const project = group === "project" && g.value !== null ? g.value : file.project;
+  if (project !== "") q.set("project", project);
+  if (group === "assignee" && g.value !== null) q.set("assignee", g.value);
+  if (group === "state" && g.value !== null) q.set("state", g.value);
+  if (group === "parent" && g.value !== null) q.set("parent", g.value);
+  return `${repoPath(repo)}/issues/new?${q}`;
+};
+const moved = (k: FieldKey, by: -1 | 1): FieldKey[] => {
+  const i = fields.indexOf(k);
+  const j = i + by;
+  if (j < 1 || j >= fields.length) return fields;
+  const next = [...fields];
+  [next[i], next[j]] = [next[j]!, next[i]!];
+  return next;
+};
+let n = 0;
+---
+<div class="btable-wrap" data-board={draggable ? "" : undefined} data-action={draggable ? steer?.action : undefined}>
+  {total === 0 ? null : (
+    <table class="btable" data-lane="">
+      <caption class="sr-only">Issues{group !== "none" ? `, by ${group === "parent" ? "goal" : group}` : ""}{sort.key !== "priority" ? `, sorted by ${fieldOf(sort.key)?.label.toLowerCase()}${sort.desc ? ", descending" : ""}` : ""}</caption>
+      <thead>
+        <tr>
+          <th scope="col" class="bt-n"><span class="sr-only">Number</span></th>
+          {fields.map((k, i) => {
+            const f = fieldOf(k)!;
+            const on = sort.key === k;
+            return (
+              <th scope="col" class:list={[`bt-c bt-${k}`, { "bt-num": f.numeric }]} aria-sort={on ? (sort.desc ? "descending" : "ascending") : undefined}>
+                <Menu label={`${f.label}${on ? (sort.desc ? ", sorted descending" : ", sorted ascending") : ""}: column options`} summaryClass="bt-head-b" align={i === fields.length - 1 ? "end" : "start"}>
+                  <span slot="summary" class="bt-head-in">{f.label}{on && <Icon name={sort.desc ? "arrow-down" : "arrow-up"} class="bt-sorted" />}</span>
+                  <ul class="menu-list">
+                    {f.sort !== undefined && <li><a href={href({ sort: { key: k, desc: false } })} aria-current={on && !sort.desc ? "true" : undefined}><Icon name="sort-asc" />Sort {sortWords(k, false).replace(/^./, (c) => c.toLowerCase())}</a></li>}
+                    {f.sort !== undefined && <li><a href={href({ sort: { key: k, desc: true } })} aria-current={on && sort.desc ? "true" : undefined}><Icon name="sort-desc" />Sort {sortWords(k, true).replace(/^./, (c) => c.toLowerCase())}</a></li>}
+                    {on && <li><a href={href({ sort: { key: "priority", desc: false } })}><Icon name="x" />Back to priority order</a></li>}
+                    {f.group !== undefined && <li><a href={href({ group: f.group })} aria-current={group === f.group ? "true" : undefined}><Icon name="rows" />Group by {f.label.toLowerCase()}</a></li>}
+                    {k !== "title" && i > 1 && <li><a href={href({ fields: moved(k, -1) })}><Icon name="arrow-left" />Move left</a></li>}
+                    {k !== "title" && i < fields.length - 1 && <li><a href={href({ fields: moved(k, 1) })}><Icon name="arrow-right" />Move right</a></li>}
+                    {k !== "title" && <li><a href={href({ fields: fields.filter((x) => x !== k) })}><Icon name="eye-closed" />Hide</a></li>}
+                  </ul>
+                </Menu>
+              </th>
+            );
+          })}
+        </tr>
+      </thead>
+      {groups.map((g, gi) => {
+        const id = `tgrp-${slug}-${gi}`;
+        const add = addHref(g);
+        return (
+          <tbody class:list={["bt-g", { "is-folded": g.folded }]} id={group === "state" ? (g.value ?? ":none") : `${id}-b`} data-column={draggable ? (g.value ?? ":none") : undefined} aria-labelledby={g.name !== "" ? id : undefined}>
+            {g.name !== "" && (
+              <tr class="bt-ghead">
+                <th scope="rowgroup" colspan={span}>
+                  <div class="bt-gh">
+                    <button type="button" class="bt-fold" data-fold aria-expanded={g.folded ? "false" : "true"} aria-label={`${g.name}: ${g.folded ? "show" : "hide"} its ${g.cards.length === 1 ? "row" : "rows"}`}><Icon name="chevron-down" /></button>
+                    <span class="bt-gname" id={id}>{g.name}</span>
+                    <span class="bt-count">{g.cards.length}</span>
+                  </div>
+                </th>
+              </tr>
+            )}
+            {g.cards.map((k) => {
+              n += 1;
+              const people = k.assignees.map((a) => a.replace(/^@/, ""));
+              const at = k.updated === null ? Number.NaN : Date.parse(k.updated);
+              const movable = draggable && k.movable;
+              return (
+                <tr class:list={["bt-row", { landed: steer?.focus === k.path }]} data-path={k.path} data-title={k.title} data-rank={rankNumber(k.rank)} data-movable={movable ? "" : undefined}>
+                  <td class="bt-n"><span class="bt-n-in">{n}</span>{movable && <span class="bt-grip" aria-hidden="true"><Icon name="grabber" /></span>}{draggable && k.held !== null && (
+                    <Menu label={`Why “${k.title}” can't be moved`} icon="lock" summaryClass="btn btn-sm btn-invisible bt-held-b" class="bt-held"><p class="bt-held-t small">Can't be moved. {k.held}</p></Menu>
+                  )}</td>
+                  {fields.map((f) => {
+                    if (f === "title") return (
+                      <th scope="row" class="bt-c bt-title">
+                        {k.parent !== null && group !== "parent" && !fields.includes("parent") && <span class="bt-parent small muted">{k.parent.title ?? k.parent.path}</span>}
+                        <a href={issueFilePath(repo, k.path)} aria-describedby={movable ? "board-drag-hint" : undefined}><TitleText text={k.title} /></a>
+                        {steer?.first !== undefined && steer.focus === k.path && <BoardFirst path={k.path} title={k.title} action={steer.action} first={steer.first} />}
+                        <p class="board-saving small muted" role="status" hidden>Saving…</p>
+                      </th>
+                    );
+                    if (f === "state") return <td class="bt-c bt-state small">{titleOf(k.column)}</td>;
+                    if (f === "assignees") return (
+                      <td class="bt-c bt-assignees small" title={people.join(", ")}>
+                        <span class="bt-who">
+                          {people.length > 0 ? people.slice(0, 2).map((a) => <span class="bt-person"><IdentityMark {...markOf(a, k.assignee_accounts?.[a])} size={16} /><span>{a}</span></span>) : <span class="muted bt-none">No one</span>}
+                          {people.length > 2 && <span class="muted">+{people.length - 2}</span>}
+                        </span>
+                      </td>
+                    );
+                    if (f === "labels") return <td class="bt-c bt-labels"><span class="bt-labels-in">{k.labels.map((l) => <Label size="sm">{l}</Label>)}</span></td>;
+                    if (f === "progress") return (
+                      <td class="bt-c bt-progress small">
+                        {k.children !== null && k.children.total > 0 && (
+                          <span class="bt-prog">
+                            <span class="bt-prog-bar" aria-hidden="true"><span style={`width: ${Math.round((100 * k.children.closed) / k.children.total)}%`}></span></span>
+                            <span>{k.children.closed}/{k.children.total}<span class="sr-only"> done</span></span>
+                          </span>
+                        )}
+                      </td>
+                    );
+                    if (f === "due") return <td class="bt-c bt-due small muted">{k.due !== null && <Due date={k.due} past={k.past_due} />}</td>;
+                    if (f === "project") return (
+                      <td class="bt-c bt-project small muted">
+                        {k.project.split("/").at(-1) || rootName}
+                      </td>
+                    );
+                    if (f === "parent") return <td class="bt-c bt-goal small">{k.parent !== null && (k.parent.title ?? <code>{k.parent.path}</code>)}</td>;
+                    return <td class="bt-c bt-updated small muted">{Number.isFinite(at) && <Time at={at} />}</td>;
+                  })}
+                </tr>
+              );
+            })}
+            {/* An empty group is folded, and opens to Add item. Someone who can't add
+                sees a quiet None instead (still a place a row can be dropped). */}
+            {g.cards.length === 0 && add === null && <tr class="bt-none" data-list-end={draggable ? "" : undefined}><td colspan={span} class="small">None</td></tr>}
+            {add !== null && (
+              <tr class="bt-add" data-list-end>
+                <td colspan={span}><a href={add} class="bt-add-a"><Icon name="plus" /><span>Add item<span class="sr-only">{g.name !== "" ? ` to ${g.name}` : ""}</span></span></a></td>
+              </tr>
+            )}
+          </tbody>
+        );
+      })}
+    </table>
+  )}
+</div>
+<noscript><style is:inline>.bt-g.is-folded > tr { display: table-row !important; } .bt-fold { visibility: hidden; }</style></noscript>
+<script>
+  // A group folds by its button: its rows hide, the head stays with its count.
+  document.addEventListener("click", (e) => {
+    const b = e.target instanceof Element ? e.target.closest<HTMLButtonElement>(".btable [data-fold]") : null;
+    if (b === null) return;
+    const open = b.getAttribute("aria-expanded") !== "true";
+    b.setAttribute("aria-expanded", open ? "true" : "false");
+    b.setAttribute("aria-label", (b.getAttribute("aria-label") ?? "").replace(open ? /\bshow\b/ : /\bhide\b/, open ? "hide" : "show"));
+    b.closest("tbody")?.classList.toggle("is-folded", !open);
+  });
+</script>
+<style>
+  .btable-wrap { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); overflow-x: auto; overscroll-behavior-x: contain; }
+  .btable { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-sm); }
+  .btable :is(th, td) { padding: var(--space-2) var(--space-3); text-align: start; vertical-align: middle; border-top: 1px solid var(--border-muted); font-weight: var(--fw-normal); }
+  .btable p { margin: 0; }
+  /* Heads: each a menu button the width of its column, the sort shown by an arrow. */
+  .btable thead th { position: sticky; top: 0; z-index: 2; border-top: 0; padding: 0; background: var(--bg-subtle); color: var(--fg-muted); font-weight: var(--fw-semibold); white-space: nowrap; }
+  .btable thead th.bt-n { padding: 0 var(--space-3); }
+  .btable thead :global(.bt-head-b) { display: flex; align-items: center; width: 100%; min-height: 36px; padding: 0 var(--space-3); border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+  .btable thead :global(.bt-head-b:hover) { background: var(--bg-hover-subtle, var(--bg-muted)); color: var(--fg-default); }
+  .bt-head-in { display: inline-flex; align-items: center; gap: var(--space-1); }
+  .bt-head-in :global(.bt-sorted) { color: var(--fg-accent); }
+  /* The number column: the row's place, and its grip where it drags. */
+  .bt-n { width: 3rem; text-align: end !important; color: var(--fg-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; position: relative; }
+  .bt-grip { display: none; color: var(--fg-muted); }
+  /* A row that can't be moved, among ones that can: a lock where its number is, which says why. */
+  .bt-n:has(:global(.bt-held)) .bt-n-in { display: none; }
+  .bt-n :global(.bt-held-b) { padding-inline: var(--space-1); color: var(--fg-muted); }
+  .bt-held-t { margin: 0; padding: var(--space-2) var(--space-3); max-width: 16rem; white-space: normal; text-align: start; color: var(--fg-default); }
+  @media (pointer: fine) {
+    .bt-row[data-movable]:hover .bt-n-in { display: none; }
+    .bt-row[data-movable]:hover .bt-grip { display: inline-flex; justify-content: end; }
+  }
+  /* Group heads: a band with the fold, the name and its count. */
+  .bt-ghead th { padding: 0 var(--space-3) 0 var(--space-2); background: var(--bg-subtle); border-top: 1px solid var(--border-default); }
+  .bt-g:first-of-type .bt-ghead th { border-top: 0; }
+  .bt-gh { display: flex; align-items: center; gap: var(--space-2); min-height: 40px; }
+  .bt-fold { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-control, 6px); background: none; color: var(--fg-muted); cursor: pointer; }
+  .bt-fold:hover { background: var(--bg-hover-subtle, var(--bg-muted)); color: var(--fg-default); }
+  .bt-fold :global(svg) { transition: transform 0.12s ease-out; }
+  .bt-fold[aria-expanded="false"] :global(svg) { transform: rotate(-90deg); }
+  @media (prefers-reduced-motion: reduce) { .bt-fold :global(svg) { transition: none; } }
+  .bt-gname { font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .bt-count { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+  .bt-g.is-folded > tr:not(.bt-ghead) { display: none; }
+  /* Rows. */
+  .bt-row { background: var(--bg-canvas); }
+  .bt-row:hover { background: var(--bg-hover-subtle, var(--bg-subtle)); }
+  .bt-title { min-width: 16rem; width: 40%; }
+  .bt-title a { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
+  .bt-title a:hover { text-decoration: underline; }
+  .bt-row:has(.bt-title a:focus-visible) { outline: var(--focus-width) solid var(--focus-color); outline-offset: -2px; }
+  .bt-title a:focus-visible { outline: none; box-shadow: none; }
+  .bt-parent { display: block; overflow-wrap: anywhere; }
+  .bt-state, .bt-due, .bt-updated, .bt-project { white-space: nowrap; }
+  .bt-who { display: flex; gap: var(--space-2); align-items: center; white-space: nowrap; }
+  .bt-person { display: inline-flex; align-items: center; gap: var(--space-1); }
+  .bt-labels-in { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+  .bt-prog { display: inline-flex; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bt-prog-bar { display: block; flex: none; width: 3rem; height: 6px; border: 1px solid var(--border-default); border-radius: 3px; overflow: clip; }
+  .bt-prog-bar > span { display: block; height: 100%; background: var(--fg-done); }
+  .bt-num { text-align: end; }
+  /* Figures and times align right, their heads with them; words align left. */
+  .btable :is(td, th).bt-updated, .btable :is(td, th).bt-num { text-align: end; }
+  .btable thead :is(.bt-updated, .bt-num) :global(.bt-head-b) { justify-content: end; }
+  /* Add item: the group's last row, quiet until pointed at. */
+  .bt-add td { padding: 0; }
+  /* Its + centered under the groups' fold chevrons. */
+  .bt-add-a { display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: 0 var(--space-3) 0 calc(var(--space-2) + 6px); color: var(--fg-muted); text-decoration: none; }
+  .bt-add-a:hover { background: var(--bg-hover-subtle, var(--bg-subtle)); color: var(--fg-default); }
+  /* "None" starts where the titles do: past the number column. */
+  .bt-none td { padding-inline-start: calc(3rem + var(--space-3)); color: var(--fg-muted); }
+  .bt-row.landed { box-shadow: inset 3px 0 0 var(--fg-accent); animation: bt-land 2.4s ease-out 0.6s forwards; }
+  @keyframes bt-land { to { box-shadow: inset 3px 0 0 transparent; } }
+  @media (prefers-reduced-motion: reduce) { .bt-row.landed { animation: none; } }
+  /* Lifted, the row's place is a dashed slot. */
+  :global(html [data-board] tr[data-movable].is-lifted) { outline: 1px dashed var(--fg-accent); outline-offset: -1px; }
+  :global(html body > table.board-ghost-row) { border-collapse: collapse; background: var(--bg-canvas); border: 1px solid var(--border-control); table-layout: fixed; }
+  :global(html body > table.board-ghost-row td), :global(html body > table.board-ghost-row th) { padding: var(--space-2) var(--space-3); text-align: start; vertical-align: middle; font-weight: var(--fw-normal); }
+
+  /* A phone: no heads (Display arranges), and each row two lines, the title and then who, labels and due. */
+  @media (max-width: 719.98px) {
+    .btable-wrap { overflow-x: clip; }
+    .btable, .btable tbody { display: block; }
+    .btable thead { display: none; }
+    .btable tr:not(.bt-row) { display: block; }
+    .btable .bt-ghead th, .btable .bt-add td { display: block; }
+    .bt-row { display: grid; grid-template-columns: 2rem auto auto minmax(0, 1fr); column-gap: var(--space-2); row-gap: var(--space-1); padding: var(--space-2) var(--space-3) var(--space-2) var(--space-1); border-top: 1px solid var(--border-muted); }
+    .bt-row > * { display: none; padding: 0 !important; border: 0 !important; min-width: 0; }
+    .bt-row > .bt-n { display: block; grid-column: 1; grid-row: 1 / span 2; width: auto; padding-top: 1px !important; }
+    .bt-row > .bt-title { display: block; grid-column: 2 / -1; grid-row: 1; width: auto; min-width: 0; }
+    /* Who, labels and date, each in the next free column, so a missing one leaves no gap. */
+    .bt-row > .bt-assignees { display: block; order: 1; grid-row: 2; }
+    .bt-row > .bt-labels { display: block; order: 2; grid-row: 2; overflow: clip; }
+    .bt-row > .bt-due { display: block; order: 3; grid-row: 2; text-align: start; overflow: clip; text-overflow: ellipsis; }
+    .bt-labels-in { flex-wrap: nowrap; }
+    .bt-row .bt-none { display: none; }
+    .bt-row > .bt-labels:not(:has(.bt-labels-in > *)), .bt-row > .bt-assignees:not(:has(.bt-person)), .bt-row > .bt-due:not(:has(*)) { display: none; }
+    .bt-ghead th { border-top: 1px solid var(--border-default); }
+    .bt-add-a { border-top: 1px solid var(--border-muted); }
+  }
+</style>

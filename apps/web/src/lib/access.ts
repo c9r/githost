@@ -26,8 +26,16 @@ export interface Collaborator {
   permission: Permission;
   /** Writes limited to refs matching these; null: every ref. */
   refPatterns: string[] | null;
+  /** Writes limited to these folders ("docs/") and files ("AGENTS.md"); null: every path. */
+  paths: string[] | null;
   /** An agent's chain caps what it does here (V2): who, and their role (null: no access). */
-  limitedBy: { login: string; permission: Permission | null } | null;
+  limitedBy: {
+    login: string;
+    type: "User" | "Bot";
+    permission: Permission | null;
+  } | null;
+  /** An agent another agent made, acting with that agent's role here: the maker's login. */
+  maker: string | null;
 }
 export interface RepoTeam {
   slug: string;
@@ -72,6 +80,15 @@ export const toPermission = (role: string | null | undefined): Permission =>
   ROLE[role ?? ""] ?? "pull";
 export const permissionLabel = (p: Permission) =>
   PERMISSIONS.find((x) => x.key === p)?.label ?? p;
+
+/** Folders and files, one per line (a path may hold a space or a comma); empty → null (every path). */
+export function parsePaths(text: string): string[] | null {
+  const list = text
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return list.length > 0 ? list : null;
+}
 
 /** "refs/heads/agent/*, refs/tags/v*" or one per line → patterns; empty → null (every ref). */
 export function parsePatterns(text: string): string[] | null {

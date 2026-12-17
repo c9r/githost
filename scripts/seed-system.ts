@@ -22,10 +22,12 @@
 // and waiting on orbit's record summary.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { claimFirstAdmin } from "../tests/signin/claim.ts";
+import { join, resolve } from "node:path";
+import { claimFirstAdminSession, signInByLink } from "../tests/signin/claim.ts";
+import { seedRunners } from "./seed-runners.ts";
 const BASE = process.env.BASE!,
-  WORK = process.argv[2]!;
+  // Absolute: git runs with it as its working directory, and clones into paths under it.
+  WORK = resolve(process.argv[2]!);
 /** The team's org, where atlas and orbit live, and their REST paths. */
 const ORG = "geo";
 const AT = `/api/v3/repos/${ORG}/atlas`,
@@ -34,6 +36,10 @@ const AT = `/api/v3/repos/${ORG}/atlas`,
 interface Who {
   name: string;
   token: string;
+}
+/** The first administrator, and the session they signed in to (SEED_ADMIN_SESSION's, with SEED_ADMIN_TOKEN). */
+interface FirstAdmin extends Who {
+  session: string | null;
 }
 /** `v`, or a loud failure naming what the host didn't give us. */
 function must<T>(v: T | undefined, what: string): T {
@@ -52,11 +58,17 @@ interface Resp {
   /** A queue entry's group: null until it is built. */
   entries: { merge_group: object | null }[];
   pull_request_review_id: number;
+  /** An administrator's one-time sign-in link (POST /api/admin/signin/links). */
+  url: string;
 }
 rmSync(WORK, { recursive: true, force: true });
 mkdirSync(WORK, { recursive: true });
+/** The story's people by login, to answer for their agents (an agent's invitation is its owner's). */
+const people = new Map<string, Who>();
 /** The seed's site administrator, set once firstAdmin answers: api's caller unless one is named. */
 let admin: Who = { name: "", token: "" };
+/** Their signed-in session, which a sign-in link takes (never a token); set with `admin`. */
+let adminSession = "";
 async function api<T = Resp>(
   method: string,
   path: string,
@@ -122,15 +134,19 @@ function commit(
 ) {
   write(dir, files);
   git(dir, "add", "-A");
+  // An identity the host reads back as its account (apps/repo record-people.ts): a person's noreply
+  // address by login, an agent's `owner/name@agents.invalid`. ("owner+name@noreply" reads as no one.)
+  const email = who.name.includes("/")
+    ? `${who.name}@agents.invalid`
+    : `${who.name}@noreply.${new URL(BASE).hostname}`;
   execFileSync(GIT, ["commit", "-qm", msg], {
     cwd: dir,
     env: {
       ...env,
-      // A noreply identity by login (an agent's `owner/name` with its slash as "+").
       GIT_AUTHOR_NAME: who.name,
-      GIT_AUTHOR_EMAIL: `${who.name.replace("/", "+")}@noreply.${new URL(BASE).hostname}`,
+      GIT_AUTHOR_EMAIL: email,
       GIT_COMMITTER_NAME: who.name,
-      GIT_COMMITTER_EMAIL: `${who.name.replace("/", "+")}@noreply.${new URL(BASE).hostname}`,
+      GIT_COMMITTER_EMAIL: email,
       GIT_AUTHOR_DATE: date,
       GIT_COMMITTER_DATE: date,
     },
@@ -150,28 +166,45 @@ const ago = (m: number) => new Date(T0 - (m + SHIFT) * 60_000).toISOString();
 /**
  * The instance's first site administrator, ines, who leads the story: claimed as an operator claims
  * a fresh instance (tests/signin/claim.ts), with the OIDC provider scripts/demo-system.ts serves and
- * the setup's ADMIN_CLAIM code. Or, given SEED_ADMIN_TOKEN, an administrator already claimed
- * (login SEED_ADMIN, "ines" by default).
+ * the setup's ADMIN_CLAIM code. Or, given SEED_ADMIN_TOKEN and SEED_ADMIN_SESSION (the value of their
+ * githost_session cookie), an administrator already claimed (login SEED_ADMIN, "ines" by default).
  */
-async function firstAdmin(): Promise<Who> {
+async function firstAdmin(): Promise<FirstAdmin> {
   const name = process.env.SEED_ADMIN ?? "ines";
   const given = process.env.SEED_ADMIN_TOKEN ?? "";
-  if (given !== "") return { name, token: given };
+  if (given !== "") {
+    adminSession = must(
+      process.env.SEED_ADMIN_SESSION,
+      "SEED_ADMIN_SESSION (with SEED_ADMIN_TOKEN)",
+    );
+    return { name, token: given, session: adminSession };
+  }
   const code = must(
     process.env.ADMIN_CLAIM,
     "ADMIN_CLAIM (or SEED_ADMIN_TOKEN)",
   );
-  return { name, token: await claimFirstAdmin(BASE, code, name) };
+  const claimed = await claimFirstAdminSession(BASE, code, name);
+  adminSession = claimed.session;
+  return { name, token: claimed.token, session: claimed.session };
 }
-/** A person, made by the administrator, and a full token to act as them. */
+/**
+ * A person, made by the administrator, and a full token to act as them. Only the account itself
+ * makes a full-access token (auth), so they sign in as an operator hands them in: the
+ * administrator's one-time link, then the mock IdP as themselves (scripts/demo-system.ts lists
+ * them), then a token from their own session (tests/signin/claim.ts signInByLink).
+ */
 async function person(login: string, name: string): Promise<Who> {
   await api("POST", "/api/v3/admin/users", { login, name });
-  const { token } = await api(
+  const { url } = await api(
     "POST",
-    `/api/v3/admin/users/${login}/authorizations`,
-    { scopes: ["repo"], note: "demo seed" },
+    "/api/admin/signin/links",
+    { login },
+    adminSession,
   );
-  return { name: login, token };
+  const { token } = await signInByLink(BASE, url, login, login);
+  const who = { name: login, token };
+  people.set(login, who);
+  return who;
 }
 /** `owner`'s agent: its login is `owner/name`. */
 async function agent(owner: Who, name: string): Promise<Who> {
@@ -204,12 +237,16 @@ async function repo(name: string, writers: Who[], readers: Who[]) {
       `/api/v3/repos/${ORG}/${name}/collaborators/${encodeURIComponent(who.name)}`,
       { permission },
     );
+    // Another owner's agent is invited, and its owner accepts for it (H6), as a person accepts.
+    const answers = who.name.includes("/")
+      ? must(people.get(who.name.split("/")[0] ?? ""), `${who.name}'s owner`)
+      : who;
     if (invitation !== null)
       await api(
         "PATCH",
         `/api/v3/user/repository_invitations/${String(invitation.id)}`,
         undefined,
-        who.token,
+        answers.token,
       );
   }
 }
@@ -220,6 +257,7 @@ async function repo(name: string, writers: Who[], readers: Who[]) {
 // runs docs-writer; pat runs billing, with ledger-bot. So the Overview shows a team's agents.
 const human = await firstAdmin();
 admin = human;
+people.set(human.name, human);
 const ines = human;
 const rhea = await person("rhea", "Rhea Okafor");
 const pat = await person("pat", "Pat Lindqvist");
@@ -1430,6 +1468,24 @@ function orbit(
   commit(O, who, msg, files, ago(m + 3));
   git(O, "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
 }
+/** An agent says what it's on (docs/api/statuses.md), for orbit's issue file at `path` when there's one. */
+async function says(
+  who: Who,
+  text: string,
+  path: string | undefined,
+  assuming: readonly string[] = [],
+): Promise<void> {
+  await api(
+    "POST",
+    "/api/v3/user/statuses",
+    {
+      text,
+      ...(path === undefined ? {} : { issue: `${ORG}/orbit:${path}` }),
+      assuming,
+    },
+    who.token,
+  );
+}
 const GA = "/issues/reverse-ga.md";
 /** The calendar date `d` days from the seed's now (YYYY-MM-DD, UTC), for `due:`. */
 const day = (d: number) =>
@@ -1443,6 +1499,7 @@ const ISSUES = {
       rank: 1,
       assignees: ["planner"],
       labels: ["launch"],
+      start: day(-21),
       due: day(7),
     },
     "Reverse geocoding GA",
@@ -1454,6 +1511,7 @@ const ISSUES = {
       rank: 2,
       assignees: ["ines"],
       labels: ["launch"],
+      start: day(-6),
       due: day(-1),
     },
     "Write the launch note",
@@ -1466,6 +1524,8 @@ const ISSUES = {
       assignees: ["scout"],
       labels: ["latency"],
       parent: GA,
+      start: day(-9),
+      due: day(2),
     },
     "Measure p95 latency against staging",
     "Forward and reverse, from three regions, cold tiles counted apart.\n\nDone when: the numbers are in notebooks/latency.md with how they were taken.",
@@ -1477,6 +1537,7 @@ const ISSUES = {
       assignees: [builder.name],
       labels: ["api"],
       parent: GA,
+      start: day(-12),
       due: day(4),
     },
     "Radius search for reverse lookups",
@@ -1489,6 +1550,7 @@ const ISSUES = {
       assignees: [builder.name],
       labels: ["bug"],
       parent: GA,
+      start: day(-3),
     },
     "Handle negative longitudes across the antimeridian",
     "A point at 179.99 west finds nothing, though Levuka is 2 km away across the line.\n\nDone when: the search window wraps, with a test from both sides.",
@@ -1500,6 +1562,7 @@ const ISSUES = {
       assignees: ["scout"],
       labels: ["latency"],
       parent: GA,
+      start: day(3),
       due: day(10),
     },
     "Warm the tile cache before peak",
@@ -1511,7 +1574,7 @@ const ISSUES = {
     "Labels drop their accents at zoom 16: Zürichstrasse reads Zurichstrasse.\n\nDone when: labels keep their marks at every zoom.",
   ),
   limit: issue(
-    { state: "todo", rank: 6, labels: ["api"], parent: GA },
+    { state: "todo", rank: 6, labels: ["api"], parent: GA, due: day(6) },
     "Rate-limit the reverse endpoint",
     "One routing agent in a retry loop took a third of the capacity on Tuesday.\n\nDone when: each caller is held to 50 lookups a second, with a 429 that says when to retry.",
   ),
@@ -1521,12 +1584,21 @@ const ISSUES = {
       rank: 7,
       assignees: ["old-indexer"],
       labels: ["cleanup"],
+      start: day(-16),
+      due: day(12),
     },
     "Delete the old gazetteer import",
     "The 2019 import still runs nightly and nothing reads it.\n\nDone when: the job and its table are gone.",
   ),
   flicker: issue(
-    { state: "done", rank: 8, assignees: ["builder-7"], labels: ["bug"] },
+    {
+      state: "done",
+      rank: 8,
+      assignees: ["builder-7"],
+      labels: ["bug"],
+      start: day(-20),
+      due: day(-15),
+    },
     "Street labels flicker on zoom",
     "Labels redrew twice between zoom levels.\n\nDone when: one draw per level.",
     [
@@ -1540,6 +1612,8 @@ const ISSUES = {
       assignees: ["ledger-bot"],
       labels: ["billing"],
       parent: GA,
+      start: day(-5),
+      due: day(6),
     },
     "Invoice reverse lookups per thousand",
     "A line on each invoice: reverse lookups, per thousand, at the launch price.\n\nDone when: November's usage invoices correctly in the dry run.",
@@ -1550,6 +1624,8 @@ const ISSUES = {
       rank: 2,
       assignees: ["ledger-bot"],
       labels: ["migration"],
+      start: day(8),
+      due: day(20),
     },
     "Cutover runbook",
     "The steps to move billing's regions onto geocoding, the rollback, and who's on call.\n\nDone when: pat has walked through it once on staging.",
@@ -1560,6 +1636,8 @@ const ISSUES = {
       rank: 3,
       assignees: ["ledger-bot"],
       labels: ["migration"],
+      start: day(15),
+      due: day(29),
     },
     "Region mapping for invoices",
     "Which region each invoice belongs to, from geocoding instead of billing's own table.\n\nDone when: last month's invoices map to the same regions both ways.",
@@ -1583,10 +1661,16 @@ orbit(
       "# Status\n\nReverse geocoding is on track for the 20th. Forward lookups are live; radius search is in review in atlas.\n\n## Projects\n\n- **geocoding:** radius search in review, the antimeridian next.\n- **billing:** the invoice line is being written; the cutover week isn't chosen.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n",
     "issues/reverse-ga.md": ISSUES.ga,
     "issues/launch-note.md": ISSUES.note,
+    // The team's saved views: the Projects page's tabs (views-ux DIRECTION, program repository).
+    "issues/views.yaml":
+      "# The tabs on orbit's Projects page, in order; the first is where it opens.\n# A view's query is the filter box's text.\nviews:\n  - name: Team backlog\n    query: is:open\n    group: assignee\n  - name: My work\n    layout: table\n    query: is:open assignee:@me\n    sort: due\n  # Triage on Mondays: anything labeled bug that nobody has taken.\n  - name: Bug triage\n    layout: table\n    query: is:open label:bug\n  - name: Launch\n    query: label:launch\n  - name: Due this week\n    layout: table\n    query: is:open due:<=@today+7d\n    sort: due\n  - name: Roadmap\n    layout: roadmap\n    query: has:due\n    group: parent\n    zoom: month\n  - name: Latency\n    query: label:latency\n  - name: Done\n    layout: table\n    query: is:closed\n    sort: updated\n",
     [`${geo}/PLAN.md`]:
       "# Geocoding: the plan\n\nReverse lookups under 120 ms at p95, from every region.\n\n## Radius search\n\nThe nearest named place within a radius. In atlas.\n\n## The antimeridian\n\nA search window that wraps at 180°.\n\n## Cold tiles\n\nWarm the busiest tiles before peak, so the first lookup in a tile is rarely cold.\n",
     [`${geo}/STATUS.md`]:
       "# Geocoding\n\nForward lookups are live at 38 ms p95. Radius search is in review; scout is measuring reverse lookups on staging.\n",
+    // What the project is: its issues folder's README, which the board shows under the project's name.
+    [`${geo}/issues/README.md`]:
+      "# Geocoding\n\nFrom a point to the place a person would name: the nearest street, city and region, fast enough to answer on every request.\n",
     [`${geo}/issues/measure-p95.md`]: ISSUES.measure,
     [`${geo}/issues/radius-search.md`]: ISSUES.radius,
     [`${geo}/issues/antimeridian.md`]: ISSUES.antimeridian,
@@ -1684,6 +1768,16 @@ commit(
   ago(2 * D + 7 * H),
 );
 git(A, "push", "-q", "origin", "HEAD:refs/heads/feat/radius");
+// What builder-7 says it's on before it opens the pull request, so the merge box shows what it rests on.
+await says(
+  builder,
+  "Finding the nearest named place within a radius, and its distance in meters.",
+  `${geo}/issues/radius-search.md`,
+  [
+    "2 km is far enough: every city I tried answers within it. I haven't tried anywhere rural.",
+    "Nobody calls nearest() without a radius yet, so giving it a default changes nothing for anyone. I searched atlas and orbit for callers and found two, and both pass one. I haven't searched the apps that use atlas from outside, and the access log doesn't record whether a radius was sent.",
+  ],
+);
 const radiusPr = await api(
   "POST",
   AT + "/pulls",
@@ -1939,18 +2033,76 @@ orbit(
   "main",
   "Status: where the launch stands",
   {
-    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Waiting on ines\n\n- Decide how far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
+    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Open questions\n\n- How far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
   },
   30,
 );
+// 13. What each agent is on now. auditor leaves none, planner names no card, and the migration planner's
+// issue has been closed.
+await api(
+  "PUT",
+  `${OT}/collaborators/${encodeURIComponent(migrator.name)}`,
+  { permission: "pull" },
+  human.token,
+);
+await says(
+  migrator,
+  "Checking that nothing still reads the old gazetteer's table.",
+  `${geo}/issues/old-gazetteer.md`,
+);
+await says(
+  scout,
+  "Warming the busiest 500 tiles at 07:00 in each region. The first region is done.",
+  `${geo}/issues/warm-tiles.md`,
+  [
+    "December's busiest tiles are the same as November's. I only had November's logs to look at.",
+    "07:00 is before the morning rush everywhere we serve. I took that from the London logs alone.",
+  ],
+);
+// Its next status leaves the guess out, as agents often do when a piece is done. Nobody checked it.
+await says(
+  builder,
+  "Finding which fonts drop the accents from street labels at zoom 16.",
+  `${geo}/issues/diacritics.md`,
+  [
+    "The fonts we ship all have the accented letters. I opened two of the five.",
+  ],
+);
+await says(
+  builder,
+  "Keeping the accents on street labels at zoom 16, while radius search is in review.",
+  `${geo}/issues/diacritics.md`,
+);
+await says(
+  planner,
+  "Writing down what has to be true before we launch, so the go-ahead is one page.",
+  undefined,
+  [
+    "The 20th doesn't move. It's the date in the plan, and I haven't asked ines again.",
+  ],
+);
+await says(
+  ledgerBot,
+  "Running November's usage through the new invoice line to see whether it adds up.",
+  `${bill}/issues/invoice-per-thousand.md`,
+);
 // (seed-demo.ts waits here for orbit's record summary and warms the Overview as ines, through the
 // gateway's /api/repos/orbit/record and /api/session; web's own reads take their place at the switch.)
+// Last: ines's runners and her agents' sessions, one of them running with a live transcript
+// (scripts/seed-runners.ts), for the agent and session pages and their live views.
+const runners = await seedRunners({
+  base: BASE,
+  human: { name: human.name, token: human.token },
+  org: ORG,
+  issue: i1.number,
+});
 writeFileSync(
   join(WORK, "seed.json"),
   JSON.stringify(
     {
       human: human.name,
       token: human.token,
+      session: human.session,
       reviews: byTopic,
       issues: {
         diacritics: i1.number,
@@ -1970,6 +2122,7 @@ writeFileSync(
         plan: plan2.number,
       },
       merged: { oid: merged.sha, method: "rebase" },
+      runners,
     },
     null,
     2,

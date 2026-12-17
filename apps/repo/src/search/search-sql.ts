@@ -1,13 +1,16 @@
-// The search aspect's table (migrations/search): the code index's manifest, one row (code_index).
+// The search aspect's table (migrations/search): the code index's manifest, one row (code_index);
+// commit search's tables are commits-sql.ts's.
 // The index itself is R2 segments the engine builds (search.rs); this row says which commit they
 // index, and when a query last asked for a build (whether one is wanted is pack_work's `index`).
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { SearchSegment } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/search/0001-code.sql";
+import migration0002 from "../../migrations/search/0002-commits.sql";
 
 const searchMigrations: readonly Migration[] = [
   { aspect: "search", version: 1, name: "code", sql: migration0001 },
+  { aspect: "search", version: 2, name: "commits", sql: migration0002 },
 ];
 
 /** The code index: the default branch at `indexed`, as segments; null before the first build. */
@@ -74,6 +77,36 @@ function swap(
   return true;
 }
 
+/** What the code index holds, as GET /api/v3/search/index tells it: when it last moved, and its stats. */
+type Status = {
+  readonly indexed: string | null;
+  readonly segments: readonly SearchSegment[];
+  readonly updatedAt: number | null;
+  /** The engine's build stats (search.rs), as it gave them; null before the first build. */
+  readonly stats: unknown;
+};
+
+function selectStatus(sql: SqlStorage): Status {
+  const [r] = sql
+    .exec<{
+      indexed: string | null;
+      segments: string;
+      updated_at: number | null;
+      stats: string | null;
+    }>(
+      "SELECT indexed, segments, updated_at, stats FROM code_index WHERE id = 1",
+    )
+    .toArray();
+  const stats: unknown =
+    r?.stats === null || r?.stats === undefined ? null : JSON.parse(r.stats);
+  return {
+    indexed: r?.indexed ?? null,
+    segments: r === undefined ? [] : parseSegments(r.segments),
+    updatedAt: r?.updated_at ?? null,
+    stats,
+  };
+}
+
 /** A query asked for a build at `at`. */
 function setAsked(sql: SqlStorage, at: number): void {
   sql.exec(
@@ -83,5 +116,5 @@ function setAsked(sql: SqlStorage, at: number): void {
   );
 }
 
-export type { Manifest };
-export { searchMigrations as migrations, select, setAsked, swap };
+export type { Manifest, Status };
+export { searchMigrations as migrations, select, selectStatus, setAsked, swap };

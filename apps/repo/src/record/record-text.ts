@@ -85,8 +85,8 @@ function withoutKeys(lines: string[], keys: string[]): string[] {
   return out;
 }
 
-/** A file name's slug for a title: lowercase words joined by hyphens, at most 60 characters. */
-function slugOf(title: string): string {
+/** A title as a file name: lowercase words joined by hyphens, at most 60 characters. */
+function slug(title: string): string {
   const s = title
     .normalize("NFKD")
     .toLowerCase()
@@ -94,16 +94,47 @@ function slugOf(title: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 60)
     .replace(/-+$/, "");
-  // A README describes its folder, so an issue is never named one.
-  return s === "" || s === "readme" ? `${s === "" ? "" : "readme-"}issue` : s;
+  return s === "" ? "issue" : s;
+}
+
+/**
+ * README, which describes its folder, and names agents read as instructions: on a disk that ignores
+ * case, `claude.md` is CLAUDE.md. Kept so that one who can push doesn't write such a file by
+ * accident. It's no guard against one who can't: datedStem is.
+ */
+const READ_AS_INSTRUCTIONS: ReadonlySet<string> = new Set([
+  "agent",
+  "agents",
+  "claude",
+  "gemini",
+  "qwen",
+  "readme",
+  "skill",
+  "warp",
+]);
+
+/** A new issue file's name for its title. */
+function slugOf(title: string): string {
+  const s = slug(title);
+  return READ_AS_INSTRUCTIONS.has(s) ? s + "-issue" : s;
 }
 
 /** The `n`th name tried for a new file (`-2`, `-3` … when the plain one is taken). */
 const nth = (stem: string, n: number) => `${n > 1 ? `${stem}-${n}` : stem}.md`;
 
-/** A new issue's path in `dir`, the `n`th try. */
-const issuePath = (dir: string, title: string, n: number): string =>
-  `${dir}/${nth(slugOf(title), n)}`;
+/** A new issue's path in `dir`, the `n`th try: `stem` is slugOf its title, or datedStem. */
+const issuePath = (dir: string, stem: string, n: number): string =>
+  `${dir}/${nth(stem, n)}`;
+
+const dateOf = (at: Date): string => at.toISOString().slice(0, 10);
+
+/**
+ * The name of a file githost commits for someone who can't push: the date, then the title's slug.
+ * Agents read some files as instructions by their name alone (CLAUDE.md, AGENTS.md, and the next
+ * tool's), so a name its writer could choose would put their words there. None begins with a date.
+ */
+const datedStem = (title: string, at: Date): string =>
+  `${dateOf(at)}-${slug(title)}`;
 
 /** A comment's path beside `issue` (`issues/x.md` → `issues/x/<date>-<login>.md`), the `n`th try. */
 function commentPath(
@@ -112,7 +143,7 @@ function commentPath(
   at: Date,
   n: number,
 ): string {
-  const date = at.toISOString().slice(0, 10);
+  const date = dateOf(at);
   const clean = login
     .replace(/[^A-Za-z0-9_.-]+/g, "-")
     .replace(/^[-.]+|[-.]+$/g, "");
@@ -122,13 +153,24 @@ function commentPath(
 
 /** A list or a value as a front-matter line's value, as the engine reads it back. */
 const valueOf = (v: string | string[]): string =>
-  typeof v === "string" ? yamlValue(v) : `[${v.map(yamlValue).join(", ")}]`;
+  typeof v === "string"
+    ? yamlValue(oneLine(v))
+    : `[${v.map((x) => yamlValue(oneLine(x))).join(", ")}]`;
+
+/** A value on one line: a break in it would start lines of its own, front matter's or the text's. */
+const oneLine = (v: string): string =>
+  // eslint-disable-next-line no-control-regex
+  v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
 
 const ensureNewline = (s: string) => (s.endsWith("\n") ? s : `${s}\n`);
 
-/** A comment file: the Markdown as written, no front matter (who and when are the commit's). */
+/**
+ * A comment file: the Markdown as written, no front matter (who and when are the commit's). Text that
+ * opens as front matter would (`---`) opens with Markdown's other rule (`***`), so a comment can't
+ * carry lines that read as the file's own, such as someone else's name as its author.
+ */
 const commentText = (markdown: string): string =>
-  ensureNewline(markdown.trim());
+  ensureNewline(markdown.trim().replace(/^---(?=[ \t]*(?:\r?\n|$))/, "***"));
 
 /** A new issue file: front matter for the keys given (none when all are empty), the title, the body. */
 function issueText(
@@ -312,16 +354,16 @@ const FENCE = /^\s{0,3}(```|~~~)/;
 const linkText = (s: string): string => s.replace(/[\\[\]]/g, (c) => "\\" + c);
 
 /**
- * `text` with its first unticked checklist item reading `item` (`- [ ] item`, compared trimmed)
- * made a plain list item linking to `href`: `- [item](href)`, no box, as the child carries its own
- * state. Front matter and fenced code are skipped. Undefined when there's no such item.
+ * `text` from `start` on with its first unticked checklist item reading `item` (`- [ ] item`,
+ * compared trimmed) made a plain list item reading `as(item)`: no box, as the child it names carries
+ * its own state. Fenced code is skipped. Undefined when there's no such item.
  */
-function linkItem(
+function replaceItem(
   text: string,
+  start: number,
   item: string,
-  href: string,
+  as: (item: string) => string,
 ): string | undefined {
-  const start = frontOf(text)?.end ?? 0;
   const lines = text.slice(start).split("\n");
   let fenced = false;
   for (let i = 0; i < lines.length; i++) {
@@ -330,11 +372,38 @@ function linkItem(
     if (fenced) continue;
     const m = UNTICKED.exec(l);
     if (m === null || m[2] !== item.trim()) continue;
-    lines[i] =
-      (m[1] ?? "") + "[" + linkText(m[2]) + "](" + encodeURI(href) + ")";
+    lines[i] = (m[1] ?? "") + as(m[2]) + (l.endsWith("\r") ? "\r" : "");
     return text.slice(0, start) + lines.join("\n");
   }
   return undefined;
+}
+
+/** An issue file's item made a link to its child's file, `- [item](href)`; front matter is skipped. */
+function linkItem(
+  text: string,
+  item: string,
+  href: string,
+): string | undefined {
+  return replaceItem(
+    text,
+    frontOf(text)?.end ?? 0,
+    item,
+    (words) => "[" + linkText(words) + "](" + encodeURI(href) + ")",
+  );
+}
+
+/** An issue's item naming the issue it became: `- item (#12)`, which renders as a link to it. */
+function numberItem(
+  body: string,
+  item: string,
+  number: number,
+): string | undefined {
+  return replaceItem(
+    body,
+    0,
+    item,
+    (words) => words + " (#" + String(number) + ")",
+  );
 }
 
 export type { Front };
@@ -343,7 +412,10 @@ export {
   frontOf,
   frontValue,
   withoutKeys,
+  linkItem,
+  numberItem,
   slugOf,
+  datedStem,
   issuePath,
   commentPath,
   commentText,
@@ -353,5 +425,4 @@ export {
   frontMatter,
   titleOf,
   bodyOf,
-  linkItem,
 };

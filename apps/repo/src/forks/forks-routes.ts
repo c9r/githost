@@ -50,16 +50,16 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [FORK],
     subrequests: 1,
     summary:
-      "In a pull's head repository, for a base following its push ({readers: [{accountId, ownerId}] ≤ 64} → {readers}): those who read it here now. Everyone for a public repository; the owner and the owner's agents; else the Tenant's roles 1. A pull follows its head only while its author reads it (hardening M1).",
+      "In a pull's head repository, for a base following its push ({readers: [{accountId, ownerId}] ≤ 64, branch?} → {readers, tip?}): those who read it here now, and `branch`'s tip here now (null: gone), so the base never follows a push its branch has since moved past. Everyone for a public repository; the owner and the owner's agents; else the Tenant's roles 1. A pull follows its head only while its author reads it (hardening M1).",
   },
   {
     aspect: "forks",
     method: "POST",
     path: "/forks/merge-upstream",
     accepts: [principal, COLLAB],
-    subrequests: 7,
+    subrequests: 11,
     summary:
-      "In a fork ({branch} → {mergeType, branch, parentId}), GitHub's merge-upstream: bring the branch up to its parent's. can(contents:write on the branch) ≤2, the parent's loan of its keys and tip 1 (only while the caller reads the parent), the ledger's borrow of packs not listed yet 1, a path-limited writer's dry run of the change's paths ≤1, the payer's reserve 1, the engine's merge 1. A branch that requires linear history takes no merge commit (409). \"none\" when it has them, \"fast-forward\" when it moved, \"merge\" when it had diverged and a merge commit joins them; 409 on conflicts (nothing changes) or a branch that moved meanwhile, 422 not a fork or no such branch upstream, 404 no such branch here.",
+      "In a fork ({branch} → {mergeType, branch, parentId}), GitHub's merge-upstream: bring the branch up to its parent's. can(contents:write on the branch) ≤2, the parent's loan of its keys and tip 1 (only while the caller reads the parent), the ledger's borrow of packs not listed yet 1, a path-limited writer's dry run of the change's paths ≤1 (and for a branch it creates, where that leaves the default branch 1), the payer's reserve 1, the engine's merge 1, the push hooks' ≤3. A branch that requires linear history takes no merge commit (409). \"none\" when it has them, \"fast-forward\" when it moved or was created there (the fork had no such branch), \"merge\" when it had diverged and a merge commit joins them; 409 on conflicts (nothing changes) or a branch that moved meanwhile, 422 not a fork or no such branch upstream.",
   },
   {
     aspect: "forks",
@@ -68,7 +68,7 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [FORK],
     subrequests: 0,
     summary:
-      "In a base, from a head repository whose branch moved ({head, ref, before, after, forced, by} → {open}): its open pulls from that branch follow it in one queued forks/follow, each while its author still reads the head (hardening M1), as a push here would move them (the outdate and the compute queued). `open` 0 tells the head to forget this base.",
+      "In a base, from a head repository whose branch moved ({head, ref, before, after, forced, act} → {open}): its open pulls from that branch follow it in one queued forks/follow, each while its author still reads the head (hardening M1), as a push here would move them (the outdate and the compute queued). `open` 0 tells the head to forget this base.",
   },
   {
     aspect: "forks",

@@ -5,6 +5,7 @@ import type { ReachMark } from "./reach";
 import type { Kind, Me, RepoDetail } from "./api";
 import type { TimelineWindow } from "./timeline";
 import { agentShown } from "./format";
+import type * as Issues from "@githost/repo/issues";
 
 export interface User {
   login: string;
@@ -136,7 +137,7 @@ export interface CheckSource {
   run_id: number | null;
   url: string | null;
 }
-/** One of the base's required checks at the head (…/pulls/:n/page and /view's required_checks). */
+/** One of the base's required checks at the head (lib/repo/collab.ts requiredChecksOf). */
 export interface RequiredCheck {
   context: string;
   /** 15368: githost must run it; null: anyone with write may report it. */
@@ -196,11 +197,19 @@ export interface Issue {
   labels: Label[];
   assignees: User[];
   milestone: Milestone | null;
+  /** The issue it's a sub-issue of, by number; absent for none. */
+  parent?: number | undefined;
+  /** Its sub-issues, counted; absent for none. */
+  sub_issues?: { total: number; completed: number } | undefined;
+  /** Its organization's issue type; absent for none. */
+  type?:
+    | { name: string; description: string | null; color: string | null }
+    | undefined;
   locked: boolean;
   comments: number;
   pull_request?: { merged_at: string | null };
   closed_at: string | null;
-  created_at: string;
+  created_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   updated_at: string;
   closed_by: User | null;
   reactions: Reactions;
@@ -212,8 +221,8 @@ export interface IssueComment {
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
-  created_at: string;
-  updated_at: string;
+  created_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
+  updated_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   reactions: Reactions;
   /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
   reach?: ReachMark[] | undefined;
@@ -228,11 +237,15 @@ export interface IssueEvent {
   /** removed_from_merge_queue: what the removal's reason was about (a push hook's lines, the rules' hints). */
   detail?: string | null;
   commit_id: string | null;
+  /** referenced: the commit closes it by its words, and the path rule held it open: why. */
+  held_open?: string | undefined;
   label?: { name: string; color?: string };
   assignee?: User;
   requested_reviewer?: User;
   /** Retiring an agent: the one whose work this hands back (assigned, unassigned, review_requested, review_request_removed, auto_merge_disabled). */
   handed_from?: User | undefined;
+  /** Stopping an agent: whose merge this put down, and the login of who stopped it, null when it was revoked or retired (auto_merge_disabled, removed_from_merge_queue). */
+  stopped?: { agent: User; by: string | null } | undefined;
   rename?: { from: string; to?: string };
   /** An issue file's moved (the column) or reordered (the rank): before and after. */
   from?: string | null;
@@ -245,9 +258,15 @@ export interface IssueEvent {
     reordered: boolean;
   };
   milestone?: { number: number; title?: string };
+  /** sub_issue_added and _removed: the sub-issue; parent_issue_added and _removed: the parent. */
+  related?: { number: number };
+  /** issue_type_added, _changed and _removed: the type's name now, and before. */
+  issue_type?: { name: string | null; from: string | null };
   state_reason?: string | null;
   /** closed by a merged pull request ("Fixes #n"): which one. */
   pull_request?: { number: number; url: string };
+  /** merged: what of the base's rule the merger skipped (an admin's bypass); absent when nothing. */
+  bypass?: Issues.Bypass;
   /** cross-referenced: the issue or pull request that named this one. */
   source?: {
     type: string;
@@ -292,7 +311,8 @@ export interface Pull {
   milestone: Milestone | null;
   assignees: User[];
   requested_reviewers: User[];
-  head: { ref: string; sha: string };
+  /** `fork`: the head is in another repository, so its commits open through the pull (pullCommitPath). */
+  head: { ref: string; sha: string; fork?: boolean | undefined };
   base: { ref: string; sha: string | null };
   draft: boolean;
   merged: boolean;
@@ -470,6 +490,8 @@ export interface PullFile {
   deletions: number;
   changes: number;
   patch?: string;
+  /** githost's: why the diff budget left `patch` out (docs/api/repositories.md). */
+  omitted?: "budget" | "large" | "binary" | "generated";
   previous_filename?: string;
   /** With hl=1 (ours): per patch line, highlighting tokens or null (as compare's files[]). */
   hl?: (Array<[string, string]> | null)[];
@@ -648,18 +670,12 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         per_page: 100,
         ...q,
       }),
-    /** `reach`: how each mentioned agent hears it (lib/reach.ts), when the form chose; else the server's defaults. */
-    issueComment: (
-      r: string,
-      i: number | string,
-      body: string,
-      reach: Record<string, "now" | "send"> = {},
-    ) =>
+    issueComment: (r: string, i: number | string, body: string) =>
       call<IssueComment>(
         "POST",
         `${repo(r)}/issues/${n(i)}/comments`,
         undefined,
-        { body, ...(Object.keys(reach).length > 0 ? { reach } : {}) },
+        { body },
       ),
     issueEvents: (r: string, i: number | string) =>
       list<IssueEvent>(`${repo(r)}/issues/${n(i)}/events`, { per_page: 100 }),
@@ -1011,10 +1027,13 @@ export function abilities(
       v[k] === true
         ? yes
         : no(
-            r?.hint !== undefined && r.hint !== ""
-              ? sentence(r.hint)
-              : !rules[k].ok
-                ? rules[k].why
+            // Where the role rule refuses too, its words, as the page has always said them
+            // ("Only people with write access can set labels…"); repo's hint only for a refusal
+            // the rule doesn't foresee.
+            !rules[k].ok
+              ? rules[k].why
+              : r?.hint !== undefined && r.hint !== ""
+                ? sentence(r.hint)
                 : r !== undefined && r.reason !== ""
                   ? sentence(r.reason)
                   : "You can't do this here.",
@@ -1062,12 +1081,12 @@ function roleRules(
     : author || writer
       ? yes
       : no(
-          "Only the author and people with write access can close or reopen this.",
+          "Only the author and people with triage access can close or reopen this.",
         );
   const label = writer
     ? yes
     : no(
-        "Only people with write access can set labels, assignees and the milestone.",
+        "Only people with triage access can set labels, assignees and the milestone.",
       );
   let review: Can = yes;
   if (pull === null) review = no("Not a pull request.");
@@ -1083,14 +1102,13 @@ function roleRules(
     );
   let merge: Can = yes;
   if (pull !== null) {
-    const head = pull.head.sha;
     const iApproved =
       me !== null &&
       reviews.some(
         (r) =>
           r.user.login === me.name &&
           r.state === "APPROVED" &&
-          r.commit_id === head,
+          r.revision === pull.revision,
       );
     const isProtected = repo.protected.some(
       (p) =>

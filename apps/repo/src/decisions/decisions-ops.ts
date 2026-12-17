@@ -4,7 +4,7 @@
 // decided (a review submitted as the decider, a requested reviewer swapped, auto-merge turned on
 // for the approved head) happens here, in the act's own transaction.
 //
-// pulls and issues call the hooks (askReview, withdraw, settleBy, headMoved) from their routes'
+// pulls and issues call the hooks (askReview, withdraw, settleBy, changed) from their routes'
 // transactions, so neither imports this module and nothing cycles.
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
@@ -25,9 +25,12 @@ import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
 import * as MergeSql from "../merge/merge-sql.ts";
+import type * as Notify from "../notify/notify.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
+import type * as Actions from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as Decisions from "./decisions.ts";
@@ -160,11 +163,11 @@ function said(
         kind: d.kind,
         holder: d.holder,
         askedBy: d.askedBy.accountId,
-        chain: d.chain.map((h) => ({ from: h.from, to: h.to, note: h.note })),
+        // Never a note: the decision is read for its words (events/words.ts).
+        chain: d.chain.map((h) => ({ from: h.from, to: h.to })),
         from,
         outcome,
         counts: d.counts,
-        note: d.note,
         tell: tell.map((t) => ({ accountId: t.accountId, reason: t.reason })),
       },
     },
@@ -184,7 +187,6 @@ function said(
         holder: d.holder,
         from,
         outcome,
-        note: d.note,
       },
       now,
     );
@@ -363,6 +365,8 @@ function act(
   id: number,
   input: Decisions.ActInput,
   now: number,
+  /** The members of the teams the note mentions (NotifyTeams.expand). */
+  teamMentions?: Notify.TeamMentions,
 ): Decisions.Read {
   const note = input.note?.trim() ?? "";
   if (note.length > Decisions.NOTE_CHARS)
@@ -471,7 +475,10 @@ function act(
           outcome === "approved" ? res.counts : null,
           now,
         );
-        decided(access, acting, mustSelect(access, d.id), res, now);
+        decided(access, acting, mustSelect(access, d.id), res, now, {
+          mentions: input.mentions,
+          teamMentions,
+        });
         const after = mustSelect(access, d.id);
         said(
           access,
@@ -498,6 +505,18 @@ function mustSelect(access: Repo.ContextAccess, id: number): Decisions.Val {
   );
 }
 
+/** Whether `action` on decision `id` submits a review, whose body is the act's note. */
+function reviews(
+  access: Repo.ContextAccess,
+  id: number,
+  action: Decisions.Act,
+): boolean {
+  return (
+    (action === "approve" || action === "feedback") &&
+    DecisionsSql.select(access.context.sql, id)?.kind === "review"
+  );
+}
+
 /**
  * What a decision's outcome does to the thing decided. A review: the review itself, as the
  * decider, marked with who handed it on (an approval that doesn't count is a comment; feedback is
@@ -510,6 +529,11 @@ function decided(
   d: Decisions.Val,
   res: Extract<Decisions.DecideResult, { ok: true }>,
   now: number,
+  /** Whom its note mentions: the review carries the note, so it tells them. */
+  named: {
+    readonly mentions: readonly Repo.AccountId[] | undefined;
+    readonly teamMentions: Notify.TeamMentions | undefined;
+  },
 ): void {
   const { sql } = access.context;
   if (d.kind === "merge" && d.state === "approved" && res.counts) {
@@ -526,22 +550,32 @@ function decided(
     return;
   }
   if (d.kind !== "review") return;
-  const write = IssuesOps.atLeast(acting, "write");
+  // A change request is a verdict, so it takes the base's branch too; outside it, it's a comment.
+  const base = PullsSql.selectRow(sql, d.subject)?.baseRef;
+  const write =
+    IssuesOps.atLeast(acting, "write") &&
+    base !== undefined &&
+    PullsOps.mayJudge(acting, base);
+  // An approval stands as one wherever its reviewer could give one directly: an agent acting for the
+  // author's is kept as an approval and the gate doesn't count it (merge-gate's actingFor). Without
+  // write it's a comment, with why.
   const event: Pulls.ReviewVerdict =
     d.state === "approved"
-      ? res.counts
+      ? res.counts || write
         ? "APPROVE"
         : "COMMENT"
       : write
         ? "REQUEST_CHANGES"
         : "COMMENT";
+  const body = d.note ?? (event === "COMMENT" ? res.reason : undefined) ?? "";
   PullsOps.submitReview(
     access,
     acting,
     d.subject,
-    { event, body: d.note ?? res.reason ?? "" },
+    { event, body, mentions: named.mentions },
     now,
     d.chain.map((h) => h.from),
+    named.teamMentions,
   );
   MergeOps.reconsider(access, d.subject, now);
 }
@@ -663,15 +697,19 @@ function settleBy(
   }
 }
 
-/** A new head on pull `number`: an approved merge decision opens again (it approved another head). */
-function headMoved(
+/**
+ * A new head or base on pull `number`: an approved merge decision opens again (it approved another
+ * change). `why` is kept with it.
+ */
+function changed(
   access: Repo.ContextAccess,
   number: number,
+  why: "the head moved" | "the base changed",
   now: number,
 ): void {
   const { sql } = access.context;
   for (const d of DecisionsSql.selectApprovedMerges(sql, number)) {
-    keep(access, null, d, "reopened: the head moved", now);
+    keep(access, null, d, "reopened: " + why, now);
     if (!DecisionsSql.reopen(sql, d.id, now)) continue;
     said(
       access,
@@ -700,7 +738,9 @@ function autoMergeHolds(access: Repo.ContextAccess, number: number): boolean {
     d === undefined ||
     d.state !== "approved" ||
     d.decidedBy === null ||
-    d.head !== head
+    d.head === null ||
+    head === undefined ||
+    !ProvenanceSql.sameCode(sql, d.head, head)
   )
     return false;
   return DecisionsRules.canDecide(
@@ -716,53 +756,47 @@ function autoMergeHolds(access: Repo.ContextAccess, number: number): boolean {
 
 // ---- run approvals (ci calls these in its transaction) ----
 
-/** A fork's run waits for approval: ask `askedOf` (ci picks whom). */
+/** A run waits for approval: ask `askedOf` (ci picks whom, and says whose change it is). */
 function askRunApproval(
   access: Repo.ContextAccess,
   run: { readonly id: number; readonly title: string },
-  pull: number,
+  change: Decisions.RunChange,
   askedOf: Repo.AccountId,
   now: number,
 ): void {
-  const { sql } = access.context;
-  const issue = IssuesSql.selectRow(sql, pull);
-  if (issue === undefined) return;
-  const author = { accountId: issue.authorId, ownerId: issue.authorOwnerId };
   askAt(
     access,
     {
       kind: "run_approval",
       subject: run.id,
-      ref: PullsSql.selectRow(sql, pull)?.baseRef ?? null,
+      ref: change.ref,
       title: run.title,
       question: null,
-      askedBy: author,
+      askedBy: change.askedBy,
       act: change.act,
       askedOf,
-      author,
+      author: change.author,
     },
     now,
   );
 }
 
 /**
- * Someone approves a fork's run (ci's approve route; it checked write). Refused for the pull's
- * author's side, delegated or not; otherwise the run's open approval decisions are settled by
+ * Someone approves a held run (ci's approve route; it checked write). Refused for the side of the
+ * change's `author` (null: no one's), delegated or not; otherwise the run's open approval decisions are settled by
  * them. The refusal's reason, or null.
  */
 function approveRun(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   runId: number,
-  pull: number | null,
+  author: Repo.AccountId | null,
   now: number,
 ): string | null {
   const { sql } = access.context;
   const who = deciderOf(acting);
-  const author =
-    pull === null ? null : (IssuesSql.selectRow(sql, pull)?.authorId ?? null);
   if (DecisionsRules.isAuthorish(who, author))
-    return "the pull request's author (or its own agent) can't approve its own run";
+    return "whoever made the change (or their own agent) can't approve its run";
   for (const d of DecisionsSql.selectOpen(sql, runId, {
     kinds: ["run_approval"],
   })) {
@@ -962,16 +996,34 @@ function sweep(access: Repo.ContextAccess, now: number): number | null {
 const SWEEP_PAGE = 100;
 
 export type { Restorable };
-/** A merge decision's pull's base branch (approving it turns auto-merge on there); else null. */
-function mergeBaseOf(access: Repo.ContextAccess, id: number): string | null {
+/**
+ * What taking `act` on decision `id` asks of can(), as the thing it does would:
+ * - approving a merge turns auto-merge on: pulls:merge, on the pull's base;
+ * - approving or giving feedback on a review submits the review: a pull request's write, not an
+ *   issue's. Whether it's a verdict, and the base's branch, are judged as it's submitted (a reader's
+ *   approval is kept as a comment), so this asks no role a reader lacks;
+ * - anything else is the decision's own: issues:write.
+ */
+function permissionOf(
+  access: Repo.ContextAccess,
+  id: number,
+  act: Decisions.Act,
+): { readonly action: Actions.Action; readonly ref?: string } {
   const { sql } = access.context;
   const d = DecisionsSql.select(sql, id);
-  if (d === undefined || d.kind !== "merge") return null;
-  return PullsSql.selectRow(sql, d.subject)?.baseRef ?? null;
+  if (d?.kind === "merge" && act === "approve") {
+    const base = PullsSql.selectRow(sql, d.subject)?.baseRef;
+    if (base !== undefined)
+      return { action: "pulls:merge", ref: "refs/heads/" + base };
+  }
+  if (d?.kind === "review" && (act === "approve" || act === "feedback"))
+    return { action: "pulls:write" };
+  return { action: "issues:write" };
 }
 
 export {
-  mergeBaseOf,
+  reviews,
+  permissionOf,
   deciderOf,
   read,
   list,
@@ -980,7 +1032,7 @@ export {
   askReview,
   withdraw,
   settleBy,
-  headMoved,
+  changed,
   autoMergeHolds,
   askRunApproval,
   approveRun,

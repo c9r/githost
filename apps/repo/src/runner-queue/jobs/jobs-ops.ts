@@ -6,6 +6,7 @@ import type * as Ctx from "../runner-queue-context.ts";
 import type * as RunnerQueue from "../runner-queue.ts";
 import * as SessionsOps from "../sessions/sessions-ops.ts";
 import * as SessionsSql from "../sessions/sessions-sql.ts";
+import * as ForgetActor from "../boot/forget-actor.ts";
 import * as JobsSql from "./jobs-sql.ts";
 
 function refuse(type: RunnerQueue.EnqueueRefusal, message: string): never {
@@ -31,7 +32,9 @@ function full(
 /**
  * `POST /jobs`: queue a job, and move the sessions it's about: a start opens its session
  * (starting), a stop or retire has its session stopping, a fresh both. A runner runs only its own
- * owner's agents. A wake already waiting is the wake.
+ * owner's agents. A wake, stop or retire already waiting is the one. A stop or retire is never
+ * refused for the jobs waiting: refused, its session would go on running with nobody told. It also
+ * cancels what no runner has taken of its session, so a start still in line never starts.
  */
 function enqueue(
   context: Ctx.Context,
@@ -40,11 +43,14 @@ function enqueue(
 ): RunnerQueue.EnqueueAnswer {
   const sql = context.sql;
   const r = context.entity;
-  const spec = body.spec;
+  let spec = body.spec;
   if (r.revokedAt !== null) return refuse("revoked", "This runner was removed");
   if (r.ownerId !== body.ownerId)
     return refuse("wrong-owner", "A runner runs only its owner's agents");
-  if (JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)
+  if (r.agentId !== null && r.agentId !== body.agentId)
+    return refuse("wrong-agent", "This container is another agent's");
+  const ends = spec.kind === "stop" || spec.kind === "retire";
+  if (!ends && JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)
     return full(
       r,
       "jobs-full",
@@ -56,6 +62,15 @@ function enqueue(
     spec.kind === "start" || spec.kind === "fresh" || spec.kind === "resume";
   const starts = spec.kind === "start" || spec.kind === "resume";
   if (opens) {
+    // Refused here, not by the runner, so whoever asks hears it now and a renewed session goes on.
+    // Not for githost's own container: its next one boots from githost's image, plugin and all, and
+    // the engine counts its spend at the door whatever runs inside. What the last one reported (an
+    // older image, say) says nothing about the next, and nobody could act on the refusal.
+    if (spec.agent.budget && r.budgets === false && r.agentId === null)
+      return refuse(
+        "no-plugin",
+        "This runner can't keep a budget: it has no githost plugin",
+      );
     if (SessionsSql.selectSession(sql, spec.session) !== undefined)
       return refuse("session-exists", "That session exists already");
     const live = SessionsSql.selectLive(sql);
@@ -65,6 +80,25 @@ function enqueue(
       return refuse("busy", "The agent has a live session here");
     if (spec.kind === "fresh" && (mine === undefined || mine.id !== spec.ends))
       return refuse("no-session", "A fresh session ends the agent's live one");
+    // Renewing a start no runner took yet: nothing runs to end, so the start goes, as a stop of it
+    // would, and the renewal is the agent's start. One a runner took is its runner's to end.
+    const untaken =
+      spec.kind === "fresh" && mine?.state === "starting"
+        ? JobsSql.selectUntaken(sql, mine.id)
+        : undefined;
+    if (spec.kind === "fresh" && mine !== undefined && untaken !== undefined) {
+      JobsSql.markDone(
+        sql,
+        untaken.id,
+        { ok: false, error: "renewed before a runner took it" },
+        now,
+      );
+      SessionsOps.moveSession(context, mine.id, "ended", now, {
+        why: "renewed",
+      });
+      const { ends: _ends, ...rest } = spec;
+      spec = { ...rest, kind: "start" };
+    }
     if (starts && live.length >= SessionsSql.MAX_LIVE_SESSIONS)
       return full(
         r,
@@ -93,9 +127,27 @@ function enqueue(
       return refuse("no-session", "No such session for that agent here");
     if (s.state === "ended" && spec.kind !== "retire")
       return refuse("ended", "That session has ended");
-    if (spec.kind === "wake") {
-      const waiting = JobsSql.selectOpenWake(sql, spec.session);
-      if (waiting !== undefined) return { jobId: waiting };
+    const waiting = JobsSql.selectWaiting(sql, spec.session, spec.kind);
+    if (waiting !== undefined) return { jobId: waiting };
+    const untaken = ends ? JobsSql.selectUntaken(sql, spec.session) : undefined;
+    if (untaken !== undefined) {
+      JobsSql.markDone(
+        sql,
+        untaken.id,
+        { ok: false, error: "stopped before a runner took it" },
+        now,
+      );
+      const was = JobsSql.stored(untaken).spec;
+      if (was.kind !== "wake") {
+        // A resume's conversation is still there to resume.
+        SessionsOps.moveSession(context, spec.session, "ended", now, {
+          why: spec.kind === "stop" ? "stopped" : "retired",
+          nativeId: was.native_id,
+        });
+        // A renewal's old session is the one still there to stop.
+        if (was.ends !== undefined) spec = { ...spec, session: was.ends };
+        else if (spec.kind === "stop") return { jobId: untaken.id };
+      }
     }
   }
   const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
@@ -113,7 +165,7 @@ function enqueue(
     SessionsOps.moveSession(context, spec.ends, "stopping", now, {
       quiet: true,
     });
-  if (spec.kind === "stop" || spec.kind === "retire")
+  if (ends)
     SessionsOps.moveSession(context, spec.session, "stopping", now, {
       quiet: true,
     });
@@ -135,7 +187,9 @@ function take(context: Ctx.Context, now: number): RunnerQueue.TakeAnswer {
       {
         ok: false,
         error:
-          "not acknowledged after " + String(JobsSql.MAX_TRIES) + " leases",
+          dead.tries >= JobsSql.MAX_TRIES
+            ? "not acknowledged after " + String(JobsSql.MAX_TRIES) + " leases"
+            : "its runner took it and never answered",
       },
       now,
     );
@@ -153,6 +207,21 @@ function take(context: Ctx.Context, now: number): RunnerQueue.TakeAnswer {
   return {
     job: { ...spec, id: leased.id, lease_until: now + JobsSql.LEASE_MS },
   };
+}
+
+/**
+ * `POST /ended` from a container: what its githostd had taken is offered again (JobsSql.releaseHeld).
+ * A wake took its session's place as it was taken; the session goes back to waiting for it, quietly,
+ * since to its agent it's still being woken. How many jobs there were.
+ */
+function releaseHeld(context: Ctx.Context, now: number): number {
+  const held = JobsSql.releaseHeld(context.sql);
+  for (const j of held)
+    if (j.kind === "wake")
+      SessionsOps.moveSession(context, j.session, "asleep", now, {
+        quiet: true,
+      });
+  return held.length;
 }
 
 const failed = (result: RunnerQueue.JobResult): string =>
@@ -194,9 +263,15 @@ function finish(
       );
       break;
     case "wake":
-      // A wake that failed leaves the session asleep, to be woken again.
+      // A wake that failed leaves the session asleep, to be woken again. Its why tells that from a
+      // session that just went to sleep, whose Inbox wakes it at once for what waits.
       moved.push(
-        move(context, j.session, result.ok ? "running" : "asleep", now, opts),
+        result.ok
+          ? move(context, j.session, "running", now, opts)
+          : move(context, j.session, "asleep", now, {
+              ...opts,
+              why: failed(result),
+            }),
       );
       break;
     case "fresh":
@@ -216,7 +291,12 @@ function finish(
     case "stop":
       moved.push(
         move(context, j.session, "ended", now, {
-          why: "stopped",
+          // Given up on, or failed there: it may still be running, so it isn't said to be stopped.
+          // The runner is told to stop it when it next reports it (reconcile).
+          why: result.ok
+            ? "stopped"
+            : "stopped, not confirmed: " +
+              (result.error ?? "the runner couldn't stop it"),
           kept: result.kept,
         }),
       );
@@ -232,6 +312,7 @@ function finish(
         }),
       );
       if (result.ok) SessionsSql.removeFolder(sql, j.agentLogin);
+      ForgetActor.queueForget(context, result.ok, now);
       break;
   }
   JobsSql.pruneDone(sql);
@@ -267,4 +348,36 @@ function ack(
   return { job: JobsSql.stored(after) };
 }
 
-export { ack, enqueue, take };
+/**
+ * The jobs waiting to be taken fail with `why`, as the runner's own answer would: nothing will come
+ * for them (boot-actor.ts). At most 20 a call. `nothingRuns`: the container isn't up, so a stop is done
+ * already. A retire isn't: nobody kept its work.
+ */
+function failWaiting(
+  context: Ctx.Context,
+  why: string,
+  nothingRuns: boolean,
+  now: number,
+): void {
+  for (const job of JobsSql.selectTakeable(context.sql, now))
+    finish(
+      context,
+      job,
+      nothingRuns && job.kind === "stop"
+        ? { ok: true }
+        : { ok: false, error: why },
+      now,
+    );
+}
+
+/** A job no runner took fails with `why`, as the runner's own answer would (untaken-actor.ts). */
+function failUntaken(
+  context: Ctx.Context,
+  job: JobsSql.JobRow,
+  why: string,
+  now: number,
+): void {
+  finish(context, job, { ok: false, error: why }, now);
+}
+
+export { ack, enqueue, failUntaken, failWaiting, releaseHeld, take };

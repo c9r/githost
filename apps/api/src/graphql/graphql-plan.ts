@@ -32,9 +32,10 @@ import {
   type SelectionSetNode,
   valueFromASTUntyped,
 } from "graphql";
-import { parseNodeId } from "@githost/github-shapes/ids";
+import { parseNodeId, parseProjectNodeId } from "@githost/github-shapes/ids";
 import { CALLER_CALLS, GRAPHQL_SUBREQUESTS } from "../routes.ts";
 import type { GraphqlRepoAsk } from "./graphql-data.ts";
+import { resourceOf } from "./graphql-resolvers.ts";
 import {
   CALLS,
   CALLS_AFTER,
@@ -42,15 +43,24 @@ import {
   FREE_WITH,
   LEVEL_IMPLIES,
   LEVEL_WITHIN,
+  NEEDED_UNLESS,
   NEEDS,
   PROVIDES,
   STICKY,
+  ZERO_FREE,
   levelSource,
   sourceOf,
   type GraphqlSource,
 } from "./graphql-sources.ts";
 
-const MAX_NODES = 100_000;
+/**
+ * GitHub's own limit (docs.github.com/graphql/overview/rate-limits-and-node-limits). What's built is
+ * bounded by the data, not this count: `gh project field-list` (410,200 nodes as counted) at a
+ * Project's most, 100 items × 50 fields with 1,024-character values and 10 labels and assignees each,
+ * builds a 5.9 MB answer in about 0.3 s locally (test/projects-size.test.ts), far inside a Worker's
+ * 128 MB.
+ */
+const MAX_NODES = 500_000;
 const MAX_DEPTH = 12;
 const MAX_PAGE = 100;
 /** The most subrequests a request may plan: main's ceiling for a GraphQL request. */
@@ -129,7 +139,9 @@ function repoName(
 ): { readonly owner: string; readonly name: string } | undefined {
   const part = /^[A-Za-z0-9._-]+$/;
   const agentOwner = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)?$/;
-  return agentOwner.test(owner) && part.test(name) ? { owner, name } : undefined;
+  return agentOwner.test(owner) && part.test(name)
+    ? { owner, name }
+    : undefined;
 }
 
 /** Whether a field's type is a list (not a connection): its objects are many. */
@@ -264,7 +276,8 @@ function planOf(
       const key = owner + "." + name;
       // A fork's head (createPullRequest's headRepositoryId) is rest createPull's to read on the
       // caller's seal, not ours to open.
-      const fork = key === "Mutation.createPullRequest" && isForkPull(a["input"]);
+      const fork =
+        key === "Mutation.createPullRequest" && isForkPull(a["input"]);
       for (const [k, v] of Object.entries(a))
         scanIds(
           fork && k === "input" && typeof v === "object" && v !== null
@@ -281,6 +294,13 @@ function planOf(
         typeof nameArg === "string"
       )
         addName(ownerArg, nameArg);
+      // An issue's or pull request's URL names its repository, opened as `repository(…)` is.
+      const urlArg = a["url"];
+      const at =
+        key === "Query.resource" && typeof urlArg === "string"
+          ? resourceOf(urlArg)
+          : undefined;
+      if (at !== undefined) addName(at.owner, at.name);
 
       const argsKey = "/" + label + JSON.stringify(a);
       /** One call per object and `k` (the field and its arguments; "" for loading a level). */
@@ -311,9 +331,23 @@ function planOf(
 
       // The calls this field makes: its own (CALLS; CALLS_LAST for the last items), past what its
       // level carries (CALLS_AFTER), and loading a level its object lacks (NEEDS).
-      const call = CALLS.get(key);
+      // A Project's id (or one of its parts') names its object: `node(id:)` reads it once.
+      const idArg = a["id"];
+      const call =
+        key === "Query.node" &&
+        typeof idArg === "string" &&
+        parseProjectNodeId(idArg) !== undefined
+          ? "projectNode"
+          : CALLS.get(key);
       const freeWith = FREE_WITH.get(key);
-      const free = freeWith !== undefined && w.have.has(freeWith);
+      // A count alone (`first: 0`) of a connection its object has counted: no read.
+      const zeroWith = ZERO_FREE.get(key);
+      const counted =
+        zeroWith !== undefined &&
+        w.have.has(zeroWith) &&
+        a["first"] === 0 &&
+        !isCursor(a["after"]);
+      const free = (freeWith !== undefined && w.have.has(freeWith)) || counted;
       const cursor = isCursor(a["after"]) || isCursor(a["before"]);
       const lastOnly =
         typeof a["last"] === "number" &&
@@ -351,7 +385,16 @@ function planOf(
             ),
           );
       }
-      const need = NEEDS.get(key);
+      const unless = NEEDED_UNLESS.get(key);
+      // An issue's `projectItems` keeps each item's Status: gh's `fieldValueByName(name: "Status")`.
+      const statusKept =
+        key === "ProjectV2Item.fieldValueByName" &&
+        a["name"] === "Status" &&
+        w.have.has("projectMembership");
+      const need =
+        counted || statusKept || (unless !== undefined && w.have.has(unless))
+          ? undefined
+          : NEEDS.get(key);
       const within = need === undefined ? undefined : LEVEL_WITHIN.get(need);
       if (
         need !== undefined &&
@@ -370,7 +413,11 @@ function planOf(
         (type.name.endsWith("Connection") &&
           (name === "nodes" || name === "edges")) ||
         (type.name.endsWith("Edge") && name === "node");
-      const provides = PROVIDES.get(key);
+      // Its Project, from an issue's `projectItems`, is its directory row (as a list's), not its view.
+      const provides =
+        key === "ProjectV2Item.project" && w.have.has("projectMembership")
+          ? ["projectCounts"]
+          : PROVIDES.get(key);
       const childHave =
         provides !== undefined
           ? new Set(provides)
@@ -429,7 +476,8 @@ function planOf(
               ),
             );
         requests += w.mult;
-        const count = typeof n === "number" && n > 0 ? n : 1;
+        // `first: 0` asks a count alone: no nodes below it.
+        const count = typeof n === "number" && n >= 0 ? n : 1;
         childMult = w.mult * Math.min(MAX_PAGE, count);
         nodes += childMult;
         childList = childList || count > 1;
@@ -487,9 +535,11 @@ function planOf(
   });
 
   const repos: GraphqlRepoAsk[] = [
-    ...[...names.values()].map(
-      (n): GraphqlRepoAsk => ({ kind: "name", owner: n.owner, name: n.name }),
-    ),
+    ...[...names.values()].map((n): GraphqlRepoAsk => ({
+      kind: "name",
+      owner: n.owner,
+      name: n.name,
+    })),
     ...[...ids].map((id): GraphqlRepoAsk => ({ kind: "id", id })),
   ];
   if (depthSeen > MAX_DEPTH)

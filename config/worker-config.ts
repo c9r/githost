@@ -15,10 +15,16 @@ import {
 } from "cf/config";
 import { readInstance, type Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
-import { subrequestLimit, type WorkerResources } from "./resources.ts";
+import {
+  subrequestLimit,
+  type ContainerResource,
+  type WorkerResources,
+} from "./resources.ts";
 import {
   edgesIn,
   serviceBinding,
+  VERSION_BINDING,
+  WORKERS,
   workerSpec,
   type Mode,
   type Role,
@@ -46,8 +52,9 @@ export const MCP_ORIGIN = "MCP_ORIGIN";
 
 /**
  * mcp's origin in an instance, for every Worker that declares MCP_ORIGIN: mcp serves the protected
- * resource `<origin>/mcp`, and auth grants connector tokens for exactly that resource, so both read
- * it from one setting, mcp's host. A var can't set it, or the two could name different resources.
+ * resource `<origin>/mcp`, auth grants connector tokens for exactly that resource, and api sends
+ * runners' sessions there, so all read it from one setting, the instance's own host, where mcp takes
+ * /mcp by an apex route. A var can't set it, or they could name different resources.
  */
 export function mcpOriginOf(
   role: Role,
@@ -55,14 +62,40 @@ export function mcpOriginOf(
 ): string {
   if (instance?.workers?.[role]?.vars?.[MCP_ORIGIN] !== undefined)
     throw new Error(
-      `${role}: MCP_ORIGIN comes from mcp's host, the one setting auth and mcp share; remove it from ${role}'s vars`,
+      `${role}: MCP_ORIGIN comes from the instance's host, the one setting every Worker shares; remove it from ${role}'s vars`,
     );
-  const host = instance?.workers?.mcp?.host;
-  if (host === undefined)
+  if (instance === undefined || instance.host === "")
     throw new Error(
-      `${role}: MCP_ORIGIN is mcp's host, and the instance gives mcp none`,
+      `${role}: MCP_ORIGIN is the instance's host, and it has none`,
     );
-  return `https://${host}`;
+  return `https://${instance.host}`;
+}
+
+/** The var naming every host the instance answers on, comma-separated: keys refuse them (keys-ops requireElsewhere). */
+export const OWN_HOSTS = "OWN_HOSTS";
+
+/**
+ * Every hostname this instance answers on: its own host, each public Worker's host, and `www.` of each one a
+ * Worker holds with `www`. A key saved for any of them would be sent into githost itself, as whoever's key it
+ * is, past what the door records; so a Worker declaring OWN_HOSTS gets the set from here, never from a var, and
+ * config's check holds every public Worker's host to it.
+ */
+export function ownHostsOf(role: Role, instance: Instance | undefined): string {
+  if (instance?.workers?.[role]?.vars?.[OWN_HOSTS] !== undefined)
+    throw new Error(
+      `${role}: OWN_HOSTS comes from the instance's hosts; remove it from ${role}'s vars`,
+    );
+  if (instance === undefined || instance.host === "")
+    throw new Error(
+      `${role}: OWN_HOSTS is the instance's hosts, and it has none`,
+    );
+  const hosts = new Set<string>([instance.host]);
+  for (const w of WORKERS) {
+    const host = instance.workers?.[w.role]?.host;
+    if (host !== undefined && host !== "") hosts.add(host);
+    if (w.www === true) hosts.add("www." + (host ?? instance.host));
+  }
+  return [...hosts].sort().join(",");
 }
 
 /** A Worker's resources in `mode`: the instance's, resolved by selfhost, or its own. */
@@ -144,6 +177,8 @@ export function workerConfig(
   }
   // Push hooks run in the hooks Worker's Loader, on every instance (lead's call: no switch).
   if (role === "hooks") env.HookLoader = bindings.workerLoader();
+  // Which upload it runs, in both modes (Miniflare binds one locally, untagged).
+  if (spec.version === true) env[VERSION_BINDING] = bindings.versionMetadata();
 
   for (const [k, v] of Object.entries(own.vars)) env[k] = bindings.text(v);
   if (production) {
@@ -151,27 +186,54 @@ export function workerConfig(
       env[k] = bindings.text(v);
     if (MCP_ORIGIN in own.vars)
       env[MCP_ORIGIN] = bindings.text(mcpOriginOf(role, instance));
+    if (OWN_HOSTS in own.vars)
+      env[OWN_HOSTS] = bindings.text(ownHostsOf(role, instance));
     for (const s of own.secrets) env[s] = bindings.secret();
   } else {
     // Locally a secret is a var serve fills in; empty, the code refuses at use.
     for (const s of own.secrets) env[s] = bindings.text("");
   }
 
-  const containers = production
-    ? own.containers.map((c) => ({
-        className: c.className,
-        definition: defineContainer({
-          name: c.name,
-          schedulingPolicy: "durable-object",
-          images: {
-            [c.key]:
+  // One Container application per class, with each of its images (listed once per image).
+  const classes = new Map<string, ContainerResource[]>();
+  if (production)
+    for (const c of own.containers)
+      classes.set(c.className, [...(classes.get(c.className) ?? []), c]);
+  const containers = [...classes].map(([className, images]) => {
+    const names = new Set(images.map((c) => c.name));
+    if (names.size !== 1)
+      throw new Error(
+        `${className}: its images name more than one Container application: ${[...names].join(", ")}`,
+      );
+    return {
+      className,
+      definition: defineContainer({
+        name: images[0]!.name,
+        schedulingPolicy: "durable-object",
+        // The Container's own stdout and stderr in Workers Logs, for an image that says its output
+        // holds no secret (the engine's upload-pack, fill and evict lines, a panic). Set either way:
+        // an application that leaves it out keeps whatever it had, not the Worker's setting.
+        observability: {
+          logs: { enabled: images.some((c) => c.logs === true) },
+        },
+        images: Object.fromEntries(
+          images.map((c) => {
+            if (c.image === undefined && c.target !== undefined)
+              // Wrangler builds a Dockerfile's last stage only: a stage's image is built and pinned first.
+              throw new Error(
+                `${className}/${c.key}: a Dockerfile stage (${c.target}) has to be built and pinned by digest`,
+              );
+            return [
+              c.key,
               c.image !== undefined
                 ? { reference: c.image }
                 : { dockerfile: c.dockerfile, buildContext: c.buildContext },
-          },
-        }),
-      }))
-    : [];
+            ];
+          }),
+        ),
+      }),
+    };
+  });
   const withContainer = new Map(
     containers.map((c) => [c.className, c.definition]),
   );
@@ -182,7 +244,12 @@ export function workerConfig(
       name,
       entrypoint,
       compatibilityDate: COMPATIBILITY_DATE,
-      compatibilityFlags: ["nodejs_compat"],
+      // Every Worker's `fetch` goes out as the internet's does. Without this flag, Cloudflare sends a
+      // request for the instance's own zone straight to the origin server, past its security settings,
+      // and several Workers fetch addresses other people choose (a webhook's, an image's in Markdown,
+      // an OAuth client's, a browser's push service): on a zone with other sites, those would be
+      // reachable from inside. engine also needs it for a CI runner's calls to the instance's host.
+      compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
       exports: {
         // Its cache-enabled entrypoints (edge-cache.md); the default stays uncached.
         ...Object.fromEntries(
@@ -241,7 +308,13 @@ export function workerConfig(
               : {}),
             workersDev: false,
             previewUrls: false,
-            observability: { enabled: true },
+            // Workers Logs, without Cloudflare's invocation logs: those carry each request's headers,
+            // and so every caller's token and cookie. What a Worker logs itself never holds one. Set
+            // on each deploy, so the dashboard can't leave it on.
+            observability: {
+              enabled: true,
+              logs: { enabled: true, invocationLogs: false },
+            },
           }
         : {}),
     },

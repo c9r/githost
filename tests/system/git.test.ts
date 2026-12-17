@@ -13,6 +13,7 @@ import { after, before, describe, it } from "node:test";
 import { promisify } from "node:util";
 import { servePort } from "../port.ts";
 import {
+  alarmsQuiet,
   countSubrequests,
   describeCount,
   summarizeCount,
@@ -74,6 +75,22 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 /** What git says when it fails, or "" when it doesn't. */
+/** git's stderr, where its progress and "remote:" lines go. */
+async function gitStderr(cwd: string, ...args: string[]): Promise<string> {
+  const { stderr } = await run("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_NOSYSTEM: "1",
+      HOME: tmp,
+    },
+    timeout: 120_000,
+  });
+  return stderr;
+}
+
 async function gitFails(cwd: string, ...args: string[]): Promise<string> {
   try {
     await git(cwd, ...args);
@@ -158,6 +175,7 @@ void describe("git on serve:system", () => {
     const pushed = (await git(work, "rev-parse", "HEAD")).trim();
 
     const copy = join(tmp, "copy");
+    await alarmsQuiet(base);
     await git(tmp, "clone", as(reader, repo), copy);
     strictEqual((await git(copy, "rev-parse", "HEAD")).trim(), pushed);
     await git(copy, "fsck", "--strict");
@@ -171,8 +189,10 @@ void describe("git on serve:system", () => {
       await git(work, "add", ".");
       await git(work, "commit", "-m", `change ${String(n)}`);
     }
+    await alarmsQuiet(base);
     await git(work, "push", "origin", "HEAD:refs/heads/main");
     const tip = (await git(work, "rev-parse", "HEAD")).trim();
+    await alarmsQuiet(base);
     const copy = join(tmp, "copy");
     await git(copy, "fetch", "origin");
     strictEqual((await git(copy, "rev-parse", "origin/main")).trim(), tip);
@@ -190,6 +210,69 @@ void describe("git on serve:system", () => {
     for (const u of log) {
       strictEqual(field(u, "agent"), writer.name, text);
       strictEqual(field(u, "ref"), "refs/heads/main", text);
+    }
+  });
+
+  void it("takes pushes from shallow clones, whose history it has", async () => {
+    const url = as(writer, repo);
+    const shallow = join(tmp, "shallow");
+    await git(tmp, "clone", "--depth", "1", url, shallow);
+    const below = (await git(shallow, "rev-parse", "HEAD")).trim();
+    strictEqual(
+      (await git(shallow, "rev-list", "--count", "HEAD")).trim(),
+      "1",
+    );
+    writeFileSync(join(shallow, "src", "f1.txt"), "from a shallow clone\n");
+    await git(shallow, "commit", "-am", "shallow change");
+    await git(shallow, "push", "origin", "HEAD:refs/heads/shallow-1");
+    // The branch it was cloned at is gone from the list, so git sends the boundary commit too.
+    const stale = join(tmp, "stale");
+    await git(tmp, "clone", "--depth", "1", "-b", "shallow-1", url, stale);
+    await git(shallow, "commit", "--allow-empty", "-m", "another");
+    await git(shallow, "push", "origin", "HEAD:refs/heads/shallow-1");
+    writeFileSync(join(stale, "stale.txt"), "behind\n");
+    await git(stale, "add", ".");
+    await git(stale, "commit", "-m", "from behind");
+    await git(stale, "push", "origin", "HEAD:refs/heads/shallow-2");
+    // Both are whole here, down to the first commit.
+    const full = join(tmp, "full");
+    await git(tmp, "clone", url, full);
+    await git(full, "fsck", "--strict", "--connectivity-only");
+    for (const branch of ["shallow-1", "shallow-2"])
+      await git(full, "merge-base", "--is-ancestor", below, `origin/${branch}`);
+    // A repository without the history below refuses, and says what to do.
+    const empty = field(
+      await admin("repos", { name: "hollow", writers: [writer.name] }),
+      "url",
+    );
+    ok(typeof empty === "string");
+    const refused = await gitFails(
+      shallow,
+      "push",
+      as(writer, empty),
+      "HEAD:refs/heads/main",
+    );
+    ok(refused.includes("git fetch --unshallow"), refused);
+  });
+
+  void it("tells a side-band client where an engine-built pack's time went, in v2 and v0", async () => {
+    // A shallow clone is the engine's to build (planClone streams only whole ones).
+    for (const version of ["2", "0"]) {
+      const dir = join(tmp, `told-v${version}`);
+      const stderr = await gitStderr(
+        tmp,
+        "-c",
+        `protocol.version=${version}`,
+        "clone",
+        "--progress",
+        "--depth",
+        "1",
+        as(reader, repo),
+        dir,
+      );
+      ok(stderr.includes("remote: githost engine "), stderr);
+      ok(stderr.includes("first pack byte"), stderr);
+      await git(dir, "fsck", "--strict", "--connectivity-only");
     }
   });
 

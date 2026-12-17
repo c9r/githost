@@ -1,6 +1,8 @@
 // The events aspect: what happened in the repository, appended in the transaction of the write it
 // records. Repo's own shape: `<aspect>.<action>` and the subject's id. GitHub's event names and
 // webhook payloads are built from these by @githost/github-shapes, never here.
+import type * as Acts from "../acts/acts.ts";
+import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
 
 /** A JSON value as an event's payload holds it. */
@@ -63,13 +65,15 @@ type ShellEventType =
   | "releases.edited"
   | "releases.deleted"
   | "runs.requested"
+  /** A fork's held run approved, by its approver. Ours: GitHub has no event for it. */
+  | "runs.approved"
   | "runs.in_progress"
   | "runs.completed"
   | "jobs.queued"
   | "jobs.waiting"
   | "jobs.in_progress"
   | "jobs.completed"
-  | "suites.requested"
+  /** The one suite event GitHub sends a repository's webhooks: `requested` goes only to Apps. */
   | "suites.completed"
   | "checks.created"
   | "checks.completed"
@@ -93,6 +97,8 @@ type CollabEventType =
   | "issues.edited"
   | "issues.renamed"
   | "issues.closed"
+  // An issue file deleted (record-events.ts); `was` holds its last row, since nothing else does.
+  | "issues.deleted"
   | "issues.reopened"
   | "issues.labeled"
   | "issues.unlabeled"
@@ -102,8 +108,19 @@ type CollabEventType =
   | "issues.demilestoned"
   | "issues.locked"
   | "issues.unlocked"
+  // Sub-issues (GitHub's sub_issues event): on the parent, a sub-issue added or removed; on the
+  // sub-issue, its parent added or removed.
+  // Its issue type set or taken off (GitHub's issues.typed and issues.untyped).
+  | "issues.typed"
+  | "issues.untyped"
+  | "issues.sub_issue_added"
+  | "issues.sub_issue_removed"
+  | "issues.parent_issue_added"
+  | "issues.parent_issue_removed"
   | "issues.restored"
   | "issues.comment_created"
+  // Another issue or pull request named this one (issues-xref.ts): its subscribers hear the sentence.
+  | "issues.cross_referenced"
   | "issues.comment_edited"
   | "issues.comment_deleted"
   | "issues.comment_restored"
@@ -169,6 +186,10 @@ type CollabEventType =
   | "decisions.restored"
   // The record (record-ops.ts): a diff changed an issue file or its comments; tells whom it names.
   | "record.file_changed"
+  // Answers (answers-ops.ts tell): someone passed a decision's answer on to whoever's work it may reach.
+  | "answers.told"
+  // Answers (answers-ops.ts reply): someone said something back about an answer, to whoever gave it.
+  | "answers.replied"
   // Provenance (provenance-http.ts): a session attached to commits by API, its own audit trail.
   | "provenance.session_attached"
   // Spend (spend-ops.ts tellSpent): the budget an agent worked on an issue here from is used up.
@@ -198,10 +219,30 @@ interface EventDef {
   readonly mentions?: readonly Repo.AccountId[] | undefined;
   /**
    * The members of the teams it mentions, as the org's Tenant answered at the write: notify tells
-   * them (team_mention) as it records the event. Not kept in the log: only notify reads it.
+   * the first page (team_mention) as it records the event, and the rest from the queue. Not kept in
+   * the log: only notify reads it.
    */
-  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
+
+/** Whose act an event was, for what it sets off: a workflow, a register.ts's hooks. */
+interface EventBy {
+  /** The act's row (acts.ts): Acts.NOBODY for work done for no one. */
+  readonly act: Acts.Id;
+  /**
+   * What it's about isn't the actor's: a fork's code, a commit someone else brought, words from
+   * another repository. A hook hears it as a stranger's, whoever the actor is.
+   */
+  readonly foreign?: boolean | undefined;
+}
+
+/**
+ * Whose act an event was, as they stood when they did it, for register.ts's hooks: `writer`, someone
+ * who could write here; `stranger`, someone who couldn't, whom a hook hears only when it says so;
+ * `mod`, a hook's own, which sets none off; `limited`, a writer whose credential couldn't push (a
+ * token, job or grant without contents:write), heard as a writer's act but never starting an agent.
+ */
+type EventStanding = "writer" | "limited" | "stranger" | "mod";
 
 interface EventVal extends EventDef {
   readonly seq: number;
@@ -210,6 +251,8 @@ interface EventVal extends EventDef {
 
 export type {
   EventJson as Json,
+  EventBy as By,
+  EventStanding as Standing,
   EventSubject as Subject,
   EventSubjectKind as SubjectKind,
   EventType as Type,

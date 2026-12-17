@@ -22,6 +22,26 @@ async function readRecord(
   ).json<Record_.Summary>();
 }
 
+/** `GET /record/transcripts`: how sessions with a goal here keep their transcripts (auth's). */
+async function readTranscripts(
+  access: CollabAccess,
+  repoId: number,
+): Promise<Record_.Transcripts> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/transcripts")
+  ).json<Record_.Transcripts>();
+}
+
+async function readGuide(
+  access: CollabAccess,
+  repoId: number,
+  role: string,
+): Promise<Record_.Guide> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/guide" + query({ role }))
+  ).json<Record_.Guide>();
+}
+
 /** `GET /record/projects`: the projects at and below `under`, a page after `after`. */
 async function listProjects(
   access: CollabAccess,
@@ -108,6 +128,9 @@ async function readBoard(
     readonly due?: string | undefined;
     /** A view's written query (@githost/lib/view-query). */
     readonly q?: string | undefined;
+    /** One column's cards (a state; "" those with none) from `offset`, a page of them. */
+    readonly column?: string | undefined;
+    readonly offset?: number | undefined;
   } = {},
 ): Promise<Record_.Board> {
   return (
@@ -120,9 +143,22 @@ async function readBoard(
           project: filter.project ?? null,
           due: filter.due ?? null,
           q: filter.q ?? null,
+          column: filter.column ?? null,
+          offset: filter.offset === undefined ? null : String(filter.offset),
         }),
     )
   ).json<Record_.Board>();
+}
+
+/** `GET /record/counts`: what a project's issues' front matter holds, counted. */
+async function readCounts(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+): Promise<Record_.ValueCounts> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/counts" + query({ project }))
+  ).json<Record_.ValueCounts>();
 }
 
 /** `GET /record/schema`: the schema a project's issues follow, and its text. */
@@ -192,6 +228,38 @@ async function openIssueFile(
   ).json<Record_.Written>();
 }
 
+/** `POST /record/issues` with `issues` (≤ ISSUES_BATCH): the issue files, in `project`, in one commit. */
+async function openIssueFiles(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  issues: readonly (Pick<Record_.NewIssue, "title"> &
+    Partial<Omit<Record_.NewIssue, "project" | "title">>)[],
+): Promise<Record_.IssuesWritten> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/issues", {
+      project,
+      issues,
+    })
+  ).json<Record_.IssuesWritten>();
+}
+
+/** `POST /record/decisions`: a question filed as a new decision, its file written by the Repo. */
+async function askDecision(
+  access: CollabAccess,
+  repoId: number,
+  input: Pick<Record_.Question, "path" | "title" | "question" | "options"> & {
+    readonly recommend?: string | undefined;
+    readonly for?: readonly string[] | undefined;
+    readonly means?: Readonly<Record<string, string>> | undefined;
+    readonly message?: string | undefined;
+  },
+): Promise<Record_.Asked> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/decisions", input)
+  ).json<Record_.Asked>();
+}
+
 /** `POST /record/comments`: `mentions` the accounts its text names, `reach` how they hear it. */
 async function commentOnFile(
   access: CollabAccess,
@@ -240,6 +308,44 @@ async function renameBoardColumn(
       "PATCH",
       "/record/board/columns?project=" + encodeURIComponent(project),
       input,
+    )
+  ).json<Record_.ColumnsWritten>();
+}
+
+/**
+ * `PATCH /record/board/columns?project=`: a column edited, any of renamed (`to`, its issues moved
+ * with it) and its color, description and limit set (null clearing one).
+ */
+async function editBoardColumn(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  input: Readonly<Record<string, unknown>> & { readonly from: string },
+): Promise<Record_.ColumnsWritten> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PATCH",
+      "/record/board/columns?project=" + encodeURIComponent(project),
+      input,
+    )
+  ).json<Record_.ColumnsWritten>();
+}
+
+/** `DELETE /record/board/columns?project=&value=`: an empty column deleted (never the closed one). */
+async function deleteBoardColumn(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+  value: string,
+): Promise<Record_.ColumnsWritten> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      "/record/board/columns" + query({ project, value }),
     )
   ).json<Record_.ColumnsWritten>();
 }
@@ -301,6 +407,17 @@ async function editIssueFile(
   ).json<Record_.Written>();
 }
 
+/** `PATCH /record/cards`: a card moved on its board, in one commit. */
+async function moveCards(
+  access: CollabAccess,
+  repoId: number,
+  input: Record_.CardMoves,
+): Promise<Record_.Moved> {
+  return (
+    await callRepo(access, repoId, "PATCH", "/record/cards", input)
+  ).json<Record_.Moved>();
+}
+
 /** `DELETE /record/file`: a comment file, `base` the blob read. */
 async function deleteCommentFile(
   access: CollabAccess,
@@ -321,21 +438,29 @@ async function deleteCommentFile(
 export type { WireReach };
 export {
   readRecord,
+  readTranscripts,
+  readGuide,
   listProjects,
   createProject,
   listRecordFiles,
   readRecordFile,
   openIssueFile,
+  openIssueFiles,
+  askDecision,
   commentOnFile,
   editIssueFile,
+  moveCards,
   promoteItem,
   readViews,
   changeViews,
   addBoardColumn,
   renameBoardColumn,
+  editBoardColumn,
+  deleteBoardColumn,
   deleteCommentFile,
   readBoard,
   readBoardList,
   readSchema,
+  readCounts,
   similarIssues,
 };

@@ -1,6 +1,6 @@
 // The export aspect's actor messages, each scheduled at a start for KEEP_MS on: export/expire drops a
 // snapshot still open then, with its triggers, saved rows and pins; export/restore-expire, a restore's
-// staging.
+// staging, and its uploads still open.
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as ExportOps from "./export-ops.ts";
@@ -24,8 +24,8 @@ function receiveExportMessage(
   message: ExportMessage,
 ): Promise<void> {
   if (message.type === "export/restore-expire")
-    RestoreOps.expire(access.context, message.id);
-  else ExportOps.expire(access.context, message.id);
+    return RestoreOps.expire(access.context, message.id);
+  ExportOps.expire(access.context, message.id);
   return Promise.resolve();
 }
 
@@ -37,8 +37,8 @@ const exportPolicies: Queue.Policies<ExportMessage> = {
   },
   "export/restore-expire": {
     kind: "must-not-be-lost",
-    why: "Scheduled: a restore left open keeps its staged rows, and only this drops one nobody committed or ended. Its receiver is one SQL transaction and never throws.",
-    cost: 0,
+    why: "Scheduled: a restore left open keeps its staged rows and its multipart uploads open, and only this drops one nobody committed or ended and aborts its uploads. Its receiver is one SQL transaction and an abort per open upload, and never throws.",
+    cost: RestoreOps.MAX_OPEN_UPLOADS,
   },
 };
 

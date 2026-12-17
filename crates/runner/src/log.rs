@@ -109,8 +109,8 @@ impl Masker {
 
 /// Where a job log's bytes go: live parts, in order from 0.
 pub trait Sink: Send {
-    /// Post part `seq`. Returns true when the gateway asks to cancel.
-    fn part(&mut self, seq: u32, bytes: &[u8]) -> bool;
+    /// Post part `seq`.
+    fn part(&mut self, seq: u32, bytes: &[u8]);
 }
 
 pub struct JobLog<S: Sink> {
@@ -122,14 +122,13 @@ pub struct JobLog<S: Sink> {
     seq: u32,
     live_bytes: usize,
     last_flush: Instant,
-    pub cancel_requested: bool,
 }
 
 const TRUNCATED: &[u8] = b"\n##[warning]This log was truncated at 64 MiB; the rest of the job's output was not kept.\n";
 
 impl<S: Sink> JobLog<S> {
     pub fn new(sink: S, masker: Masker) -> Self {
-        JobLog { masker, sink, whole: Vec::new(), truncated: false, part: Vec::new(), seq: 0, live_bytes: 0, last_flush: Instant::now(), cancel_requested: false }
+        JobLog { masker, sink, whole: Vec::new(), truncated: false, part: Vec::new(), seq: 0, live_bytes: 0, last_flush: Instant::now() }
     }
 
     /// Raw bytes in: masked, then kept and sent.
@@ -180,9 +179,7 @@ impl<S: Sink> JobLog<S> {
         while self.part.len() >= PART_MAX || (all && !self.part.is_empty()) {
             let n = self.part.len().min(PART_MAX);
             let chunk: Vec<u8> = self.part.drain(..n).collect();
-            if self.sink.part(self.seq, &chunk) {
-                self.cancel_requested = true;
-            }
+            self.sink.part(self.seq, &chunk);
             self.seq += 1;
             self.last_flush = Instant::now();
         }
@@ -231,16 +228,53 @@ pub fn iso(secs: i64, millis: u32) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{millis:03}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+/// Milliseconds since the epoch of a `YYYY-MM-DDTHH:MM:SS[.mmm]Z` timestamp (what [`iso`] writes);
+/// None for anything else.
+pub fn iso_millis(s: &str) -> Option<i64> {
+    let s = s.strip_suffix('Z')?;
+    let (date, time) = s.split_once('T')?;
+    let mut d = date.splitn(3, '-').map(|p| p.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let (hms, frac) = time.split_once('.').unwrap_or((time, "0"));
+    let mut t = hms.splitn(3, ':').map(|p| p.parse::<i64>().ok());
+    let (hh, mm, ss) = (t.next()??, t.next()??, t.next()??);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    let millis: i64 = format!("{:0<3}", frac.get(..3).unwrap_or(frac)).parse().ok()?;
+    // Days from civil (Howard Hinnant's algorithm), the inverse of [`iso`]'s.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(((days * 86_400 + hh * 3600 + mm * 60 + ss) * 1000) + millis)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn iso_millis_inverts_iso() {
+        for (secs, ms) in [(0, 0), (1_734_000_000, 123), (951_782_400, 999), (4_102_444_799, 1)] {
+            assert_eq!(iso_millis(&iso(secs, ms)), Some(secs * 1000 + i64::from(ms)));
+        }
+        assert_eq!(iso_millis("2024-02-29T12:00:00Z"), Some(1_709_208_000_000));
+        assert_eq!(iso_millis("nope"), None);
+        assert_eq!(iso_millis("2024-13-01T00:00:00Z"), None);
+    }
+
+    /// Each part sent: its number and its bytes.
+    type Parts = std::sync::Arc<std::sync::Mutex<Vec<(u32, Vec<u8>)>>>;
+
     #[derive(Default)]
-    struct Collect(std::sync::Arc<std::sync::Mutex<Vec<(u32, Vec<u8>)>>>);
+    struct Collect(Parts);
     impl Sink for Collect {
-        fn part(&mut self, seq: u32, bytes: &[u8]) -> bool {
+        fn part(&mut self, seq: u32, bytes: &[u8]) {
             self.0.lock().unwrap().push((seq, bytes.to_vec()));
-            false
         }
     }
 

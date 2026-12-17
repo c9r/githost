@@ -69,7 +69,9 @@ const data = await load(Astro, async () => {
   const milestone = f.milestone === undefined ? undefined : f.milestone === "none" ? ("none" as const) : Number(f.milestone);
   // Issue files join the first page of the list, filtered by the same label, assignee and opener
   // (repo matches them in its one read, counts too). No issue file has a milestone.
-  const withFiles = repo.record === true && cursor === undefined && !f.milestone && !nobody;
+  // An issue file names its assignees as written (an agent bare or by login), so a name that isn't
+  // an account still filters them; only an opener has to be one.
+  const withFiles = repo.record === true && cursor === undefined && !f.milestone && !(f.author !== undefined && author === undefined);
   const [list, labels, milestones, files] = await Promise.all([
     nobody || (milestone !== undefined && !Number.isInteger(milestone))
       ? { items: [], next: null, counts: { open: 0, closed: 0 } }

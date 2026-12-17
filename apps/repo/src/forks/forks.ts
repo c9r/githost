@@ -26,6 +26,8 @@ interface ForkPack {
   readonly objects: number;
   readonly bytes: number;
   readonly duplicates: number;
+  /** It may hold commits no ref of the lender's reaches (packs-sql.ts PackDef): nor then one of the borrower's. */
+  readonly stray: boolean;
 }
 
 /** The parent's `POST /forks/snapshot` body: the fork RepoService has claimed. */
@@ -79,7 +81,7 @@ interface ForkLoan {
    * Whom the loan reads for: merge-upstream's caller, or a pull's author (who offered its head to
    * the base's readers). The lender lends only while they can read it here.
    */
-  readonly reader: Repo.Actor;
+  readonly reader: Acts.Def;
   /**
    * The reader's own claims when the loan reads for its caller now (merge-upstream, opening a pull
    * from a fork): the lender decides as them, token, grant version and chain included. Null for a
@@ -122,21 +124,29 @@ interface ForkSynchronized {
   readonly before: Repo.Oid;
   readonly after: Repo.Oid;
   readonly forced: boolean;
-  /** Who pushed, as the head's ref write recorded them; null for no one. */
-  readonly by: Repo.Actor | null;
+  /** Who pushed, as the head recorded them, and what set that off. */
+  readonly act: Acts.Told;
 }
 
 /** The most readers one POST /forks/readers asks about (the Tenant's MAX_ROLES_ACCOUNTS). */
 const MAX_READERS = 64;
 
-/** POST /forks/readers's body: the accounts a base asks whether they read the head here. */
+/**
+ * POST /forks/readers's body: the accounts a base asks whether they read the head here, and
+ * `branch`, the branch (its name under refs/heads/) whose push the base follows.
+ */
 interface ForkReadersBody {
   readonly readers: readonly Repo.Actor[];
+  readonly branch?: string;
 }
 
-/** Its answer: those of them who read it here now. */
+/**
+ * Its answer: those of them who read it here now, and `branch`'s tip now (null when it's gone), so a
+ * base never follows a push the branch has since moved past (main's syncForkPulls).
+ */
 interface ForkReadersAnswer {
   readonly readers: readonly Repo.AccountId[];
+  readonly tip?: Repo.Oid | null;
 }
 
 /** Its answer: how many of the base's open pulls the branch heads (0: the head forgets the base). */

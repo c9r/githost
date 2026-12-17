@@ -8,78 +8,9 @@
 // A page whose gaps are all closed goes to design-head for review.
 
 export const GAPS = {
-  "code-search": {
-    missing: "commit search in one repository (code search is served)",
-    meanwhile:
-      "a repository's Commits search shows no results and says it isn't available yet",
-    closes:
-      "plat-pack (repo's commit index over the engine's log, beside code search)",
-  },
-  "search-ranking": {
-    missing:
-      "repository search's relevance as main ranked it: full-text scores over names and descriptions, compared across every repository, and sort=updated",
-    meanwhile:
-      "each word matches a name or description; results come exact name first, then names starting with the words, then holding them, then descriptions only, and within each the most recently pushed (scores from different Tenants wouldn't compare, so the order is one every source computes the same way)",
-    closes:
-      "a later piece: a search index across Tenants (platform-lead, 2026-12-15); plat-fetch's search-ranking-1 brought the count and the in:, org:, user: and pushed: qualifiers",
-  },
-  "uploading-assets": {
-    missing:
-      "a release's assets still uploading, shown to whoever may write it (repo answers them; the page leaves them out)",
-    meanwhile:
-      "a release lists only its uploaded assets, so an upload in progress or stuck isn't seen on the page",
-    closes: "plat-actors (the release pages: an uploading row for writers)",
-  },
-  "ci-live": {
-    missing: "a running job's log as it's written",
-    meanwhile:
-      "a running job's page shows its steps as they stand; reload for more",
-    closes: "plat-actors (the live log tail on repo's CI client)",
-  },
-  "admin-principals": {
-    missing:
-      "on a site administrator's /agents, how many repositories each agent reaches (main's count): an agent's reach is its home's, which the directory doesn't hold, and one call per agent isn't bounded",
-    meanwhile:
-      "the administrators' agent rows say when each joined and whether it's revoked, and its page lists its repositories",
-    closes:
-      "plat-git (a count the directory keeps, or a bounded read of every home's)",
-  },
-  "agent-repos": {
-    missing:
-      "on /agents, which repositories each of the owner's agents writes or reads (main named them); on an agent's page, its repositories for a viewer its home doesn't answer",
-    meanwhile:
-      "/agents counts each agent's repositories (/feed/agents), and its page lists them to the agent, its chain and its home's owners",
-    closes: "plat-git (agent-repos)",
-  },
   // The parity record (tests/parity/): main's checks not yet all located in the system. Each is
   // listed while its area is incomplete, and apps/web/test/gaps.test.ts holds it to the record.
-  "parity-authority": {
-    missing:
-      "main's checks in auth, the Tenant and reach, collab, and the api and mcp callers, not all located in the system (tests/parity/authority.ts)",
-    meanwhile:
-      "the switch waits: a check main makes that the system doesn't could open a hole main doesn't have",
-    closes:
-      "rev-authority (the inventory), each missing row's owner (its check)",
-  },
-  "parity-git": {
-    missing:
-      "main's checks in git fetch and push, imports, forks, releases, CI, limits and sheds, and rest's repository routes, not all located (tests/parity/git.ts)",
-    meanwhile: "the switch waits",
-    closes: "rev-git (the inventory), each missing row's owner (its check)",
-  },
-  "parity-engine": {
-    missing:
-      "main's checks in the engine, packs, storage and the administrators' repository routes, not all located (tests/parity/engine.ts)",
-    meanwhile: "the switch waits",
-    closes: "rev-engine (the inventory), each missing row's owner (its check)",
-  },
-  "parity-backup": {
-    missing:
-      "the routes scripts/backup.ts calls that the system doesn't serve: a repository's export and restore, and the accounts half (tests/parity/backup.ts)",
-    meanwhile:
-      "a system instance can't be backed up or restored end to end; the switch waits",
-    closes: "each missing row's owner (its check), plat-record (the inventory)",
-  },
+  // Every area's record is complete.
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

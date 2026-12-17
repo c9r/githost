@@ -9,6 +9,7 @@
 // teams); myOrgs 2 (the viewer's home Tenant's sources, the directory's names); orgRepos 1 (the
 // Tenant's directory); readLogin as readOrg, the login's own lookup included.
 
+import { HttpError } from "@githost/lib/http-error";
 import * as AccountClient from "@githost/auth/account-client";
 import {
   accountByLogin,
@@ -155,7 +156,16 @@ async function readOrgOf(
       ),
       viewer === null
         ? null
-        : Tenant.membersWhich(tenant, { tenantId: org.id }, { ids: [viewer] }),
+        : // repo answers 404 to anyone outside the org (TenantAuth.requireInside): an outside
+          // collaborator is no member, and the page goes on to the repositories they reach.
+          Tenant.membersWhich(
+            tenant,
+            { tenantId: org.id },
+            { ids: [viewer] },
+          ).catch((e: unknown) => {
+            if (e instanceof HttpError && e.status === 404) return null;
+            throw e;
+          }),
     ]);
   });
   const viewerRole =
@@ -280,7 +290,7 @@ export async function orgTeams(
  */
 export async function myOrgs(
   s: Services,
-): Promise<{ org: string; role: "owner" | "member" }[]> {
+): Promise<{ id: number; org: string; role: "owner" | "member" }[]> {
   const viewer = s.viewerId;
   if (viewer === null || isAgentId(viewer)) return [];
   const { sources } = await s.withSeal(async (on) => {
@@ -295,11 +305,15 @@ export async function myOrgs(
     await s.directory(),
     listed.map((x) => x.sourceId),
   );
-  const out: { org: string; role: "owner" | "member" }[] = [];
+  const out: { id: number; org: string; role: "owner" | "member" }[] = [];
   for (const x of listed) {
     const a = names.get(x.sourceId);
     if (a?.type === "Organization")
-      out.push({ org: a.login, role: x.role === "owner" ? "owner" : "member" });
+      out.push({
+        id: x.sourceId,
+        org: a.login,
+        role: x.role === "owner" ? "owner" : "member",
+      });
   }
   return out.sort((a, b) => (a.org < b.org ? -1 : a.org > b.org ? 1 : 0));
 }

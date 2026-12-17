@@ -13,8 +13,9 @@ interface Props {
   /** "long": the date, written out ("December 3, 2026"), for facts that are dates, not events. */
   /** "words": relative, spelled out ("10 days ago"), for beside a long date. */
   /** "date": the day, short ("Mar 14", with the year when it isn't this one), for a deadline. */
-  format?: "relative" | "long" | "words" | "date";
+  /** "moment": the moment written out ("Dec 15, 2026, 10:02 UTC"), where it's the page's subject. */
+  format?: "relative" | "long" | "words" | "date" | "moment";
 }
 const { at, title, format = "relative" } = Astro.props;
 ---
-<time datetime={iso(at)} title={title ?? moment(at)}>{format === "long" ? longDate(at) : format === "words" ? relativeWords(at) : format === "date" ? shortDate(iso(at).slice(0, 10)) : relative(at)}</time>
+<time datetime={iso(at)} title={title ?? moment(at)}>{format === "moment" ? moment(at) : format === "long" ? longDate(at) : format === "words" ? relativeWords(at) : format === "date" ? shortDate(iso(at).slice(0, 10)) : relative(at)}</time>

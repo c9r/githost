@@ -1,10 +1,11 @@
 // One branch rule in the settings (pages/[owner]/[repo]/settings/branches/[...pattern].astro), on
 // the repository's Repo object with the viewer's seal: its protected patterns and their rules
-// (ProtectionClient), written back whole with only the required checks changed. The workflow job
+// (ProtectionClient), written back whole with only the required checks, the approvals or the merge queue changed. The workflow job
 // names come from the checks at the default branch's tip (RefsClient, then CiClient): a check a job
 // makes defaults to "githost runs it", so a new rule is safe without anyone knowing the field exists.
 //
-// Bounds, in subrequests: ruleView 3 (the rules, the default branch's tip, its checks); saveRule 1.
+// Bounds, in subrequests: ruleView 3 (the rules, the default branch's tip, its checks); saveRule,
+// saveLands and saveQueue 1 each.
 
 import * as CiClient from "@githost/repo/ci-client";
 import { HttpError } from "@githost/lib/http-error";
@@ -12,7 +13,12 @@ import type * as Protection from "@githost/repo/protection";
 import { mostSpecific } from "@githost/repo/patterns";
 import * as ProtectionClient from "@githost/repo/protection-client";
 import * as RefsClient from "@githost/repo/refs-client";
-import type { RequiredRow } from "../protection";
+import {
+  QUEUE_DEFAULTS,
+  type Lands,
+  type QueueForm,
+  type RequiredRow,
+} from "../protection";
 import type { Services } from "../services/request";
 import type { FoundRepo } from "./page";
 
@@ -116,6 +122,39 @@ export function requiredRows(found: Protection.Val | null): RequiredRow[] {
   }));
 }
 
+/** How a change lands under the rule; a new rule's when there's none. */
+export function landsBy(found: Protection.Val | null): Lands {
+  const reviews = (found?.rule ?? NEW_RULE).reviews;
+  return reviews === null ? "push" : reviews.count;
+}
+
+/** The rule's review settings with `lands`: its others kept. */
+function reviewsWith(
+  rule: Protection.Rule,
+  lands: Lands,
+): Protection.Rule["reviews"] {
+  if (lands === "push") return null;
+  const now = rule.reviews ?? NEW_RULE.reviews;
+  if (now === null) return null;
+  return { ...now, count: lands };
+}
+
+/** Writes how a change lands under `pattern`'s rule, its required checks as they are. */
+export async function saveLands(
+  s: Services,
+  r: FoundRepo,
+  pattern: string,
+  found: Protection.Val | null,
+  lands: Lands,
+): Promise<void> {
+  const rule = found?.rule ?? NEW_RULE;
+  await putRule(s, r, pattern, {
+    ...rule,
+    reviews: reviewsWith(rule, lands),
+    bypassTeams: rule.bypassTeams.map((t) => t.slug),
+  });
+}
+
 /** Writes `pattern`'s rule: `found`'s (or a new one), with `rows` as its required checks. */
 export async function saveRule(
   s: Services,
@@ -126,8 +165,8 @@ export async function saveRule(
   strict: boolean,
 ): Promise<void> {
   const rule = found?.rule ?? NEW_RULE;
-  const write: Protection.RuleWrite = {
-    reviews: rule.reviews,
+  await putRule(s, r, pattern, {
+    ...rule,
     checks:
       rows.length > 0
         ? {
@@ -138,16 +177,46 @@ export async function saveRule(
               .map((x) => x.context),
           }
         : null,
-    enforceAdmins: rule.enforceAdmins,
-    linearHistory: rule.linearHistory,
-    forcePushes: rule.forcePushes,
-    deletions: rule.deletions,
-    lock: rule.lock,
-    conversationResolution: rule.conversationResolution,
-    bypass: rule.bypass,
     bypassTeams: rule.bypassTeams.map((t) => t.slug),
-    mergeQueue: rule.mergeQueue,
+  });
+}
+
+/** The rule's merge queue as the form shows it; GitHub's defaults when it has none. */
+export function queueView(found: Protection.Val | null): {
+  on: boolean;
+  form: QueueForm;
+} {
+  const q = found?.rule.mergeQueue ?? null;
+  if (q === null) return { on: false, form: QUEUE_DEFAULTS };
+  const { method, timeout, maxBuild, maxMerge, minMerge, minWait } = q;
+  return {
+    on: true,
+    form: { method, timeout, maxBuild, maxMerge, minMerge, minWait },
   };
+}
+
+/** Writes `pattern`'s rule: `found`'s (or a new one), its merge queue `queue`, or none. */
+export async function saveQueue(
+  s: Services,
+  r: FoundRepo,
+  pattern: string,
+  found: Protection.Val | null,
+  queue: QueueForm | null,
+): Promise<void> {
+  const rule = found?.rule ?? NEW_RULE;
+  await putRule(s, r, pattern, {
+    ...rule,
+    mergeQueue: queue === null ? null : { ...queue, grouping: "ALLGREEN" },
+    bypassTeams: rule.bypassTeams.map((t) => t.slug),
+  });
+}
+
+async function putRule(
+  s: Services,
+  r: FoundRepo,
+  pattern: string,
+  write: Protection.RuleWrite,
+): Promise<void> {
   await s.withSeal(async (on) => {
     s.budget.spend("repo protection put");
     return ProtectionClient.putRule(

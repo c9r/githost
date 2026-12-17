@@ -142,7 +142,11 @@ const errorPage = (intent: Intent, code: Service.SignInError): string =>
   encodeURIComponent(code);
 
 // ---- cookies: over https each is __Host- (Secure, Path=/, no Domain: no other host can set or
-// shadow it); plain http (local development) keeps the plain name, and the flow's stay on /signin.
+// shadow it); plain http (local development) keeps the plain name, and the flow's stay on /signin,
+// except the join and claim cookies, which web's /join reads the presence of (PAGE_PATH).
+
+/** Where a cookie a page outside /signin asks about lives over plain http: everywhere, as over https. */
+const PAGE_PATH = "/";
 
 const cookieName = (name: string, origin: string): string =>
   https(origin) ? "__Host-" + name : name;
@@ -192,7 +196,9 @@ const sessionCookie = (
     SESSION_COOKIE,
     opened.session,
     origin,
-    (opened.expiresAt - now) / 1000,
+    opened.slides
+      ? Credential.SESSION_COOKIE_S
+      : (opened.expiresAt - now) / 1000,
     "/",
   );
 
@@ -229,6 +235,12 @@ function same(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/** The person a browser is signed in as, and whether they signed in themselves (not with a token). */
+interface SessionPerson {
+  readonly accountId: number;
+  readonly signedIn: boolean;
+}
+
 /**
  * The person signed in with this request's session cookie, verified at their account (1
  * subrequest); undefined for no cookie, a cookie that doesn't verify, or one that isn't a person's
@@ -237,7 +249,7 @@ function same(a: string, b: string): boolean {
 async function sessionPerson(
   access: FlowAccess,
   request: Request,
-): Promise<Credential.Principal | undefined> {
+): Promise<SessionPerson | undefined> {
   const token = readCookie(request, SESSION_COOKIE, originOf(access.env));
   const parsed = token === undefined ? null : Credential.verifiable(token);
   if (token === undefined || parsed === null) return undefined;
@@ -248,7 +260,10 @@ async function sessionPerson(
       { aud: ["auth"], rid: access.rid, meter: null },
     );
     return verified.kind === "s" && verified.principal.type === "User"
-      ? verified.principal
+      ? {
+          accountId: verified.principal.accountId,
+          signedIn: verified.viewer?.signedIn === true,
+        }
       : undefined;
   } catch (error) {
     if (error instanceof HttpError && error.status < 500) return undefined;
@@ -392,10 +407,10 @@ function suggestLogin(suggest: string): string {
   const login = suggest
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
-    .replace(/[^A-Za-z0-9._-]+/g, "-")
-    .replace(/^[^A-Za-z0-9]+/, "")
+    .replace(/[^A-Za-z0-9]+/g, "-")
+    .replace(/^-/, "")
     .slice(0, 39)
-    .replace(/[._-]+$/, "");
+    .replace(/-$/, "");
   return validLogin(login) ? login : "";
 }
 
@@ -531,6 +546,7 @@ async function start(
         await seal(env.AUTH_SEAL_KEYS, "claim", { hash }, CLAIM_MS, now),
         origin,
         CLAIM_MS / 1000,
+        PAGE_PATH,
       ),
     );
   }
@@ -547,6 +563,7 @@ async function start(
       return redirect(
         "/signin?next=" + encodeURIComponent("/settings/sign-in"),
       );
+    if (!person.signedIn) return redirect(errorPage("link", "token_session"));
     accountId = person.accountId;
   }
   const flow: Flow = {
@@ -646,6 +663,9 @@ async function callback(
     const person = await sessionPerson(access, request);
     if (person === undefined || person.accountId !== flow.accountId)
       return redirect(errorPage("link", "session"), [done]);
+    // Again here: the browser may hold another of their sessions by now.
+    if (!person.signedIn)
+      return redirect(errorPage("link", "token_session"), [done]);
     const refused = await SignInOps.link(
       signin,
       person.accountId,
@@ -711,6 +731,7 @@ async function callback(
       await seal(env.AUTH_SEAL_KEYS, "join", { ...pending }, JOIN_MS, now),
       origin,
       JOIN_MS / 1000,
+      PAGE_PATH,
     ),
   ]);
 }
@@ -766,12 +787,12 @@ async function join(access: FlowAccess, request: Request): Promise<Response> {
     return redirect(errorPage("signin", "cross_site"));
   // Signed in since (in another tab): no second account, and no second sign-in.
   if ((await sessionPerson(access, request)) !== undefined)
-    return redirect("/signin", [clearCookie(JOIN_COOKIE, origin)]);
+    return redirect("/signin", [clearCookie(JOIN_COOKIE, origin, PAGE_PATH)]);
   const { external } = pending;
   const fields = await form(request);
   const login = (fields.get("login") ?? "").trim();
   if (!validLogin(login)) return redirect(joinUrl(external, login, "invalid"));
-  const done = clearCookie(JOIN_COOKIE, origin);
+  const done = clearCookie(JOIN_COOKIE, origin, PAGE_PATH);
   const signin = reads(env.signin);
   const directory = {
     reads: reads(env.directory),
@@ -882,7 +903,7 @@ async function claim(access: FlowAccess, request: Request): Promise<Response> {
     { siteAdmin: true },
   );
   return redirect("/settings/instance/sign-in?claimed=1", [
-    clearCookie(CLAIM_COOKIE, originOf(env)),
+    clearCookie(CLAIM_COOKIE, originOf(env), PAGE_PATH),
   ]);
 }
 
@@ -935,6 +956,10 @@ export {
   JOIN_COOKIE,
   SESSION_COOKIE,
   callback,
+  form,
+  originOf,
+  sameOrigin,
+  setCookie,
   join,
   providerOf,
   redirect,

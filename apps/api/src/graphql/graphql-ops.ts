@@ -9,6 +9,7 @@
 // 5. execute: resolvers (graphql-resolvers.ts) reach data only through GraphqlData, each read one
 //    Domain call on the caller's seal, so every Domain decides access as REST's do.
 // Subrequests: at most the plan's, and the plan's at most MAX_PLAN (routes.ts GRAPHQL_ROUTE).
+import { jobRefused } from "@githost/rest/names";
 import {
   GraphQLError,
   Kind,
@@ -29,10 +30,13 @@ import {
   callerOf,
   depsFor,
   originOf,
+  refuseNarrowCreate,
   type RestCall,
+  type RestCaller,
 } from "../rest/rest-ops.ts";
 import { GqlFail, GraphqlData } from "./graphql-data.ts";
 import { planOf } from "./graphql-plan.ts";
+import { ProjectData } from "./graphql-projects.ts";
 import { rootValue, type GraphqlContext } from "./graphql-resolvers.ts";
 import { schema } from "./graphql-schema.ts";
 
@@ -106,10 +110,14 @@ async function bodyText(request: Request): Promise<string | undefined> {
 function creatorOf(
   call: RestCall,
   seal: string,
+  principal: RestCaller["principal"],
   rid: string,
   now: number,
 ): RepoCreate {
   return async (create) => {
+    // A CI job's token reaches its own repository alone.
+    if (principal === undefined) throw jobRefused();
+    refuseNarrowCreate(principal);
     const token = await serviceClaim(
       call.env.SERVICE_KEYS,
       { callee: "repo", purpose: "create", acting: { kind: "on", seal }, rid },
@@ -135,7 +143,10 @@ async function postGraphql(call: RestCall): Promise<Response> {
     return json({ message: "Not Found", documentation_url: DOCS }, 404);
   const text = await bodyText(request);
   if (text === undefined)
-    return json({ message: "Query is too large", documentation_url: DOCS }, 413);
+    return json(
+      { message: "Query is too large", documentation_url: DOCS },
+      413,
+    );
   // Any JSON at all: `null` and `3` parse too, and answer as a body with no query.
   let parsed: unknown;
   try {
@@ -203,8 +214,8 @@ async function postGraphql(call: RestCall): Promise<Response> {
     conditional: false,
   };
   const caller = await callerOf(call, meter);
-  const { seal, principal } = caller;
-  if (seal === undefined || principal === undefined)
+  const { seal, principal, job } = caller;
+  if (seal === undefined || (principal === undefined && job === undefined))
     throw new Error("graphql: a credential authenticated without a seal");
   const deps = await depsFor(call, caller);
   const data = new GraphqlData(deps);
@@ -213,11 +224,20 @@ async function postGraphql(call: RestCall): Promise<Response> {
   // 5. Execute the one operation.
   const ctx: GraphqlContext = {
     origin: originOf(call.env, call.url),
-    viewer: principal,
+    viewer: principal ?? null,
     scopes,
     data,
     plan,
-    createRepo: creatorOf(call, seal, caller.rid, caller.now),
+    createRepo: creatorOf(call, seal, principal, caller.rid, caller.now),
+    // A CI job's token reaches its own repository alone: its Projects reads are a stranger's.
+    projects: new ProjectData(
+      {
+        ProjectDomain: call.env.ProjectDomain,
+        token: job === undefined ? seal : undefined,
+      },
+      deps,
+      principal?.id,
+    ),
   };
   const single: DocumentNode = {
     ...doc,

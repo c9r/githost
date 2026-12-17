@@ -3,6 +3,7 @@
 // with repo's fixtures and a fake auth; index.ts builds the real ones from the Worker's env.
 import type {
   FetchHead,
+  FetchLine,
   PacksClient,
   RefsResult,
   Refused,
@@ -17,22 +18,25 @@ import {
   lsRefsBody,
   readReceive,
   readUpload,
+  type ReceiveCall,
   refsForInfo,
   refsForLsRefs,
   renderFetch,
   renderReceive,
   sidebandMax,
   type Service,
+  type Slicer,
 } from "./protocol.ts";
 import { reportStatus, WireError } from "./wire/wire.ts";
 import {
-  ANON_PERIOD_S,
+  VERIFY_PERIOD_S,
   CREDENTIAL_PERIOD_S,
   GIT_LIMIT,
   GIT_STARTS,
   GIT_PERIOD_S,
 } from "@githost/lib/shed";
 import { isSeal } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
 import type { Fetcher } from "@cloudflare/workers-types";
 
 /** RepoService calls per request at most: the first, then grant-pending's waits and grant-stale's one retry. */
@@ -48,11 +52,24 @@ export const MAX_UPLOAD_REQUEST = 16 * 1024 * 1024;
 const GIT_PATH =
   /^\/([^/]+?)\/([^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
 
-/** What auth's verify answered for a credential: a seal, or a refusal (bad credential or rate). */
+/** What auth's verify answered for a credential: a seal, or a refusal (bad credential, its agent ended, or rate). */
 export type Verified =
   | { readonly seal: string; readonly exp: number }
   | { readonly refused: "credential" }
+  | { readonly refused: "ended"; readonly message: string }
   | { readonly refused: "rate"; readonly retryAfter: number };
+
+/**
+ * What charging a request served on a cached seal answered (auth's POST /service/rate/charge):
+ * charged, refused by the account's limits (with how long to wait), the credential no longer
+ * stands (revoked, expired, its account ended), or only the seal is old: its agent's grant changed
+ * since, and the credential may well stand.
+ */
+export type Charged =
+  | { readonly charged: true }
+  | { readonly refused: "rate"; readonly retryAfter: number }
+  | { readonly refused: "credential" }
+  | { readonly refused: "grant-stale" };
 
 /** Everything git calls, given. */
 export interface GitDeps {
@@ -75,12 +92,24 @@ export interface GitDeps {
   admitVerify(ip: string | null): Promise<boolean>;
   /** A verified (seal-cached) credential's own bucket: false when it sheds. */
   admitCredential(credential: string): Promise<boolean>;
+  /**
+   * Charge a request served on `seal`, cached for `credential`, to its account, as verify charged
+   * the first: main charged every git request, so the limits and an owner's caps hold however warm
+   * the seal cache is, and a credential that no longer stands stops on its next request.
+   */
+  chargeSeal(credential: string, seal: string, rid: string): Promise<Charged>;
   /** The seal cached for a credential, if still good. */
   cachedSeal(credential: string): Promise<string | undefined>;
   cacheSeal(credential: string, seal: string, exp: number): Promise<void>;
   dropSeal(credential: string): Promise<void>;
   /** Wait `ms` (grant-pending's Retry-After). */
   wait(ms: number): Promise<void>;
+  /**
+   * A body in the slices every later hop reads it in: the Worker's 1 MiB `readAtLeast` slices
+   * (sliced.ts), which workerd alone has; AS_IT_ARRIVES elsewhere. A push is sliced before it's
+   * counted, repo's answers after their lines (Framed).
+   */
+  readonly slices: Slicer;
 }
 
 /** Who the request is from, once git knows. */
@@ -90,61 +119,70 @@ type Caller =
 
 const NO_CACHE = { "cache-control": "no-cache" } as const;
 
-export function challenge(): Response {
-  return new Response("authentication required\n", {
+/** git's 401; on a credential's refusal, git prints the body. */
+export function challenge(message = "authentication required"): Response {
+  return new Response(`${message}\n`, {
     status: 401,
     headers: { "www-authenticate": 'Basic realm="githost", charset="UTF-8"' },
   });
 }
 
-/** How long a busy repository asks git to wait, when the failure didn't say. */
-export const BUSY_RETRY_AFTER_S = 5;
+function text(status: number, body: string): Response {
+  return new Response(`${body}\n`, { status, headers: NO_CACHE });
+}
 
-/**
- * What a failure thrown from serving says to git, when it's the repository being busy rather than a
- * bug: a call to repo that didn't arrive or that repo couldn't serve (HttpError 503, lib's
- * domain-fetch: an overloaded or resetting object; 502 and 504, a hop that failed or timed
- * out), or a Durable Object error the runtime marks
- * overloaded or retryable. 503 with Retry-After and words git prints, not a bare 500. Undefined
- * for anything else, which stays a 500.
- */
-export function busyResponse(e: unknown): Response | undefined {
-  if (!(e instanceof Error)) return undefined;
-  const marked = e as Error & {
-    status?: unknown;
-    retryAfter?: unknown;
-    overloaded?: unknown;
-    retryable?: unknown;
-  };
-  const busy =
-    (e.name === "HttpError" &&
-      (marked.status === 502 ||
-        marked.status === 503 ||
-        marked.status === 504)) ||
-    marked.overloaded === true ||
-    marked.retryable === true;
-  if (!busy) return undefined;
-  const wait =
-    typeof marked.retryAfter === "number" && marked.retryAfter > 0
-      ? Math.ceil(marked.retryAfter)
-      : BUSY_RETRY_AFTER_S;
-  return new Response(
-    "githost is busy with this repository just now. Try again in " +
-      String(wait) +
-      " s.\n",
-    {
-      status: 503,
-      headers: {
-        "retry-after": String(wait),
-        "content-type": "text/plain; charset=utf-8",
-        ...NO_CACHE,
-      },
-    },
+/** Seconds git is told to wait on a 429 that names none. */
+const RATE_RETRY_S = 60;
+
+/** Seconds git is told to wait on a 503 that names none. */
+export const UNAVAILABLE_RETRY_S = 5;
+
+/** A Durable Object error the runtime marks as worth retrying: an overloaded or resetting object. */
+function retryableObjectError(e: Error): boolean {
+  return (
+    ("overloaded" in e && e.overloaded === true) ||
+    ("retryable" in e && e.retryable === true)
   );
 }
 
-function text(status: number, body: string): Response {
-  return new Response(`${body}\n`, { status, headers: NO_CACHE });
+/** git's 503: try again in `wait` seconds, with words git prints. */
+function unavailable(message: string, wait: number): Response {
+  return new Response(`${message}\n`, {
+    status: 503,
+    headers: {
+      "retry-after": String(wait),
+      "content-type": "text/plain; charset=utf-8",
+      ...NO_CACHE,
+    },
+  });
+}
+
+const BUSY =
+  "githost is busy with this repository just now. Try again shortly.";
+
+/**
+ * What git answers for an error a call threw. A refusal keeps its status and says why, so git
+ * prints the reason rather than "500": a 4xx from auth or repo (403 agent-stopped, say) as given,
+ * 429 with its Retry-After, and 401 as git's challenge with auth's words. A repository that is busy
+ * rather than broken is a 503 with Retry-After, so the client can try again: a 503 (a seal a Worker
+ * can't open while a deploy changes over, or lib's domain-fetch finding an object overloaded), a
+ * 502 or 504 (a hop that failed or timed out), or a Durable Object error the runtime marks
+ * overloaded or retryable. Anything else is a 500.
+ */
+export function failedResponse(e: unknown): Response {
+  if (!(e instanceof Error)) return text(500, "internal error");
+  if (!(e instanceof HttpError))
+    return retryableObjectError(e)
+      ? unavailable(BUSY, UNAVAILABLE_RETRY_S)
+      : text(500, "internal error");
+  if (e.status === 503)
+    return unavailable(e.message, e.retryAfter ?? UNAVAILABLE_RETRY_S);
+  if (e.status === 502 || e.status === 504)
+    return unavailable(BUSY, e.retryAfter ?? UNAVAILABLE_RETRY_S);
+  if (e.status === 401) return challenge(e.message);
+  if (e.status === 429) return tooMany(e.retryAfter ?? RATE_RETRY_S, e.message);
+  if (e.status >= 400 && e.status < 500) return text(e.status, e.message);
+  return text(500, "internal error");
 }
 
 /**
@@ -180,11 +218,20 @@ export function basicCredential(
   return credential === "" ? null : credential;
 }
 
+/** The seals repo hands to clients, which git takes as credentials: a job's token and a dispatch's. */
+const SEALS_HANDED_OUT: ReadonlySet<string> = new Set(["job", "dispatch"]);
+
 /**
  * The claims kind a seal says it carries, read without verifying: only which way it goes, never
  * what it may do (repo verifies it). null when it can't be read.
  */
 export function unverifiedKind(seal: string): string | null {
+  const sub = unverifiedSubject(seal);
+  return sub !== null && typeof sub.kind === "string" ? sub.kind : null;
+}
+
+/** A seal's subject, read without verifying; null when it can't be read. */
+function unverifiedSubject(seal: string): Record<string, unknown> | null {
   const payload = seal.split(".")[1];
   if (payload === undefined) return null;
   try {
@@ -198,10 +245,51 @@ export function unverifiedKind(seal: string): string | null {
       ),
     );
     const sub: unknown = isObject(v) ? v.sub : undefined;
-    return isObject(sub) && typeof sub.kind === "string" ? sub.kind : null;
+    return isObject(sub) ? sub : null;
   } catch {
     return null;
   }
+}
+
+/** Who made a request, for its log line: never its credential. */
+interface LoggedCaller {
+  readonly caller: string;
+  readonly id: number | null;
+  readonly login: string | null;
+  readonly owner: number | null;
+}
+
+const callers = new WeakMap<Request, LoggedCaller>();
+
+/**
+ * Who made `req`, once serveGit knew: from the seal auth signed for it, read without verifying
+ * (auth or repo verifies it; this only names it in a log), or a job's or dispatch's kind.
+ */
+export function loggedCaller(req: Request): LoggedCaller {
+  return (
+    callers.get(req) ?? {
+      caller: "unauthenticated",
+      id: null,
+      login: null,
+      owner: null,
+    }
+  );
+}
+
+function noteCaller(req: Request, caller: Caller): void {
+  const sub =
+    caller.kind === "credential" ? unverifiedSubject(caller.seal) : null;
+  callers.set(req, {
+    caller:
+      caller.kind === "anonymous"
+        ? "anonymous"
+        : typeof sub?.kind === "string"
+          ? sub.kind
+          : "credential",
+    id: typeof sub?.id === "number" ? sub.id : null,
+    login: typeof sub?.login === "string" ? sub.login : null,
+    owner: typeof sub?.owner === "number" ? sub.owner : null,
+  });
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -286,11 +374,20 @@ export async function serveGit(
     service = route.rest === "git-upload-pack" ? "upload-pack" : "receive-pack";
   }
 
+  // A push without credentials only earns git's challenge: git probes anonymously first and sends
+  // its stored credential after the 401. The probe does no work, so it spends nothing: no limiter
+  // is charged and nothing is asked. Only a header that isn't there skips identify; a malformed one
+  // is challenged there.
+  if (service === "receive-pack" && req.headers.get("authorization") === null) {
+    await req.body?.cancel();
+    return challenge();
+  }
   const caller = await identify(req, deps, rid, route.rest === "info/refs");
   if (caller instanceof Response) {
     await req.body?.cancel();
     return caller;
   }
+  noteCaller(req, caller);
   // A push is always someone's: git asks for credentials before anything else.
   if (service === "receive-pack" && caller.kind === "anonymous") {
     await req.body?.cancel();
@@ -393,14 +490,12 @@ export async function serveGit(
     }
   }
 
-  // receive-pack. A push over the request cap is refused as soon as it's known to be: at once
-  // when it declares its length, else when the count passes the cap, whatever hop reads it then.
+  // receive-pack. A push over the request cap is known to be once its command list is read when it
+  // declares its length, else when the count passes the cap, whatever hop reads it then. It's
+  // refused after the rest of its body is read (pushTooLarge, at most MAX_DRAIN), so git hears why.
+  // Nothing past the command list of a declared one goes on to repo.
   const length = Number(req.headers.get("content-length") ?? 0);
-  if (length > MAX_PUSH_BODY) {
-    await req.body?.cancel();
-    return pushTooLarge();
-  }
-  const counted = countedBody(req);
+  const counted = countedBody(req, deps.slices);
   let push;
   try {
     push = await readReceive(
@@ -409,7 +504,7 @@ export async function serveGit(
       Number.isSafeInteger(length) && length > 0 ? length : null,
     );
   } catch (e) {
-    if (counted.over()) return pushTooLarge();
+    if (counted.over()) return await pushTooLarge(counted, null);
     if (e instanceof ListTooLong && e.capabilities.includes("report-status"))
       return result(
         "receive-pack",
@@ -422,6 +517,7 @@ export async function serveGit(
     if (e instanceof WireError) return text(400, `bad request: ${e.message}`);
     throw e;
   }
+  if (length > MAX_PUSH_BODY) return await pushTooLarge(counted, push);
   const replay = new Replay(push.pack, MAX_REPLAY);
   let answer;
   try {
@@ -434,21 +530,32 @@ export async function serveGit(
             replay.stream(),
           ),
           isReceiveLine,
+          deps.slices,
         ),
       isRefusedLine,
       () => replay.replayable(),
     );
   } catch (e) {
-    if (counted.over()) return pushTooLarge();
+    if (counted.over()) return await pushTooLarge(counted, push);
     throw e;
   }
-  if (counted.over()) return pushTooLarge();
+  // An answer that came before the pack was read (over the plan's storage, a refused session) waits
+  // for the rest of it: git reads nothing until it has sent the whole request, so a reply sent
+  // meanwhile closes the connection on it, and it prints "the remote end hung up", not the reason.
+  // Discovery can't say it sooner: it isn't told what will be pushed, and a deletion is allowed.
+  if (
+    isRefusedLine(answer) ||
+    (answer.line !== null && "report" in answer.line)
+  )
+    await replay.drain();
+  if (counted.over()) return await pushTooLarge(counted, push);
   if (isRefusedLine(answer)) return refusedResponse(answer, caller);
   return result(
     service,
     renderReceive(answer.rest, {
       max: push.max,
       quiet: push.quiet,
+      shallow: push.shallow,
       site:
         new URL(req.url).origin +
         "/" +
@@ -482,13 +589,13 @@ async function identify(
   // Anonymous git has buckets of its own per address, apart from the API's and page views', so a
   // clone, a CI box's fetches and an ls-remote loop never meet the API's 60 a minute. Two of them,
   // so the refusal comes where git prints it: a GET info/refs begins a conversation
-  // (GitStartLimiter, 100 in 10 s), and git prints a refused GET's body; the POSTs that follow
-  // (GitLimiter, 300 in 10 s, three a conversation) are refused only for a client that skips the
+  // (GitStartLimiter, 300 in 10 s), and git prints a refused GET's body; the POSTs that follow
+  // (GitLimiter, 900 in 10 s, three a conversation) are refused only for a client that skips the
   // GET, since git prints nothing of a refused POST but its status. Past either: 429 with
   // Retry-After, which git's http.maxRetries honors. A challenge here would read to a signed-out
-  // caller as a private repository and ask for a password it doesn't need. git probes anonymously
-  // before sending credentials, so an authenticated client behind an address that has spent the
-  // bucket waits too; at 100 conversations in 10 s that's a runaway, not a CI box.
+  // caller as a private repository and ask for a password it doesn't need. git reads a public
+  // repository anonymously unless its credential is sent up front (docs/start/agent.md), so those
+  // reads share the address's buckets; a push's anonymous probe never reaches here (serveGit).
   if (credential === null)
     return (await deps.admitAnonymous(ip, start))
       ? { kind: "anonymous" }
@@ -510,26 +617,37 @@ async function identify(
         );
   // A CI job's token is a seal repo signed (mint.ts mintJobClaims), not a raw token auth reads: it
   // goes to repo as what git acts on, and repo verifies it whole and holds it to its live job
-  // (can.ts). Any other seal from outside is refused, as main refuses one (refuseOutsideSeal): only
-  // a job's is handed to clients.
+  // (can.ts). So does a CI dispatch's (the runner's checkout of its commit), which repo holds to a
+  // read of its own repository while the dispatch is in flight. Any other seal from outside is
+  // refused, as main refuses one (refuseOutsideSeal): only these are handed to clients.
   if (isSeal(credential))
-    return unverifiedKind(credential) !== "job"
+    return !SEALS_HANDED_OUT.has(unverifiedKind(credential) ?? "")
       ? challenge()
       : (await deps.admitCredential(credential))
         ? { kind: "credential", credential, seal: credential }
         : tooMany(CREDENTIAL_PERIOD_S);
   const cached = await deps.cachedSeal(credential);
-  if (cached !== undefined)
-    return (await deps.admitCredential(credential))
-      ? { kind: "credential", credential, seal: cached }
-      : tooMany(CREDENTIAL_PERIOD_S);
-  if (!(await deps.admitVerify(ip))) return tooMany(ANON_PERIOD_S);
+  if (cached !== undefined) {
+    if (!(await deps.admitCredential(credential)))
+      return tooMany(CREDENTIAL_PERIOD_S);
+    const charged = await deps.chargeSeal(credential, cached, rid);
+    if ("charged" in charged)
+      return { kind: "credential", credential, seal: cached };
+    if (charged.refused === "rate") return tooMany(charged.retryAfter);
+    await deps.dropSeal(credential);
+    // The credential no longer stands: it's refused as a wrong one is. A challenge has git forget
+    // the password it holds, so one that may still stand never gets it: an agent whose grant changed
+    // since its seal was cached goes on with a fresh seal, if auth gives one. It verified within the
+    // minute, so its address isn't charged again.
+    if (charged.refused === "credential") return challenge();
+  } else if (!(await deps.admitVerify(ip))) return tooMany(VERIFY_PERIOD_S);
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {
     await deps.cacheSeal(credential, v.seal, v.exp);
     return { kind: "credential", credential, seal: v.seal };
   }
-  return v.refused === "rate" ? tooMany(v.retryAfter) : challenge();
+  if (v.refused === "rate") return tooMany(v.retryAfter);
+  return v.refused === "ended" ? challenge(v.message) : challenge();
 }
 
 function tooMany(
@@ -574,12 +692,13 @@ async function fetchPack(
           streamOf(body),
         ),
         isFetchLine,
+        deps.slices,
       ),
     isRefusedLine,
     () => true,
   );
   if (isRefusedLine(answer)) return refusedResponse(answer, caller);
-  return result(
+  const served = result(
     "upload-pack",
     renderFetch(answer.rest, {
       v2,
@@ -588,14 +707,28 @@ async function fetchPack(
       max: call.max,
     }),
   );
+  const path = fetchPath(answer.line);
+  if (path !== undefined) served.headers.set(PATH_HEADER, path);
+  return served;
+}
+
+/** Says which way a fetch was served, for whoever reads GIT_TRACE_CURL or a log. */
+const PATH_HEADER = "x-githost-path";
+
+/** `stream`: stored packs, as they are. `engine`: the engine built the answer. */
+function fetchPath(line: FetchLine | null): "stream" | "engine" | undefined {
+  if (line === null) return undefined;
+  if ("stream" in line) return "stream";
+  return "engine" in line || "progress" in line ? "engine" : undefined;
 }
 
 /** An answer's first line, read: a refusal, or the stream with that line put back. */
 async function first<L>(
   stream: ReadableStream<Uint8Array>,
   is: (v: unknown) => v is L,
-): Promise<Refused | { rest: Framed }> {
-  const framed = new Framed(stream);
+  slices: Slicer,
+): Promise<Refused | { line: L | null; rest: Framed }> {
+  const framed = new Framed(stream, slices);
   const line = await framed.peekLine(is);
   if (
     line !== null &&
@@ -606,7 +739,7 @@ async function first<L>(
     await framed.cancel("refused");
     return line;
   }
-  return { rest: framed };
+  return { line, rest: framed };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -641,42 +774,101 @@ function isRefusedLine(v: Refused | { rest: Framed }): v is Refused {
  */
 export const MAX_PUSH_BODY = 100_000_000;
 
-/** What git shows for a push refused for its size. */
-export const PUSH_TOO_LARGE = `push refused: this host doesn't accept a push request over ${String(MAX_PUSH_BODY / 1e6)} MB.\n`;
+/** Why a push was refused for its size, as git prints it ("remote unpack failed: …"). */
+export const PUSH_TOO_LARGE = `this host takes at most ${String(MAX_PUSH_BODY / 1e6)} MB in one push, and nothing was stored. Bring a history this large as an import`;
 
-function pushTooLarge(): Response {
-  return new Response(PUSH_TOO_LARGE, {
-    status: 413,
-    headers: { "content-type": "text/plain", ...NO_CACHE },
-  });
+/** What git prints beside each ref of a push refused for its size. */
+export const PUSH_TOO_LARGE_REF = `push over ${String(MAX_PUSH_BODY / 1e6)} MB`;
+
+/**
+ * A push refused for its size, answered in report-status so git prints why: each ref rejected with
+ * the cap, after the rest of the body is read, since git reads nothing until it has sent it all and
+ * prints only "the remote end hung up" if it's cut off. That read stops at MAX_DRAIN, wherever the
+ * host runs: past it the client is cut off, and git prints only that it hung up. Without a command list to name (or report-status to say it in), a plain 413.
+ */
+async function pushTooLarge(
+  counted: Counted,
+  push: ReceiveCall | null,
+): Promise<Response> {
+  await counted.drain();
+  if (push === null || !push.reports)
+    return new Response(`push refused: ${PUSH_TOO_LARGE}.\n`, {
+      status: 413,
+      headers: { "content-type": "text/plain", ...NO_CACHE },
+    });
+  return result(
+    "receive-pack",
+    reportStatus({
+      unpack_error: PUSH_TOO_LARGE,
+      results: push.head.commands.map((c) => ({
+        ref: c.ref,
+        error: PUSH_TOO_LARGE_REF,
+      })),
+      sideband: push.max,
+    }),
+  );
+}
+
+/** A request's body, counted as it's read. */
+interface Counted {
+  body: ReadableStream<Uint8Array>;
+  /** The count passed MAX_PUSH_BODY. */
+  over: () => boolean;
+  /** Read what's left of the request and drop it, up to MAX_DRAIN in all, then cancel it. */
+  drain: () => Promise<void>;
 }
 
 /**
- * The request's body as sent (before any gunzip), counted: past MAX_PUSH_BODY it errors, and
- * `over()` says so. It passes each chunk on as it comes: nothing is held.
+ * The most of a request read to refuse it for its size: twice the cap. Below the edge (development,
+ * a self-hosted Worker, a zone whose cap is higher), a push could otherwise keep the Worker reading.
  */
-function countedBody(req: Request): {
-  body: ReadableStream<Uint8Array>;
-  over: () => boolean;
-} {
+export const MAX_DRAIN = 2 * MAX_PUSH_BODY;
+
+/**
+ * The request's body as sent (before any gunzip), counted: past MAX_PUSH_BODY it errors, and
+ * `over()` says so. It passes each slice on as it fills: nothing more is held. An error doesn't
+ * cancel the request, so `drain` can still read the rest of it.
+ */
+function countedBody(req: Request, slices: Slicer): Counted {
   let n = 0;
   let over = false;
   const raw =
     req.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() });
-  const body = raw.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, c) {
-        n += chunk.byteLength;
+  const reader = slices(raw).getReader();
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(c) {
+        const r = await reader.read();
+        if (r.done) return c.close();
+        n += r.value.byteLength;
         if (n > MAX_PUSH_BODY) {
           over = true;
           c.error(new Error(`push body over ${String(MAX_PUSH_BODY)} bytes`));
           return;
         }
-        c.enqueue(chunk);
+        c.enqueue(r.value);
       },
-    }),
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
   );
-  return { body: decoded(req, body), over: () => over };
+  return {
+    body: decoded(req, body),
+    over: () => over,
+    drain: async () => {
+      try {
+        while (n <= MAX_DRAIN) {
+          const r = await reader.read();
+          if (r.done) return;
+          n += r.value.byteLength;
+        }
+        await reader.cancel("push over the cap");
+      } catch {
+        // A client that goes away mid-body has nothing left to hear.
+        return;
+      }
+    },
+  };
 }
 
 /** `body`, gunzipped when git compressed it. */
@@ -733,8 +925,11 @@ function streamOf(b: Uint8Array): ReadableStream<Uint8Array> {
   });
 }
 
-/** How much of a pack git keeps to send again after a grant-stale (git-port.md). */
-export const MAX_REPLAY = 1024 * 1024;
+/**
+ * How much of a pack git keeps to send again after a grant-stale (git-port.md): two of the
+ * Worker's 1 MiB slices (sliced.ts), since repo may read a slice ahead of what it answers.
+ */
+export const MAX_REPLAY = 2 * 1024 * 1024;
 
 /**
  * A pack streamed to repo, with what was sent kept up to `max` bytes, so a refusal before repo read
@@ -755,6 +950,15 @@ class Replay {
 
   replayable(): boolean {
     return !this.over;
+  }
+
+  /** Read the rest and keep none of it. Only once repo has answered: it must not be reading too. */
+  async drain(): Promise<void> {
+    try {
+      while (this.reader !== null && !(await this.reader.read()).done);
+    } catch {
+      // The client went away, or sent more than a push may (countedBody's `over` says so).
+    }
   }
 
   /** The pack from its start: what was kept, then the rest as it comes; null for no pack. */

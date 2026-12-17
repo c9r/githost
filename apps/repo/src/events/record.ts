@@ -4,31 +4,66 @@
 // transaction of the write it records, after the write: everything it does is local and
 // synchronous, and delivery is queued.
 import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
+import * as CiDefaultOps from "../ci/ci-default-ops.ts";
 import * as NotifyRecord from "../notify/notify-record.ts";
+import * as ProjectItemsOps from "../project-items/project-items-ops.ts";
+import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
+import { isEnded } from "../refs/refs.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
+import * as RetentionOps from "../retention/retention-ops.ts";
+import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
+import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
 import * as EventsSql from "./events-sql.ts";
 import type * as Events from "./events.ts";
 
-/** Record `event`: its seq in the repository's log. */
+/** Record `event`, done by `by`'s act: its seq in the repository's log. */
 function recordEvent(
   context: ReplicationOps.Recording,
   event: Events.Def,
   now: number,
+  by: Events.By,
 ): number {
   const seq = EventsSql.append(context.sql, event, now);
   // The repository's row as the change left it (a rename, a transfer): what the recorders report.
   const repo = RepoSql.select(context.sql);
   if (repo === undefined) return seq;
   ReplicationOps.record(context, repo, event, now);
+  RetentionOps.written(context, now);
+  // Projects holding the issue as an item: each told it changed (project-items/facts), queued.
+  ProjectItemsOps.recorded(context.sql, event, now);
+  // Saved work (a stopped agent's ended/ branch) is kept and shown, and sets off nothing: no
+  // workflow, mod, webhook or notification. A stopped agent's last push must not run code with the
+  // repository's secrets or reach anyone's endpoint. The one place for it, before the fan-out.
+  if (savedWork(event)) return seq;
   NotifyRecord.record(
     { sql: context.sql, entity: repo },
     { ...event, seq, at: now },
     ReplicationOps.inboxOutbox(context, repo, now),
   );
   // CI triggers on the event as recorded: a push to a branch or tag becomes a pending dispatch.
-  CiDispatchOps.record(context, repo.repoId, { ...event, seq }, now);
+  CiDispatchOps.record(context, repo, { ...event, seq }, by, now);
+  // And what the default branch's workflows listen for besides: schedules, issues and comments.
+  CiDefaultOps.recorded(context, repo, { ...event, seq }, now, by);
+  // Webhooks: a fan-out queued when an active hook subscribes to what it is on GitHub.
+  WebhooksOps.recorded(context, seq, event, now);
+  // register.ts's hooks: a reaction queued for each of GitHub's events it is that one reacts to.
+  PushHooksOps.recorded(context.sql, seq, event, by, now);
+  // Watches that answer once: whoever waits on what this finished is told (watches/done).
+  WatchesOnceArm.eventRecorded(
+    context.sql,
+    event,
+    WebhooksOps.githubEvents(event),
+  );
   return seq;
 }
 
-export { recordEvent as event };
+/** Whether `event` is a push to saved work, an ended/ branch (refs.ts isEnded). Pure. */
+function savedWork(event: Events.Def): boolean {
+  const { ref } = event.payload;
+  return (
+    event.type === "refs.pushed" && typeof ref === "string" && isEnded(ref)
+  );
+}
+
+export { recordEvent as event, savedWork };

@@ -4,7 +4,7 @@
  * with its tip's author and age, ahead/behind against the default, the open pull request from it,
  * and whether it merges only by pull request. Then the branches deleted in the last 90 days, whose
  * tips are still kept (docs/api/archived-refs.md): who deleted each and when, until when it can be
- * restored, its history, and Restore… (`?confirm=restore&archive=`, posting here; lib/restore.ts).
+ * restored, its history, and Restore… for whoever can write, who alone sees them (`?confirm=restore&archive=`, posting here; lib/restore.ts).
  * The repository (2 calls), then a page of branches and, on repo's kept tips, a page of deleted
  * branches and the people who deleted them (2, lib/repo/kept.ts); a restore is 1 more.
  */
@@ -48,7 +48,8 @@ if (Astro.request.method === "POST") {
   if ("redirect" in r) return Astro.redirect(r.redirect, 303);
   refusal = r.refusal;
 }
-const deleted = await load(Astro, () => readDeleted(Astro.locals.services, found.repoId, deletedBefore));
+// Who can write sees what was deleted: a deletion may be someone taking something back.
+const deleted = canWrite ? await load(Astro, () => readDeleted(Astro.locals.services, found.repoId, deletedBefore)) : { items: [], next: null };
 if (deleted instanceof Response) return deleted;
 const here = (extra: Record<string, string> = {}) => {
   const p = new URLSearchParams();
@@ -146,10 +147,10 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
     </>
   )}
   </div>
-  {(deletedRows.length > 0 || deletedBefore) ? (
+  {canWrite && (deletedRows.length > 0 || deletedBefore) ? (
     <section class="deleted" aria-labelledby="deleted-h">
       <div class="sec-head"><h2 id="deleted-h">Deleted branches</h2></div>
-      <p class="sec-sub">Kept for {RESTORE_WINDOW_DAYS} days after they're deleted{canWrite ? "; restore one to bring it back as it was" : ""}.</p>
+      <p class="sec-sub">Kept for {RESTORE_WINDOW_DAYS} days after they're deleted; restore one to bring it back as it was.</p>
       {deletedRows.length === 0 ? (
         <p class="blankslate inline">No more deleted branches.</p>
       ) : (
@@ -168,11 +169,9 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
                       <span>kept until {longDate(Date.parse(a.expires_at))}</span>
                     </p>
                   </div>
-                  {canWrite && (
-                    <p class="item-act">
-                      <Button size="sm" href={`${here({ confirm: "restore", archive: a.name })}#restore`} aria-label={`Restore ${refName(a.ref)}`}>Restore…</Button>
-                    </p>
-                  )}
+                  <p class="item-act">
+                    <Button size="sm" href={`${here({ confirm: "restore", archive: a.name })}#restore`} aria-label={`Restore ${refName(a.ref)}`}>Restore…</Button>
+                  </p>
                 </li>
               );
             })}
@@ -181,7 +180,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
       )}
       <Pagination label="Deleted branch pages" newest={deletedBefore ? here({ deleted_before: "" }) : undefined} older={deleted.next ? here({ deleted_before: deleted.next }) : undefined} />
     </section>
-  ) : (
+  ) : canWrite && (
     <section class="deleted" aria-labelledby="deleted-h">
       <div class="sec-head"><h2 id="deleted-h">Deleted branches</h2></div>
       <p class="blankslate inline">No branches deleted in the last {RESTORE_WINDOW_DAYS} days.</p>

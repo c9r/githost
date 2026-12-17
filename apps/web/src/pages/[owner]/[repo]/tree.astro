@@ -23,7 +23,7 @@ import * as WatchesClient from "@githost/repo/watches-client";
 import type { Commit, Tree, TreeCommits } from "../../../lib/api";
 import { ApiError } from "../../../lib/api-error";
 import { findWatch, folderGlob, watchable, watchRef } from "../../../lib/watch";
-import { archivePath, blobPath, branchesPath, cloneUrl, refName, tagsPath, treeApiPath, treePath, repoParam } from "../../../lib/format";
+import { archivePath, blobPath, branchesPath, cloneUrl, refName, repoParam, shortRef, tagsPath, treeApiPath, treePath } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { onRepo } from "../../../lib/repo/collab";
 import { repoPage } from "../../../lib/repo/page";
@@ -68,7 +68,7 @@ if (read === "missing") {
 const tree: Tree | null = read;
 const refs = refsRead?.refs ?? [];
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
-const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name));
+const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => shortRef(r.name));
 const current = refs.find((r) => r.name === ref || refName(r.name) === ref)?.name ?? ref;
 const more = tree?.truncated ? (tree.total ?? 0) - tree.entries.length : 0;
 const n = (x: number) => x.toLocaleString("en");

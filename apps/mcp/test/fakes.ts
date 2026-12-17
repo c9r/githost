@@ -6,7 +6,17 @@
 import { env } from "cloudflare:workers";
 import type { Verified } from "@githost/auth/credential";
 import type { State as RateState } from "@githost/lib/ratelimit";
-import type { D1Like } from "@githost/directory/read";
+import type {
+  D1Like,
+  Query,
+  accountsByIdsQuery,
+  accountsByLoginsQuery,
+  agentsByIdsQuery,
+  agentsByLoginsQuery,
+  repoByNameQuery,
+  reposByIdsQuery,
+} from "@githost/directory/read";
+import type * as Reads from "@githost/repo/reads";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -144,6 +154,7 @@ const PERSON: Principal = {
   owner: null,
   chain: [],
   token: null,
+  credential: { kind: "signed-in" },
   session: null,
   grantVersion: null,
 };
@@ -154,6 +165,7 @@ const AGENT: Principal = {
   owner: 101,
   chain: [101],
   token: null,
+  credential: { kind: "signed-in" },
   session: null,
   grantVersion: 0,
 };
@@ -178,7 +190,11 @@ function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
     person: { token: newToken("p", 101), principal: PERSON, kind: "p" },
     connector: {
       token: newToken("u", 101),
-      principal: { ...PERSON, kind: "connector" },
+      principal: {
+        ...PERSON,
+        kind: "connector",
+        credential: { kind: "connector", app: "Claude (claude.ai)" },
+      },
       kind: "u",
     },
     agent: { token: newToken("a", AGENT.id), principal: AGENT, kind: "a" },
@@ -242,6 +258,10 @@ function isIssuers(v: unknown): v is IssuerName[] {
   );
 }
 
+/** A token of an agent since revoked, and what auth says to it. */
+export const REVOKED_TOKEN = "ghp_of-a-revoked-agent";
+export const REVOKED_MESSAGE = "This agent was revoked at 2026-12-15T22:40:04Z";
+
 /** The fake auth's verify: S(mcp, verify) as the caller, the credential in the body. */
 async function fakeVerify(
   s: Sent,
@@ -267,6 +287,11 @@ async function fakeVerify(
     return { status: 400, body: { message: "no body" } };
   const credential: unknown = Reflect.get(body, "credential");
   const aud: unknown = Reflect.get(body, "aud");
+  if (credential === REVOKED_TOKEN)
+    return {
+      status: 401,
+      body: { type: "agent-revoked", message: REVOKED_MESSAGE },
+    };
   const account = accounts.find((a) => a.token === credential);
   if (account === undefined || !isIssuers(aud))
     return {
@@ -300,15 +325,25 @@ const DIRECTORY = {
   accounts: [
     { id: 101, login: "mona", type: "User" },
     { id: 102, login: "hubot", type: "User" },
+    { id: 103, login: "acme", type: "Organization" },
   ],
-  agents: [{ id: 2 ** 40 + 1, owner_id: 101, name: "scout" }],
+  agents: [
+    { id: 2 ** 40 + 1, owner_id: 101, name: "scout" },
+    { id: 2 ** 40 + 2, owner_id: 101, name: "lookout" },
+  ],
   repos: [
     { id: 501, owner_id: 101, name: "kiosk" },
     { id: 502, owner_id: 102, name: "kiosk" },
   ],
 } as const;
 
-function accountRow(a: (typeof DIRECTORY.accounts)[number]) {
+/** The row a directory query's statement answers, as its typed query says. */
+type RowOf<F extends (...args: never[]) => Query<unknown[]>> =
+  ReturnType<F> extends Query<(infer R)[]> ? R : never;
+
+function accountRow(
+  a: (typeof DIRECTORY.accounts)[number],
+): RowOf<typeof accountsByIdsQuery> {
   return {
     id: a.id,
     login: a.login,
@@ -321,15 +356,36 @@ function accountRow(a: (typeof DIRECTORY.accounts)[number]) {
   };
 }
 
-function agentRow(g: (typeof DIRECTORY.agents)[number]) {
+function agentRow(
+  g: (typeof DIRECTORY.agents)[number],
+): RowOf<typeof agentsByIdsQuery> {
   const owner = DIRECTORY.accounts.find((a) => a.id === g.owner_id);
   return {
     id: g.id,
     owner_id: g.owner_id,
     owner: owner?.login ?? "",
-    owner_type: "User",
+    owner_type: owner?.type ?? "User",
     name: g.name,
     retired_at: null,
+    revoked: 0,
+    created_at: 1,
+  };
+}
+
+/** A repository's row as the directory's reads by id and by name answer it. */
+function repoRow(
+  r: (typeof DIRECTORY.repos)[number],
+  owner: (typeof DIRECTORY.accounts)[number],
+): RowOf<typeof reposByIdsQuery> {
+  return {
+    id: r.id,
+    owner_id: r.owner_id,
+    owner: owner.login,
+    owner_type: owner.type,
+    name: r.name,
+    created_at: 1,
+    login_v: 0,
+    redirected: 0,
   };
 }
 
@@ -350,25 +406,21 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
     return DIRECTORY.repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
       return o !== undefined && o.login === lc(owner) && r.name === lc(name)
-        ? [
-            {
-              id: r.id,
-              owner_id: r.owner_id,
-              owner: o.login,
-              owner_type: o.type,
-              name: r.name,
-              created_at: 1,
-              login_v: 0,
-              redirected: 0,
-            },
-          ]
+        ? [repoRow(r, o) satisfies RowOf<typeof repoByNameQuery>]
         : [];
     });
   }
   if (sql.startsWith("WITH asked (lc)")) {
     const asked = jsonParam(params).map(lc);
     return DIRECTORY.accounts.flatMap((a) =>
-      asked.includes(a.login) ? [{ asked: a.login, ...accountRow(a) }] : [],
+      asked.includes(a.login)
+        ? [
+            {
+              asked: a.login,
+              ...accountRow(a),
+            } satisfies RowOf<typeof accountsByLoginsQuery>,
+          ]
+        : [],
     );
   }
   if (sql.includes("FROM json_each(?) p")) {
@@ -379,7 +431,12 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
       return DIRECTORY.agents.flatMap((g) => {
         const row = agentRow(g);
         return row.owner === owner && g.name === name
-          ? [{ ...row, asked: row.owner + "/" + g.name }]
+          ? [
+              {
+                ...row,
+                asked: row.owner + "/" + g.name,
+              } satisfies RowOf<typeof agentsByLoginsQuery>,
+            ]
           : [];
       });
     });
@@ -388,20 +445,7 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
     const ids = jsonParam(params);
     return DIRECTORY.repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
-      return o !== undefined && ids.includes(r.id)
-        ? [
-            {
-              id: r.id,
-              owner_id: r.owner_id,
-              owner: o.login,
-              owner_type: o.type,
-              name: r.name,
-              created_at: 1,
-              login_v: 0,
-              redirected: 0,
-            },
-          ]
-        : [];
+      return o !== undefined && ids.includes(r.id) ? [repoRow(r, o)] : [];
     });
   }
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
@@ -478,11 +522,18 @@ interface FakeWorld {
 }
 
 interface FakeOptions {
+  /** The upload's tag and time, as a deploy binds them; unset as in tests and a local serve. */
+  readonly version?:
+    | { readonly tag: string; readonly timestamp: string }
+    | undefined;
   /** What an Account's POST /rate/charge says: refused, by which limit, or not (null, the default). */
   readonly rateRefused?: RateState["refused"] | undefined;
+  /** Whether the agent's grant changed since its seal was cached: the charge answers 401 grant-stale. */
+  readonly grantMoved?: boolean | undefined;
   readonly inbox?: Responder | undefined;
   readonly reads?: Responder | undefined;
   readonly repo?: Responder | undefined;
+  readonly tenant?: Responder | undefined;
   readonly account?: Responder | undefined;
   readonly anonAllow?: number | undefined;
   readonly credentialAllow?: number | undefined;
@@ -516,8 +567,12 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
   const inbox = options.inbox ?? (() => NO_CONTENT);
   const reads =
     options.reads ??
-    (() => ({ status: 200, body: { repos: [], cursor: null } }));
+    (() => ({
+      status: 200,
+      body: { repos: [], cursor: null } satisfies Reads.ReposAnswer,
+    }));
   const repo = options.repo ?? (() => NO_CONTENT);
+  const tenant = options.tenant ?? (() => NO_CONTENT);
   const account = options.account ?? (() => NO_CONTENT);
   const accounts = newAccounts();
   const known = Object.values(accounts);
@@ -530,12 +585,20 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
         getByName: (name: string) =>
           fakeStub("account", name, sent, (s) =>
             s.method === "POST" && s.path === "/rate/charge"
-              ? { status: 200, body: rateState(options.rateRefused ?? null) }
+              ? options.grantMoved === true
+                ? {
+                    status: 401,
+                    body: { type: "grant-stale", message: "stale" },
+                  }
+                : { status: 200, body: rateState(options.rateRefused ?? null) }
               : account(s),
           ),
       },
       RepoDomain: {
         getByName: (name: string) => fakeStub("repo", name, sent, repo),
+      },
+      TenantDomain: {
+        getByName: (name: string) => fakeStub("tenant", name, sent, tenant),
       },
       InboxDomain: {
         getByName: (name: string) => fakeStub("inbox", name, sent, inbox),
@@ -544,11 +607,14 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       directory: fakeDirectory(sent),
       AnonLimiter: anon,
       CredentialLimiter: credentials,
+      // The fakes' one address limiter answers for both, as AnonLimiter alone did before.
+      VerifyLimiter: anon,
       SERVICE_KEYS: env.SERVICE_KEYS,
       PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
       SERVICE_PUBLIC_KEYS: env.SERVICE_PUBLIC_KEYS,
       PUBLIC_ORIGIN: env.PUBLIC_ORIGIN,
       MCP_ORIGIN: env.MCP_ORIGIN,
+      ...(options.version === undefined ? {} : { VERSION: options.version }),
     },
     sent,
     anon,
@@ -558,6 +624,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
         (s) =>
           (s.to === "account" && !isCharge(s)) ||
           s.to === "repo" ||
+          s.to === "tenant" ||
           s.to === "inbox" ||
           s.to === "reads" ||
           s.to === "directory",

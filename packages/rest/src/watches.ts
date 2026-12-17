@@ -9,16 +9,19 @@
 import {
   muteShape,
   repoSubscriptionShape,
+  thingShape,
   watchShape,
 } from "@githost/github-shapes/notifications";
 import { repoNamedShape } from "@githost/github-shapes/repos";
 import { HttpError } from "@githost/lib/http-error";
 import {
   deleteMute as inboxDeleteMute,
+  getMute as inboxGetMute,
   mutes as inboxMutes,
   putMute,
   watches as inboxWatches,
   type MuteKind,
+  type Watch as InboxWatch,
 } from "@githost/repo/inbox";
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
 import type * as Watches from "@githost/repo/watches";
@@ -35,13 +38,14 @@ import {
   MAX_LIMIT,
   cursorOf,
   keyOf,
-  limitOf,
+  spanOf,
   type Page,
   type PageQuery,
 } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
+  getRepoSubscription: 3,
   setRepoSubscription: 3,
   deleteRepoSubscription: 3,
   listMutes: 2,
@@ -50,10 +54,28 @@ export const BOUNDS = {
   repoWatches: 2,
   readRepoWatch: 2,
   putRepoWatch: 2,
+  putRepoOnce: 2,
   deleteRepoWatch: 2,
 } as const;
 
 const MUTE_KINDS: readonly MuteKind[] = ["repo", "thread", "subject"];
+
+/**
+ * `GET /repos/:owner/:repo/subscription`: the caller's subscription to a repository they read,
+ * which is its mute (`ignored: true`); 404 when there's none, as GitHub answers when there's no
+ * subscription. Calls: directory repoByName, the Repo's GET /, Inbox GET /mutes/repo/:id (3).
+ */
+export async function getRepoSubscription(
+  deps: Deps,
+  owner: string,
+  name: string,
+): Promise<ReturnType<typeof repoSubscriptionShape>> {
+  const ref = { accountId: signedIn(deps).accountId };
+  const d = await readableRepo(deps, owner, name);
+  const mute = await inboxGetMute(deps.inbox, ref, "repo", String(d.id));
+  if (mute === null) throw notFound();
+  return repoSubscriptionShape(deps.origin, d.owner + "/" + d.name, mute);
+}
 
 /**
  * `PUT /repos/:owner/:repo/subscription` `{ignored}`: ignored mutes the repository the caller
@@ -104,11 +126,12 @@ export async function listMutes(
   q: PageQuery,
 ): Promise<Page<ReturnType<typeof muteShape>>> {
   const ref = { accountId: signedIn(deps).accountId };
-  const limit = limitOf({ limit: q.limit ?? MAX_LIMIT });
+  const { limit, skip } = spanOf({ ...q, limit: q.limit ?? MAX_LIMIT });
   const cursor = keyOf(q, "mutes");
   const answer = await inboxMutes(deps.inbox, ref, {
     cursor: cursor ?? null,
     limit,
+    skip,
   });
   const { repos } = await namesOf(
     deps,
@@ -156,11 +179,12 @@ export async function listWatches(
   Page<ReturnType<typeof watchShape<ReturnType<typeof repoNamedShape>>>>
 > {
   const ref = { accountId: signedIn(deps).accountId };
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "watches");
   const answer = await inboxWatches(deps.inbox, ref, {
     cursor: cursor ?? null,
     limit,
+    skip,
   });
   const { repos } = await namesOf(
     deps,
@@ -181,8 +205,31 @@ export async function listWatches(
   };
 }
 
+/**
+ * The Inbox's watches as GET /user/watches answers them, for MCP's `watches`: the directory batch
+ * of their repositories' names (1); one whose repository has left the directory is left out.
+ */
+export async function shapeWatches(
+  deps: Pick<Deps, "origin" | "directory">,
+  watches: readonly InboxWatch[],
+) {
+  const { repos } = await namesOf(
+    deps,
+    watches.map((w) => w.repoId),
+    [],
+  );
+  return watches.flatMap((w) => {
+    const d = repos.get(w.repoId);
+    if (d === undefined) return [];
+    const shaped = shapedRepo(deps, d);
+    return [
+      watchShape(deps.origin, w, { owner: d.owner, name: d.name, shaped }),
+    ];
+  });
+}
+
 /** A repository's names, as a watch's answer shows it. */
-function shapedRepo(deps: Deps, d: DirectoryRepo) {
+function shapedRepo(deps: Pick<Deps, "origin">, d: DirectoryRepo) {
   return repoNamedShape(
     { repoId: d.id, name: d.name },
     {
@@ -269,6 +316,38 @@ export async function putRepoWatch(
   const d = await watchedRepo(deps, owner, name);
   const put = await WatchesClient.putWatch(deps.collab, d.id, watchId, def);
   return { watch: repoWatchShape(deps, d, put.watch), created: put.created };
+}
+
+/**
+ * `PUT /repos/:owner/:repo/watches/:id` (ours) `{run | commit | issue | pull_request, why}`: told
+ * once when that thing is done. The watch with `waits_for`, or, when it's done already, `done` in
+ * words, and no watch is kept.
+ * Calls: directory repoByName, the Repo's PUT /watches/:id/once (2).
+ */
+export async function putRepoOnce(
+  deps: Deps,
+  owner: string,
+  name: string,
+  watchId: string,
+  ask: { readonly thing: Watches.Thing; readonly why: string },
+): Promise<
+  | (ReturnType<typeof repoWatchShape> & { readonly waits_for: string })
+  | (ReturnType<typeof thingShape> & {
+      readonly id: string;
+      readonly why: string;
+      readonly done: string;
+    })
+> {
+  const d = await watchedRepo(deps, owner, name);
+  const put = await WatchesClient.putOnce(deps.collab, d.id, watchId, ask);
+  return "done" in put
+    ? {
+        ...thingShape(ask.thing),
+        id: watchId,
+        why: ask.why,
+        done: put.done.what,
+      }
+    : { ...repoWatchShape(deps, d, put.watch), waits_for: put.waitsFor };
 }
 
 /**

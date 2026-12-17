@@ -21,6 +21,44 @@ describe("forks", () => {
     });
   });
 
+  it("forks an owned agent's fork into its owner's account, as its own repositories go (an agent owns none)", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/repos/acceptance/pin/forks", {
+      auth: "Bearer " + w.accounts.agent.token,
+      body: { name: "pin-fork" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    const made = w.sent.find((s) => s.to === "repo-service");
+    expect(made?.body).toMatchObject({ owner: { id: 101 }, name: "pin-fork" });
+    // A person's goes under their own account.
+    const p = fakeWorld();
+    await call(p, "POST", "/api/v3/repos/acceptance/pin/forks", {
+      auth: "Bearer " + p.accounts.person.token,
+      body: { name: "pin-fork" },
+    });
+    expect(p.sent.find((s) => s.to === "repo-service")?.body).toMatchObject({
+      owner: { id: 102 },
+    });
+  });
+
+  it("reads no body as an empty one, as gh's fork sends it", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/repos/acceptance/pin/forks", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(w.sent.find((s) => s.to === "repo-service")?.path).toBe("/forks");
+  });
+
+  it("still refuses a body that isn't JSON", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/repos/acceptance/pin/forks", {
+      auth: "Bearer " + w.accounts.person.token,
+      raw: "{",
+    });
+    expect(r.status).toBe(400);
+  });
+
   it("refuses a fork to an anonymous caller, asking repo nothing", async () => {
     const w = fakeWorld();
     const r = await call(w, "POST", "/api/v3/repos/acceptance/pin/forks", {

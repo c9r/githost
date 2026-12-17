@@ -129,6 +129,11 @@ interface BlobFacts {
   readonly status: number;
   readonly type: string;
   readonly oid: string;
+  /**
+   * The blob's whole size, as the engine's `x-githost-size` says it: not the bytes kept, which a
+   * `head` read cuts short and base64 lengthens. Null where an entry kept before it is read.
+   */
+  readonly size: number | null;
 }
 
 /** A blob read's key: as a JSON read's, under `blob/`. */
@@ -148,7 +153,12 @@ function factsOf(v: unknown): BlobFacts | undefined {
     typeof v.type === "string" &&
     "oid" in v &&
     typeof v.oid === "string"
-    ? { status: v.status, type: v.type, oid: v.oid }
+    ? {
+        status: v.status,
+        type: v.type,
+        oid: v.oid,
+        size: "size" in v && typeof v.size === "number" ? v.size : null,
+      }
     : undefined;
 }
 

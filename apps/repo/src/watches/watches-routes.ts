@@ -2,9 +2,15 @@
 // subrequest), then local SQL; a write's Inbox copy follows on the outbox stream, in its transaction,
 // so nothing here calls out. Readers may watch (contents:read), as on the gateway; a watch is always
 // the caller's own.
-import { principal, type Route } from "@githost/lib/route-table";
+import {
+  FRONTS,
+  principal,
+  type Route,
+  service,
+} from "@githost/lib/route-table";
 
-const mine = [principal];
+/** The caller's own seal, or a front's call on it (mcp's watch tools): can() checks the caller either way. */
+const mine = [principal, service(FRONTS, "collab")];
 
 const WATCHES_ROUTES: readonly Route[] = [
   {
@@ -32,6 +38,15 @@ const WATCHES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Create or replace the caller's watch (contents:read): {ref?: branch or full ref, null the default branch; paths: ≤10 globs}. A push by someone else that changes a matching path rings it once, then it holds until its thread is read. A replaced watch is kept as a version. ≤1,000 globs a repository (422). Watches.PutAnswer, 201 when created.",
+  },
+  {
+    aspect: "watches",
+    method: "PUT",
+    path: "/watches/:watchId/once",
+    accepts: mine,
+    subrequests: 1,
+    summary:
+      "Create or replace the caller's watch on one thing: {thing: run/41, commit/<sha>, issue/12 or pull/7; why: their reason, ≤500 characters}. They're told once when it's done, or after 30 days, and the watch is gone. Takes the thing's own read permission (builds: actions and checks). ≤50 an account (422). Watches.OnceAnswer: 201 with the watch, or 200 with what happened when it's done already.",
   },
   {
     aspect: "watches",

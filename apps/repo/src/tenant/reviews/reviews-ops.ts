@@ -3,7 +3,9 @@
 // repository is ranked for the reader by the one rule, as the directory's listing is.
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectoryOps from "../directory/directory-ops.ts";
+import * as DirectorySql from "../directory/directory-sql.ts";
 import type * as Directory from "../directory/directory.ts";
+import * as EventPermissions from "../../events/event-permissions.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ReviewsSql from "./reviews-sql.ts";
@@ -64,6 +66,10 @@ function pullOf(stored: string | null): Reviews.Pull | null {
 const isCount = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
+/** A count, or null: not known yet. */
+const isCountOrNull = (v: unknown): v is number | null =>
+  v === null || isCount(v);
+
 /** A pull's state from JSON (the Repo's stream, or this aspect's column); null when it isn't one. */
 function parsePull(v: unknown): Reviews.Pull | null {
   if (typeof v !== "object" || v === null) return null;
@@ -99,9 +105,9 @@ function parsePull(v: unknown): Reviews.Pull | null {
       waitKind === "nobody"
     ) ||
     !Array.isArray(waitAccounts) ||
-    !isCount(additions) ||
-    !isCount(deletions) ||
-    !isCount(changedFiles)
+    !isCountOrNull(additions) ||
+    !isCountOrNull(deletions) ||
+    !isCountOrNull(changedFiles)
   )
     return null;
   // An entry from before verdicts were carried has none, at revision 0.
@@ -109,7 +115,15 @@ function parsePull(v: unknown): Reviews.Pull | null {
   const verdicts: unknown = Reflect.get(v, "verdicts") ?? [];
   // And one from before failing required checks were carried names none.
   const failing: unknown = Reflect.get(v, "failingRequired") ?? [];
-  if (!isCount(revision) || !Array.isArray(verdicts) || !Array.isArray(failing))
+  // And one from before their URLs were carried links none.
+  const urls: unknown = Reflect.get(v, "failingUrls") ?? [];
+  const checks: unknown = Reflect.get(v, "checks");
+  if (
+    !isCount(revision) ||
+    !Array.isArray(verdicts) ||
+    !Array.isArray(failing) ||
+    !Array.isArray(urls)
+  )
     return null;
   return {
     baseRef,
@@ -131,6 +145,15 @@ function parsePull(v: unknown): Reviews.Pull | null {
     failingRequired: failing
       .filter((x): x is string => typeof x === "string")
       .slice(0, Reviews.MAX_FAILING_REQUIRED),
+    failingUrls: urls
+      .slice(0, Reviews.MAX_FAILING_REQUIRED)
+      .map((x) =>
+        typeof x === "string" && x.length <= Reviews.MAX_FAILING_URL ? x : null,
+      ),
+    checks:
+      checks === "failing" || checks === "pending" || checks === "passing"
+        ? checks
+        : null,
   };
 }
 
@@ -218,14 +241,19 @@ function entryOf(
 
 /**
  * `GET /reviews`: `involved` (asked to review, or assigned) and `authored` are the reader's own;
- * a signed-out reader has neither. The cursor resumes below the last row scanned; null when done.
+ * a signed-out reader has neither. A token or grant without `issues` or `pull_requests` gets those
+ * entries only where a visitor does, and `withheld` says so. The cursor resumes below the last row scanned; null when done.
  */
 function list(
   context: Tenant.Context,
-  reader: Directory.Reader,
+  asked: Directory.Reader,
   q: Reviews.Query,
   now: number,
 ): Reviews.ReviewsAnswer {
+  // One public repository's, which the reader's token or grant leaves out: a visitor's page.
+  const reader = DirectoryOps.readerOn(context, asked, q.repoId, now);
+  const order = q.sort ?? "updated";
+  const waiting = order === "waiting";
   const self = reader.kind === "account" ? (reader.accounts[0] ?? null) : null;
   if (q.filter !== "all" && self === null)
     return {
@@ -233,10 +261,23 @@ function list(
       cursor: null,
       ...(q.narrow?.count === true ? { total: totalOf(0) } : {}),
     };
+  const kinds: readonly Reviews.Entry["kind"][] = waiting
+    ? ["pull"]
+    : q.kind === null
+      ? ["issue", "pull"]
+      : [q.kind];
+  const lacks = EventPermissions.missing(reader);
+  const closed = kinds.filter((k) =>
+    lacks.has(EventPermissions.neededForEntry(k)),
+  );
+  const withheld =
+    closed.length === 0 ||
+    (q.repoId !== null &&
+      DirectorySql.selectRepo(context.sql, q.repoId)?.visibility === "public")
+      ? {}
+      : { withheld: closed.map(EventPermissions.neededForEntry) };
   const rank = DirectoryOps.readerRank(reader);
   const granted = DirectoryOps.readerGrants(reader, now);
-  const order = q.sort ?? "updated";
-  const waiting = order === "waiting";
   let after = q.cursor === null ? null : keysetOf(q.cursor, order);
   const match = q.q === null ? null : ReviewsSql.matchOf(q.q);
   const narrow = q.narrow ?? {};
@@ -249,6 +290,7 @@ function list(
     involvedId: q.filter === "involved" ? self : null,
     match,
     narrow,
+    closed,
   };
   // Counted on a first page only: a later page's reader already has it.
   const total =
@@ -288,12 +330,14 @@ function list(
         reviews: out,
         cursor: null,
         ...(total === undefined ? {} : { total }),
+        ...withheld,
       };
   }
   return {
     reviews: out,
     cursor: after === null ? null : cursorOf(after, order),
     ...(total === undefined ? {} : { total }),
+    ...withheld,
   };
 }
 

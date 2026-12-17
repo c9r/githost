@@ -9,6 +9,7 @@ import {
   listMutes,
   deleteRepoWatch,
   listWatches,
+  putRepoOnce,
   putRepoWatch,
   readRepoWatch,
   repoWatches,
@@ -62,6 +63,27 @@ void describe("a repository's subscription", () => {
         "DELETE /mutes/repo/" + String(WEB),
       );
     within(del.counts, BOUNDS.deleteRepoSubscription, 3);
+  });
+  void it("refuses, 403, where the token or grant leaves a public repository out: nothing reaches the Inbox", async () => {
+    const { deps, inboxCalls } = world(mona);
+    const as = {
+      ...deps,
+      repo: {
+        get: async (ref: { readonly repoId: number }) => ({
+          ...(await deps.repo.get(ref)),
+          visitor: true as const,
+        }),
+      },
+    };
+    await assert.rejects(
+      setRepoSubscription(as, "hubber", "web", true),
+      status(403, "forbidden"),
+    );
+    await assert.rejects(
+      deleteRepoSubscription(as, "hubber", "web"),
+      status(403, "forbidden"),
+    );
+    assert.deepEqual(inboxCalls, []);
   });
   void it("passes the Repo's not-found through for one the caller can't read", async () => {
     const { deps, counts } = world(stranger);
@@ -186,14 +208,11 @@ void describe("a repository's watches (the Repo object's)", () => {
     const ws = await repoWatches(list.deps, "hubber", "web");
     assert.equal(ws.length, 1);
     assert.equal(ws[0]?.id, "agents");
-    assert.equal(
-      ws[0]?.url,
-      ORIGIN + "/api/v3/repos/hubber/web/watches/agents",
-    );
-    assert.equal(ws[0]?.repository.full_name, "hubber/web");
-    assert.deepEqual(ws[0]?.paths, REPO_WATCH.paths);
-    assert.equal(ws[0]?.branch, null);
-    assert.equal("last_rang_at" in (ws[0] ?? {}), false);
+    assert.equal(ws[0].url, ORIGIN + "/api/v3/repos/hubber/web/watches/agents");
+    assert.equal(ws[0].repository.full_name, "hubber/web");
+    assert.deepEqual(ws[0].paths, REPO_WATCH.paths);
+    assert.equal(ws[0].branch, null);
+    assert.equal("last_rang_at" in ws[0], false);
     assert.equal(
       list.collabCalls[0]?.method + " " + list.collabCalls[0]?.path,
       "GET /watches",
@@ -227,6 +246,28 @@ void describe("a repository's watches (the Repo object's)", () => {
       "DELETE /watches/agents",
     );
     within(del.counts, BOUNDS.deleteRepoWatch, 2);
+  });
+
+  void it("waits for one thing, saying what for, or answers that it's done", async () => {
+    const put = world(mona);
+    const kept = await putRepoOnce(put.deps, "hubber", "web", "fix", {
+      thing: "run/41",
+      why: "then merge",
+    });
+    within(put.counts, BOUNDS.putRepoOnce, 2);
+    assert.ok("waits_for" in kept);
+    assert.equal(kept.waits_for, "build 41 to finish");
+    assert.equal("run" in kept ? kept.run : undefined, 41);
+    const done = await putRepoOnce(world(mona).deps, "hubber", "web", "fix", {
+      thing: "issue/1",
+      why: "then merge",
+    });
+    assert.deepEqual(done, {
+      id: "fix",
+      issue: 1,
+      why: "then merge",
+      done: "closed as completed",
+    });
   });
 
   void it("refuses an anonymous caller before any call, and answers 404 for no such repository or watch", async () => {

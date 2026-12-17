@@ -1,0 +1,127 @@
+// RepoService's relay of a clone's wait (git-service.ts waited), in the Workers runtime: whatever
+// breaks before the pack is piped (RepoDomain's lines ending, a line that isn't a plan, the engine
+// refusing the concat), git's answer ends in an error. It never stays open for git to time out on.
+import { describe, expect, it } from "vitest";
+import { waited } from "../src/git/git-service.ts";
+import { Lines } from "../src/git/git-lines.ts";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+const STREAM = {
+  acks: [],
+  ready: true,
+  shallowInfo: { shallow: [], unshallow: [] },
+};
+
+function linesOf(...lines: readonly unknown[]): Lines {
+  const text = lines.map((l) => JSON.stringify(l) + "\n").join("");
+  return new Lines(
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(encoder.encode(text));
+        c.close();
+      },
+    }),
+  );
+}
+
+function streamOf(text: string): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(encoder.encode(text));
+      c.close();
+    },
+  });
+}
+
+/** What git reads of the relay: its text, or the error it ends in. */
+async function read(
+  s: ReadableStream<Uint8Array>,
+): Promise<{ text: string } | { error: string }> {
+  const reader = s.getReader();
+  let text = "";
+  try {
+    for (;;) {
+      const r: { done: boolean; value?: unknown } = await reader.read();
+      if (r.done) return { text };
+      if (r.value instanceof Uint8Array)
+        text += decoder.decode(r.value, { stream: true });
+    }
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+const noConcat = () => Promise.reject(new Error("no concat expected"));
+
+describe("RepoService's relay of a clone's wait", () => {
+  it("ends in an error when RepoDomain's lines end before the plan", async () => {
+    const got = await read(
+      waited(linesOf({ progress: "githost: building one pack" }), noConcat),
+    );
+    expect(got).toEqual({
+      error: "repo's fetch answer ended while the clone waited",
+    });
+  });
+
+  it("ends in an error when the line after the wait isn't a pack", async () => {
+    const got = await read(
+      waited(linesOf({ stream: STREAM, concat: null }), noConcat),
+    );
+    expect(got).toEqual({
+      error: "repo's fetch answer after the wait isn't a pack",
+    });
+  });
+
+  it("ends in an error when the engine refuses the concat", async () => {
+    const concat = {
+      packs: ["r1/cover.pack"],
+      objects: 1,
+      scope: { read: ["r1"], keys: ["r1/cover.pack"], forget: [] },
+      grant: "g",
+    };
+    const got = await read(
+      waited(linesOf({ stream: STREAM, concat, bytes: 40 }), () =>
+        Promise.reject(new Error("the engine refused the key")),
+      ),
+    );
+    expect(got).toEqual({ error: "the engine refused the key" });
+  });
+
+  it("relays progress, then the error, and ends", async () => {
+    const got = await read(
+      waited(
+        linesOf(
+          { progress: "githost: building one pack" },
+          { error: "githost: couldn't be built; try again" },
+        ),
+        noConcat,
+      ),
+    );
+    expect(got).toEqual({
+      text:
+        JSON.stringify({ progress: "githost: building one pack" }) +
+        "\n" +
+        JSON.stringify({ error: "githost: couldn't be built; try again" }) +
+        "\n",
+    });
+  });
+
+  it("relays the pack with its length after the plan", async () => {
+    const concat = {
+      packs: ["r1/cover.pack"],
+      objects: 1,
+      scope: { read: ["r1"], keys: ["r1/cover.pack"], forget: [] },
+      grant: "g",
+    };
+    const got = await read(
+      waited(linesOf({ stream: STREAM, concat, bytes: 14 }), () =>
+        Promise.resolve(streamOf("PACK the cover")),
+      ),
+    );
+    expect(got).toEqual({
+      text: JSON.stringify({ pack: true, bytes: 14 }) + "\nPACK the cover",
+    });
+  });
+});

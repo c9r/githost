@@ -3,17 +3,19 @@
 // Node built-ins only. Drives the host through its charter interface with the
 // real git binary. Knows nothing of the host's internals.
 //
+//   [PORT=<port>] node tests/battery/run.ts --serve   (a free port unless PORT)
 //   PORT=8787 ACCEPTANCE_TOKEN=... node tests/battery/run.ts
-//   [PORT=<port>] [ACCEPTANCE_TOKEN=...] node tests/battery/run.ts --serve   (a free port unless PORT)
 //   BATTERY_URL=https://staging.example.com ACCEPTANCE_TOKEN=... BATTERY_STRICT=1 node tests/battery/run.ts
 //     (a deployed instance, as docs/selfhost/index.md's staging check runs it)
 //
-// --serve starts `pnpm acceptance:serve` (BATTERY_SERVE_SCRIPT, say serve:system) from the repo
-// root, waits for a line containing "ready", and stops it at the end.
+// --serve starts `pnpm serve:system` (BATTERY_SERVE_SCRIPT) from the repo root, waits for a line
+// containing "ready", and stops it at the end; with it, the flows are real and the run is strict by
+// default. Against a host already running (no --serve), the default is /acceptance with
+// ACCEPTANCE_TOKEN, as a deployment's check runs it; BATTERY_FLOWS=real or =acceptance chooses.
 //
 // BATTERY_FLOWS=real drives the host as a stranger and an operator do, never through /acceptance:
 // the first administrator claims the instance through a mock IdP (tests/signin/claim.ts; with
-// --serve, or BATTERY_ADMIN_TOKEN for a host already running), makes the owner, the owner makes
+// --serve, or BATTERY_ADMIN_SESSION for a host already running), makes the owner, the owner makes
 // agents and repositories and grants collaborators, and attribution is read from the repository's
 // activity (GET /api/v3/repos/<o>/<r>/activity, paged by Link). The checks are the same either way.
 // Exit status is 0 only if every check passes.
@@ -50,11 +52,13 @@ const SERVE = process.argv.includes("--serve");
 /** The environment variable `k`, or "" where it's unset: an empty one counts as unset. */
 const env = (k: string): string => process.env[k] ?? "";
 const URL_ = env("BATTERY_URL").replace(/\/+$/, "");
-const REAL = env("BATTERY_FLOWS") === "real";
+// Real flows with --serve, /acceptance against a host already running, unless BATTERY_FLOWS says.
+const REAL =
+  env("BATTERY_FLOWS") === "" ? SERVE : env("BATTERY_FLOWS") === "real";
 if (
   !SERVE &&
   ((env("PORT") === "" && URL_ === "") ||
-    (REAL ? env("BATTERY_ADMIN_TOKEN") : env("ACCEPTANCE_TOKEN")) === "")
+    (REAL ? env("BATTERY_ADMIN_SESSION") : env("ACCEPTANCE_TOKEN")) === "")
 ) {
   console.error(
     "usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       BATTERY_URL=<https://host> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       [PORT=<port>] [ACCEPTANCE_TOKEN=<token>] node tests/battery/run.ts --serve",
@@ -78,9 +82,11 @@ const REPO_ROOT = path.resolve(
 );
 const KEEP = process.env.BATTERY_KEEP === "1";
 const SKIP_LARGE = process.env.BATTERY_SKIP_LARGE === "1";
-// Strict: the server enforces production's 100 MB request cap (STRICT=1), so the single large
-// push is skipped; the large repository still arrives, through the imports API.
-const STRICT = process.env.BATTERY_STRICT === "1";
+// Strict: the server enforces production's 100 MB request cap, so the single large push is skipped;
+// the large repository still arrives, through the imports API. serve:system always enforces it, so
+// --serve is strict unless BATTERY_STRICT=0; against a running host, BATTERY_STRICT=1 asks for it.
+const STRICT =
+  env("BATTERY_STRICT") === "" ? SERVE : env("BATTERY_STRICT") === "1";
 // Only these phases (comma-separated names, as each phase is announced), for measuring one: setup
 // always runs, and "import" needs "large", which brings the repository. Unset: every phase.
 const PHASES: ReadonlySet<string> | null =
@@ -109,7 +115,7 @@ const RUN =
 const SERVE_SCRIPT =
   env("BATTERY_SERVE_SCRIPT") !== ""
     ? env("BATTERY_SERVE_SCRIPT")
-    : "acceptance:serve";
+    : "serve:system";
 // Real flows: the instance's claim code and first administrator, and the person who owns the
 // battery's agents and repositories, with their API tokens once made.
 // At least 32 characters, as the instance requires; setup makes 43 base64url ones.
@@ -133,8 +139,8 @@ const REAL_STATE: {
    */
   people?: Map<string, string>;
 } =
-  REAL && env("BATTERY_ADMIN_TOKEN") !== ""
-    ? { signedIn: 0, admin: env("BATTERY_ADMIN_TOKEN") }
+  REAL && env("BATTERY_ADMIN_SESSION") !== ""
+    ? { signedIn: 0, admin: env("BATTERY_ADMIN_SESSION") }
     : { signedIn: 0 };
 let IDP: {
   env: Readonly<Record<string, string>>;
@@ -432,11 +438,13 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const field = (v: unknown, k: string): unknown =>
   typeof v === "object" && v !== null ? Reflect.get(v, k) : undefined;
 
-/** Real flows: the first administrator's token, claimed once. */
+/** Real flows: the first administrator's signed-in session, claimed once: a sign-in link takes one. */
 async function realAdmin(): Promise<string> {
   if (REAL_STATE.admin === undefined) {
-    const { claimFirstAdmin } = await import("../signin/claim.ts");
-    REAL_STATE.admin = await claimFirstAdmin(BASE, CLAIM_CODE, FIRST_ADMIN);
+    const { claimFirstAdminSession } = await import("../signin/claim.ts");
+    REAL_STATE.admin = (
+      await claimFirstAdminSession(BASE, CLAIM_CODE, FIRST_ADMIN)
+    ).session;
   }
   return REAL_STATE.admin;
 }
@@ -824,7 +832,7 @@ async function startServer(
     child.on("exit", (code, signal) =>
       finish(
         new Error(
-          `acceptance:serve exited (code ${code}, signal ${signal}) before ready; log: ${logPath}`,
+          `${SERVE_SCRIPT} exited (code ${code}, signal ${signal}) before ready; log: ${logPath}`,
         ),
       ),
     );
@@ -1887,7 +1895,11 @@ async function importPhase(S: State, tmp: string) {
       const data = readFileSync(bundle);
       const t0 = performance.now();
       const api = `${BASE}/api/repos/${need(repo, "repo").name}/imports`;
-      const start = await fetch(api, { method: "POST", headers: auth });
+      const start = await fetch(api, {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ size: data.length }),
+      });
       if (start.status !== 201)
         throw new Error(
           `start: HTTP ${start.status} ${oneLine(await start.text())}`,
@@ -1967,7 +1979,7 @@ async function largePhase(S: State, tmp: string) {
   const mb = gen.mb.toFixed(0);
   if (STRICT) {
     info(
-      "single large push skipped (BATTERY_STRICT=1: over the 100 MB request cap); see the import phase",
+      "single large push skipped (strict: over the 100 MB request cap); see the import phase",
     );
     return;
   }
@@ -2232,7 +2244,7 @@ async function main() {
         } catch {}
         console.log(`--- last lines of serve.log ---\n${tail}\n---`);
         throw new Error(
-          "acceptance:serve did not start; no checks run against this port",
+          `${SERVE_SCRIPT} did not start; no checks run against this port`,
         );
       }
       // Serve must stay up for the whole run: an early exit is a failure, whatever follows.
@@ -2240,7 +2252,7 @@ async function main() {
         if (!STOPPING)
           report(
             false,
-            "serve: acceptance:serve stays up for the whole run",
+            `serve: ${SERVE_SCRIPT} stays up for the whole run`,
             0,
             `exited early (code ${code}, signal ${signal})`,
           );

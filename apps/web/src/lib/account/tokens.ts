@@ -1,20 +1,25 @@
-// Fine-grained tokens as Settings → Tokens reads and writes them, the viewer's own or, with
-// `?for=owner/name`, an agent's they own: auth's credential client at that Account, on the viewer's
+// Tokens as Settings → Tokens reads and writes them, the viewer's own (a full-access one too) or,
+// with `?for=owner/name`, an agent's they own: auth's credential client at that Account, on the viewer's
 // seal (auth decides who may: the account itself, its person owner, an administrator). A token
 // reaches repositories by id; the directory names them for the list, and resolves the names the
-// form takes. The rows are lib/tokens.ts's Token, so the page renders as it did on the gateway.
+// form takes. It also lists the agents a token made, and revokes the ones picked. The rows are lib/tokens.ts's Token, so the page renders as it did on the gateway.
 //
 // Bounds, in subrequests: tokensOf 2 (the list, then the directory's names for its repositories)
 // plus 1 for an agent's (its id by login); createToken 1, plus 1 for named repositories (repo's
 // readable read, up to MAX_READABLE of them, as the viewer may see them), and 1 for an agent's;
-// revokeToken 1, plus 1 for an agent's.
+// createFullToken 1; tokenAgents 2 (a page of ids, the directory's names);
+// revokeToken 1, plus 1 for an agent's; revokeTokenAgents 1 for each picked, at most AGENTS_PICKED.
 
+import * as AgentsClient from "@githost/auth/agents-client";
 import * as CredentialClient from "@githost/auth/credential-client";
 import type * as Credential from "@githost/auth/credential";
 import {
   MAX_LOOKUP,
+  accountsByIdsQuery,
   agentsByLogins,
   batch,
+  isAgentId,
+  namedByIds,
   reposByIdsQuery,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -28,12 +33,14 @@ export interface TokenOwner {
   readonly accountId: number;
 }
 
-/** A new token as the form gives it: repositories by `owner/name`, its life in days. */
+/** A new token as the form gives it: repositories by `owner/name`, its life in days (null: never ends). */
 export interface TokenForm {
   readonly name: string;
   readonly permissions: Partial<Record<TokenPermission, Access>>;
   readonly repositories: "all" | readonly string[];
-  readonly days: number;
+  readonly days: number | null;
+  /** The organization whose agents it manages; null: none. */
+  readonly agentsOrg: number | null;
 }
 
 const notFound = (): HttpError =>
@@ -95,10 +102,21 @@ export async function tokensOf(
   const chunks: number[][] = [];
   for (let i = 0; i < ids.length; i += MAX_LOOKUP)
     chunks.push(ids.slice(i, i + MAX_LOOKUP));
+  // The organizations whose agents they manage, in the same batch.
+  const orgIds = [
+    ...new Set(
+      list.tokens.flatMap((t) => (t.agentsOrg === null ? [] : [t.agentsOrg])),
+    ),
+  ].slice(0, MAX_LOOKUP);
   const repos = new Map<number, string>();
-  if (chunks.length > 0) {
-    s.budget.spend("directory repos by id");
-    const rows = await batch(await s.directory(), chunks.map(reposByIdsQuery));
+  const orgs = new Map<number, string>();
+  if (chunks.length > 0 || orgIds.length > 0) {
+    s.budget.spend("directory repos and orgs by id");
+    const [named, ...rows] = await batch(await s.directory(), [
+      accountsByIdsQuery(orgIds),
+      ...chunks.map(reposByIdsQuery),
+    ] as const);
+    for (const a of named) orgs.set(a.id, a.login);
     for (const r of rows.flat()) repos.set(r.id, `${r.owner}/${r.name}`);
   }
   // A repository the directory was asked for and doesn't name is deleted (only its owner's deleted
@@ -106,7 +124,7 @@ export async function tokensOf(
   const named = (id: number): string | null | undefined =>
     asked.has(id) ? (repos.get(id) ?? null) : undefined;
   return {
-    tokens: list.tokens.map((t) => row(t, named)),
+    tokens: list.tokens.map((t) => row(t, named, orgs)),
     cut: list.more,
   };
 }
@@ -114,12 +132,14 @@ export async function tokensOf(
 function row(
   t: Credential.View,
   named: (id: number) => string | null | undefined,
+  orgs: ReadonlyMap<number, string>,
 ): Token {
   const ids = t.repositories === "all" ? [] : t.repositories;
   return {
     id: t.tokenId,
     name: t.name,
     fullAccess: t.full,
+    instanceExport: t.permissions["instance_export"] !== undefined,
     permissions: t.permissions,
     repositories:
       t.repositories === "all"
@@ -131,6 +151,10 @@ function row(
     deleted: ids.filter((id) => named(id) === null).length,
     unread: ids.filter((id) => named(id) === undefined).length,
     refs: t.refs === null ? null : [...t.refs],
+    agentsOrg:
+      t.agentsOrg === null
+        ? null
+        : (orgs.get(t.agentsOrg) ?? "a deleted organization"),
     expiresAt: t.expiresAt,
     lastUsedAt: t.lastUsedAt,
     revokedAt: t.revokedAt,
@@ -139,19 +163,18 @@ function row(
 }
 
 /**
- * Makes a token: its name and secret, shown once, or the form's error (a repository that isn't
- * there, more than one read can name). auth's own refusals throw, for the page to show.
+ * The form's repositories by id, or its error: one that isn't there, or more than one read can
+ * name.
  */
-export async function createToken(
+export async function tokenRepositories(
   s: Services,
-  owner: TokenOwner,
-  form: TokenForm,
-): Promise<{ name: string; secret: string } | { formError: string }> {
+  asked: TokenForm["repositories"],
+): Promise<{ ids: "all" | number[] } | { formError: string }> {
   let repositories: "all" | number[] = "all";
-  if (form.repositories !== "all") {
+  if (asked !== "all") {
     // Each repository once, as first written: the message names it as it was typed.
     const byKey = new Map<string, string>();
-    for (const n of form.repositories)
+    for (const n of asked)
       if (!byKey.has(n.toLowerCase())) byKey.set(n.toLowerCase(), n);
     const names = [...byKey.values()];
     if (names.length > MAX_READABLE)
@@ -186,18 +209,93 @@ export async function createToken(
       return id === undefined ? [] : [id];
     });
   }
+  return { ids: repositories };
+}
+
+/** When a token of `days` ends (null: never), as auth takes it. */
+const expiryOf = (days: number | null): Credential.Expiry =>
+  days === null
+    ? { kind: "never" }
+    : { kind: "at", at: Date.now() + days * 86_400_000 };
+
+/**
+ * Makes a token: its name and secret, shown once, or the form's error (tokenRepositories). auth's
+ * own refusals throw, for the page to show.
+ */
+export async function createToken(
+  s: Services,
+  owner: TokenOwner,
+  form: TokenForm,
+): Promise<{ name: string; secret: string } | { formError: string }> {
+  const found = await tokenRepositories(s, form.repositories);
+  if ("formError" in found) return found;
   const made = await s.withSeal(async (on) => {
     s.budget.spend("auth create token");
     return CredentialClient.createToken(await accountAccess(s, on), owner, {
       name: form.name,
       full: false,
       permissions: form.permissions,
-      repositories,
+      repositories: found.ids,
       refs: null,
       paths: null,
-      expiresAt: Date.now() + form.days * 86_400_000,
+      agentsOrg: form.agentsOrg,
+      expires: expiryOf(form.days),
     });
   });
+  return { name: made.view.name, secret: made.token };
+}
+
+/**
+ * Makes the viewer a backup job's token (program#375): `instance_export: read` alone, reaching no
+ * repository, ending in `days`. auth makes one only for a site administrator, for themselves, signed
+ * in (403 otherwise, its message for the page).
+ */
+export async function createBackupToken(
+  s: Services,
+  owner: TokenOwner,
+  form: { readonly name: string; readonly days: number },
+): Promise<{ name: string; secret: string }> {
+  const made = await s.withSeal(async (on) => {
+    s.budget.spend("auth create token");
+    return CredentialClient.createToken(await accountAccess(s, on), owner, {
+      name: form.name,
+      full: false,
+      permissions: { instance_export: "read" },
+      repositories: [],
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+      expires: expiryOf(form.days),
+    });
+  });
+  return { name: made.view.name, secret: made.token };
+}
+
+/**
+ * Makes the viewer their own full-access token. It takes their session cookie's text, passed on
+ * unread: auth makes one only for a session the person signed in to themselves, which a seal can't
+ * show, and refuses any token and any session a token opened (403, its message for the page).
+ */
+export async function createFullToken(
+  s: Services,
+  session: string | null,
+  form: { readonly name: string; readonly days: number },
+): Promise<{ name: string; secret: string }> {
+  if (s.viewerId === null || session === null)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  s.budget.spend("auth create full token");
+  const made = await CredentialClient.createFullToken(
+    await accountAccess(s, session),
+    { accountId: s.viewerId },
+    {
+      name: form.name,
+      expires: expiryOf(form.days),
+    },
+  );
   return { name: made.view.name, secret: made.token };
 }
 
@@ -215,4 +313,89 @@ export async function revokeToken(
       tokenId,
     );
   });
+}
+
+/** The most agents one form revokes, a call each: the page lists as many. */
+export const AGENTS_PICKED = 10;
+
+/** An agent a token made or issued a token for. */
+export interface TokenAgent {
+  readonly id: number;
+  /** `owner/name`; null when the directory no longer names it. */
+  readonly login: string | null;
+  /** When the token first made it or issued it a token. */
+  readonly at: number;
+  /** Revoked or retired already. */
+  readonly ended: boolean;
+}
+
+/**
+ * A page of the agents the viewer's token made or issued a token for, by id after `after`. It
+ * answers for a revoked token too: what to look at once one has leaked.
+ */
+export async function tokenAgents(
+  s: Services,
+  owner: TokenOwner,
+  tokenId: string,
+  page: { readonly after: number | null; readonly limit: number },
+): Promise<{ agents: TokenAgent[]; next: number | null }> {
+  const list = await s.withSeal(async (on) => {
+    s.budget.spend("auth token agents");
+    return CredentialClient.listTokenAgents(
+      await accountAccess(s, on),
+      owner,
+      tokenId,
+      page,
+    );
+  });
+  if (list.agents.length === 0) return { agents: [], next: list.next };
+  s.budget.spend("directory names by id");
+  const named = await namedByIds(
+    await s.directory(),
+    list.agents.map((a) => a.agentId),
+  );
+  return {
+    agents: list.agents.map(({ agentId, at }) => {
+      const a = named.agents.get(agentId);
+      return {
+        id: agentId,
+        login: a?.login ?? null,
+        at,
+        ended: a !== undefined && (a.revoked || a.retiredAt !== undefined),
+      };
+    }),
+    next: list.next,
+  };
+}
+
+/**
+ * Revokes the agents picked, each with the agents it made: how many ended, and what auth said of
+ * the first it refused. auth decides for each whether the viewer may.
+ */
+export async function revokeTokenAgents(
+  s: Services,
+  picked: readonly number[],
+): Promise<{ revoked: number; refused: string | null }> {
+  const ids = [...new Set(picked)].filter(isAgentId).slice(0, AGENTS_PICKED);
+  const done = await Promise.allSettled(
+    ids.map((accountId) =>
+      s.withSeal(async (on) => {
+        s.budget.spend("auth revoke agent");
+        return AgentsClient.revokeAccount(await accountAccess(s, on), {
+          accountId,
+        });
+      }),
+    ),
+  );
+  let refused: string | null = null;
+  for (const d of done) {
+    if (d.status === "fulfilled") continue;
+    const why: unknown = d.reason;
+    if (!(why instanceof HttpError) || why.status >= 500) throw why;
+    refused ??= why.message;
+  }
+  return {
+    revoked: done.filter((d) => d.status === "fulfilled").length,
+    refused,
+  };
 }

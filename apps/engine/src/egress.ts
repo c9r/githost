@@ -6,13 +6,14 @@
 // EngineDomain, which owns the upload until it ends and aborts it past its deadline (uploads.ts):
 // those requests make two calls.
 //   GET    /internal/imports/<repo>/<id>                 an uploaded import (one get)
-//   GET    /internal/packs/<key>                         the whole pack, streamed (one get)
+//   GET    /internal/packs/<key>                         the whole pack, streamed, or its `Range` (one get)
 //   PUT    /internal/packs/<key>                         a pack of at most PART bytes (one put)
-//   DELETE /internal/packs/<key>                         a refused pack the engine stored (one delete)
+//   DELETE /internal/packs/<key>                         a refused pack the engine stored, and its index (one delete)
 //   POST   /internal/packs/<key>/uploads                 → {uploadId}
 //   PUT    /internal/packs/<key>/uploads/<id>/<n>        part n (1-based, at most PART) → {partNumber, etag}
 //   POST   /internal/packs/<key>/uploads/<id>/complete   [{partNumber, etag}] → 201
 //   DELETE /internal/packs/<key>/uploads/<id>            abort
+// A pack's index uses the same routes at its own key, `<repo>/<id>.idx` (packstore.ts validIndexKey).
 // Search index segments use the same five routes at /internal/search/<repo>/<name>.seg; the R2 key
 // is the path after /internal/. CI keys too, at /internal/ci/<repo>/…, each opened by its own key
 // grant (egress-auth.ts mintKeyGrants), which EngineDomain gives only for the keys a `log` grant
@@ -40,10 +41,15 @@ import {
 } from "./egress-auth.ts";
 import {
   PART,
+  indexKey,
   packKey as storedPackKey,
   sliced,
+  validIndexKey,
   validPackKey,
+  validReachKey,
 } from "./packstore.ts";
+import { readerMay } from "./reader-egress.ts";
+import { startOwned } from "./uploads.ts";
 
 /** Search segment keys, after `search/`: `<repo>/<name>.seg`. */
 const validSegmentKey = (key: string): boolean =>
@@ -71,10 +77,46 @@ const objectResponse = (obj: R2ObjectBody): Response =>
     },
   });
 
+/** `bytes=<first>-<last>`, the one form the Container sends; undefined: anything else. */
+function rangeOf(
+  header: string,
+): { offset: number; length: number } | undefined {
+  const m = /^bytes=(\d{1,15})-(\d{1,15})$/.exec(header);
+  const [first, last] = [Number(m?.[1]), Number(m?.[2])];
+  return m !== null && last >= first
+    ? { offset: first, length: last - first + 1 }
+    : undefined;
+}
+
+/** A 206 of what R2 answered for `range`: to its end, or the object's when that comes first. */
+function partResponse(
+  obj: R2ObjectBody,
+  range: { offset: number; length: number },
+): Response {
+  const length = Math.min(range.length, obj.size - range.offset);
+  return new Response(sliced(obj.body), {
+    status: 206,
+    headers: {
+      "content-length": String(length),
+      "content-range": `bytes ${String(range.offset)}-${String(range.offset + length - 1)}/${String(obj.size)}`,
+      "content-type": "application/octet-stream",
+    },
+  });
+}
+
 const forbidden = (): Response => new Response("forbidden\n", { status: 403 });
 const notFound = (): Response => new Response("not found\n", { status: 404 });
 const json = (v: unknown, status = 200): Response =>
   Response.json(v, { status });
+
+/**
+ * What EngineDomain gives each Container start (EngineEgress's props): the repository it serves; or,
+ * for a reader's (engine-reader.ts), `reader`: any repository's, reads only.
+ */
+export interface EgressProps {
+  readonly repo?: string | undefined;
+  readonly reader?: boolean | undefined;
+}
 
 /** The EngineDomain that owns a repository's multipart uploads (uploads.ts). */
 export interface UploadOwner {
@@ -99,6 +141,11 @@ export interface EgressContext {
   secrets: EngineSecrets;
   /** The repository this Container start serves (the entrypoint's props); undefined: any. */
   repo: string | undefined;
+  /**
+   * A reader's Container (engine-reader.ts): any repository's packs under the call's token, and
+   * reads of them only: no write, no tmp, no upload, no import, search or CI object.
+   */
+  readOnly?: boolean | undefined;
   now: number;
 }
 
@@ -120,6 +167,8 @@ export async function egress(
     (c.repo !== undefined && scope.w !== c.repo) ||
     !/^\/internal\/(packs|search|imports|ci)\//.test(url.pathname)
   )
+    return forbidden();
+  if (c.readOnly === true && !readerMay(req.method, url.pathname))
     return forbidden();
   if (url.pathname.startsWith("/internal/ci/"))
     return ciEgress(req, url, scope, c);
@@ -159,7 +208,11 @@ export async function egress(
   if (m === null) return notFound();
   const [, kind, key, uploadId, part] = m;
   if (key === undefined) return notFound();
-  if (kind === "packs" ? !validPackKey(key) : !validSegmentKey(key))
+  if (
+    kind === "packs"
+      ? !validPackKey(key) && !validIndexKey(key) && !validReachKey(key)
+      : !validSegmentKey(key)
+  )
     return notFound();
   const isUpload = url.pathname.includes("/uploads");
   const packKey =
@@ -213,9 +266,16 @@ async function objectCall(
         });
   };
   if (!isUpload && req.method === "GET") {
-    const obj = await c.packs.get(key);
-    if (obj === null) return notFound();
-    return objectResponse(obj);
+    const asked = req.headers.get("range");
+    if (asked === null) {
+      const obj = await c.packs.get(key);
+      return obj === null ? notFound() : objectResponse(obj);
+    }
+    const range = rangeOf(asked);
+    if (range === undefined)
+      return new Response("bad range\n", { status: 416 });
+    const obj = await c.packs.get(key, { range });
+    return obj === null ? notFound() : partResponse(obj, range);
   }
   if (!isUpload && req.method === "PUT") {
     const len = sized();
@@ -224,13 +284,16 @@ async function objectCall(
     return new Response(null, { status: 201 });
   }
   if (!isUpload && req.method === "DELETE") {
-    await c.packs.delete(key);
+    const index = indexKey(key);
+    await c.packs.delete(index === undefined ? key : [key, index]);
     return new Response(null, { status: 204 });
   }
   if (isUpload && uploadId === undefined && req.method === "POST") {
-    const up = await c.packs.createMultipartUpload(key, meta);
-    // Owned until it ends, at most as long as the token that can finish it.
-    await c.uploads.own(scope.w, key, up.uploadId, scope.exp);
+    // Owned until it ends, at most as long as the token that can finish it (aborted if it can't be).
+    const up = await startOwned(
+      () => c.packs.createMultipartUpload(key, meta),
+      (uploadId) => c.uploads.own(scope.w, key, uploadId, scope.exp),
+    );
     return json({ uploadId: up.uploadId }, 201);
   }
   if (uploadId !== undefined) {

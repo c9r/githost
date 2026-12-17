@@ -17,7 +17,7 @@ const repo = found.detail;
 const name = repo.name;
 // The default branch's short name, as the Repo object holds it.
 const defaultBranch = found.view.empty ? null : found.view.repo.defaultBranch;
-if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
+if (!viewerCan(repo, "rules:admin")) return Astro.rewrite("/404");
 // "Add a rule": a pattern opens its page, a new rule until it's saved.
 if (Astro.request.method === "POST") {
   const pattern = String((await Astro.request.formData()).get("pattern") ?? "").trim().replace(/^refs\/heads\//, "");
@@ -59,7 +59,7 @@ if (Astro.request.method === "POST") {
       {/* Under the row, so the button lines up with the input, not the hint. */}
       <span class="hint bp-hint" id="bp-pattern-hint">A branch name or a pattern. Its rule opens; nothing is protected until you save it.</span>
     </form>
-    <p class="bp-note">Open a rule to set its required checks. The rest of a rule is set through the API, with GitHub’s branch protection endpoints.</p>
+    <p class="bp-note">Open a rule to set its approvals and required checks. The rest of a rule is set through the API, with GitHub’s branch protection endpoints.</p>
   </section>
 </SettingsLayout>
 <style>

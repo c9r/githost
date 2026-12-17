@@ -2,7 +2,7 @@
 // --disable-auto) / close.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { STEP_STALL_MS } from "../../apps/gateway/src/pulls/queue-stall.ts";
+import { STEP_STALL_MS } from "../../apps/repo/src/merge-queue/queue-stall.ts";
 import type { GhCtx } from "./types.ts";
 
 /** The fields of a pull request these checks read. */
@@ -31,19 +31,34 @@ const WORKFLOW =
   "name: CI\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n";
 
 export default async function pr(t: GhCtx) {
-  const { R, tmp, admin, mkAgent, ghUser, check, checkUnlessPending, eq } = t;
+  const { R, tmp, admin, repoAdmin, mkAgent, owner, ghUser, check, eq } = t;
   const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("pgina")); // author
   const will = ghUser(await mkAgent("pwill")); // reviewer
   const olga = ghUser(await mkAgent("polga"));
-  const fern = ghUser(await mkAgent("pfern")); // a reader who forks
+  const fern = ghUser(owner); // a person, a reader here, who forks
+  // The repository's admin, who only sets branch protection: an admin's merge may bypass it.
+  const boss = await mkAgent("pboss");
   const name = `pr-${R}`;
   const full = `acceptance/${name}`;
   await admin("POST", "/acceptance/repos", {
     name,
     writers: [gina.agent.name, will.agent.name],
-    readers: [fern.agent.name],
+    readers: [],
+    admins: [boss.name],
   });
+  // The acceptance interface grants its own agents only: a person is invited, and accepts.
+  const invited = await repoAdmin<{ id: number }>(
+    boss,
+    "PUT",
+    `/api/v3/repos/${full}/collaborators/${owner.login}`,
+    { permission: "pull" },
+  );
+  await repoAdmin(
+    owner,
+    "PATCH",
+    `/api/v3/user/repository_invitations/${String(invited.id)}`,
+  );
   const rest = async <T = unknown>(path: string): Promise<T> =>
     JSON.parse((await gina.gh(["api", path])).stdout) as T;
   const dir = join(tmp, `pr-${name}`);
@@ -109,7 +124,7 @@ export default async function pr(t: GhCtx) {
         "open",
         "feature",
         "main",
-        gina.agent.name,
+        gina.agent.login,
       ],
       "pull",
     );
@@ -224,8 +239,7 @@ export default async function pr(t: GhCtx) {
       `checks:\n${r.stdout}`,
     );
   });
-  await checkUnlessPending(
-    "pr:diff",
+  await check(
     "gh pr diff (also --patch, --name-only): the PR's diff",
     async () => {
       const r = await gina.gh(["pr", "diff", String(n), "-R", full]);
@@ -259,7 +273,7 @@ export default async function pr(t: GhCtx) {
     );
     eq(
       reviews.map((x) => [x.user.login, x.state]),
-      [[will.agent.name, "APPROVED"]],
+      [[will.agent.login, "APPROVED"]],
       "reviews",
     );
   });
@@ -364,12 +378,21 @@ export default async function pr(t: GhCtx) {
   await check(
     "gh pr merge --auto: waits for the required check, then merges",
     async () => {
-      await admin("PUT", `/api/v3/repos/${full}/branches/main/protection`, {
-        required_status_checks: { strict: false, contexts: ["test"] },
-        enforce_admins: false,
-        required_pull_request_reviews: null,
-        restrictions: null,
+      // As on GitHub, auto-merge is a repository setting an admin turns on.
+      await repoAdmin(boss, "PATCH", `/api/v3/repos/${full}`, {
+        allow_auto_merge: true,
       });
+      await repoAdmin(
+        boss,
+        "PUT",
+        `/api/v3/repos/${full}/branches/main/protection`,
+        {
+          required_status_checks: { strict: false, contexts: ["test"] },
+          enforce_admins: false,
+          required_pull_request_reviews: null,
+          restrictions: null,
+        },
+      );
       git("fetch", "-q", "origin");
       // A job that takes a few seconds, so the PR is still waiting when gh asks to auto-merge.
       git("checkout", "-q", "-B", "automerge", "origin/main");
@@ -499,11 +522,152 @@ export default async function pr(t: GhCtx) {
           "open",
           `${fern.agent.name}:outside`,
           forkFull,
-          fern.agent.name,
+          fern.agent.login,
           "main",
         ],
         "fork pull",
       );
+    },
+  );
+  /** A pull's metadata and state, as REST shows it. */
+  interface PullMeta {
+    title: string;
+    body: string | null;
+    state: string;
+    draft: boolean;
+    labels: { name: string }[];
+    assignees: { login: string }[];
+    requested_reviewers: { login: string }[];
+  }
+  await check(
+    "gh pr create --reviewer --label --assignee, edit, ready --undo, close and reopen, comment --edit-last",
+    async () => {
+      await gina.gh([
+        "api",
+        "-X",
+        "POST",
+        `repos/${full}/labels`,
+        "-f",
+        "name=bug",
+        "-f",
+        "color=ff0000",
+      ]);
+      branch("metabranch", "m.txt", "m\n");
+      const r = await gina.gh([
+        "pr",
+        "create",
+        "-R",
+        full,
+        "-H",
+        "metabranch",
+        "-B",
+        "main",
+        "-t",
+        "Meta",
+        "-b",
+        "",
+        "--reviewer",
+        will.agent.login,
+        "--label",
+        "bug",
+        "--assignee",
+        "@me",
+      ]);
+      const m = /\/pull\/(\d+)\s*$/.exec(r.stdout.trim());
+      expect(m !== null, `no pull URL in: ${r.stdout}`);
+      const k = m[1] ?? "";
+      const meta = async () => {
+        const j = await rest<PullMeta>(`repos/${full}/pulls/${k}`);
+        return {
+          title: j.title,
+          // An empty body is null, as GitHub answers it.
+          body: j.body ?? "",
+          state: j.state,
+          draft: j.draft,
+          labels: j.labels.map((l) => l.name),
+          assignees: j.assignees.map((a) => a.login),
+          reviewers: j.requested_reviewers.map((u) => u.login),
+        };
+      };
+      eq(
+        await meta(),
+        {
+          title: "Meta",
+          body: "",
+          state: "open",
+          draft: false,
+          labels: ["bug"],
+          assignees: [gina.agent.login],
+          reviewers: [will.agent.login],
+        },
+        "created with its metadata",
+      );
+      await gina.gh([
+        "pr",
+        "edit",
+        k,
+        "-R",
+        full,
+        "--title",
+        "Meta2",
+        "--body",
+        "b2",
+        "--base",
+        "main",
+      ]);
+      eq(
+        [(await meta()).title, (await meta()).body],
+        ["Meta2", "b2"],
+        "edited",
+      );
+      // Another base, and back; one that isn't there is refused, and the title sent with it isn't kept.
+      git("push", "-q", "origin", "origin/main:refs/heads/next");
+      const base = async () =>
+        (await rest<Pull>(`repos/${full}/pulls/${k}`)).base.ref;
+      await gina.gh(["pr", "edit", k, "-R", full, "--base", "next"]);
+      eq(await base(), "next", "a new base");
+      const lost = await gina.gh(
+        ["pr", "edit", k, "-R", full, "--base", "nope", "--title", "Lost"],
+        { ok: false },
+      );
+      expect(lost.code !== 0, "a base that isn't there is refused");
+      eq([await base(), (await meta()).title], ["next", "Meta2"], "refused");
+      await gina.gh(["pr", "edit", k, "-R", full, "--base", "main"]);
+      eq(await base(), "main", "back to main");
+      await gina.gh(["pr", "ready", k, "-R", full, "--undo"]);
+      eq((await meta()).draft, true, "a draft again");
+      await gina.gh(["pr", "ready", k, "-R", full]);
+      eq((await meta()).draft, false, "ready");
+      await gina.gh(["pr", "close", k, "-R", full]);
+      await gina.gh(["pr", "reopen", k, "-R", full]);
+      eq((await meta()).state, "open", "reopened");
+      await gina.gh(["pr", "comment", k, "-R", full, "-b", "first"]);
+      await gina.gh([
+        "pr",
+        "comment",
+        k,
+        "-R",
+        full,
+        "--edit-last",
+        "-b",
+        "edited",
+      ]);
+      const v: unknown = JSON.parse(
+        (await gina.gh(["pr", "view", k, "-R", full, "--json", "comments"]))
+          .stdout,
+      );
+      const bodies =
+        v !== null &&
+        typeof v === "object" &&
+        "comments" in v &&
+        Array.isArray(v.comments)
+          ? v.comments.map((c: unknown) =>
+              c !== null && typeof c === "object" && "body" in c
+                ? String(c.body)
+                : "",
+            )
+          : [];
+      eq(bodies, ["edited"], "comment edited");
     },
   );
   await check("gh pr: an outsider can't view or merge", async () => {
@@ -518,21 +682,26 @@ export default async function pr(t: GhCtx) {
   await check(
     "gh pr merge --auto on a merge queue base: queued, built on gh-readonly-queue, lands once CI passes on the group",
     async () => {
-      await admin("PUT", `/api/v3/repos/${full}/branches/main/protection`, {
-        required_status_checks: { strict: false, contexts: ["test"] },
-        enforce_admins: false,
-        required_pull_request_reviews: null,
-        restrictions: null,
-        merge_queue: {
-          check_response_timeout_minutes: 30,
-          grouping_strategy: "ALLGREEN",
-          max_entries_to_build: 5,
-          max_entries_to_merge: 5,
-          min_entries_to_merge: 1,
-          min_entries_to_merge_wait_minutes: 0,
-          merge_method: "MERGE",
+      await repoAdmin(
+        boss,
+        "PUT",
+        `/api/v3/repos/${full}/branches/main/protection`,
+        {
+          required_status_checks: { strict: false, contexts: ["test"] },
+          enforce_admins: false,
+          required_pull_request_reviews: null,
+          restrictions: null,
+          merge_queue: {
+            check_response_timeout_minutes: 30,
+            grouping_strategy: "ALLGREEN",
+            max_entries_to_build: 5,
+            max_entries_to_merge: 5,
+            min_entries_to_merge: 1,
+            min_entries_to_merge_wait_minutes: 0,
+            merge_method: "MERGE",
+          },
         },
-      });
+      );
       git("fetch", "-q", "origin");
       branch("queued", "q.txt", "queued\n");
       const r = await gina.gh([
@@ -594,7 +763,7 @@ export default async function pr(t: GhCtx) {
       });
       eq(
         [j.merge_commit_sha, j.merged_by?.login],
-        [group.head_sha, gina.agent.name],
+        [group.head_sha, gina.agent.login],
         "merged as its group, by the enqueuer",
       );
     },

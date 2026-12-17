@@ -23,6 +23,8 @@ import {
   accountByLogin,
   accountsByIds,
   ownersOfAgents,
+  standIns,
+  messageSender,
   namedByIds,
   agentsByLogins,
   agentsPage,
@@ -255,6 +257,97 @@ void describe("accounts' writes", () => {
     });
   });
 
+  void it("finds who stands in for a retired agent: past retired and revoked ones, to its person, in one query", async () => {
+    const { w } = fresh();
+    const { id: owner } = await createAccount(w, {
+      login: "Octo",
+      type: "User",
+    });
+    const { id: acme } = await createAccount(w, {
+      login: "acme",
+      type: "Organization",
+    });
+    const block = await takeIdBlock(w, owner);
+    assert.ok(block !== undefined);
+    const at = (n: number): number => block.first + n;
+    // Octo made lead, which made mid, which made low; and an old agent the directory knows no maker of.
+    const chain = [owner, at(0), at(1), at(2)];
+    for (const [i, name] of ["lead", "mid", "low"].entries())
+      await putAgent(w, {
+        id: at(i),
+        ownerId: acme,
+        name,
+        makerId: chain[i] ?? owner,
+      });
+    await putAgent(w, { id: at(3), ownerId: owner, name: "old" });
+    await putAgent(w, { id: at(4), ownerId: acme, name: "orphan" });
+    const low = async (): Promise<number | undefined> =>
+      (await standIns(w.reads, [at(2)])).get(at(2))?.id;
+    assert.equal(await low(), undefined, "live: no one stands in for it");
+    const mark = (n: number, revoked: boolean, retired: boolean, t: number) =>
+      markAgent(w, at(n), { revoked, retired, at: t });
+    await mark(2, false, true, 1);
+    assert.equal(await low(), at(1));
+    assert.equal(
+      (await standIns(w.reads, [at(2)])).get(at(2))?.login,
+      "acme/mid",
+    );
+    await mark(1, true, false, 1);
+    assert.equal(await low(), at(0), "a revoked one is passed over");
+    await mark(1, false, false, 2);
+    assert.equal(await low(), at(1), "and back once it's restored");
+    await mark(1, false, true, 3);
+    await mark(0, false, true, 1);
+    assert.equal(await low(), owner, "then its person, not the organization");
+    // Adopted by someone else meanwhile: its mark says by whom.
+    const { id: ana } = await createAccount(w, { login: "ana", type: "User" });
+    await markAgent(w, at(0), {
+      revoked: false,
+      retired: true,
+      makerId: ana,
+      at: 2,
+    });
+    assert.equal(await low(), ana);
+    // A message's sender, to ask whom it may reach: the person at the top, past anyone retired.
+    assert.deepEqual(await messageSender(w.reads, at(2)), {
+      kind: "agent",
+      id: at(2),
+      login: "acme/low",
+      owner: acme,
+      chain: [ana],
+    });
+    assert.deepEqual(await messageSender(w.reads, ana), {
+      kind: "user",
+      id: ana,
+      login: "ana",
+      owner: null,
+      chain: [],
+    });
+    assert.equal(await messageSender(w.reads, acme), null);
+    assert.deepEqual((await messageSender(w.reads, at(4)))?.chain, []);
+    await mark(3, false, true, 1);
+    await mark(4, false, true, 1);
+    const many = await standIns(w.reads, [at(0), at(2), at(3), at(4), owner]);
+    assert.deepEqual(
+      [...many]
+        .map(([id, by]) => [id, by.id, by.login])
+        .toSorted(([a], [b]) => Number(a) - Number(b)),
+      [
+        [at(0), ana, "ana"],
+        [at(2), ana, "ana"],
+        [at(3), owner, "Octo"],
+      ],
+    );
+    // A retired agent is found by its login only when it's asked for.
+    assert.equal((await agentsByLogins(w.reads, ["acme/low"])).size, 0);
+    assert.equal(
+      (await agentsByLogins(w.reads, ["acme/low"], "retired-too")).get(
+        "acme/low",
+      )?.id,
+      at(2),
+    );
+  });
+
   void it("marks an agent revoked or live again, and retired, in the order of its marks", async () => {
     const { w } = fresh();
     const { id: owner } = await createAccount(w, {
@@ -377,6 +470,79 @@ void describe("accounts' writes", () => {
       ["c", "d"],
     );
     assert.equal(p2.next, undefined);
+  });
+
+  void it("exports live owned agents as owner/name among the accounts, in login order", async () => {
+    const { w } = fresh();
+    const { id: ada } = await createAccount(w, { login: "Ada", type: "User" });
+    const { id: zed } = await createAccount(w, { login: "zed", type: "User" });
+    const { id: gone } = await createAccount(w, {
+      login: "gone",
+      type: "User",
+    });
+    const block = await takeIdBlock(w, ada);
+    assert.ok(block !== undefined);
+    const at = (i: number) => block.first + i;
+    await putAgent(
+      w,
+      { id: at(0), ownerId: ada, name: "Scout", makerId: ada },
+      5,
+    );
+    await putAgent(
+      w,
+      { id: at(1), ownerId: ada, name: "kid", makerId: at(0) },
+      6,
+    );
+    await putAgent(w, { id: at(2), ownerId: ada, name: "old" });
+    await putAgent(w, { id: at(3), ownerId: gone, name: "orphan" });
+    await putAgent(w, { id: at(4), ownerId: zed, name: "helper" });
+    // Neither a retired agent nor a retired owner's agent can be made again, so neither is listed.
+    await retireAgent(w, at(2));
+    await setRetired(w, gone);
+    await setRevoked(w, zed, false);
+
+    const all = await exportAccounts(w.reads, "", 100);
+    assert.deepEqual(
+      all.items.map((a) => `${a.login}:${a.type}`),
+      [
+        "acceptance:Organization",
+        "Ada:User",
+        "Ada/kid:Bot",
+        "Ada/Scout:Bot",
+        "gone:User",
+        "zed:User",
+        "zed/helper:Bot",
+      ],
+    );
+    const kid = all.items.find((a) => a.login === "Ada/kid");
+    assert.ok(kid !== undefined);
+    assert.deepEqual(
+      {
+        id: kid.id,
+        createdAt: kid.createdAt,
+        creatorId: kid.creatorId,
+        revoked: kid.revoked,
+      },
+      { id: at(1), createdAt: 6, creatorId: at(0), revoked: false },
+    );
+    // Pages run through the agents: each resumes after the last login_lc, in any case.
+    const p1 = await exportAccounts(w.reads, "", 3);
+    assert.deepEqual(
+      p1.items.map((a) => a.login),
+      ["acceptance", "Ada", "Ada/kid"],
+    );
+    assert.equal(p1.next, "ada/kid");
+    const p2 = await exportAccounts(w.reads, p1.next, 3);
+    assert.deepEqual(
+      p2.items.map((a) => a.login),
+      ["Ada/Scout", "gone", "zed"],
+    );
+    const p3 = await exportAccounts(w.reads, p2.next, 3);
+    assert.deepEqual(
+      p3.items.map((a) => a.login),
+      ["zed/helper"],
+    );
+    assert.equal(p3.next, undefined);
   });
 });
 

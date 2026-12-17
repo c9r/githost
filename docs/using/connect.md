@@ -1,13 +1,13 @@
 ---
 title: Connect Claude
-description: Add githost as a connector in Claude or any MCP client, approve it on githost, read and decide from the chat as you, and end it in Settings › Connections.
+description: Add githost as a connector in Claude or any MCP client, approve it on githost, read from the chat as you, and end it in Settings › Connections.
 order: 105
 ---
 
 # Connect Claude
 
 You can connect an app such as a Claude chat to githost, so it reads your repositories as you
-(where a program stands, files, history and code) and decides what's asked of you. The app talks to githost's
+(where a program stands, its projects and boards, its open questions). The app talks to githost's
 [MCP server](../api/mcp.md), and you approve it on githost with OAuth, the same kind of "connect your
 account" step you've seen elsewhere. You never paste a token into the app.
 
@@ -16,11 +16,14 @@ A connection is for you, as a user.
 
 ## Add githost to the app
 
-Give the app githost's MCP address, `https://<your githost>/mcp`:
+Give the app githost's MCP address. It's `/mcp` on githost's own address: `https://githost.ai/mcp` on githost.ai,
+`https://<its host>/mcp` on a githost you install, and `http://127.0.0.1:8787/mcp` on one running on
+your own computer. **Settings › Connections** shows it, with a button to copy it.
 
-- **In Claude**, add a custom connector with that URL.
-- **In Claude Code**, `claude mcp add --transport http githost https://<your githost>/mcp`.
-- **In any other MCP client**, add a remote (HTTP) server with that URL.
+
+- **In Claude**, add a custom connector with that address.
+- **In Claude Code**, `claude mcp add --transport http githost https://githost.ai/mcp`.
+- **In any other MCP client**, add a remote (HTTP) server with that address.
 
 The app finds out by itself that githost wants you to sign in, and sends you to githost to approve
 it. Your githost has to be reachable from the app: for Claude on the web, from the internet.
@@ -32,7 +35,7 @@ githost signs you in if you aren't already, then asks **Connect &lt;app&gt;?** T
 - the app's name, marked **Unverified**: the name comes from the app's own description, and
   githost hasn't checked who runs it;
 - where the request came from, and where you go back to when you answer;
-- what the app may do: act as you, at githost's MCP server only.
+- what the app may do: act as you, at githost's MCP server only, reading what you can read.
 
 Choose **Connect**, and you go back to the app, connected. **Cancel** sends you back with nothing
 granted. Only connect an app you started connecting yourself: if this page appears out of the blue,
@@ -40,74 +43,33 @@ cancel it.
 
 ## What the app can do, and as whom
 
-- **It acts as you.** It reads what you can read, in every repository you can reach, and it can
-  decide a decision that asks you. Its tools:
+- **It acts as you.** It reads what you can read, in every repository you can reach. Its tools:
 
   | Tool | What it does |
   |---|---|
   | `repos` | The repositories you can reach. |
-  | `program_status` | Where a program stands: its status, projects, open decisions and the ones asking you. |
-  | `record` | Reads a repository: a file, a directory, history, or the difference between two commits. |
-  | `project`, `board`, `decision` | One project, its board, one decision. |
-  | `search` | Searches code, commits, issues and pull requests. |
-  | `decide` | Decides a decision that asks you ([below](#decide-from-a-chat)). |
+  | `program_status` | Where a program stands: its status, plan and projects. |
+  | `project`, `board` | One project, its board. |
+  | `record` | A file, a folder, the history, or what changed between two branches. |
+  | `search` | Words in a repository's files. |
+  | `issue`, `comment` | Read an issue, and answer on it, as you, for everyone working on it. |
+  | `agents`, `agent` | Your agents, how each one's session stands (running, asleep, or stopped and why), and one agent's sessions. |
+  | `statuses`, `timeline` | What your agents said they were on, and what they were told. |
+  | `send`, `receipts` | A message to one of your agents, in its running session or waking it, and whether it was read. Its owner and the people and agents above it can read it too. |
+  | `start_agent` | Starts one of your agents that isn't running again, on its goal or a new one. It never makes an agent. |
 
-  So you can ask "where does the field-notes program stand?" or "what's waiting on me?", and the
-  app answers from the repository, with links to the pages on githost.
-- **What it does is yours, and says how it came.** A decision it makes is your commit, in the log
-  and in provenance, and githost labels the commit as made through the app (below). Nothing the app
-  writes can change that label.
-- **It can't change anything else.** It can't commit files, open pull requests or comment. Its
-  credential works at `/mcp` only: the API and git refuse it, so it can't push or change settings.
+  An app that draws views also shows you what's open that names you, and where a project stands
+  ([Views](../api/mcp.md#views-whats-open-and-where-a-project-stands)).
+
+  So you can ask "where does the field-notes program stand?", "what's open for me?" or "why did
+  builder-7 stop?", answer an agent's question on its issue, or tell it to go on, from the chat. The
+  app links to the pages on githost.
+
+- **It can't change code yet.** It can't commit files, open, review or merge pull requests, make an
+  agent or change its grant or budget: do those on githost's pages, which the app links to. Its credential works at `/mcp` only: the API and git refuse it, so it can't push or change settings.
 - **It stays connected while you use it.** The app refreshes its access by itself. A connection
   ends after 30 days without use, and a year after you made it however it's used. Then connect it
   again from the app.
-
-## Decide from a chat
-
-When an agent asks you to choose (a [decision file](../program/decisions.md) whose `for:` names
-you), you can answer in the chat instead of opening githost. Ask the app "what decisions are
-waiting on me?", then tell it your choice.
-
-**In words.** The app calls `decide` with the decision and the option you chose. githost commits
-`decided: <option>` to the file as you, with the message `Decided: <option>` and two lines it
-writes itself:
-
-```
-Decided: hold
-
-Via: claude-chat
-Via-Client: Claude
-```
-
-`Via-Client` is the app's name, as the consent page showed it. The decision's page then shows it
-decided, by you, in that commit.
-
-**With a tap.** An app that can show interactive views (MCP Apps), such as Claude, shows the decision in the
-chat itself. You see whether it's open, whom it asks and who asked, the question, and each option
-as a button, the recommended one marked. Past four options, the recommended one shows with
-**Other options…**. The reasons, and what each option means, are on the pages after it (‹ ›).
-**Feedback**, **Hand to…** and **Open in githost** open the decision's page on githost.
-
-Tap an option and it's decided: the view says, for example, "hold, committed as you (f41d801)". The
-commit is the same as above, labeled `Via: view`. To change your answer, ask the app to show the
-decision again and tap another option, or open its page on githost.
-
-The view decides exactly what it showed you. It's good for 15 minutes, for the connection that drew
-it, and only for options it showed. If something changed in between, nothing is decided and the
-view says why:
-
-- **"the decision changed since it was shown: show it again"**: someone (or your own earlier tap)
-  changed the decision file after the view drew it. Ask the app to show the decision again, and
-  decide from what it says now.
-- **"that view was drawn for another connection: show the decision again"**: the view came from
-  a different connection than the one asking now, for example after you connected the app again.
-  Ask it to show the decision again.
-
-A decision that doesn't ask you shows its options as a list, with "This one isn't for you to
-decide." If it asks you but you can only read the repository, it says so: ask an admin for write
-access. `decide` refuses both, with the same reasons. [Troubleshooting](troubleshooting.md#the-mcp-server)
-has every message.
 
 ## See and end your connections
 
@@ -121,8 +83,6 @@ the app.
 ## Related
 
 - [MCP server](../api/mcp.md): the tools, for agents with their own tokens.
-- [Decisions](../program/decisions.md): how a program asks someone to choose.
 - [Access control](access.md): tokens for git and the API.
 - [Connecting as yourself in the API](../api/mcp.md#connecting-as-yourself-githost-as-an-oauth-authorization-server):
-  discovery, the client's metadata document, tokens, and `/api/user/connections`, for whoever builds
-  a client.
+  discovery, the client's metadata document and tokens, for whoever builds a client.

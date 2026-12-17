@@ -27,11 +27,22 @@ interface WorkflowRef extends Repo.Ref {
   readonly workflowId: number;
 }
 
+/** A workflow on, or why it is off: by hand, its repository idle for 60 days, or brought by a fork (GitHub's). */
+type WorkflowState =
+  | "active"
+  | "disabled_manually"
+  | "disabled_inactivity"
+  | "disabled_fork";
+
 interface WorkflowVal extends WorkflowRef {
   /** `.githost/workflows/ci.yml` (or `.github/workflows/…`). */
   readonly path: string;
   readonly name: string;
-  readonly state: "active" | "disabled_manually";
+  readonly state: WorkflowState;
+  /** Whether anything its `on:` asks for on the default branch starts it. */
+  readonly canStart: boolean;
+  /** What it asks for there that starts nothing here: `release`, `pull_request: labeled`. */
+  readonly unsupportedEvents: readonly string[];
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis;
 }
@@ -58,6 +69,8 @@ interface RunVal extends RunRef, Repo.Versioned {
   readonly workflowId: number;
   readonly workflowPath: string;
   readonly workflowName: string;
+  /** Its workflow's state now: a run of a workflow that's off can't be re-run. */
+  readonly workflowState: WorkflowState;
   readonly runNumber: number;
   readonly attempt: number;
   /** A pull's title or the head commit's subject, when known. */
@@ -110,6 +123,17 @@ interface CheckRef extends Repo.Ref {
   readonly checkId: number;
 }
 
+/**
+ * What a queued job waits for: the `jobs` it needs, its (or its run's) concurrency `group`, a `place`
+ * among the jobs its owner's account may run at once, or the `start` of its machine, which githost has
+ * asked for and asks for again: `tries` failed so far, the last of them saying `error`.
+ */
+interface CiWait {
+  readonly for: "jobs" | "group" | "place" | "start";
+  readonly tries: number;
+  readonly error: string | null;
+}
+
 interface CheckVal extends CheckRef, Repo.Versioned {
   readonly kind: "job" | "check";
   readonly runId: number | null;
@@ -131,13 +155,19 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly detailsUrl: string | null;
   readonly externalId: string | null;
   readonly output: CheckOutput;
-  /** The job's log: whether it's stored, still live, or expired. */
+  /** The job's log: stored whole, live (parts uploaded while it runs, no whole log yet), expired, or none. */
   readonly log: "live" | "stored" | "expired" | "none";
+  /** How many live parts the runner uploaded (one past the highest seq): GET /ci/jobs/:id/log/live pages them. */
+  readonly logParts: number;
   /** When a stored log expires (the retention rule), else null. Its bytes are read under a grant. */
   readonly logExpiresAt: Repo.Millis | null;
+  /** When its annotations expired with the log; null while they haven't, or when it has none. */
+  readonly annotationsExpiredAt: Repo.Millis | null;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly summaryBytes: number | null;
+  /** What a queued job waits for; null once it runs, and for a check run. */
+  readonly waitsFor: CiWait | null;
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis;
 }
@@ -205,6 +235,34 @@ interface ArtifactVal extends Repo.Ref {
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis;
   readonly expiresAt: Repo.Millis;
+  /** Its run's head commit and branch (GitHub's workflow_run.head_sha and head_branch). */
+  readonly headOid: Repo.Oid | null;
+  readonly headBranch: string | null;
+}
+
+/** POST /ci/running/:jobId/artifacts's body: GitHub's upload-artifact inputs. */
+interface ArtifactStart {
+  readonly name: string;
+  readonly bytes: number;
+  readonly digest: string | null;
+  /** Days; undefined: the repository's retention. */
+  readonly retentionDays: number | undefined;
+  readonly overwrite: boolean;
+}
+
+/** An artifact upload reserved: its id, its run, its R2 key, its expiry and the part size. */
+interface ArtifactStarted {
+  readonly artifactId: number;
+  readonly runId: number;
+  readonly key: string;
+  readonly expiresAt: Repo.Millis;
+  readonly partSize: number;
+}
+
+/** An open artifact upload, as RepoService resumes it: its R2 key and multipart upload id. */
+interface ArtifactUpload {
+  readonly key: string;
+  readonly uploadId: string;
 }
 
 interface CacheVal extends Repo.Ref {
@@ -332,6 +390,16 @@ interface CiRunsPage extends Repo.Page<RunVal> {
   readonly total: number | null;
 }
 
+/** A page of the repository's workflows, and how many it has. */
+interface CiWorkflowsPage extends Repo.Page<WorkflowVal> {
+  readonly total: number;
+}
+
+/** A page of a check suite's check runs, and how many the filter holds. */
+interface CiSuiteChecks extends Repo.Page<CheckVal> {
+  readonly total: number;
+}
+
 /** A page of a run's jobs at one attempt, and how many it has (at most 256). */
 interface CiJobsPage extends Repo.Page<CheckVal> {
   readonly total: number;
@@ -346,17 +414,19 @@ interface CiJobReport {
   readonly completedAt?: Repo.Millis | undefined;
   /** The job's steps so far, whole: each report replaces the last. */
   readonly steps?: readonly CiStep[] | undefined;
+  /** Annotations its workflow commands made since the last report, at most 50 a report. */
+  readonly annotations?: readonly AnnotationWrite[] | undefined;
+  /** Its `outputs:`, in the report that ends it, for the jobs that need it. */
+  readonly outputs?: { readonly [name: string]: string } | undefined;
 }
 
-/** What the runner hears back: stop, or carry on with the job's own claims while it runs. */
+/** What the runner hears back: stop, or carry on. */
 interface CiJobAnswer {
   readonly cancel: boolean;
-  /** The job's claims, while it's in progress and not cancelled. */
-  readonly token?: string | undefined;
 }
 
 /**
- * What the runner gets to upload a job's log (POST /ci/dispatches/:id/jobs/:jobId/log): a `log` grant
+ * What the runner gets to upload a job's log (POST /ci/running/:jobId/log): a `log` grant
  * that writes only `key` (`ci/<repo>/logs/<job id>`), for about ten minutes, and the most bytes the
  * engine stores. RepoService's log upload (ci-service.ts) hands it to EngineService's /logs/put with the bytes.
  */
@@ -392,9 +462,39 @@ interface CiLogRetentionSet {
   readonly days: number;
 }
 
+/**
+ * Whether pull_request_target runs (GET/PUT /ci/pull-target): `allowed` as an admin set it, `held`
+ * when its runs are held for want of it (a public repository's), and the default branch's workflow
+ * files that ask for it, which run as the repository's own for anyone's pull once it's allowed.
+ */
+interface CiPullTarget {
+  readonly allowed: boolean;
+  readonly held: boolean;
+  readonly workflows: readonly string[];
+}
+
+/** PUT /ci/pull-target's body. */
+interface CiPullTargetSet {
+  readonly allowed: boolean;
+}
+
 /** The runner's word that a job's log is stored, with the size the engine answered. */
 interface CiLogStored {
   readonly bytes: number;
+}
+
+/**
+ * A page of a running job's live log (GET /ci/jobs/:id/log/live?after=): parts [after, next) as one
+ * text, at most LIVE_PAGE of them. `complete`: the whole log is stored and every part was read, so
+ * the reader has it all. main's shape, in camelCase.
+ */
+interface CiLiveLog {
+  readonly jobId: number;
+  readonly status: CiStatus;
+  readonly complete: boolean;
+  readonly parts: number;
+  readonly next: number;
+  readonly text: string;
 }
 
 /**
@@ -491,10 +591,38 @@ interface CiRerun {
   readonly dispatchId: string;
 }
 
+/** POST /ci/workflows/dispatches' body: the workflow (id, file name or path), the ref, the inputs. */
+interface CiWorkflowDispatchAsk {
+  readonly workflow: string;
+  readonly ref: string;
+  readonly inputs: { readonly [key: string]: string | number | boolean };
+}
+
+/** PUT /ci/workflows/enabled's body: the workflow (id, file name or path), on or off. */
+interface CiWorkflowEnable {
+  readonly workflow: string;
+  readonly enabled: boolean;
+}
+
+/** A workflow_dispatch taken: its dispatch, and the workflow, ref and commit it runs. */
+interface CiWorkflowDispatched {
+  readonly dispatchId: string;
+  readonly workflow: string;
+  readonly ref: string;
+  readonly sha: string;
+}
+
 export type {
+  CiWait as Wait,
+  WorkflowState,
+  CiWorkflowDispatchAsk as WorkflowDispatchAsk,
+  CiWorkflowDispatched as WorkflowDispatched,
+  CiWorkflowEnable as WorkflowEnable,
   CiCheckCount as CheckCount,
   CiStatusCount as StatusCount,
   CiRollup as Rollup,
+  CiSuiteChecks as SuiteChecks,
+  CiWorkflowsPage as WorkflowsPage,
   CiRerun as Rerun,
   CiStatus as Status,
   CiConclusion as Conclusion,
@@ -523,6 +651,9 @@ export type {
   CombinedStatus,
   CommitState,
   ArtifactVal,
+  ArtifactStart,
+  ArtifactStarted,
+  ArtifactUpload,
   CacheVal,
   CheckWrite,
   StatusCreate,
@@ -535,7 +666,10 @@ export type {
   CiLogStored as LogStored,
   CiLogRetention as LogRetention,
   CiLogRetentionSet as LogRetentionSet,
+  CiPullTarget as PullTarget,
+  CiPullTargetSet as PullTargetSet,
   CiLogPage as LogPage,
+  CiLiveLog as LiveLog,
   CiLogDownload as LogDownload,
   CiRunLogs as RunLogs,
   CiRunLogsBuilt as RunLogsBuilt,
@@ -543,3 +677,127 @@ export type {
   CiRunLogsBuild as RunLogsBuild,
   CiRunLogsSettle as RunLogsSettle,
 };
+
+// --- Actions secrets and variables (ci-secrets-ops.ts; GitHub's actions/secrets, actions/variables) ---
+
+/** A secret as the API shows it: its name and dates, never its value. */
+export interface SecretVal {
+  readonly name: string;
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+export interface Secrets {
+  readonly totalCount: number;
+  readonly secrets: readonly SecretVal[];
+}
+
+/** A secret's new value: in clear, or sealed to the repository's public key (`key_id` its id). */
+export type SecretPut =
+  | { readonly value: string }
+  | { readonly encrypted: string; readonly keyId: string };
+
+/** The repository's sealed-box public key (GitHub's actions/secrets/public-key), base64. */
+export interface SecretsKey {
+  readonly keyId: string;
+  readonly key: string;
+}
+
+/** The key pair as stored: its private key sealed. */
+export interface SecretsKeyRow {
+  readonly keyId: string;
+  readonly publicKey: string;
+  readonly privateKey: string;
+}
+
+/** A configuration variable: readable by readers, not masked. */
+export interface VariableVal {
+  readonly name: string;
+  readonly value: string;
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+export interface Variables {
+  readonly totalCount: number;
+  readonly variables: readonly VariableVal[];
+}
+
+/** A variable's create ({name, value}) or update (either, a `name` renaming it). */
+export interface VariableWrite {
+  readonly name?: string | undefined;
+  readonly value?: string | undefined;
+}
+
+// --- The dependency cache (ci-caches-ops.ts; actions/cache and GitHub's actions/caches) ---
+
+/** A lookup's answer: the entry found, if any (`exact`: by the key itself, not a restore prefix). */
+export interface CacheLookup {
+  readonly hit: {
+    readonly id: number;
+    readonly key: string;
+    readonly scope: string;
+    readonly size: number;
+    readonly exact: boolean;
+  } | null;
+}
+
+/** An entry as RepoService reads or writes it: its R2 key and its size. */
+export interface CacheObject {
+  readonly id: number;
+  readonly key: string;
+  readonly size: number;
+}
+
+/** A reservation: the entry's id and R2 key, its scope, and the parts it may send. */
+export interface CacheReserved {
+  readonly cacheId: number;
+  readonly key: string;
+  readonly scope: string;
+  readonly maxParts: number;
+  readonly partSize: number;
+}
+
+/** A part RepoService may upload: the upload it belongs to. */
+export interface CachePart {
+  readonly key: string;
+  readonly uploadId: string;
+  readonly maxParts: number;
+}
+
+/** A completed upload: ready at its size, or `remove` (what arrived isn't what was reserved). */
+export type CacheDone =
+  | { readonly id: number; readonly size: number }
+  | { readonly id: number; readonly remove: true; readonly error: string };
+
+/** An entry as GitHub's actions/caches lists it. */
+export interface CacheEntry {
+  readonly id: number;
+  readonly ref: string;
+  readonly key: string;
+  readonly version: string;
+  readonly sizeInBytes: number;
+  readonly createdAt: Repo.Millis;
+  readonly lastAccessedAt: Repo.Millis;
+}
+
+export interface Caches {
+  readonly totalCount: number;
+  readonly caches: readonly CacheEntry[];
+}
+
+/** A delete's entries, and how many matching are left for another call. */
+export interface CachesDeleted {
+  readonly deleted: readonly CacheEntry[];
+  readonly remaining: number;
+}
+
+export interface CacheUsage {
+  readonly activeCachesSizeInBytes: number;
+  readonly activeCachesCount: number;
+}
+
+/** The repository's cache cap (GitHub's usage policy), in bytes. */
+export interface CachePolicy {
+  readonly maxBytes: number;
+}

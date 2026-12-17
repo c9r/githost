@@ -10,6 +10,7 @@ import type {
   RateLimit,
 } from "@cloudflare/workers-types";
 import type { D1Like } from "@githost/directory/read";
+import type { VersionMetadata } from "@githost/lib/code-version";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
 import type { StreamAccess } from "@githost/repo/refs-client";
@@ -24,8 +25,9 @@ interface ApiEnv {
   readonly TenantDomain: DurableObjectNamespace;
   readonly InboxDomain: DurableObjectNamespace;
   readonly RunnerQueueDomain: DurableObjectNamespace;
-  /** web: the page cache's purge (not called by this piece). */
-  readonly WebService: Fetcher;
+  readonly KeysDomain: DurableObjectNamespace;
+  /** A Project, GitHub's (repo's src/projects): REST and GraphQL call it on the caller's seal. */
+  readonly ProjectDomain: DurableObjectNamespace;
   /** D1, read only: names and listings (repo writes them). */
   readonly directory: D1Database;
   readonly facts: D1Database;
@@ -33,6 +35,8 @@ interface ApiEnv {
   readonly AnonLimiter: RateLimit;
   /** Each verified credential, by its hash. */
   readonly CredentialLimiter: RateLimit;
+  /** Credentials checked per IP address: a request whose credential no isolate has a seal for (config/resources.ts verifyLimiter). */
+  readonly VerifyLimiter: RateLimit;
 
   /** api's own Ed25519 ring (secrets.md): the service claims it signs. */
   readonly SERVICE_KEYS: string;
@@ -46,6 +50,10 @@ interface ApiEnv {
   readonly SERVICE_PUBLIC_KEYS: string;
   /** The instance's public origin (the apex): where clone URLs point. */
   readonly PUBLIC_ORIGIN: string;
+  /** mcp's origin: MCP is served at `<MCP_ORIGIN>/mcp` (config/worker-config.ts). */
+  readonly MCP_ORIGIN: string;
+  /** Web Push's VAPID public key, for a browser's subscription (GET /user/push); "" when push is off. */
+  readonly VAPID_PUBLIC_KEY: string;
 }
 
 /** A rate-limit binding, as far as the shed uses it. */
@@ -62,23 +70,38 @@ interface ApiLimiter {
  */
 interface ApiBindings {
   readonly AuthService: DomainStub;
-  readonly AccountDomain: { getByName(name: string): DomainStub };
+  /** A real Response from its stubs: a transcript append goes on as bytes (runner-protocol.ts). */
+  readonly AccountDomain: { getByName(name: string): DomainStreamStub };
   /** A real Response from it: the code reads go through fetchDomainStream (SurfaceAccess). */
   readonly RepoService: DomainStreamStub;
   readonly InboxDomain: { getByName(name: string): DomainStub };
   /** A real Response from its stubs: the acceptance log's body is piped through (StreamAccess). */
   readonly RepoDomain: StreamAccess["RepoDomain"];
   readonly TenantDomain: { getByName(name: string): DomainStub };
+  /**
+   * The runner protocol's queues (runner/runner-protocol.ts): a real Response from its stubs, whose
+   * `webSocket` is the queue's channel a waiting take listens on.
+   */
+  readonly RunnerQueueDomain: { getByName(name: string): DomainStreamStub };
+  /** A repository's keys, for the engine's question on each use (runner/key-ops.ts). */
+  readonly KeysDomain: { getByName(name: string): DomainStub };
+  /** A Project (projects-ops.ts). */
+  readonly ProjectDomain: { getByName(name: string): DomainStub };
   /** The directory's D1, read only (a D1Database satisfies D1Like). */
   readonly directory: D1Like;
   readonly AnonLimiter: ApiLimiter;
   readonly CredentialLimiter: ApiLimiter;
+  readonly VerifyLimiter: ApiLimiter;
   readonly SERVICE_KEYS: string;
   /** Optional in the type: an instance without the acceptance interface doesn't set it. */
   readonly ACCEPTANCE_TOKEN?: string | undefined;
   readonly PRINCIPAL_PUBLIC_KEYS: string;
+  /** This version's metadata: its tag is the commit /api/instance answers as `version`. */
+  readonly VERSION?: VersionMetadata | undefined;
   readonly SERVICE_PUBLIC_KEYS: string;
   readonly PUBLIC_ORIGIN: string;
+  readonly MCP_ORIGIN: string;
+  readonly VAPID_PUBLIC_KEY: string;
 }
 
 export type { ApiEnv as Env, ApiBindings as Bindings, ApiLimiter as Limiter };

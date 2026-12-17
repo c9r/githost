@@ -27,6 +27,9 @@ function tooLarge(): HttpError {
  * (the rest is cancelled, not read).
  */
 async function boundedResponse(res: Response, max: number): Promise<Response> {
+  // A WebSocket upgrade (the Inbox's channel) has no body to cap, and a copy would lose its socket;
+  // the runtime caps each of its messages.
+  if (res.webSocket !== null) return res;
   const declared = Number(res.headers.get("content-length") ?? NaN);
   if (declared > max) {
     await res.body?.cancel();

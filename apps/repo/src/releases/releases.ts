@@ -20,7 +20,7 @@ interface ReleaseRef extends Repo.Ref {
 
 interface ReleaseDef extends ReleaseRef {
   readonly tag: string;
-  /** The branch or branch tip the tag is created from, when the tag doesn't exist yet. */
+  /** The branch, tag or commit the tag is created from, when the tag doesn't exist yet. */
   readonly target: string;
   readonly name: string | null;
   readonly body: string | null;
@@ -30,7 +30,7 @@ interface ReleaseDef extends ReleaseRef {
 
 interface ReleaseVal extends ReleaseDef, Repo.Versioned {
   readonly author: Repo.Actor;
-  /** Its uploaded assets, by id, at most LISTED_ASSETS. */
+  /** Its uploaded assets, by id, at most LISTED_ASSETS; to a caller who may write, its uploading ones too. */
   readonly assets: readonly AssetVal[];
   readonly createdAt: Repo.Millis;
   /** Null for a draft. */
@@ -55,15 +55,28 @@ interface AssetVal extends AssetRef {
   readonly updatedAt: Repo.Millis;
 }
 
+/**
+ * GitHub's make_latest: "true" makes the release the latest until a later one is published, "false"
+ * keeps it from being the latest, "legacy" leaves it to when each was published.
+ */
+const MAKE_LATEST = ["true", "false", "legacy"] as const;
+type MakeLatest = (typeof MAKE_LATEST)[number];
+
+/** `GET /releases`: a page, and which release is the latest (null: none), on this page or not. */
+interface ReleaseList extends Repo.Page<ReleaseVal> {
+  readonly latest: number | null;
+}
+
 /** `POST /releases`. */
 interface ReleaseCreate {
   readonly tag: string;
-  /** A branch name or the 40-hex tip of a branch; the default branch when absent. */
+  /** A branch, a tag, either's full ref name, or a commit's 40-hex id; the default branch when absent. */
   readonly target?: string | undefined;
   readonly name?: string | null | undefined;
   readonly body?: string | null | undefined;
   readonly draft?: boolean | undefined;
   readonly prerelease?: boolean | undefined;
+  readonly makeLatest?: MakeLatest | undefined;
 }
 
 /** `PATCH /releases/:releaseId`: the fields given change. */
@@ -74,6 +87,7 @@ interface ReleasePatch {
   readonly body?: string | null | undefined;
   readonly draft?: boolean | undefined;
   readonly prerelease?: boolean | undefined;
+  readonly makeLatest?: MakeLatest | undefined;
 }
 
 /** `GET /releases?before=&limit=`: newest first, by id. */
@@ -81,6 +95,8 @@ interface ReleaseListQuery {
   /** Releases with a smaller id than this; the first page when absent. */
   readonly before?: number | undefined;
   readonly limit?: number | undefined;
+  /** Releases to pass over first; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 /** `PATCH /releases/assets/:assetId`. */
@@ -157,6 +173,8 @@ export type {
   ReleaseCreate as Create,
   ReleasePatch as Patch,
   ReleaseListQuery as ListQuery,
+  ReleaseList as List,
+  MakeLatest,
   AssetReserve,
   AssetReserved,
   AssetComplete,
@@ -166,6 +184,7 @@ export type {
   ReleaseOfTag as OfTag,
 };
 export {
+  MAKE_LATEST,
   MAX_ASSETS,
   MAX_TAGS_ASKED,
   LISTED_ASSETS,

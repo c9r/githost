@@ -51,9 +51,11 @@ const title = r.name || r.tag;
       <ul class="assets">
         {r.assets.map((a) => (
           <li>
-            <a class="icon-text" href={a.href} download><Icon name="download" />{a.name}</a>
+            {a.uploading
+              ? <span class="icon-text muted"><Icon name="clock" />{a.name}</span>
+              : <a class="icon-text" href={a.href} download><Icon name="download" />{a.name}</a>}
             {a.label && <span class="muted small">{a.label}</span>}
-            <span class="muted small size">{bytes(a.bytes)}</span>
+            <span class="muted small size">{a.uploading ? `Uploading · ${bytes(a.bytes)}` : bytes(a.bytes)}</span>
           </li>
         ))}
         {commit && (

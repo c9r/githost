@@ -129,7 +129,7 @@ function planWarnings(u: NonNullable<Repo.View["usage"]>): PlanWarning[] {
       refused_at: refusedAt,
       message:
         (storage ? "Storage" : "CI minutes") +
-        ` at ${String(w.level)}% of the ${l.plan} plan; past ${String(Math.round(l.grace * 100))}%, ` +
+        ` at ${String(w.level)}% of the ${l.label} plan; past ${String(Math.round(l.grace * 100))}%, ` +
         (storage
           ? "pushes and uploads are refused."
           : "new CI runs are refused."),
@@ -182,10 +182,9 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
         : "refs/heads/" + view.repo.defaultBranch,
     createdAt: view.repo.createdAt,
     protected: [...view.protectedRefs],
-    // Who holds a role is shown only to those inside (repo's `inside`): someone reading only
-    // because the repository is public or internal holds none.
-    grants: view.inside ? [] : null,
+    inside: view.inside,
     record: view.record,
+    issue_files: view.issueFiles,
     // For an administrator, the payer's warnings (repo reads them from its Tenant); else none.
     ...(view.usage === null ? {} : { plan_warnings: planWarnings(view.usage) }),
   };

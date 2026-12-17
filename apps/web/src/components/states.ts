@@ -67,7 +67,7 @@ export const BY_KIND: Record<StateKind, Record<string, Look>> = {
     running: { v: "success", icon: "dot-fill", word: "Running" },
     unheard: { v: "danger", icon: "alert", word: "Unreachable" },
     // Its budget is spent (docs/api/runners.md "Budgets"): an expected stop that waits on someone's
-    // decision (fund it), not a fault, so attention, as a question waiting on you is.
+    // decision (fund it), not a fault, so attention, as an open question is.
     exhausted: { v: "attention", icon: "stop", word: "Out of budget" },
     asleep: { v: "default", icon: "moon", word: "Asleep" },
     stopping: { v: "attention", icon: "clock", word: "Stopping" },

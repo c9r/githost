@@ -56,7 +56,25 @@ const s: Shaping = {
 };
 const HOOKS = "https://githost.test/api/v3/repos/rita/web/hooks";
 
-const repo: HookRepoFacts = { ownerId: 11, visibility: "public" };
+const repo: HookRepoFacts = {
+  repoId: 1001,
+  ownerId: 11,
+  name: "web",
+  visibility: "public",
+  description: "The site",
+  homepage: null,
+  defaultBranch: "main",
+  parentId: null,
+  settings: {
+    hasIssues: true,
+    hasProjects: true,
+    hasWiki: false,
+    archived: false,
+  },
+  createdAt: T0,
+  updatedAt: T0,
+  pushedAt: T0,
+};
 
 const webhook: HookFacts = {
   webhookId: 1,
@@ -99,7 +117,7 @@ const delivery: DeliveryFacts = {
 };
 
 const event: EventFacts = {
-  type: "pulls.merged",
+  type: "pulls.closed",
   actor: OWNER,
   subject: { kind: "pull", id: "3" },
   payload: { number: 3, method: "squash", oid: OID_M },
@@ -181,6 +199,24 @@ void describe("delivery bodies", () => {
     assert.deepEqual(of("comments.created", "review-comment"), [
       { event: "pull_request_review_comment", action: "created" },
     ]);
+    assert.deepEqual(of("pulls.synchronized", "pull"), [
+      { event: "pull_request", action: "synchronize" },
+    ]);
+    assert.deepEqual(of("pulls.base_changed", "pull"), [
+      { event: "pull_request", action: "edited" },
+    ]);
+    assert.deepEqual(of("merge_queue.added", "pull"), [
+      { event: "pull_request", action: "enqueued" },
+    ]);
+    assert.deepEqual(of("pulls.review_dismissed", "pull"), [
+      { event: "pull_request_review", action: "dismissed" },
+    ]);
+    assert.deepEqual(of("pulls.review_submitted", "review"), [
+      { event: "pull_request_review", action: "submitted" },
+    ]);
+    assert.deepEqual(of("pulls.thread_resolved", "review-comment"), [
+      { event: "pull_request_review_thread", action: "resolved" },
+    ]);
     assert.deepEqual(of("suites.completed", "suite"), [
       { event: "check_suite", action: "completed" },
     ]);
@@ -191,6 +227,83 @@ void describe("delivery bodies", () => {
       { event: "status", action: null },
     ]);
     assert.deepEqual(of("webhooks.created", "webhook"), []);
+  });
+
+  void it("sends nothing for what GitHub has no action for, or sends already", () => {
+    const of = (type: string, kind: SubjectKind) =>
+      webhookEvents({ type, subject: { kind, id: "1" }, payload: {} });
+    // A title's change is in pulls.edited; a merge's close is pulls.closed.
+    for (const type of [
+      "pulls.renamed",
+      "pulls.merged",
+      "pulls.head_deleted",
+      "pulls.restored",
+      "decisions.asked",
+    ])
+      assert.deepEqual(of(type, "pull"), [], type);
+    for (const type of [
+      "issues.renamed",
+      "issues.restored",
+      "issues.reaction_created",
+      "decisions.decided",
+    ])
+      assert.deepEqual(of(type, "issue"), [], type);
+    assert.deepEqual(of("issues.reaction_created", "issue-comment"), []);
+    assert.deepEqual(of("issues.comment_restored", "issue-comment"), []);
+    assert.deepEqual(of("repo.restored", "repo"), []);
+  });
+
+  void it("says what a release's publishing or edit was, as GitHub's actions do", () => {
+    const of = (type: string, payload: Record<string, unknown>) =>
+      webhookEvents({
+        type,
+        subject: { kind: "release", id: "1" },
+        payload,
+      }).map((w) => w.action);
+    assert.deepEqual(of("releases.created", { was: { draft: true } }), [
+      "created",
+    ]);
+    assert.deepEqual(of("releases.published", { was: { prerelease: false } }), [
+      "published",
+      "released",
+    ]);
+    assert.deepEqual(of("releases.published", { was: { prerelease: true } }), [
+      "published",
+      "prereleased",
+    ]);
+    assert.deepEqual(of("releases.edited", {}), ["edited"]);
+    assert.deepEqual(of("releases.edited", { unpublished: true }), [
+      "edited",
+      "unpublished",
+    ]);
+    assert.deepEqual(of("releases.edited", { released: true }), [
+      "edited",
+      "released",
+    ]);
+    assert.deepEqual(of("releases.deleted", {}), ["deleted"]);
+  });
+
+  void it("says what a repository's edit was: renamed, made private or public, or edited", () => {
+    const of = (payload: Record<string, unknown>) =>
+      webhookEvents({
+        type: "repo.edited",
+        subject: { kind: "repo", id: "1" },
+        payload,
+      }).map((w) => w.action);
+    assert.deepEqual(of({ renamedFrom: null, visibilityFrom: null }), [
+      "edited",
+    ]);
+    assert.deepEqual(
+      of({
+        renamedFrom: "old",
+        visibilityFrom: "public",
+        visibility: "private",
+      }),
+      ["renamed", "privatized"],
+    );
+    assert.deepEqual(of({ visibilityFrom: "private", visibility: "public" }), [
+      "publicized",
+    ]);
   });
 
   void it("sends a push for every ref moved, and a create or delete with it", () => {
@@ -217,17 +330,8 @@ void describe("delivery bodies", () => {
     assert.equal(body["action"], "closed");
     assert.equal(body["number"], 3);
     assert.deepEqual(body["pull_request"], pull);
-    assert.deepEqual(body["repository"], {
-      id: 1001,
-      name: "web",
-      full_name: "rita/web",
-      private: false,
-      visibility: "public",
-      owner: { login: "rita", type: "User" },
-      html_url: "https://githost.test/rita/web",
-      url: "https://githost.test/api/v3/repos/rita/web",
-      clone_url: "https://githost.test/rita/web.git",
-    });
+    assert.deepEqual(body["repository"], repositoryObject(s, repo));
+    assert.equal("organization" in body, false);
     const sender = body["sender"];
     assert.ok(
       typeof sender === "object" && sender !== null && "login" in sender,
@@ -235,8 +339,48 @@ void describe("delivery bodies", () => {
     assert.equal(sender.login, "rita");
   });
 
+  void it("carries GitHub's full repository, without a reader's permissions", () => {
+    const r = repositoryObject(s, repo);
+    assert.equal(r.full_name, "rita/web");
+    assert.equal(r.default_branch, "main");
+    assert.equal(r.description, "The site");
+    assert.equal(r.owner.login, "rita");
+    assert.equal(r.clone_url, "https://githost.test/rita/web.git");
+    assert.equal("permissions" in r, false);
+  });
+
+  void it("writes a push's repository as GitHub does: times in seconds, the owner's name and email", () => {
+    const body = deliveryBody(
+      s,
+      event,
+      { event: "push", action: null },
+      repo,
+      {},
+    );
+    const whole = repositoryObject(s, repo);
+    assert.deepEqual(body["repository"], {
+      ...whole,
+      owner: {
+        ...whole.owner,
+        name: "rita",
+        email: "11+rita@noreply.githost.test",
+      },
+      created_at: Math.floor(repo.createdAt / 1000),
+      pushed_at:
+        repo.pushedAt === null ? null : Math.floor(repo.pushedAt / 1000),
+      stargazers: 0,
+      master_branch: "main",
+    });
+  });
+
   void it("falls back to the event's own payload, and leaves out the sender of work done for no one", () => {
-    const body = deliveryBody(s, { ...event, actor: null }, PULL_CLOSED, repo);
+    const body = deliveryBody(
+      s,
+      { ...event, actor: null },
+      PULL_CLOSED,
+      repo,
+      null,
+    );
     assert.equal(body["action"], "closed");
     assert.equal(body["oid"], OID_M);
     assert.equal("sender" in body, false);
@@ -271,6 +415,7 @@ void describe("delivery bodies", () => {
     const p = pingBody(s, webhook, repo);
     assert.equal(p.zen, "Keep it logically awesome.");
     assert.equal(p.hook_id, 1);
+    assert.deepEqual(p.hook, hookShape(s, webhook));
     assert.equal(p.hook.config.secret, "********");
     assert.deepEqual(p.repository, repositoryObject(s, repo));
   });

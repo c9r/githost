@@ -2,8 +2,8 @@
 // and watches, each one call to the caller's own Inbox (`i<accountId>`) with S(mcp, inbox) on the
 // seal. Descriptions and input schemas are the gateway's (apps/gateway/src/mcp/tools.ts).
 //
-// The answers are the Inbox's values (ids, not v3 shapes) until rest's Inbox area lands, when these
-// call its shared functions instead (design/mcp.md, "Shared REST composition"). Paging: the Inbox
+// take_delivery answers rest's delivery, the shape githost's plugin reads (docs/api/mcp.md,
+// "Deliveries"); the others answer the Inbox's values (ids, not v3 shapes). Paging: the Inbox
 // pages by opaque cursor, so `page` 1 is served and a later page is refused with the reason (the
 // tools say whether there is a `next`).
 import {
@@ -13,6 +13,13 @@ import {
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
+import {
+  WAIT_MAX_S,
+  namedDelivery,
+  shapeThreads,
+  takeWithin,
+} from "@githost/rest/notifications";
+import { shapeWatches } from "@githost/rest/watches";
 import {
   READ,
   badArguments,
@@ -25,8 +32,16 @@ import {
   type ToolContext,
   type ToolResult,
 } from "./tool.ts";
-
-const INBOX_PURPOSE = "inbox";
+import * as IssuesClient from "@githost/repo/issues-client";
+import {
+  COLLAB_PURPOSE,
+  INBOX_PURPOSE,
+  S,
+  collab,
+  isResult,
+  repoName,
+  resolve,
+} from "./collab-kit.ts";
 
 /** `notifications`' page and `watches`', as the gateway's were. */
 const THREADS_PAGE = 50;
@@ -55,7 +70,7 @@ const notifications: Tool = {
   name: "notifications",
   title: "Notifications",
   description:
-    "Your unread notifications, newest first (GitHub's threads). `reason: \"watch\"` lists what your watches rang: each thread's `watch` names the watch, the range (before...after) and the paths, and subject.url compares the range. Read one with read_notification, and its watch rings again on the next change.",
+    "Your unread notifications, newest first (GitHub's threads). `reason: \"watch\"` lists what your watches rang: each thread's `watch` names the watch, the range (before...after) and the paths, and subject.url compares the range. Read one with read_notification, and its watch rings again on the next change. `withheld`, when it's there, names what your token or grant keeps from you: permissions such as `issues`, and `account` for notices and messages.",
   inputSchema: object(
     {
       reason: {
@@ -83,7 +98,8 @@ const notifications: Tool = {
   ),
   annotations: { title: "Notifications", ...READ },
   purpose: INBOX_PURPOSE,
-  bound: 1,
+  // The Inbox's threads, then the directory batch of their names.
+  bound: 2,
   write: false,
   async handler(a, ctx) {
     const refused = firstPage(a);
@@ -113,7 +129,17 @@ const notifications: Tool = {
       reason === undefined
         ? answer.threads
         : answer.threads.filter((t) => t.reason === reason);
-    return toolResult(false, { threads, next: answer.next });
+    // As GET /notifications answers them (docs/api/v3.md): `id`, `updated_at`, `watch.id`.
+    const names = { origin: ctx.links, directory: ctx.directory };
+    const shaped = await shapeThreads(names, threads);
+    return toolResult(false, {
+      threads: shaped.map(({ repository, ...t }) => ({
+        repo: repository?.full_name ?? null,
+        ...t,
+      })),
+      next: answer.next,
+      ...(answer.withheld === undefined ? {} : { withheld: answer.withheld }),
+    });
   },
 };
 
@@ -188,9 +214,14 @@ const watches: Tool = {
   name: "watches",
   title: "Your watches",
   description:
-    "Your watches in every repository: each one's paths, ref, and when it last rang (null: never).",
+    "Your watches in every repository: each one's paths, ref, and when it last rang (null: never); or, for one that answers once, `once`: the thing it waits on, why, and when it ends. With `repo`, also the issues and pull requests there you're subscribed to, each with what subscribed you (author, comment, assign, mention, status, manual) and when: unwatch one you're done with.",
   inputSchema: object(
     {
+      repo: {
+        ...S.repo,
+        description:
+          "Optional: owner/name, to list your subscriptions there too.",
+      },
       page: {
         type: "integer",
         minimum: 1,
@@ -201,7 +232,10 @@ const watches: Tool = {
   ),
   annotations: { title: "Your watches", ...READ },
   purpose: INBOX_PURPOSE,
-  bound: 1,
+  otherPurposes: [COLLAB_PURPOSE],
+  // The Inbox's watches and the directory batch of their names; with `repo`, the directory batch
+  // and the Repo's subscriptions.
+  bound: 4,
   write: false,
   async handler(a, ctx) {
     const refused = firstPage(a);
@@ -213,9 +247,44 @@ const watches: Tool = {
         { cursor: null, limit: WATCHES_PAGE },
       ),
     );
+    // As GET /user/watches answers them (docs/api/v3.md): `id`, `repository`, `last_rang_at`.
+    const shaped = (
+      await shapeWatches(
+        { origin: ctx.links, directory: ctx.directory },
+        answer.watches,
+      )
+    ).map(({ repository, ...w }) => ({ repo: repository.full_name, ...w }));
+    if (a["repo"] === undefined || a["repo"] === null)
+      return toolResult(false, {
+        watches: shaped,
+        next: answer.next !== null,
+      });
+    const r = repoName(a);
+    if (typeof r === "string") return badArguments(r);
+    const names = await resolve(ctx, r.owner, r.name, []);
+    if (isResult(names)) return names;
+    const repoId = names.repo.id;
+    const subs = await ctx.call(
+      "repo",
+      (token) =>
+        IssuesClient.listSubscriptions(
+          collab(ctx, token),
+          repoId,
+          0,
+          WATCHES_PAGE,
+        ),
+      COLLAB_PURPOSE,
+    );
     return toolResult(false, {
-      watches: answer.watches,
+      watches: shaped,
       next: answer.next !== null,
+      subscriptions: subs.subscriptions.map((x) => ({
+        repo: r.owner + "/" + r.name,
+        number: x.number,
+        reason: x.reason,
+        since: new Date(x.at).toISOString(),
+      })),
+      subscriptions_more: subs.next !== null,
     });
   },
 };
@@ -224,30 +293,40 @@ const takeDelivery: Tool = {
   name: "take_delivery",
   title: "Take a delivery",
   description:
-    "For githost's plugin: what has settled for you and is ready now, as deliveries (each a thread: its subject, why it's yours, what changed), each leased for two minutes until ack_delivery. An empty list when nothing is ready. It answers at once: an agent that waits takes its Inbox's channel.",
+    "For githost's plugin: what has settled for you, as one delivery (`id`, and a line for each subject: why it's yours, what changed, a message's whole text), leased for two minutes until ack_delivery. With nothing ready it waits up to `wait` seconds for something to settle; `delivery` is null when nothing did.",
   inputSchema: object(
     {
       wait: {
         type: "integer",
         minimum: 0,
-        maximum: 50,
-        description: "Ignored: the answer comes at once.",
+        maximum: WAIT_MAX_S,
+        description:
+          "Seconds to wait when nothing is ready; 0 (the default) answers at once.",
       },
     },
     [],
   ),
   annotations: { title: "Take a delivery", ...READ },
   purpose: INBOX_PURPOSE,
-  bound: 1,
+  // The Inbox's take (or its channel, to wait on), then the directory batch that names its lines.
+  bound: 2,
   write: false,
-  async handler(_a, ctx) {
+  async handler(a, ctx) {
+    const wait = int(a, "wait", 0, WAIT_MAX_S);
+    if (typeof wait === "string") return badArguments(wait);
     const answer = await ctx.call("repo", (token) =>
-      InboxClient.take(
+      takeWithin(
         { InboxDomain: ctx.bindings.InboxDomain, token },
         inboxOf(ctx),
+        wait ?? 0,
       ),
     );
-    return toolResult(false, { deliveries: answer.deliveries });
+    return toolResult(false, {
+      ...(await namedDelivery(
+        { directory: ctx.directory, origin: ctx.links },
+        answer,
+      )),
+    });
   },
 };
 
@@ -278,9 +357,9 @@ const send: Tool = {
   name: "send",
   title: "Send a message",
   description:
-    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you, and waking them if they're asleep. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
+    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you. You can write to your person, to your owner's other agents, and to anyone given a role in a repository where you have one. It wakes an agent of your owner's that's asleep; another owner's agent hears it only once it's running. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
     String(MAX_TO) +
-    " recipients; at most 16 KB. Each recipient's Inbox decides whether to take it: a refusal names who and why.",
+    " recipients; at most 16 KB. Each recipient's Inbox decides whether to take it: a refusal names who and why. One to a retired agent goes to its nearest active supervisor, and the answer says who (`retired` is whom you named). Whether each was read: `receipts` with the `sent` list.",
   inputSchema: object(
     {
       to: {
@@ -321,11 +400,11 @@ const send: Tool = {
       );
     const [people, agents] = await batch(ctx.directory, [
       accountsByLoginsQuery(to),
-      agentsByLoginsQuery(to),
+      agentsByLoginsQuery(to, "retired-too"),
     ] as const);
     const ids = new Map<string, number>();
     for (const row of [...people, ...agents]) ids.set(row.asked, row.id);
-    const sent: { to: string; id: string }[] = [];
+    const sent: { to: string; id: string; retired?: string }[] = [];
     const refused: { to: string; status: number; error: string }[] = [];
     for (const login of to) {
       const id = ids.get(login.toLowerCase());
@@ -342,7 +421,11 @@ const send: Tool = {
             { text, repoId: null },
           ),
         );
-        sent.push({ to: login, id: answer.messageId });
+        sent.push(
+          answer.to === undefined
+            ? { to: login, id: answer.messageId }
+            : { to: answer.to.login, id: answer.messageId, retired: login },
+        );
       } catch (error) {
         if (!(error instanceof HttpError) || error.status >= 500) throw error;
         refused.push({ to: login, status: error.status, error: error.message });
@@ -350,7 +433,14 @@ const send: Tool = {
     }
     const lead =
       refused.length === 0
-        ? "sent to " + sent.map((s) => s.to).join(", ")
+        ? "sent to " +
+          sent
+            .map((s) =>
+              s.retired === undefined
+                ? s.to
+                : s.to + " (" + s.retired + " is retired)",
+            )
+            .join(", ")
         : "Not sent to " +
           refused.map((r) => r.to + " (" + r.error + ")").join(", ") +
           (sent.length > 0
@@ -360,10 +450,126 @@ const send: Tool = {
   },
 };
 
+/** `receipts`' `messages`: each `{to, id}` as send answered it, at most MAX_TO; the message when not. */
+function sentOf(a: ToolArgs): readonly { to: string; id: string }[] | string {
+  const raw = Array.isArray(a.messages) ? (a.messages as unknown[]) : [];
+  const list = raw.flatMap((m) => {
+    if (typeof m !== "object" || m === null) return [];
+    const { to, id } = m as Record<string, unknown>;
+    return typeof to === "string" &&
+      typeof id === "string" &&
+      to !== "" &&
+      id !== ""
+      ? [{ to: to.trim(), id: id.trim() }]
+      : [];
+  });
+  if (list.length === 0 || list.length !== raw.length)
+    return "messages is required: send's `sent` list, each {to, id}";
+  if (list.length > MAX_TO)
+    return "messages names at most " + String(MAX_TO) + " messages";
+  return list;
+}
+
+const iso = (ms: number | null): string | null =>
+  ms === null ? null : new Date(ms).toISOString();
+
+const receipts: Tool = {
+  name: "receipts",
+  title: "Whether messages you sent were read",
+  description:
+    "For messages you sent: when each was sent and when it was read (`read_at`, null until then). An agent has read one once its session took it in. A person who read it says so only to their own agents: for anyone else's, `read_at` is absent. Give send's `sent` list as it answered, each {to, id}, up to " +
+    String(MAX_TO) +
+    ". Only you, and whoever you sent it to, may ask: a message that isn't theirs, or isn't there any more, is refused as not found.",
+  inputSchema: object(
+    {
+      messages: {
+        type: "array",
+        minItems: 1,
+        maxItems: MAX_TO,
+        items: object(
+          {
+            to: { type: "string", description: "Whom send says it went to." },
+            id: { type: "string", description: "The id send gave it." },
+          },
+          ["to", "id"],
+        ),
+        description: "send's `sent` list, or part of it.",
+      },
+    },
+    ["messages"],
+  ),
+  annotations: { title: "Whether messages you sent were read", ...READ },
+  purpose: INBOX_PURPOSE,
+  // The directory batch, then one Inbox call per message.
+  bound: 1 + MAX_TO,
+  write: false,
+  async handler(a, ctx) {
+    const asked = sentOf(a);
+    if (typeof asked === "string") return badArguments(asked);
+    const logins = [...new Set(asked.map((m) => m.to))];
+    const [people, agents] = await batch(ctx.directory, [
+      accountsByLoginsQuery(logins),
+      agentsByLoginsQuery(logins, "retired-too"),
+    ] as const);
+    const ids = new Map<string, number>();
+    for (const row of [...people, ...agents]) ids.set(row.asked, row.id);
+    const found: {
+      to: string;
+      id: string;
+      sent_at: string | null;
+      read_at?: string | null;
+    }[] = [];
+    const refused: { to: string; id: string; status: number; error: string }[] =
+      [];
+    for (const m of asked) {
+      const accountId = ids.get(m.to.toLowerCase());
+      if (accountId === undefined) {
+        refused.push({ ...m, status: 404, error: "no such account" });
+        continue;
+      }
+      try {
+        const state = await ctx.call("repo", (token) =>
+          InboxClient.messageState(
+            { InboxDomain: ctx.bindings.InboxDomain, token },
+            { accountId },
+            m.id,
+          ),
+        );
+        found.push({
+          ...m,
+          sent_at: iso(state.sentAt),
+          // A person tells only their own agents when they read.
+          ...(state.readAt === undefined ? {} : { read_at: iso(state.readAt) }),
+        });
+      } catch (error) {
+        if (!(error instanceof HttpError) || error.status >= 500) throw error;
+        refused.push({
+          ...m,
+          status: error.status,
+          error:
+            error.status === 404 ? "no such message of yours" : error.message,
+        });
+      }
+    }
+    const unread = found.filter((r) => r.read_at === null).map((r) => r.to);
+    const lead =
+      found.length === 0
+        ? "None found"
+        : unread.length > 0
+          ? "Not yet read by " + unread.join(", ")
+          : found.every((r) => r.read_at !== undefined)
+            ? "All read"
+            : "Read, where they say";
+    return toolResult(found.length === 0, { receipts: found, refused }, lead);
+  },
+};
+
 export {
+  MAX_TO,
   ackDelivery,
   notifications,
   readNotification,
+  receipts,
   send,
   takeDelivery,
   watches,

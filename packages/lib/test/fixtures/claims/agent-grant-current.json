@@ -3,7 +3,7 @@
   "description": "An unrestricted agent whose token was revoked (version 0 to 1) gets a fresh seal at version 1: accepted at the Tenant's 1",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJncmFudFZlcnNpb24iOjEsImlkIjoxMywia2luZCI6ImFnZW50IiwibG9naW4iOiJhbmEvcnVubmVyLWJvdCIsIm93bmVyIjo1LCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.yu8MtxjiWnFDpjLkNLQ8Nm11txIT53iQesQNND021J13nGMy_-jVc_LYWmAIQ065h3Xl8INyAwH0Q9KjoeJIAw"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJjcmVkZW50aWFsIjp7ImV4cGlyZXNBdCI6bnVsbCwiaWQiOiJ0b2stMyIsImtpbmQiOiJ0b2tlbiJ9LCJncmFudFZlcnNpb24iOjEsImlkIjoxMywia2luZCI6ImFnZW50IiwibG9naW4iOiJhbmEvcnVubmVyLWJvdCIsIm93bmVyIjo1LCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.Tu4asazXYzriIy2WjQyH2zJXx4tPyYLKv3devqspVkksj1V9d1iy83SjbgCimzugd7YGB9SHJqNDB8WbEkNRDg"
   },
   "grantCurrent": 1,
   "expect": {
@@ -18,6 +18,11 @@
         5
       ],
       "token": null,
+      "credential": {
+        "kind": "token",
+        "id": "tok-3",
+        "expiresAt": null
+      },
       "session": null,
       "grantVersion": 1
     }

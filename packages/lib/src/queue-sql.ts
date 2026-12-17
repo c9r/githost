@@ -8,11 +8,13 @@
 // causes the work.
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import migration0001 from "../migrations/actor/0001-queue.sql";
+import migration0002 from "../migrations/actor/0002-lanes.sql";
 import type { Migration } from "./migrate.ts";
 import type * as Queue from "./queue.ts";
 
 const queueMigrations: readonly Migration[] = [
   { aspect: "actor", version: 1, name: "queue", sql: migration0001 },
+  { aspect: "actor", version: 2, name: "lanes", sql: migration0002 },
 ];
 
 const COLUMNS =
@@ -54,10 +56,86 @@ function enqueueQueueMessage<M extends Queue.Message>(
 }
 
 /**
- * The head of the queue, claimed, its attempt counted as it's claimed (so a claim left by an
- * invocation that died counts too): the first unclaimed message due by `now` in order (priority, due
- * time, then enqueue order). Undefined when nothing is due, or when the head is held: a message whose
- * receiver threw holds everything behind it until its backoff ends.
+ * Bring a waiting message forward: due by `scheduled`, when it was due later. Found by what it is
+ * (its type and payload, as enqueued), for an aspect whose mark says one like it is pending. False
+ * when none waits (it's claimed, or gone), so the caller enqueues.
+ */
+function advanceQueueMessage<M extends Queue.Message>(
+  sql: SqlStorage,
+  message: M,
+  scheduled: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE actor_queue SET scheduled = MIN(scheduled, ?) " +
+          "WHERE type = ? AND payload = ? AND claimedAt IS NULL RETURNING messageId",
+        scheduled,
+        message.type,
+        JSON.stringify(message),
+      )
+      .toArray().length > 0
+  );
+}
+
+/**
+ * Queue `message` unless one like it waits already (its type and payload, as enqueued), which is
+ * brought forward if it was due later, and raised if it was less urgent: for work that covers everything up to when it runs, so one
+ * waiting is enough however often it's asked for. The one waiting keeps its place, where replacing it
+ * would send it to the back each time, and a queue that's behind would never reach it.
+ *
+ * - It only moves earlier. So a receiver whose mark says when it's due, run before then, ensures itself
+ *   again for that time: the one that would have run then may be the one that just did.
+ * - One a receiver threw on is left out: joining it would share its backoff, and its end.
+ */
+function ensureQueueMessage<M extends Queue.Message>(
+  sql: SqlStorage,
+  message: M,
+  params: Queue.EnqueueParams,
+): void {
+  const waits = sql
+    .exec(
+      "UPDATE actor_queue SET scheduled = MIN(scheduled, ?), priority = MIN(priority, ?) " +
+        "WHERE type = ? AND payload = ? AND claimedAt IS NULL AND heldUntil IS NULL RETURNING messageId",
+      params.scheduled ?? Date.now(),
+      params.priority,
+      message.type,
+      JSON.stringify(message),
+    )
+    .toArray();
+  if (waits.length === 0) enqueueQueueMessage(sql, message, params);
+}
+
+/**
+ * Queue `message` in place of every one like it still waiting (its type and payload, as enqueued), in
+ * the caller's transaction: for an aspect whose mark says when the next is due, where a plain enqueue
+ * for sooner would leave the one before it behind. One a receiver threw on stays: it's waiting out
+ * its backoff, and replacing it would skip that and forget its attempts.
+ */
+function replaceQueueMessage<M extends Queue.Message>(
+  sql: SqlStorage,
+  message: M,
+  params: Queue.EnqueueParams,
+): void {
+  sql.exec(
+    "DELETE FROM actor_queue WHERE type = ? AND payload = ? AND claimedAt IS NULL AND heldUntil IS NULL",
+    message.type,
+    JSON.stringify(message),
+  );
+  enqueueQueueMessage(sql, message, params);
+}
+
+/** A lane none of whose messages is held at `now` (?1): the condition on a row `q`. */
+const LANE_FREE =
+  "NOT EXISTS (SELECT 1 FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1)";
+
+/**
+ * The next message, claimed, its attempt counted as it's claimed (so a claim left by an invocation
+ * that died counts too): the first unclaimed message due by `now` in order (priority, due time, then
+ * enqueue order) whose lane, its aspect, has nothing held. A message whose receiver threw holds its
+ * own lane until its backoff ends, and the other lanes go on: no order was ever promised between
+ * aspects. Within a lane the order is as before, since the held message is the first of its lane.
+ * Undefined when nothing is due in a free lane.
  */
 function claimQueueMessage<M extends Queue.Message>(
   sql: SqlStorage,
@@ -65,13 +143,13 @@ function claimQueueMessage<M extends Queue.Message>(
 ): Queue.Claimed<M> | undefined {
   const head = sql
     .exec<{ messageId: number; heldUntil: number | null }>(
-      "SELECT messageId, heldUntil FROM actor_queue WHERE claimedAt IS NULL AND scheduled <= ? " +
-        "ORDER BY priority ASC, scheduled ASC, messageId ASC LIMIT 1",
+      "SELECT messageId, heldUntil FROM actor_queue q WHERE claimedAt IS NULL AND scheduled <= ?1 AND " +
+        LANE_FREE +
+        " ORDER BY priority ASC, scheduled ASC, messageId ASC LIMIT 1",
       now,
     )
     .toArray()[0];
   if (head === undefined) return undefined;
-  if (head.heldUntil !== null && head.heldUntil > now) return undefined;
   const row = sql
     .exec<QueueRowRecord>(
       "UPDATE actor_queue SET claimedAt = ?, attempts = attempts + 1 WHERE messageId = ? RETURNING " +
@@ -152,24 +230,47 @@ function selectStaleQueueClaims(sql: SqlStorage): QueueStaleClaim[] {
 }
 
 /**
- * When the drain next has something to do, for the alarm (the skill's scheduleNextAlarm): the head's
- * time if one is due (its hold's end when it's held), else the soonest scheduled message; null when
- * the queue is empty. Called only on a constructed Domain (its init gate applied the migrations).
+ * When the drain next has something to do, for the alarm (the skill's scheduleNextAlarm): now when a
+ * message is due in a free lane, else the soonest of each message's time and its lane's hold's end;
+ * null when the queue is empty. A held lane never puts off another's. Called only on a constructed
+ * Domain (its init gate applied the migrations).
  */
 function selectNextQueueDue(sql: SqlStorage, now: number): number | null {
-  const head = sql
-    .exec<{ heldUntil: number | null }>(
-      "SELECT heldUntil FROM actor_queue WHERE claimedAt IS NULL AND scheduled <= ? " +
-        "ORDER BY priority ASC, scheduled ASC, messageId ASC LIMIT 1",
+  const next = sql
+    .exec<{ next: number | null }>(
+      "SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h " +
+        "WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WHERE claimedAt IS NULL",
       now,
     )
-    .toArray()[0];
-  if (head !== undefined) return Math.max(now, head.heldUntil ?? now);
-  return sql
-    .exec<{ next: number | null }>(
-      "SELECT MIN(scheduled) AS next FROM actor_queue WHERE claimedAt IS NULL",
-    )
     .one().next;
+  return next === null ? null : Math.max(now, next);
+}
+
+/**
+ * When the oldest claimed message was claimed: one a drain is running now, or one left by a drain
+ * that died. Null when none is.
+ */
+function selectOldestQueueClaim(sql: SqlStorage): number | null {
+  return sql
+    .exec<{ claimed: number | null }>(
+      "SELECT MIN(claimedAt) AS claimed FROM actor_queue WHERE claimedAt IS NOT NULL",
+    )
+    .one().claimed;
+}
+
+/**
+ * Whether a message of `type` waits, held or not: for a saga that must not end, and drop it with the
+ * object's storage, while another aspect's work it depends on is still being tried.
+ */
+function selectQueuePending(sql: SqlStorage, type: string): boolean {
+  return (
+    sql
+      .exec<{ one: number }>(
+        "SELECT 1 AS one FROM actor_queue WHERE type = ? LIMIT 1",
+        type,
+      )
+      .toArray().length > 0
+  );
 }
 
 export type {
@@ -179,10 +280,15 @@ export type {
 };
 export {
   queueMigrations as migrations,
+  advanceQueueMessage as advance,
   enqueueQueueMessage as enqueue,
+  ensureQueueMessage as ensure,
+  replaceQueueMessage as replace,
   claimQueueMessage as claim,
   deleteQueueMessage as delete,
   releaseQueueMessage as release,
   selectStaleQueueClaims as staleClaims,
   selectNextQueueDue as nextDue,
+  selectOldestQueueClaim as oldestClaim,
+  selectQueuePending as pending,
 };

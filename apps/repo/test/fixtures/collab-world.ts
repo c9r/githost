@@ -3,6 +3,11 @@
 // neighbors need (queue, events, issues, pulls, merge, merge queue, decisions, protection, ci, refs, …),
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
+import * as ActsSql from "../../src/acts/acts-sql.ts";
+import type * as Acts from "../../src/acts/acts.ts";
+import { actOf } from "./acts.ts";
+import * as ObjectsSql from "../../src/objects/objects-sql.ts";
+import * as PushHooksSql from "../../src/pushhooks/pushhooks-sql.ts";
 import { runInDurableObject } from "cloudflare:test";
 import * as ForksSql from "../../src/forks/forks-sql.ts";
 import { unusedForks } from "./forks-port.ts";
@@ -12,12 +17,19 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as WebhooksSql from "../../src/webhooks/webhooks-sql.ts";
 import * as EventsSql from "../../src/events/events-sql.ts";
 import * as RecordSql from "../../src/record/record-sql.ts";
+import * as AnswersSql from "../../src/answers/answers-sql.ts";
 import type * as Issues from "../../src/issues/issues.ts";
+import * as SaidSql from "../../src/said/said-sql.ts";
 import * as IssuesSql from "../../src/issues/issues-sql.ts";
+import * as ProjectItemsSql from "../../src/project-items/project-items-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as MirrorSql from "../../src/mirror/mirror-sql.ts";
+import * as RetentionSql from "../../src/retention/retention-sql.ts";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
 import * as CiSql from "../../src/ci/ci-sql.ts";
@@ -36,9 +48,12 @@ import type { RepoDomain } from "../../src/repo/repo-domain.ts";
 import type * as Repo from "../../src/repo/repo.ts";
 import { repo } from "./repo-values.ts";
 import { noEngine } from "./engine-fake.ts";
-import { NO_RUNNER } from "./runner-fake.ts";
+import { NO_JOBS } from "./jobs-fake.ts";
+import { NO_PLANNER } from "./planner-fake.ts";
 import { NO_BEACON } from "./beacon-fake.ts";
-import { NO_CROSS_REFS } from "./cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./cross-refs-fake.ts";
+import { NO_WEBHOOKS } from "./webhooks-fake.ts";
+import { recorded } from "../../src/repo/acting.ts";
 
 const T0 = Date.UTC(2026, 11, 14, 12);
 const OWNER = 11;
@@ -57,6 +72,7 @@ function acting(
     role,
     relation:
       role === "admin" ? "owner" : role === null ? "none" : "collaborator",
+    act: actOf(accountId, ownerId, { role }),
   });
 }
 
@@ -76,14 +92,18 @@ const onBranches = (
 const ports: Repo.Ports = {
   beacon: NO_BEACON,
   crossRefs: NO_CROSS_REFS,
+  projectFacts: NO_PROJECTS,
+  webhooks: NO_WEBHOOKS,
   forks: unusedForks,
-  runner: NO_RUNNER,
+  jobs: NO_JOBS,
+  planner: NO_PLANNER,
   tenant: {
     role: () => Promise.reject(new Error("collab ops never ask the Tenant")),
     roles: () => Promise.reject(new Error("no roles batch here")),
     grant: () => Promise.reject(new Error("no grant reads here")),
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     chargeCi: () => Promise.resolve(),
+    places: () => Promise.reject(new Error("no places here")),
     admitCi: () => Promise.resolve({ ok: true as const }),
     settle: () => Promise.reject(new Error("collab ops never settle")),
     usage: () =>
@@ -100,8 +120,13 @@ const ports: Repo.Ports = {
         warnings: [],
       }),
     teamIds: () => Promise.resolve([]),
-    expandTeams: () => Promise.resolve([]),
+    expandTeams: () => Promise.resolve({ members: [], next: null }),
+    owns: async () => false,
+    issueTypes: async () => [],
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
+    removeStatus: () => Promise.resolve(),
+    markAnswered: () => Promise.resolve(),
+    audit: () => Promise.resolve(),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
   engine: noEngine,
@@ -115,7 +140,8 @@ const ports: Repo.Ports = {
     codeOwners: () => Promise.resolve({ owner: null, ids: new Map() }),
     logins: async () => new Map(),
     move: () => Promise.reject(new Error("unused")),
-    ended: () => Promise.reject(new Error("unused")),
+    ended: () => Promise.resolve(new Set()),
+    siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
     takenNames: () => Promise.reject(new Error("unused")),
     ids: () => Promise.reject(new Error("unused")),
     rename: () => Promise.resolve("renamed" as const),
@@ -137,8 +163,11 @@ async function withCollab<T>(
     (_instance: RepoDomain, state: DurableObjectState) => {
       applyAspectMigrations(state.storage, [
         ...QueueSql.migrations,
+        ...AuditSql.migrations,
         ...EventsSql.migrations,
+        ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
+        ...ProjectItemsSql.migrations,
         ...PullsSql.migrations,
         ...StoredSql.migrations,
         ...RefsSql.migrations,
@@ -151,9 +180,16 @@ async function withCollab<T>(
         ...ProtectionSql.migrations,
         ...PacksSql.migrations,
         ...RecordSql.migrations,
+        ...AnswersSql.migrations,
+        ...SaidSql.migrations,
         ...WatchesSql.migrations,
         ...OverlapSql.migrations,
         ...ForksSql.migrations,
+        ...ActsSql.migrations,
+        ...PushHooksSql.migrations,
+        ...ObjectsSql.migrations,
+        ...RetentionSql.migrations,
+        ...MirrorSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.
       RepoSql.insert(state.storage.sql, repo, repo.createdAt);

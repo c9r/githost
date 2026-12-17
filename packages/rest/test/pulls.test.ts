@@ -194,19 +194,31 @@ void describe("pulls: list, read, edit, merge", () => {
     within(counts, BOUNDS.listPulls, 2);
   });
 
-  void it("reads, edits a body, and refuses a new base", async () => {
-    const { deps, counts } = world(mona);
+  void it("reads, and edits a body and the base, a branch of this repository", async () => {
+    const { deps, counts, collabCalls } = world(mona);
     const p = await getPull(deps, "mona", "kiosk", 5);
     assert.equal(
       p.url,
       ORIGIN + "/api/v3/repos/mona/kiosk/pulls/" + String(p.number),
     );
     assert.equal(p.base.repo.private, false);
-    within(counts, BOUNDS.getPull, 4);
+    // What the merge gate says: GitHub's mergeable_state, and each blocker with what to do.
+    assert.equal(p.mergeable_state, "blocked");
+    assert.deepEqual(
+      p.merge_blockers?.map((b) => [b.rule, b.reason, b.scope]),
+      [["required_pull_request_reviews", "approval required", "pull"]],
+    );
+    // Who it waits on is named, never "ghost".
+    assert.deepEqual(p.waiting_on, { kind: "merger", logins: ["hubber"] });
+    within(counts, BOUNDS.getPull, 5);
     const e = await editPull(deps, "mona", "kiosk", 5, { body: "Shorter." });
     assert.equal(e.body, "Shorter.");
+    await editPull(deps, "mona", "kiosk", 5, { base: "next" });
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      base: { ref: "next", repoId: KIOSK },
+    });
     await assert.rejects(
-      editPull(deps, "mona", "kiosk", 5, { base: "next" }),
+      editPull(deps, "mona", "kiosk", 5, { base: 7 }),
       status(422),
     );
   });
@@ -217,9 +229,13 @@ void describe("pulls: list, read, edit, merge", () => {
       merge_method: "rebase",
     });
     assert.deepEqual(m, {
-      sha: "f".repeat(40),
-      merged: true,
-      message: "Pull Request successfully merged",
+      status: 200,
+      body: {
+        sha: "f".repeat(40),
+        merged: true,
+        message: "Pull Request successfully merged",
+        bypass: null,
+      },
     });
     assert.deepEqual(collabCalls.at(-1)?.body, { method: "rebase" });
     within(counts, BOUNDS.mergePull, 2);
@@ -227,6 +243,25 @@ void describe("pulls: list, read, edit, merge", () => {
       mergePull(deps, "mona", "kiosk", 5, { merge_method: "octopus" }),
       status(422),
     );
+  });
+
+  void it("answers a refused merge 405 with what blocks it and what conflicts", async () => {
+    const { deps } = world(mona);
+    assert.deepEqual(await mergePull(deps, "mona", "kiosk", 9, {}), {
+      status: 405,
+      body: {
+        message: "protected branch",
+        merge_blockers: [
+          {
+            rule: "required_pull_request_reviews",
+            reason: "approval required",
+            hint: "someone with write access approves its head",
+            scope: "pull",
+          },
+        ],
+        conflicts: ["src/a.ts"],
+      },
+    });
   });
 });
 
@@ -268,6 +303,20 @@ void describe("pulls: reviews and line comments", () => {
       side: "LEFT",
     });
     assert.equal(c.body, "Here.");
+    // The commit it was read at goes along, so a moved head is refused, not guessed at.
+    const head = "a".repeat(40);
+    await createReviewComment(deps, "mona", "kiosk", 5, {
+      body: "Here.",
+      path: "a.ts",
+      line: 2,
+      commit_id: head,
+    });
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      path: "a.ts",
+      line: 2,
+      body: "Here.",
+      commitOid: head,
+    });
     const reply = await createReply(deps, "mona", "kiosk", 5, 7, {
       body: "Because.",
     });

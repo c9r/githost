@@ -4,8 +4,10 @@
 // aspect says why in WAITING.
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
+import { CLAUDE_FIXTURES } from "../fixtures/claude.ts";
 import { CREDENTIAL_FIXTURES } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES } from "../fixtures/ratelimit.ts";
+import { CAPS_FIXTURES } from "../fixtures/caps.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { RUNNER_FIXTURES } from "../fixtures/runner.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
@@ -38,21 +40,37 @@ const PORTED = new Set([
   "PUT /site-admin",
   "GET /whoami",
   "POST /rate/late",
+  "POST /rate/lease",
   "GET /rate",
   "PUT /rate",
+  "GET /caps",
+  "PUT /caps",
   "POST /verify",
   "POST /sessions",
   "POST /sessions/oidc",
   "DELETE /sessions/current",
   "GET /tokens",
   "POST /tokens",
+  "POST /tokens/full",
   "DELETE /credentials",
+  "PUT /tokens/end",
+  "GET /tokens/ending",
+  "PUT /tokens/ending",
+  "DELETE /tokens/ending/:id",
+  "POST /tokens/ending",
+  "GET /tokens/:tokenId/agents",
+  "POST /tokens/:tokenId/agents",
+  "GET /tokens/:tokenId/runners",
+  "POST /tokens/:tokenId/runners",
+  "POST /tokens/replace",
   "DELETE /tokens/:tokenId",
   "POST /tokens/:tokenId/rotate",
   "POST /service/credentials/verify",
+  "POST /service/rate/charge",
   "POST /service/acceptance/agents",
   "POST /service/accounts",
   "POST /agents",
+  "POST /agents/restore",
   "GET /agents",
   "GET /agents/:name",
   "GET /tree",
@@ -60,6 +78,8 @@ const PORTED = new Set([
   "PUT /grant",
   "PUT /agents/listed",
   "POST /tree/children",
+  "POST /tree/making",
+  "POST /tree/narrow",
   "POST /tree/rechain",
   "POST /retire",
   "GET /plan/usage",
@@ -79,6 +99,7 @@ const PORTED = new Set([
   "DELETE /service/signin/invites/:email",
   "POST /service/signin/links",
   "DELETE /service/signin/links/:login",
+  "POST /service/signin/accounts/:login/identities",
   "GET /service/signin/identities",
   "DELETE /service/signin/identities/:provider/:subject",
   "POST /session",
@@ -93,13 +114,17 @@ const PORTED = new Set([
   "GET /session/token",
   "POST /session/moved",
   "POST /session/wake-check",
+  "POST /session/mod",
   "POST /session/heard",
   "PUT /session/listed",
   "POST /session/usage",
+  "GET /usage/goals",
+  "GET /usage/days",
   "GET /transcripts/:session",
   "PUT /transcripts/:session",
   "POST /transcripts/:session",
   "GET /budget",
+  "GET /budget/spare",
   "PUT /budget/children/:id",
   "POST /budget/fund",
   "POST /budget/ask",
@@ -113,8 +138,16 @@ const PORTED = new Set([
   "GET /runners",
   "GET /runners/:id",
   "PUT /runners/:id/capacity",
+  "GET /runners/:id/allowed",
+  "PUT /runners/:id/allowed/:accountId",
+  "DELETE /runners/:id/allowed/:accountId",
   "DELETE /runners/:id",
   "POST /runner/verify",
+  "POST /runner/container",
+  "PUT /claude-key",
+  "GET /claude-key",
+  "DELETE /claude-key",
+  "POST /claude/spend",
   "POST /runners/pick",
   "POST /connector/codes",
   "POST /connector/token",
@@ -185,6 +218,7 @@ const turn = (
     {
       model: "claude-opus-5-5",
       cacheCreation: 0,
+      cacheCreation1h: 0,
       ...tokens,
     },
   ],
@@ -224,6 +258,9 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
   "a person sizes their runner": personsRunner,
   "a capacity past 64 is refused": personsRunner,
   "a person removes their runner": personsRunner,
+  "a person lets their agent start agents on their computer": personsRunner,
+  "a person reads who may start agents on their computer": personsRunner,
+  "a person takes someone off their computer's list": personsRunner,
   "the owner's one runner is picked, though it hasn't been seen": personsRunner,
   "an agent's person owner starts its session": personsRunner,
   "an agent tells its owner its compact state": personsRunner,
@@ -236,6 +273,12 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
       JSON.stringify({ accountId: ACCOUNTS.admin, at: 0 }),
     );
   },
+  "an administrator opens joining, leaving out verifiedEmail, which keeps it":
+    async () => {
+      await seedSignIn(
+        "INSERT INTO settings (key, value) VALUES ('verifiedEmail', 'true')",
+      );
+    },
   "the sign-in page's info, to anyone": async () => {
     await seedSignIn(
       "INSERT INTO settings (key, value) VALUES ('claimed', ?)",
@@ -274,6 +317,45 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
       byId: ACCOUNTS.agent,
     });
   },
+  "an agent's person owner reads its spend by goal": async () => {
+    await agentsSession();
+    // Its own 100 with no goal; 625 on mona/notes#7; 200 on an issue file.
+    const reported = async (
+      goal: Session.Goal | null,
+      t: Session.Turn,
+    ): Promise<void> => {
+      await runInDurableObject(stubOf("agent"), (_instance, state) => {
+        state.storage.sql
+          .exec(
+            "UPDATE Session SET goal = ? WHERE id = 's1' RETURNING id",
+            goal === null ? null : JSON.stringify(goal),
+          )
+          .toArray();
+      });
+      const response = await stubOf("agent").fetch(
+        "https://auth/session/usage",
+        {
+          method: "POST",
+          headers: {
+            Authorization:
+              "Bearer " + (await principalSeal("agent", "session")),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ session: "s1", turns: [t] }),
+        },
+      );
+      if (response.status !== 200) throw new Error(await response.text());
+    };
+    await reported(null, turn("a3", { input: 25, output: 0, cacheRead: 0 }));
+    await reported(
+      { repo: "mona/notes", number: 7 },
+      turn("a1", { input: 1, output: 31, cacheRead: 5 }),
+    );
+    await reported(
+      { repo: "mona/notes", path: "issues/plan.md" },
+      turn("a2", { input: 0, output: 10, cacheRead: 0 }),
+    );
+  },
   "an agent's person owner reads one of its sessions": agentsSession,
   "a person lists their identities": monaOnGitHub,
   "unlinking the last way in is refused": monaOnGitHub,
@@ -288,6 +370,7 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
             refs: null,
             paths: null,
             expiresAt: 1,
+            makesRepos: false,
           },
         });
       });
@@ -297,7 +380,9 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
 const FIXTURES: readonly AnyFixture[] = [
   ...Object.values(ACCOUNT_FIXTURES),
   ...Object.values(CREDENTIAL_FIXTURES),
+  ...Object.values(CLAUDE_FIXTURES),
   ...Object.values(RATELIMIT_FIXTURES),
+  ...Object.values(CAPS_FIXTURES),
   ...Object.values(AGENTS_FIXTURES),
   ...Object.values(RUNNER_FIXTURES),
   ...Object.values(SERVICE_FIXTURES),

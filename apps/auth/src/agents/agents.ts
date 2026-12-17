@@ -2,19 +2,19 @@
 // who made whom. An owned agent has no directory row: its name is UNIQUE among the owner's live
 // agents, and its id comes from a block the owner takes from the directory (design/directory.md).
 
+import { tokenMakesRepos } from "@githost/lib/grant";
 import { utf8Length } from "@githost/lib/bytes";
 import {
   MAX_GRANT_PATHS,
   MAX_GRANT_REFS,
   MAX_GRANT_REPOS,
+  GRANT_PERMISSIONS,
   TOKEN_PERMISSIONS,
 } from "@githost/lib/claims";
+import type * as Audit from "@githost/lib/audit";
 import type * as Budget from "../budget/budget.ts";
 import type * as Credential from "../credential/credential.ts";
 import type * as Session from "../session/session.ts";
-
-/** Most agents one owner may have: a guard against a runaway, kept as a count, never counted. */
-const MAX_AGENTS = 10_000;
 
 /** GET /agents/:name's answer: the live agent `owner/name` names. */
 interface AgentsKey {
@@ -39,6 +39,12 @@ interface AgentsGrant {
   readonly paths: readonly string[] | null;
   /** When the grant ends; verify refuses an agent whose grant has (401 `grant-expired`). */
   readonly expiresAt: number | null;
+  /**
+   * May it make repositories under its owner, where its chain may, and reach each it makes besides
+   * `repos` (the home records them). Left out of a body: true only with every repository and
+   * administration: write, as such a grant always could.
+   */
+  readonly makesRepos: boolean;
 }
 
 /**
@@ -53,9 +59,26 @@ interface AgentsGrantView {
   readonly version: number;
 }
 
-/** PUT /grant: replace the agent's grant. Only narrowing is taken; a wider grant is 422, naming the excess. */
+/**
+ * GET /grant's answer: the grant, and what it covers wherever auth judges one grant within another
+ * (AgentsOps.coverOf): the grant itself, or for an organization's agent with none, ORG_NO_GRANT.
+ */
+interface AgentsGrantAnswer extends AgentsGrantView {
+  readonly covers: AgentsGrant | null;
+}
+
+/** PUT /grant: replace the agent's grant, wider or narrower. */
 interface AgentsGrantBody {
+  /** Null: no grant, the agent's whole reach. */
+  readonly grant: AgentsGrant | null;
+  /** The version this was decided on: 409 when it has changed. Null: a restored agent's first grant. */
+  readonly version: number | null;
+}
+
+/** POST /tree/narrow: the creator's grant, and its version. */
+interface TreeNarrowBody {
   readonly grant: AgentsGrant;
+  readonly version: number;
 }
 
 /** POST /agents: a new agent of the owner this object is, made by the caller. */
@@ -64,7 +87,10 @@ interface AgentsCreateBody {
   readonly name: string;
   /** Its display name; null: the name. */
   readonly displayName: string | null;
-  /** Micro-dollars allotted from the creator's budget when the creator is an agent; null: none. */
+  /**
+   * What it may spend, in micro-dollars; null: no limit of its own. Out of its creator's headroom when
+   * an agent makes it (required when that agent has a budget).
+   */
   readonly budget: number | null;
   /** Its grant: required when an agent creates it (no wider than its own), optional for a person. */
   readonly grant: AgentsGrant | null;
@@ -73,7 +99,73 @@ interface AgentsCreateBody {
 /** POST /agents' answer: the agent, and its first token, shown once. */
 interface AgentsCreated {
   readonly agent: AgentsKey;
+  /** Who made it, up to the root: its creator first. */
+  readonly chain: readonly number[];
   readonly token: Credential.TokenCreated;
+}
+
+/**
+ * POST /agents/restore, at the owner (S(api, admin): a site administrator's restore from a backup,
+ * scripts/backup.ts): an agent rebuilt no wider than it was (main's restoreTree). `creator` names
+ * who made it by login (a person, or `owner/name` of this owner's agents); `grant` says whether it
+ * had one: "pending" (set once its repositories are back, PUT /grant), "empty" (no access until
+ * someone sets it), or null (none: it reaches what its creator does).
+ */
+interface AgentsRebuildBody {
+  readonly name: string;
+  readonly displayName: string | null;
+  readonly creator: string | null;
+  readonly grant: "pending" | "empty" | null;
+  /** Whether to make its first token (shown once); a restore makes none. */
+  readonly token: boolean;
+}
+
+/** What a restore made: the agent, its token when asked for, and what it could be sure of. */
+interface AgentsRebuilt {
+  readonly agent: AgentsKey;
+  readonly token: Credential.TokenCreated | null;
+  readonly report: {
+    /** ok: made by its creator; none: no creator given; unresolved: one given that isn't here. */
+    readonly creator: "ok" | "none" | "unresolved";
+    /** none: no grant (its creator's reach); pending or empty: no access until one is set. */
+    readonly grant: "none" | "pending" | "empty";
+  };
+}
+
+/** No access anywhere: what a restore gives an agent it can't be sure of, until one is set. */
+const EMPTY_GRANT: AgentsGrant = {
+  scopes: {},
+  repos: [],
+  refs: null,
+  paths: null,
+  expiresAt: null,
+  makesRepos: false,
+};
+
+/**
+ * What an organization's agent with no grant covers: metadata and contents read, as Repo ranks it
+ * (reach-sql GRANT_RANK: read, where the organization's base gives its members read). Repo's base
+ * condition needn't be judged here: whatever such an agent makes or steers has it in its chain,
+ * which caps it to the same. A person's agent with no grant is limited by the person's role instead,
+ * so null keeps that meaning there (product-head; one meaning, AgentsOps.coverOf).
+ */
+const ORG_NO_GRANT: AgentsGrant = {
+  scopes: { metadata: "read", contents: "read" },
+  repos: "all",
+  refs: null,
+  paths: null,
+  expiresAt: null,
+  makesRepos: false,
+};
+
+/** Whether `grant` is EMPTY_GRANT's: no access, as a restore leaves it until it's set once. */
+function isEmptyGrant(grant: AgentsGrant | null): boolean {
+  return (
+    grant !== null &&
+    Object.keys(grant.scopes).length === 0 &&
+    grant.repos !== "all" &&
+    grant.repos.length === 0
+  );
 }
 
 /** An agent in its owner's list (GET /agents). */
@@ -83,11 +175,36 @@ interface AgentsListed {
   readonly createdAt: number;
   /** Who made it: a person, or another of this owner's agents. */
   readonly creatorId: number | null;
-  /** An org's agent whose creator is no longer a member (whichMembers). */
+  /** An org's agent that's stopped, as TreeStopped: the person its chain starts from is no longer a member. */
   readonly creatorLeft: boolean;
   readonly session: Session.Compact;
   readonly usage: Session.Listed | null;
   readonly budget: Budget.State | null;
+}
+
+/**
+ * An agent in a tree (GET /agents?tree=1): how far below its root, how many it made, and what its
+ * live session is on (`owner/name#12`, `owner/name:path`; null for nothing). The goal names a
+ * repository the viewer may not read: whoever shows it drops those first (mcp's agents does).
+ */
+interface AgentsInTree extends AgentsListed {
+  readonly depth: number;
+  readonly children: number;
+  readonly goal: string | null;
+  /**
+   * Whether the caller may start it (StopOps.standingOf, judged once for the page): its person
+   * owner; an owner of its organization, signed in; a member heading its chain; an agent above it.
+   * A site administrator's isn't counted here. Its start may still be refused, as when a stop only
+   * someone else may lift stands, or an agent lacks `agents: write`.
+   */
+  readonly mayStart: boolean;
+}
+
+/** GET /agents?tree=1: a page of a tree, depth first by name. */
+interface AgentsTreePage {
+  readonly agents: readonly AgentsInTree[];
+  /** The cursor to pass as `after` for the next page; null: the last. */
+  readonly next: string | null;
 }
 
 /** GET /agents?after=&limit=&creator=: a page by name. */
@@ -127,10 +244,31 @@ type TreeCascade =
       readonly revoked: number;
     };
 
-/** Why an agent is stopped: an organization's agent whose creator left it, until it's adopted. */
-interface TreeStopped {
-  readonly reason: "creator_left";
-  readonly orgId: number;
+/**
+ * Why an agent is stopped. Someone stopped it: it may read and save its work until it's started
+ * again (src/stop/). Or its creator left: an organization's agent does at most what each of its
+ * chain may there, so when the person its chain starts from leaves, it can do nothing, until an owner
+ * adopts it or they rejoin. That one is asked of the organization's Tenant each time, never kept.
+ */
+type TreeStopped =
+  | {
+      readonly reason: "stopped";
+      readonly at: number;
+      readonly by: string;
+      readonly why: string;
+    }
+  | { readonly reason: "creator_left"; readonly orgId: number };
+
+/**
+ * That the agent was retired: when, and who did it by login as it was then (null: auth did, for
+ * nobody named). `returned` is what its budget had left, given back when it retired: to its creator
+ * when that's an agent, whose budget holds it again; when a person made it, it's simply not spent. Null when it had
+ * no budget. Its ledger's `return` row says the same.
+ */
+interface TreeRetired {
+  readonly at: number;
+  readonly by: string | null;
+  readonly returned: number | null;
 }
 
 /** Most narrowings one tree answer lists; `narrowedMore` says there are more. */
@@ -148,7 +286,7 @@ interface AgentsTree {
   readonly chain: readonly number[];
   /** Its owner, a person or an organization: a message wakes an agent from one of the same owner's. */
   readonly ownerId: number;
-  readonly retiredAt: number | null;
+  readonly retired: TreeRetired | null;
   readonly cascade: TreeCascade | null;
   readonly stopped: TreeStopped | null;
   readonly grant?: AgentsGrantView | undefined;
@@ -167,6 +305,19 @@ interface TreeRechainBody {
   readonly to: number;
   /** The new creator first, up to the root: the retired creator's own chain. */
   readonly chain: readonly number[];
+  /** Why it moves, for the child's record of it; absent: its creator retired. */
+  readonly move?: TreeRechainMove | undefined;
+}
+
+/** A child's move other than by its creator's retirement, as the child records it (TreeRechainBody). */
+interface TreeRechainMove {
+  readonly kind: TreeMoveKind;
+  /** Who moved it: who reassigned it, or who stopped its creator; null: not known. */
+  readonly byId: number | null;
+  /** Its creator until now. */
+  readonly from: number;
+  /** The act that moved it, which its audit entries for the move are part of; null: not known. */
+  readonly cause: Audit.Cause | null;
 }
 
 /** PUT /creator, at the agent's object: adopt it. The adopter is the caller, named again. */
@@ -181,9 +332,50 @@ interface TreeAdopted {
   readonly chain: readonly number[];
 }
 
+/**
+ * Why a child moves to another creator: absent, its creator retired and it moves up; "reassigned", its
+ * creator handed it to another of its own agents; "passed", its creator was stopped and it moves up.
+ */
+type TreeMoveKind = "reassigned" | "passed";
+
+/** POST /tree/children/:id/reassign, at a creator: the child is to answer to `to`, another of its own. */
+interface TreeReassignBody {
+  readonly to: number;
+}
+
+/** POST /tree/children/:id/reassign's answer (202): the child, and the creator it moves to. */
+interface TreeReassigned {
+  readonly agent: number;
+  readonly to: number;
+}
+
 /** POST /tree/children, at the creator's object. */
 interface TreeChildBody {
   readonly childId: number;
+  /** The creator's personal token that made it, recorded with it; null: none did (or it moved). */
+  readonly tokenId: string | null;
+  /** The creator's grant version the child's grant was checked against (TreeMaking); absent: none was. */
+  readonly grantVersion?: number | undefined;
+  /** It moved here and now answers to this account, which tells it its grant; nothing else is recorded. */
+  readonly arrived?: true | undefined;
+}
+
+/**
+ * POST /tree/making, at the agent making another, before the child's Account exists: `childId`, the
+ * grant it's to have and the budget it's to have out of the maker's (micro-dollars; null: none).
+ */
+interface TreeMakingBody {
+  readonly childId: number;
+  readonly grant: AgentsGrant;
+  readonly budget: number | null;
+}
+
+/** POST /tree/making's answer: what the child is constructed with. */
+interface TreeMaking {
+  /** The child's chain: the maker first, up to the root. */
+  readonly chain: readonly number[];
+  /** The maker's grant version the child's grant was checked against. */
+  readonly grantVersion: number;
 }
 
 /**
@@ -209,6 +401,12 @@ interface TreeRestored {
   readonly token: Credential.TokenCreated;
 }
 
+/** POST /tokens/replace's answer: the agent, and the one token it now has, shown once. */
+interface AgentsReplaced {
+  readonly agent: AgentsKey;
+  readonly token: Credential.TokenCreated;
+}
+
 /** POST /revoke's answer: the cascade is a saga; this says it started. */
 interface TreeRevoked {
   readonly accountId: number;
@@ -220,7 +418,8 @@ const MAX_GRANT_ENTRY = 256;
 /** A path entry, in UTF-8 bytes, at most (lib's MAX_PATH; main's paths.ts). */
 const MAX_PATH = 400;
 
-const PERMISSIONS: ReadonlySet<string> = new Set(TOKEN_PERMISSIONS);
+const TOKEN_NAMES: ReadonlySet<string> = new Set(TOKEN_PERMISSIONS);
+const GRANT_NAMES: ReadonlySet<string> = new Set(GRANT_PERMISSIONS);
 
 /** Why `text` can't ride in a seal (a control character, half a surrogate pair), or null. */
 function unsealable(text: string): string | null {
@@ -293,10 +492,11 @@ function pathWhy(e: string): string | null {
   return null;
 }
 
-/** Permission names (TOKEN_PERMISSIONS) to read or write, or the refusal's words. */
+/** Permission names (a token's unless `names` says others) to read or write, or the refusal's words. */
 function readScopes(
   value: unknown,
   field: string,
+  names: ReadonlySet<string> = TOKEN_NAMES,
 ): Record<string, "read" | "write"> | string {
   const bad = field + ": permission names to read or write";
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -304,15 +504,14 @@ function readScopes(
   const levels: Record<string, "read" | "write"> = {};
   const entries: [string, unknown][] = Object.entries(value);
   for (const [name, level] of entries) {
-    if (!PERMISSIONS.has(name) || (level !== "read" && level !== "write"))
-      return bad;
+    if (!names.has(name) || (level !== "read" && level !== "write")) return bad;
     levels[name] = level;
   }
   return levels;
 }
 
 /**
- * A grant in its shape and within a token's caps (lib's MAX_GRANT_*, TOKEN_PERMISSIONS' names), or
+ * A grant in its shape and within a token's caps (lib's MAX_GRANT_*, GRANT_PERMISSIONS' names), or
  * the field that isn't; expiry in the future is the caller's to check.
  */
 function readGrant(value: unknown): AgentsGrant | string {
@@ -323,8 +522,11 @@ function readGrant(value: unknown): AgentsGrant | string {
   const refs: unknown = Reflect.get(value, "refs");
   const paths: unknown = Reflect.get(value, "paths");
   const expiresAt: unknown = Reflect.get(value, "expiresAt");
-  const levels = readScopes(scopes, "grant.scopes");
+  const makesRepos: unknown = Reflect.get(value, "makesRepos");
+  const levels = readScopes(scopes, "grant.scopes", GRANT_NAMES);
   if (typeof levels === "string") return levels;
+  if (levels["agents"] === "read")
+    return 'grant.scopes: agents is "write" (it makes agents and starts them), or left out';
   let repositories: readonly number[] | "all";
   const ids: readonly unknown[] = Array.isArray(repos) ? repos : [];
   const numbers = ids.filter(
@@ -351,12 +553,18 @@ function readGrant(value: unknown): AgentsGrant | string {
     (typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt))
   )
     return "grant.expiresAt: null or a time in ms";
+  if (makesRepos !== undefined && typeof makesRepos !== "boolean")
+    return "grant.makesRepos: true or false, or left out";
   return {
     scopes: levels,
     repos: repositories,
     refs: refList,
     paths: pathList,
     expiresAt,
+    // Left out, it's what such a grant could always do: make them with every repository and
+    // administration: write (a stored grant from before it was a choice says so too).
+    makesRepos:
+      makesRepos ?? tokenMakesRepos({ repos: repositories, scopes: levels }),
   };
 }
 
@@ -378,28 +586,44 @@ export type {
   AgentsKey as Key,
   AgentsGrant as Grant,
   AgentsGrantView as GrantView,
+  AgentsGrantAnswer as GrantAnswer,
   AgentsGrantBody as GrantBody,
   AgentsRole as Role,
   AgentsTree as Tree,
   TreeNarrowed as Narrowed,
   TreeCascade as Cascade,
   TreeStopped as Stopped,
+  TreeRetired as Retired,
   AgentsCreateBody as CreateBody,
   AgentsCreated as Created,
+  AgentsRebuildBody as RebuildBody,
+  AgentsRebuilt as Rebuilt,
   AgentsListed as Listed,
   AgentsPage as Page,
+  AgentsInTree as InTree,
+  AgentsTreePage as TreePage,
   TreeRetireBody as RetireBody,
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,
   TreeChildBody as ChildBody,
+  TreeMoveKind as MoveKind,
+  TreeRechainMove as RechainMove,
+  TreeReassignBody as ReassignBody,
+  TreeReassigned as Reassigned,
+  TreeMakingBody as MakingBody,
+  TreeMaking as Making,
+  TreeNarrowBody as NarrowBody,
   TreeRevoked as Revoked,
   TreeRestored as Restored,
+  AgentsReplaced as Replaced,
   TreeListedMark as ListedMark,
   TreeRechainBody as RechainBody,
   TreeListedMarked as ListedMarked,
 };
 export {
-  MAX_AGENTS,
+  EMPTY_GRANT,
+  ORG_NO_GRANT,
+  isEmptyGrant,
   MAX_NARROWED_SHOWN,
   decodeGrant,
   readGrant,

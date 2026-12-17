@@ -4,6 +4,7 @@
 //
 //   PUT /api/admin/repos/<owner%2Fname>/grants/<login> {role, refs?, paths?}
 //     → 200 {name, role, permission, refs, paths, restore: true}
+//   PUT … {role: null}: an agent the backup says was shut out is again → 200 {name, role: null, restore: true}
 //
 // The grant is written as the backup holds it, with no invitation: a person restored to a
 // repository they were a collaborator of, or another owner's agent, gets the grant back at once.
@@ -32,6 +33,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { parsePaths } from "@githost/repo/paths";
 import { normalizePattern, validPattern } from "@githost/repo/patterns";
 import * as TenantClient from "@githost/repo/tenant";
+import { unknownFields } from "@githost/rest/body";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { siteAdmin, type AdminCall } from "./admin-ops.ts";
 
@@ -86,7 +88,7 @@ function pathsOf(v: unknown): readonly string[] | null {
 
 async function readGrant(
   request: Request,
-): Promise<TenantClient.Reach.GrantPut> {
+): Promise<TenantClient.Reach.RestorePut> {
   let v: unknown;
   try {
     v = await request.json();
@@ -94,6 +96,15 @@ async function readGrant(
     return badRequest("body must be a JSON object");
   }
   if (!isRecord(v)) return badRequest("body must be a JSON object");
+  const unknown = unknownFields(v, ["role", "refs", "paths"]);
+  if (unknown !== undefined) return badRequest(unknown);
+  if (v["role"] === null) {
+    if (v["refs"] !== undefined || v["paths"] !== undefined)
+      return badRequest(
+        "role null shuts an agent out: it takes no refs or paths",
+      );
+    return { role: null };
+  }
   return {
     role: roleOf(v["role"]),
     refs: refsOf(v["refs"]),
@@ -150,6 +161,8 @@ async function putRestoredGrant(
         ? { id: agent.id, login: agent.owner + "/" + agent.name }
         : undefined;
   if (grantee === undefined) return notFound("no such user or agent");
+  if (grant.role === null && !isAgent)
+    return badRequest("only an agent is shut out: role can't be null");
 
   const [tenants] = await primary(directory, [
     repoTenantQuery(repo.id),
@@ -173,6 +186,8 @@ async function putRestoredGrant(
     grantee.id,
     grant,
   );
+  if (grant.role === null)
+    return Response.json({ name: grantee.login, role: null, restore: true });
   return Response.json({
     name: grantee.login,
     role: legacyRole(grant.role),

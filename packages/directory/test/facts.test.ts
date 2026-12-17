@@ -319,3 +319,34 @@ void describe("migration 0002 on a store with rows", () => {
     assert.equal(docFrequency(d1, "secret"), 0);
   });
 });
+
+void describe("a public repository's entry", () => {
+  const entry = {
+    ownerId: 5,
+    parentId: null,
+    updatedAt: 70,
+    lastPush: { accountId: 5, ref: "refs/heads/main" },
+    refs: 2,
+    openPulls: 1,
+  };
+  const stored = (d1: SqliteD1): unknown => {
+    const [r] = d1.db
+      .prepare("SELECT entry FROM repo_facts WHERE id = 10")
+      .all();
+    return r === undefined || r["entry"] === null
+      ? null
+      : JSON.parse(String(r["entry"]));
+  };
+
+  void it("is kept while public, dropped when private, and filled again when public", async () => {
+    const { d1, w } = fresh();
+    await indexFacts(w, [{ ...base, entry }]);
+    assert.deepEqual(stored(d1), entry);
+    await indexFacts(w, [{ ...base, stateV: 2, entry: { ...entry, refs: 3 } }]);
+    assert.deepEqual(stored(d1), { ...entry, refs: 3 });
+    await indexFacts(w, [{ ...base, stateV: 3, visSeq: 3, public: false }]);
+    assert.equal(stored(d1), null);
+    await indexFacts(w, [{ ...base, stateV: 4, visSeq: 4, entry }]);
+    assert.deepEqual(stored(d1), entry);
+  });
+});

@@ -69,6 +69,12 @@ interface ProtectionRef {
   readonly pattern: string;
 }
 
+/** `GET /rules`: every rule, as any reader sees them, and whether this caller may change them. */
+interface ProtectionRules {
+  readonly rules: readonly ProtectionVal[];
+  readonly actors: boolean;
+}
+
 interface ProtectionVal extends ProtectionRef {
   readonly rule: ProtectionRule;
   /** True for a protected pattern no one has configured: the migrated rule. */
@@ -153,6 +159,7 @@ function protectionSummary(v: ProtectionVal): ProtectionSummary {
 export type {
   ProtectionRef as Ref,
   ProtectionVal as Val,
+  ProtectionRules as Rules,
   ProtectionRule as Rule,
   ProtectionRuleWrite as RuleWrite,
   ProtectionReviews as Reviews,

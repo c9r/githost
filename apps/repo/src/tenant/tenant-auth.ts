@@ -52,19 +52,59 @@ function isPrincipal(access: Tenant.ContextAccess): boolean {
   );
 }
 
-/** The person whose Tenant this is, or an owner of the org whose Tenant it is. */
+/**
+ * api's S(api, admin): a site administrator, whom api has asked auth about, acting on an org's
+ * people and teams as an owner would (main counted a site administrator as every org's owner).
+ * Only the routes that list it in their table take it.
+ */
+function isSiteAdmin(access: Tenant.ContextAccess): boolean {
+  const o = access.opened;
+  return (
+    o !== undefined &&
+    o.iss === "api" &&
+    o.claims.kind === "service" &&
+    o.claims.purpose === "admin"
+  );
+}
+
+/** A change only an owner makes: an owner's own (requireOwner's write), or a site administrator's. */
+function requireOwnerOrAdmin(access: Tenant.ContextAccess): void {
+  if (!isSiteAdmin(access)) requireOwner(access, "write");
+}
+
+/** A read of the org's people and teams: anyone inside it (requireInside), or a site administrator. */
+function requireInsideOrAdmin(access: Tenant.ContextAccess): void {
+  if (!isSiteAdmin(access)) requireInside(access);
+}
+
+/**
+ * The person whose Tenant this is, or an owner of the org whose Tenant it is. A person's connector
+ * acts as them (its id is theirs), here as it already does in an org's member rows; what it may
+ * change is held apart by requireFullCredential.
+ */
 function isOwner(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
   const t = access.context.entity;
-  if (t.kind === "User") return p.kind === "user" && p.id === t.tenantId;
+  if (t.kind === "User") return p.kind !== "agent" && p.id === t.tenantId;
   return ReachSql.selectMember(access.context.sql, p.id)?.role === "owner";
 }
 
-/** The owner, or any member of the org: who may read the Tenant's people and teams. */
+/**
+ * The owner, or any member of the org: who may read the Tenant's people and teams. An agent is inside
+ * an org only as its role is judged: it, everyone in its chain and its person are each members, and
+ * its grant and token read every repository, so one narrowed to some doesn't read who's here.
+ */
 function isInside(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
   if (isOwner(access, p)) return true;
   const t = access.context.entity;
   if (t.kind === "User") return p.kind === "agent" && p.owner === t.tenantId;
-  return ReachSql.selectMember(access.context.sql, p.id) !== undefined;
+  const { sql } = access.context;
+  if (p.kind !== "agent") return ReachSql.selectMember(sql, p.id) !== undefined;
+  const owner = p.owner === null || p.owner === t.tenantId ? [] : [p.owner];
+  return (
+    [p.id, ...p.chain, ...owner].every(
+      (id) => ReachSql.selectMember(sql, id) !== undefined,
+    ) && refusalWithin(access, p, null, "metadata", "read") === null
+  );
 }
 
 /**
@@ -177,13 +217,12 @@ function rankWithin(
   opts: { readonly public: boolean; readonly direct: boolean },
 ): number {
   if (refusalWithin(access, p, repoId, "metadata", "read") !== null) return 0;
-  let rank = Number.POSITIVE_INFINITY;
-  for (const id of [p.id, ...p.chain])
-    rank = Math.min(
-      rank,
-      ReachSql.rankOn(access.context.sql, repoId, id, opts),
-    );
-  return rank;
+  return ReachSql.chainRankOn(
+    access.context.sql,
+    repoId,
+    [p.id, ...p.chain],
+    opts,
+  );
 }
 
 /**
@@ -231,6 +270,14 @@ function requireRepoAdmin(
   return requireRepoRole(access, repoId, "admin", "write");
 }
 
+/** A read of a repository's grants for its export: a repository admin's, or a site administrator's. */
+function requireRepoAdminOrSite(
+  access: Tenant.ContextAccess,
+  repoId: number,
+): void {
+  if (!isSiteAdmin(access)) requireRepoAdmin(access, repoId);
+}
+
 /** A repository maintainer or admin here by the one rule (an owner is both), or 403/404: a read of its reach. */
 function requireRepoMaintainer(
   access: Tenant.ContextAccess,
@@ -254,15 +301,12 @@ function requireRepoRole(
   const p = principalOf(access);
   requireWithin(access, p, repoId, "administration", level);
   if (isOwner(access, p)) return p;
-  let rank = Number.POSITIVE_INFINITY;
-  for (const id of [p.id, ...p.chain])
-    rank = Math.min(
-      rank,
-      ReachSql.rankOn(access.context.sql, repoId, id, {
-        public: true,
-        direct: true,
-      }),
-    );
+  const rank = ReachSql.chainRankOn(
+    access.context.sql,
+    repoId,
+    [p.id, ...p.chain],
+    { public: true, direct: true },
+  );
   if (rank === 0) return notFound();
   if (rank < ReachSql.rankOf(role))
     return forbidden(
@@ -296,15 +340,25 @@ function readerOf(access: Tenant.ContextAccess): Directory.Reader {
         sealed.token === null || sealed.token.repos === "all"
           ? null
           : sealed.token.repos,
+      tokenScopes: sealed.token?.scopes ?? null,
     };
   if (c?.kind === "service" && c.acting.kind === "for") return { kind: "all" };
   return { kind: "public" };
 }
 
-/** An agent's grant at its home: the version, and the grant (null: unrestricted). */
+/** An agent's grant at its home: the version, the grant (null: unrestricted), and its stop (null: none). */
 interface HomeGrant {
   readonly version: number;
   readonly grant: Reach.AgentGrant | null;
+  readonly stopped: Reach.AgentStop | null;
+}
+
+/** The grant of an agent homed here, from this Tenant's rows; none (or one unreadable) is 403 `no-grant`. */
+function heldGrant(context: Tenant.Context, accountId: number): HomeGrant {
+  const row = ReachSql.selectGrant(context.sql, accountId);
+  const grant = row === undefined ? undefined : storedGrant(row.limits);
+  if (row === undefined || grant === undefined) return noGrant();
+  return { version: row.version, grant, stopped: row.stopped };
 }
 
 /**
@@ -319,10 +373,7 @@ async function homeGrant(
   homeId: number,
 ): Promise<HomeGrant> {
   if (homeId === context.entity.tenantId) {
-    const row = ReachSql.selectGrant(context.sql, accountId);
-    const grant = row === undefined ? undefined : storedGrant(row.limits);
-    if (row === undefined || grant === undefined) return noGrant();
-    return { version: row.version, grant };
+    return heldGrant(context, accountId);
   }
   const home: Tenant.Ref = { tenantId: homeId };
   const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
@@ -335,7 +386,11 @@ async function homeGrant(
       home,
       accountId,
     );
-    return { version: answer.version, grant: answer.grant };
+    return {
+      version: answer.version,
+      grant: answer.grant,
+      stopped: answer.stopped,
+    };
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return noGrant();
     throw error;
@@ -345,6 +400,7 @@ async function homeGrant(
 export type { HomeGrant };
 export {
   forbidden,
+  heldGrant,
   homeGrant,
   isInside,
   rankWithin,
@@ -352,13 +408,18 @@ export {
   refusalWithin,
   isOwner,
   isPrincipal,
+  isSiteAdmin,
   notFound,
   principalOf,
   readerOf,
   requireFullCredential,
   requireInside,
+  requireInsideOrAdmin,
   requireOwnCredential,
   requireOwner,
+  requireOwnerOrAdmin,
   requireRepoAdmin,
+  requireRepoAdminOrSite,
   requireRepoMaintainer,
+  requireWithin,
 };

@@ -1,6 +1,7 @@
 // The signin aspect's typed service routes (backend-service), under /service/signin: what the
 // sign-in page shows, the administrators' settings, invitations, and a person's linked identities.
-// The fronts call them with a service claim naming the person (`for`); an administrator's route
+// The fronts call them with a service claim for the person (`for` them, or `on` their seal:
+// route-guard's personActedFor); an administrator's route
 // asks that person's own Account whether they're one (the seal never says), then reads or writes D1.
 import * as BillingStripe from "../billing/billing-stripe.ts";
 import * as PlanConfig from "../plan/plan-config.ts";
@@ -11,7 +12,11 @@ import { HttpError } from "@githost/lib/http-error";
 import * as AccountClient from "../account/account-client.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import type { Env } from "../cloudflare.ts";
-import type { Caller } from "../route-guard.ts";
+import {
+  personActedFor,
+  requireSignedInFor,
+  type Caller,
+} from "../route-guard.ts";
 import type * as Service from "../service/service.ts";
 import { signService } from "../sign.ts";
 import { randomToken, sha256b64url } from "./seal.ts";
@@ -45,12 +50,10 @@ function enabledIssuers(
 
 /** The person a service claim acts for: 403 when it names none. */
 function forOf(caller: Caller): number {
-  if (caller.kind !== "claims")
+  const id = personActedFor(caller);
+  if (id === undefined)
     throw new HttpError({ status: 403, message: "Forbidden" });
-  const { claims } = caller.opened;
-  if (claims.kind !== "service" || claims.acting.kind !== "for")
-    throw new HttpError({ status: 403, message: "Forbidden" });
-  return claims.acting.id;
+  return id;
 }
 
 /** The person the claim acts for, when they're a site administrator; 403 otherwise (1 subrequest). */
@@ -127,9 +130,10 @@ async function putSettings(
   request: Request,
 ): Promise<Response> {
   await requireSiteAdmin(access);
-  const policy = SignInOps.parsePolicy(await AccountOps.readJson(request));
-  await SignInOps.setPolicy(reads(access.env.signin), policy);
-  return AccountOps.json(policy);
+  const change = SignInOps.parsePolicy(await AccountOps.readJson(request));
+  return AccountOps.json(
+    await SignInOps.setPolicy(reads(access.env.signin), change),
+  );
 }
 
 /** PUT /service/signin/instance: name the instance. */
@@ -151,12 +155,7 @@ async function postInvite(
   const admin = await requireSiteAdmin(access);
   const body = SignInOps.parseInviteBody(await AccountOps.readJson(request));
   return AccountOps.json(
-    await SignInOps.invite(
-      reads(access.env.signin),
-      body.email,
-      admin,
-      Date.now(),
-    ),
+    await SignInOps.invite(reads(access.env.signin), body, admin, Date.now()),
     201,
   );
 }
@@ -200,12 +199,18 @@ async function personByLogin(
 
 /**
  * POST /service/signin/links: a one-time sign-in link for an existing person, replacing any they
- * had. The code is the link's only secret: in the URL answered once, kept only as its hash.
+ * had. The code is the link's only secret: in the URL answered once, kept only as its hash. Whoever
+ * opens it is that person from then on, so it takes a session the administrator signed in to: a
+ * leaked token of theirs would otherwise be everyone, for good.
  */
 async function postLink(
   access: SignInAccess,
   request: Request,
 ): Promise<Response> {
+  requireSignedInFor(
+    access.caller,
+    "A sign-in link is made in a session you signed in to.",
+  );
   const admin = await requireSiteAdmin(access);
   const body = SignInOps.parseLinkBody(await AccountOps.readJson(request));
   const person = await personByLogin(access, body.login);
@@ -245,6 +250,53 @@ async function deleteLink(
   return new Response(null, { status: 204 });
 }
 
+/**
+ * POST /service/signin/accounts/:login/identities: a site administrator restores a person's
+ * identity from a backup (scripts/backup.ts), as it was linked: they sign in through their
+ * provider as before, with no token or session carried over. 404 for no such person; 409 when the
+ * identity signs in as someone else here, or the person has as many as they may. Administrators
+ * (1), the person in the directory (1), signin (1).
+ */
+async function postAccountIdentity(
+  access: SignInAccess,
+  login: string,
+  request: Request,
+): Promise<Response> {
+  await requireSiteAdmin(access);
+  const body = SignInOps.parseIdentityRestoreBody(
+    await AccountOps.readJson(request),
+  );
+  const person = await personByLogin(access, login);
+  const now = Date.now();
+  const refused = await SignInOps.linkAs(reads(access.env.signin), {
+    provider: body.provider,
+    issuer: body.issuer,
+    subject: body.subject,
+    accountId: person.id,
+    email: body.email,
+    createdAt: body.createdAt ?? now,
+    lastUsedAt: body.lastUsedAt ?? null,
+  });
+  if (refused === "linked_other")
+    throw new HttpError({
+      status: 409,
+      type: "linked_other",
+      message: "That identity signs in as another account here",
+    });
+  if (refused === "linked_full")
+    throw new HttpError({
+      status: 409,
+      type: "linked_full",
+      message: "That person has as many linked identities as they may",
+    });
+  const answer: Service.IdentityRestored = {
+    provider: body.provider,
+    subject: body.subject,
+    status: refused === null ? "linked" : "already",
+  };
+  return AccountOps.json(answer, refused === null ? 201 : 200);
+}
+
 /** GET /service/signin/identities: the person's linked identities. */
 async function getIdentities(access: SignInAccess): Promise<Response> {
   const accountId = forOf(access.caller);
@@ -257,13 +309,35 @@ async function getIdentities(access: SignInAccess): Promise<Response> {
   return AccountOps.json(answer);
 }
 
-/** DELETE /service/signin/identities/:provider/:subject: unlink one, never the last way in. */
+/** GET /service/signin/accounts/:login/identities: a person's, for an administrator. */
+async function getIdentitiesOf(
+  access: SignInAccess,
+  login: string,
+): Promise<Response> {
+  await requireSiteAdmin(access);
+  const person = await personByLogin(access, login);
+  const answer: Service.IdentityList = {
+    identities: await SignInOps.identitiesOf(
+      reads(access.env.signin),
+      person.id,
+    ),
+  };
+  return AccountOps.json(answer);
+}
+
+/**
+ * DELETE /service/signin/identities/:provider/:subject: unlink one, never the last way in, in a
+ * session the person signed in to: a leaked token mustn't take away how they get back in.
+ */
 async function deleteIdentity(
   access: SignInAccess,
   provider: string,
   subject: string,
 ): Promise<Response> {
-  const accountId = forOf(access.caller);
+  const accountId = requireSignedInFor(
+    access.caller,
+    "Unlinking a sign-in method takes a session you signed in to: sign out, then sign in with a provider.",
+  );
   try {
     await SignInOps.unlink(
       reads(access.env.signin),
@@ -287,12 +361,14 @@ async function deleteIdentity(
 export type { SignInAccess };
 export {
   deleteIdentity,
+  postAccountIdentity,
   deleteInvite,
   deleteLink,
   getSiteAdmin,
   postLink,
   enabledIssuers,
   getIdentities,
+  getIdentitiesOf,
   getInfo,
   getSettings,
   postInvite,

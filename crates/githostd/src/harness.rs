@@ -4,8 +4,10 @@
 //! the runner starts, wakes, stops and lists, and doesn't supervise.
 
 use serde::Deserialize;
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 pub type Res<T> = Result<T, String>;
@@ -65,17 +67,34 @@ impl Row {
         }
     }
 
-    /// The harness says the session isn't in a turn: not `working`, not `busy`. (Mid-turn,
-    /// even on a long tool call, it's working.)
-    pub fn idle(&self) -> bool {
-        self.state.as_deref() != Some("working") && self.status.as_deref() != Some("busy")
+    /// Whether the session, its transcript quiet for `quiet` seconds, may be put to sleep after
+    /// `after` of them. Never in a turn: even on a long tool call the harness says `busy` or
+    /// `working`.
+    ///
+    /// `status` is the harness's own fact. `state` is a model's reading of the last thing the
+    /// session said, and `working` there can mean it's waiting on something it started (a build, a
+    /// timer), which sleep would end, or that the reading failed. So that holds sleep off for
+    /// `WAITING_SECS` and no longer: a session nobody can wake from outside would keep its
+    /// container, and its cost, for good.
+    pub fn may_sleep(&self, quiet: i64, after: i64) -> bool {
+        match (self.status.as_deref(), self.state.as_deref()) {
+            (Some("busy"), _) => false,
+            (Some("idle"), Some("working")) => quiet >= after.max(WAITING_SECS),
+            (_, Some("working")) => false,
+            _ => quiet >= after,
+        }
     }
 }
+
+/// How long a session that isn't in a turn, but is read as still waiting on something, is left up.
+const WAITING_SECS: i64 = 30 * 60;
 
 pub struct Claude {
     pub program: String,
     pub plugin_dir: Option<PathBuf>,
     pub permission_mode: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub resume_repeats_flags: bool,
     pub setting_sources: Option<String>,
     pub strict_mcp: bool,
@@ -99,19 +118,43 @@ pub(crate) fn run(
         c.current_dir(d);
     }
     let mut child = c.spawn().map_err(|e| format!("{program}: {e}"))?;
-    // Read both pipes on threads so a chatty child can't block on a full pipe.
-    let mut out = child.stdout.take().unwrap();
-    let mut err = child.stderr.take().unwrap();
-    let to = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = std::io::Read::read_to_string(&mut out, &mut s);
-        s
-    });
-    let te = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = std::io::Read::read_to_string(&mut err, &mut s);
-        s
-    });
+    // Read both pipes on threads so a chatty child can't block on a full pipe. What they read is
+    // shared as it comes: a process the child leaves behind (Claude Code's daemon, or one it
+    // starts) can hold the pipes open for ever, and its end must never wait on that.
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let err = Arc::new(Mutex::new(Vec::new()));
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    for (pipe, into) in [
+        (
+            child
+                .stdout
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+            out.clone(),
+        ),
+        (
+            child
+                .stderr
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+            err.clone(),
+        ),
+    ] {
+        let done = done_tx.clone();
+        std::thread::spawn(move || {
+            if let Some(mut pipe) = pipe {
+                let mut buf = [0u8; 8192];
+                while let Ok(n) = pipe.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    into.lock().unwrap().extend_from_slice(&buf[..n]);
+                }
+            }
+            let _ = done.send(());
+        });
+    }
+    drop(done_tx);
     let deadline = Instant::now() + timeout;
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
@@ -128,12 +171,23 @@ pub(crate) fn run(
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    Ok((
-        status.code().unwrap_or(-1),
-        to.join().unwrap_or_default(),
-        te.join().unwrap_or_default(),
-    ))
+    // It has exited: what it wrote is in the pipes. Both readers finish at once unless something
+    // it left running still holds them; then what was read by now is the answer.
+    let pipes_by = Instant::now() + PIPES_AFTER_EXIT;
+    for _ in 0..2 {
+        if done_rx
+            .recv_timeout(pipes_by.saturating_duration_since(Instant::now()))
+            .is_err()
+        {
+            break;
+        }
+    }
+    let text = |b: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&b.lock().unwrap()).into_owned();
+    Ok((status.code().unwrap_or(-1), text(&out), text(&err)))
 }
+
+/// How long a finished child's pipes are read for: a process it left running may hold them open.
+const PIPES_AFTER_EXIT: Duration = Duration::from_secs(3);
 
 impl Claude {
     /// Flags that Claude Code doesn't restore on a plain resume.
@@ -169,6 +223,13 @@ impl Claude {
         ];
         if let Some(m) = &self.permission_mode {
             args.extend(["--permission-mode".into(), m.clone()]);
+        }
+        // Like the rest, kept by Claude Code and used again at each resume.
+        if let Some(m) = &self.model {
+            args.extend(["--model".into(), m.clone()]);
+        }
+        if let Some(e) = &self.effort {
+            args.extend(["--effort".into(), e.clone()]);
         }
         args.extend(self.config_flags(l));
         let (code, out, err) = run(
@@ -262,8 +323,34 @@ impl Claude {
             .lines()
             .find(|x| x.contains("backgrounded"))
             .and_then(|x| x.split('·').nth(1))
+            // "b87ea46e (idle — send a prompt to start)" when it has nothing to do yet.
+            .and_then(|x| x.split_whitespace().next())
         {
-            next.id = s.trim().to_string();
+            next.id = s.to_string();
+        }
+        // A session's short id begins its long one. Another is a copy of the conversation, which
+        // Claude Code 2.1.348 makes whenever a resume is given its flags again, saying nothing. With
+        // githost's flags it's the session from here on. Without them, it's one nobody would watch.
+        if !next.id.is_empty()
+            && !next.session_id.starts_with(&next.id)
+            && self.resume_repeats_flags
+        {
+            let rows = self.list(&l.env).unwrap_or_default();
+            if let Some(sid) = rows
+                .iter()
+                .find(|r| r.id.as_deref() == Some(next.id.as_str()))
+                .and_then(|r| r.session_id.clone())
+            {
+                next.session_id = sid;
+            }
+        }
+        if !next.id.is_empty() && !next.session_id.starts_with(&next.id) {
+            let _ = self.stop(&next, &l.env);
+            return Err(format!(
+                "Claude Code opened a copy of the conversation ({}) instead of going on with it: {}",
+                next.id,
+                last_lines(&out, &err)
+            ));
         }
         Ok(next)
     }
@@ -307,4 +394,51 @@ fn last_lines(a: &str, b: &str) -> String {
     let s = if a.trim().is_empty() { b } else { a };
     let lines: Vec<&str> = s.trim().lines().collect();
     lines[lines.len().saturating_sub(3)..].join(" / ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `claude --bg` exits at once, and what it started may hold its output open for as long as
+    /// the container lives: a start on githost.ai waited on that for ever, its session "starting".
+    #[test]
+    fn a_child_that_leaves_its_pipes_held_is_answered_when_it_exits() {
+        let began = Instant::now();
+        let (code, out, _) = run(
+            "/bin/sh",
+            &[
+                "-c".into(),
+                "echo backgrounded; (sleep 60 &) ; exit 0".into(),
+            ],
+            None,
+            &[("PATH".into(), "/usr/bin:/bin".into())],
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "backgrounded");
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "waited {:?} on a pipe its grandchild held",
+            began.elapsed()
+        );
+    }
+
+    fn row(status: Option<&str>, state: Option<&str>) -> Row {
+        serde_json::from_value(serde_json::json!({ "status": status, "state": state })).unwrap()
+    }
+
+    #[test]
+    fn sleeps_when_quiet_and_never_in_a_turn() {
+        assert!(row(Some("idle"), Some("done")).may_sleep(120, 120));
+        assert!(!row(Some("idle"), Some("done")).may_sleep(119, 120));
+        assert!(row(None, Some("done")).may_sleep(120, 120));
+        assert!(!row(Some("busy"), Some("working")).may_sleep(100_000, 120));
+        assert!(!row(Some("busy"), Some("done")).may_sleep(100_000, 120));
+        assert!(!row(None, Some("working")).may_sleep(100_000, 120));
+        // Out of a turn, but read as still working: left for a while, not for good.
+        assert!(!row(Some("idle"), Some("working")).may_sleep(WAITING_SECS - 1, 120));
+        assert!(row(Some("idle"), Some("working")).may_sleep(WAITING_SECS, 120));
+    }
 }

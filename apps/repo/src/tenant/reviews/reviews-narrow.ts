@@ -1,6 +1,7 @@
 // What an issue and pull request search narrows a reviews read to beyond the list's own filters:
 // those of main's search qualifiers the Tenant's reviews table answers exactly (author:, assignee:
 // and no:assignee, review-requested:, mentions:, commenter:, involves:, label: and no:label,
+// parent-issue: and type: (an issue type's name),
 // is:merged and is:unmerged, draft:, comments:, and updated:, created:, closed: and merged:), and
 // whether to count the matches. One wire form
 // for every hop (web's read, the merged reads' sources, the Tenant's pull): query parameters,
@@ -20,6 +21,11 @@ const NARROW_KEYS = [
   "involvesId",
   "labels",
   "noLabel",
+  "parent",
+  "type",
+  "hasParent",
+  "typed",
+  "subIssues",
   "merged",
   "draft",
   "comments",
@@ -47,6 +53,11 @@ function narrowParams(
         ? null
         : JSON.stringify(n.labels),
     noLabel: n.noLabel === true ? "true" : null,
+    parent: n.parent ?? null,
+    type: n.type ?? null,
+    hasParent: n.hasParent === undefined ? null : String(n.hasParent),
+    typed: n.typed === undefined ? null : String(n.typed),
+    subIssues: n.subIssues === undefined ? null : String(n.subIssues),
     merged: n.merged === undefined ? null : String(n.merged),
     draft: n.draft === undefined ? null : String(n.draft),
     comments: n.comments === undefined ? null : rangeText(n.comments),
@@ -77,6 +88,13 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
   const involvesId = idOf(params, "involvesId");
   const labels = labelsOf(params);
   const noLabel = boolOf(params, "noLabel");
+  const parent = idOf(params, "parent");
+  const type = params.get("type") ?? undefined;
+  if (type !== undefined && (type === "" || type.length > 64))
+    contract("type must be an issue type's name");
+  const hasParent = boolOf(params, "hasParent");
+  const typed = boolOf(params, "typed");
+  const subIssues = boolOf(params, "subIssues");
   const merged = boolOf(params, "merged");
   const draft = boolOf(params, "draft");
   const comments = rangeOf(params, "comments");
@@ -96,6 +114,11 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
     ...(involvesId === undefined ? {} : { involvesId }),
     ...(labels === undefined ? {} : { labels }),
     ...(noLabel === true ? { noLabel } : {}),
+    ...(parent === undefined ? {} : { parent }),
+    ...(type === undefined ? {} : { type }),
+    ...(hasParent === undefined ? {} : { hasParent }),
+    ...(typed === undefined ? {} : { typed }),
+    ...(subIssues === undefined ? {} : { subIssues }),
     ...(merged === undefined ? {} : { merged }),
     ...(draft === undefined ? {} : { draft }),
     ...(comments === undefined ? {} : { comments }),
@@ -119,6 +142,11 @@ function narrows(n: Reviews.Narrow): boolean {
     n.involvesId !== undefined ||
     (n.labels !== undefined && n.labels.length > 0) ||
     n.noLabel === true ||
+    n.parent !== undefined ||
+    n.type !== undefined ||
+    n.hasParent !== undefined ||
+    n.typed !== undefined ||
+    n.subIssues !== undefined ||
     n.merged !== undefined ||
     n.draft !== undefined ||
     n.comments !== undefined ||

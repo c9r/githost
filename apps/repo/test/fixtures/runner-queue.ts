@@ -20,16 +20,22 @@ const runnerVal: RunnerQueue.Val = {
   name: "studio",
   kind: "local",
   capacity: 2,
+  agentId: null,
   createdAt: 0,
   revokedAt: null,
   seenAt: null,
+  askedAt: null,
   diskFree: null,
+  budgets: null,
+  size: null,
+  image: null,
 };
 
 const agent: RunnerQueue.JobAgent = {
   login: "mona-agent",
   name: "mona-agent",
   email: "mona-agent@agents.githost.test",
+  budget: false,
 };
 
 const wakeSpec: RunnerQueue.JobSpec = {
@@ -87,7 +93,9 @@ const RUNNER_QUEUE_FIXTURES = {
       ],
       folders: [],
       jobs: [],
+      openJobs: 0,
       jobsPrunedBefore: null,
+      askedAt: null,
     },
     match: ["sessions", "jobsPrunedBefore"],
   } satisfies Fixture<null, RunnerQueue.ViewAnswer>,
@@ -210,11 +218,24 @@ const RUNNER_QUEUE_FIXTURES = {
         { session: "s-x", agent: "mona-agent", state: "running" },
       ],
       folders: [{ agent: "mona-agent", bytes: 1024 }],
+      budgets: true,
     },
     status: 200,
     answer: { stop: [], unknown: ["s-x"] },
     match: ["stop", "unknown"],
   } satisfies Fixture<RunnerQueue.Report, RunnerQueue.ReportAnswer>,
+  theContainerEnded: {
+    name: "the engine says the container ended",
+    method: "POST",
+    route: "/ended",
+    path: "/ended",
+    object: queue,
+    caller: seal,
+    body: { cut: "its container stopped" },
+    status: 204,
+    answer: null,
+    match: [],
+  } satisfies Fixture<RunnerQueue.EndedBody, null>,
   theOwnerRevokesTheRunner: {
     name: "the owner revokes the runner",
     method: "POST",

@@ -1,6 +1,7 @@
 // The web Worker's resources (config/resources.ts; program design/secrets.md, "Each Worker's list").
 import {
   anonLimiter,
+  rawLimiter,
   NONE,
   VERIFY_VARS,
   type ResourcesOf,
@@ -21,8 +22,9 @@ export const resources: ResourcesOf = (mode) => ({
     { owner: "repo", kind: "d1", binding: "directory" },
     { owner: "repo", kind: "d1", binding: "facts" },
   ],
-  ratelimits: [anonLimiter(mode)],
+  ratelimits: [anonLimiter(mode), rawLimiter(mode)],
   secrets: ["SERVICE_KEYS", "IMAGE_PROXY_KEYS"],
+  required: ["SERVICE_KEYS", "IMAGE_PROXY_KEYS"],
   // Its route table's largest bound (src/routes.ts): a page's Budget.
   subrequests: webMaxSubrequests(),
   vars: {

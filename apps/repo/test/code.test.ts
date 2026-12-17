@@ -3,6 +3,8 @@
 // RepoDomain, which authorizes the reader, resolves refs by name, fills in Repo state and calls
 // the engine under a code grant (a fake on its port, recording each call); for a blob it plans
 // the call and RepoService makes it (a fake on the service's port).
+import { actOf } from "./fixtures/acts.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type {
@@ -15,6 +17,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type {
   CodeAction,
   CodeActions,
+  CodeGranted,
   CodeRequest,
   CodeResult,
   Granted,
@@ -27,18 +30,25 @@ import {
 } from "@githost/lib/claims";
 import { codeClient } from "../src/code/code-client.ts";
 import { MAX_TIPS } from "../src/code/code-ops.ts";
+import * as ForksSql from "../src/forks/forks-sql.ts";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import type { CodeBytes, SurfaceAccess } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
+import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { handleRepoService } from "../src/service.ts";
 import { addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
+import { unusedForks } from "./fixtures/forks-port.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { testSeal } from "./seal.ts";
+
+/** Whatever packs the fixture lists: what a check is made against, beside the ids it names. */
+const ANY_KEYS: unknown = expect.any(Array);
 
 const MAIN = "2".repeat(40);
 const DEV = "3".repeat(40);
@@ -52,6 +62,7 @@ const OWNER: Principal = {
   owner: null,
   chain: [],
   token: null,
+  credential: { kind: "signed-in" },
   session: null,
   grantVersion: null,
 };
@@ -64,7 +75,7 @@ function stub(repoId: number): DurableObjectStub<RepoDomain> {
 
 /** The engine's JSON calls from the Domain, and what it answers each action. */
 interface DomainCall {
-  readonly granted: Granted;
+  readonly granted: CodeGranted;
   readonly action: CodeAction;
   readonly params: Engine.Params;
 }
@@ -88,11 +99,16 @@ async function repository(
     instance.ports = {
       ...instance.portsOf(),
       engine: {
-        code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
+        code<T>(
+          granted: CodeGranted,
+          action: CodeAction,
+          params: Engine.Params,
+        ) {
           calls.push({ granted, action, params });
           // The fake's answers are the engine's JSON, which the caller types.
           return Promise.resolve(answering(action, params) as Engine.Answer<T>);
         },
+        receiveNothing: () => Promise.reject(new Error("not a code read")),
         listPacks: () => Promise.reject(new Error("not a code read")),
         deletePacks: () => Promise.reject(new Error("not a code read")),
         putPack: () => Promise.reject(new Error("not a code read")),
@@ -101,6 +117,7 @@ async function repository(
         adopt: () => Promise.reject(new Error("not a code read")),
         searchCode: () => Promise.reject(new Error("not a code read")),
         logRange: () => Promise.reject(new Error("not a code read")),
+        logParts: () => Promise.reject(new Error("not a code read")),
         deleteLogs: () => Promise.reject(new Error("not a code read")),
       },
     };
@@ -136,7 +153,7 @@ async function repository(
           oid,
           peeled,
         );
-      PacksSql.insert(
+      listPack(
         sql,
         {
           key: `r${String(repoId)}/1700000000001-p1.pack`,
@@ -147,10 +164,9 @@ async function repository(
           cut: null,
           merged: null,
         },
-        null,
         1,
       );
-      ProtectionSql.put(sql, "main", null, 11, 1);
+      Rules.put(sql, "main", null, 11, 1);
     },
   );
   return calls;
@@ -183,6 +199,7 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
   return {
     domain: {
       receivePack: unused,
+      follow: async () => "unknown" as const,
       uploadPack: unused,
       importPack: unused,
       code: (_, req): Promise<CodeResult> => {
@@ -205,6 +222,10 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
       },
     },
     service: { concat: unused },
+    reader: {
+      follow: async () => "unknown" as const,
+      uploadPack: () => Promise.reject(new Error("not a reader call")),
+    },
   };
 }
 
@@ -268,6 +289,71 @@ describe("RepoService /code", () => {
   beforeAll(async () => {
     owner = await surfaceClaim(true);
     stranger = await surfaceClaim(false);
+  });
+
+  it("grants a code read its hidden packs as lazy, and none once a ref's move may reach them", async () => {
+    const calls = await repository(3191, "lazy", "private", REFS, () => ({
+      ok: true,
+      value: {
+        commit: MAIN,
+        path: "",
+        entries: [],
+        truncated: false,
+        total: 0,
+      },
+    }));
+    const visible = "r3191/1700000000001-p1.pack";
+    const hidden = "r3191/1700000000002-p2.pack";
+    await runInDurableObject(
+      stub(3191),
+      (_: RepoDomain, state: DurableObjectState) => {
+        listPack(
+          state.storage.sql,
+          {
+            key: hidden,
+            objects: 20,
+            bytes: 2000,
+            duplicates: 0,
+            agent: "acme",
+            cut: null,
+            merged: null,
+            hidden: true,
+          },
+          2,
+        );
+      },
+    );
+    // Each read at its own path: the code cache would answer a second read of the same.
+    const read = async (path: string): Promise<DomainCall> => {
+      calls.length = 0;
+      await codeClient.read(access(owner, serviceEngine([])), {
+        repo: { owner: "acme", name: "lazy" },
+        action: "tree",
+        params: { path },
+      });
+      const [call] = calls;
+      if (call === undefined) throw new Error("no code call");
+      return call;
+    };
+    // Every live pack is granted; the hidden one is filled only if the read names what it alone holds.
+    const first = await read("lazy-first");
+    expect(first.granted.scope.keys).toEqual([visible, hidden]);
+    expect(first.granted.lazy).toEqual([hidden]);
+    // An API write (a web commit, a merge, a revert) moves a ref through applyRefs, which marks the
+    // hidden packs: the new tip may reach into one, so a cold read fills them all again.
+    await runInDurableObject(
+      stub(3191),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ReclaimOps.noteHidden(
+          state.storage.sql,
+          { kept: false, moved: true },
+          Date.now(),
+        );
+      },
+    );
+    const moved = await read("lazy-moved");
+    expect(moved.granted.scope.keys).toEqual([visible, hidden]);
+    expect(moved.granted.lazy).toEqual([]);
   });
 
   it("answers tree at HEAD's branch under a code grant for the reader", async () => {
@@ -351,6 +437,7 @@ describe("RepoService /code", () => {
             author: { name: "A", email: "a@example.com", at: 1 },
             committer: { name: "A", email: "a@example.com", at: 1 },
             message: "m",
+            tree: "9".repeat(40),
             pushedBy: null,
             provenance: {
               pushed_by: null,
@@ -480,8 +567,6 @@ describe("RepoService /code", () => {
           act: actOf(2 ** 40 + 1, 11, { login: "acme/scout" }),
           reason: "push",
           session: "https://example.com/s/0",
-          chain: [11],
-          login: "acme/scout",
         },
         7,
         5_000,
@@ -504,6 +589,7 @@ describe("RepoService /code", () => {
           author: { name: "A", email: "a@example.com", at: 1 },
           committer: { name: "A", email: "a@example.com", at: 1 },
           message: "m",
+          tree: "9".repeat(40),
           pushedBy: { agent: "acme/scout", at: 5_000, seq: 7, ref: null },
           provenance: {
             pushed_by: {
@@ -589,6 +675,54 @@ describe("RepoService /code", () => {
       value: { message: "repository is empty" },
     });
     expect(empty).toEqual([]);
+  });
+
+  it("says 404 for an object the caller named that's gone, and 502 for one a ref still names", async () => {
+    const gone = "5".repeat(40);
+    const absent = (id: string): string =>
+      `An object with id ${id} could not be found`;
+    await repository(3990, "gone", "public", REFS, (action, params) => {
+      const id = Object.values(params).find((v) => v === gone || v === MAIN);
+      throw new HttpError({
+        status: 502,
+        type: "engine",
+        message: `engine: ${action}: ${absent(String(id))}`,
+      });
+    });
+    const engine = serviceEngine([]);
+    const a = access(stranger, {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        code: (_, req): Promise<CodeResult> =>
+          Promise.resolve({
+            kind: "json",
+            status: 500,
+            value: { error: absent(String(req.params.commit)) },
+          }),
+      },
+    });
+    const repo = { owner: "acme", name: "gone" };
+    const told = {
+      ok: false,
+      status: 404,
+      value: {
+        message: `no object ${gone} in this repository: it was never pushed here, or it's gone`,
+      },
+    };
+    const contents = (ref: string) =>
+      codeClient.read(a, { repo, action: "contents", params: { ref } });
+    const blob = (ref: string) =>
+      codeClient.stream(a, {
+        repo,
+        action: "blob",
+        params: { ref, path: "a.txt" },
+      });
+    expect(await contents(gone)).toEqual(told);
+    expect(await blob(gone)).toEqual(told);
+    // The repository's own tip missing is its fault, never "not found".
+    await expect(contents("main")).rejects.toMatchObject({ status: 502 });
+    await expect(blob("main")).rejects.toMatchObject({ status: 502 });
   });
 
   it("refuses a stranger a private repository, and anyone a missing one", async () => {
@@ -745,6 +879,274 @@ describe("RepoService /code", () => {
     ]);
   });
 
+  it("answers contents at a ref, at most CONTENTS_DIR_MAX entries, and git/trees by a tree's id or a ref's commit", async () => {
+    const calls = await repository(
+      3130,
+      "contents",
+      "private",
+      REFS,
+      (action) => ({
+        ok: true,
+        value:
+          action === "contents"
+            ? {
+                type: "dir",
+                name: "",
+                path: "docs",
+                oid: "d".repeat(40),
+                entries: [],
+                truncated: false,
+                total: 0,
+              }
+            : { sha: "d".repeat(40), url: "u", tree: [], truncated: false },
+      }),
+    );
+    const a = access(owner, serviceEngine([]));
+    const repo = { owner: "acme", name: "contents" };
+    const listed = await codeClient.read(a, {
+      repo,
+      action: "contents",
+      params: { ref: "dev", path: "docs", limit: 5000 },
+    });
+    expect(listed).toMatchObject({
+      ok: true,
+      value: { type: "dir", ref: "refs/heads/dev", commit: DEV },
+    });
+    await codeClient.read(a, {
+      repo,
+      action: "gitTree",
+      params: { sha: "d".repeat(40), recursive: true, api: "https://h/api" },
+    });
+    await codeClient.read(a, {
+      repo,
+      action: "gitTree",
+      params: { sha: "dev", api: "https://h/api" },
+    });
+    expect(calls.map((c) => [c.action, c.params])).toEqual([
+      ["contents", { commit: DEV, path: "docs", limit: 1000 }],
+      [
+        "object",
+        {
+          oid: "d".repeat(40),
+          kind: "tree",
+          recursive: true,
+          api: "https://h/api",
+          // A tree by its id: checked. A ref's commit isn't.
+          readable: {
+            reach: null,
+            fresh: ANY_KEYS,
+            ids: ["d".repeat(40)],
+          },
+        },
+      ],
+      [
+        "object",
+        { oid: DEV, kind: "tree", recursive: false, api: "https://h/api" },
+      ],
+    ]);
+  });
+
+  it("answers several files' text at a ref in one engine read, and refuses a list it can't send", async () => {
+    const calls = await repository(3140, "blobs", "private", REFS, () => ({
+      ok: true,
+      value: { files: [{ path: "a.md", oid: "b".repeat(40), text: "hi" }] },
+    }));
+    const a = access(owner, serviceEngine([]));
+    const repo = { owner: "acme", name: "blobs" };
+    const read = (params: { commit: string; paths: string[] }) =>
+      codeClient.read(a, { repo, action: "blobs", params });
+    expect(
+      await read({ commit: "dev", paths: ["a.md", "a.md", "b.md"] }),
+    ).toMatchObject({
+      ok: true,
+      value: { files: [{ path: "a.md", text: "hi" }] },
+    });
+    // Each path once, at the ref's commit.
+    expect(calls.map((c) => [c.action, c.params])).toEqual([
+      ["blobs", { commit: DEV, paths: ["a.md", "b.md"] }],
+    ]);
+    for (const paths of [
+      [],
+      [""],
+      Array.from({ length: 101 }, (_, i) => String(i)),
+    ])
+      expect(await read({ commit: "dev", paths })).toMatchObject({
+        ok: false,
+        status: 400,
+      });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("reads HEAD as the default branch wherever a ref is taken, as git and GitHub do", async () => {
+    const calls = await repository(3131, "head", "public", REFS, () => ({
+      ok: true,
+      value: {
+        type: "dir",
+        name: "",
+        path: "",
+        oid: "d".repeat(40),
+        entries: [],
+        truncated: false,
+        total: 0,
+      },
+    }));
+    const listed = await codeClient.read(access(owner, serviceEngine([])), {
+      repo: { owner: "acme", name: "head" },
+      action: "contents",
+      params: { ref: "HEAD", path: "" },
+    });
+    expect(listed).toMatchObject({
+      ok: true,
+      value: { ref: "refs/heads/main", commit: MAIN },
+    });
+    expect(calls.map((c) => c.params["commit"])).toEqual([MAIN]);
+  });
+
+  it("reads a pull request's head as refs/pull/<n>/head, as git fetch and GitHub name it", async () => {
+    const calls = await repository(3132, "pullhead", "public", REFS, () => ({
+      ok: true,
+      value: {
+        type: "dir",
+        name: "",
+        path: "",
+        oid: "d".repeat(40),
+        entries: [],
+        truncated: false,
+        total: 0,
+      },
+    }));
+    const HEAD7 = "e".repeat(40);
+    // #7's head is here; #8's is in a fork, whose objects this repository doesn't hold.
+    await runInDurableObject(
+      stub(3132),
+      (_: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        for (const [n, headRepo] of [
+          [7, 3132],
+          [8, 9999],
+        ]) {
+          sql.exec(
+            "INSERT INTO issue_numbers (number, kind, at) VALUES (?, 'pull', 1)",
+            n,
+          );
+          sql.exec(
+            "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (?, 1, 't', 11, 'owner', 'open', 1, 1)",
+            n,
+          );
+          sql.exec(
+            "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, act) VALUES (?, 'dev', ?, ?, 'main', ?, 0)",
+            n,
+            HEAD7,
+            headRepo,
+            MAIN,
+          );
+        }
+      },
+    );
+    const read = (ref: string) =>
+      codeClient.read(access(owner, serviceEngine([])), {
+        repo: { owner: "acme", name: "pullhead" },
+        action: "contents",
+        params: { ref, path: "" },
+      });
+    expect(await read("refs/pull/7/head")).toMatchObject({
+      ok: true,
+      value: { ref: "refs/pull/7/head", commit: HEAD7 },
+    });
+    expect(calls.map((c) => c.params["commit"])).toEqual([HEAD7]);
+    expect(await read("refs/pull/8/head")).toMatchObject({
+      ok: false,
+      status: 404,
+    });
+  });
+
+  it("tells what the code index holds from its own manifest: nothing before the first build, then its sums", async () => {
+    await repository(3133, "indexed", "public", REFS, () => {
+      throw new Error("the index's status needs no engine");
+    });
+    const status = () =>
+      codeClient.read(access(stranger, serviceEngine([])), {
+        repo: { owner: "acme", name: "indexed" },
+        action: "searchIndex",
+        params: {},
+      });
+    expect(await status()).toEqual({
+      ok: true,
+      value: {
+        indexed: null,
+        updatedAt: null,
+        segments: 0,
+        documents: 0,
+        bytes: 0,
+        stats: null,
+      },
+    });
+    await runInDurableObject(
+      stub(3133),
+      (_: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO code_index (id, indexed, segments, updated_at, stats) VALUES (1, ?, ?, ?, ?)",
+          MAIN,
+          JSON.stringify([
+            { key: "a", docs: 3, bytes: 100 },
+            { key: "b", docs: 2, bytes: 50 },
+          ]),
+          1_700_000_000_000,
+          JSON.stringify({ files: 5 }),
+        );
+      },
+    );
+    expect(await status()).toEqual({
+      ok: true,
+      value: {
+        indexed: MAIN,
+        updatedAt: 1_700_000_000_000,
+        segments: 2,
+        documents: 5,
+        bytes: 150,
+        stats: { files: 5 },
+      },
+    });
+  });
+
+  it("streams a blob by its id as the engine's object, base64 when asked, and refuses a malformed one", async () => {
+    await repository(3112, "object", "public", REFS, () => {
+      throw new Error("a blob's bytes skip the Domain's engine");
+    });
+    const streamed: CodeRequest[] = [];
+    const a = access(stranger, serviceEngine(streamed));
+    const repo = { owner: "acme", name: "object" };
+    const out = await codeClient.stream(a, {
+      repo,
+      action: "blob",
+      params: { oid: "7".repeat(40), encoding: "base64" },
+    });
+    expect(out).toMatchObject({ ok: true, oid: "7".repeat(40), ref: null });
+    // Named by its id, so checked: no scan yet, so every listed pack is what it's checked against.
+    expect(streamed.map((c) => [c.action, c.params])).toEqual([
+      [
+        "object",
+        {
+          oid: "7".repeat(40),
+          kind: "blob",
+          encoding: "base64",
+          readable: {
+            reach: null,
+            fresh: ANY_KEYS,
+            ids: ["7".repeat(40)],
+          },
+        },
+      ],
+    ]);
+    expect(
+      await codeClient.stream(a, {
+        repo,
+        action: "blob",
+        params: { oid: "abc" },
+      }),
+    ).toEqual({ ok: false, status: 404, value: { message: "blob not found" } });
+  });
+
   it("streams a blob from the engine through RepoService, and passes on its refusal", async () => {
     const domain = await repository(3108, "blob", "public", REFS, () => {
       throw new Error("a blob's bytes skip the Domain's engine");
@@ -830,6 +1232,102 @@ describe("RepoService /code", () => {
     expect(await read(stranger)).toMatchObject({ refused: "auth" });
     expect(streamed).toHaveLength(2);
     expect(await kept()).toBe(2);
+  });
+
+  it("reads a commit of a fork's pull with the fork's packs, and no other commit of the fork's", async () => {
+    const FORK = "r5555/f1.pack";
+    const OWN = "r3187/1700000000001-p1.pack";
+    const FIX = "7".repeat(40);
+    const SECRET = "8".repeat(40);
+    let lent = true;
+    const calls = await repository(
+      3187,
+      "forked",
+      "public",
+      REFS,
+      (action, params) =>
+        action === "compare"
+          ? { ok: true, value: { commits: [engineCommit(FIX)] } }
+          : {
+              ok: true,
+              value: {
+                ...engineCommit(String(params.oid)),
+                tree: "9".repeat(40),
+              },
+            },
+    );
+    await runInDurableObject(
+      stub(3187),
+      (instance: RepoDomain, state: DurableObjectState) => {
+        instance.ports = {
+          ...instance.portsOf(),
+          forks: {
+            ...unusedForks,
+            lend: () =>
+              Promise.resolve(
+                lent ? { keys: [FORK] } : ("unreadable" as const),
+              ),
+          },
+        };
+        instance.context = undefined;
+        const sql = state.storage.sql;
+        ForksSql.setNetwork(sql, 3187);
+        for (const [n, head] of [
+          [1, 5555],
+          [2, 3187],
+        ] as const) {
+          sql.exec(
+            "INSERT INTO issue_numbers (number, kind, at) VALUES (?, 'pull', 1)",
+            n,
+          );
+          sql.exec(
+            "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (?, 1, 't', 11, 'owner', 'open', 1, 1)",
+            n,
+          );
+          sql.exec(
+            "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, act) VALUES (?, 'fix', ?, ?, 'main', ?, 0)",
+            n,
+            FIX,
+            head,
+            MAIN,
+          );
+        }
+      },
+    );
+    /** The packs each engine call of one commit's read was granted. */
+    const read = async (oid: string, pull?: number) => {
+      const from = calls.length;
+      const r = await codeClient.read(access(owner, serviceEngine([])), {
+        repo: { owner: "acme", name: "forked" },
+        action: "commit",
+        params: { oid },
+        ...(pull === undefined ? {} : { pull }),
+      });
+      expect(r).toMatchObject({ ok: true, value: { oid } });
+      return calls
+        .slice(from)
+        .map((c) => [c.action, [...c.granted.scope.keys]]);
+    };
+    // Not the pull's: read here alone, whoever names the pull, and first, before anything is kept.
+    const asked = ["compare", [OWN, FORK]];
+    expect(await read(SECRET, 1)).toEqual([asked, ["commit", [OWN]]]);
+    // The pull's own (its commits are kept from the read above).
+    expect(await read(FIX, 1)).toEqual([["commit", [OWN, FORK]]]);
+    // A pull from this repository borrows nothing and asks nothing more.
+    expect(await read(TAGGED, 2)).toEqual([["commit", [OWN]]]);
+    // A fork that lends nothing: what this repository holds.
+    lent = false;
+    await runInDurableObject(
+      stub(3187),
+      (_: RepoDomain, state: DurableObjectState) => {
+        // Its head moved, so the comparison is a new one.
+        state.storage.sql.exec(
+          "UPDATE pulls SET head_oid = ? WHERE number = 1",
+          DEV,
+        );
+      },
+    );
+    expect(await read(DEV, 1)).toEqual([["commit", [OWN]]]);
   });
 
   it("reads a pull's own files, commits and text from its sides, under GitHub's caps", async () => {
@@ -920,6 +1418,32 @@ describe("RepoService /code", () => {
       params: { page: 9 },
     });
     const missing = await files(9, {});
+    // #2's commits let go by a removal: no engine read, and words that say why.
+    await runInDurableObject(
+      stub(3111),
+      (_: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE pulls SET let_go_at = 1 WHERE number = 2",
+        );
+      },
+    );
+    const letGo = await files(2, {});
+    await runInDurableObject(
+      stub(3111),
+      (_: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE pulls SET let_go_at = NULL WHERE number = 2",
+        );
+      },
+    );
+    expect(letGo).toMatchObject({
+      ok: false,
+      status: 410,
+      value: {
+        message:
+          "this pull request's commits were removed from the repository for good, so its changes can't be shown",
+      },
+    });
     expect(
       [last, past].map((r) => ("ok" in r && r.ok ? r.value.files.length : -1)),
     ).toEqual([30, 0]);

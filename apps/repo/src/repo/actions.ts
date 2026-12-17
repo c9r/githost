@@ -105,6 +105,15 @@ export const ACTIONS = {
     min: "read",
     token: [["actions", "read"]],
   },
+  // A watch on a build: its page asks for actions, and the line that answers it for checks.
+  "builds:watch": {
+    does: "watching builds",
+    min: "read",
+    token: [
+      ["actions", "read"],
+      ["checks", "read"],
+    ],
+  },
   "actions:write": {
     does: "running or canceling workflows",
     min: "write",
@@ -115,14 +124,31 @@ export const ACTIONS = {
     min: "write",
     token: [["secrets", "write"]],
   },
+  // GitHub asks for a role here, not only sight of a public repository: the routes check `inside`.
+  "variables:read": {
+    does: "reading Actions variables",
+    min: "read",
+    token: [["variables", "read"]],
+  },
+  "variables:write": {
+    does: "managing Actions variables",
+    min: "write",
+    token: [["variables", "write"]],
+  },
   "hooks:admin": {
     does: "managing webhooks",
     min: "admin",
     token: [["repository_hooks", "write"]],
   },
   "settings:write": {
-    does: "changing this repository's settings or branch protection",
+    does: "changing this repository's settings",
     min: "maintain",
+    token: [["administration", "write"]],
+  },
+  // GitHub's: only an admin manages branch protection and rulesets; maintain can't.
+  "rules:admin": {
+    does: "changing branch protection or rulesets",
+    min: "admin",
     token: [["administration", "write"]],
   },
   "members:admin": {
@@ -145,7 +171,9 @@ export const TOKEN_PERMISSIONS = [
   "checks",
   "actions",
   "secrets",
+  "variables",
   "repository_hooks",
   "administration",
   "metadata",
+  "workflows",
 ] as const;

@@ -27,7 +27,7 @@ const { owner, groups, counted, id = "people" } = Astro.props;
 const EXACT: Partial<Record<ExactRole, string>> = { maintain: "Maintain", triage: "Triage" };
 /** Where a source's role comes from, in the row's words: "via team geo", "as a member of acme". */
 const how = (s: PersonSource) =>
-  s.kind === "team" ? "via team" : s.kind === "org" ? (s.role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : "added directly";
+  s.kind === "team" ? "via team" : s.kind === "org" ? (s.role === "admin" ? `as an owner of ${owner}` : `as a member of ${owner}`) : s.kind === "owner" ? "as the owner" : s.kind === "maker" ? `through ${s.maker ?? "the agent"}, which made it` : s.kind === "grant" ? "by its grant" : "added directly";
 /** A ref pattern as people write branches: refs/heads/ left off. */
 ---
 <div class="sheet people">
@@ -44,12 +44,13 @@ const how = (s: PersonSource) =>
                 <p class="pp-who"><Who name={p.login} kind={p.type} forWhom={p.owner} mark={false} /></p>
                 {top && (
                   <p class="meta-line">
-                    <span>{how(top)}{top.kind === "team" && top.team && <> <a href={teamPath(owner, top.team)}>{top.team}</a></>}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && ", "}<span title={x}>{refLimitWords(x)}</span></>)}</> : null}</span>
+                    <span>{how(top)}{top.kind === "team" && top.team && <> <a href={teamPath(owner, top.team)}>{top.team}</a></>}{top.kind === "direct" && p.refs?.length ? <>, limited to {p.refs.map((x, i) => <>{i > 0 && ", "}<span title={x}>{refLimitWords(x)}</span></>)}</> : null}{top.kind === "direct" && p.paths?.length ? <>, changing only {p.paths.map((x, i) => <>{i > 0 && ", "}<code>{x}</code></>)}</> : null}</span>
+                    {p.cappedBy && <><span aria-hidden="true">·</span><span>capped by {p.cappedBy}, who has {p.role === null ? "no role" : `only ${p.role}`} here</span></>}
                     {next && <><span aria-hidden="true">·</span><span>also {next.role ? `${next.role}, ` : ""}{how(next)}{next.kind === "team" && next.team && <> <a href={teamPath(owner, next.team)}>{next.team}</a></>}{p.sources.length > 2 && `, and ${p.sources.length - 2} more`}</span></>}
                   </p>
                 )}
               </div>
-              {EXACT[p.role] ? <span class="pp-role">{EXACT[p.role]}</span> : <span aria-hidden="true"></span>}
+              {p.role !== null && EXACT[p.role] ? <span class="pp-role">{EXACT[p.role]}</span> : <span aria-hidden="true"></span>}
             </li>
           );
         })}

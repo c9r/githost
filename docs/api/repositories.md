@@ -8,59 +8,46 @@ order: 9
 
 ## Repositories
 
-### `GET /api/repos?after=<name>&limit=500`
-Repositories the caller holds a role on, by name:
-`[{"name", "role": "reader"|"writer"|"admin", "defaultBranch": string|null, "createdAt",
-"updatedAt": number|null, "lastPush": {"agent", "ref", "at"}|null, "refs", "openReviews"}]`.
-`refs` doesn't count pull request heads; `openReviews` counts pull requests open or approved
-(the field keeps its old name). Repositories you hold a role on, across your orgs; site
-administrators and the administrator token get the built-in `acceptance` org's. Every repository
-on the instance is `GET /api/admin/repos`.
+These are GitHub's routes, in GitHub's shapes ([Creating repositories](v3.md#creating-repositories),
+[Repositories](v3.md#repositories)):
 
-Pages hold at most 500 (`limit` lowers it). A full page carries `Link: <…?after=<name>>;
-rel="next"`; follow it for the rest. (Every cross-repository view in this API is served from
-one index, fed by events (see "Consistency" under the feed), so its cost doesn't grow with the number of repositories. `/api/*` and the UI
-enforce the per-invocation subrequest budget in every mode; responses carry
-`x-githost-subrequests`, and UI pages also `x-githost-web-subrequests`, the web Worker's own.)
+| Route                                                     | Who, and what githost adds                                                                                                                                              |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v3/user/repos`, `GET /api/v3/orgs/:org/repos`   | The repositories you read. Every one on the instance is `GET /api/admin/repos`                                                                                          |
+| `POST /api/v3/user/repos`, `POST /api/v3/orgs/:org/repos` | Yourself; an organization's owners. `{name, private?, visibility?, description?}`                                                                                       |
+| `GET /api/v3/repos/:owner/:repo`                          | Readers; anyone for a public one, with or without credentials                                                                                                           |
+| `PATCH /api/v3/repos/:owner/:repo`                        | Repository administrators: name, visibility, default branch and the merge settings                                                                                      |
+| `DELETE /api/v3/repos/:owner/:repo`                       | Repository administrators. The repository answers 404 at once, and can be [restored for 90 days](#deleted-repositories). Until then it counts toward the plan's storage |
 
-### `POST /api/repos` (admins anywhere; users under their own login; org owners in the org)
-`{"name", "owner"?: login (default "acceptance"), "visibility"?: "private"|"public",
-"writers"?: [name | {"name", "refs"?: [pattern], "paths"?: [path]}], "readers"?: [name], "collaborators"?:
-[{"login", "role", "refs"?, "paths"?}], "protected"?: [pattern]}` → `201 {"name", "full_name",
-"owner", "id", "visibility", "url"}`. With the default owner it is the same as
-`POST /acceptance/repos`, plus ref scoping and protection. Its grants are added at once, so
-they may name only agents the creator or the owner owns (a site admin: also agents with no owner);
-anyone else is 422, to be invited once the repository exists (see "Repository invitations"). A
-site admin's repository in `acceptance` is the acceptance endpoint's, and its grants are direct.
+Acceptance repositories stay private.
 
-### `GET /api/repos/:repo`
-`{"name", "full_name", "owner", "id", "visibility", "url", "role", "permission", "permissions",
-"defaultBranch", "createdAt", "protected": [pattern], "description": string|null, "grants": [{"name", "kind", "role",
-"permission", "refs": [pattern]|null, "paths": [path]|null}], "teams": [{"slug", "role"}], "record": bool}`
+**The default branch** is `main` until the first push. If the first branches to arrive don't include it,
+the default becomes `master` if that's among them, otherwise the first one named. Later pushes never
+change it. Setting it is an administrator's, so it stays `main` when:
 
-`grants` and `teams` are `null` when they're hidden from you: you're reading the repository only
-because it's public (signed in or not), so you see its owner and not who else has access. `[]`
-means no one. `teams` is also `null` to someone in the repository who isn't a member of the
-owning organization, a writer or a site administrator, as the collaborators list trims it.
-Each lists the first 500 (by login, by slug); past them the answer adds `"grantsMore": true` or
-`"teamsMore": true`, and `GET /api/v3/repos/:owner/:repo/collaborators?affiliation=direct` and
-`…/teams` page through every one.
+- the pusher isn't a repository administrator, or is held to some branches or folders;
+- a ref of that push was refused;
+- a protection rule covers `main`. Rules name branches, and they don't follow the default;
+- what arrived is only an agent's saved work, under `ended/`.
 
-`record` is true once githost has read the repository's projects, statuses and plans from a
-branch: after its first push (see "Projects, statuses and plans" in [the Projects API](projects.md)).
+### Deleted repositories
 
-### `PATCH /api/repos/:repo` (repository admins)
-`{"visibility": "private"|"public"}`. Anyone, even without credentials, reads a public
-repository (git and API); only grants write. Acceptance repositories stay private.
+A deleted repository is kept for 90 days. Until then it can be restored, its name stays held, and its
+storage [counts](billing.md#plan-and-usage-plans-a-githost-extension). Then it's deleted for good. These routes are githost's own:
 
-### `DELETE /api/repos/:repo` (repository admins; tokens need `administration: write`)
-`204`. The repository answers 404 at once and its name is free; one made later under the same
-name starts empty. Everything stored under its id (packs, release assets, import uploads, search
-segments, CI logs and artifacts) is deleted after the usual 15-minute grace, so a fetch in
-progress finishes; up to 1000 objects per alarm run. In a fork network its packs are released
-to the network instead: those a fork still lists stay, and the forks keep working. Acceptance repositories can't be deleted (`422`). If the repository's events haven't all been sent yet (the queue refused them), the answer is `503` with `Retry-After`, and nothing is deleted.
+| Route                                                                   | Who, and what it does                                                                                                                                                                                                                                                                                    |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v3/user/deleted-repos`, `GET /api/v3/orgs/:org/deleted-repos` | You; an organization's owners. Newest deletion first: `{id, name, full_name, created_at, deleted_at, restorable_until}`. Not a fine-grained token                                                                                                                                                        |
+| `POST /api/v3/deleted-repos/:id/restore`                                | Its owner, or an owner of its organization (for an agent's repository, the agent's owner). A collaborator, even an administrator, can't, as on GitHub. `{id, name, full_name}`. 409 for the few seconds a delete takes to settle, 403 with `plan_limit` when the plan has no room for another repository |
+| `DELETE /api/v3/deleted-repos/:id`                                      | Its owner, or an owner of its organization (for an agent's repository, the agent's owner), **signed in**: 403 for an agent and for any token. 202, and nothing brings it back                                                                                                                            |
+
+Settings › Repositories, yours or an organization's, restores them and deletes them for good: Delete for good… asks for the name typed, and only its owner, or an owner of its organization, signed in, may.
+
+They go by `id`, from the list, because a deleted repository answers to no name. After it's deleted for
+good, its storage stops counting and its name is free within moments.
 
 ### `PUT /api/repos/:repo/teams/:slug` (repository admins; org repositories)
+
 `{"role"}` grants a team of the owning org a role; `DELETE` removes it. `404` if the org has no
 such team.
 
@@ -69,25 +56,27 @@ such team.
 are `reader`, write and maintain `writer`). `permissions` is the same as GitHub's object,
 `{pull, triage, push, maintain, admin}`, each true at and below the caller's role.
 
-### `PUT /api/repos/:repo/grants/:name` (repository admins)
-`{"role": "read"|"triage"|"write"|"maintain"|"admin" (or "reader"|"writer"), "refs"?: [pattern]|null, "paths"?: [path]|null}` → `200 grant` when added
-at once, or `201 {"name", "invitation"}` when invited, by the same rule as the PUT collaborator
-of `/api/v3` (see "Repository invitations"). `DELETE` removes it (`204`).
+### Who has access
 
-### `PUT /api/repos/:repo/protected` (maintainers and admins)
-`{"patterns": [pattern]}` → `200 {"patterns"}`. Default: none. Each pattern has a branch
-protection rule (below). A pattern that was never configured has the **migrated rule**, which is
-today's behaviour: a pull request, 1 approval of the current head, stale approvals dismissed,
-the merger one of the approvers, admins included. Replacing the list drops the rules of the
-patterns it leaves out, and keeps the rest. A repository has at most 100 protected patterns:
-more is `422` (here, in `POST /api/repos`' `protected`, and when a rule adds a pattern).
+A role, with limits on the branches (`refs`) and folders (`paths`) its pushes may change, is given
+and taken with `PUT` and `DELETE /api/v3/repos/:owner/:repo/collaborators/:username`
+([GitHub's API](v3.md)).
+
+### Protected branches
+
+Each protected pattern has a branch protection rule (below), written with
+`PUT /api/v3/repos/:owner/:repo/branches/:branch/protection`, where `:branch` may be a pattern.
 
 ### Export and restore: `/api/repos/:repo/export`, `/api/repos/:repo/restore` (repository admins)
+
 A whole repository, out and back in bounded pieces. `pnpm backup` drives these, and [Backups](../selfhost/backup.md) describes the format and what a restore keeps.
+
 - `POST …/export` → `201` manifest: `{format, id, repo, exported_at, migrations, r2_layout, tables: [{name, columns, rows}], packs: [{key, r2, bytes, objects}], prefixes, not_exported}`. The repository's tables are snapshotted in one transaction, and the snapshot is kept for a day.
 - `GET …/export/:id/tables/:table?after=<n>` → `{columns, rows, next}`, at most 4 MiB of rows. Pass `next` as `after` until it's `null`.
 - `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
 - `GET …/export/:id/object?path=<path>` → the bytes of a pack (`packs/{key}/…`) or an object.
+- `GET …/export/:id/collaborators?after=<n>` → `{collaborators: [{login, role, refs, paths}], unnamed, next}`, and `GET …/export/:id/teams?after=<n>` → `{teams: [{slug, role}], next}`: who has access, at most 100 at a time, as it stands now rather than at the snapshot. Retired accounts are left out. `unnamed` holds the ids of accounts with no name here, which a restore couldn't give access back to.
+- `GET …/export/:id/shut-out?after=<n>` → `{agents: [login], unnamed, next}`: the agents shut out of the repository, paged the same way.
 - `DELETE …/export/:id` → `204`.
 - `POST …/restore` `{manifest}` → `201 {id}`. The repository must be empty. An export from a newer githost answers `422`.
 - `POST …/restore/:id/tables/:table` `{columns, rows}` → `{staged}`, at most 8 MiB per request.
@@ -95,17 +84,22 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these, 
 - `POST …/restore/:id/commit` → `{rows}`. Replaces the repository's tables with the export's in one transaction.
 
 ### Imports: `/api/repos/:repo/imports` (writers)
+
 A repository's history can arrive as an import: a git bundle (v2 or v3) or a pack of any size,
 uploaded in parts, then checked and applied like a push. The ref
 updates go through the same rules, compare-and-swap and ref log as a push, credited to the caller.
 [Imports](../using/repositories.md#imports) shows it end to end with `curl`.
-- `POST …/imports` → `201 {id, partSize, direct}`. `partSize` is 64 MiB. `direct` is true when
-  parts can go straight to storage.
-- `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, url, expires}`: `PUT` the
-  part's bytes to `url`, with no credentials, before `expires` (an hour). The response's `ETag`
-  header is the part's `etag`. Without `direct`, `404`.
+
+- `POST …/imports` `{size}` → `201 {id, size, partSize, parts, direct}`. `size` is the upload's
+  bytes, and counts against the owner's storage from now until the import is applied or goes: past
+  the storage limit, `403`. `partSize` is 64 MiB, and the upload is `parts` parts: each exactly
+  `partSize`, the last what's left. `direct` is true when parts can go straight to storage.
+- `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, bytes, url, expires}`: `PUT`
+  the part's `bytes` bytes to `url`, with no credentials, before `expires` (an hour). The URL is
+  signed for that length, and storage refuses any other. The response's `ETag` header is the part's
+  `etag`. Without `direct`, `404`.
 - `PUT …/imports/:id/parts/:n` with the bytes → `{partNumber, etag}`, through githost. This
-  always works. `n` is 1 to 10,000; every part but the last is exactly `partSize`.
+  always works. `n` is 1 to `parts`, and a part of another length is `400`.
 - `POST …/imports/:id/complete` `{parts: [{partNumber, etag}], updates?: [{ref, old?, new}]}` →
   `{results: [{ref, old, new, error}]}`: `200` when every update applied, `409` when any was
   refused (each refusal says why: a pattern your grant doesn't cover, a protected branch, a stale
@@ -115,30 +109,95 @@ updates go through the same rules, compare-and-swap and ref log as a push, credi
   `422 import rejected: …`, and nothing is kept.
 
 Each request makes a fixed number of subrequests, whatever the size; completing makes about 7.
-An upload never completed expires with R2's lifecycle rule for `tmp/`
-([Deploying](../selfhost/deploy.md)).
+An upload never completed is aborted a day after its start, and its size stops counting then. An
+applied import's object is deleted ([Deploying](../selfhost/deploy.md)).
+
+### Keys: `/api/repos/:owner/:repo/keys/:name`
+
+A key is a credential for a service outside githost: a Cloudflare token or a package registry's, say.
+You save it with the address it may go to, and you let agents use it. An agent never holds the key
+itself. Its container holds a stand-in, and githost puts the real key in each request bound for that
+address. These routes do by name what the repository's Keys page does, so a program can do it too.
+
+- `GET …/keys/:name`: the key. It never shows the value.
+- `PUT …/keys/:name`: saves the key, or changes the one with that name. The body is
+  `{value, where: {hosts, headers, calls}, about?}`. `calls` is required: name the calls it may go with, or
+  send `null` for any call. Since any call is the widest choice, it has to be said, not left out. Instead of `value`, you can send `encrypted_value` and
+  `key_id`, sealed to `GET /api/v3/repos/:owner/:repo/actions/secrets/public-key` the way `gh secret set`
+  seals a secret. The answer is 201 for a new key and 200 for a change. A value that doesn't open with that key
+  is a 422 and isn't kept. To send a key to a new host or header, include the value again.
+- `DELETE …/keys/:name`: removes the key, and with it every agent's use.
+- `PUT …/keys/:name/agents/:login`, `{until?}`: lets an agent use the key, until a time (in ms) or until
+  you take it away.
+- `DELETE …/keys/:name/agents/:login`: takes that use away. The agent's next request with the key fails.
+- `PUT …/keys/:name/workflows`, `{until?}`: lets the repository's workflows use the key. A job of any run
+  githost trusts with the repository's secrets gets a stand-in for it: a run on a commit pushed here by someone
+  who may write, on any branch, but never a pull request from a fork, nor a run that waited for approval. A
+  key nobody gave to workflows reaches no job, whatever its workflow names; one given only to an agent stays
+  that agent's. A saved key can be given to workflows in the same write with `workflows: true`. Answering an
+  agent's ask never gives it. The key shows it as `workflows: {givenBy, givenAt, until, lastUsedAt}`, or null.
+- `DELETE …/keys/:name/workflows`: takes it away from workflows. A running job's next request with it fails,
+  and no job starts with it.
+- `GET …/keys/:name/uses?after=`: who used the key and when, latest first, 100 rows a page. Each row covers
+  one hour for one agent or CI job (`by`, with a job's `run: {id, number}`), one host and one call: the place's name for the call, or only the
+  method. The path is never kept, since a path can carry a credential of its own. It counts what was `sent`
+  and what was `refused`, with the last refusal's reason. Refused tries are in it too, including those by an
+  agent nobody gave the key to. Rows are kept 90 days, and they go when the
+  key is removed. The key itself, and each agent on it, also say when they were last used (`lastUsedAt`).
+
+An agent that needs a key it hasn't been given asks for it:
+
+- `POST …/keys/asks`, `{name, where, why}`: any agent with a role in the repository can ask. An agent has one
+  open ask per name, and asking again replaces it. An agent may have 3 asks waiting in a repository, and a
+  repository at most 20.
+- `GET …/keys/asks`: the asks waiting, for anyone with `secrets: write`.
+- `PUT …/keys/asks/:id`, `{value?, where?, until?}`: gives the agent what it asked for. With `value` (or
+  `encrypted_value` and `key_id`), the key is saved at `where` and the agent is given it in the same write.
+  `where` is required with a value. The ask's own place is only the agent's suggestion, and the person giving
+  their key says where it goes. If a key with that name is already saved, leave `value` out, and it's given as it
+  is. Either way the ask goes. If the value looks like a key for a service githost knows, going by how it
+  begins, and none of `where`'s hosts are that service's, the answer is 422 `looks-elsewhere`, saying whose it
+  looks like and where it would go. Send it again with `sure: true` if that's what you mean.
+- `DELETE …/keys/asks/:id`: declines the ask.
+
+When the repository changes hands, its asks end along with every use.
+
+Every route needs `secrets: write` on the repository. Saving, changing and giving a key also need a person
+who chose to do it: signed in to githost, or using a token they made while signed in, whether that token
+names `secrets: write` or has full access. A person chose to make a token that may set secrets, and answers
+for where they put it. Tokens that only carry authority someone delegated can't do these three things: an
+agent's token, one made for you by someone else, or a connected app's. Nobody who delegates work to an
+agent has chosen to let it hand their keys to others or send them somewhere new. Taking a use away needs
+only `secrets: write`, since it only makes things safer.
+
+A script gets a token that counts in either of two ways: make one in Settings → Tokens while you're signed in,
+or sign in by device, as `gh auth login` does ([Signing in](gh.md)): it asks `POST /login/device/code`, you
+approve the code in your signed-in browser, and the token it takes is yours, made signed in. Without one, saving
+or giving answers 403 `sign-in-needed`.
 
 ### Kept tips (`…/archived-refs`)
+
 Every tip a force push or a deletion replaces is kept for 90 days, hidden from git and the ref
-lists, and anyone who can push the branch can put it back: [Kept tips](archived-refs.md).
+lists. Anyone who can push the branch can put it back, and an administrator of the repository can
+remove it for good sooner (`DELETE …/archived-refs?archive=`): [Kept tips](archived-refs.md).
 
 ### Branch protection (GitHub's shapes; under `/api/repos/:repo` and `/api/v3/repos/:owner/:name`)
-- `GET|PUT|DELETE …/branches/{branch}/protection` (maintainers and admins). `{branch}` may be
+
+- `GET|PUT|DELETE …/branches/{branch}/protection` (admins, or a token with `administration: write`, as on GitHub; maintain can't). `{branch}` may be
   a branch or a pattern (`release/*`, URL-encoded or not). GET returns the rule written for
   that exact pattern, else the one that applies to the branch, else `404 Branch not protected`.
   PUT takes GitHub's body: `required_pull_request_reviews` (`required_approving_review_count`
   0–6, `dismiss_stale_reviews`, `require_last_push_approval`, `require_code_owner_reviews`,
-  `bypass_pull_request_allowances.users|teams|apps`, and ours, `require_merger_approval`),
+  `bypass_pull_request_allowances.users|teams`),
   `required_status_checks` (`strict`, `contexts` and/or `checks: [{context, app_id}]`),
   `enforce_admins`, `required_linear_history`, `allow_force_pushes`, `allow_deletions`,
   `lock_branch`, `required_conversation_resolution`. An absent field means null or false.
-  Non-empty `restrictions` and `dismissal_restrictions` are refused with 422; use ref-scoped
-  grants instead. `bypass_pull_request_allowances.teams` names teams of the organization that
+  `restrictions` must be null, and `dismissal_restrictions` and the bypass list's `apps` empty, or it's
+  422: limit who may push with a role's or a token's refs instead. `bypass_pull_request_allowances.teams` names teams of the organization that
   owns the repository, by slug: each is kept by the organization's id for it, so a team deleted
   and made again under its name isn't on the list, and an unknown slug (or teams on a repository
-  no organization owns) is 422. Membership is read when the rule is checked. A merge through
-  `/api/repos` asks the organization fresh, so whoever leaves the team stops bypassing there at
-  once; a push or a call to `/api/v3` sees it within a minute, as it sees every change to a grant. The response lists them as
+  no organization owns) is 422. Membership is read when the rule is checked. A merge or a push
+  asks the organization fresh, so whoever leaves the team stops bypassing at once. The response lists them as
   `{id, slug, name, html_url}`. PUT adds the pattern to `protected`; DELETE removes it (`204`). The response
   is GitHub's protection object plus `pattern`, `migrated`, `updated_by` and `updated_at`.
   Each change emits `branch_protection_rule.created|edited|deleted`.
@@ -151,14 +210,22 @@ lists, and anyone who can push the branch can put it back: [Kept tips](archived-
   `refs/heads/<pattern>`, with the rule objects above (the list leaves out `conditions` and
   `rules`, as GitHub's does). Its id is stable for the pattern. `bypass_actors` (for those who
   may change the rule) lists the bypass teams and, where admins aren't enforced, the admin role;
-  bypass users aren't ruleset actors on GitHub, so they stay in the `pull_request` rule. Rulesets
-  are read-only here: a rule is written through `PUT …/branches/{branch}/protection`, which takes
-  the same settings, `merge_queue` included.
+  bypass users aren't ruleset actors on GitHub, so they stay in the `pull_request` rule.
+- `POST …/rulesets`, `PUT …/rulesets/{id}` and `DELETE …/rulesets/{id}` (admins, as on GitHub)
+  write the same rule the branch rule page and classic protection do: one mechanism, two views.
+  Rules: `merge_queue`, `pull_request`, `required_status_checks`, `non_fast_forward`, `deletion`,
+  `update` and `required_linear_history`, on one `ref_name` include (`~DEFAULT_BRANCH`, `~ALL`, a
+  name or a pattern). A ruleset on a pattern that's already protected adds its rules to that
+  pattern's rule, so a workflow that requires a queue on the default branch keeps its checks. PUT
+  changes what it names, `rules` replaced whole, and a new include moves the rule. What the rule
+  can't hold is `422`, never dropped: more than one include, exclusions, `evaluate` or `disabled`,
+  a `push` target, or a bypass actor other than a repository role or the organization's admins.
+  The ruleset's `name` reads back as its pattern. Each write is in the repository's audit log.
 - **A required check's source** is GitHub's `app_id` on `checks` (`integration_id` in the
   `required_status_checks` rule of `GET …/rules/branches/{branch}`). `15368`, GitHub Actions'
   id, means githost's runner: only the check run githost's runner made for a workflow job of
   that name counts. Its `app.id` is 15368, it carries the job's run, and only the runner can
-  change it. A check run or commit status posted through the API is *reported*: it is shown,
+  change it. A check run or commit status posted through the API is _reported_: it is shown,
   with who posted it, and doesn't count. That includes a check run a workflow step posts with
   its `GITHUB_TOKEN`. `null` (or absent, or -1, or a name in the legacy `contexts` list) means
   any source, which was the only behavior before 15368, and is still the default for API
@@ -186,8 +253,7 @@ lists, and anyone who can push the branch can put it back: [Kept tips](archived-
   in its bypass list (or an admin with `enforce_admins` off); deletions need
   `allow_deletions`, for everyone (admins and bypass actors included, as on GitHub); `lock_branch` refuses everything; force pushes need `allow_force_pushes`;
   `required_linear_history` refuses merge commits. Bypass never widens a token's or an
-  agent's ref scope. A bypass push is logged with `reason: "bypass"` in
-  `GET /api/repos/:repo/log`. A rule without `required_pull_request_reviews` allows direct
+  agent's ref scope. A bypass push is logged as one. A rule without `required_pull_request_reviews` allows direct
   pushes.
 
 **Ref patterns** match full ref names. `*` matches within one path component, `**` across
@@ -215,185 +281,32 @@ with one table of what each action needs: roles are
 
 ## Refs, log, history and content
 
-### `GET /api/repos/:repo/refs`
-`[{"name", "oid", "peeled": string|null, "protected": bool, "viewerCanPush": bool, "pull"?: number}]`: branches,
-tags and other refs. Pull request heads aren't listed (git fetches them as `refs/pull/<n>/head`;
-`GET …/pulls` lists the pull requests), but a branch whose tip is a pull request's head (open,
-closed or merged) carries that pull request's `pull` number (the newest, if several). `viewerCanPush` is whether a direct push by the caller to that ref would be
-accepted (`can(contents:write, ref)`: role, ref scope and protection); false on protected refs
-even for admins.
+### `GET /api/v3/repos/:owner/:repo/activity?ref=&direction=&per_page=`
 
-### `GET /api/repos/:repo/log?limit=50&before=<seq>`
-The attributed ref-update log, newest first:
-`[{"seq", "agent", "kind": "agent"|"user"|"admin", "ref", "old", "new", "at",
-"reason": "push"|"merge"|"pull_request"|"suggestion"|"release"|"fork"|"bypass", "pull_request"?}]`.
-`agent` is the authenticated principal that made the update (for merges, the approver who
-merged), whatever the commits claim. A pull request's head moving (opened, or a new revision)
-is `reason: "pull_request"` with `ref` `refs/pull/<n>/head` and `pull_request` its number
-(before 0.1.0 these rows said `refs/reviews/<n>` and `review`; the acceptance log still records
-the internal ref unchanged). Page with
-`before=<smallest seq seen>`.
+Every ref update, newest first, as GitHub's repository activities: `[{"id", "before", "after",
+"ref", "timestamp", "activity_type", "actor", "reason"}]`. `activity_type` is `push`, `force_push`,
+`branch_creation`, `branch_deletion`, `pr_merge` or `merge_queue_merge`. `actor` is the account that
+made the update (for a merge, whoever merged; for the merge queue, whoever queued it or turned on
+auto-merge; for a CI job's token, `github-actions[bot]`), whatever the commits claim. `reason`,
+githost's own, says why the ref moved as the ref log records it: `push`, `merge`, `queue`, `review`,
+`release`, `fork`, `suggestion`, `restore`, or `bypass` for an update its branch protection would
+have refused but for the actor's bypass. `ref` keeps one ref's, newest
+first only. Follow `Link` for more.
 
-### `GET /api/repos/:repo/commits?ref=<ref|oid>&limit=50&after=<oid>`
-Commit history from `ref` (default: the default branch), first-parent-agnostic, newest first
-by commit time. `after` continues a page from the last oid returned (exclusive).
-`[{"oid", "parents": [oid], "author": {"name", "email", "at"}, "committer": {…},
-"message", "pushedBy": {"agent", "at", "seq"}|null}]`. `pushedBy` is the push or merge that
-brought the commit into the repository, recorded for every commit in each accepted pack, not
-only the tips. `seq` is that push's entry in the ref log, or null for a push that opened a
-review. Commits from before this was recorded fall back to the first ref update to them. A
-request reads at most 100,000 commits (what `after` skips included) in at most 10 s: past
-either it answers 422 `{"error": "Timeout: listing this page of history took too long to compute
-(…). Start nearer: …", "cap": "time"|"commits", "commitsTraversed", "ms"}`. Page from an older
-`ref` (a commit id) instead of paging very deep with `after`.
+### History and files
 
-### `GET /api/repos/:repo/commits?ref=<ref|oid>&path=<path>&limit=50&cursor=<cursor>`
-History of a file or directory: the same commit objects, newest first, listing a commit when
-`path`'s entry differs from every parent's (git's default history simplification: when it
-matches a parent, only that parent's line is followed, as `git log -- <path>`). Renames aren't
-followed. Each request walks at most 20,000 commits. When there is more, the response has a
-`Link: <…&cursor=…>; rel="next"` header: follow it. A page can be short, or even empty, and
-still have a next link, when the walk stopped at the cap before filling it.
+These are GitHub's routes, under `/api/v3/repos/:owner/:repo`, in GitHub's shapes
+([the GitHub-shaped code API](code.md#github-shaped-code-api-apiv3)):
 
-### `GET /api/repos/:repo/commits/:oid`
-The commit, plus `"files": [diff file]` against its first parent (root commits: against the
-empty tree, at most 300 files), `"stats": {"additions", "deletions", "total"}`,
-`"filesTruncated": bool`, `"totalFiles"`.
+| Route                                      | What githost adds, and where it stops                                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET …/commits?sha=&path=`                 | Newest first, each with `pushed_by` and `provenance`. A page past 500 commits is 422: follow `Link`                                  |
+| `GET …/commits/:ref`                       | One commit with its files: the first 300, with `total_files` and `files_truncated` when there are more                               |
+| `GET …/compare/:base...:head`              | At most 250 commits a page and 300 files; `counts_capped` past 100,000 commits                                                       |
+| `GET …/branches`, `GET …/tags`             | By name, at most 100 a page                                                                                                          |
+| `GET …/contents/:path?ref=`                | A file up to 1 MiB as Base64, or its bytes up to 100 MB with `Accept: application/vnd.github.raw`; a directory's first 1,000 entries |
+| `GET …/git/trees/:sha?recursive=1`         | A whole tree, up to 100,000 entries                                                                                                  |
+| `GET …/readme`, `GET …/readme/:dir`        | Rendered with `Accept: application/vnd.github.html`                                                                                  |
+| `GET …/tarball/:ref`, `GET …/zipball/:ref` | Up to 100,000 files and 1 GiB; past that, 413                                                                                        |
 
-### `GET /api/repos/:repo/compare?base=<ref|oid>&head=<ref|oid>&page=1&per_page=250`
-`{"base", "head", "baseRef", "headRef", "mergeBase": oid|null, "status": "identical"|"ahead"|
-"behind"|"diverged", "aheadBy", "behindBy", "countsCapped": bool, "totalCommits", "page",
-"perPage", "commits": [commit], "files": [diff file]|null, "filesTruncated": bool,
-"totalFiles"}`. `commits` are the commits in `head` not in `base`, oldest first, one page of at
-most 250 (as GitHub). `files` are the changes from the merge base to `head`, sorted by path:
-at most 300, on page 1 only (`null` on later pages). `aheadBy` and `behindBy` stop counting at
-100,000 (`countsCapped`). The walks behind a compare (merge base, both counts) read at most
-300,000 commits in at most 10 s: past either, 422 `{"error": "Timeout: comparing <base>...<head>
-took too long to compute (…). Compare commits closer together, …", "cap", "commitsTraversed",
-"ms"}` (the v3 compare answers the same message as a 422).
-
-**Diff file**: `{"path", "oldPath": string|null, "status": "added"|"modified"|"deleted"|
-"renamed"|"copied", "additions", "deletions", "changes", "binary": bool, "patch": string|null,
-"sha": blob oid}`. `patch` is a unified diff (hunks only, no headers); omitted (`null`) for
-binary files and when the diff exceeds 1 MB. Pull requests (collab) carry the same shape.
-
-**Highlighting** (`hl=1` on this compare; not on the v3 compare): a diff file may also carry
-`"hl": [line | null]`, one entry per line of `patch` (split on `\n`, without the final empty
-line), where `line` is `[[class, text], …]`: `class` is one of the highlighter's token classes
-(`t-c` comment, `t-s` string, `t-k` keyword, `t-n` number or constant, `t-f` function, `t-t`
-type, `t-g` tag, `t-a` attribute, `t-v` variable, `t-p` punctuation, `t-d`/`t-i` diff, `t-h`
-heading) or `""` for plain, and the texts concatenate to the line without its `+`, `-` or ` `
-marker. Hunk headers, `\ No newline` lines, and lines whose side wasn't highlighted are `null`;
-a file with no highlighted line has no `hl`. The tokens are data, not HTML: render the text
-escaped. A side is highlighted when its blob is at most 128 KiB and in a known language; a
-compare highlights at most 512 KiB of blobs not already cached (cached blobs are free), and the
-rest stay plain. Line numbers come from `patch`, never from `hl`.
-
-### `GET /api/repos/:repo/blame?ref=<ref|oid>&path=<file>&ranges=<a-b,c-d>`
-Who last changed each line of `path` at `ref`: `{"ref", "commit", "path", "lines",
-"ranges": [{"start", "lines", "commit", "origStart", "origPath"}], "commits": {oid: commit},
-"cached": bool, "stats": {"commitsTraversed", "blobsDiffed", "ms"}}`. Every line (or every
-line of `ranges`, 1-based and inclusive) is in exactly one range. `origStart` and `origPath`
-are where the lines were in `commit`, following renames. Each commit appears once in
-`commits`. Results are cached by (commit, path, ranges), so a repeat costs nothing in the
-engine. Each commit carries `account`: `{"login", "type": "User"|"Bot"}` where its author email
-is this host's noreply address for an account, else null (a claim, as on GitHub; who pushed is
-the verified fact). 404 if `path` isn't a file at `ref`. Blame is capped, as GitHub times blame
-out: past 10 s or 50,000 commits of history it stops and answers 422 `{"error": "Timeout: blame
-of <path> took too long to compute (<which cap>). Narrow it: …", "cap": "time"|"commits",
-"commitsTraversed", "ms"}`. A range of lines (`ranges`) or an older starting commit (`ref`)
-walks less.
-
-### `GET /api/repos/:repo/tags?page=1&per_page=30`
-A page of tags (at most 100), newest commit first (by the peeled commit's time, then name):
-`{"total", "page", "perPage", "tags": [{"name", "oid", "author": {"name", "email", "at"},
-"committedAt", "release"}]}`. `oid` is the tag's commit (annotated tags peeled). `release` is the
-tag's published release, `{"id", "name", "prerelease"}`, else null. `Link: …; rel="next"` while
-there are more. Fixed cost: Repo state, one engine call, one Repo query for the page's releases.
-
-### `GET /api/repos/:repo/branches?page=1&per_page=30`
-A page of branches (at most 100), the default first, then by tip commit time, newest first:
-`{"default", "total", "page", "perPage", "branches": [{"name", "oid", "default", "protected",
-"author": {"name", "email", "at"}, "committedAt", "account", "ahead", "behind", "countsCapped",
-"aheadCapped", "behindCapped", "pull"}]}`. `ahead` and `behind` count commits against the
-default branch's tip (null without a default); each count stops at 1000, `countsCapped` says
-one did, and `aheadCapped` and `behindCapped` say which. `protected` says pushes to it need
-review. `account` is as in blame. `pull` is the open pull request from the branch,
-`{"number", "title", "state", "draft"}`, among the 100 most recently updated open ones, else
-null. `Link: <…?page=n+1&per_page=…>; rel="next"` while there are more. A fixed cost whatever the
-number of branches: Repo state, one engine call, one Repo query for open pull requests, and one
-directory lookup when an author email is a noreply address. A repository has at most 100 000
-branches listed.
-
-### `GET /api/repos/:repo/readme?ref=<ref|oid>&path=<dir|file>`
-The README of `path` (default the root), rendered: `{"ref", "commit", "path", "name", "oid",
-"size", "markup": "markdown"|"text", "html", "truncated"}`. The pick follows GitHub: `README.md`
-(any case, any Markdown extension) first, then `README`, `README.txt` and other `README.*`,
-which render as `<pre>` text. Markdown is CommonMark with tables, strikethrough, task lists and
-footnotes, sanitized (no scripts, styles, event handlers or unknown schemes). Heading ids and
-`#fragment` links carry GitHub's `user-content-` prefix. Relative links point at this host's
-pages at `ref` (`/r/<repo>/blob?…` for files, `/r/<repo>/tree?…` for directories) and relative
-images at `raw`. Source past 512 KiB is cut (`truncated: true`). 404 `README not found` when the
-directory has none. `path` may also name a Markdown file (`.md`, `.markdown`, `.mdown`, `.mkdn`,
-`.mkd`, any case), which renders the same way, its relative links resolved from its own directory:
-how a file page shows Markdown. Any other file is a 422. (The v3 `readme` stays directory-only, as
-on GitHub.)
-
-### `GET /api/repos/:repo/archive/<ref>.tar.gz` and `…/archive/<ref>.zip`
-The tree at `ref` as an archive, every path under `<repo>-<ref>/` (a commit id is shortened
-to 7 hex; a ref with `/` in it is written `%2F`). `content-disposition: attachment`. The engine
-builds it once per (tree, prefix) and stores it in R2 for at least 12 hours.
-`x-githost-archive-cached: true` says this one was reused.
-
-### `GET /api/repos/:repo/tree?ref=<ref|oid>&path=<dir>&recursive=0|1&limit=<n>`
-`{"ref", "commit": oid, "path", "entries": [{"name", "path", "type": "tree"|"blob"|"commit",
-"mode": "100644"|"100755"|"120000"|"040000"|"160000", "oid", "size": number|null}],
-"truncated": bool, "total": number|null}`.
-`path` defaults to the root. With `recursive=1`, every entry below `path` (directories and
-files, `path` relative to the repo root). 404 if the path isn't a directory. At most `limit`
-entries (default and most 10,000); past it `truncated` is true. `total` is the directory's
-entry count, or null when a recursive listing was truncated (it stops walking at the limit).
-The 10,000 cap is a Worker memory bound: a recursive listing at 100,000 entries measured
-+62 MB of Worker memory. GitHub-shaped clients use v3 `git/trees`, which truncates at 100,000
-entries as GitHub does; past that, clone.
-
-### `GET /api/repos/:repo/tree/commits?ref=<ref|oid>&path=<dir>&name=<entry>…`
-Each entry's last commit, for a directory listing: `{"ref", "commit": oid, "entries": {name:
-oid}, "commits": {oid: commit}, "complete": bool, "before": ms|null}`. Each commit is shaped as
-in `/commits` (with `pushedBy` and `provenance`) and given once however many entries name it.
-`name` (repeatable) limits the answer to those entries, such as a page of a long listing;
-without it, the directory's first 1,000. An entry's last commit is the one `git log -1 --
-<path>/<name>` names: through a merge, history follows the parent whose entry the merge kept.
-One walk answers every entry, newest commit first, and reads at most 5,000 commits. When the
-walk stops there, `complete` is false and the entries it didn't reach are absent from `entries`.
-Each of those last changed before `before`, so the page can say "older than" that date instead
-of leaving a blank.
-
-### `GET /api/repos/:repo/blob?ref=<ref|oid>&path=<file>`
-`{"path", "oid", "size", "binary": bool, "content": string|null, "encoding": "utf-8"|"base64"}`
-(content `null` above 1 MB).
-### `GET /api/repos/:repo/raw?ref=<ref|oid>&path=<file>`
-The file's bytes, `etag` = blob oid. Images (`.png`, `.jpg`, `.gif`, `.webp`, `.avif`, `.svg`,
-`.ico`) carry their image type, so a README's images render; everything else is
-`application/octet-stream`. Always `x-content-type-options: nosniff`, a sandboxing
-`content-security-policy` (nothing raw runs) and `cross-origin-resource-policy: same-origin`
-(other sites can't embed private files through a viewer's cookie).
-
-### `GET /api/repos/:repo/highlight?ref=<ref|oid>&path=<file>`
-`{"ref", "path", "oid", "language": string|null, "lines": [html]|null}`: the file syntax
-highlighted by the engine, one HTML string per line (`\n`-split; a final newline adds no line).
-Text is HTML-escaped; tokens are `<span class="t-K">` with K one of `c` comment, `s` string,
-`k` keyword, `n` number/constant, `f` function/entity, `t` type, `g` tag, `a` attribute,
-`v` variable, `p` punctuation, `d`/`i` diff deletion/insertion, `h` heading. `lines` is null
-for binary files, files over 128 KiB, and languages without a grammar. Cached by blob.
-
-`tree?recursive=1` plus `raw` is the cheap way to get one file or one subtree without cloning.
-
-`ref` accepts a full ref name (`refs/heads/main`), a short branch or tag name (`main`,
-`v1.0`), a 40-hex commit id, or an abbreviated id that a ref points to. Unknown refs are 404.
-Expressions such as `main~1` aren't resolved.
-
-Each of these requests makes at most 7 subrequests: authorize() (three Durable Object calls in
-parallel: the caller's account, the Repo DO's policy, the owner's account), the Repo DO's state,
-one engine call, the Repo DO again for `pushedBy` where commits are listed, and one R2 get for
-archives (two engine calls and two gets if a stored archive expired: 9).
+Blame is [`GET …/blame/{path}`](code.md). Highlighted source is on the file's pages, not in the API.

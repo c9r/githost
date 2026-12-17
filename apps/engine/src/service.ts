@@ -13,13 +13,24 @@ import type { ListPage, Purpose } from "./engine.ts";
 import { readFramed } from "./engine-domain.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { storeLog } from "./logs.ts";
-import { ROOT_LINE, packKey, readEntries, validRootsKey } from "./packstore.ts";
+import {
+  ROOT_LINE,
+  indexKey,
+  packKey,
+  packOfIndex,
+  readEntries,
+  validReachKey,
+  validRootsKey,
+} from "./packstore.ts";
 import { MAX_CONCAT } from "./routes.ts";
 
 /** Most packs a streamed clone concatenates (the route table's, src/routes.ts). */
-export { MAX_CONCAT };
+export { MAX_CONCAT, concatenated };
 /** Most keys one delete takes (R2's own limit for a batched delete). */
 export const MAX_DELETE = 1000;
+
+/** Most keys one R2 delete takes. */
+const R2_DELETE = 1000;
 /** Most bytes one put stores: a server-side commit's pack (git's own push cap). */
 export const MAX_PUT = 100 * 1024 * 1024;
 /** Objects a page of the orphan sweep lists. */
@@ -103,9 +114,9 @@ function concat(
 /**
  * `keys`' entries under one header and trailer (the gateway's streamPacks, unframed): a header with
  * their summed count, each pack's entries (its own header and trailer left out), then a trailer
- * hashed as the bytes pass. Each slice is hashed natively (crypto.DigestStream), never in wasm,
- * which cost almost three times the CPU (engine.ts STREAM_CPU_MS_PER_GIB); repo keeps the packs'
- * bytes under MAX_STREAM_BYTES, so the stream fits the Worker's CPU limit.
+ * hashed as the bytes pass. Each 1 MiB slice is hashed natively (crypto.DigestStream), never in
+ * wasm, which cost the gateway 2.1 s a GiB; this costs 1.3 s (engine.ts STREAM_CPU_MS_PER_GIB), and
+ * repo keeps the packs' bytes under MAX_STREAM_BYTES, so the stream fits the Worker's CPU limit.
  */
 function concatenated(
   packs: R2Bucket,
@@ -169,7 +180,7 @@ function writePrefix(v: Verified): string {
   return v.claim.write;
 }
 
-/** POST /packs/delete: collection, of keys under the grant's write prefix only, in one call. */
+/** POST /packs/delete: collection, of keys under the grant's write prefix only, each pack's index with it, in one or two calls. */
 async function deleteKeys(
   packs: R2Bucket,
   v: Verified,
@@ -178,22 +189,39 @@ async function deleteKeys(
   const prefix = writePrefix(v);
   if (!isStrings(keys) || keys.length > MAX_DELETE)
     throw bad(`A delete takes at most ${String(MAX_DELETE)} keys`);
+  // A segment's and a flight part's R2 key is its own: under the area, then the repository.
   const segment = (k: string): boolean =>
-    k.startsWith(`search/${prefix}/`) && SEGMENT_KEY.test(k);
+    (k.startsWith(`search/${prefix}/`) && SEGMENT_KEY.test(k)) ||
+    (k.startsWith(`flights/${prefix}/`) && FLIGHT_PART_KEY.test(k));
   for (const k of keys)
     if (
       !segment(k) &&
-      (prefixOf(k) !== prefix || !(k.endsWith(".pack") || validRootsKey(k)))
+      (prefixOf(k) !== prefix ||
+        !(
+          k.endsWith(".pack") ||
+          validRootsKey(k) ||
+          validReachKey(k)
+        ))
     )
-      throw outside(`${k} isn't one of this repository's packs or segments`);
+      throw outside(
+        `${k} isn't one of this repository's packs, segments or flight parts`,
+      );
   // A segment's R2 key is its own (egress.ts); a pack's sits under packs/ (packKey).
-  if (keys.length > 0)
-    await packs.delete(keys.map((k) => (segment(k) ? k : packKey(k))));
+  const stored = keys.flatMap((k) => {
+    if (segment(k)) return [k];
+    const index = indexKey(k);
+    return index === undefined ? [packKey(k)] : [packKey(k), packKey(index)];
+  });
+  for (let i = 0; i < stored.length; i += R2_DELETE)
+    await packs.delete(stored.slice(i, i + R2_DELETE));
   return { deleted: keys.length };
 }
 
 /** A code search segment's key, which is its R2 key (search.rs key_name; egress.ts). */
 const SEGMENT_KEY = /^search\/[^/]+\/[A-Za-z0-9-]+\.seg$/;
+
+/** A flight's part, which is its R2 key: `flights/<repo>/<flight>/<part>` (clone-via-r2.md). */
+const FLIGHT_PART_KEY = /^flights\/[^/]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/;
 
 /** A stored pack's key: `<repo>/<name>.pack`, one segment under the prefix. */
 const PACK_KEY = /^[^/]+\/[A-Za-z0-9._-]+\.pack$/;
@@ -260,8 +288,11 @@ export async function logPutRoute(
 const STORED = "packs/";
 
 /**
- * POST /packs/list: one page of the repository's stored packs, or of its code search segments
- * (`area: "search"`, keys whole), for the orphan sweep and the purge.
+ * POST /packs/list: one page of the repository's stored packs, of its code search segments
+ * (`area: "search"`, keys whole), or of its flights' parts (`area: "flights"`, keys whole), for the
+ * orphan sweep and the purge. A pack's index is listed as its
+ * pack: left out when the page has the pack, else under the pack's key, so one left without its pack
+ * is collected as an orphan pack is.
  */
 async function list(
   packs: R2Bucket,
@@ -272,18 +303,25 @@ async function list(
   const prefix = writePrefix(v);
   if (cursor !== null && typeof cursor !== "string")
     throw bad("cursor isn't a string or null");
-  if (area !== undefined && area !== "search")
-    throw bad('area is "search" or absent');
-  const strip = area === "search" ? "" : STORED;
-  const root = area === "search" ? `search/${prefix}/` : `${STORED}${prefix}/`;
+  if (area !== undefined && area !== "search" && area !== "flights")
+    throw bad('area is "search", "flights" or absent');
+  const strip = area === undefined ? STORED : "";
+  const root =
+    area === undefined ? `${STORED}${prefix}/` : `${area}/${prefix}/`;
   const page = await packs.list({
     prefix: root,
     limit: LIST_PAGE,
     ...(cursor === null ? {} : { cursor }),
   });
+  const keys = new Set(page.objects.map((o) => o.key));
+  const listed = page.objects.flatMap((o) => {
+    const pack = packOfIndex(o.key);
+    if (pack === undefined) return [{ o, key: o.key }];
+    return keys.has(pack) ? [] : [{ o, key: pack }];
+  });
   return {
-    objects: page.objects.map((o) => ({
-      key: o.key.slice(strip.length),
+    objects: listed.map(({ o, key }) => ({
+      key: key.slice(strip.length),
       uploaded: o.uploaded.getTime(),
       size: o.size,
     })),

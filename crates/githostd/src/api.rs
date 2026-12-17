@@ -16,6 +16,14 @@ pub struct Agent {
     pub name: String,
     #[serde(default)]
     pub email: String,
+    /// It has a budget, so it runs only where githost's plugin can keep it. Not said is taken as
+    /// having one.
+    #[serde(default = "yes")]
+    pub budget: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
@@ -56,6 +64,12 @@ pub struct Job {
     pub resumes: Option<String>,
     #[serde(default)]
     pub native_id: Option<String>,
+    /// For `wake`: the session's container ended while it was running, and how, in words.
+    #[serde(default)]
+    pub cut: Option<String>,
+    /// What its role's program gives its agents (kit.rs): with a start, a renew or a resume.
+    #[serde(default)]
+    pub kit: Option<crate::kit::Kit>,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +111,10 @@ pub struct View {
     pub name: String,
     #[serde(default)]
     pub capacity: usize,
+    /// Where githost serves MCP: a host of its own in a deployed githost, so never worked out here
+    /// from githost's address.
+    #[serde(default)]
+    pub mcp_url: String,
     #[serde(default)]
     pub sessions: Vec<KnownSession>,
 }
@@ -199,12 +217,38 @@ impl Client {
     }
 
     pub fn state(&self, session: &str, state: &str, why: Option<&str>) -> Res<()> {
+        self.state_until(session, state, why, None)
+    }
+
+    /// A move, and for a sleep on Claude's limit, when the limit resets (epoch ms): githost holds
+    /// wakes until then and wakes the session itself at that time. A server that doesn't know
+    /// `until` takes it as a plain sleep.
+    pub fn state_until(
+        &self,
+        session: &str,
+        state: &str,
+        why: Option<&str>,
+        until: Option<i64>,
+    ) -> Res<()> {
         let mut b = serde_json::json!({ "state": state });
         if let Some(w) = why {
             b["why"] = w.into();
         }
+        if let Some(u) = until {
+            b["until"] = u.into();
+        }
         self.post(&format!("/api/runner/sessions/{session}/state"), &b)
             .map(|_| ())
+    }
+
+    /// One report of a session's turns, as its plugin sends them (`POST /api/v3/user/sessions/:id/usage`),
+    /// on a client holding that session's own token. githost counts each turn once.
+    pub fn usage(&self, session: &str, turns: &[serde_json::Value]) -> Res<()> {
+        self.post(
+            &format!("/api/v3/user/sessions/{session}/usage"),
+            &serde_json::json!({ "turns": turns }),
+        )
+        .map(|_| ())
     }
 
     pub fn report(&self, body: &serde_json::Value) -> Res<ReportAnswer> {
@@ -267,5 +311,24 @@ impl Client {
             (Some(i), Some(t)) => Ok((i.to_string(), t.to_string())),
             _ => Err(format!("register: unexpected answer {v}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Client;
+
+    /// githost.ai is https. Built without TLS, the client refuses before it connects; with it, the
+    /// call gets as far as a server that hangs up.
+    #[test]
+    fn https_is_spoken() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let hung_up = std::thread::spawn(move || l.accept().map(drop));
+        let e = Client::new(&format!("https://127.0.0.1:{port}"), "t")
+            .me()
+            .unwrap_err();
+        assert!(!e.contains("TLS required"), "{e}");
+        hung_up.join().unwrap().unwrap();
     }
 }

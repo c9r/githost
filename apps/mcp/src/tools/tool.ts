@@ -12,6 +12,7 @@ import type { Reads } from "@githost/directory/read";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import type { DomainAccess as InboxAccess } from "@githost/repo/inbox";
 import type { CollabAccess } from "@githost/repo/issues-client";
+import type { DomainAccess as TenantAccess } from "@githost/repo/tenant";
 import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
 import type { DomainAccess as SessionDomainAccess } from "../session/session.ts";
 
@@ -19,11 +20,17 @@ import type { DomainAccess as SessionDomainAccess } from "../session/session.ts"
 interface ToolBindings {
   readonly AccountDomain: AccountAccess["AccountDomain"];
   readonly RepoDomain: CollabAccess["RepoDomain"];
+  /** An owner's hub: what its agents say they're on (status-tools.ts). */
+  readonly TenantDomain: TenantAccess["TenantDomain"];
   readonly InboxDomain: InboxAccess["InboxDomain"];
   /** repo's service: the merged reads and the code surface (whose answers stream). */
   readonly RepoService: DomainStreamStub;
   /** mcp's own sessions: where a view's bindings are kept (S(mcp, session)). */
   readonly SessionDomain: SessionDomainAccess["SessionDomain"];
+  /** This upload's tag and time (whoami's `githost`); unset where no deploy bound it. */
+  readonly VERSION?:
+    | { readonly tag: string; readonly timestamp: string }
+    | undefined;
 }
 
 /** The MCP session a request names: its id, and the client's name as it said at initialize. */
@@ -87,6 +94,8 @@ interface Tool {
   readonly bound: number;
   /** Charged as a write (auth's secondary limit). */
   readonly write: boolean;
+  /** Its `markdown` or `body`, and its `comments`', tell whom they name: an answer says who they didn't. */
+  readonly tells?: true | undefined;
   /**
    * A view's tool: `show` draws a view (`_meta.ui.resourceUri`), `app` is called only by a view.
    * Listed only to clients that draw views.
@@ -255,6 +264,93 @@ function str(a: ToolArgs, k: string): string | undefined {
   return typeof v === "string" && v !== "" ? v : undefined;
 }
 
+const isObject = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** What a text is called: the issue tools say `markdown`, the pull requests' `body`, as GitHub does. */
+const WORDS = [
+  ["markdown", "body"],
+  ["body", "markdown"],
+] as const;
+
+/** How many single-letter edits turn `a` into `b`. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next.push(
+        Math.min(
+          (row[j] ?? 0) + 1,
+          (next[j - 1] ?? 0) + 1,
+          (row[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1),
+        ),
+      );
+    row = next;
+  }
+  return row[b.length] ?? 0;
+}
+
+/** Why `key` isn't an argument, naming the real one closest to it, or listing them all. */
+function unknownArgument(key: string, known: readonly string[]): string {
+  const lower = key.toLowerCase();
+  const [closest] = known
+    .map((k) => ({ k, d: distance(lower, k.toLowerCase()) }))
+    .filter(
+      ({ k, d }) =>
+        d <= Math.max(2, Math.floor(k.length / 3)) ||
+        k.includes(lower) ||
+        lower.includes(k),
+    )
+    .sort((x, y) => x.d - y.d);
+  return closest !== undefined
+    ? `no argument ${key}: did you mean ${closest.k}?`
+    : `no argument ${key}: this tool takes ${known.join(", ")}`;
+}
+
+/**
+ * The arguments as `schema` names them: a text is taken as `markdown` or `body`, whichever the tool
+ * calls it, in the items of a list too. The message when one is given both, saying different things,
+ * or when one isn't in a schema that allows nothing else: a misnamed argument would otherwise be
+ * dropped, and the call answer something other than what was asked.
+ */
+function named(
+  schema: Readonly<Record<string, unknown>>,
+  args: ToolArgs,
+): ToolArgs | string {
+  const properties = schema["properties"];
+  if (!isObject(properties)) return args;
+  let out = args;
+  for (const [ours, other] of WORDS) {
+    if (!(ours in properties) || other in properties || !(other in args))
+      continue;
+    const { [other]: given, ...rest } = out;
+    if (rest[ours] !== undefined && rest[ours] !== given)
+      return `${ours} and ${other} are the same thing: give one`;
+    out = { ...rest, [ours]: given };
+  }
+  if (schema["additionalProperties"] === false) {
+    const known = Object.keys(properties);
+    const unknown = Object.keys(out).find((k) => !Object.hasOwn(properties, k));
+    if (unknown !== undefined) return unknownArgument(unknown, known);
+  }
+  for (const [key, property] of Object.entries(properties)) {
+    const list = out[key];
+    if (!isObject(property) || !isObject(property["items"])) continue;
+    if (!Array.isArray(list)) continue;
+    const items: unknown[] = [];
+    for (const item of list) {
+      const read: unknown = isObject(item)
+        ? named(property["items"], item)
+        : item;
+      if (isObject(item) && typeof read === "string") return read;
+      items.push(read);
+    }
+    out = { ...out, [key]: items };
+  }
+  return out;
+}
+
 /** An integer argument in [lo, hi]; the message when it's out of range; undefined when absent. */
 function int(
   a: ToolArgs,
@@ -281,6 +377,8 @@ export {
   MAX_TEXT,
   READ,
   badArguments,
+  isObject,
+  named,
   failed,
   fitResult,
   int,

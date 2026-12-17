@@ -4,6 +4,7 @@
 import type { GitEvent } from "./api";
 import { sessionOf, refWords } from "./feedrows";
 import { commitPath, issuePath, pullPath } from "./format";
+import { saidOf } from "./said";
 import { ownAct, type Act } from "./transcript";
 
 /** An event of the agent's as an act of this session's, or null when it isn't one to show. */
@@ -12,7 +13,8 @@ export function actOf(
 ): (Act & { key: string; session: string | null }) | null {
   const key = `e${String(e.id)}`;
   if (e.type === "ref.updated") {
-    if (/^0+$/.test(e.new)) return null;
+    // A deletion; or a commit since taken back, which the reader isn't told.
+    if (e.new === null || /^0+$/.test(e.new)) return null;
     const r = refWords(e.ref);
     if (r.kind === "pull") return null;
     const s = sessionOf(e) ?? null;
@@ -40,6 +42,7 @@ export function actOf(
       what: where,
       href,
       icon: "comment",
+      said: saidOf(e.body),
     };
   if (e.type === "pull_request_review")
     return {
@@ -55,6 +58,7 @@ export function actOf(
       what: where,
       href,
       icon: "check-circle",
+      said: saidOf(e.body),
     };
   if (e.type === "pull_request_review_comment")
     return {
@@ -65,6 +69,7 @@ export function actOf(
       what: where,
       href,
       icon: "comment",
+      said: saidOf(e.body),
     };
   const verb =
     e.merged === true

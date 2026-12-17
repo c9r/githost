@@ -173,6 +173,34 @@ describe("POST /acceptance/repos", () => {
       });
   });
 
+  it("grants admins too, a name in two lists at the higher role, in the same three calls", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/acceptance/repos", {
+      auth: ADMIN_AUTH,
+      body: { name: "acc-admin", admins: ["r"], writers: ["w", "R"] },
+    });
+    expect(r.status).toBe(201);
+    expect(w.sent.length).toBe(3);
+    const grant = w.sent[2];
+    if (grant === undefined) throw new Error("calls");
+    expect(grant.body).toEqual({
+      grants: [
+        { id: READER_ID, role: "admin" },
+        { id: WRITER_ID, role: "write" },
+      ],
+    });
+  });
+
+  it("refuses admins that aren't a list of names with 400, calling no one", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/acceptance/repos", {
+      auth: ADMIN_AUTH,
+      body: { name: "acc-bad", admins: "r" },
+    });
+    expect(r.status).toBe(400);
+    expect(w.sent.length).toBe(0);
+  });
+
   it("tries the grants once more when the first fails, and answers 201", async () => {
     const w = fakeWorld({ grantFailures: 1 });
     const r = await call(w, "POST", "/acceptance/repos", {

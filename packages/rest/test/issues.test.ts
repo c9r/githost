@@ -103,6 +103,42 @@ void describe("issues", () => {
     );
   });
 
+  void it("sends whom a comment @mentions as ids, in the repository's one directory batch", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    // A person; a bare name the owner's agent has (it wins, as the engine links it); code and an
+    // unknown name mention no one.
+    await createComment(deps, "mona", "kiosk", 1, {
+      body: "@Mona and @helper, see `@nobody`; @nobody else.",
+    });
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      body: "@Mona and @helper, see `@nobody`; @nobody else.",
+      mentions: [MONA, AGENT],
+    });
+    within(counts, BOUNDS.createComment, 3);
+    // Naming an agent by its owner's name mentions the agent, never its owner.
+    await createComment(deps, "mona", "kiosk", 1, {
+      body: "@mona/helper, go.",
+    });
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      body: "@mona/helper, go.",
+      mentions: [AGENT],
+    });
+    // A text that mentions no one sends no mentions.
+    await createIssue(deps, "mona", "kiosk", { title: "t", body: "Plain." });
+    assert.deepEqual(collabCalls.at(-1)?.body, { title: "t", body: "Plain." });
+  });
+
+  void it("sends whom a comment mentions, by id, and no say in how they hear it: the Repo judges that from who wrote it", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const body = "@helper, please look.";
+    await createComment(deps, "mona", "kiosk", 1, {
+      body,
+      reach: { "@Mona/helper": "send" },
+    });
+    assert.deepEqual(collabCalls.at(-1)?.body, { body, mentions: [AGENT] });
+    within(counts, BOUNDS.createComment, 3);
+  });
+
   void it("makes a label and a milestone", async () => {
     const { deps, counts } = world(mona);
     const l = await createLabel(deps, "mona", "kiosk", {

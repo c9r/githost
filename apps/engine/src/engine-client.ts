@@ -12,8 +12,11 @@ import type {
 import { unb64url } from "@githost/lib/bytes";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { MAX_PACK_HEAD, splitAt } from "./split-stream.ts";
+import { LAST_CHOICE } from "./engine.ts";
+import { PART_MAX_BYTES, PARTS_MAX } from "./flight-bounds.ts";
 import type {
   CodeRequest,
+  EngineReaderClient,
   SearchCodeItem,
   SearchCodeRequest,
   SearchCodeResult,
@@ -23,12 +26,16 @@ import type {
   DomainAccess,
   EngineDomainClient,
   EngineServiceClient,
+  FlightPlan,
+  FollowRequest,
   Granted,
   ListPage,
   ListRequest,
   LogBody,
   LogGetRequest,
   LogPutRequest,
+  LogParts,
+  LogPartsRequest,
   LogRange,
   LogRangeRequest,
   LogsDeleteRequest,
@@ -169,7 +176,8 @@ const isTip = (v: unknown): v is TipInfo =>
   typeof v.oid === "string" &&
   typeof v.kind === "string" &&
   isNullableString(v.peeled) &&
-  (v.workflows === undefined || typeof v.workflows === "boolean");
+  (v.workflows === undefined || typeof v.workflows === "boolean") &&
+  (v.subject === undefined || typeof v.subject === "string");
 const isCut = (v: unknown): v is { bottom: string[]; heads: string[] } =>
   isRecord(v) && isStrings(v.bottom) && isStrings(v.heads);
 const isProtect = (v: unknown): v is ProtectCheck =>
@@ -187,14 +195,24 @@ const isOutside = (v: unknown): v is PathsOutside =>
   typeof v.ref === "string" &&
   (v.outside === undefined || isStrings(v.outside)) &&
   (v.count === undefined || typeof v.count === "number") &&
-  (v.unknown === undefined || typeof v.unknown === "boolean");
+  (v.unknown === undefined || typeof v.unknown === "boolean") &&
+  (v.excused === undefined ||
+    (isRecord(v.excused) &&
+      typeof v.excused.base === "string" &&
+      typeof v.excused.path === "string"));
 const isHooks = (v: unknown): v is HookChanges =>
   isRecord(v) && (v.refs === undefined || Array.isArray(v.refs));
 
-/** The native engine's receive JSON (main.rs ReceiveRes) as the contract's ReceiveAnswer. */
-function received(
+/**
+ * The native engine's receive JSON (main.rs ReceiveRes) as the contract's ReceiveAnswer. Fails
+ * closed where it's silent (main's git.ts; rev-engine's E-61/62): no `duplicates` is counted as
+ * some, so no cut is kept on its word; no `used` is every pack the call listed (`listed`), so the
+ * stale check holds the push to all of them rather than to none.
+ */
+export function received(
   v: unknown,
   forgotten: string[],
+  listed: readonly string[],
 ): { kind: "received" } & ReceiveResult {
   if (
     !isRecord(v) ||
@@ -209,9 +227,9 @@ function received(
     stored: v.stored === true,
     objects: count(v.objects),
     bytes: count(v.bytes),
-    duplicates: count(v.duplicates),
+    duplicates: v.duplicates === undefined ? 1 : count(v.duplicates),
     tips: v.tips,
-    used: optional(v.used, isStrings) ?? [],
+    used: optional(v.used, isStrings) ?? [...listed],
     commits: optional(v.commits, isStrings) ?? [],
     carried_by: optional(v.carried_by, isIndexes),
     cut: optional(v.cut, isCut),
@@ -262,11 +280,136 @@ const isSearchItem = (v: unknown): v is SearchCodeItem =>
 const isImportedRef = (v: unknown): v is ImportedRef =>
   isRecord(v) && typeof v.ref === "string" && typeof v.oid === "string";
 
+/** An upload-pack's answer, from EngineDomain or a reader: whole, or its lines and then its pack. */
+async function uploadPackAnswer(
+  res: Response,
+): Promise<UploadPackResult & Forgotten> {
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  const forgotten = forgottenOf(res);
+  const streamed = res.headers.get("x-githost-pack-stream");
+  if (streamed === null)
+    return {
+      kind: "whole",
+      body: await streamOf(res),
+      forgotten,
+    } satisfies UploadPackResult & Forgotten;
+  // The engine names the side-band by its payload size (git's 65515 or 995), not as 0/1/2.
+  const max = Number(res.headers.get("x-githost-sideband") ?? 0);
+  const band = max === 65515 ? 2 : max === 995 ? 1 : 0;
+  const bytes = Number(streamed);
+  if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_PACK_HEAD)
+    throw new HttpError({
+      status: 502,
+      message: "The engine's pack stream names no head",
+    });
+  const { first, rest } = await splitAt(await streamOf(res), bytes);
+  const flight = flightOf(res.headers);
+  if (flight !== undefined) {
+    // The answer ends after the lines: its pack is the flight's, in R2.
+    await rest.cancel();
+    return { kind: "flight", lines: first, sideband: band, flight, forgotten };
+  }
+  return {
+    kind: "stream",
+    lines: first,
+    pack: rest,
+    sideband: band,
+    forgotten,
+  };
+}
+
+/**
+ * A flight's plan from its answer's headers (`x-githost-flight: <hash>`,
+ * `x-githost-flight-plan: <part0>,<size>,<count>`); undefined when the pack follows in the body.
+ * A plan the follow couldn't keep to its bounds is the engine's error, said as one.
+ */
+function flightOf(headers: Headers): FlightPlan | undefined {
+  const hash = headers.get("x-githost-flight");
+  if (hash === null) return undefined;
+  const plan = (headers.get("x-githost-flight-plan") ?? "")
+    .split(",")
+    .map(Number);
+  const [part0, size, count] = plan;
+  const part = (n: number | undefined): n is number =>
+    n !== undefined && Number.isSafeInteger(n) && n > 0 && n <= PART_MAX_BYTES;
+  if (
+    !/^[0-9a-f]{64}$/.test(hash) ||
+    plan.length !== 3 ||
+    !part(part0) ||
+    !part(size) ||
+    count === undefined ||
+    !Number.isSafeInteger(count) ||
+    count < 1 ||
+    count > PARTS_MAX
+  )
+    throw new HttpError({
+      status: 502,
+      message: "The engine's flight names no plan this follow can keep to",
+    });
+  return { hash, part0, size, count };
+}
+
+/** A follow's answer: its NDJSON events, or "unknown" when the engine has no such flight. */
+async function followAnswer(
+  res: Response,
+): Promise<ReadableStream<Uint8Array> | "unknown"> {
+  if (res.status === 404) {
+    await res.body?.cancel();
+    return "unknown";
+  }
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  return await streamOf(res);
+}
+
+/** A follow's framed body: the grant's head, then what it asks. */
+function followBody(
+  head: UploadPackHead,
+  req: FollowRequest,
+): ReadableStream<Uint8Array> {
+  return framed(
+    head,
+    new TextEncoder().encode(
+      JSON.stringify({ hash: req.hash, from: req.from }),
+    ),
+  );
+}
+
+/** The readers' client (engine-reader.ts): each addressed by its name. */
+export const engineReader: EngineReaderClient = {
+  async uploadPack(access, reader, head, request, lastChoice) {
+    const res = await access.EngineReader.getByName(reader).fetch(
+      "https://engine/upload-pack",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/octet-stream",
+          ...(lastChoice ? { [LAST_CHOICE]: "1" } : {}),
+        },
+        body: framed(head, request),
+      },
+    );
+    return await uploadPackAnswer(res);
+  },
+
+  async follow(access, reader, head, req) {
+    const res = await access.EngineReader.getByName(reader).fetch(
+      "https://engine/flight/follow",
+      {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: followBody(head, req),
+      },
+    );
+    return await followAnswer(res);
+  },
+};
+
 /** EngineDomain's client. */
 export const engineDomain: Pick<
   EngineDomainClient,
   | "receivePack"
   | "uploadPack"
+  | "follow"
   | "code"
   | "searchCode"
   | "warm"
@@ -294,7 +437,7 @@ export const engineDomain: Pick<
       };
     }
     if (!res.ok) throw await fromHttpErrorResponse(res);
-    return received(await res.json(), forgottenOf(res));
+    return received(await res.json(), forgottenOf(res), head.scope.keys);
   },
 
   async uploadPack(access, head: UploadPackHead, request) {
@@ -303,32 +446,13 @@ export const engineDomain: Pick<
       "/upload-pack",
       framed(head, request),
     );
-    if (!res.ok) throw await fromHttpErrorResponse(res);
-    const forgotten = forgottenOf(res);
-    const streamed = res.headers.get("x-githost-pack-stream");
-    if (streamed === null)
-      return {
-        kind: "whole",
-        body: await streamOf(res),
-        forgotten,
-      } satisfies UploadPackResult & Forgotten;
-    // The engine names the side-band by its payload size (git's 65515 or 995), not as 0/1/2.
-    const max = Number(res.headers.get("x-githost-sideband") ?? 0);
-    const band = max === 65515 ? 2 : max === 995 ? 1 : 0;
-    const bytes = Number(streamed);
-    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_PACK_HEAD)
-      throw new HttpError({
-        status: 502,
-        message: "The engine's pack stream names no head",
-      });
-    const { first, rest } = await splitAt(await streamOf(res), bytes);
-    return {
-      kind: "stream",
-      lines: first,
-      pack: rest,
-      sideband: band,
-      forgotten,
-    };
+    return await uploadPackAnswer(res);
+  },
+
+  async follow(access, head: UploadPackHead, req) {
+    return await followAnswer(
+      await post(domain(access, head), "/flight/follow", followBody(head, req)),
+    );
   },
 
   async code(access, req: CodeRequest): Promise<CodeResult> {
@@ -421,7 +545,11 @@ export const engineDomain: Pick<
     const res = await post(domain(access, req), "/import", JSON.stringify(req));
     if (!res.ok) throw await fromHttpErrorResponse(res);
     const v: unknown = await res.json();
-    const { kind: _received, ...r } = received(v, forgottenOf(res));
+    const { kind: _received, ...r } = received(
+      v,
+      forgottenOf(res),
+      req.scope.keys,
+    );
     const refs = isRecord(v)
       ? (optional(v.refs, listOf(isImportedRef)) ?? [])
       : [];
@@ -444,9 +572,12 @@ export const engineDomain: Pick<
       key: v.key,
       objects: n(v.objects),
       bytes: n(v.bytes),
-      duplicates: n(v.duplicates),
+      // Silent, it's counted as some, as `received` does.
+      duplicates: v.duplicates === undefined ? 1 : n(v.duplicates),
       commits: isStrings(v.commits) ? v.commits : [],
       fastForward: v.fastForward === true,
+      tooLarge: v.tooLarge === true,
+      headMissing: v.headMissing === true,
       forgotten: forgottenOf(res),
     };
   },
@@ -483,6 +614,7 @@ export const engineService: Pick<
   | "put"
   | "putStream"
   | "logPut"
+  | "logParts"
   | "logRange"
   | "logGet"
   | "logsDelete"
@@ -563,6 +695,29 @@ export const engineService: Pick<
         message: "The engine's log range isn't one",
       });
     return { bytes, size };
+  },
+  async logParts(
+    access: ServiceAccess,
+    req: LogPartsRequest,
+  ): Promise<LogParts> {
+    const res = await post(
+      access.EngineService,
+      "/logs/parts",
+      JSON.stringify(req),
+    );
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    const texts: unknown = isRecord(v) ? v.texts : undefined;
+    if (
+      !Array.isArray(texts) ||
+      texts.length !== req.keys.length ||
+      !texts.every((t) => typeof t === "string")
+    )
+      throw new HttpError({
+        status: 502,
+        message: "The engine's log parts aren't an answer",
+      });
+    return { texts };
   },
   async logGet(access: ServiceAccess, req: LogGetRequest): Promise<LogBody> {
     const res = await post(

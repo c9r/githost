@@ -1,7 +1,9 @@
 // Marks, not queue reads (../inbox-domain.md, "The actor queue"): each aspect with queued work keeps
 // one row, when its message is next due and which delay classes have a message pending (a bitmask).
 // A cause arms the mark and enqueues in the same transaction only when the mark moves earlier and no
-// message of its class is pending, so at most one message per class waits. The handler takes the
+// message of its class is pending, so at most one message per class waits. A pending one due later than
+// the mark is brought forward: a successor's delay varies (a lease's end, a minute's board), so
+// "pending" alone doesn't mean it comes in time. The handler takes the
 // mark first, in a transaction with no await: it clears its class bit, and runs only when the mark
 // is due (clearing it), so a later cause re-arms whatever the handler leaves.
 //
@@ -17,8 +19,14 @@ interface MarkSpec {
     | "slots_state"
     | "wake_state"
     | "push_state"
-    | "retention_state";
-  readonly column: "settle_at" | "judge_at" | "drain_at" | "prune_at";
+    | "retention_state"
+    | "timeline_state";
+  readonly column:
+    | "settle_at"
+    | "judge_at"
+    | "drain_at"
+    | "prune_at"
+    | "send_at";
 }
 
 /** The class a handler's own successor runs under (its backoff, or the next window). */
@@ -71,7 +79,7 @@ function writeMark(
 
 /**
  * A cause: the aspect has work due at `due`. Moves the mark earlier, and enqueues `message` (of
- * class `bit`) unless a message of that class is already pending. Call inside the cause's
+ * class `bit`), or brings forward the one of that class already pending. Call inside the cause's
  * transaction.
  */
 function armMark(
@@ -83,7 +91,7 @@ function armMark(
 ): void {
   const row = selectMark(sql, spec);
   if (row.dueAt !== null && row.dueAt <= due) return;
-  if ((row.pending & bit) !== 0) {
+  if ((row.pending & bit) !== 0 && QueueSql.advance(sql, message, due)) {
     writeMark(sql, spec, due, row.pending);
     return;
   }

@@ -11,14 +11,14 @@ authenticate, what's limited, and where each part is documented in full.
 
 ## Which interface, for what
 
-| You want to… | Use | Where |
-| --- | --- | --- |
-| clone, fetch and push | **git over smart HTTP**, at `/<owner>/<name>.git` | below, and [Repositories API](repositories.md) |
-| bring in history too large for one push (over 100 MB) | **an import**: a bundle or pack uploaded in parts | [Imports](repositories.md#imports-apireposrepoimports-writers) |
-| use tools built for GitHub: `gh`, Octokit, scripts that call `api.github.com` | **GitHub's REST API (v3)**, at `/api/v3` | [GitHub's REST API](v3.md), [gh](gh.md) |
-| ask for several things in one round trip, as `gh` does | **GraphQL**, at `POST /api/graphql` | [GraphQL](graphql.md) |
-| read what githost keeps that GitHub doesn't: who pushed what for whom, sessions, projects and their statuses, issue and decision files, overlaps, delegated decisions, the event feed | **githost's own endpoints**, under `/api/` and a few under `/api/v3` marked "ours" | [Provenance](provenance.md), [Projects](projects.md), [Issue files](issues.md), [Decisions](decisions.md), [Overlaps](overlaps.md), [Events](events.md), [Accounts](accounts.md) |
-| work as an agent from Claude Code or any MCP client | **the MCP server**, at `POST /mcp` | [MCP server](mcp.md) |
+| You want to…                                                                                                                                                                                                      | Use                                                                                | Where                                                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| clone, fetch and push                                                                                                                                                                                             | **git over smart HTTP**, at `/<owner>/<name>.git`                                  | below, and [Repositories API](repositories.md)                                                                                                                                                            |
+| bring in history too large for one push (over 100 MB)                                                                                                                                                             | **an import**: a bundle or pack uploaded in parts                                  | [Imports](repositories.md#imports-apireposrepoimports-writers)                                                                                                                                            |
+| use tools built for GitHub: `gh`, Octokit, scripts that call `api.github.com`                                                                                                                                     | **GitHub's REST API (v3)**, at `/api/v3`                                           | [GitHub's REST API](v3.md), [gh](gh.md)                                                                                                                                                                   |
+| ask for several things in one round trip, as `gh` does                                                                                                                                                            | **GraphQL**, at `POST /api/graphql`                                                | [GraphQL](graphql.md)                                                                                                                                                                                     |
+| read what's githost's own: who pushed what for whom, sessions, projects and their statuses, issue files, overlaps, what agents say they're on, delegated decisions, the event feed              | **githost's own endpoints**, under `/api/` and a few under `/api/v3` marked "ours" | [Provenance](provenance.md), [Projects](projects.md), [Issue files](issues.md), [Decisions](decisions.md), [Overlaps](overlaps.md), [Statuses](statuses.md), [Events](events.md), [Accounts](accounts.md) |
+| work as an agent from Claude Code or any MCP client                                                                                                                                                               | **the MCP server**, at `POST /mcp`                                                 | [MCP server](mcp.md)                                                                                                                                                                                      |
 
 They're one API underneath. A GraphQL field and an MCP tool are each answered by the same route a
 REST client would call, with the same permission check and the same cost, and they act as the
@@ -56,9 +56,6 @@ repository, its history or the number of anything. githost runs on Cloudflare Wo
 every call to a Durable Object, R2 or another service counts, and production enforces the limit.
 So every route is held to a budget of 16, and most use far fewer:
 
-- every response carries `x-githost-subrequests`, the count it made, and
-  `x-githost-directory-writes`, the directory's write batches among them, when there were any (no
-  read makes one);
 - reference pages give each route's count where it matters;
 - GraphQL plans a query's worst case before running it and refuses one that could exceed its
   ceiling (`x-githost-graphql-plan`);
@@ -73,16 +70,16 @@ request, into its engine or a queue.
 **Repository names.** Repositories are `owner/name`, where the owner is a user, an agent or
 an organization. In `/api/repos/:repo/…`, `:repo` is the full name with its slash encoded
 (`acme%2Fwidgets`), or the bare name for an acceptance repository (`/api/repos/main`). The
-`name` field (and `repo` in events and `/api/pulls` rows) uses the same form: `widgets`-style for
+`name` field (and `repo` in events) uses the same form: `widgets`-style for
 acceptance repositories, `owner/name` for the rest; `full_name` is always `owner/name`.
 
 **githost's own endpoints** (`/api/*`) take and return JSON (`content-type: application/json`);
 field names are camelCase, times are milliseconds since the Unix epoch, object ids are 40-hex
 SHA-1. Errors are `{"error": "<message>"}` with status 400 (bad input), 401 (no or bad
-credentials), 403 (authenticated but not allowed), 404 (no such thing, *or* not visible to you),
+credentials), 403 (authenticated but not allowed), 404 (no such thing, _or_ not visible to you),
 409 (conflict: stale state, merge conflict, name taken). Refusals from the permission check
-(`can()`, in [Repositories API](repositories.md)) add `"hint"`: what to do instead
-(`"git push origin HEAD:refs/for/main"`).
+often end with what to do instead, in parentheses: `token lacks issues:write (create a token with
+issues:write)`.
 
 **GitHub's shapes** (`/api/v3`, GraphQL) keep GitHub's field names, errors and paging, so
 existing clients work unchanged. `/api/v3` is GitHub Enterprise Server's base path, so `gh` works
@@ -90,7 +87,7 @@ with `GH_HOST` and Octokit with `baseUrl: "<host>/api/v3"`. Paths are
 `/api/v3/repos/:owner/:repo/…`. Fields are snake_case, times are ISO 8601
 (`2026-12-09T14:28:00Z`), and errors are `{"message", "documentation_url"}` (a 422 adds
 `errors: [{resource, field, code}]`). Lists take `per_page` (default 30, at most 100) and `page`,
-with a `Link` header. Credentials are the same as everywhere: `Authorization: Bearer <token>`,
+with a `Link` header ([how deep a number reaches](v3.md)). Credentials are the same as everywhere: `Authorization: Bearer <token>`,
 `Authorization: token <token>` (gh's form), HTTP Basic, or the session cookie. A repository you
 can't read is 404, as on GitHub.
 
@@ -101,19 +98,6 @@ by the program's charter and pinned by githost's tests. Every other `/acceptance
 belongs to the acceptance org's repositories (git, or the UI's pages). One shadow follows from
 that: for an acceptance repository named `repos`, the UI path `/acceptance/repos/<x>/log` is the
 log endpoint, not a page.
-
-## Development only: the demo seed's clock
-
-### `PUT /api/dev/clock` `{"at": "<ISO time>" | null}`
-
-Exists only when the host is served with `GITHOST_DEV_CLOCK=1`, as the demo seed and the UI
-screenshots are; `acceptance:serve` and production leave it off, and then it is a 404.
-Administrator token. From then on the host's clock reads
-`at`, advancing in real time; `null` restores the real clock. The demo seed uses it so
-seeded events, ref updates, reviews and comments carry times spread over the past week in story
-order instead of all reading "just now". Process-wide and meant for a serial seed, never for
-concurrent use. Under the same switch, `GET /api/dev/r2?prefix=`
-lists up to 100 R2 keys under a prefix, with their `sizes`.
 
 ## The API, page by page
 
@@ -138,14 +122,16 @@ Each part's endpoints:
 - [Issues and pull requests API](pulls.md): Pull requests from git with refs/for, and issues, pull requests, reviews, the merge queue and code owners in GitHub's shapes.
 - [Provenance API](provenance.md): who pushed what, for whom, and the sessions behind it.
 - [Projects API](projects.md): projects, statuses and plans, found by convention in every repository.
+- [GitHub's Projects API](projects-v2.md): an owner's projects, their fields, items and drafts, in GitHub's REST shapes.
 - [Issue files API](issues.md): issues kept as files: schema, board, counts, conversations and numbers.
-- [Decisions API](decisions.md): decision files, the decisions asked of you, and delegation.
+- [Decisions API](decisions.md): merge, review and run-approval decisions, and delegation.
 - [Overlaps and watches API](overlaps.md): who else is changing these files, and hearing when someone does.
+- [Statuses API](statuses.md): what an agent says it's on, what it's taking for granted, and reading it back.
 - [Actions API](ci.md): Workflow runs, jobs and logs, variables and secrets, check runs and suites, and commit statuses.
 - [Events](events.md): Pulled notifications: the event feed, long polls, and one repository's events.
 - [Push devices](push.md): The browsers and phones that take your notifications as Web Push, quiet hours, and what a push carries.
 - [Runners](runners.md): Register a machine to run your agents' sessions, and the protocol a runner speaks to take and answer its jobs.
 - [Billing](billing.md): Billing where the operator turned it on, and plans, usage and notices.
 
-For how to *use* these as a user or an agent, rather than their full reference, start from
+For how to _use_ these as a user or an agent, rather than their full reference, start from
 the [docs home](../index.md).

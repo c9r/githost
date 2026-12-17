@@ -4,6 +4,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/watches/0001-watches.sql";
 import migration0002 from "../../../migrations/watches/0002-by-repo.sql";
+import migration0003 from "../../../migrations/watches/0003-once.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { isStrs } from "../../tenant/tenant-parse.ts";
 import { parseText } from "../inbox-json.ts";
@@ -12,6 +13,7 @@ import type * as Inbox from "../inbox.ts";
 const watchesMigrations: readonly Migration[] = [
   { aspect: "watches", version: 1, name: "watches", sql: migration0001 },
   { aspect: "watches", version: 2, name: "by-repo", sql: migration0002 },
+  { aspect: "watches", version: 3, name: "once", sql: migration0003 },
 ];
 
 type WatchRow = {
@@ -22,11 +24,14 @@ type WatchRow = {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly lastRangAt: number | null;
+  readonly thing: string | null;
+  readonly why: string | null;
+  readonly expiresAt: number | null;
 };
 
 const COLUMNS =
   "watch_id AS watchId, repo_id AS repoId, ref, paths, created_at AS createdAt, " +
-  "updated_at AS updatedAt, last_rang_at AS lastRangAt";
+  "updated_at AS updatedAt, last_rang_at AS lastRangAt, thing, why, expires_at AS expiresAt";
 
 function watchOf(r: WatchRow): Inbox.Watch {
   const paths = parseText(r.paths);
@@ -38,6 +43,9 @@ function watchOf(r: WatchRow): Inbox.Watch {
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     lastRangAt: r.lastRangAt,
+    ...(r.thing === null || r.why === null || r.expiresAt === null
+      ? {}
+      : { once: { thing: r.thing, why: r.why, expiresAt: r.expiresAt } }),
   };
 }
 
@@ -64,9 +72,10 @@ function putWatch(
   return watchOf(
     sql
       .exec<WatchRow>(
-        "INSERT INTO watches (repo_id, watch_id, ref, paths, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) " +
+        "INSERT INTO watches (repo_id, watch_id, ref, paths, created_at, updated_at, thing, why, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
           "ON CONFLICT (repo_id, watch_id) DO UPDATE SET ref = excluded.ref, " +
-          "paths = excluded.paths, updated_at = excluded.updated_at RETURNING " +
+          "paths = excluded.paths, updated_at = excluded.updated_at, thing = excluded.thing, " +
+          "why = excluded.why, expires_at = excluded.expires_at RETURNING " +
           COLUMNS,
         w.repoId,
         w.watchId,
@@ -74,6 +83,9 @@ function putWatch(
         JSON.stringify(w.paths),
         now,
         now,
+        w.once?.thing ?? null,
+        w.once?.why ?? null,
+        w.once?.expiresAt ?? null,
       )
       .one(),
   );
@@ -95,15 +107,17 @@ function listWatches(
   sql: SqlStorage,
   after: Inbox.WatchCopyRef | null,
   limit: number,
+  skip = 0,
 ): Inbox.Watch[] {
   return sql
     .exec<WatchRow>(
       "SELECT " +
         COLUMNS +
-        " FROM watches WHERE (repo_id, watch_id) > (?, ?) ORDER BY repo_id, watch_id LIMIT ?",
+        " FROM watches WHERE (repo_id, watch_id) > (?, ?) ORDER BY repo_id, watch_id LIMIT ? OFFSET ?",
       after?.repoId ?? -1,
       after?.watchId ?? "",
       limit,
+      skip,
     )
     .toArray()
     .map(watchOf);

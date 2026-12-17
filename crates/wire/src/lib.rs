@@ -113,6 +113,11 @@ pub struct Commands {
     /// Push options (`git push -o`), sent after the commands when `push-options` was negotiated.
     #[serde(default)]
     pub options: Vec<String>,
+    /// A shallow clone's boundary, as its `shallow <oid>` lines name it before the commands: the
+    /// commits whose parents it doesn't have. What it pushes is checked against the repository's own
+    /// history, as any push is, so they change nothing that's stored; they explain a refusal.
+    #[serde(default)]
+    pub shallow: Vec<String>,
     /// Bytes of the request used by the command list (including its flush); the pack follows.
     pub consumed: usize,
 }
@@ -123,6 +128,7 @@ pub fn receive_commands(buf: &[u8]) -> Result<Commands, Error> {
     let mut pos = 0;
     let mut commands = Vec::new();
     let mut capabilities = Vec::new();
+    let mut shallow = Vec::new();
     loop {
         let (p, n) = decode(&buf[pos..])?;
         pos += n;
@@ -144,7 +150,14 @@ pub fn receive_commands(buf: &[u8]) -> Result<Commands, Error> {
             line
         };
         let line = std::str::from_utf8(line).map_err(|_| Error::Invalid("command not UTF-8".into()))?;
-        if line.starts_with("shallow ") || line.starts_with("push-cert") {
+        if let Some(oid) = line.strip_prefix("shallow ") {
+            if !is_oid(oid) {
+                return Err(Error::Invalid(format!("bad shallow line {line:?}")));
+            }
+            shallow.push(oid.to_owned());
+            continue;
+        }
+        if line.starts_with("push-cert") {
             return Err(Error::Invalid(format!("unsupported: {line}")));
         }
         let mut parts = line.splitn(3, ' ');
@@ -166,7 +179,7 @@ pub fn receive_commands(buf: &[u8]) -> Result<Commands, Error> {
             }
         }
     }
-    Ok(Commands { commands, capabilities, options, consumed: pos })
+    Ok(Commands { commands, capabilities, options, shallow, consumed: pos })
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -477,10 +490,8 @@ pub fn ls_refs_page(args: &[String], head: Option<&AdvertisedRef>, refs: &[Adver
     }
     for x in refs.iter().filter(|x| wanted(&x.name)) {
         let mut line = format!("{} {}", x.oid, x.name);
-        if peel {
-            if let Some(p) = &x.peeled {
-                line.push_str(&format!(" peeled:{p}"));
-            }
+        if peel && let Some(p) = &x.peeled {
+            line.push_str(&format!(" peeled:{p}"));
         }
         line.push('\n');
         push_pkt(&mut out, line.as_bytes());
@@ -746,6 +757,25 @@ mod tests {
         assert_eq!(receive_commands(&b[..10]).unwrap_err(), Error::Incomplete);
     }
 
+    /// A shallow clone names its boundary first; the capabilities are still the first command's.
+    #[test]
+    fn a_shallow_clones_commands() {
+        let mut b = Vec::new();
+        for c in ["c", "d"] {
+            push_pkt(&mut b, format!("shallow {}", c.repeat(40)).as_bytes());
+        }
+        push_pkt(&mut b, format!("{ZERO_ID} {} refs/heads/main\0report-status\n", "a".repeat(40)).as_bytes());
+        b.extend_from_slice(FLUSH);
+        b.extend_from_slice(b"PACK");
+        let c = receive_commands(&b).unwrap();
+        assert_eq!(c.shallow, ["c".repeat(40), "d".repeat(40)]);
+        assert_eq!((c.commands.len(), &c.capabilities[..]), (1, &["report-status".to_owned()][..]));
+        assert_eq!(&b[c.consumed..], b"PACK");
+        let mut bad = pkt(b"shallow main");
+        bad.extend_from_slice(FLUSH);
+        assert!(matches!(receive_commands(&bad), Err(Error::Invalid(_))));
+    }
+
     #[test]
     fn v2_fetch() {
         let mut b = Vec::new();
@@ -765,6 +795,24 @@ mod tests {
         assert!(u.done && u.wants.len() == 1 && u.deepen.as_deref() == Some("deepen 1"));
         assert_eq!(u.deepen_not, ["v1", "refs/heads/x"]);
         assert_eq!(u.capabilities, ["ofs-delta"]);
+    }
+
+    /// A shallow clone's v2 fetch names its boundary and its haves, which the engine's have walk
+    /// stops at (a want below the boundary is sent): the same fields v0 fills.
+    #[test]
+    fn v2_fetch_from_a_shallow_clone() {
+        let mut b = Vec::new();
+        push_pkt(&mut b, b"command=fetch\n");
+        b.extend_from_slice(b"0001");
+        push_pkt(&mut b, format!("want {}\n", "a".repeat(40)).as_bytes());
+        push_pkt(&mut b, format!("shallow {}\n", "b".repeat(40)).as_bytes());
+        push_pkt(&mut b, format!("have {}\n", "b".repeat(40)).as_bytes());
+        push_pkt(&mut b, b"done\n");
+        b.extend_from_slice(FLUSH);
+        let u = upload_request_v2(&v2_request(&b).unwrap().args).unwrap();
+        assert_eq!(u.shallow, ["b".repeat(40)]);
+        assert_eq!(u.haves, ["b".repeat(40)]);
+        assert!(u.done && u.wants == ["a".repeat(40)]);
     }
 
     #[test]

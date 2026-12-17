@@ -3,14 +3,17 @@
 // starts with it and a fresh claim code; scripts/seed-system.ts claims the instance as ines (its
 // first administrator) and seeds the story into <workdir>. Then it serves until stopped (TERM or
 // Ctrl-C). Sign in as ines with Orbit SSO; the story's other people are made by her, with no
-// identity to sign in with.
+// identity to sign in with. Where <workdir> has a seed.json already (an earlier run's, on the same
+// GITHOST_STATE_DIR), it serves that story again instead of seeding.
 //
 // Environment: PORT (default 8787), GITHOST_STATE_DIR (as serve's).
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { env } from "./env.ts";
 import { claimIdp } from "../tests/signin/claim.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -19,7 +22,15 @@ if (work === undefined) throw new Error("usage: pnpm demo:system <workdir>");
 const port = Number(process.env.PORT ?? 8787);
 const base = `http://127.0.0.1:${String(port)}`;
 const claim = randomBytes(16).toString("hex");
-const idp = await claimIdp(base, ["ines"]);
+// ines, and the people she makes (seed-system's person()), who sign in by her one-time links.
+const idp = await claimIdp(base, ["ines", "rhea", "pat", "reviewer-sam"]);
+
+// Only on the state that story is in: without it, the serve starts empty and needs a seed.
+const state = env("GITHOST_STATE_DIR");
+const again =
+  existsSync(join(work, "seed.json")) &&
+  state !== undefined &&
+  existsSync(join(state, "keys.json"));
 
 const children: ChildProcess[] = [];
 const stop = () => {
@@ -43,21 +54,32 @@ await new Promise<void>((ready, fail) => {
   });
 });
 
-const seed = spawn(
-  process.execPath,
-  [join(root, "scripts/seed-system.ts"), work],
-  {
-    cwd: root,
-    env: { ...process.env, BASE: base, ADMIN_CLAIM: claim, SEED_ADMIN: "ines" },
-    stdio: "inherit",
-  },
-);
-children.push(seed);
-const code = await new Promise<number | null>((done) => seed.on("exit", done));
-if (code !== 0) {
-  stop();
-  throw new Error(`seed-system exited ${String(code)}`);
-}
+if (!again) await seedStory(work);
 console.log(
   `demo: ${base} is seeded (${join(work, "seed.json")}). Sign in with Orbit SSO as ines. TERM to stop.`,
 );
+
+async function seedStory(into: string): Promise<void> {
+  const seed = spawn(
+    process.execPath,
+    [join(root, "scripts/seed-system.ts"), into],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        BASE: base,
+        ADMIN_CLAIM: claim,
+        SEED_ADMIN: "ines",
+      },
+      stdio: "inherit",
+    },
+  );
+  children.push(seed);
+  const code = await new Promise<number | null>((done) =>
+    seed.on("exit", done),
+  );
+  if (code !== 0) {
+    stop();
+    throw new Error(`seed-system exited ${String(code)}`);
+  }
+}

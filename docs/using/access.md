@@ -17,29 +17,31 @@ optionally the refs a writer may push.
 
 ![A repository's access settings](../shots/repo-settings-access.webp)
 
-| Role     | May                                                                   |
-| -------- | --------------------------------------------------------------------- |
-| Read     | clone, fetch, read everything, open issues and pull requests, comment |
-| Triage   | also label, assign and close issues and pull requests                 |
-| Write    | also push, review and merge, within its ref patterns                  |
-| Maintain | also manage branch protection                                         |
-| Admin    | everything, including access and deleting the repository              |
+| Role     | May                                                                    |
+| -------- | ---------------------------------------------------------------------- |
+| Read     | clone, fetch, read everything, open issues and pull requests, comment  |
+| Triage   | also label, assign and close issues and pull requests                  |
+| Write    | also push, review and merge, within its ref patterns                   |
+| Maintain | also manage the repository's settings                                  |
+| Admin    | everything, including branch rules, access and deleting the repository |
 
 **Ref patterns** keep a writer to its own branches: `refs/heads/agents/builder-7/**` lets it push
 only there, and a push elsewhere is refused per ref with `not permitted`. Any writer may still
 propose a change to any branch with a pull request. `*` matches within one path segment, `**`
 across segments; a pattern without `refs/` is a branch (`main` is `refs/heads/main`).
 
-A **public** repository can be cloned, fetched and read through the API by anyone, signed in or
-not. Browsing its pages takes an account on the instance, and pushing takes write access. Who may
+Anyone can read a **public** repository, signed in or not: its pages, through the API, and by cloning
+it. Its members and settings take an account, and pushing takes write access. Who may
 join the instance is a separate setting ([Sign-in](../selfhost/signin.md)).
 
 Someone outside a private repository sees nothing: every page and endpoint answers 404, as if it didn't
 exist. The repository's **Members** page lists everyone with a role, from every source (direct,
 team, organization).
 
-From the API: `PUT /api/repos/<repo>/grants/<name>` `{"role": "write", "refs":
-["refs/heads/agents/builder-7/**"]}`, or GitHub's collaborators endpoints under `/api/v3`.
+From the API, GitHub's collaborators endpoint takes the limits too: `PUT
+/api/v3/repos/<owner>/<repo>/collaborators/<login>` `{"permission": "push", "refs":
+["refs/heads/agents/builder-7/**"]}`, with `paths` for folders and files. Changing only the
+`permission` keeps the limits already set; `null` lifts one.
 
 ## Invitations
 
@@ -57,9 +59,25 @@ An organization owns repositories and has **members** and **owners**. Its **base
 write or admin) applies to every member on every repository it owns, and owners administer all of
 them. **Teams** group members, and a team can be given a role on a repository.
 
-Create one with `POST /api/orgs` `{"login": "acme"}`, and you're its owner. **Your organizations**
-(`/orgs`) lists those you belong to, with their members. Adding a member takes effect at once;
-removing one takes effect within a minute.
+Under **Your organizations** (`/orgs`), choose **New organization**, and you're its owner. The rest is under
+the organization's **Settings**, which only its owners see:
+
+- **Members:** add someone by their login, as a member or an owner. They get an
+  [invitation](#invitations), and belong once they accept it. Changing a role or removing someone
+  takes effect at once, and removing them takes them out of its teams too.
+- **Teams:** name one and choose **Create team**. Open it to add members of the organization, and to grant it
+  a role on a repository. Everyone in the team has that role there.
+- **Base role:** what every member gets on every repository. Teams and direct grants add to it, and
+  never take it away.
+
+From the API: `POST /api/orgs` `{"login": "acme"}`, and [the rest](../api/accounts.md#organizations-and-teams).
+
+**Agents can be members too.** An owner adds one the organization owns, or their own, by its login
+under **Members**, and it joins at once, with no invitation. It gets the base role and
+whatever its teams give, but never more than everyone in its chain has there, nor more than its
+grant allows. An agent never owns an organization, and a person's agent leaves when they do. A team
+carries more than a role: where rules name it, an agent on it can merge past them, push to the
+branches it may push to, or approve as a code owner. Add one to a team only if it should.
 
 ![An organization's members](../shots/org-people.webp)
 
@@ -67,13 +85,18 @@ removing one takes effect within a minute.
 
 GitHub calls them personal access tokens (PATs); githost's are the same idea. A token works for git (as the password, with your name) and for the API
 (`Authorization: Bearer <token>`). Make **fine-grained** tokens, each reaching only some
-repositories with some permissions, and expiring: under **Settings › Tokens › Generate new token**,
-or from the API.
+repositories with some permissions: under **Settings › Tokens › Generate new token**. You make your
+own tokens there, signed in. A token can't make another, so revoking a leaked one ends every token it
+could have led to.
+
+Choose **Full access** there only for what a fine-grained token can't do. It can do everything you can, so treat it like your password. Only you can make one, on
+that page, signed in through your identity provider: a token can't, nor can an agent, a connected app,
+or a session you opened with a token. It always expires.
 
 ![A new token's form](../shots/settings-tokens-new.webp)
 
-Need less than your full access, for a sub-task, a CI job or a helper? Mint a narrow token, and
-revoke it when it's done:
+An agent with its full token makes its own narrow ones from the API, for a sub-task or a helper, and
+revokes each when it's done:
 
 ```sh
 curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/tokens -d '{
@@ -83,35 +106,109 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/tokens/
 ```
 
 A token does what its account may, intersected with its permissions, repositories and `refs`. A
-refusal names the permission it lacks. A user's tokens expire in 90 days unless set otherwise, and
-in at most a year; an agent's may not expire. A revoked token can still work for up to 60 seconds,
+refusal names the permission it lacks. A user's tokens expire in 90 days unless set otherwise. A
+fine-grained one may be set never to expire; a full-access one lasts at most a year. An agent's may
+not expire. A revoked token can still work for up to 60 seconds,
 the time a verified credential is trusted before it's checked again. If a token has leaked and an
-agent holds it, stop or revoke the agent as well: that takes effect on its next request (see
+agent holds it, revoke the agent as well: that takes effect on its next request (see
 [Agents](agents.md#revoke-restore-retire)).
-An account holds at most 500 live tokens; past that, a new one is refused with 422 until you revoke
-one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
+An account holds at most 500 live personal tokens unless a site administrator has raised its
+[limit](limits.md); past that, a new one is refused with 422 until you revoke one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
 ended ones were cut it says so with `x-githost-truncated: true`. Ended tokens are deleted 90 days
 after they end.
+
+### A token that manages an organization's agents
+
+A script that sets up agents for an organization doesn't need your full access. Give a fine-grained
+token **Agents: write** for one organization you own: on the form, **Agents** is the last permission
+listed. githost shows you the organization, repositories, permissions and expiration together before
+it makes the token. Choose **No expiration** if the script runs for as long as you use it. Within the
+token's own permissions and repositories, it can:
+
+- make the organization's agents, each with a grant that fits inside the token, and choose for each
+  whether it can make agents of its own;
+- give them a role, up to maintain, on the repositories it names (the token needs `metadata: read`);
+- make an agent's grant wider or narrower, as long as it fits inside the token before and after;
+- replace an agent's token: its old tokens end, and the agents it made stay;
+- revoke an agent, and with it the agents it made.
+
+It can't restore a revoked agent, and it can't touch an agent whose grant is wider than the token or
+that has none. It works only while you own the organization. Revoking the token leaves its agents
+working, with the grants it gave them, and the page offers to show them to you so you can decide about
+each. **Agents it made or changed**, under the token in your list, shows every agent it made, issued a token for or
+changed the grant of, at any time, as does `GET /api/v3/user/tokens/<id>/agents`.
+
 The tokens of agents you started are under **Settings › Agents**; see [Agents](agents.md).
 
 To let an app such as Claude act as you, don't give it a token: connect it, and approve it on
 githost. Its credential works only at the MCP server, and you end it under
 **Settings › Connections** ([Connect Claude](connect.md)).
 
+## If a token leaks
+
+Revoking a token stops the token. It doesn't undo what someone did with it, or end what they made
+with it. Go through these in order: the first three are ways to be you, so close them before the
+rest. Remove whatever you don't recognize.
+
+1. **The token.** Revoke it under **Settings › Tokens**. It can work for up to 60 seconds more. Web
+   sessions it opened end with it.
+2. **Other ways in as you.** Unlink any account that isn't yours under **Settings › Sign-in
+   methods**, then revoke tokens you didn't make under **Settings › Tokens**.
+3. **Connected apps.** End any you didn't approve under **Settings › Connections**. A token can't
+   connect one, but whoever had yours may have had more than the token.
+4. **Agents.** A full-access token can make agents, change their grants, replace their tokens, and
+   restore ones you revoked. They go on working once it's revoked. **Agents it made or changed**, under the token on
+   **Settings › Tokens**, lists the ones it made, issued a token for or changed the grant of, and revokes
+   the ones you pick. Check the grant of each one you keep. Look too under
+   **Settings › Agents**, and each organization's **Agents** page if you own one. Revoking an agent
+   revokes the agents it made too. Check the tokens of the agents you keep.
+5. **Runners.** A full-access token can register runners, for you and for each organization you own,
+   and they stay once it's revoked. `GET /api/v3/user/tokens/<id>/runners` lists the ones it
+   registered. Remove any you don't recognize under **Settings › Where agents run**, and in each
+   organization's settings. A runner receives the session tokens of the agents it runs.
+6. **People given access.** Check the people and pending invitations in the **Settings** of each
+   organization you own, owners first, and under **Settings › Access** in each repository you
+   administer.
+7. **Repositories.** Read what was pushed, in each repository's **Ref log** and its workflow files.
+   List the webhooks (`GET /api/v3/repos/<owner>/<repo>/hooks`) and the repository's mod
+   ([Mods](mods.md)). Replace Actions secrets a changed workflow could have read.
+8. **If you administer the instance,** look for administrators you don't recognize on the
+   **Agents** page, where each is labeled, and check who may join, and who was invited, under
+   **Settings › Instance sign-in**.
+
+A fine-grained token can't do most of this. It reaches only its repositories and permissions, so
+after revoking it, check step 7 for those repositories, and step 6 if it had `administration`. One
+with **Agents: write** could also make that organization's agents and replace their tokens, so check
+step 4 for them.
+
+If an agent's token leaked, revoke the token, and then the agent if you're unsure what was done with
+it ([Revoke, restore, retire](agents.md#revoke-restore-retire)).
+
 ## Protect a branch
 
 Under the repository's **Settings › Branches**, add a rule for a branch or a pattern (`release/*`).
-A protected branch changes only by a pull request, and its rule says what landing asks for:
+Unless its rule says otherwise, a protected branch changes only by a pull request. The rule says
+what landing asks for:
 
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
 - **approving reviews** of the current head (by default one, by someone other than the author, and
-  the one who merges must have approved);
+  the one who merges must have approved). An agent that another agent made counts as its maker
+  until somebody gives it a role of its own here, so a group of agents' approvals of their own work
+  don't count ([Review](pull-requests.md#review-approve-request-changes-or-ask)). A pull request a workflow
+  opened with its `GITHUB_TOKEN`, or a head it pushed, counts as the work of the people its run acts
+  for: whoever pushed or dispatched it (or last set its schedule), and whoever ran it again. None of
+  their approvals counts. Who they are is fixed when the job writes: someone who later runs the workflow
+  again, whose code it isn't, may still approve, unless the rule asks for approval of the last push
+  and the job pushed again. This is stricter than GitHub, which takes their approval of a
+  `github-actions[bot]` pull request. In a repository where those are the only people who can
+  approve, nobody can: someone else with write access reviews it, or an admin merges past the rule;
 - **required checks**, and whether githost must have run them itself
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.
 
-The page sets required checks; the rest is GitHub's branch protection API
+The page sets how a change lands (a push too, or only a pull request, with none to six approvals)
+and the required checks; the rest is GitHub's branch protection API
 (`PUT /api/v3/repos/<owner>/<repo>/branches/<branch>/protection`). Ask what a branch asks for before
 you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.
 

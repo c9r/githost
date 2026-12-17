@@ -1,5 +1,5 @@
 // A repository's Access settings on its owner's Tenant with the viewer's seal: its direct grants
-// (people and agents, each with a role and, for writers, the refs their pushes are limited to), the
+// (people and agents, each with a role and, for writers, the refs and paths their pushes are limited to), the
 // invitations waiting on people, and the teams granted it. The Tenant decides who may: a
 // repository admin reads and changes all of it. As platform's REST does, a person is invited (and
 // holds the role once they accept) and an agent is granted at once, since agents accept nothing.
@@ -55,6 +55,11 @@ export interface AccessInvite {
 /** Everything the page reads. `hidden`: the repository's teams, which the Tenant shows its admins only. */
 export interface AccessView {
   readonly collaborators: Collaborator[];
+  /** Agents of this page that would act with their maker's role here, but are shut out. */
+  readonly shutOut: readonly {
+    readonly login: string;
+    readonly maker: string;
+  }[];
   /** The Tenant's cursor the next page of direct grants starts after; null on the last. */
   readonly next: string | null;
   readonly invites: AccessInvite[];
@@ -126,16 +131,17 @@ export async function accessView(
   const [people, invitations, repoTeams, orgTeams, which] = read;
   const invites = invitations?.invitations ?? [];
   const direct = people.people.filter((p) =>
-    p.sources.some((x) => x.kind === "direct"),
+    p.sources.some((x) => x.kind === "direct" || x.kind === "maker"),
   );
   s.budget.spend("directory names by id");
   const n = await namedByIds(await s.directory(), [
     ...new Set([
-      ...direct.flatMap((p) =>
-        p.limitedBy === null
-          ? [p.accountId]
-          : [p.accountId, p.limitedBy.accountId],
-      ),
+      ...direct.flatMap((p) => [
+        p.accountId,
+        ...(p.limitedBy === null ? [] : [p.limitedBy.accountId]),
+        ...p.sources.flatMap((x) => (x.maker === undefined ? [] : [x.maker])),
+      ]),
+      ...people.shutOut.flatMap((a) => [a.accountId, a.maker]),
       ...invites.flatMap((i) => [i.inviteeId, i.invitedBy]),
     ]),
   ]);
@@ -149,22 +155,31 @@ export async function accessView(
     const a = n.agents.get(id);
     return a === undefined ? undefined : { login: a.login, type: "Bot" };
   };
+  // One an agent made away from here is kept a while after it retires: never shown.
+  const retired = (id: number): boolean =>
+    n.agents.get(id)?.retiredAt !== undefined;
   const granted = new Set((repoTeams?.teams ?? []).map((t) => t.slug));
   return {
     collaborators: direct.flatMap((p): Collaborator[] => {
       const who = named(p.accountId);
-      return who === undefined
+      const source =
+        p.sources.find((x) => x.kind === "direct") ??
+        p.sources.find((x) => x.kind === "maker");
+      const maker = source?.maker;
+      return who === undefined || (maker !== undefined && retired(p.accountId))
         ? []
         : [
             {
               login: who.login,
               type: who.type,
+              maker:
+                maker === undefined
+                  ? null
+                  : (named(maker)?.login ?? `account ${String(maker)}`),
               // The direct grant's own role, which the row changes; the highest is People's.
-              permission:
-                PERMISSION[
-                  p.sources.find((x) => x.kind === "direct")?.role ?? p.role
-                ],
+              permission: PERMISSION[source?.role ?? p.role ?? "read"],
               refPatterns: p.refs === null ? null : [...p.refs],
+              paths: p.paths === null ? null : [...p.paths],
               // An agent's owner ranking below its grant caps it (null: the owner has no role).
               limitedBy:
                 p.limitedBy === null
@@ -173,11 +188,23 @@ export async function accessView(
                       login:
                         named(p.limitedBy.accountId)?.login ??
                         `account ${String(p.limitedBy.accountId)}`,
+                      type: isAgentId(p.limitedBy.accountId) ? "Bot" : "User",
                       permission:
                         p.limitedBy.role === null
                           ? null
                           : PERMISSION[p.limitedBy.role],
                     },
+            },
+          ];
+    }),
+    shutOut: people.shutOut.flatMap((a) => {
+      const who = named(a.accountId);
+      return who === undefined || retired(a.accountId)
+        ? []
+        : [
+            {
+              login: who.login,
+              maker: named(a.maker)?.login ?? `account ${String(a.maker)}`,
             },
           ];
     }),
@@ -222,16 +249,19 @@ export async function accessView(
 }
 
 /**
- * Gives `login` the role `permission` (writes limited to `refs`, null: every ref). An agent, or
- * anyone already holding a direct grant (`change`), is granted at once; a person is invited, and
- * an invitation carries no ref limits: they're set with Change once the person accepts.
+ * Gives `login` the role `permission` (writes limited to `limits`' refs and paths, null: every
+ * one). The grant is replaced whole, so a limit left out is lifted. An agent, or anyone already
+ * holding a direct grant (`change`), is granted at once; a person is invited, with the limits.
  */
 export async function grantAccess(
   s: Services,
   r: FoundRepo,
   login: string,
   permission: Permission,
-  refs: string[] | null,
+  limits: {
+    readonly refs: readonly string[] | null;
+    readonly paths: readonly string[] | null;
+  },
   change: boolean,
 ): Promise<"granted" | "invited"> {
   const id = await accountIdOf(s, login);
@@ -241,20 +271,18 @@ export async function grantAccess(
       s.budget.spend("tenant put access");
       await Tenant.putAccess(t, tenantOf(r), r.repoId, id, {
         role,
-        refs,
-        paths: null,
+        ...limits,
       });
       return "granted";
     }
     s.budget.spend("tenant create invitation");
-    // The invitation carries the ref limits, which the grant takes on accepting.
+    // The invitation carries the limits, which the grant takes on accepting.
     await Tenant.createInvitation(t, tenantOf(r), {
       kind: "repo",
       repoId: r.repoId,
       inviteeId: id,
       role,
-      refs,
-      paths: null,
+      ...limits,
     });
     return "invited";
   });

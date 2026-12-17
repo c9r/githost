@@ -3,7 +3,9 @@
 //   while a settled line is unacked (ready, or leased to a delivery never acked), no channel is open
 //   and none closed within WAKE_AFTER_MS, the agent is woken: one message on the wake queue. If
 //   nothing listens after it, it's said again with backoff (REWAKE_MS doubling, at most WAKE_TRIES
-//   times), and sooner (WAKE_AFTER_MS) when something waits that the last one didn't name.
+//   times), and sooner (WAKE_AFTER_MS) when something waits that the last one didn't name: a new
+//   author, asker or reason, or a line settled since (a second message from the same person, after
+//   a wake its runner refused, wakes it again, however many tries the first had).
 //
 // It's judged on what waits, not on what just fired, and only an Inbox ever listened to says
 // anything: a person's, or an agent's that never opened a channel, has no session to wake. Whether
@@ -19,6 +21,7 @@ import type * as Ctx from "../inbox-context.ts";
 import { actorOf, isIdList, parseText, stored } from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
 import type * as Inbox from "../inbox.ts";
+import * as ChainSql from "../chain/chain-sql.ts";
 import * as SlotsSql from "../slots/slots-sql.ts";
 import * as WakeSql from "./wake-sql.ts";
 
@@ -69,39 +72,66 @@ function armJudge(context: Ctx.Context, at: number): void {
   );
 }
 
-/** What waits unacked: who caused it (actors and changers, ≤ WAKE_AUTHORS) and its reasons. */
+/**
+ * What waits unacked, but for what was only sent: who caused it (actors and changers, ≤
+ * WAKE_AUTHORS, without the agent's maker where they may have left its organization), who of them asked it to look now, and its reasons.
+ */
 function waiting(context: Ctx.Context): {
   readonly authors: number[];
   readonly writers: number[];
   readonly reasons: string[];
+  /** When the newest waiting line's event happened. */
+  readonly newest: number;
 } {
-  const rows = SlotsSql.waiting(context.sql, CAUSE_ROWS);
+  const rows = SlotsSql.waiting(
+    context.sql,
+    CAUSE_ROWS,
+    ChainSql.selectScope(context.sql),
+  );
   const authors = new Set<number>();
   const writers = new Set<number>();
+  const maker = ChainSql.makerOf(ChainSql.select(context.sql));
   for (const r of rows) {
+    const add = (id: number): void => {
+      if (r.makerOut === 0 || id !== maker) authors.add(id);
+    };
     const actor = stored(r.actor, actorOf);
-    if (actor !== undefined) authors.add(actor.accountId);
-    if (
-      actor !== undefined &&
-      (r.role === "write" || r.role === "maintain" || r.role === "admin")
-    )
-      writers.add(actor.accountId);
+    if (actor !== undefined) add(actor.accountId);
+    const asked = parseText(r.askers);
+    if (isIdList(asked)) for (const id of asked) writers.add(id);
     const by = parseText(r.by);
-    if (isIdList(by)) for (const id of by) authors.add(id);
+    if (isIdList(by)) for (const id of by) add(id);
   }
   return {
     authors: [...authors].slice(0, WAKE_AUTHORS),
     writers: [...writers].slice(0, WAKE_WRITERS),
     reasons: [...new Set(rows.map((r) => r.reason))].toSorted(),
+    newest: rows.reduce((n, r) => Math.max(n, r.newestAt), 0),
   };
 }
 
+const NEWEST = "n:";
+
+/** A said key's time: its digits, or 0 for one that isn't a time. */
+const timeOf = (k: string): number => {
+  const t = Number(k.slice(NEWEST.length));
+  return Number.isFinite(t) ? t : 0;
+};
+
+/** The newest event time a wake has named, from what it said; 0 if none. */
+const newestSaid = (said: readonly string[]): number =>
+  said.reduce((n, k) => (k.startsWith(NEWEST) ? Math.max(n, timeOf(k)) : n), 0);
+
 const keysOf = (w: {
   readonly authors: readonly number[];
+  readonly writers: readonly number[];
   readonly reasons: readonly string[];
+  readonly newest: number;
 }): string[] => [
   ...w.authors.map((a) => "a:" + String(a)),
+  ...w.writers.map((a) => "w:" + String(a)),
   ...w.reasons.map((r) => "r:" + r),
+  NEWEST + String(w.newest),
 ];
 
 const saidOf = (text: string | null): string[] => {
@@ -140,7 +170,10 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
   const said = saidOf(row.said);
   if (row.sentAt !== null) {
     const known = new Set(said);
-    const fresh = keysOf(w).some((k) => !known.has(k));
+    // A later event is new; a line acked since (the newest going back) isn't.
+    const fresh =
+      keysOf(w).some((k) => !k.startsWith(NEWEST) && !known.has(k)) ||
+      w.newest > newestSaid(said);
     const again =
       row.tries < WAKE_TRIES
         ? row.sentAt + REWAKE_MS * 2 ** Math.max(row.tries - 1, 0)
@@ -151,7 +184,12 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
     if (at < due) return { kind: "none", next: due };
   }
   const tries = row.tries + 1;
-  WakeSql.sayWake(sql, at, tries, [...new Set([...said, ...keysOf(w)])]);
+  // Only the newest line's time is kept: one key, however many lines have come.
+  const kept = said.filter((k) => !k.startsWith(NEWEST));
+  const newest = Math.max(w.newest, newestSaid(said));
+  WakeSql.sayWake(sql, at, tries, [
+    ...new Set([...kept, ...keysOf({ ...w, newest })]),
+  ]);
   return {
     kind: "wake",
     message: {

@@ -11,6 +11,9 @@ import type * as Reads from "../src/reads/reads.ts";
 import * as Merge from "../src/reads/reads-merge.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
+import { reads } from "@githost/directory/d1";
+import { indexFacts, type RepoFacts } from "@githost/directory/facts";
+import { FACTS_MIGRATIONS } from "@githost/directory/schema";
 import { handleRepoService } from "../src/service.ts";
 import {
   addAccount,
@@ -35,6 +38,7 @@ function user(who: Who): Principal {
     owner: null,
     chain: [],
     token: null,
+    credential: { kind: "signed-in" },
     session: null,
     grantVersion: null,
   };
@@ -258,6 +262,15 @@ describe("the merged reads", () => {
       if (cursor === null) break;
     }
     expect(seen).toEqual(["abacus", "ledger", "notes", "zeta"]);
+    // The same pages by their numbers, and a cursor after one that goes on from it.
+    const second = await readRepos("member", "?limit=2&skip=1");
+    expect(second.names).toEqual(["ledger", "notes"]);
+    const after = "?limit=2&cursor=" + String(second.cursor);
+    expect((await readRepos("member", after)).names).toEqual(["zeta"]);
+    expect(await readRepos("member", "?limit=2&skip=4")).toMatchObject({
+      names: [],
+      cursor: null,
+    });
   });
 
   it("carries a source's sealed cursor past rows the reader can't see, and never their names", async () => {
@@ -290,6 +303,13 @@ describe("the merged reads", () => {
     const next = await readRepos("member", "?limit=30&cursor=" + cursor);
     expect(next.names).toEqual(["zz-open"]);
     expect(next.cursor).toBeNull();
+    // Counting stops where the scan does, so a numbered page is refused rather than empty.
+    const counted = await service(
+      "GET",
+      "/reads/repos?limit=30&skip=30",
+      await readsClaim("member"),
+    );
+    expect(counted.status).toBe(422);
     // Another reader can't resume from member's cursor: the org refuses it, and the merge reads
     // on without that source, as it would one that failed.
     const theirs = await readRepos("person", "?limit=30&cursor=" + cursor);
@@ -399,8 +419,8 @@ describe("the merged reads", () => {
     });
   });
 
-  it("reads only the home when the reader has no sources", async () => {
-    expect((await readRepos("person", "")).names).toEqual(["kiosk"]);
+  it("reads the home and the org its reader founded, a source since the org's construction", async () => {
+    expect((await readRepos("person", "")).names).toEqual(["kiosk", "ledger"]);
   });
 
   it("says how many sources it left out past 16, and nothing when it read them all", async () => {
@@ -480,6 +500,8 @@ describe("the merged reads", () => {
         assignees: [],
         requested: [],
         labelIds: [],
+        parent: null,
+        typeId: null,
         createdAt: 0,
         closedAt: null,
         mergedAt: null,
@@ -577,6 +599,8 @@ describe("the merged reads", () => {
         assignees: [],
         requested: [],
         labelIds: [],
+        parent: null,
+        typeId: null,
         createdAt: 0,
         closedAt: null,
         mergedAt: null,
@@ -683,6 +707,8 @@ describe("the merged reads", () => {
         assignees: [],
         requested: [],
         labelIds: [],
+        parent: null,
+        typeId: null,
         createdAt: 0,
         closedAt: null,
         mergedAt: null,
@@ -696,6 +722,8 @@ describe("the merged reads", () => {
           mergeable: "clean",
           waitingOn: { kind: "reviewers", accounts: [A.member] },
           failingRequired: [],
+          failingUrls: [],
+          checks: null,
           additions: 1,
           deletions: 0,
           changedFiles: 1,
@@ -891,6 +919,42 @@ describe("the merged reads", () => {
     expect(after.events.map((e) => [e.tenantId, e.at])).toEqual([
       [A.member, 500],
     ]);
+    // A public repository whose Tenant is none of the reader's sources, and for a stranger: theirs
+    // from where it lives, and its tail. A private one shows neither of them anything.
+    const inNotesBy = async (
+      claim: string,
+      q: string,
+    ): Promise<[number, number][]> => {
+      const res = await service("GET", "/reads/events?" + q, claim);
+      expect(res.status).toBe(200);
+      const a = await res.json<Reads.EventsAnswer>();
+      return a.events.map((e) => [e.tenantId, e.at]);
+    };
+    const outside = await readsClaim("person");
+    const nobody = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "reads", anonymous: true },
+    });
+    const all = [
+      [A.member, 500],
+      [A.member, 400],
+      [A.member, 200],
+    ];
+    expect(await inNotesBy(outside, "repoId=601")).toEqual(all);
+    expect(await inNotesBy(nobody, "repoId=601")).toEqual(all);
+    expect(
+      await inNotesBy(
+        outside,
+        "repoId=601&after=" + encodeURIComponent(inNotes.tail ?? ""),
+      ),
+    ).toEqual([
+      [A.member, 400],
+      [A.member, 500],
+    ]);
+    expect(await inNotesBy(nobody, "repoId=" + String(REPOS.orgRepo))).toEqual(
+      [],
+    );
     expect(
       (
         await service(
@@ -900,6 +964,297 @@ describe("the merged reads", () => {
         )
       ).status,
     ).toBe(400);
+  });
+
+  const opened = (
+    seq: number,
+    at: number,
+    repoId: number,
+    actorId: number = A.person,
+    kind: string = "issues.opened",
+    payload: Readonly<Record<string, unknown>> = { n: seq },
+  ): Ingest.StreamEvent => ({
+    type: "feed/event",
+    seq,
+    at,
+    repoId,
+    actorId,
+    actorHome: null,
+    kind,
+    payload,
+    involved: [],
+    subject: null,
+    title: null,
+  });
+  const eventsOf = async (
+    claim: string,
+    q: string,
+  ): Promise<Reads.EventsAnswer> => {
+    const res = await service("GET", "/reads/events?" + q, claim);
+    expect(res.status).toBe(200);
+    return res.json<Reads.EventsAnswer>();
+  };
+  const ats = (a: Reads.EventsAnswer): number[] => a.events.map((e) => e.at);
+
+  it("shows nothing from a repository the reader lost between two reads of one cursor", async () => {
+    const start = (await eventsOf(await readsClaim("member"), "")).tail ?? "";
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      opened(2, 100, REPOS.orgRepo),
+    ]);
+    const after = "after=" + encodeURIComponent(start);
+    const inRepo = after + "&repoId=" + String(REPOS.orgRepo);
+    const claim = await readsClaim("member");
+    expect(ats(await eventsOf(claim, after))).toEqual([100]);
+    expect(ats(await eventsOf(claim, inRepo))).toEqual([100]);
+    // Still a member, but members no longer read the org's private repositories.
+    const person = await principalSeal("person");
+    await tenant(A.org, "PUT", "/reach/base", person, { base: null });
+    const lost = await eventsOf(claim, after);
+    expect(ats(lost)).toEqual([]);
+    expect(ats(await eventsOf(claim, inRepo))).toEqual([]);
+    expect(ats(await eventsOf(claim, ""))).toEqual([]);
+    // What happens there next isn't shown either, and the cursor still moves on.
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      opened(3, 200, REPOS.orgRepo),
+    ]);
+    const next = await eventsOf(
+      claim,
+      "after=" + encodeURIComponent(lost.tail ?? ""),
+    );
+    expect(ats(next)).toEqual([]);
+    expect(next.tail).not.toBe(lost.tail);
+  });
+
+  it("follows an owner the reader gained since the cursor from its newest, and says so", async () => {
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      opened(2, 100, REPOS.orgRepo),
+    ]);
+    const claim = await readsClaim("member");
+    // A cursor from before the org was one of the member's sources.
+    const old = Merge.encodeCursor(new Map([[A.member, "0"]])) ?? "";
+    const joined = await eventsOf(claim, "after=" + encodeURIComponent(old));
+    expect([ats(joined), joined.joined]).toEqual([[], [A.org]]);
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      opened(3, 200, REPOS.orgRepo),
+    ]);
+    const next = await eventsOf(
+      claim,
+      "after=" + encodeURIComponent(joined.tail ?? ""),
+    );
+    expect([ats(next), next.joined]).toEqual([[200], undefined]);
+  });
+
+  it("gives a stranger a public repository's tail, and nothing of a private one's", async () => {
+    await addRepo(A.member, 601, "notes", "public");
+    const nobody = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "reads", anonymous: true },
+    });
+    const tailOf = async (repoId: number): Promise<string> =>
+      "repoId=" +
+      String(repoId) +
+      "&after=" +
+      encodeURIComponent(
+        (await eventsOf(nobody, "repoId=" + String(repoId))).tail ?? "",
+      );
+    const [open, closed] = [await tailOf(601), await tailOf(REPOS.orgRepo)];
+    await deliver(A.member, { kind: "repo", id: 601 }, [opened(2, 100, 601)]);
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      opened(2, 100, REPOS.orgRepo),
+    ]);
+    expect(ats(await eventsOf(nobody, open))).toEqual([100]);
+    expect(ats(await eventsOf(nobody, closed))).toEqual([]);
+    const all = await service(
+      "GET",
+      "/reads/events?after=" +
+        encodeURIComponent(Merge.encodeCursor(new Map([[A.org, "0"]])) ?? ""),
+      nobody,
+    );
+    expect(all.status).toBe(401);
+  });
+
+  it("shows a narrowed token only the events its permissions open, says what's left out, and a public repository's whole", async () => {
+    await addRepo(A.member, 601, "notes", "public");
+    const claimOf = async (
+      scopes: Readonly<Record<string, "read" | "write">>,
+      repos: readonly number[] | "all" = "all",
+    ): Promise<string> =>
+      testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: {
+          kind: "service",
+          purpose: "reads",
+          on: await testSeal({
+            iss: "auth",
+            key: TEST_KEYS.authPrivate,
+            sub: {
+              ...user("member"),
+              token: {
+                id: "t1",
+                scopes,
+                repos,
+                refs: null,
+                paths: null,
+                expiresAt: null,
+                agentsOrg: null,
+              },
+            },
+          }),
+        },
+      });
+    const bare = await claimOf({ metadata: "read" });
+    const start = (await eventsOf(bare, "")).tail ?? "";
+    const of = (
+      seq: number,
+      repoId: number,
+      kind: string,
+      payload: Readonly<Record<string, unknown>>,
+    ) => opened(seq, seq * 100, repoId, A.person, kind, payload);
+    const kinds = [
+      ["refs.pushed", {}],
+      ["issues.opened", {}],
+      ["issues.comment_created", { isPull: false }],
+      ["issues.comment_created", { isPull: true }],
+      ["pulls.review_submitted", {}],
+      ["runs.completed", {}],
+      ["statuses.created", {}],
+      ["decisions.decided", {}],
+      ["answers.told", { path: "decisions/ship.md" }],
+    ] as const;
+    await deliver(
+      A.org,
+      { kind: "repo", id: REPOS.orgRepo },
+      kinds.map(([k, p], i) => of(i + 2, REPOS.orgRepo, k, p)),
+    );
+    await deliver(
+      A.member,
+      { kind: "repo", id: 601 },
+      kinds.map(([k, p], i) => of(i + 2, 601, k, p)),
+    );
+    const inOrg = (a: Reads.EventsAnswer): string[] =>
+      a.events.filter((e) => e.repoId === REPOS.orgRepo).map((e) => e.kind);
+    // By a page, by the tail, and by the one repository: the same rule.
+    for (const q of [
+      "limit=100",
+      "limit=100&after=" + encodeURIComponent(start),
+    ]) {
+      const none = await eventsOf(bare, q);
+      expect(inOrg(none)).toEqual([]);
+      // The public repository's are all there, as a visitor reads them.
+      expect(none.events).toHaveLength(kinds.length);
+      expect(none.withheld).toEqual([
+        "actions",
+        "administration",
+        "checks",
+        "contents",
+        "issues",
+        "pull_requests",
+        "repository_hooks",
+      ]);
+    }
+    const inRepo = "limit=100&repoId=" + String(REPOS.orgRepo);
+    expect((await eventsOf(bare, inRepo)).events).toEqual([]);
+    const issues = await eventsOf(await claimOf({ issues: "read" }), inRepo);
+    expect(inOrg(issues).toSorted()).toEqual([
+      "decisions.decided",
+      "issues.comment_created",
+      "issues.opened",
+    ]);
+    expect(issues.events.some((e) => e.payload["isPull"] === true)).toBe(false);
+    expect(issues.withheld).not.toContain("issues");
+    // An answer names a decision file, so it asks for what the file does, as the push does.
+    const files = await eventsOf(await claimOf({ contents: "read" }), inRepo);
+    expect(inOrg(files).toSorted()).toEqual(["answers.told", "refs.pushed"]);
+    const pulls = await eventsOf(
+      await claimOf({ pull_requests: "write" }),
+      inRepo,
+    );
+    expect(inOrg(pulls).toSorted()).toEqual([
+      "issues.comment_created",
+      "pulls.review_submitted",
+    ]);
+    const open = await eventsOf(bare, "limit=100&repoId=601");
+    expect(open.events).toHaveLength(kinds.length);
+    expect(open.withheld).toBeUndefined();
+    // A signed-in person is narrowed by nothing.
+    const whole = await eventsOf(await readsClaim("member"), inRepo);
+    expect(whole.events).toHaveLength(kinds.length);
+    expect(whole.withheld).toBeUndefined();
+  });
+
+  it("says once, in a search of issues and pull requests, what a narrowed token leaves out", async () => {
+    const claim = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: {
+        kind: "service",
+        purpose: "reads",
+        on: await testSeal({
+          iss: "auth",
+          key: TEST_KEYS.authPrivate,
+          sub: {
+            ...user("member"),
+            token: {
+              id: "t1",
+              scopes: { metadata: "read" },
+              repos: "all",
+              refs: null,
+              paths: null,
+              expiresAt: null,
+              agentsOrg: null,
+            },
+          },
+        }),
+      },
+    });
+    const search = async (q: string, by: string) =>
+      (
+        await service("GET", "/reads/reviews?filter=all&state=all&" + q, by)
+      ).json<Reads.ReviewsAnswer>();
+    const inRepo = "repoId=" + String(REPOS.orgRepo);
+    // Across every source, and the one repository's: the same rule, said the same way.
+    for (const q of ["q=login", "q=login&" + inRepo]) {
+      expect((await search(q, claim)).withheld).toEqual([
+        "issues",
+        "pull_requests",
+      ]);
+      expect((await search(q + "&kind=pull", claim)).withheld).toEqual([
+        "pull_requests",
+      ]);
+      expect(
+        (await search(q, await readsClaim("member"))).withheld,
+      ).toBeUndefined();
+    }
+  });
+
+  it("moves a filtered tail on past events its filter leaves out", async () => {
+    await addRepo(A.member, 601, "notes", "public");
+    const claim = await readsClaim("member");
+    const q = "actorId=" + String(A.member);
+    const start = (await eventsOf(claim, q)).tail ?? "";
+    await deliver(A.member, { kind: "repo", id: 601 }, [
+      opened(2, 100, 601),
+      opened(3, 200, 601),
+    ]);
+    const quiet = await eventsOf(
+      claim,
+      q + "&after=" + encodeURIComponent(start),
+    );
+    expect(ats(quiet)).toEqual([]);
+    expect(
+      Merge.tailSeq(Merge.decodeCursor(quiet.tail).get(A.member)) -
+        Merge.tailSeq(Merge.decodeCursor(start).get(A.member)),
+    ).toBe(2);
+    await deliver(A.member, { kind: "repo", id: 601 }, [
+      opened(4, 300, 601, A.member),
+    ]);
+    const next = await eventsOf(
+      claim,
+      q + "&after=" + encodeURIComponent(quiet.tail ?? ""),
+    );
+    expect(ats(next)).toEqual([300]);
   });
 
   it("names who the org's repository can be assigned to, and refuses one who can't see it", async () => {
@@ -1183,6 +1538,29 @@ describe("the merged reads", () => {
       ).toBe(400);
   });
 
+  it("reads for a connector as its person, and as far as the person reads", async () => {
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...user("member"),
+        kind: "connector",
+        credential: { kind: "connector", app: "app" },
+      },
+    });
+    const claim = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "reads", on: seal },
+    });
+    const res = await service("GET", "/reads/repos", claim);
+    expect(res.status).toBe(200);
+    const a = await res.json<Reads.ReposAnswer>();
+    expect(a.repos.map((r) => r.name)).toEqual(
+      (await readRepos("member", "")).names,
+    );
+  });
+
   it("refuses a principal's own seal and a cursor it didn't give", async () => {
     expect(
       (await service("GET", "/reads/repos", await principalSeal("member")))
@@ -1249,6 +1627,110 @@ describe("the merged reads", () => {
       },
     });
     await expectFixtureAnswer(f, await service("POST", f.path, claim, f.body));
+  });
+});
+
+describe("a search ranked by relevance (rank=bm25)", () => {
+  beforeEach(buildWorld);
+
+  // A stranger's public repositories, in the fact store only; the member reads neither's Tenant.
+  const stranger = (
+    id: number,
+    name: string,
+    description: string,
+  ): RepoFacts => ({
+    id,
+    tenant: 9100,
+    owner: "stranger",
+    name,
+    createdAt: 1,
+    stateV: 1,
+    visSeq: 1,
+    public: true,
+    description,
+    entry: {
+      ownerId: 9100,
+      parentId: null,
+      updatedAt: 1,
+      lastPush: null,
+      refs: 1,
+      openPulls: 0,
+    },
+  });
+
+  const search = async (query: string): Promise<Reads.SearchAnswer> => {
+    const res = await service(
+      "GET",
+      "/reads/search?" + query,
+      await readsClaim("member"),
+    );
+    expect(res.status).toBe(200);
+    return res.json<Reads.SearchAnswer>();
+  };
+
+  it("ranks every public repository with the reader's own, the exact name first", async () => {
+    await addRepo(A.org, 721, "quillwort", "private");
+    await addRepo(A.member, 724, "quillwort-garden", "public");
+    const w = { reads: reads(env.facts), expected: FACTS_MIGRATIONS.length };
+    await indexFacts(w, [
+      {
+        ...stranger(722, "quillwort-tools", "quillwort quillwort"),
+        pushedAt: 300,
+      },
+      {
+        ...stranger(
+          723,
+          "notes",
+          "about quillwort, among many other words in a long description",
+        ),
+        pushedAt: 500,
+      },
+      // The member's own public repository is in the store too: taken once, as theirs.
+      { ...stranger(724, "quillwort-garden", "a garden"), tenant: A.member },
+    ]);
+    const a = await search("q=quillwort&rank=bm25&count=1");
+    expect(a.repos.map((r) => r.repoId)).toEqual([721, 722, 724, 723]);
+    const byId = new Map(a.repos.map((r) => [r.repoId, r]));
+    expect(byId.get(721)).toMatchObject({ visibility: "private" });
+    expect(byId.get(722)).toMatchObject({
+      ownerLogin: "stranger",
+      ownerId: 9100,
+      visibility: "public",
+      role: null,
+    });
+    expect(byId.get(724)?.role).not.toBeNull();
+    expect(a.total).toEqual({ count: 4, capped: false });
+    // Paged by offset, in the same order.
+    const seen: number[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 6; i++) {
+      const p: Reads.SearchAnswer = await search(
+        "q=quillwort&rank=bm25&limit=1" +
+          (cursor === null ? "" : "&cursor=" + cursor),
+      );
+      seen.push(...p.repos.map((r) => r.repoId));
+      cursor = p.cursor;
+      if (cursor === null) break;
+    }
+    expect(seen).toEqual([721, 722, 724, 723]);
+    // sort=updated: the newest push first, never pushed last.
+    const updated = await search("q=quillwort&rank=bm25&sort=updated");
+    expect(updated.repos.map((r) => r.repoId)).toEqual([723, 722, 721, 724]);
+  });
+
+  it("refuses another rank, a cursor it didn't give, and too many words", async () => {
+    const claim = await readsClaim("member");
+    for (const bad of [
+      "q=a&rank=stars",
+      "q=a&sort=updated",
+      "q=a&rank=bm25&cursor=nope",
+      "q=" +
+        Array.from({ length: 17 }, (_, i) => "w" + String(i)).join("+") +
+        "&rank=bm25",
+    ])
+      expect((await service("GET", "/reads/search?" + bad, claim)).status).toBe(
+        400,
+      );
   });
 });
 

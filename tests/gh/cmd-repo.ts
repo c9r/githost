@@ -4,9 +4,10 @@ import { join } from "node:path";
 import type { GhCtx } from "./types.ts";
 
 export default async function repo(t: GhCtx) {
-  const { R, tmp, admin, mkAgent, ghUser, check, eq } = t;
+  const { R, tmp, admin, mkAgent, mkOwnedAgent, owner, ghUser, check, eq } = t;
   const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("rgina"));
+  const maker = ghUser(await mkOwnedAgent("rmaker"));
   const rita = ghUser(await mkAgent("rrita"));
   const olga = ghUser(await mkAgent("rolga"));
   const name = `repo-${R}`;
@@ -119,10 +120,10 @@ export default async function repo(t: GhCtx) {
     expect(c.code !== 0, "outsider clone succeeded");
   });
   await check(
-    "gh repo create --private: the agent's own repository, which it can push to",
+    "gh repo create --private: an agent's new repository in its owner's account, which it can push to",
     async () => {
       const made = `made-${R}`;
-      const r = await gina.gh([
+      const r = await maker.gh([
         "repo",
         "create",
         made,
@@ -131,28 +132,28 @@ export default async function repo(t: GhCtx) {
         "from gh",
       ]);
       expect(
-        r.stdout.includes(`${gina.agent.name}/${made}`),
+        r.stdout.includes(`${owner.login}/${made}`),
         `create: ${r.stdout}`,
       );
       const j = JSON.parse(
-        (await gina.gh(["api", `repos/${gina.agent.name}/${made}`])).stdout,
+        (await maker.gh(["api", `repos/${owner.login}/${made}`])).stdout,
       ) as { full_name: string; private: boolean; description: string };
       eq(
         [j.full_name, j.private, j.description],
-        [`${gina.agent.name}/${made}`, true, "from gh"],
+        [`${owner.login}/${made}`, true, "from gh"],
         "created",
       );
       const dir = join(tmp, `made-${made}`);
       mkdirSync(dir);
-      gina.git(["init", "-q", "-b", "main"], dir);
+      maker.git(["init", "-q", "-b", "main"], dir);
       writeFileSync(join(dir, "x"), "x\n");
-      gina.git(["add", "."], dir);
-      gina.git(["commit", "-qm", "x"], dir);
-      gina.git(
+      maker.git(["add", "."], dir);
+      maker.git(["commit", "-qm", "x"], dir);
+      maker.git(
         [
           "push",
           "-q",
-          `http://github.localhost/${gina.agent.name}/${made}.git`,
+          `http://github.localhost/${owner.login}/${made}.git`,
           "main",
         ],
         dir,
@@ -165,10 +166,10 @@ export default async function repo(t: GhCtx) {
       const made = `madec-${R}`;
       const cwd = join(tmp, `create-clone-${R}`);
       mkdirSync(cwd);
-      await gina.gh(["repo", "create", made, "--private", "--clone"], { cwd });
+      await maker.gh(["repo", "create", made, "--private", "--clone"], { cwd });
       eq(
-        gina.git(["remote", "get-url", "origin"], join(cwd, made)),
-        `http://github.localhost/${gina.agent.name}/${made}.git`,
+        maker.git(["remote", "get-url", "origin"], join(cwd, made)),
+        `http://github.localhost/${owner.login}/${made}.git`,
         "origin",
       );
     },

@@ -1,7 +1,8 @@
 // POST /service/accounts beyond its fixtures: an organization's Tenant is made with its creator as
 // first owner, from a front acting `on` the person's seal as well as `for` them; and an
 // administrator, and nobody else, creates a person.
-import { SELF, env } from "cloudflare:test";
+import { SELF, env, runInDurableObject } from "cloudflare:test";
+import * as Account from "../../src/account/account.ts";
 import { describe, expect, it } from "vitest";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
@@ -100,5 +101,47 @@ describe("creating an account", () => {
     expect(
       (await create(admin, { login: "hubot2", type: "User", name: "" })).status,
     ).toBe(403);
+  });
+
+  it("makes an organization with no owner, and its bio, only for an administrator (a restore's)", async () => {
+    await makeWorld(SERVICE_FIXTURES.createOrg);
+    const body = {
+      login: "restored-org",
+      type: "Organization",
+      name: "Restored",
+      bio: "Back from a backup",
+      ownerless: true,
+    };
+    const person = await serviceSeal("api", "create", { for: ACCOUNTS.person });
+    expect((await create(person, body)).status).toBe(403);
+    const admin = await serviceSeal("api", "create", { for: ACCOUNTS.admin });
+    const made = await create(admin, body);
+    expect(made.status).toBe(201);
+    const id = idOf(made.body);
+    expect(
+      (await sentTo(env.TenantDomain, "t" + String(id)))[0]?.body,
+    ).toMatchObject({
+      tenantId: id,
+      kind: "Organization",
+      firstOwner: null,
+      ownerless: true,
+    });
+    await runInDurableObject(
+      env.AccountDomain.getByName(Account.objectName({ accountId: id })),
+      (_instance, state) => {
+        expect(
+          state.storage.sql
+            .exec("SELECT bio FROM Account WHERE accountId = ?", id)
+            .toArray(),
+        ).toEqual([{ bio: "Back from a backup" }]);
+      },
+    );
+    // Only an organization is ownerless; a bio has main's bound.
+    for (const bad of [
+      { login: "p2", type: "User", name: "", ownerless: true },
+      { login: "o2", type: "Organization", name: "", bio: "x".repeat(161) },
+      { login: "o3", type: "Organization", name: "", ownerless: "yes" },
+    ])
+      expect((await create(admin, bad)).status, JSON.stringify(bad)).toBe(422);
   });
 });

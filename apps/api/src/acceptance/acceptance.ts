@@ -1,7 +1,9 @@
 // The acceptance interface (the charter's, "Acceptance"): three endpoints whose paths, bodies and
 // status codes are fixed, as the gateway answers them and tests/api/acceptance.ts pins them.
 // - `POST /acceptance/agents {name}` → 201 `{name, token}`;
-// - `POST /acceptance/repos {name, writers, readers}` → 201 `{url}`;
+// - `POST /acceptance/repos {name, writers, readers, admins?}` → 201 `{url}`; admins is this
+//   system's addition (the gateway ignores it), for what only an admin may do, such as branch
+//   protection, done through the REST API as that agent;
 // - `GET /acceptance/repos/<name>/log` → 200 `[{agent, ref, old, new}]`, every ref update, oldest
 //   first, with the agent that made it.
 // Each takes `Authorization: Bearer <ACCEPTANCE_TOKEN>`, compared in constant time; anything else is
@@ -14,7 +16,7 @@ const ACCEPTANCE_OWNER = "acceptance";
 
 import { ACCEPTANCE_AGENTS } from "@githost/auth/names";
 
-/** The most writers and readers one repository is made with: one Tenant call's grants. */
+/** The most admins, writers and readers one repository is made with: one Tenant call's grants. */
 const MAX_GRANTS = 100;
 
 /** `POST /acceptance/agents`'s answer. */

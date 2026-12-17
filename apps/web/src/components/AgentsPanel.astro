@@ -90,8 +90,8 @@ const QUIET_MS = 90 * 86_400_000;
         {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
         <div class="field">
           <label for="agent-login">Login</label>
-          <input id="agent-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" class="mono" placeholder="review-bot" aria-describedby="agent-login-hint" />
-          <span class="hint" id="agent-login-hint">Its name everywhere: in logs, commits, reviews. Letters, digits and hyphens; it can't be changed.</span>
+          <input id="agent-login" name="login" type="text" required maxlength="39" autocomplete="off" spellcheck="false" autocapitalize="off" pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)*" class="mono" placeholder="review-bot" aria-describedby="agent-login-hint" />
+          <span class="hint" id="agent-login-hint">Its name everywhere: in logs, commits, reviews. Letters, digits and single hyphens; it can't be changed.</span>
         </div>
         <div class="field">
           <label for="agent-name">Display name <span class="hint">(optional)</span></label>
@@ -115,7 +115,7 @@ const QUIET_MS = 90 * 86_400_000;
   </div>
   <div class="set-sheet">
     {agents.length === 0 ? (
-      <p class="set-empty"><Icon name="cpu" /> No agents yet. {empty}</p>
+      <p class="set-empty"><Icon name="cpu" /> {empty}</p>
     ) : (
       <ul class="set-rows" aria-labelledby="agents-h">
         {rows.map((a) => (
@@ -124,14 +124,17 @@ const QUIET_MS = 90 * 86_400_000;
               <div class="set-who">
                 <IdentityMark name={a.login} kind="Bot" size={32} />
                 <div class="set-row-main">
-                  <p class="set-row-h"><a href={agentPath(a.login)} class="set-name">{a.login}</a>{a.name && <span class="ap-name"> {a.name}</span>} {a.revoked && <Label size="sm" variant="danger">revoked</Label>}</p>
-                  <p class="set-row-d">
-                    {/* A revoked agent keeps its grants, so no count or activity reads as nothing: when it was created, as on main. */}
-                    {a.revoked ? (a.createdAt ? <>created <Time at={a.createdAt} format="date" /></> : null) : <>
-                    {a.reposCount !== null && <><a href={`${agentPath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a> · </>}
-                    {a.activeAt !== null ? <>active <Time at={a.activeAt} /></> : a.pushedAt !== null ? <>last push <Time at={a.pushedAt} /></> : a.reposCount !== null ? (a.createdAt !== null && Date.now() - a.createdAt > QUIET_MS ? "not active in the last 90 days" : "no activity yet") : a.createdAt ? <>created <Time at={a.createdAt} /></> : null}
+                  <p class="set-row-h"><a href={agentPath(a.login)} class="set-name">{a.login}</a>{a.name && <span class="ap-name"> {a.name}</span>} {a.revoked && <Label size="sm" variant="danger">Revoked</Label>}</p>
+                  {/* Facts, named and in ink (.set-facts). A revoked agent keeps its grants, so no count or activity reads as nothing: when it was created. */}
+                  <dl class="set-facts">
+                    {a.revoked ? (a.createdAt !== null && <div><dt>Created</dt><dd><Time at={a.createdAt} format="date" /></dd></div>) : <>
+                    {a.reposCount !== null && <div><dt>Reaches</dt><dd><a href={`${agentPath(a.login)}?tab=repositories`}>{plural(a.reposCount, "repository", "repositories")}</a></dd></div>}
+                    {a.activeAt !== null ? <div><dt>Last active</dt><dd><Time at={a.activeAt} /></dd></div>
+                      : a.pushedAt !== null ? <div><dt>Last push</dt><dd><Time at={a.pushedAt} /></dd></div>
+                      : a.reposCount !== null ? <div><dt>Last active</dt><dd>{a.createdAt !== null && Date.now() - a.createdAt > QUIET_MS ? "Not in the last 90 days" : "Never"}</dd></div>
+                      : a.createdAt !== null && <div><dt>Created</dt><dd><Time at={a.createdAt} /></dd></div>}
                     </>}
-                  </p>
+                  </dl>
                   {a.revoked && <p class="set-row-d">No token works, and none can be made, until it's restored.</p>}
                 </div>
               </div>
@@ -146,7 +149,7 @@ const QUIET_MS = 90 * 86_400_000;
             </div>
             {target === a && confirm === "revoke" && !a.revoked && (
               <Confirm level={3} id="revoke" title={`Revoke ${a.login}?`} action={back} value="revoke" confirm="Yes, revoke it" cancel={back}>
-                Every token and session of {a.login} ends now, and it can't get new ones until it's restored.{mints && " Any agents it made are revoked with it, each restored on its own."} Its account, grants and history stay.
+                Every token of {a.login} ends now, and it can't get new ones until it's restored. If githost runs it, its session is stopped too, and work it hasn't pushed stays on that computer. Anywhere else, it's cut off from githost but may still be running.{mints && " Any agents it made are revoked with it, each restored on its own."} Its account, grants and history stay.
                 <input slot="fields" type="hidden" name="login" value={a.login} />
               </Confirm>
             )}
@@ -168,10 +171,8 @@ const QUIET_MS = 90 * 86_400_000;
 <style>
   .ap-once { display: block; margin-bottom: var(--space-2); }
   .ap-terms { display: block; margin-top: var(--space-2); font-size: var(--text-meta); }
-  .ap-name {
-    font-weight: var(--fw-normal);
-    color: var(--fg-muted);
-  }
-  .revoked .set-name { color: var(--fg-muted); }
+  /* Its display name is a fact about it, in ink; the login's weight sets the two apart. */
+  .ap-name { font-weight: var(--fw-normal); }
+  .revoked .set-name, .revoked .set-facts :is(dt, dd) { color: var(--fg-muted); }
   .revoked :global(.mark) { opacity: 0.55; }
 </style>

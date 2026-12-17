@@ -1,6 +1,6 @@
 // The orphan sweep in the Workers runtime (packs/orphans-ops.ts): a job's start marks a pass two
-// ages on; the pass lists the repository's packs a page at a time through the engine port, and
-// makes garbage of those no row names that are older than the age.
+// ages on; the pass lists the repository's packs, then its code search segments, a page at a time
+// through the engine port, and makes garbage of those no row names that are older than the age.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub, SqlStorage } from "@cloudflare/workers-types";
@@ -8,8 +8,10 @@ import type { ListPage } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import * as OrphansOps from "../src/packs/orphans-ops.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
+import * as SearchSql from "../src/search/search-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -36,7 +38,10 @@ async function inRepo<T>(
 /** What R2 holds under the prefix, listed `per` a page; each list's cursor recorded. */
 interface Stored {
   objects: ListPage["objects"];
+  /** What it holds under `search/<repo>/` (`area: "search"`). */
+  segments?: ListPage["objects"] | undefined;
   per: number;
+  /** Each list's cursor, a search list's as `search:<cursor>`. */
   cursors: (string | null)[];
   /** The list fails while set. */
   down: boolean;
@@ -49,15 +54,19 @@ async function repository(repoId: number, stored: Stored): Promise<void> {
       ...instance.portsOf(),
       engine: {
         ...noEngine,
-        listPacks(_repo, cursor) {
+        listPacks(_repo, cursor, area) {
           if (stored.down)
             return Promise.reject(new Error("engine unreachable"));
-          stored.cursors.push(cursor);
+          stored.cursors.push(
+            area === "search" ? `search:${String(cursor)}` : cursor,
+          );
+          const all =
+            area === "search" ? (stored.segments ?? []) : stored.objects;
           const from = cursor === null ? 0 : Number(cursor);
           const to = from + stored.per;
           return Promise.resolve({
-            objects: stored.objects.slice(from, to),
-            cursor: to < stored.objects.length ? String(to) : null,
+            objects: all.slice(from, to),
+            cursor: to < all.length ? String(to) : null,
           });
         },
       },
@@ -119,6 +128,14 @@ describe("the orphan sweep", () => {
         at("r9311/6-young.pack", now),
         at("r9311/7-roots.roots", old),
         at("r9311/8-orphan.pack", old),
+        at("r9311/cover-9-serving.pack", old),
+      ],
+      segments: [
+        at("search/r9311/1-manifest.seg", old),
+        at("search/r9311/2-superseded.seg", old),
+        at("search/r9311/3-orphan.seg", old),
+        at("search/r9311/4-young.seg", now),
+        at("search/r9311/5-other.tmp", old),
       ],
       per: 3,
       cursors: [],
@@ -127,7 +144,7 @@ describe("the orphan sweep", () => {
     await repository(9311, stored);
     await inRepo(9311, async (c) => {
       c.storage.transactionSync(() => {
-        PacksSql.insert(
+        listPack(
           c.sql,
           {
             key: "r9311/1-listed.pack",
@@ -138,10 +155,16 @@ describe("the orphan sweep", () => {
             cut: null,
             merged: null,
           },
-          null,
           now,
         );
         PacksSql.insertGarbage(c.sql, "r9311/2-garbage.pack", "repacked", now);
+        // A base serving clones for longer than the sweep's age: a cover row names it.
+        c.sql.exec(
+          "INSERT INTO pack_covers (job_id, kind, ref, tip, base_id, state, key, packs, log_seq, started_at, deadline) VALUES ('j9', 'base', 'refs/heads/main', ?, NULL, 'ready', 'r9311/cover-9-serving.pack', '[]', 0, ?, ?)",
+          "a".repeat(40),
+          old,
+          old,
+        );
         // A rewrite to collect again: its key and extras are stored, named by nothing else.
         PacksSql.setCollect(c.sql, {
           pick: "r9311/1-listed.pack",
@@ -149,6 +172,24 @@ describe("the orphan sweep", () => {
           extras: ["r9311/4-extra.pack"],
           older: [],
         });
+        SearchSql.swap(
+          c.sql,
+          null,
+          {
+            indexed: "a".repeat(40),
+            segments: [
+              { key: "search/r9311/1-manifest.seg", docs: 1, bytes: 100 },
+            ],
+            stats: {},
+          },
+          now,
+        );
+        PacksSql.insertGarbage(
+          c.sql,
+          "search/r9311/2-superseded.seg",
+          "superseded segment",
+          now,
+        );
       });
 
       // A job's start marks a pass two ages on, with its message; a second marks the next.
@@ -167,14 +208,22 @@ describe("the orphan sweep", () => {
       await OrphansOps.sweep(c);
       expect(stored.cursors).toEqual([]);
 
-      // Due: three pages, each step one list, paging on at once.
+      // Due: three pages of packs, then two of segments, each step one list, paging on at once.
       due(c.sql);
-      for (let i = 0; i < 3; i++) await OrphansOps.sweep(c);
-      expect(stored.cursors).toEqual([null, "3", "6"]);
+      for (let i = 0; i < 5; i++) await OrphansOps.sweep(c);
+      expect(stored.cursors).toEqual([
+        null,
+        "3",
+        "6",
+        "search:null",
+        "search:3",
+      ]);
       expect(garbage(c.sql)).toEqual([
         "r9311/2-garbage.pack",
         "r9311/5-orphan.pack",
         "r9311/8-orphan.pack",
+        "search/r9311/2-superseded.seg",
+        "search/r9311/3-orphan.seg",
       ]);
       // Past the grace already: the next collect takes them.
       const [row] = c.sql
@@ -189,10 +238,11 @@ describe("the orphan sweep", () => {
       expect(PacksSql.selectWork(c.sql, "orphans")).toBe(now + 1 + 2 * AGE);
       expect(PacksSql.selectWorkCursor(c.sql, "orphans")).toBeNull();
       expect(PacksSql.selectWork(c.sql, "orphans-last")).toBeUndefined();
+      expect(PacksSql.selectWork(c.sql, "orphans-search")).toBeUndefined();
 
       // That pass, with no job since, ends with no mark.
       due(c.sql);
-      for (let i = 0; i < 3; i++) await OrphansOps.sweep(c);
+      for (let i = 0; i < 5; i++) await OrphansOps.sweep(c);
       expect(PacksSql.selectWork(c.sql, "orphans")).toBeUndefined();
     });
   });

@@ -1,5 +1,5 @@
-// The engine's size, by the repository's object count and pack bytes (ARCHITECTURE.md "Engine sizing
-// and the awake set"; program projects/platform/notebooks/engine-ceiling.md). A push's memory is
+// The engine's size, by the repository's object count and pack bytes (program
+// projects/platform/notebooks/engine-ceiling.md). A push's memory is
 // about 100 MiB plus 200 bytes an object it indexes, and serving barely depends on the count. The
 // disk holds every live pack, and beside them at once a merge's output and pushes staged (a clone
 // the engine serves streams to R2 as it is written, and takes no disk). So at each container start the repository's size picks the
@@ -21,6 +21,8 @@
 // Locally there is no Engine DO: engineFetch keeps the same size per repository in memory and sends
 // the same limit, so the refusal and the retry can be tested end to end (ENGINE_CLASS_OBJECTS), and
 // so can a class outgrown by bytes (ENGINE_CLASS_BYTES).
+
+import { READER_MEMORY } from "./reader-admission.ts";
 
 /** The repository's object count, on calls that know it. */
 export const OBJECTS = "x-githost-objects";
@@ -57,7 +59,7 @@ export type EngineSize = {
  * (`reserveFor`). Clones and archives the engine serves add nothing, however many run at once:
  * each streams to R2 in parts as it is written (the engine's `Upload`). Their cost is memory: one
  * 16 MiB part each (UPLOAD_PART), beside the objects the clone counts, which dominates on a large
- * repository (every fetch and clone measured stayed under 400 MiB at 982k objects, ARCHITECTURE.md);
+ * repository (every fetch and clone measured stayed under 400 MiB at 982k objects, engine-ceiling.md);
  * so on basic (1 GiB) ten small clones at once hold about 160 MiB of parts. So 2P + reserve while P is under R_max, else P + R_max + reserve, with margin for the
  * code caches: basic 1.6 GB, standard-1 3.5 GB, standard-2 6.5 GB, standard-3 10 GB.
  * standard-4 (20 GB) holds any; past about 15 GB of packs its disk can run out
@@ -92,7 +94,8 @@ export const ENGINE_CLASSES: readonly EngineClass[] = [
     instance: "standard-4",
     maxObjects: null,
     maxBytes: null,
-    memory: 12 * 2 ** 30,
+    // A reader's, which is always this class (engine-reader.ts).
+    memory: READER_MEMORY,
   },
 ];
 
@@ -255,6 +258,11 @@ export class Quiesce {
     if (this.open === 0) return true;
     this.wanted = true;
     return false;
+  }
+
+  /** Whether no request is open: a stop now would cut nothing. */
+  idle(): boolean {
+    return this.open === 0;
   }
 
   /** Forget a wanted stop (it happened). */

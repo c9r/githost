@@ -8,7 +8,8 @@
 // IssueEvent and PullReview and threads.ts's Thread, and get them back whole in the entries. This
 // module imports none of the app, so its unit test (run by Node) never reaches the Workers-typed API.
 interface Dated {
-  created_at: string;
+  /** Null where nobody knows yet (an issue file's comment whose commit the record hasn't found). */
+  created_at: string | null;
 }
 interface Happened extends Dated {
   event: string;
@@ -24,8 +25,9 @@ interface Rooted {
   root: Dated;
 }
 
-/** When something happened, in ms; 0 when it isn't known (collab.ts's `ms`). */
-const ms = (iso: string): number => (iso !== "" ? Date.parse(iso) : 0);
+/** When something happened, in ms; 0 when it isn't known, so it orders first, as the oldest. */
+const ms = (iso: string | null): number =>
+  iso !== null && iso !== "" ? Date.parse(iso) : 0;
 
 /** One thing in a conversation's timeline. */
 export type Entry<C, E, R = never, T = never> =
@@ -64,9 +66,9 @@ export function issueEntries<C extends Dated, E extends Happened>(
  * A pull request's timeline: its comments, events, reviews and the line threads no review holds.
  * - `opened`, `submitted` and `created` are left out: the opening, the reviews and the comments
  *   are entries of their own.
- * - A merge is said once, by the Merged card that ends the page (who, into, as). The API sends it
- *   as GitHub does: merged, closed and referenced, all with the merge commit, in no promised order;
- *   none of them gets a row of its own once it's merged.
+ * - A merge is said once, by the Merged card that ends the page (who, into, as). Its events (merged,
+ *   the closed that came with it, referenced) are in no promised order, and the closed one names no
+ *   commit, so it's known by the merge's own time; none of them gets a row once it's merged.
  * - A review that only comments, with no text and no threads, says nothing: it's left out.
  */
 export function pullEntries<
@@ -89,9 +91,13 @@ export function pullEntries<
       e.event === "merged" && e.commit_id !== null ? [e.commit_id] : [],
     ),
   );
+  const mergedAt = new Set(
+    p.events.flatMap((e) => (e.event === "merged" ? [e.created_at] : [])),
+  );
   const theMerge = (e: E) =>
     p.merged &&
     (e.event === "merged" ||
+      (e.event === "closed" && mergedAt.has(e.created_at)) ||
       ((e.event === "closed" || e.event === "referenced") &&
         mergedAs.has(e.commit_id ?? "")));
   return [

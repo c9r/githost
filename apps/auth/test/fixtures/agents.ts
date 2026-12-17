@@ -29,6 +29,7 @@ const create = {
       login: "mona/builder",
       revoked: false,
     },
+    chain: [ACCOUNTS.person],
     token: {
       token: "ghp_",
       view: {
@@ -41,10 +42,13 @@ const create = {
         repositories: "all",
         refs: null,
         paths: null,
+        agentsOrg: null,
         expiresAt: null,
         lastUsedAt: null,
         revokedAt: null,
         createdAt: 0,
+        madeBy: ACCOUNTS.person,
+        madeWith: "signed-in",
       },
     },
   },
@@ -105,6 +109,37 @@ const list = {
   match: ["next", "total"],
 } satisfies Fixture<null, Agents.Page>;
 
+const tree = {
+  name: "a person lists their agents as a tree, each with its depth and how many it made",
+  method: "GET",
+  route: "/agents",
+  path: "/agents?tree=1&depth=2",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: {
+    agents: [
+      {
+        key: agentKey,
+        displayName: "scout",
+        createdAt: 0,
+        creatorId: ACCOUNTS.person,
+        creatorLeft: false,
+        session: { state: "none", since: null, session: null },
+        usage: null,
+        budget: null,
+        goal: null,
+        depth: 1,
+        children: 0,
+        mayStart: true,
+      },
+    ],
+    next: null,
+  },
+  match: ["next"],
+} satisfies Fixture<null, Agents.TreePage>;
+
 const retire = {
   name: "an agent's person owner retires it",
   method: "POST",
@@ -118,6 +153,29 @@ const retire = {
   match: [],
 } satisfies Fixture<Agents.RetireBody, null>;
 
+const replaceTokens = {
+  name: "an agent's person owner replaces its every token with one",
+  method: "POST",
+  route: "/tokens/replace",
+  path: "/tokens/replace",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 201,
+  answer: {
+    agent: agentKey,
+    token: {
+      token: "ghp_",
+      view: {
+        ...create.answer.token.view,
+        accountId: ACCOUNTS.agent,
+        name: "replacement",
+      },
+    },
+  },
+  match: ["agent"],
+} satisfies Fixture<null, Agents.Replaced>;
+
 const child = {
   name: "auth records a child at its creator",
   method: "POST",
@@ -125,11 +183,61 @@ const child = {
   path: "/tree/children",
   account: "person",
   caller: { kind: "service", iss: "auth", purpose: "tree", for: "person" },
-  body: { childId: ACCOUNTS.agent },
+  body: { childId: ACCOUNTS.agent, tokenId: null },
   status: 204,
   answer: null,
   match: [],
 } satisfies Fixture<Agents.ChildBody, null>;
+
+const narrow = {
+  name: "only an agent's own creator narrows it with its grant",
+  method: "POST",
+  route: "/tree/narrow",
+  path: "/tree/narrow",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "tree", for: "stranger" },
+  body: {
+    grant: {
+      scopes: {},
+      repos: [],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    },
+    version: 1,
+  },
+  status: 403,
+  answer: {
+    type: "forbidden",
+    message: "Only the agent's creator narrows it with its own grant",
+  },
+  match: [],
+} satisfies Fixture<Agents.NarrowBody, unknown>;
+
+const making = {
+  name: "only an agent makes a child at its own object",
+  method: "POST",
+  route: "/tree/making",
+  path: "/tree/making",
+  account: "person",
+  caller: { kind: "service", iss: "auth", purpose: "tree", for: "person" },
+  body: {
+    childId: ACCOUNTS.agent,
+    grant: {
+      scopes: {},
+      repos: [],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    },
+    budget: null,
+  },
+  status: 403,
+  answer: { type: "forbidden", message: "Only an agent makes an agent here" },
+  match: [],
+} satisfies Fixture<Agents.MakingBody, unknown>;
 
 const rechain = {
   name: "only an agent's own creator moves it up its tree",
@@ -191,6 +299,7 @@ const narrowed: Agents.Grant = {
   refs: null,
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 
 const narrowGrant = {
@@ -200,24 +309,25 @@ const narrowGrant = {
   path: "/grant",
   account: "agent",
   caller: { kind: "seal", as: "person", token: "session" },
-  body: { grant: narrowed },
+  body: { grant: narrowed, version: 0 },
   status: 200,
   answer: { grant: narrowed, version: 1 },
   match: ["grant", "version"],
 } satisfies Fixture<Agents.GrantBody, Agents.GrantView>;
 
-const widenGrant = {
-  name: "a grant wider than the one it replaces is refused, naming the excess",
+const staleGrant = {
+  name: "a grant set on a version that has changed is refused",
   method: "PUT",
   route: "/grant",
   path: "/grant",
   account: "agent",
   caller: { kind: "seal", as: "person", token: "session" },
-  body: { grant: { ...narrowed, scopes: { contents: "write" } } },
-  status: 422,
+  body: { grant: { ...narrowed, scopes: { contents: "write" } }, version: 7 },
+  status: 409,
   answer: {
-    type: "invalid",
-    message: "grant: wider than the agent's (contents: write)",
+    type: "grant-changed",
+    message:
+      "This agent's grant changed since you read it (version 0 now, not 7): read it again",
   },
   match: ["type"],
 } satisfies Fixture<Agents.GrantBody, Agents.GrantView>;
@@ -236,7 +346,7 @@ const treeNear = {
     creatorId: ACCOUNTS.person,
     chain: [ACCOUNTS.person],
     ownerId: ACCOUNTS.person,
-    retiredAt: null,
+    retired: null,
     cascade: null,
     stopped: null,
     grant: {
@@ -246,6 +356,7 @@ const treeNear = {
         refs: null,
         paths: null,
         expiresAt: null,
+        makesRepos: false,
       },
       version: 0,
     },
@@ -269,7 +380,7 @@ const treeFar = {
     creatorId: ACCOUNTS.person,
     chain: [ACCOUNTS.person],
     ownerId: ACCOUNTS.person,
-    retiredAt: null,
+    retired: null,
     cascade: null,
     stopped: null,
   },
@@ -311,19 +422,53 @@ const memberLeft = {
   match: [],
 } satisfies Fixture<Agents.MemberLeftBody, null>;
 
+const rebuild = {
+  name: "a site administrator restores a person's agent from a backup, its grant to come",
+  method: "POST",
+  route: "/agents/restore",
+  path: "/agents/restore",
+  account: "person",
+  caller: { kind: "service", iss: "api", purpose: "admin", for: "admin" },
+  body: {
+    name: "builder",
+    displayName: "Builder",
+    creator: "mona",
+    grant: "pending",
+    token: false,
+  },
+  status: 201,
+  answer: {
+    agent: {
+      accountId: ACCOUNTS.agent + 1,
+      ownerId: ACCOUNTS.person,
+      name: "builder",
+      login: "mona/builder",
+      revoked: false,
+    },
+    token: null,
+    report: { creator: "ok", grant: "pending" },
+  },
+  match: ["token", "report"],
+} satisfies Fixture<Agents.RebuildBody, Agents.Rebuilt>;
+
 const AGENTS_FIXTURES = {
+  replaceTokens,
   adopt,
   memberLeft,
   treeNear,
   treeFar,
   narrowGrant,
-  widenGrant,
+  staleGrant,
   create,
   createTaken,
   createElsewhere,
+  rebuild,
   list,
+  tree,
   retire,
   child,
+  making,
+  narrow,
   rechain,
   markListed,
   code,

@@ -9,8 +9,12 @@
 //   answers not-found on the tombstone, so nothing writes. After: the job row is re-read before the
 //   next step.
 // - The wipe (deleteAll) is last, after every external resource is gone (backend-domain).
+import * as AuditActs from "../audit/audit-acts.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as KeysTold from "../keys/keys-told.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as ForksOps from "../forks/forks-ops.ts";
 import * as ImportsOps from "../imports/imports-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
@@ -70,7 +74,7 @@ const describe = (e: unknown): string =>
 /**
  * repo/delete: the window's parts after the request's tombstone (the directory row deleted, the
  * stream drained, the slot uncounted); then, once a purge began, the purge's (the stream drained of
- * `purged`, the Tenant's rows, the directory row and its name, the packs). Forward-only: the client
+ * `purged` and the audit log's copies, the Tenant's rows, the directory row and its name, the packs). Forward-only: the client
  * was told 204 (or 202).
  */
 async function receiveRepoDelete(context: Repo.Context): Promise<void> {
@@ -115,7 +119,23 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
       RepoSql.markDeletionPart(context.sql, "purge_drained");
     }
     if (!job.unlisted) {
-      await context.ports.tenant.unlist(repo.tenantId, job.repoId);
+      // The audit log goes with this object: first every copy of it reaches the owner's Tenant.
+      if (!AuditSql.drained(context.sql)) {
+        again(DRAIN_POLL_MS);
+        return;
+      }
+      // Its storage stops counting here, with the purge and not the 15 minutes later its packs go.
+      await context.ports.tenant.settle(repo.tenantId, {
+        repoId: job.repoId,
+        id: `purge:${String(job.repoId)}:${String(job.startedAt)}`,
+        bytes: 0,
+        gone: true,
+      });
+      if (!(await KeysTold.tellPurged(context, job.cause))) {
+        again(DRAIN_POLL_MS);
+        return;
+      }
+      await context.ports.tenant.unlist(repo.tenantId, job.repoId, job.cause);
       RepoSql.markDeletionPart(context.sql, "unlisted");
     }
     // Part 5: the name, the open imports, then the packs.
@@ -130,6 +150,11 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
     // fetch can still be reading it, a page per step. Only after the purge began: a restorable
     // repository keeps its packs through its window.
     if (!PacksActor.purged(context)) {
+      // The bases its pulls head from borrow its packs first (forks/head-gone, which may be held).
+      if (ForksOps.telling(context)) {
+        again(DRAIN_POLL_MS);
+        return;
+      }
       const step = await PacksActor.purgeStep(
         context,
         job.purgedAt,
@@ -169,9 +194,11 @@ function receiveRepoPurge(context: Repo.Context): Promise<void> {
     );
     return Promise.resolve();
   }
-  context.storage.transactionSync(() => {
-    RepoOps.beginPurge(context, null, now);
-  });
+  AuditActs.byNobody(
+    context,
+    { now, from: { act: job.cause?.act ?? null, why: "window-ended" } },
+    () => RepoOps.beginPurge(context, null, now),
+  );
   return Promise.resolve();
 }
 
@@ -239,10 +266,11 @@ type TransferRow = {
   readonly relisted: number;
   readonly settled: number;
   readonly failures: number;
+  readonly cause: string | null;
 };
 
 /**
- * repo/transfer: settle the old payer, list the directory row at the owner this object holds now
+ * repo/transfer: end what its keys' users were given, settle the old payer, list the directory row at the owner this object holds now
  * (POST /transfer moved it already; this converges a raced or interrupted move), settle the new
  * payer's reservation. Within one payer only the relist runs.
  */
@@ -253,7 +281,7 @@ async function receiveRepoTransfer(
   const job = context.sql
     .exec<TransferRow>(
       "SELECT from_tenant AS fromTenant, to_id AS toId, to_tenant AS toTenant, reservation_id AS reservationId, " +
-        "bytes, uncounted, relisted, settled, failures FROM repo_transfer WHERE generation = ?",
+        "bytes, uncounted, relisted, settled, failures, cause FROM repo_transfer WHERE generation = ?",
       message.generation,
     )
     .toArray()[0];
@@ -267,12 +295,14 @@ async function receiveRepoTransfer(
     );
   };
   try {
+    await KeysTold.tellMoved(context, RepoSql.causeOf(job.cause));
     if (job.uncounted === 0) {
       await context.ports.tenant.settle(job.fromTenant, {
         repoId,
         id: `transfer-out:${String(repoId)}:${String(message.generation)}`,
         bytes: -job.bytes,
         repos: -1,
+        gone: true,
       });
       mark("uncounted");
     }
@@ -386,8 +416,8 @@ const repoPolicies: Queue.Policies<RepoMessage> = {
   },
   "repo/delete": {
     kind: "must-not-be-lost",
-    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts. Its costliest step is the purge's last parts in one go: unlist and release (1 each), then a pack page's list, the network ledger's release and the delete (3).",
-    cost: 5,
+    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts. Its costliest step is the purge's last parts in one go: its usage, its keys, unlist and release (1 each), then a pack page's list, the network ledger's release and the delete (3).",
+    cost: 7,
   },
   "repo/purge": {
     kind: "must-not-be-lost",

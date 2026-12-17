@@ -1,9 +1,15 @@
 // Authentication, once per request (design/mcp.md): the 401 and the resource metadata it names,
 // the seal cache, the shed with a fresh random credential each time, and a Domain's grant-stale
 // re-verified once and never more.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { handleMcpRequest } from "../src/service.ts";
-import { fakeWorld, newToken } from "./fakes.ts";
+import type * as Inbox from "@githost/repo/inbox";
+import {
+  REVOKED_MESSAGE,
+  REVOKED_TOKEN,
+  fakeWorld,
+  newToken,
+} from "./fakes.ts";
 import { at, callTool, ORIGIN, rpc } from "./rpc.ts";
 
 const WWW_AUTHENTICATE =
@@ -21,7 +27,10 @@ const GRANT_PENDING = {
   headers: { "Retry-After": "0" },
 };
 
-const THREADS = { status: 200, body: { threads: [], next: null } };
+const THREADS = {
+  status: 200,
+  body: { threads: [], next: null } satisfies Inbox.ThreadsAnswer,
+};
 
 describe("the 401 and the metadata", () => {
   it("no Authorization is 401 with the WWW-Authenticate claude.ai starts its flow from", async () => {
@@ -40,7 +49,13 @@ describe("the 401 and the metadata", () => {
     const r = await rpc(w, {
       token: null,
       method: "tools/list",
-      headers: { cookie: "gs_101_secret" },
+      // The page cookie, a person's or an agent's browser session's (docs/api/runners.md): pages only.
+      headers: {
+        cookie:
+          "gs_101_secret; __Host-githost_session=ghw_" +
+          "w".repeat(43) +
+          ".1.1099511628801",
+      },
     });
     expect(r.status).toBe(401);
     expect(w.authCalls()).toHaveLength(0);
@@ -54,6 +69,17 @@ describe("the 401 and the metadata", () => {
       WWW_AUTHENTICATE,
     ]);
     expect(w.authCalls()).toHaveLength(1);
+  });
+
+  it("tells a revoked agent's token so, as auth does", async () => {
+    const r = await rpc(fakeWorld(), {
+      token: REVOKED_TOKEN,
+      method: "tools/list",
+    });
+    expect([r.status, at(r.body, "error", "message")]).toEqual([
+      401,
+      REVOKED_MESSAGE,
+    ]);
   });
 
   it("serves the protected resource's metadata at both paths, naming auth's server", async () => {
@@ -78,6 +104,55 @@ describe("the 401 and the metadata", () => {
     );
     expect(other.status).toBe(404);
   });
+
+  it("answers at mcp.<host>, its first address, with no redirect: a token there initializes, and its metadata names that URL", async () => {
+    const w = fakeWorld();
+    const first = "http://mcp.localhost:7800";
+    const token = w.accounts.person.token;
+    const init = await rpc(w, {
+      token,
+      method: "initialize",
+      modern: false,
+      origin: first,
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "t", version: "1" },
+      },
+    });
+    expect([
+      init.status,
+      at(init.body, "result", "serverInfo", "name"),
+    ]).toEqual([200, "githost"]);
+    const listed = await rpc(w, { token, method: "tools/list", origin: first });
+    expect(listed.status).toBe(200);
+    expect(at(listed.body, "error")).toBeUndefined();
+    // Unauthenticated there, the 401 and the metadata name that address, not the other.
+    const none = await rpc(w, {
+      token: null,
+      method: "tools/list",
+      origin: first,
+    });
+    expect(none.headers.get("www-authenticate")).toContain(
+      'resource_metadata="http://mcp.localhost:7800/.well-known/oauth-protected-resource/mcp"',
+    );
+    const meta = await handleMcpRequest(
+      new Request(first + "/.well-known/oauth-protected-resource/mcp"),
+      w.bindings,
+    );
+    expect([meta.status, at(await meta.json(), "resource")]).toEqual([
+      200,
+      "http://mcp.localhost:7800/mcp",
+    ]);
+    // Any other host is refused, and nothing is sent anywhere.
+    const elsewhere = await handleMcpRequest(
+      new Request("http://evil.example/mcp", { method: "POST", body: "{}" }),
+      w.bindings,
+    );
+    expect(elsewhere.status).toBeGreaterThanOrEqual(400);
+    // No answer of mcp's may be sniffed into a page on the web app's origin, an error's included.
+    expect(elsewhere.headers.get("x-content-type-options")).toBe("nosniff");
+  });
 });
 
 describe("the seal cache", () => {
@@ -101,6 +176,20 @@ describe("the seal cache", () => {
     expect(w.anon.keys).toEqual(["verify:anon:203.0.113.7"]);
     expect(w.credentials.keys).toHaveLength(2);
     expect(w.credentials.keys[0]).toMatch(/^cred:seal:/);
+  });
+
+  it("verifies again, and goes on, when the agent's grant changed since its seal was cached", async () => {
+    const w = fakeWorld({ grantMoved: true });
+    const token = w.accounts.agent.token;
+    for (let i = 0; i < 2; i++)
+      expect((await rpc(w, { token, method: "tools/list" })).status).toBe(200);
+    expect(w.authCalls().map((s) => [s.to, s.path])).toEqual([
+      ["auth", "/service/credentials/verify"],
+      ["account", "/rate/charge"],
+      ["auth", "/service/credentials/verify"],
+    ]);
+    // It verified within the minute: its address isn't charged for it again.
+    expect(w.anon.keys).toHaveLength(1);
   });
 
   it("asks auth with S(mcp, verify), the credential in the body and the meter of a tool call", async () => {
@@ -221,6 +310,48 @@ describe("grant-stale", () => {
   });
 });
 
+describe("a seal that runs out during a tool call", () => {
+  const EXPIRED = {
+    status: 401,
+    body: { type: "claims-expired", message: "The seal has expired" },
+  };
+
+  it("claims-expired re-verifies once and retries the call once on the fresh seal", async () => {
+    let calls = 0;
+    const w = fakeWorld({ inbox: () => (++calls === 1 ? EXPIRED : THREADS) });
+    const r = await callTool(w, w.accounts.agent.token, "notifications", {});
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(w.authCalls()).toHaveLength(2);
+    const [first, second] = w.repoCalls();
+    expect(first?.authorization).not.toBe(second?.authorization);
+  });
+
+  it("a second claims-expired is the MCP error, without asking again", async () => {
+    const w = fakeWorld({ inbox: () => EXPIRED });
+    const r = await callTool(w, w.accounts.agent.token, "watches", {});
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.authCalls()).toHaveLength(2);
+    expect(w.repoCalls()).toHaveLength(2);
+  });
+
+  it("a cached seal with under 30 s left is re-verified before the call, once", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const w = fakeWorld({ inbox: () => THREADS });
+      await rpc(w, { token: w.accounts.agent.token, method: "ping" });
+      expect(w.authCalls()).toHaveLength(1);
+      // Still handed out by the cache (until 10 s before its exp), but too short for a write.
+      vi.setSystemTime(Date.now() + 45_000);
+      const r = await callTool(w, w.accounts.agent.token, "notifications", {});
+      expect(at(r.body, "result", "isError")).toBeUndefined();
+      expect(w.authCalls().length).toBeGreaterThanOrEqual(2);
+      expect(w.repoCalls()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("grant-pending", () => {
   it("waits out Retry-After and retries once with the same seal, never re-verifying", async () => {
     let calls = 0;
@@ -244,5 +375,35 @@ describe("grant-pending", () => {
     ]).toEqual([200, -32003, "grant-pending", 0]);
     expect(w.authCalls()).toHaveLength(1);
     expect(w.repoCalls()).toHaveLength(2);
+  });
+});
+
+describe("the request's log line", () => {
+  it("names who made it, and its owner, never its credential", async () => {
+    const w = fakeWorld();
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      await rpc(w, { token: w.accounts.agent.token, method: "tools/list" });
+    } finally {
+      log.mockRestore();
+    }
+    const requests = lines
+      .filter((l) => l.startsWith("{"))
+      .map((l): unknown => JSON.parse(l));
+    expect(requests).toEqual([
+      expect.objectContaining({
+        front: "mcp",
+        method: "POST",
+        status: 200,
+        rpc: "tools/list",
+        caller: "agent",
+        login: "mona-bot",
+        owner: 101,
+      }),
+    ]);
+    expect(lines.join("\n")).not.toContain(w.accounts.agent.token);
   });
 });

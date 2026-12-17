@@ -5,6 +5,7 @@
 // `r503` and `r504`, person's, for the transfer and the delete; `r505` not yet constructed.
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import type * as Refs from "../../src/refs/refs.ts";
+import type * as AgentWork from "../../src/agent-work/agent-work.ts";
 import type * as Repo from "../../src/repo/repo.ts";
 import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
 
@@ -202,6 +203,18 @@ const REPO_FIXTURES = {
     answer: null,
     match: [],
   } satisfies Fixture<null, null>,
+  anAgentsHomeAsksWhatItHolds: {
+    name: "an agent's home asks what it has going here: nothing",
+    method: "GET",
+    route: "/agent-work/:agentId(\\d+)",
+    path: "/agent-work/" + String(ACCOUNTS.agent),
+    object: repoObject(REPOS.personRepo),
+    caller: { kind: "service", iss: "repo", purpose: "agent-work", for: null },
+    body: null,
+    status: 200,
+    answer: { merging: 0, pulls: [], running: 0, runs: [] },
+    match: ["merging", "pulls", "running", "runs"],
+  } satisfies Fixture<null, AgentWork.Answer>,
   aFrontTransfers: {
     name: "a front transfers person's repository to org",
     method: "POST",
@@ -251,13 +264,13 @@ const REPO_FIXTURES = {
     answer: { type: "not-found", message: "Not Found" },
     match: ["type"],
   } satisfies Fixture<null, unknown>,
-  aSiteAdminPurges: {
-    name: "a site administrator purges a deleted repository through api",
+  anOwnerDeletesForGood: {
+    name: "an owner, signed in, deletes a deleted repository for good",
     method: "POST",
     route: "/purge",
     path: "/purge",
     object: repoObject(REPOS.personRepo),
-    caller: { kind: "service", iss: "api", purpose: "purge", for: null },
+    caller: { kind: "seal", as: "person" },
     body: null,
     status: 202,
     answer: null,
@@ -300,6 +313,7 @@ const REPO_FIXTURES = {
           chain: [],
           at: 0,
           kept: false,
+          replaced: false,
         },
       ],
       next: "2",
@@ -321,6 +335,33 @@ const REPO_FIXTURES = {
     },
     match: ["items", "next"],
   } satisfies Fixture<null, Repo.Page<Refs.Val>>,
+  aStrangerReadsOneBranch: {
+    name: "a stranger reads one branch of a public repository, and whether a rule covers it",
+    method: "GET",
+    route: "/refs/branches",
+    path: "/refs/branches?name=main",
+    object: repoObject(REPOS.personRepo),
+    caller: { kind: "seal", as: "stranger" },
+    body: null,
+    status: 200,
+    answer: { name: "main", oid: MAIN, protected: false },
+    match: ["name", "oid"],
+  } satisfies Fixture<null, Refs.Branch>,
+  anonymousListsTheBranches: {
+    name: "anyone lists a public repository's branches, a page at a time, with the total",
+    method: "GET",
+    route: "/refs/branches",
+    path: "/refs/branches?page=1&per_page=30",
+    object: repoObject(REPOS.personRepo),
+    caller: { kind: "anonymous" },
+    body: null,
+    status: 200,
+    answer: {
+      items: [{ name: "main", oid: MAIN, protected: false }],
+      total: 1,
+    },
+    match: ["total"],
+  } satisfies Fixture<null, Refs.BranchPage>,
   webCountsBranchesAndTags: {
     name: "web counts the branches and tags for the repository home",
     method: "GET",

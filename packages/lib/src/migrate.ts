@@ -14,14 +14,14 @@ import type {
  * every aspect's entries) gives the order, so an entry that needs another aspect's change comes
  * after it.
  *
- * The rules (why: an instance's data must survive every upgrade, and a rollback):
+ * The rules (docs/selfhost/upgrading.md has them with their reasons):
  * - **Append only.** An entry that has shipped is never edited, renumbered or removed: objects
  *   that applied it never run it again, so an edit reaches only new objects and the two drift
  *   apart. A change is a new entry, with the aspect's next version.
- * - **Expand, then contract.** A release's entries leave data the previous release can still
- *   serve (`wrangler rollback` brings back old code, not old schema): add tables, add columns
- *   with defaults, backfill. Renames and drops wait for a later release, after nothing reads the
- *   old shape.
+ * - **One release at a time.** A release reads what its own entries made; githost keeps no
+ *   compatibility with the release before it, and the way back from an upgrade is a backup taken
+ *   before it, not `wrangler rollback`. So a rename or a drop lands with the code that stops
+ *   reading the old shape.
  * - **Bounded.** An entry runs in one object's start, so it may only do work bounded by that
  *   object's own rows. Anything reaching other objects, D1 or R2 goes through the alarm or a
  *   queue, in pages.
@@ -30,15 +30,11 @@ import type {
  * SQL in `migrations/<aspect>/NNNN-<name>.sql`, one file per entry and numbered as its version,
  * imported as text (the Workers' Text rule for .sql files, config/wrangler-config.ts) and listed in
  * its `<aspect>-sql.ts` as `{ aspect, version, name, sql }`. A file is an entry, so it is never
- * edited once shipped either. A `run` entry is for what SQL can't say (a backfill that computes).
- *
- * The gateway's aspects that existed before versions began (githost d3498681) have a version 1
- * that is the code that made their tables then (`baseline`: `CREATE TABLE IF NOT EXISTS` and
- * try/catch ALTERs), idempotent, so state written by any earlier githost upgrades through it. A
- * new Worker's aspects have no such state and start with a .sql file.
+ * edited once shipped either. A `run` entry is for what SQL can't say, and upgrading.md's "schema,
+ * not data" holds for it as for SQL: githost runs no data migration.
  */
 
-/** One migration of one aspect: SQL (one or more statements), or a function for a backfill. */
+/** One migration of one aspect: SQL (one or more statements), or a function for what SQL can't say. */
 export type Migration = MigrationRef &
   ({ sql: string } | { run: (storage: DurableObjectStorage) => void });
 
@@ -98,8 +94,8 @@ const checked = new WeakSet<readonly Migration[]>();
 /**
  * Bring this object's storage up to `list`: apply each entry not yet recorded, in order, each in
  * one transaction with its record. Idempotent and cheap when there is nothing new (one SELECT).
- * Recorded entries this code doesn't know (state from a newer githost, after a rollback) are
- * left alone: expand-then-contract means this code can still serve that state. Returns the
+ * Recorded entries this code doesn't know (state from a newer githost) are left alone: nothing
+ * promises this code can serve that state, and refusing to start wouldn't make it so. Returns the
  * entries applied.
  */
 export function applyAspectMigrations(
@@ -123,6 +119,22 @@ export function applyAspectMigrations(
     applied.push(m);
   }
   return applied;
+}
+
+/**
+ * Whether this object's storage has table `name`: a read of the schema, which writes nothing. A
+ * Domain asks before migrating, so a request that reaches an object nobody constructed (an id
+ * that names nothing) leaves no storage behind (backend-domain: construction is explicit).
+ */
+export function hasTable(sql: SqlStorage, name: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        name,
+      )
+      .toArray().length > 0
+  );
 }
 
 /** For frozen version-1 entries: a statement that may already have been applied (an ADD COLUMN). */

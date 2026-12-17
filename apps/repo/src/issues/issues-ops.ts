@@ -11,7 +11,9 @@
 // request's issue part), and passes its answer as `Issues.Acting`. The op decides the per-field
 // rules (an author edits their own; labels need triage) from it, inside the transaction. Mentions
 // arrive resolved to account ids, for the same reason: logins resolve through the directory.
-import { excerptOf } from "../events/excerpt.ts";
+import type { SqlStorage } from "@cloudflare/workers-types";
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
 import {
   readVersion,
   recordVersion,
@@ -22,17 +24,22 @@ import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
+import * as ProjectItemsGate from "../project-items/project-items-gate.ts";
 import * as RecordEvent from "../events/record.ts";
 import type * as Events from "../events/events.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { rank, type Role } from "../repo/actions.ts";
+import type { Answer as CanAnswer } from "../repo/can.ts";
+import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
+import * as IssuesTypes from "./issues-types.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { MAX_TRACKING } from "../pulls/pulls.ts";
 import * as IssuesXref from "./issues-xref.ts";
 import * as IssuesReach from "./issues-reach.ts";
+import * as RecordText from "../record/record-text.ts";
 
 /** Rows a sweep step purges per table: a bounded page. */
 const SWEEP_PAGE = 100;
@@ -123,7 +130,7 @@ function keep(
   prior: unknown,
   reason: string,
   now: number,
-): void {
+): number {
   const kept = recordVersion(access.context.sql, IssuesSql.VERSIONS_TABLE, {
     thingId,
     prior: JSON.stringify(prior),
@@ -141,6 +148,7 @@ function keep(
       { type: "issues/sweep" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
     );
+  return kept.version;
 }
 
 /** The row of what `acting` does, or nobody's for githost's own. */
@@ -155,8 +163,18 @@ function emit(
   payload: { readonly [key: string]: Events.Json },
   now: number,
   mentions?: readonly Repo.AccountId[],
-  teamMentions?: readonly Repo.AccountId[],
+  teamMentions?: Notify.TeamMentions,
 ): void {
+  // The path rule, on every write to an issue (its own events, and its comments' by `issue`): in
+  // the write's transaction, so a refusal leaves nothing written.
+  const issue =
+    subject.kind === "issue" || subject.kind === "pull"
+      ? Number(subject.id)
+      : typeof payload["issue"] === "number"
+        ? payload["issue"]
+        : undefined;
+  if (issue !== undefined)
+    ProjectItemsGate.mayWriteIssue(access.context.sql, acting?.paths, issue);
   RecordEvent.event(
     access.context,
     {
@@ -168,6 +186,7 @@ function emit(
       teamMentions,
     },
     now,
+    { act: actIdOf(access.context.sql, acting) },
   );
 }
 
@@ -289,14 +308,19 @@ function setLabels(
   IssuesSql.update(sql, { number: row.number, updatedAt: now });
 }
 
-/** Set an issue's assignees, with a version and a timeline event per change. */
+/**
+ * Set an issue's assignees, with a version and a timeline event per change. `handedFrom`: a retired
+ * agent's work, handed back (agent-work's handBack), which each event names.
+ */
 function setAssignees(
   access: Repo.ContextAccess,
   acting: Issues.Acting | null,
   row: IssuesSql.IssueRow,
   want: readonly Repo.AccountId[],
   now: number,
+  handedFrom: Issues.HandedFrom | null = null,
 ): void {
+  const from = handedFrom === null ? {} : { handedFrom };
   const { sql } = access.context;
   const unique = [...new Set(want)];
   if (unique.length > Issues.MAX_ASSIGNEES)
@@ -321,18 +345,18 @@ function setAssignees(
       access,
       acting,
       row,
-      { event: "unassigned", assignee: a },
+      { event: "unassigned", assignee: a, ...from },
       row.isPull !== 0 ? "pulls.unassigned" : "issues.unassigned",
       now,
     );
   }
   for (const a of add) {
-    IssuesSql.insertAssignee(sql, row.number, a);
+    IssuesSql.insertAssignee(sql, row.number, a, actIdOf(sql, acting));
     happened(
       access,
       acting,
       row,
-      { event: "assigned", assignee: a },
+      { event: "assigned", assignee: a, ...from },
       row.isPull !== 0 ? "pulls.assigned" : "issues.assigned",
       now,
     );
@@ -341,6 +365,40 @@ function setAssignees(
 }
 
 /** Set or clear an issue's milestone (a live one), with a version and a timeline event. */
+/** An issue's type set (by name, held and enabled) or taken off (null), with GitHub's events. */
+function setIssueType(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  row: IssuesSql.IssueRow,
+  name: Issues.TypeRef | null,
+  now: number,
+): void {
+  const { sql } = access.context;
+  const current =
+    row.typeId === null ? undefined : IssuesSql.selectHeldType(sql, row.typeId);
+  const next = name === null ? undefined : IssuesTypes.mustType(access, name);
+  if ((next?.typeId ?? null) === row.typeId) return;
+  IssuesSql.setType(sql, row.number, next?.typeId ?? null);
+  IssuesSql.update(sql, { number: row.number, updatedAt: now });
+  happened(
+    access,
+    acting,
+    row,
+    {
+      event:
+        next === undefined
+          ? "issue_type_removed"
+          : row.typeId === null
+            ? "issue_type_added"
+            : "issue_type_changed",
+      typeName: next?.name ?? null,
+      fromName: current?.name ?? null,
+    },
+    next === undefined ? "issues.untyped" : "issues.typed",
+    now,
+  );
+}
+
 function setMilestone(
   access: Repo.ContextAccess,
   acting: Issues.Acting | null,
@@ -485,6 +543,100 @@ function setState(
   );
 }
 
+/** A numbered issue moved on the repository's board: where to (undefined: stays), and its order. */
+interface BoardPlace {
+  readonly number: number;
+  /** The column; null takes it out of the one it was moved to (where its state stands it). */
+  readonly column?: string | null | undefined;
+  /** Its order in the column, a number as text, as a file's rank; null clears it. */
+  readonly rank?: string | null | undefined;
+  /** Whom it's for, replacing who was (a move between assignees' lanes), checked by the caller. */
+  readonly assignees?: readonly Repo.AccountId[] | undefined;
+}
+
+/**
+ * PATCH /record/cards' numbered issues (projects-ux, agreed with product-head 2026-12-16): each
+ * issue's column and rank on the repository's board, kept on the issue as GitHub Projects keeps its
+ * Status. Moving into `closed` (the board's closed column) closes it and moving out of it reopens
+ * it, as a file's state does, through setState, so its events and the reopen rules are the Close
+ * button's; any other column change says so in its timeline; a lane move sets its assignees, as
+ * the issue's own do. Triage, as labels are. One transaction for them all.
+ */
+function placeOnBoard(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  places: readonly BoardPlace[],
+  /** The board's closed column, and its first open one: where an open issue never moved stands. */
+  columns: { readonly closed: string | null; readonly first: string | null },
+  now: number,
+): void {
+  const { closed } = columns;
+  if (!atLeast(acting, "triage"))
+    forbidden("moving an issue on the board needs triage access");
+  const { sql } = access.context;
+  access.context.storage.transactionSync(() => {
+    for (const p of places) {
+      let row = mustIssueRow(access, p.number);
+      if (row.isPull !== 0)
+        invalid(`#${String(p.number)} is a pull request, which isn't a card`);
+      const column = p.column;
+      if (column !== undefined) {
+        const closing = column !== null && column === closed;
+        if (closing !== (row.state === "closed")) {
+          if (!closing) mayReopen(access, row);
+          setState(
+            access,
+            acting,
+            row,
+            closing
+              ? { state: "closed", stateReason: "completed" }
+              : { state: "open", stateReason: null },
+            now,
+          );
+          row = mustIssueRow(access, p.number);
+        }
+        const kept = closing ? null : column;
+        if (kept !== row.boardState) {
+          IssuesSql.update(sql, {
+            number: row.number,
+            boardState: kept,
+            updatedAt: now,
+          });
+          if (kept !== null && row.state === "open")
+            IssuesSql.insertEvent(
+              sql,
+              row.number,
+              acting.actor,
+              {
+                event: "moved_columns_in_project",
+                column: kept,
+                from: row.boardState ?? columns.first,
+              },
+              now,
+            );
+        }
+      }
+      if (p.assignees !== undefined)
+        setAssignees(
+          access,
+          acting,
+          mustIssueRow(access, p.number),
+          p.assignees,
+          now,
+        );
+      if (p.rank !== undefined) {
+        if (p.rank !== null && !Number.isFinite(Number(p.rank)))
+          invalid(`a rank is a number: ${p.rank}`);
+        IssuesSql.update(sql, {
+          number: p.number,
+          boardRank: p.rank,
+          updatedAt: now,
+        });
+      }
+    }
+  });
+}
+
 /** The stored state fields, as a version keeps them. */
 interface StoredState {
   readonly state: string;
@@ -511,7 +663,19 @@ interface IssueOpen {
   readonly create: Issues.Create;
   readonly mentions: readonly Repo.AccountId[];
   /** The members of the teams the body mentions (NotifyTeams.expand). */
-  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+  readonly teamMentions?: Notify.TeamMentions | undefined;
+}
+
+/** What any new issue needs, in a file or here: issues turned on, a title, and text within bounds. */
+function checkOpen(
+  context: Repo.Context,
+  create: Issues.Create,
+): { readonly title: string; readonly body: string } {
+  const title = checkTitle(create.title);
+  const body = checkBody(create.body ?? "");
+  if (!context.entity.settings.hasIssues)
+    forbidden("issues are turned off for this repository");
+  return { title, body };
 }
 
 /**
@@ -526,10 +690,7 @@ function openIssue(
 ): Issues.Val {
   const { context } = access;
   const { create } = open;
-  const title = checkTitle(create.title);
-  const body = checkBody(create.body ?? "");
-  if (!context.entity.settings.hasIssues)
-    forbidden("issues are turned off for this repository");
+  const { title, body } = checkOpen(context, create);
   return context.storage.transactionSync(() => {
     const number = IssuesSql.allocateNumber(context.sql, "issue", null, now);
     IssuesSql.insert(context.sql, {
@@ -544,7 +705,13 @@ function openIssue(
       createdAt: now,
     });
     IssuesSql.insertMentions(context.sql, number, open.mentions);
-    IssuesXref.outgoing(context, { number, title, isPull: false }, body, now);
+    IssuesXref.outgoing(
+      context,
+      acting,
+      { number, title, isPull: false },
+      body,
+      now,
+    );
     emit(
       access,
       acting,
@@ -559,6 +726,8 @@ function openIssue(
       const row = mustIssueRow(access, number);
       if (create.milestone !== undefined && create.milestone !== null)
         setMilestone(access, acting, row, create.milestone, now);
+      if (create.type !== undefined && create.type !== null && row.isPull === 0)
+        setIssueType(access, acting, row, create.type, now);
       if (create.labels !== undefined && create.labels.length > 0)
         setLabels(
           access,
@@ -579,6 +748,8 @@ interface IssueEdit {
   readonly number: number;
   readonly patch: Issues.Patch;
   readonly mentions: readonly Repo.AccountId[];
+  /** The members of the teams it newly mentions (NotifyTeams.expand). */
+  readonly teamMentions?: Notify.TeamMentions | undefined;
 }
 
 /**
@@ -596,9 +767,93 @@ function editIssue(
   );
 }
 
+/** What promoting needs beyond the promotion: who the new issue's body mentions, resolved to ids. */
+interface IssuePromote {
+  readonly number: number;
+  readonly promotion: Issues.Promotion;
+  readonly mentions: readonly Repo.AccountId[];
+  /** The members of the teams it newly mentions (NotifyTeams.expand). */
+  readonly teamMentions?: Notify.TeamMentions | undefined;
+}
+
 /**
- * Reopening a pull request, by any route (PATCH /issues/:n or /pulls/:n): never a merged one, and
- * not past MAX_TRACKING open pulls on its head branch (a push moves each, all in that push).
+ * POST /issues/:n/promote: an unticked checklist item of an issue's body made an issue of its own,
+ * and the item a plain line naming it (`- Ship it (#12)`), in one transaction. The body is read
+ * here, so nothing changes under it, and its prior text is kept as any edit's is. It edits the
+ * issue, so it's for the author or triage. The new issue's timeline says which issue named it, as
+ * another repository's mention would: it has no other way back to its parent.
+ */
+function promoteItem(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  promote: IssuePromote,
+  now: number,
+): Issues.Promoted {
+  const { context } = access;
+  const { promotion } = promote;
+  const item = promotion.item.trim();
+  if (item === "" || item.length > Issues.MAX_ITEM)
+    invalid("item is 1 to " + String(Issues.MAX_ITEM) + " characters");
+  return context.storage.transactionSync(() => {
+    const row = mustIssueRow(access, promote.number);
+    const name = "#" + String(row.number);
+    if (row.isPull !== 0)
+      invalid(name + " is a pull request: only an issue's items are promoted");
+    const child = openIssue(
+      access,
+      acting,
+      {
+        create: {
+          title: (promotion.title ?? item).trim(),
+          body: promotion.body ?? "",
+        },
+        mentions: promote.mentions,
+        teamMentions: promote.teamMentions,
+      },
+      now,
+    );
+    // Either refusal below takes the new issue back with it.
+    const body =
+      RecordText.numberItem(row.body, item, child.number) ??
+      invalid(name + ' has no unticked checklist item "' + item + '"');
+    applyIssueEdit(
+      access,
+      acting,
+      { number: row.number, patch: { body }, mentions: [] },
+      now,
+    );
+    // The edit's own reference already says it, unless the body names more than one text records.
+    IssuesXref.received(
+      context,
+      child.number,
+      {
+        repoId: context.entity.repoId,
+        number: row.number,
+        isPull: false,
+        said: {
+          title: row.title,
+          sentence:
+            "Promoted " +
+            name +
+            ' "' +
+            item +
+            '" to #' +
+            String(child.number) +
+            ".",
+        },
+      },
+      now,
+      { actor: acting.actor, act: ActsSql.put(context.sql, acting.act) },
+    );
+    return { number: child.number, path: null, commit: null };
+  });
+}
+
+/**
+ * Reopening a pull request, by any route (PATCH /issues/:n or /pulls/:n): never a merged one, nor
+ * one whose commits a removal let go of (packs/removal-ops.ts: it keeps none of them, so open it
+ * would show what isn't there), and not past MAX_TRACKING open pulls on its head branch (a push
+ * moves each, all in that push).
  */
 function mayReopen(access: Repo.ContextAccess, row: IssuesSql.IssueRow): void {
   const { sql } = access.context;
@@ -606,6 +861,12 @@ function mayReopen(access: Repo.ContextAccess, row: IssuesSql.IssueRow): void {
   if (pull === undefined) return;
   if (pull.mergedAt !== null)
     invalid("a merged pull request cannot be reopened");
+  if (PullsSql.isLetGo(sql, row.number))
+    invalid(
+      "this pull request's commits were removed for good: it cannot be reopened",
+    );
+  // A proposal heads no branch, so no push moves it with others.
+  if (pull.topic !== null) return;
   const heads = PullsSql.selectOpenPullsWithHead(
     sql,
     pull.headRepoId,
@@ -614,9 +875,7 @@ function mayReopen(access: Repo.ContextAccess, row: IssuesSql.IssueRow): void {
   );
   if (heads.length >= MAX_TRACKING)
     invalid(
-      "a branch heads at most " +
-        String(MAX_TRACKING) +
-        " open pull requests",
+      "a branch heads at most " + String(MAX_TRACKING) + " open pull requests",
     );
 }
 
@@ -649,12 +908,17 @@ function applyIssueEdit(
     if (
       (patch.labels !== undefined ||
         patch.assignees !== undefined ||
-        patch.milestone !== undefined) &&
+        patch.milestone !== undefined ||
+        patch.type !== undefined) &&
       !triage
     )
-      forbidden("labels, assignees and milestones need triage access");
-    if (patch.state === "open" && row.state === "closed") mayReopen(access, row);
+      forbidden("labels, assignees, milestones and types need triage access");
+    if (patch.type !== undefined && row.isPull !== 0)
+      invalid("a pull request has no issue type");
+    if (patch.state === "open" && row.state === "closed")
+      mayReopen(access, row);
     const changes: { [key: string]: Events.Json } = {};
+    let named: readonly Repo.AccountId[] = [];
     if (title !== undefined && title !== row.title) {
       keep(
         access,
@@ -680,7 +944,7 @@ function applyIssueEdit(
       changes.title = { from: row.title };
     }
     if (body !== undefined && body !== row.body) {
-      keep(
+      const version = keep(
         access,
         acting,
         "issue/" + String(row.number) + "/body",
@@ -693,9 +957,10 @@ function applyIssueEdit(
         body,
         updatedAt: now,
       });
-      IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
+      named = IssuesSql.insertMentions(context.sql, row.number, edit.mentions);
       IssuesXref.outgoing(
         context,
+        acting,
         {
           number: row.number,
           title: title ?? row.title,
@@ -704,7 +969,8 @@ function applyIssueEdit(
         body,
         now,
       );
-      changes.body = { from: row.body };
+      // The version it kept, never the words: anyone who reads here reads the event.
+      changes.body = { version };
     }
     if (Object.keys(changes).length > 0)
       emit(
@@ -714,9 +980,11 @@ function applyIssueEdit(
         row.isPull !== 0
           ? { kind: "pull", id: String(row.number) }
           : issueSubject(row.number),
-        { changes },
+        // `named`: whom it names that nothing here had, so notify tells each of them once.
+        { changes, named: [...named] },
         now,
         edit.mentions,
+        edit.teamMentions,
       );
     row = mustIssueRow(access, edit.number);
     if (patch.state !== undefined)
@@ -744,6 +1012,14 @@ function applyIssueEdit(
         acting,
         mustIssueRow(access, edit.number),
         patch.milestone,
+        now,
+      );
+    if (patch.type !== undefined)
+      setIssueType(
+        access,
+        acting,
+        mustIssueRow(access, edit.number),
+        patch.type,
         now,
       );
     if (patch.labels !== undefined)
@@ -876,10 +1152,12 @@ interface CommentPost {
   readonly number: number;
   readonly body: string;
   readonly mentions: readonly Repo.AccountId[];
-  /** How mentioned agents hear it, as asked: judged here (issues-reach.ts). */
-  readonly reach?: Issues.ReachChoices;
+  /** Every agent it tells hears it at its next pause, and none wakes for it: a hook's. */
+  readonly waits?: boolean;
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
-  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
+  readonly teamMentions?: Notify.TeamMentions | undefined;
+  /** An account told what the comment says another way (answers-ops.ts): not told of the comment. */
+  readonly heard?: Repo.AccountId | undefined;
 }
 
 /** POST /issues/:n/comments. A locked conversation takes comments only from write access up. */
@@ -896,11 +1174,7 @@ function commentOn(
     const row = mustIssueRow(access, post.number);
     if (row.locked !== 0 && !atLeast(acting, "write"))
       forbidden("this conversation is locked");
-    const reach = IssuesReach.judgeReach(
-      post.mentions,
-      post.reach ?? new Map(),
-      mayReachNow(acting),
-    );
+    const reach = IssuesReach.judgeReach(post.mentions, mayReachNow(acting));
     const comment = IssuesSql.insertComment(
       context.sql,
       context.entity.repoId,
@@ -916,6 +1190,7 @@ function commentOn(
     IssuesSql.insertMentions(context.sql, post.number, post.mentions);
     IssuesXref.outgoing(
       context,
+      acting,
       { number: row.number, title: row.title, isPull: row.isPull !== 0 },
       body,
       now,
@@ -930,9 +1205,14 @@ function commentOn(
       {
         issue: post.number,
         isPull: row.isPull !== 0,
-        excerpt: excerptOf(body),
         // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
-        ...(told === undefined ? {} : { reach: told }),
+        // One "send" for everyone when it waits, whomever it mentions.
+        ...(post.waits === true
+          ? { reach: "send" }
+          : told === undefined
+            ? {}
+            : { reach: told }),
+        ...(post.heard === undefined ? {} : { heard: post.heard }),
       },
       now,
       post.mentions,
@@ -973,7 +1253,7 @@ function editComment(
     if (!isAuthor(acting, row.authorId) && !atLeast(acting, "triage"))
       forbidden("only the comment's author or someone with triage access");
     if (row.body !== body) {
-      keep(
+      const version = keep(
         access,
         acting,
         "comment/" + String(row.commentId),
@@ -993,6 +1273,7 @@ function editComment(
       if (issue !== undefined)
         IssuesXref.outgoing(
           context,
+          acting,
           {
             number: issue.number,
             title: issue.title,
@@ -1007,7 +1288,7 @@ function editComment(
         acting,
         "issues.comment_edited",
         { kind: "issue-comment", id: String(row.commentId) },
-        { issue: row.number, changes: { body: { from: row.body } } },
+        { issue: row.number, changes: { body: { version } } },
         now,
         edit.mentions,
       );
@@ -1803,6 +2084,7 @@ function viewerOf(
         react: signIn,
       },
       reactions: [],
+      subscription: null,
     };
   }
   const triage = atLeast(acting, "triage");
@@ -1844,6 +2126,85 @@ function viewerOf(
       row.number,
       acting.actor.accountId,
     ),
+    subscription:
+      IssuesSql.selectSubscription(
+        access.context.sql,
+        row.number,
+        acting.actor.accountId,
+      ) ?? null,
+  };
+}
+
+/**
+ * `items` for a caller whose token or grant doesn't read `withheld` here (can()'s answer): an issue
+ * or pull request of that kind that mentioned this one keeps its number, which the caller can count
+ * to anyway, and nothing of what it says or how it stands. One in another repository is the front's
+ * to judge.
+ */
+function withhold(
+  access: Repo.ContextAccess,
+  withheld: CanAnswer["withheld"],
+  items: readonly Issues.EventVal[],
+): Issues.EventVal[] {
+  const here = access.context.entity.repoId;
+  return items.map((e) => {
+    const { source } = e;
+    if (
+      source === null ||
+      source.repoId !== here ||
+      source.isPull === null ||
+      !withheld.includes(source.isPull ? "pulls" : "issues")
+    )
+      return e;
+    return {
+      ...e,
+      source: {
+        repoId: here,
+        number: source.number,
+        title: null,
+        isPull: null,
+        state: null,
+        draft: null,
+        mergedAt: null,
+        sentence: null,
+      },
+    };
+  });
+}
+
+/** withhold(), over a timeline's items. */
+function withholdItems(
+  access: Repo.ContextAccess,
+  withheld: CanAnswer["withheld"],
+  items: readonly Issues.TimelineItem[],
+): Issues.TimelineItem[] {
+  return items.map((item) =>
+    item.kind === "event"
+      ? {
+          kind: "event",
+          event: withhold(access, withheld, [item.event])[0] ?? item.event,
+        }
+      : item,
+  );
+}
+
+/** withhold(), over the timeline window of an issue's or a pull request's page. */
+function withholdPage<T extends { readonly timeline: Issues.TimelineWindow }>(
+  access: Repo.ContextAccess,
+  withheld: CanAnswer["withheld"],
+  page: T,
+): T {
+  const keep = (items: readonly Issues.TimelineItem[]) =>
+    withholdItems(access, withheld, items);
+  const { head, middle, tail } = page.timeline;
+  return {
+    ...page,
+    timeline: {
+      ...page.timeline,
+      head: keep(head),
+      middle: middle === null ? null : { ...middle, items: keep(middle.items) },
+      tail: keep(tail),
+    },
   };
 }
 
@@ -1891,6 +2252,7 @@ function readIssuePage(
       "open",
       PICKER_LIMIT,
     ),
+    types: IssuesSql.selectHeldTypes(sql),
   };
 }
 
@@ -1921,6 +2283,7 @@ function readLists(
 }
 
 export type {
+  BoardPlace,
   SweepStep,
   IssueOpen as Open,
   IssueEdit as Edit,
@@ -1930,9 +2293,14 @@ export type {
   StateChange,
 };
 export {
+  happened,
+  setAssignees,
+  placeOnBoard,
+  checkOpen,
   mayReachNow,
   openIssue,
   editIssue,
+  promoteItem,
   applyIssueEdit,
   checkTitle,
   checkBody,
@@ -1955,6 +2323,9 @@ export {
   sweep,
   viewerOf,
   readIssuePage,
+  withhold,
+  withholdItems,
+  withholdPage,
   readLists,
   mayReadHistory,
   mustIssue,

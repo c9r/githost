@@ -21,7 +21,8 @@ export type SuiteName =
   | "api"
   | "web"
   | "battery"
-  | "upgrade"
+  | "backup"
+  | "backup-scheduled"
   | "signin"
   | "gh"
   | "billing"
@@ -39,7 +40,8 @@ export const EVERY: readonly SuiteName[] = [
   "api",
   "web",
   "battery",
-  "upgrade",
+  "backup",
+  "backup-scheduled",
   "signin",
   "gh",
   "billing",
@@ -54,7 +56,8 @@ const SERVED: readonly SuiteName[] = [
   "api",
   "web",
   "battery",
-  "upgrade",
+  "backup",
+  "backup-scheduled",
   "signin",
   "gh",
   "billing",
@@ -80,10 +83,13 @@ const RULES: readonly Rule[] = [
       "tsconfig.base.json",
       ".oxlintrc.json",
       "scripts/build.ts",
-      "scripts/serve.ts",
       "scripts/bin-cache.ts",
       "scripts/env.ts",
       "scripts/workers.ts",
+      "scripts/system.ts",
+      "scripts/serve-system.ts",
+      "scripts/prebuild.ts",
+      "config/",
       "scripts/gh-local.ts",
       "scripts/vapid-keys.ts",
       "scripts/gate.ts",
@@ -104,7 +110,6 @@ const RULES: readonly Rule[] = [
     ],
     suites: ["cargo", ...SERVED],
   },
-  { paths: ["apps/gateway/"], suites: SERVED },
   // What makes the web UI's Worker and its config (dist/server/wrangler.json): the selfhost dry run
   // renders its production config from that and deploys it.
   {
@@ -145,7 +150,7 @@ const RULES: readonly Rule[] = [
   { paths: ["tests/api/"], suites: ["api"] },
   { paths: ["tests/web/"], suites: ["web"] },
   { paths: ["tests/battery/"], suites: ["battery"] },
-  { paths: ["tests/upgrade/"], suites: ["upgrade"] },
+  { paths: ["tests/backup/"], suites: ["backup", "backup-scheduled"] },
   { paths: ["tests/signin/"], suites: ["signin"] },
   // The catalog is also the gateway's: unit plans every recorded GraphQL text against its ceiling.
   { paths: ["tests/gh/"], suites: ["gh", "unit"] },
@@ -167,10 +172,26 @@ const RULES: readonly Rule[] = [
     suites: ["ui"],
   },
   {
-    paths: ["tests/selfhost/", "scripts/selfhost.ts", "scripts/selfhost/"],
+    paths: [
+      "tests/selfhost/",
+      "scripts/selfhost-system.ts",
+      "scripts/selfhost/",
+    ],
     suites: ["selfhost"],
   },
-  { paths: ["scripts/backup.ts"], suites: ["upgrade", "api"] },
+  {
+    paths: ["scripts/backup.ts"],
+    suites: ["backup", "backup-scheduled", "api"],
+  },
+  // The scheduled backup's run, its upload and its image (tests/backup/scheduled.ts).
+  {
+    paths: [
+      "scripts/backup-scheduled.ts",
+      "scripts/backup-upload.ts",
+      "scripts/backup.Dockerfile",
+    ],
+    suites: ["backup-scheduled"],
+  },
   // Read only by tsc, fmt and lint, which run for every change: prose, tools no suite runs, CI's files.
   {
     paths: [

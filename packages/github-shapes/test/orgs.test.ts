@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  orgListShape,
-  orgShape,
-  teamId,
-  teamNodeId,
-  teamShape,
-} from "../src/orgs.ts";
+import { orgListShape, orgShape, teamNodeId, teamShape } from "../src/orgs.ts";
 import { repoListShape } from "../src/repos.ts";
 
 const ORIGIN = "https://githost.test";
@@ -14,6 +8,7 @@ const acme = {
   id: 3,
   login: "acme",
   name: "Acme",
+  description: "Makes everything",
   createdAt: Date.UTC(2026, 0, 2),
 };
 
@@ -29,6 +24,7 @@ void describe("organizations", () => {
     assert.equal(o.url, ORIGIN + "/api/v3/orgs/acme");
     assert.equal(o.members_url, ORIGIN + "/api/v3/orgs/acme/members{/member}");
     assert.equal(o.name, "Acme");
+    assert.equal(o.description, "Makes everything");
     assert.equal(o.created_at, "2026-01-02T00:00:00Z");
     assert.equal(o.type, "Organization");
     assert.equal("default_repository_permission" in o, false);
@@ -37,10 +33,11 @@ void describe("organizations", () => {
   void it("shows a member the base role and their own", () => {
     const o = orgShape(
       ORIGIN,
-      { ...acme, name: "" },
+      { ...acme, name: "", description: "" },
       { member: true, role: "member", baseRole: null },
     );
     assert.equal(o.name, null);
+    assert.equal(o.description, null);
     assert.deepEqual(
       {
         default_repository_permission: o.default_repository_permission,
@@ -65,10 +62,9 @@ void describe("organizations", () => {
 });
 
 void describe("teams", () => {
-  void it("numbers a team by its org and its own id, as the gateway did", () => {
-    assert.equal(teamId(3, 7), 3_000_007);
+  void it("shows a team by the id its organization gave it", () => {
     const t = teamShape(ORIGIN, acme, {
-      id: 7,
+      id: 3_000_007,
       slug: "core",
       name: "Core",
       members: null,

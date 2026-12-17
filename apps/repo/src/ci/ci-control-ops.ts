@@ -2,27 +2,34 @@
 //
 // A re-run is a dispatch, like any start: it repeats the dispatch that first registered the run, with
 // `workflow` set to the run's and `rerun` naming the run and, for a partial re-run, the jobs (the
-// runner adds the jobs that need them). It's admitted at the payer's Tenant and sent like any other
-// (ci-dispatch-ops.ts sendDue); when the runner registers it, the run starts its next attempt
-// (registerRerun). The run's page shows the dispatch while it waits (RunVal.dispatch).
+// jobs that need them are added). It's admitted at the payer's Tenant and planned like any other
+// (ci-dispatch-ops.ts sendDue), and then the run starts its next attempt. The run's page shows the
+// dispatch while it waits (RunVal.dispatch).
 //
-// A cancel marks the run. The runner hears it in the answer to its next job report ({cancel: true})
-// and stops; jobs it never reports stay as they were, as on GitHub when a runner is gone.
+// A cancel marks the run, ends its jobs that never started, and tells those that run to stop
+// (ci-cancel-ops.ts).
 //
-// An approval lets a run that waits for one (a fork's pull whose author can't write here, held at
-// registration) start: it's recorded on the run and in its run_approval decisions, under the
+// An approval lets a run that waits for one (a fork's pull whose author can't write here, held
+// at registration) start: it's recorded on the run and in its run_approval decisions, under the
 // decisions' author rule, and the run's next attempt is dispatched as a re-run of all its jobs.
 import * as ActsSql from "../acts/acts-sql.ts";
 import type * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type * as Issues from "../issues/issues.ts";
+import { authorOf } from "../repo/acting.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
+import * as CiCancelOps from "./ci-cancel-ops.ts";
+import * as CiDefaultOps from "./ci-default-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiRerun from "./ci-rerun.ts";
+import * as WatchesOnceArm from "../watches/watches-once-arm.ts";
+import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 
 /** The conclusions a "re-run failed jobs" runs again, as GitHub's. */
@@ -32,6 +39,12 @@ const FAILED: readonly (Ci.Conclusion | null)[] = [
   "timed_out",
   "startup_failure",
 ];
+
+/** A workflow_dispatch's most inputs, and their most bytes as JSON (main's, GitHub's). */
+const MAX_DISPATCH_INPUTS = 25;
+const MAX_DISPATCH_INPUT_BYTES = 65_535;
+const WORKFLOW_PATH = /^\.github\/workflows\/[^/]+\.ya?ml$/;
+const SHA = /^[0-9a-f]{40}$/;
 
 /** Which jobs a re-run runs: all, the failed ones, or one. */
 type RerunAsk =
@@ -43,16 +56,10 @@ function fail(status: number, type: string, message: string): never {
   throw new HttpError({ status, type, message });
 }
 
-/** The account a control is by: can() let only an account through actions:write. */
-function byOf(answer: CanAnswer): Repo.Actor {
-  const id = answer.subject.accountId;
-  if (id === null) throw new Error("run control needs an account");
-  return { accountId: id, ownerId: answer.subject.ownerId };
-}
-
 /**
  * POST /ci/runs/:id/rerun, /rerun-failed-jobs, /ci/jobs/:id/rerun: one transaction, no subrequest.
- * 409 while the run is still going or a re-run of it waits; 422 when there's nothing to run again.
+ * 409 while the run is still going or a re-run of it waits; 422 when there's nothing to run again
+ * or its workflow is off; 403 past 30 days (CiRerun.rerunClosed).
  */
 function rerun(
   access: Repo.ContextAccess,
@@ -64,7 +71,7 @@ function rerun(
   const { context } = access;
   const { sql } = context;
   const repoId = context.entity.repoId;
-  const by = byOf(answer);
+  const by = authorOf(answer);
   return context.storage.transactionSync(() => {
     const run =
       CiRunsSql.selectRun(sql, repoId, runId) ??
@@ -85,9 +92,8 @@ function rerun(
     const waiting = CiDispatchSql.rerunWaiting(sql, runId)?.state;
     if (waiting === "pending" || waiting === "sent")
       fail(409, "conflict", "a re-run of this run is already waiting to start");
-    const workflow = CiRunsSql.selectWorkflow(sql, repoId, run.workflowId);
-    if (workflow?.state !== "active")
-      fail(422, "validation", "the workflow is disabled: enable it to re-run");
+    const closed = CiRerun.rerunClosed(run, now);
+    if (closed !== null) fail(closed.status, closed.type, closed.message);
     const first =
       CiDispatchSql.firstDispatchOf(sql, runId) ??
       fail(
@@ -103,7 +109,7 @@ function rerun(
         runId,
         run.attempt,
         0,
-        CiDispatchOps.MAX_JOBS,
+        CiJobsOps.MAX_JOBS,
       );
       const picked =
         ask.kind === "failed"
@@ -117,9 +123,22 @@ function rerun(
         );
       if (picked.length === 0)
         fail(422, "validation", "no job of the run's latest attempt failed");
-      jobs = picked.flatMap((j) => (j.key === null ? [] : [j.key]));
+      // A run that couldn't start has no job of its own to pick: the whole workflow runs again.
+      if (!picked.some((j) => j.key === CiJobsOps.WORKFLOW_JOB))
+        jobs = picked.flatMap((j) => (j.key === null ? [] : [j.key]));
     }
-    const dispatchId = queueRerun(sql, run, first, jobs, by, now);
+    const dispatchId = queueRerun(
+      sql,
+      run,
+      first,
+      jobs,
+      ActsSql.put(sql, {
+        ...answer.act,
+        cause: CiRunsSql.selectAct(sql, runId),
+      }),
+      by,
+      now,
+    );
     return { runId, attempt: run.attempt + 1, dispatchId };
   });
 }
@@ -164,12 +183,123 @@ function queueRerun(
       },
       actorId: by.accountId,
       actorOwnerId: by.ownerId,
+      act,
     },
     now,
     now,
   );
   CiDispatchOps.arm(sql, now);
   return dispatchId;
+}
+
+/**
+ * POST /ci/workflows/dispatches: a writer's workflow_dispatch (actions:write), one transaction, no
+ * subrequest. The workflow is a registered workflow's id, a file name under .github/workflows, or
+ * its whole path (404 when it names none of these). The ref is a branch or a tag, as written or
+ * short (`main`, `v1`); a commit sha is 422, as is a ref that names nothing. The inputs are at most
+ * MAX_DISPATCH_INPUTS strings, numbers or booleans, at most MAX_DISPATCH_INPUT_BYTES as JSON. The
+ * runner reads the workflow at the ref's commit and types the inputs against its `on.workflow_dispatch`
+ * (crates/runner dispatch.rs); a workflow without that trigger runs nothing.
+ */
+function workflowDispatch(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+  ask: Ci.WorkflowDispatchAsk,
+  now: number,
+): Ci.WorkflowDispatched {
+  const { context } = access;
+  const { sql } = context;
+  const repoId = context.entity.repoId;
+  const by = authorOf(answer);
+  const keys = Object.keys(ask.inputs);
+  if (keys.length > MAX_DISPATCH_INPUTS)
+    fail(422, "validation", "at most 25 inputs");
+  if (JSON.stringify(ask.inputs).length > MAX_DISPATCH_INPUT_BYTES)
+    fail(422, "validation", "inputs too large");
+  return context.storage.transactionSync(() => {
+    const { path, known } = workflowNamed(sql, repoId, ask.workflow);
+    if (known !== undefined && known.state !== "active")
+      fail(422, "validation", "the workflow is disabled: enable it to run it");
+    const found = SHA.test(ask.ref) ? undefined : refOf(sql, ask.ref);
+    if (found === undefined)
+      fail(422, "validation", "No ref found for: " + ask.ref);
+    const dispatchId = crypto.randomUUID();
+    CiDispatchSql.insert(
+      sql,
+      {
+        dispatchId,
+        eventId: null,
+        body: {
+          event: "workflow_dispatch",
+          sha: found.sha,
+          ref: found.ref,
+          inputs: ask.inputs,
+          workflow: path,
+        },
+        actorId: by.accountId,
+        actorOwnerId: by.ownerId,
+        act: ActsSql.put(sql, answer.act),
+      },
+      now,
+      now,
+    );
+    CiDispatchOps.arm(sql, now);
+    return { dispatchId, workflow: path, ref: found.ref, sha: found.sha };
+  });
+}
+
+/**
+ * The workflow `name` means: a registered workflow's id, a file name under .github/workflows, or its
+ * whole path. 404 when it can't be one; `known` is it as registered, if it is.
+ */
+function workflowNamed(
+  sql: Repo.Context["sql"],
+  repoId: number,
+  name: string,
+): { readonly path: string; readonly known: Ci.WorkflowVal | undefined } {
+  if (/^\d+$/.test(name)) {
+    const known =
+      CiRunsSql.selectWorkflow(sql, repoId, Number(name)) ??
+      fail(404, "not-found", "workflow not found");
+    return { path: known.path, known };
+  }
+  const path = name.includes("/") ? name : ".github/workflows/" + name;
+  if (!WORKFLOW_PATH.test(path)) fail(404, "not-found", "workflow not found");
+  return { path, known: CiRunsSql.workflowAt(sql, repoId, path) };
+}
+
+/** PUT /ci/workflows/enabled: a workflow on or off (actions:write). One transaction, no subrequest. */
+function enableWorkflow(
+  access: Repo.ContextAccess,
+  ask: Ci.WorkflowEnable,
+  now: number,
+): Ci.WorkflowVal {
+  const { context } = access;
+  const { sql } = context;
+  const { repoId } = context.entity;
+  return context.storage.transactionSync(() => {
+    const { path, known } = workflowNamed(sql, repoId, ask.workflow);
+    if (known === undefined) fail(404, "not-found", "workflow not found");
+    CiDefaultOps.setEnabled(context, path, ask.enabled, now);
+    return CiRunsSql.workflowAt(sql, repoId, path) ?? known;
+  });
+}
+
+/** A branch or tag, by its whole name or its short one (a branch first, as main's): its commit. */
+function refOf(
+  sql: Repo.Context["sql"],
+  ref: string,
+): { readonly ref: string; readonly sha: string } | undefined {
+  const names = ref.startsWith("refs/")
+    ? /^refs\/(heads|tags)\//.test(ref)
+      ? [ref]
+      : []
+    : ["refs/heads/" + ref, "refs/tags/" + ref];
+  for (const name of names) {
+    const r = RefsSql.select(sql, name);
+    if (r !== undefined) return { ref: name, sha: r.peeled ?? r.oid };
+  }
+  return undefined;
 }
 
 /**
@@ -207,11 +337,12 @@ function approve(
       access,
       acting,
       runId,
-      first.body.pr?.number ?? null,
+      CiDispatchOps.changeOf(sql, first.body, run).author?.accountId ?? null,
       now,
     );
     if (refused !== null) fail(403, "forbidden", refused);
     CiRunsSql.setApproved(sql, runId, acting.actor, now);
+    CiJobsOps.recordRun(context, "runs.approved", run, acting.actor, now);
     const dispatchId = queueRerun(
       sql,
       run,
@@ -229,7 +360,7 @@ function approve(
 }
 
 /**
- * POST /ci/runs/:id/cancel: the run is marked, and its runner stops at its next report. A re-run
+ * POST /ci/runs/:id/cancel: the run is marked, and its jobs end or are told to stop. A re-run
  * still waiting to start is cancelled with it. 409 for a run that's done.
  */
 function cancel(
@@ -245,19 +376,20 @@ function cancel(
       CiRunsSql.selectRun(sql, repoId, runId) ??
       fail(404, "not-found", "no workflow run " + String(runId));
     const waiting = CiDispatchSql.rerunWaiting(sql, runId);
-    if (waiting?.state === "pending")
+    if (waiting?.state === "pending") {
       CiDispatchSql.markEnded(
         sql,
         waiting,
         "cancelled",
         "cancelled before it started",
       );
-    else if (run.status === "completed")
+      WatchesOnceArm.dispatchMoved(sql, waiting.body);
+    } else if (run.status === "completed")
       fail(409, "conflict", "the run has finished: there's nothing to cancel");
-    if (run.status !== "completed") CiRunsSql.requestCancel(sql, runId, now);
+    CiCancelOps.cancelRun(access, runId, now);
     return CiRunsSql.selectRun(sql, repoId, runId) ?? run;
   });
 }
 
 export type { RerunAsk };
-export { approve, FAILED, rerun, cancel };
+export { approve, FAILED, rerun, cancel, workflowDispatch, enableWorkflow };

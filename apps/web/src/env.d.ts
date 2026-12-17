@@ -9,6 +9,8 @@ declare namespace App {
   interface Locals {
     /** A /docs address with no page, for pages/-/docs-missing.astro. */
     docsMissing?: string;
+    /** Set by issues/[n].astro when it hands an issue file's number on to the file's page, which then shows it there. */
+    issueByNumber?: boolean;
     session: string | null;
     me: import("./lib/api").Me | null;
     /** The gateway's API: only pending pages use it, and they aren't served (lib/pending-pages.ts). */
@@ -19,6 +21,11 @@ declare namespace App {
     unread: number | null;
     /** Set when a limit refused the page view (429): seconds to wait (pages/429.astro). */
     retryAfter?: number;
+    /**
+     * With retryAfter: which limit refused it, so the 429 page says what happened: the signed-in
+     * account's page views an hour, or the address's requests a minute (a stranger, or a sign-in).
+     */
+    limitedBy?: "account" | "address";
     /** With retryAfter: the page that was refused, for the 429 page's "Try again". */
     retryPath?: string;
     /** Set by pages/[org].astro when it serves a user's profile at `/<login>` through

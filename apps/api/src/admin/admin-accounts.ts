@@ -1,0 +1,362 @@
+// A site administrator restores an account's pieces from a backup, at main's paths (scripts/backup.ts;
+// program tests/parity/backup.ts B-21):
+//
+//   POST /api/admin/accounts/:login/identities {provider, issuer, subject, email?, createdAt?, lastUsedAt?}
+//     → 201 {provider, subject, status: "linked"}, or 200 with status "already"
+//
+// A restored identity is a way into the person's account: whoever holds it at the provider signs in
+// as them. So only a site administrator may link one, as on main. api refuses on sight what can't be
+// one's own full credential (adminCaller: an agent, a connector, a fine-grained token: stricter than
+// main, which took an administrator's fine-grained token too), and auth asks the caller's own Account
+// whether they administer before it writes. The body is checked here first, with main's 400s, so a
+// malformed one costs auth nothing.
+//
+// Subrequests: the caller's (CALLER_CALLS), auth's route (1), which makes three of its own: the
+// administrator check, the person by login, the identity in signin.
+//
+//   DELETE /api/principals/:name/token → 204   (B-24)
+//
+// A site administrator revokes an account and the agents it made (main's revokeTree; backup.ts
+// restores an account that was revoked so). Administrators only, as main: siteAdmin asks auth first,
+// since the Account's own POST /revoke also admits an agent's owner. The name is a person's login or
+// an agent's `owner/name` (one segment, `owner%2Fname`), read from the directory's primary, as
+// backup.ts made it just before; 404 for no such live account. Then the Account's POST /revoke on
+// the caller's seal, where the Account asks the caller's own Account once more and marks the revoke
+// an administrator's, which only an administrator undoes. Subrequests: the caller's
+// (CALLER_CALLS), auth's site-admin (1), the directory (1), the Account (1).
+//
+//   PUT /api/admin/accounts/:login/grant {grant} → 200 {login, grant}   (B-22)
+//
+// A restored agent's grant, once its repositories are back (backup.ts's regrantAgents): main's
+// API shape, {permissions, repositories: "all" | ["owner/name"], refs?, paths?, expires_at?},
+// its repositories resolved to ids here (422 for one not here). Administrators only, never on a
+// fine-grained token (adminCaller), as main. The agent's Account sets it with S(api, admin) only
+// while it has the restore's empty grant (409 after) and within its creator's when that's an agent
+// (422), as main. Subrequests: the caller's (CALLER_CALLS), auth's site-admin (1), the agent on the
+// directory's primary (1), its repositories in one batch (≤1), its Account's PUT /grant (1).
+import { revokeAccount, setGrant } from "@githost/auth/agents-client";
+import type * as Agents from "@githost/auth/agents";
+import { restoreIdentity } from "@githost/auth/service-client";
+import {
+  accountsByLoginsQuery,
+  agentsByLoginsQuery,
+  primary,
+  reads,
+  repoByNameQuery,
+} from "@githost/directory/read";
+import { parsePaths } from "@githost/repo/paths";
+import { normalizePattern, validPattern } from "@githost/repo/patterns";
+import type { IdentityRestoreBody } from "@githost/auth/service";
+import { HttpError } from "@githost/lib/http-error";
+import { unknownFields } from "@githost/rest/body";
+import {
+  adminAccess,
+  adminCaller,
+  siteAdmin,
+  type AdminCall,
+} from "./admin-ops.ts";
+import { ownSeal } from "./instance-export.ts";
+
+/** The sign-in providers an identity may be from: auth's. */
+const PROVIDERS = ["github", "google", "oidc"] as const;
+
+const badRequest = (message: string): never => {
+  throw new HttpError({ status: 400, type: "contract", message });
+};
+
+function isRecord(v: unknown): v is Readonly<Record<string, unknown>> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** A string within `max` characters, never empty (main's `str`). */
+function text(v: unknown, what: string, max: number): string {
+  return typeof v === "string" && v !== "" && v.length <= max
+    ? v
+    : badRequest(what + " must be a string of at most " + String(max));
+}
+
+/** Milliseconds since 1970, or undefined when absent (main's). */
+function time(v: unknown, what: string): number | undefined {
+  if (v === undefined || v === null) return undefined;
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+    ? v
+    : badRequest(what + " must be milliseconds since 1970");
+}
+
+/** The email, trimmed and lowercased, or null; auth checks its domain. */
+function email(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  const s = typeof v === "string" ? v.trim().toLowerCase() : "";
+  const at = s.lastIndexOf("@");
+  return at > 0 && at < s.length - 1 && s.length <= 254
+    ? s
+    : badRequest("not an email address");
+}
+
+async function readIdentity(request: Request): Promise<IdentityRestoreBody> {
+  let v: unknown;
+  try {
+    v = await request.json();
+  } catch {
+    return badRequest("body must be a JSON object");
+  }
+  if (!isRecord(v)) return badRequest("body must be a JSON object");
+  const provider = PROVIDERS.find((p) => p === v["provider"]);
+  if (provider === undefined)
+    return badRequest("provider must be one of " + PROVIDERS.join(", "));
+  return {
+    provider,
+    issuer: text(v["issuer"], "issuer", 500),
+    subject: text(v["subject"], "subject", 255),
+    email: email(v["email"]),
+    createdAt: time(v["createdAt"], "createdAt"),
+    lastUsedAt: time(v["lastUsedAt"], "lastUsedAt"),
+  };
+}
+
+/**
+ * @route POST /api/admin/accounts/:login/identities
+ */
+async function postAccountIdentity(
+  call: AdminCall,
+  login: string,
+): Promise<Response> {
+  const { caller, req } = await adminCaller(call);
+  const body = await readIdentity(call.request);
+  const made = await restoreIdentity(
+    await adminAccess(call.env, caller, req),
+    login,
+    body,
+  );
+  return new Response(JSON.stringify(made), {
+    status: made.status === "linked" ? 201 : 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/** The longest name asked for: an agent's `owner/name` (main's 100 for each). */
+const MAX_NAME = 201;
+
+const notFound = (): never => {
+  throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+};
+
+/** A live account's id by a person's login or an agent's `owner/name`: one primary read. */
+async function liveAccountId(call: AdminCall, name: string): Promise<number> {
+  if (name === "" || name.length > MAX_NAME) return notFound();
+  const isAgent = name.includes("/");
+  const [accounts, agents] = await primary(reads(call.env.directory), [
+    accountsByLoginsQuery(isAgent ? [] : [name]),
+    agentsByLoginsQuery(isAgent ? [name] : []),
+  ] as const);
+  const account = accounts[0];
+  if (account !== undefined && account.retired_at === null) return account.id;
+  return agents[0]?.id ?? notFound();
+}
+
+/**
+ * @route DELETE /api/principals/:name/token
+ */
+async function deletePrincipalToken(
+  call: AdminCall,
+  name: string,
+): Promise<Response> {
+  const { caller } = await siteAdmin(call);
+  const accountId = await liveAccountId(call, name);
+  await revokeAccount(
+    { AccountDomain: call.env.AccountDomain, token: ownSeal(caller) },
+    { accountId },
+  );
+  return new Response(null, { status: 204 });
+}
+
+/** main's grant limits: repositories and ref patterns. */
+const MAX_GRANT_REPOS = 100;
+const MAX_GRANT_REFS = 20;
+/** `expiresAt`: main's older name for `expires_at`. */
+const GRANT_FIELDS = [
+  "permissions",
+  "repositories",
+  "refs",
+  "paths",
+  "expires_at",
+  "expiresAt",
+  "make_repositories",
+] as const;
+const REQUIRED = "grant: required (an agent's grant can't be removed)";
+
+const unprocessable = (message: string): never => {
+  throw new HttpError({ status: 422, type: "invalid", message });
+};
+
+/** A grant as main's API takes it, before its repositories are resolved. */
+interface GrantInput {
+  readonly scopes: Readonly<Record<string, "read" | "write">>;
+  readonly repositories: readonly string[] | "all";
+  readonly refs: readonly string[] | null;
+  readonly paths: readonly string[] | null;
+  readonly expiresAt: number | null;
+  /** githost's own: it may make repositories, and reaches those it makes. */
+  readonly makesRepos: boolean;
+}
+
+/** main's parseGrant: 422 with its words for anything else. */
+function grantInputOf(v: unknown, now: number): GrantInput {
+  if (!isRecord(v))
+    return unprocessable(
+      'grant must be an object: {"permissions", "repositories", "refs"?, "paths"?, "expires_at"?}',
+    );
+  const unknown = unknownFields(v, GRANT_FIELDS);
+  if (unknown !== undefined) return unprocessable("grant: " + unknown);
+  const p = v["permissions"];
+  if (!isRecord(p))
+    return unprocessable(
+      'grant.permissions must be an object, e.g. {"contents": "write"}',
+    );
+  const scopes: Record<string, "read" | "write"> = {};
+  for (const [k, level] of Object.entries(p)) {
+    if (level !== "read" && level !== "write")
+      return unprocessable(`permission ${k} must be read or write`);
+    scopes[k] = level;
+  }
+  const r = v["repositories"];
+  let repositories: readonly string[] | "all";
+  if (r === undefined || r === "all") repositories = "all";
+  else if (
+    Array.isArray(r) &&
+    r.length <= MAX_GRANT_REPOS &&
+    r.every(
+      (x): x is string => typeof x === "string" && /^[^/\s]+\/[^/\s]+$/.test(x),
+    )
+  )
+    repositories = [...new Set(r.map((x) => x.toLowerCase()))];
+  else
+    return unprocessable(
+      `grant.repositories must be "all" or a list of at most ${MAX_GRANT_REPOS} "owner/name"`,
+    );
+  const rawRefs = v["refs"];
+  let refs: readonly string[] | null = null;
+  if (rawRefs !== undefined && rawRefs !== null) {
+    if (
+      !Array.isArray(rawRefs) ||
+      rawRefs.length === 0 ||
+      rawRefs.length > MAX_GRANT_REFS ||
+      !rawRefs.every(validPattern)
+    )
+      return unprocessable(
+        `grant.refs must be a list of 1 to ${MAX_GRANT_REFS} ref patterns`,
+      );
+    refs = [...new Set(rawRefs.map(normalizePattern))];
+  }
+  const rawPaths = v["paths"];
+  let paths: readonly string[] | null = null;
+  if (rawPaths !== undefined && rawPaths !== null) {
+    const parsed = parsePaths(rawPaths, "grant.paths");
+    if (typeof parsed === "string") return unprocessable(parsed);
+    paths = parsed;
+  }
+  const rawExpiry = v["expires_at"] ?? v["expiresAt"];
+  let expiresAt: number | null = null;
+  if (rawExpiry !== undefined && rawExpiry !== null) {
+    expiresAt =
+      typeof rawExpiry === "string" || typeof rawExpiry === "number"
+        ? Date.parse(String(rawExpiry))
+        : Number.NaN;
+    if (!Number.isFinite(expiresAt) || expiresAt <= now)
+      return unprocessable(
+        "grant.expires_at must be an ISO 8601 time in the future",
+      );
+  }
+  const makes = v["make_repositories"] ?? null;
+  if (makes !== null && typeof makes !== "boolean")
+    return unprocessable("grant.make_repositories must be true or false");
+  // Left out: what such a grant always could do, with every repository and administration: write.
+  const makesRepos =
+    makes ?? (repositories === "all" && scopes["administration"] === "write");
+  return { scopes, repositories, refs, paths, expiresAt, makesRepos };
+}
+
+/**
+ * @route PUT /api/admin/accounts/:login/grant
+ */
+async function putAccountGrant(
+  call: AdminCall,
+  login: string,
+): Promise<Response> {
+  const { caller, req } = await siteAdmin(call);
+  const slash = login.indexOf("/");
+  if (slash <= 0 || login.length > MAX_NAME) return notFoundAs("no such agent");
+  let body: unknown;
+  try {
+    body = await call.request.json();
+  } catch {
+    return badRequest("body must be a JSON object");
+  }
+  const v = isRecord(body) ? body["grant"] : undefined;
+  if (v === undefined || v === null) return unprocessable(REQUIRED);
+  const input = grantInputOf(v, req.now);
+  const directory = reads(call.env.directory);
+  const [agents] = await primary(directory, [
+    agentsByLoginsQuery([login]),
+  ] as const);
+  const agent = agents[0];
+  if (agent === undefined) return notFoundAs("no such agent");
+  const names = input.repositories === "all" ? [] : input.repositories;
+  const found =
+    names.length === 0
+      ? []
+      : await primary(
+          directory,
+          names.map((n) => {
+            const i = n.indexOf("/");
+            return repoByNameQuery(n.slice(0, i), n.slice(i + 1));
+          }),
+        );
+  const ids: number[] = [];
+  const named = new Map<number, string>();
+  for (const [i, n] of names.entries()) {
+    const repo = found[i]?.[0];
+    if (repo === undefined)
+      return unprocessable(`grant.repositories: no repository ${n}`);
+    ids.push(repo.id);
+    named.set(repo.id, repo.owner + "/" + repo.name);
+  }
+  const grant: Agents.Grant = {
+    scopes: input.scopes,
+    repos: input.repositories === "all" ? "all" : ids,
+    refs: input.refs,
+    paths: input.paths,
+    expiresAt: input.expiresAt,
+    makesRepos: input.makesRepos,
+  };
+  const view = await setGrant(
+    {
+      AccountDomain: call.env.AccountDomain,
+      token: (await adminAccess(call.env, caller, req)).token,
+    },
+    { accountId: agent.id },
+    { grant, version: null },
+  );
+  const set = view.grant ?? grant;
+  return Response.json({
+    login: agent.owner + "/" + agent.name,
+    grant: {
+      permissions: set.scopes,
+      repositories:
+        set.repos === "all"
+          ? "all"
+          : set.repos.map((id) => named.get(id) ?? "#" + String(id)),
+      refs: set.refs,
+      paths: set.paths,
+      expires_at:
+        set.expiresAt === null ? null : new Date(set.expiresAt).toISOString(),
+      make_repositories: set.makesRepos,
+    },
+  });
+}
+
+const notFoundAs = (message: string): never => {
+  throw new HttpError({ status: 404, type: "not-found", message });
+};
+
+export { deletePrincipalToken, postAccountIdentity, putAccountGrant };

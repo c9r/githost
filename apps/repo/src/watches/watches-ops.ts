@@ -11,6 +11,8 @@
 //   Inbox decides whether a delivery rings (slots): a new or read thread turns unread; an unread one
 //   only widens. An update whose paths are unknown asks the engine once (cost 1); one whose paths
 //   are truncated rings every watch on the ref (wide), so an unlisted change is never missed.
+import * as Acts from "../acts/acts.ts";
+import * as ActorRef from "../inbox/actor-ref.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -102,6 +104,8 @@ function keep(
   reason: string,
   now: number,
 ): void {
+  // One that answers once isn't kept: its question is over, and asking again is one call.
+  if (prior.once !== undefined) return;
   const { sql } = access.context;
   const kept = recordVersion(sql, WatchesSql.VERSIONS_TABLE, {
     thingId: thingOf(prior),
@@ -138,6 +142,7 @@ function tellInboxPut(
       watchId: w.watchId,
       ref: w.ref,
       paths: w.paths,
+      ...(w.once === undefined ? {} : { once: w.once }),
     },
   });
 }
@@ -189,16 +194,47 @@ function write(
         String(Watches.REPO_GLOBS) +
         " watched paths, the most it keeps; remove a watch first",
     );
+  const watch = replace(
+    access,
+    { ...ref, ref: def.ref, paths: def.paths },
+    now,
+    by,
+    reason,
+  );
+  return { watch, created: had === undefined };
+}
+
+/** Put the watch in place of what had its id, kept as a version; its Inbox copy follows. In a transaction. */
+function replace(
+  access: Repo.ContextAccess,
+  def: Omit<Watches.Val, "createdAt" | "updatedAt">,
+  now: number,
+  by: Repo.AccountId = def.accountId,
+  reason = "edit",
+): Watches.Val {
+  const { sql } = access.context;
+  const had = WatchesSql.select(sql, def);
   if (had !== undefined) keep(access, by, had, reason, now);
   const watch = WatchesSql.put(sql, {
-    ...ref,
-    ref: def.ref,
-    paths: def.paths,
+    ...def,
     createdAt: had?.createdAt ?? now,
     updatedAt: now,
   });
   tellInboxPut(access, watch, now);
-  return { watch, created: had === undefined };
+  return watch;
+}
+
+/** Remove a watch if it's there, kept as a version; its Inbox copy goes. In a transaction. */
+function drop(
+  access: Repo.ContextAccess,
+  ref: Watches.Ref,
+  now: number,
+): boolean {
+  const had = WatchesSql.delete(access.context.sql, ref);
+  if (had === undefined) return false;
+  keep(access, ref.accountId, had, "delete", now);
+  tellInboxDelete(access, ref, now);
+  return true;
 }
 
 /** `PUT /watches/:id`: the caller's watch, created or replaced. */
@@ -229,11 +265,7 @@ function removeWatch(
 ): void {
   const ref = { accountId: acting.actor.accountId, watchId };
   access.context.storage.transactionSync(() => {
-    const had =
-      WatchesSql.delete(access.context.sql, ref) ??
-      notFound("no watch " + watchId);
-    keep(access, ref.accountId, had, "delete", now);
-    tellInboxDelete(access, ref, now);
+    if (!drop(access, ref, now)) notFound("no watch " + watchId);
   });
 }
 
@@ -439,8 +471,8 @@ function digest(lines: readonly string[]): string {
 /**
  * What one watch's match says of the files (the Inbox's slot facets): each of its first NAMED_PATHS
  * paths valued by its blob, `path:<path>`, and the rest as one `rest` digest. So a file set back as
- * it was by a later push in the same settle compares equal and rings nothing. Without every
- * path's blobs (a server-side commit, an engine read, a wide ring), the range is the value instead.
+ * it was by a later push or server-side commit in the same settle compares equal and rings
+ * nothing. Without every path's blobs (an engine read, a wide ring), the range is the value instead.
  */
 function facets(
   paths: readonly string[],
@@ -690,13 +722,7 @@ function ringPage(access: Repo.ContextAccess, now: number): boolean {
       visibility: entity.visibility,
     };
     const actor: Inbox.ActorRef | null =
-      p.actor === null
-        ? null
-        : {
-            accountId: p.actor,
-            kind: p.actorOwner === null ? "User" : "Bot",
-            ownerId: p.actorOwner,
-          };
+      p.actor === null ? null : ActorRef.actorRef(p.actor, p.actorOwner);
     for (const m of ringing) {
       const total = m.paths.length;
       const delivery: Inbox.Delivery = {
@@ -745,6 +771,10 @@ function ringPage(access: Repo.ContextAccess, now: number): boolean {
 }
 
 export {
+  checkId,
+  outbox,
+  replace,
+  drop,
   fullRef,
   putWatch as put,
   removeWatch as remove,

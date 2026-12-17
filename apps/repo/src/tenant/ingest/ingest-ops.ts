@@ -5,10 +5,17 @@
 // recorded in `refused` and acked past, never retried.
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit-acts.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FactsOps from "../facts/facts-ops.ts";
+import { ZERO_OID } from "../../refs/refs.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
-import { grantOf } from "../reach/reach-grant.ts";
+import * as MadeOps from "../reach/made-ops.ts";
+import { grantOf, stopOf } from "../reach/reach-grant.ts";
+import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
+import * as ReachOps from "../reach/reach-ops.ts";
 import * as Reach from "../reach/reach.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
@@ -17,11 +24,14 @@ import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
 import { isAgentId } from "@githost/directory/read";
+import { excerptIn } from "../../events/excerpt.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
+import * as TimelineSql from "../timeline/timeline-sql.ts";
 import * as IngestSql from "./ingest-sql.ts";
+import * as Ingest from "./ingest.ts";
 import {
   MAX_DELIVER_EVENTS,
   SEARCH_TEXT,
@@ -75,12 +85,18 @@ function parseLimits(v: unknown): Usage.Limits | null {
     typeof v.grace !== "number" ||
     !isInt(v.storageBytes) ||
     !isInt(v.repoCount) ||
-    !isInt(v.ciSeconds)
+    !isInt(v.ciSeconds) ||
+    !isStr(v.label) ||
+    !isStr(v.account) ||
+    !isStr(v.page)
   )
     return null;
   return {
     unlimited: false,
     plan: v.plan,
+    label: v.label,
+    account: v.account,
+    page: v.page,
     grace: v.grace,
     storageBytes: v.storageBytes,
     repoCount: v.repoCount,
@@ -102,6 +118,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     !isIds(v.requested) ||
     !isIds(v.labelIds) ||
     v.labelIds.length > Reviews.MAX_LABELS ||
+    !isIntOrNull(v.parent) ||
+    !isIntOrNull(v.typeId) ||
     !isInt(v.createdAt) ||
     !isInt(v.updatedAt) ||
     !isIntOrNull(v.closedAt) ||
@@ -123,6 +141,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     assignees: v.assignees,
     requested: v.requested,
     labelIds: v.labelIds,
+    parent: v.parent,
+    typeId: v.typeId,
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
     closedAt: v.closedAt,
@@ -215,12 +235,47 @@ function parseEvent(v: unknown): StreamEvent | null {
       return isInt(v.accountId)
         ? { ...base, type: v.type, accountId: v.accountId }
         : null;
+    case "account/session": {
+      const moment = Ingest.SESSION_MOMENTS.find((m) => m === v.moment);
+      const why =
+        v.why === null ? null : Ingest.SESSION_WHYS.find((w) => w === v.why);
+      return isInt(v.accountId) &&
+        isStr(v.session) &&
+        v.session !== "" &&
+        moment !== undefined &&
+        why !== undefined &&
+        (moment === "waiting" ? isInt(v.until) : v.until === null) &&
+        (v.detail === null ||
+          (isStr(v.detail) && v.detail.length <= Ingest.MAX_SESSION_DETAIL))
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            session: v.session,
+            moment,
+            why,
+            until: moment === "waiting" && isInt(v.until) ? v.until : null,
+            detail: isStr(v.detail) && v.detail.trim() !== "" ? v.detail : null,
+            // Absent from a moment its Account wrote before it said who.
+            by: moment === "ended" && isInt(v.by) ? v.by : null,
+          }
+        : null;
+    }
     case "account/plan": {
       const limits = parseLimits(v.limits);
       return isInt(v.accountId) && limits !== null
         ? { ...base, type: v.type, accountId: v.accountId, limits }
         : null;
     }
+    case "account/caps":
+      return isInt(v.accountId) && isInt(v.repositories) && v.repositories > 0
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            repositories: v.repositories,
+          }
+        : null;
     case "account/chain": {
       const ids = Array.isArray(v.chain) ? v.chain.filter(isInt) : [];
       return isInt(v.accountId)
@@ -239,13 +294,18 @@ function parseEvent(v: unknown): StreamEvent | null {
     }
     case "account/grant": {
       const grant = grantOf(v.grant);
+      const stopped = stopOf(v.stopped);
       return isInt(v.accountId) && isInt(v.version) && v.version >= 0
         ? {
             ...base,
             type: v.type,
             accountId: v.accountId,
             version: v.version,
-            grant: grant === undefined ? "unreadable" : grant,
+            grant:
+              grant === undefined || stopped === undefined
+                ? "unreadable"
+                : grant,
+            stopped: stopped ?? null,
           }
         : null;
     }
@@ -262,6 +322,18 @@ function parseEvent(v: unknown): StreamEvent | null {
             ownerId: v.ownerId,
             visibility: v.visibility,
             createdAt: isInt(v.createdAt) ? v.createdAt : undefined,
+          }
+        : null;
+    case "repo/made":
+      return isInt(v.repoId) &&
+        isIds(v.makers) &&
+        v.makers.length <= 1 + Reach.MAX_CHAIN
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            makers: v.makers,
+            cause: Audit.parseCause(v.cause),
           }
         : null;
     case "repo/renamed":
@@ -307,8 +379,19 @@ function parseEvent(v: unknown): StreamEvent | null {
         ? { ...base, type: v.type, repoId: v.repoId, label }
         : null;
     }
-    case "repo/deleted":
     case "repo/removed":
+      return isInt(v.repoId)
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            why:
+              v.why === "repository-transferred" ? v.why : "repository-purged",
+            cause: Audit.parseCause(v.cause),
+          }
+        : null;
+    case "repo/deleted":
+    case "repo/tags-replaced":
       return isInt(v.repoId)
         ? { ...base, type: v.type, repoId: v.repoId }
         : null;
@@ -332,6 +415,25 @@ function parseEvent(v: unknown): StreamEvent | null {
             title: isStr(v.title) ? v.title : null,
           }
         : null;
+    case "feed/reworded": {
+      const subject = parseSubject(v.subject);
+      const excerpt = excerptIn(v.excerpt);
+      return isInt(v.repoId) &&
+        isInt(v.authorId) &&
+        isIntOrNull(v.authorHome) &&
+        subject !== null &&
+        excerpt !== null
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            subject,
+            authorId: v.authorId,
+            authorHome: v.authorHome,
+            excerpt,
+          }
+        : null;
+    }
     case "review/upsert": {
       const entry = parseReview(v.entry);
       const added = addedOf(v.added);
@@ -394,6 +496,15 @@ function parseDeliver(body: unknown): ParsedBatch {
 
 // ---- applying ----
 
+/** No permission on no repository. */
+function allowsNothing(grant: Reach.AgentGrant): boolean {
+  return (
+    Object.keys(grant.scopes).length === 0 &&
+    grant.repos !== "all" &&
+    grant.repos.length === 0
+  );
+}
+
 /** Apply one event that belongs to `stream`; false when this Tenant can't (it's then refused). */
 function applyEvent(
   context: Tenant.Context,
@@ -407,20 +518,25 @@ function applyEvent(
     case "account/profile":
     case "account/deleted":
     case "account/plan":
+    case "account/caps":
     case "account/revoked":
     case "account/retired":
     case "account/grant":
     case "account/chain":
+    case "account/session":
       if (stream.kind !== "account" || stream.id !== e.accountId) return false;
       break;
     case "repo/created":
+    case "repo/made":
     case "repo/renamed":
     case "repo/visibility":
     case "repo/facts":
     case "repo/label":
     case "repo/deleted":
     case "repo/removed":
+    case "repo/tags-replaced":
     case "feed/event":
+    case "feed/reworded":
     case "review/removed":
       if (stream.kind !== "repo" || stream.id !== e.repoId) return false;
       break;
@@ -446,15 +562,51 @@ function applyEvent(
       return true;
     case "account/deleted":
       DirectorySql.removeAccount(sql, e.accountId);
+      ReachSql.deleteAgentKeys(sql, e.accountId);
+      // The audit log keeps the id, and no longer says whose it was.
+      AuditSql.removeNames(
+        sql,
+        "account",
+        e.accountId,
+        "account-deleted",
+        Date.now(),
+      );
+      MadeOps.gone(context, e.accountId);
       return true;
     case "account/plan":
       // The payer's limits: only this Tenant's own account pays here.
       if (e.accountId !== context.entity.tenantId) return false;
       UsageOps.setLimits(sql, e.limits);
       return true;
+    case "account/caps":
+      // Only this Tenant's own account owns its repositories here.
+      if (e.accountId !== context.entity.tenantId) return false;
+      UsageOps.setRepositoryCap(sql, e.repositories);
+      return true;
     case "account/revoked":
+      ReachOps.revoked(context, e.accountId);
+      return true;
     case "account/retired":
-      // Applied as no-ops until a listing shows them (plat-retire: never refused).
+      // For good: the lists of agents at work leave it out, and so do the organization's members and
+      // teams.
+      DirectorySql.retireAccount(sql, e.accountId, e.at);
+      if (
+        AuditActs.following(context, e.at, "agent-retired", () =>
+          ReachSql.removeMember(sql, e.accountId),
+        ) !== undefined
+      )
+        ReachAskersOps.changed(context);
+      // It stays retired: no key reaches it again, so it holds nobody above it to the rule on replacing
+      // tokens. A revoked agent can be restored, and keeps its rows.
+      ReachSql.deleteAgentKeys(sql, e.accountId);
+      // A repository's collaborators stop listing it as its maker's.
+      MadeOps.gone(context, e.accountId);
+      ReachOps.retired(context, e.accountId, Date.now());
+      // And every other organization's that counts it as a member.
+      ViewsOps.retired(context, e.accountId, Date.now());
+      return true;
+    case "account/session":
+      TimelineSql.insertSession(sql, e);
       return true;
     case "account/chain":
       // An unreadable chain is kept as none: only the agent and the home's owners read its pages.
@@ -463,16 +615,23 @@ function applyEvent(
         e.accountId,
         e.chain === "unreadable" ? null : e.chain,
       );
+      MadeOps.chained(
+        context,
+        e.accountId,
+        e.chain === "unreadable" ? null : e.chain,
+      );
       return e.chain !== "unreadable";
     case "account/grant":
-      // An unreadable grant keeps its version with limits that read as no grant, so the agent is
-      // refused until a readable one arrives; and it's logged as refused.
-      ReachSql.putGrant(
-        sql,
-        e.accountId,
-        e.version,
-        e.grant === null ? null : JSON.stringify(e.grant),
-      );
+      ReachOps.putGrant(context, e.accountId, e, Date.now());
+      // auth tells a revoked agent's home a grant that allows nothing (agents-ops.ts homeGrant), and
+      // its own again on a restore. One its owner left with nothing can't work either.
+      if (e.grant !== "unreadable")
+        DirectorySql.setRevoked(
+          sql,
+          e.accountId,
+          e.grant !== null && allowsNothing(e.grant) ? e.at : null,
+        );
+      // An unreadable one is logged as refused.
       return e.grant !== "unreadable";
     case "repo/created":
       DirectorySql.putRepo(sql, {
@@ -482,6 +641,9 @@ function applyEvent(
         visibility: e.visibility,
         createdAt: e.createdAt ?? e.at,
       });
+      return true;
+    case "repo/made":
+      ReachOps.made(context, e.repoId, e.makers, e.cause, Date.now());
       return true;
     case "repo/renamed":
       DirectorySql.renameRepo(sql, e.repoId, e.name);
@@ -516,15 +678,41 @@ function applyEvent(
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/removed":
-      ViewsOps.repoGone(context, e.repoId, Date.now(), () =>
-        DirectorySql.removeRepo(sql, e.repoId),
+      AuditActs.following(
+        context,
+        Date.now(),
+        e.why,
+        () =>
+          ViewsOps.repoGone(context, e.repoId, Date.now(), () =>
+            DirectorySql.removeRepo(sql, e.repoId),
+          ),
+        e.cause,
       );
       FeedSql.removeRepoEvents(sql, e.repoId);
       ReviewsSql.removeRepoReviews(sql, e.repoId);
       TenantSql.bumpEpoch(sql);
       return true;
+    case "repo/tags-replaced":
+      FeedSql.markReplaced(
+        sql,
+        e.repoId,
+        FeedSql.ALL_TAGS,
+        FeedSql.selectHead(sql).seq,
+      );
+      // The feed's head doesn't move, so a page read before this mustn't answer for one after it.
+      TenantSql.bumpEpoch(sql);
+      return true;
     case "feed/event": {
       const seq = FeedSql.insertEvent(sql, e);
+      const { ref } = e.payload;
+      if (
+        e.kind === "refs.pushed" &&
+        typeof ref === "string" &&
+        e.payload["old"] !== ZERO_OID &&
+        // As the repository keeps a tip (RefsSql.keeps): `forced` unknown counts as forced.
+        (e.payload["forced"] !== false || e.payload["new"] === ZERO_OID)
+      )
+        FeedSql.markReplaced(sql, e.repoId, ref, seq);
       const now = Date.now();
       RetentionOps.written(context, now);
       // An agent's act: its home keeps a copy for its activity, wherever it acted.
@@ -547,6 +735,21 @@ function applyEvent(
         );
       return true;
     }
+    case "feed/reworded":
+      FeedSql.reword(sql, e.repoId, e.subject, e.excerpt);
+      if (e.authorHome !== null && isAgentId(e.authorId))
+        ViewsOps.reworded(
+          context,
+          e.authorHome,
+          {
+            accountId: e.authorId,
+            repoId: e.repoId,
+            subject: e.subject,
+            excerpt: e.excerpt,
+          },
+          Date.now(),
+        );
+      return true;
     case "review/upsert":
       ReviewsSql.upsertReview(sql, e.entry, e.text ?? "", e.at);
       ReviewsSql.addedPeople(sql, e.entry.repoId, e.entry.number, e.added);

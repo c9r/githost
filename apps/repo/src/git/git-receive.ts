@@ -13,8 +13,13 @@
 //   ref (or all, atomic) with their compare-and-swap, the pack recorded, `refs.pushed` events, and
 //   the usage settle enqueued. A push that applied nothing leaves its pack to collection.
 //
-// Not yet here, each refused or skipped plainly: refs/for/* reviews (the pulls aspect's), push hooks
-// (no registration yet: no HookSpec, no hooks call), and `-o session=` provenance.
+// refs/for/<branch>: each opens or updates a pull request in commit's transaction (git-propose.ts),
+// at most Pulls.MAX_PROPOSALS a push; the ref itself is never stored.
+//
+// Push hooks (pushhooks/): start hands RepoService the registration and the engine its matchers;
+// RepoService asks the hooks leaf between the engine's answer and commit; commit applies the
+// verdict (refused refs, runs, the registration the push makes) in its transaction, and asks the
+// client to push again if the registration changed since start.
 //
 // Interleaving: start awaits the Tenant twice. Requests run meanwhile; nothing here is read across
 // those awaits except the live packs and HEAD, read after the last one.
@@ -25,13 +30,15 @@ import type {
   Command as EngineCommand,
 } from "@githost/engine/contract";
 import { requireService } from "@githost/lib/claims";
-import { HttpError } from "@githost/lib/http-error";
+import { HttpError, type RefusalCode } from "@githost/lib/http-error";
+import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
 import type { Command } from "../packs/packs.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
+import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as Protection from "../protection/protection.ts";
@@ -41,31 +48,58 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
-import type { PathGate } from "../repo/path-gate.ts";
+import { engineScopes } from "../repo/path-gate.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
+import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
+import * as PushHooksLanding from "../pushhooks/pushhooks-landing.ts";
+import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
+import * as Pulls from "../pulls/pulls.ts";
+import { pusherOf } from "../repo/acting.ts";
+import * as GitPropose from "./git-propose.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
-import { updateRefusal, type PushFacts } from "./git-push-checks.ts";
+import {
+  pathRefusal,
+  skippedRules,
+  updateRefusal,
+  type PushFacts,
+} from "./git-push-checks.ts";
 import {
   anonymous,
   GIT_PUSH,
   opened,
   type ReceiveCommit,
+  type ReceiveStage,
   type ReceiveStart,
   type ReceiveStarted,
   type RefReport,
   type Report,
   refusalOf,
 } from "./git.ts";
+import { overLimitWords } from "../repo/over-limit.ts";
+import type * as TenantPort from "../repo/tenant-port.ts";
 
-/** refs/for/<branch> opens a pull request: the pulls aspect's, which hasn't joined the push yet. */
+/** An import's refs/for refs: an import brings history, and opens no pull request (G-89). */
 const REVIEWS_NOT_YET =
   "refs/for/* reviews aren't served by this host yet; push a branch and open a pull request";
+
+const FOR = "refs/for/";
+/** Main's words for a refs/for ref that names no branch, and for deleting one. */
+const BAD_PROPOSAL = "bad pull request ref; push to refs/for/<branch>";
+const NOTHING_TO_DELETE = "nothing to delete: refs/for/* is not stored";
+
+/** git's own receive-pack's words (denyDeleteCurrent), as GitHub answers them for the default branch. */
+function deletingDefault(ref: string): string {
+  return `refusing to delete the current branch: ${ref}`;
+}
+const NOT_A_COMMIT = "a pull request must point to a commit";
+const TOO_MANY_PROPOSALS = `this host accepts at most ${String(Pulls.MAX_PROPOSALS)} refs/for refs in one push`;
 
 const PUSH_AGAIN = "push again";
 /** A push past its upload window: what happened and the limit, and nothing more. */
@@ -124,13 +158,20 @@ function pushWindowMs(declared: number | null): number {
 }
 const HEADS = "refs/heads/";
 
-/** The Tenant's role, asked once per request however many refs can() checks. */
+/**
+ * The Tenant's role, and for a job the grant of the agent that set its run going, each asked once per
+ * request however many refs can() checks.
+ */
 function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
   const ports = access.context.ports;
   let asked: ReturnType<typeof ports.tenant.role> | undefined;
+  // One caller's, so always the same agent's.
+  let granted: ReturnType<typeof ports.tenant.grant> | undefined;
   const tenant: typeof ports.tenant = {
     ...ports.tenant,
     role: (tenantId, q) => (asked ??= ports.tenant.role(tenantId, q)),
+    grant: (homeId, accountId) =>
+      (granted ??= ports.tenant.grant(homeId, accountId)),
   };
   return {
     ...access,
@@ -142,7 +183,9 @@ function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
 async function refCheck(
   access: Repo.ContextAccess,
   c: Command,
-): Promise<{ error: string } | { bypass: boolean }> {
+): Promise<
+  { error: string; code?: RefusalCode | undefined } | { bypass: boolean }
+> {
   try {
     const answer = await can(access, "contents:write", {
       ref: c.ref,
@@ -152,7 +195,7 @@ async function refCheck(
     return { bypass: answer.bypass !== null };
   } catch (error) {
     if (error instanceof HttpError && error.status < 500)
-      return { error: error.message };
+      return { error: error.message, code: error.code };
     throw error;
   }
 }
@@ -163,6 +206,7 @@ function refusedAll(
   refused: readonly RefReport[],
   rest: string,
   unpack = "ok",
+  code?: RefusalCode,
 ): Report {
   const own = new Map(refused.map((r) => [r.ref, r]));
   return {
@@ -171,28 +215,81 @@ function refusedAll(
       ...refused,
       ...commands
         .filter((c) => !own.has(c.ref))
-        .map((c) => ({ ref: c.ref, error: rest })),
+        .map((c) => ({ ref: c.ref, error: rest, code })),
     ],
   };
 }
 
+/** git's push, started: its claim, then openReceive. */
 async function startReceive(
   access: Repo.ContextAccess,
   req: ReceiveStart,
 ): Promise<ReceiveStarted> {
-  const once = roleOnce(access);
-  let paths;
-  let admin;
   try {
     requireService(opened(access), GIT_PUSH);
-    const answer = await can(once, "contents:write");
-    paths = answer.paths;
-    admin = answer.role === "admin";
   } catch (error) {
     const refusal = refusalOf(error, anonymous(access));
     if (refusal === undefined) throw error;
     return refusal;
   }
+  const started = await openReceive(access, req);
+  // Reported as a pack bigger than the storage left is: git prints a report's words, and nothing of
+  // a 403 to the push itself.
+  return "overLimit" in started
+    ? {
+        report: refusedAll(
+          req.commands,
+          started.refs,
+          STORAGE_LIMIT,
+          overLimitWords(started.overLimit),
+          started.overLimit.limit?.code,
+        ),
+      }
+    : started;
+}
+
+/** What opening a receive answers: as git's push is told, but a plan's refusal as the Tenant gave it. */
+type ReceiveOpened =
+  | ReceiveStarted
+  | {
+      readonly overLimit: TenantPort.OverLimit;
+      /** The refs refused before storage was asked for. */
+      readonly refs: readonly RefReport[];
+    };
+
+/**
+ * A receive's start, its caller's claim already checked: git's push (startReceive), or a ref pointed
+ * at an object stored already (objects-ops.ts), which is a push of an empty pack.
+ */
+async function openReceive(
+  access: Repo.ContextAccess,
+  req: ReceiveStart,
+): Promise<ReceiveOpened> {
+  const once = roleOnce(access);
+  let paths;
+  let admin;
+  let act;
+  let choosesDefault;
+  try {
+    const answer = await can(once, "contents:write");
+    paths = answer.paths;
+    admin = answer.role === "admin";
+    act = answer.act;
+    choosesDefault = RefsOps.mayChoose(answer);
+  } catch (error) {
+    const refusal = refusalOf(error, anonymous(access));
+    if (refusal === undefined) throw error;
+    return refusal;
+  }
+  // `-o githost.hooks=`: an admin's skip only, else the whole push is refused (main's git.ts).
+  const hooksRefusal = PushHooksOps.optionRefusal(req.hooksOption, admin);
+  if (hooksRefusal !== null)
+    return {
+      report: {
+        ...refusedAll(req.commands, [], hooksRefusal),
+        messages: [hooksRefusal],
+      },
+    };
   // Before any ref is checked: each check is work the cap exists to bound.
   if (req.commands.length > MAX_REF_UPDATES)
     return {
@@ -203,20 +300,34 @@ async function startReceive(
         TOO_MANY_UPDATES,
       ),
     };
+  // Each refs/for ref opens or updates a pull request in commit's one transaction: past the
+  // bound, the whole push is refused before any is checked.
+  if (
+    req.commands.filter((c) => c.ref.startsWith(FOR)).length >
+    Pulls.MAX_PROPOSALS
+  )
+    return { report: refusedAll(req.commands, [], TOO_MANY_PROPOSALS) };
   const refused: RefReport[] = [];
   const allowed: EngineCommand[] = [];
   const bypass: string[] = [];
   const seen = new Set<string>();
+  // The default branch is what HEAD names and a clone checks out: deleting it would leave HEAD
+  // naming nothing. Choose another default first (settings), then delete it.
+  const current = "refs/heads/" + access.context.entity.defaultBranch;
   for (const c of req.commands) {
     const checked = !isRefName(c.ref)
       ? { error: "funny refname" }
       : seen.has(c.ref)
         ? { error: "duplicate ref" }
-        : c.ref.startsWith("refs/for/")
-          ? { error: REVIEWS_NOT_YET }
-          : await refCheck(once, c);
+        : c.ref === current && c.new === ZERO_OID
+          ? { error: deletingDefault(c.ref) }
+          : c.ref.startsWith(FOR) && Pulls.proposalTarget(c.ref) === null
+            ? { error: BAD_PROPOSAL }
+            : c.ref.startsWith(FOR) && c.new === ZERO_OID
+              ? { error: NOTHING_TO_DELETE }
+              : await refCheck(once, c);
     seen.add(c.ref);
-    if ("error" in checked) refused.push({ ref: c.ref, error: checked.error });
+    if ("error" in checked) refused.push({ ref: c.ref, ...checked });
     else {
       allowed.push({ ref: c.ref, old: c.old, new: c.new });
       if (checked.bypass) bypass.push(c.ref);
@@ -229,13 +340,16 @@ async function startReceive(
 
   const { context } = access;
   const repo = context.entity;
+  // Deleting refs sends no pack, and an account past its limit may still do it, to free space.
+  const deletes = req.commands.every((c) => c.new === ZERO_OID);
+  const reserved = deletes ? 0 : pushReservation(req.declared);
   const held = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
-    bytes: pushReservation(req.declared),
+    bytes: reserved,
     use: "push",
+    deletes,
   });
-  if (!held.ok) return { refused: "forbidden", message: held.message };
-  const reserved = pushReservation(req.declared);
+  if (!held.ok) return { overLimit: held, refs: refused };
 
   const now = Date.now();
   const id = crypto.randomUUID();
@@ -243,25 +357,43 @@ async function startReceive(
   const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
   const windowMs = pushWindowMs(req.declared);
   const exp = now + windowMs;
-  const packs = context.storage.transactionSync(() => {
-    const listed = PacksSql.select(context.sql);
-    PacksSql.insertReceive(context.sql, {
-      id,
-      packKey: key,
-      reservation: held.reservationId,
-      exp,
-      sealHash: access.sealHash ?? null,
-      startedAt: now,
-      reserved,
-      listed: listed.map((p) => p.key),
+  // An older RepoService's staged push (git.ts ReceiveStart.staged): its upload made here, as then,
+  // and owned by the receive from the transaction that records both.
+  const upload =
+    req.staged && !deletes
+      ? await context.env.packs.createMultipartUpload(`packs/${key}`)
+      : undefined;
+  const recorded = (): PacksSql.Val[] =>
+    context.storage.transactionSync(() => {
+      // Not the hidden packs (clone-carries.md, step 2): what a push builds on is then always in a
+      // pack a clone is given, so no push makes a ref reach into a hidden one.
+      const listed = PacksSql.select(context.sql).filter((p) => !p.hidden);
+      PacksSql.insertReceive(context.sql, {
+        id,
+        packKey: key,
+        reservation: held.reservationId,
+        exp,
+        sealHash: access.sealHash ?? null,
+        startedAt: now,
+        reserved,
+        listed: listed.map((p) => p.key),
+        uploadId: upload?.uploadId ?? null,
+      });
+      QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
+        context.sql,
+        { type: "packs/receive-expire", id },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
+      );
+      return listed;
     });
-    QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
-      context.sql,
-      { type: "packs/receive-expire", id },
-      { priority: Queue.PRIORITY_BACKGROUND, scheduled: exp },
-    );
-    return listed;
-  });
+  let packs: PacksSql.Val[];
+  try {
+    packs = recorded();
+  } catch (error) {
+    // Never owned: ended here.
+    await upload?.abort().catch(() => undefined);
+    throw error;
+  }
   const keys = packs.map((p) => p.key);
   const live = new Set(keys);
   const scope: GrantScope = {
@@ -282,9 +414,25 @@ async function startReceive(
   });
   const headRef = "refs/heads/" + context.entity.defaultBranch;
   const headOid = RefsSql.select(context.sql, headRef)?.oid;
+  const subject = subjectOf(access);
+  const hooks = PushHooksOps.startOf(
+    context.sql,
+    repo.repoId,
+    {
+      name: subject.login ?? "anonymous",
+      kind: subject.kind === "agent" ? "agent" : "user",
+    },
+    {
+      admin,
+      skip: req.hooksOption === "skip",
+    },
+    now,
+  );
   return {
     started: {
       id,
+      notice: held.notice,
+      uploadId: upload?.uploadId ?? null,
       engine: {
         grant,
         scope,
@@ -293,31 +441,50 @@ async function startReceive(
         objects: packs.reduce((n, p) => n + p.objects, 0),
         bytes: packs.reduce((n, p) => n + p.bytes, 0),
         head: headOid === undefined ? null : { ref: headRef, oid: headOid },
-        hooks: null,
-        pathGrant: paths.limited
-          ? { s: paths.scopes.map((s) => [...s.paths]) }
-          : null,
+        hooks: PushHooksJudge.specOf(hooks.registration),
+        pathGrant: engineScopes(paths.scopes),
       },
       refused,
       bypass,
       scopes: paths.scopes,
-      hooksRule: hooksRuled(paths, allowed),
       admin,
+      act,
+      choosesDefault,
+      hooks,
     },
   };
 }
 
 /**
- * The refs of `commands` where the writer may not change the hooks: the default branch, for a
- * writer who isn't an admin and has no grant naming `.githost/` (path-gate.ts). A path-limited
- * writer is the engine's path grant check's instead.
+ * A push's pack outgrew what RepoService holds (push-via-r2.md): its upload, made now, and owned by
+ * the receive from the transaction that records it, so the receive's expiry aborts it. Asked only
+ * once RepoService has read past MAX_DIRECT, whatever git declared (at githost.ai's edge, a push
+ * comes with no length). 410 when the receive has ended, its upload aborted then. One R2 call.
  */
-function hooksRuled(
-  paths: PathGate,
-  commands: readonly EngineCommand[],
-): string[] {
-  if (paths.hooksGranted) return [];
-  return commands.filter((c) => paths.needed(c.ref)).map((c) => c.ref);
+async function stageReceive(
+  access: Repo.ContextAccess,
+  req: ReceiveStage,
+): Promise<{ uploadId: string }> {
+  requireService(opened(access), GIT_PUSH);
+  const { context } = access;
+  const key = PacksSql.receiveKey(context.sql, req.id);
+  const ended = (): never => {
+    throw new HttpError({
+      status: 410,
+      type: "receive-ended",
+      message: "githost: this push's receive has ended; push again",
+    });
+  };
+  if (key === null) return ended();
+  const upload = await context.env.packs.createMultipartUpload(`packs/${key}`);
+  const kept = context.storage.transactionSync(() =>
+    PacksSql.setReceiveUpload(context.sql, req.id, upload.uploadId, Date.now()),
+  );
+  if (!kept) {
+    await upload.abort().catch(() => undefined);
+    return ended();
+  }
+  return { uploadId: upload.uploadId };
 }
 
 /**
@@ -348,7 +515,8 @@ async function commitReceive(
     bytes: o.bytes - reserved,
     use: "push",
   });
-  if (!more.ok) return applyReceive(access, req, more.message);
+  if (!more.ok)
+    return applyReceive(access, req, overLimitWords(more));
   const report = applyReceive(access, req);
   PacksActor.enqueueSettleOf(
     context.sql,
@@ -360,8 +528,9 @@ async function commitReceive(
 }
 
 /**
- * A receive's commit, its caller's claim already checked: git's push (commitReceive) or api's
- * import (imports-ops.ts), which checks and stores its pack as a push does.
+ * A receive's commit, its caller's claim already checked: git's push (commitReceive), api's import
+ * (imports-ops.ts), which checks and stores its pack as a push does, or a ref pointed at an object
+ * stored already (objects-ops.ts).
  */
 function applyReceive(
   access: Repo.ContextAccess,
@@ -371,7 +540,22 @@ function applyReceive(
   const { context } = access;
   const { sql } = context;
   const subject = subjectOf(access);
+  /** The receive's pack key, once it's taken. */
+  let stagedKey: string | undefined;
   return context.storage.transactionSync((): Report => {
+    const report = applyIn();
+    // A pack written to R2 before the engine saw it is there whatever the engine answered: garbage
+    // unless this commit listed it, in this same transaction, so no refusal, duplicate or early end
+    // leaves an object nothing names. A reason given on the way (a refusal's) stays.
+    if (
+      req.staged &&
+      stagedKey !== undefined &&
+      !PacksSql.isRecorded(sql, stagedKey)
+    )
+      PacksSql.insertGarbage(sql, stagedKey, "not taken", Date.now());
+    return report;
+  });
+  function applyIn(): Report {
     const now = Date.now();
     // The engine retired the grant's forget keys before it checked anything, whatever it answered.
     if (req.outcome.kind === "received")
@@ -385,19 +569,24 @@ function applyReceive(
         WINDOW_PASSED,
         tookTooLong(),
       );
+    stagedKey = receive.packKey;
     const end = (
       reason: string,
       rest: string,
       unpack = "ok",
       refusals: readonly RefReport[] = [],
+      messages: readonly string[] = [],
     ): Report => {
       PacksActor.expireReceive(context, receive, reason, now);
-      return refusedAll(
+      const report = refusedAll(
         req.commands,
         [...req.refused, ...refusals],
         rest,
         unpack,
       );
+      return messages.length === 0
+        ? report
+        : { ...report, messages: [...messages] };
     };
     if (now > receive.exp)
       return end(
@@ -440,6 +629,29 @@ function applyReceive(
         "githost: the repository was repacked during this push; push again",
       );
 
+    // The hooks judged by a registration another push has replaced since start: go again.
+    const hooked = req.hooks;
+    if (hooked !== null && !PushHooksOps.judgedByCurrent(sql, hooked))
+      return end(
+        "hooks changed during the push",
+        PUSH_AGAIN,
+        "ok",
+        [],
+        [
+          "githost: the repository's push hooks changed during this push; push again",
+        ],
+      );
+    const hookLines = [...PushHooksOps.messagesOf(hooked)];
+    const hookRefused = new Map(hooked?.refused ?? []);
+    // Every run the leaf made is recorded, and a new register.ts counted, whatever then applies.
+    if (hooked !== null)
+      PushHooksOps.recordVerdict(
+        sql,
+        hooked,
+        subject.login ?? "anonymous",
+        now,
+      );
+
     const facts: PushFacts = {
       tips: new Map(o.tips.map((t) => [t.oid, t])),
       protect: new Map(o.protect.map((p) => [p.ref, p])),
@@ -448,21 +660,44 @@ function applyReceive(
       changed: new Map(o.changed.map((c) => [c.ref, c.changed])),
     };
     const changed = facts.changed;
-    const hooksRule = new Set(req.hooksRule);
     const rules = ProtectionSql.list(sql).map(Protection.summary);
     const refusals: RefReport[] = [];
     const going: Refs.Command[] = [];
     const bypass = new Set(req.bypass);
+    // refs/for refs become pull requests, never refs: protection and path grants are a branch's. What
+    // one changes outside its pusher's paths only keeps secrets from its runs (ci-dispatch-ops.ts).
+    const proposing: Command[] = [];
+    // Deletions of refs already gone: nothing moves, so nothing is judged or logged. Stock
+    // receive-pack reports them ok with a warning (receive-pack.c update()), and mirror tools
+    // send them.
+    const gone: string[] = [];
     for (const c of req.commands) {
-      const error = updateRefusal(
+      if (
+        c.old === ZERO_OID &&
+        c.new === ZERO_OID &&
+        !c.ref.startsWith(FOR) &&
+        RefsSql.select(sql, c.ref) === undefined
+      ) {
+        gone.push(c.ref);
+        continue;
+      }
+      if (c.ref.startsWith(FOR)) {
+        if (facts.tips.get(c.new)?.kind === "commit") proposing.push(c);
+        else refusals.push({ ref: c.ref, error: NOT_A_COMMIT });
+        continue;
+      }
+      const own = updateRefusal(
         c,
         facts,
         rules,
         req.scopes,
+        (oid) => RefsSql.wasTip(sql, oid),
         req.admin,
-        hooksRule.has(c.ref),
       );
-      if (error !== null) refusals.push({ ref: c.ref, error });
+      // githost's own policy first, then the hooks (main's order).
+      const hook = hookRefused.get(c.ref);
+      const refusal = own ?? (hook === undefined ? null : { error: hook });
+      if (refusal !== null) refusals.push({ ref: c.ref, ...refusal });
       else
         going.push({
           name: c.ref,
@@ -471,11 +706,21 @@ function applyReceive(
           peeled: facts.tips.get(c.new)?.peeled ?? null,
           forced: facts.protect.get(c.ref)?.forced,
           ...(bypass.has(c.ref) ? { reason: "bypass" as const } : {}),
+          skipped: skippedRules(c, facts, rules, bypass.has(c.ref), req.admin),
           changed: changed.get(c.ref) ?? null,
         });
     }
-    if (going.length === 0 || (req.atomic && refusals.length > 0))
-      return end("push refused", "atomic push failed", "ok", refusals);
+    if (
+      going.length + proposing.length + gone.length === 0 ||
+      (req.atomic && refusals.length > 0)
+    )
+      return end(
+        "push refused",
+        "atomic push failed",
+        "ok",
+        refusals,
+        hookLines,
+      );
 
     const claims = decidingClaims(access.claims);
     const session = recordedSession(
@@ -484,20 +729,95 @@ function applyReceive(
       subject.login,
       claims !== undefined && "session" in claims ? claims.session : null,
     );
+    // The ref log names a job's push github-actions[bot] (can()'s act); what follows (events, pulls'
+    // provenance, overlap lines) is for an account, and a job is none.
     const actor: Repo.Actor | null =
       subject.accountId === null
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const write: Refs.Write = {
-      by: actor,
-      kind: subject.kind === "agent" ? "agent" : "user",
+      act: req.act,
       reason: "push",
       session,
-      chain: subject.chain,
-      login: subject.login,
+      // Not when a ref was refused: it may be the one that would have been chosen, and the engine
+      // looked for the hooks there.
+      choosesDefault:
+        req.choosesDefault && req.refused.length + refusals.length === 0,
+      login: writer.login,
+      // Every ref going was checked whole against its pusher's paths (updateRefusal).
+      accepted: true,
+      // Its check saw no hidden pack.
+      visibleOnly: true,
     };
-    const results = RefsOps.apply(access, going, write, now, req.atomic);
+    const results =
+      going.length === 0
+        ? []
+        : RefsOps.apply(access, going, write, now, req.atomic);
     const applied = going.filter((_, i) => results[i]?.ok === true);
+    // A stopped agent's save (can.ts checkStopped: only new ended/ refs reach here) is audited by
+    // itself, beside the ref log's row: who saved what where, and whose stop it was saved under.
+    const stopped =
+      claims !== undefined &&
+      (claims.kind === "agent" || claims.kind === "user") &&
+      claims.stopped !== undefined
+        ? claims.stopped
+        : undefined;
+    if (stopped !== undefined)
+      for (const u of applied)
+        console.log(
+          JSON.stringify({
+            event: "stopped-save",
+            repoId: context.entity.repoId,
+            ref: u.name,
+            commit: u.new,
+            accountId: subject.accountId,
+            login: subject.login,
+            stoppedBy: stopped.by,
+            stoppedAt: stopped.at,
+            session,
+          }),
+        );
+    // The registration this push makes, only with its default branch's update (main's applied(ref)).
+    if (hooked !== null) {
+      const registered = applied.find(
+        (u) => u.name === hooked.registration?.ref,
+      );
+      if (registered !== undefined) {
+        const note = PushHooksLanding.landingNote(
+          hooked.registration?.registration ?? null,
+          write.act,
+        );
+        if (note !== null) hookLines.push(note);
+        PushHooksOps.registerIfApplied(
+          sql,
+          hooked,
+          {
+            act: write.act,
+            ref: registered.name,
+            old: registered.old,
+            new: registered.new,
+            pull: null,
+          },
+          now,
+        );
+      }
+    }
+    // An atomic push whose update failed applies nothing, its proposals included (main's).
+    const proposed = proposeAll(
+      access,
+      req,
+      proposing,
+      facts,
+      write,
+      req.atomic && results.some((r) => !r.ok),
+      now,
+    );
+    // What was made through the API and waited for a ref has one now (objects-ops.ts).
+    if (applied.length > 0)
+      ObjectsSql.forget(
+        sql,
+        applied.map((u) => u.new),
+      );
     // Provenance: the pack's commits are this push's (pushed_by), each first one kept, in the
     // transaction that moved the refs naming them, with the ref that carried each (provenance-ops).
     // A push that moved nothing attributes nothing.
@@ -546,11 +866,20 @@ function applyReceive(
               // Why it moved, as the ref log says it (the feed reads it).
               reason: write.reason,
               session,
+              // Provenance (the push webhook's): the pusher's kind and chain, and the pack's
+              // trailer sessions (≤20, the engine's; `sessionsTruncated`: it had more).
+              kind: Acts.kindOf(write.act),
+              chain: [...write.act.chain],
+              ...(o.sessions.length === 0 ? {} : { sessions: [...o.sessions] }),
+              ...(o.sessionsTruncated ? { sessionsTruncated: true } : {}),
               ...(fanout.runless.has(u.name) ? { workflowsSkipped: true } : {}),
             },
           },
           now,
+          { act },
         );
+    if (applied.some((u) => fanout.quiet.has(u.name) && RefsSql.keeps(u)))
+      ReplicationOps.recordTagsReplaced(context, context.entity, now);
     // Pulls' provenance: the open pulls a pushed branch heads keep the push's session option and
     // its pack's trailer sessions, as the pusher's (a few pulls per branch, local rows).
     const urls = [...(session === null ? [] : [session]), ...o.sessions];
@@ -571,22 +900,40 @@ function applyReceive(
             actor.accountId,
             now,
           );
-    if (applied.length > 0 && o.stored) {
+    if ((applied.length > 0 || proposed.opened > 0) && o.stored) {
+      // With the pack, not the refs: a push that only opens a pull request brings its files too.
+      // One pack for every ref of the push, so it holds the refused ones' commits too.
+      const opened = new Set(
+        proposed.refs.flatMap((r) => ("ok" in r ? [r.ref] : [])),
+      );
+      const reached = new Set([
+        ...applied.map((u) => u.new),
+        ...proposing.filter((c) => opened.has(c.ref)).map((c) => c.new),
+      ]);
+      const stray = req.commands
+        .map((c) => c.new)
+        .filter((oid) => oid !== ZERO_OID && !reached.has(oid));
+      // Refused before the engine had the push: which commits came for them, nobody recorded.
+      if (req.refused.length > 0) stray.push(PacksSql.UNKNOWN_TIP);
       PacksSql.insert(
         sql,
         {
           key: receive.packKey,
           objects: o.objects,
           bytes: o.bytes,
-          duplicates: o.duplicates,
           agent: subject.login ?? "anonymous",
           cut: o.cut,
           merged: null,
+          stray,
         },
         // The packs listed when the receive opened (main's state.packs): a pack listed since may
         // share objects with this one. Not `used`, the few the check relied on, which counted
         // every push to a repository of two packs or more as duplicated (rev-engine's E5).
-        receive.listed ?? o.used,
+        {
+          kind: "counted",
+          duplicates: o.duplicates,
+          against: receive.listed ?? o.used,
+        },
         now,
       );
       JobsOps.noteInsert(sql, now);
@@ -596,8 +943,23 @@ function applyReceive(
         PacksSql.insertGarbage(sql, receive.packKey, "no ref applied", now);
       PacksActor.enqueueSettle(context, receive, 0);
     }
-    // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
-    const told = OverlapOps.pushLines(context, applied, actor);
+    // Other work on the paths this push changed, its branches' and its pull requests', for the
+    // pusher now (local SQL, ≤ 5 lines).
+    const told = OverlapOps.pushLines(
+      context,
+      [...applied, ...proposed.heads],
+      actor,
+      now,
+    );
+    const ignored =
+      o.sessionsIgnored === 0
+        ? []
+        : [
+            "provenance: sessions_ignored=" +
+              String(o.sessionsIgnored) +
+              " (Agent-Session trailers that aren't valid session URLs)",
+          ];
+    const links = [...keptLinks(applied, now), ...proposed.links];
     return {
       unpack: "ok",
       refs: [
@@ -606,13 +968,157 @@ function applyReceive(
         ...results.map((r): RefReport =>
           r.ok ? { ref: r.name, ok: true } : { ref: r.name, error: r.reason },
         ),
+        ...gone.map((ref): RefReport => ({ ref, ok: true })),
+        ...proposed.refs,
       ],
-      ...(told.lines.length + fanout.lines.length === 0
+      ...(hookLines.length +
+        told.lines.length +
+        fanout.lines.length +
+        ignored.length +
+        gone.length ===
+      0
         ? {}
-        : { messages: [...fanout.lines, ...told.lines] }),
+        : {
+            messages: [
+              ...gone.map(() => "warning: deleting a non-existent ref"),
+              ...hookLines,
+              ...fanout.lines,
+              ...ignored,
+              ...told.lines,
+            ],
+          }),
       ...(told.link === null ? {} : { link: told.link }),
+      ...(links.length === 0 ? {} : { links }),
     };
+  }
+}
+
+/**
+ * What a push that took commits back (a forced update or a deletion) tells the pusher, who may have
+ * done it to remove a secret: clones and fetches by SHA still carry them, until when, and where an administrator
+ * ends that now. One line however many refs. Pure.
+ */
+function keptLinks(
+  applied: readonly Refs.Command[],
+  now: number,
+): { text: string; path: string }[] {
+  const [first, ...more] = applied.filter(RefsSql.keeps);
+  if (first === undefined) return [];
+  const until = new Date(now + RESTORE_WINDOW_MS).toLocaleDateString("en-US", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
   });
+  return [
+    {
+      text:
+        "New clones, and anyone with a SHA, can still get the old commits until " +
+        until +
+        ". An administrator can remove them now",
+      path:
+        "/log" +
+        (more.length === 0 ? "?ref=" + encodeURIComponent(first.name) : ""),
+    },
+  ];
+}
+
+/**
+ * What a push's refs/for refs did: each ref's report, a link per pull, and how many took. `heads`:
+ * each pull's own ref (refs/pull/<n>/head) at the pushed commit, with the paths the engine found
+ * for its refs/for ref, so the push's overlap lines (OverlapOps.pushLines) tell of the proposal too.
+ */
+interface ProposedAll {
+  readonly refs: readonly RefReport[];
+  readonly links: { text: string; path: string }[];
+  readonly heads: readonly Refs.Command[];
+  readonly opened: number;
+}
+
+/**
+ * The push's refs/for refs, each opening or updating its pull request (git-propose.ts) in its own
+ * savepoint inside the push's transaction, so one refused (a base that isn't a branch, nothing to
+ * merge, a title too long) refuses only its ref. `refuseAll`: an atomic push that applied nothing.
+ * A signed-out push never gets here (start's can()).
+ */
+function proposeAll(
+  access: Repo.ContextAccess,
+  req: ReceiveCommit,
+  proposing: readonly Command[],
+  facts: PushFacts,
+  write: Refs.Write,
+  refuseAll: boolean,
+  now: number,
+): ProposedAll {
+  const acting = pusherOf(access, write);
+  if (proposing.length === 0)
+    return { refs: [], links: [], heads: [], opened: 0 };
+  if (refuseAll || acting === null)
+    return {
+      refs: proposing.map((c) => ({ ref: c.ref, error: "atomic push failed" })),
+      links: [],
+      heads: [],
+      opened: 0,
+    };
+  const refs: RefReport[] = [];
+  const links: { text: string; path: string }[] = [];
+  const heads: Refs.Command[] = [];
+  for (const c of proposing) {
+    const target = Pulls.proposalTarget(c.ref);
+    if (target === null) {
+      refs.push({ ref: c.ref, error: BAD_PROPOSAL });
+      continue;
+    }
+    const base = target.base;
+    try {
+      const { sql } = access.context;
+      const done = access.context.storage.transactionSync(() =>
+        GitPropose.propose(
+          access,
+          acting,
+          {
+            base,
+            topic: target.topic ?? req.propose.topic ?? "",
+            head: c.new,
+            title:
+              req.propose.title ??
+              facts.tips.get(c.new)?.subject ??
+              "Pull request for " + base,
+            description: req.propose.description,
+            pastPaths:
+              pathRefusal(req.scopes, facts.outside.get(c.ref), (oid) =>
+                RefsSql.wasTip(sql, oid),
+              ) !== null,
+          },
+          now,
+        ),
+      );
+      refs.push({ ref: c.ref, ok: true });
+      links.push({
+        text:
+          (done.created ? "Opened" : "Updated") +
+          " pull request #" +
+          String(done.number) +
+          " (" +
+          c.ref +
+          ")",
+        path: "/pull/" + String(done.number),
+      });
+      heads.push({
+        name: "refs/pull/" + String(done.number) + "/head",
+        old: ZERO_OID,
+        new: c.new,
+        changed: facts.changed.get(c.ref) ?? null,
+      });
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status >= 500) throw error;
+      refs.push({
+        ref: c.ref,
+        error: "pull request failed: " + error.message,
+      });
+    }
+  }
+  return { refs, links, heads, opened: links.length };
 }
 
 /** The receive a commit is for (RepoService sets it): lets the commit present its start's claim. */
@@ -667,7 +1173,8 @@ function pushFanout(
 }
 
 export {
-  hooksRuled,
+  openReceive,
+  PUSH_AGAIN,
   pushFanout,
   applyReceive,
   commitReceive,
@@ -679,6 +1186,7 @@ export {
   refCheck,
   REVIEWS_NOT_YET,
   roleOnce,
+  stageReceive,
   startReceive,
   TOO_MANY_UPDATES,
   tookTooLong,

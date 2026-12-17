@@ -3,14 +3,14 @@
 // it's presented at and the outcome a verifier must reach (test/claims-fixtures.test.ts replays
 // them). They are the start of the per-client contract tests (program
 // projects/platform/notebooks/carrier.md, "How a route changes shape"): later releases replay these
-// same bytes, so once released a fixture is never edited, only added. Ed25519 signatures are
+// same bytes, so once released a fixture's request is never remade, only added to. Ed25519 signatures are
 // deterministic and the payload's JSON canonical, so a rerun writes the same files.
 //
 //   node packages/lib/test/fixtures/claims/generate.ts
 //
 // It signs around claims-sign.ts's checks on purpose: a refusal fixture is what a holder of a key
 // could sign by hand, which only the verifier stands between.
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { b64url } from "../../../src/bytes.ts";
 import {
   canonicalJson,
@@ -97,6 +97,7 @@ const session: Sub = {
   owner: null,
   chain: [],
   token: null,
+  credential: { kind: "signed-in" },
   session: null,
   grantVersion: null,
 };
@@ -107,6 +108,7 @@ const fullToken: Sub = {
   owner: 5,
   chain: [5],
   token: null,
+  credential: { kind: "session" },
   session: "sess-1",
   grantVersion: 3,
 };
@@ -122,7 +124,10 @@ const fineGrained: Sub = {
     repos: [7, 9],
     refs: ["refs/heads/main"],
     paths: ["docs/"],
+    expiresAt: NOW + 86_400_000,
+    agentsOrg: 21,
   },
+  credential: { kind: "connector", app: "Claude" },
   session: null,
   grantVersion: null,
 };
@@ -134,6 +139,7 @@ const unrestricted: Sub = {
   owner: 5,
   chain: [5],
   token: null,
+  credential: { kind: "token", id: "tok-3", expiresAt: null },
   session: null,
   grantVersion: 1,
 };
@@ -497,7 +503,7 @@ const fixtures: Record<string, FixtureCase> = {
     headers: bearer(
       "v1." + (body ?? "") + "." + (signature ?? "").slice(0, 43),
     ),
-    expect: refused("claims-version"),
+    expect: refused("claims-version", 503),
   },
   "refused-version-payload": {
     description: "A v2 prefix over a payload that says v 3, validly signed",
@@ -505,7 +511,7 @@ const fixtures: Record<string, FixtureCase> = {
     headers: bearer(
       await sign(principal, { ...payload(principal, session), v: 3 }),
     ),
-    expect: refused("claims-version"),
+    expect: refused("claims-version", 503),
   },
   "refused-invalid-signature": {
     description: "A principal's seal with its signature's last bytes changed",
@@ -574,7 +580,7 @@ const fixtures: Record<string, FixtureCase> = {
     description: "Signed as auth with a key PRINCIPAL_PUBLIC_KEYS doesn't list",
     self: "repo",
     headers: bearer(await sign(unlisted, payload(unlisted, session))),
-    expect: refused("claims-issuer"),
+    expect: refused("claims-issuer", 503),
   },
   "refused-service-two-actings": {
     description:
@@ -640,7 +646,7 @@ const fixtures: Record<string, FixtureCase> = {
         payload(principal, { ...session, siteAdmin: true }),
       ),
     ),
-    expect: refused("claims-invalid"),
+    expect: refused("claims-invalid", 503),
   },
   "refused-raw-token": {
     description: "A raw githost token at a non-auth edge",
@@ -650,9 +656,18 @@ const fixtures: Record<string, FixtureCase> = {
   },
 };
 
-for (const [name, fixture] of Object.entries(fixtures))
-  writeFileSync(
-    new URL(name + ".json", import.meta.url),
-    JSON.stringify({ now: NOW, ...fixture }, null, 2) + "\n",
-  );
-console.log("wrote " + String(Object.keys(fixtures).length) + " fixtures");
+// Only a fixture that isn't there yet is written: a released one is never remade (its request is
+// what an older Worker made, and frozen.json holds its digest). When a reader's answer to one
+// changes, as a changeover's 401 became 503, its `expect` is edited by hand, beside the change here.
+let wrote = 0;
+for (const [name, fixture] of Object.entries(fixtures)) {
+  const file = new URL(name + ".json", import.meta.url);
+  if (existsSync(file)) continue;
+  writeFileSync(file, JSON.stringify({ now: NOW, ...fixture }, null, 2) + "\n");
+  wrote++;
+}
+console.log(
+  "wrote " +
+    String(wrote) +
+    " new fixtures; add each to frozen.json once released",
+);

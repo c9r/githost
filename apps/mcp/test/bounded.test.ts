@@ -22,6 +22,14 @@ function streamed(n: number): {
 }
 
 describe("an answer mcp reads", () => {
+  it("passes a WebSocket upgrade as it is, its socket with it", async () => {
+    const pair = new WebSocketPair();
+    const upgrade = new Response(null, { status: 101, webSocket: pair[0] });
+    const r = await boundedResponse(upgrade, MAX_INNER);
+    expect(r.status).toBe(101);
+    expect(r.webSocket).toBe(pair[0]);
+  });
+
   it("passes whole at the cap, with its status and headers", async () => {
     const r = await boundedResponse(
       new Response(JSON.stringify({ a: 1 }), {

@@ -5,7 +5,6 @@ import { actOf } from "./fixtures/acts.ts";
 import { RESTORE_WINDOW_MS, listVersions } from "@githost/lib/versions";
 import { describe, expect, it } from "vitest";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
-import * as IssuesReach from "../src/issues/issues-reach.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { actingOf } from "../src/repo/acting.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
@@ -90,6 +89,86 @@ describe("issues: opening", () => {
       ).status,
     ]);
     expect(out).toEqual([422, 422]);
+  });
+});
+
+describe("issues: promoting a checklist item", () => {
+  it("opens an issue and names it on the item's line, for the author or triage, or changes nothing", async () => {
+    const body =
+      "Plan:\r\n\r\n```\r\n- [ ] Ship it\r\n```\r\n- [x] Ship it\r\n- [ ] Ship it\r\n* [ ] Tell them\r\n";
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "Epic", body }, mentions: [] },
+        T0,
+      ).number;
+      const promote = (who: Issues.Acting, promotion: Issues.Promotion) =>
+        IssuesOps.promoteItem(
+          access,
+          who,
+          { number: n, promotion, mentions: [] },
+          T0 + 1,
+        );
+      const made = promote(person, { item: " Ship it " });
+      const child = IssuesOps.mustIssue(access, made.number ?? 0);
+      const after = IssuesOps.mustIssue(access, n).body;
+      const types = eventTypes(access);
+      const refused = [
+        thrown(() => promote(other, { item: "Tell them" })).status,
+        thrown(() => promote(person, { item: "Ship it" })).status,
+        thrown(() => promote(person, { item: "Tell them", title: " " })).status,
+      ];
+      return {
+        made,
+        child,
+        after,
+        types,
+        refused,
+        unchanged: IssuesOps.mustIssue(access, n).body === after,
+        next: IssuesSql.allocateNumber(sql, "issue", null, T0 + 2),
+        timeline: IssuesSql.selectEvents(
+          sql,
+          access.context.entity.repoId,
+          child.number,
+          0,
+          10,
+        ),
+        prior: listVersions(
+          sql,
+          IssuesSql.VERSIONS_TABLE,
+          "issue/" + String(n) + "/body",
+          { limit: 10 },
+        ),
+      };
+    });
+    expect(out.made).toEqual({ number: 2, path: null, commit: null });
+    expect(out.child).toMatchObject({
+      title: "Ship it",
+      body: "",
+      state: "open",
+      author: { accountId: PERSON },
+    });
+    // The first unticked item only: not the fenced line, nor the ticked one.
+    expect(out.after).toBe(
+      body.replace(
+        "- [x] Ship it\r\n- [ ] Ship it",
+        "- [x] Ship it\r\n- Ship it (#2)",
+      ),
+    );
+    expect(out.types).toEqual([
+      "issues.opened",
+      "issues.opened",
+      // The new issue's subscribers hear it was named from the item's issue.
+      "issues.cross_referenced",
+      "issues.edited",
+    ]);
+    expect(out.refused).toEqual([403, 422, 422]);
+    // A refusal takes back the issue it had opened, number and all.
+    expect([out.unchanged, out.next]).toEqual([true, 3]);
+    expect(JSON.stringify(out.timeline)).toContain("cross-referenced");
+    expect(out.prior).toHaveLength(1);
   });
 });
 
@@ -218,9 +297,16 @@ describe("issues: listing", () => {
         { direction: "asc", cursor: first.next ?? "" },
         2,
       );
+      const numbered = (skip: number) =>
+        IssuesSql.list(sql, 1001, { direction: "asc" }, 2, skip);
+      const third = numbered(4);
       return {
         first: first.items.map((i) => i.number),
         second: second.items.map((i) => i.number),
+        numbered: numbered(2),
+        third: { items: third.items.map((i) => i.number), next: third.next },
+        past: numbered(6),
+        cursor: second.next,
         even: IssuesSql.list(sql, 1001, { labels: ["EVEN"] }, 10).items.map(
           (i) => i.number,
         ),
@@ -233,9 +319,93 @@ describe("issues: listing", () => {
     });
     expect(out.first).toEqual([1, 2]);
     expect(out.second).toEqual([3, 4]);
+    // A page by its number is the same page, with the same cursor after it.
+    expect(out.numbered.items.map((i) => i.number)).toEqual([3, 4]);
+    expect(out.numbered.next).toBe(out.cursor);
+    expect(out.third).toEqual({ items: [5], next: null });
+    expect(out.past).toMatchObject({ items: [], next: null });
     expect(out.even).toEqual([5, 3, 1]);
     expect(out.assigned).toEqual([5]);
     expect(out.unassigned).toBe(4);
+  });
+});
+
+describe("issues: the repository's comments", () => {
+  it("lets a comment be edited by its author or triage, and by no other reader", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "A" }, mentions: [] },
+        T0,
+      ).number;
+      const { commentId } = IssuesOps.commentOn(
+        access,
+        person,
+        { number: n, body: "mine", mentions: [] },
+        T0 + 1,
+      );
+      const edit = (who: Issues.Acting, body: string, at: number): string =>
+        IssuesOps.editComment(
+          access,
+          who,
+          { commentId, body, mentions: [] },
+          at,
+        ).body;
+      return {
+        stranger: thrown(() => edit(other, "theirs", T0 + 2)).status,
+        kept: IssuesSql.selectCommentRow(access.context.sql, commentId)?.body,
+        author: edit(person, "still mine", T0 + 3),
+        triage: edit(acting(OTHER, "triage"), "tidied", T0 + 4),
+      };
+    });
+    expect(out).toEqual({
+      stranger: 403,
+      kept: "mine",
+      author: "still mine",
+      triage: "tidied",
+    });
+  });
+
+  it("pages every issue's live comments by id, oldest first, and leaves a deleted one out", async () => {
+    const out = await withCollab((access) => {
+      const open = (title: string, at: number): number =>
+        IssuesOps.openIssue(
+          access,
+          owner,
+          { create: { title }, mentions: [] },
+          at,
+        ).number;
+      const a = open("A", T0);
+      const b = open("B", T0 + 1);
+      const say = (number: number, body: string, at: number): number =>
+        IssuesOps.commentOn(access, owner, { number, body, mentions: [] }, at)
+          .commentId;
+      say(a, "one", T0 + 2);
+      const gone = say(b, "two", T0 + 3);
+      say(a, "three", T0 + 4);
+      say(b, "four", T0 + 5);
+      IssuesOps.deleteComment(access, owner, gone, T0 + 6);
+      const sql = access.context.sql;
+      const first = IssuesSql.selectRepoComments(sql, 1001, 0, 2);
+      const rest = IssuesSql.selectRepoComments(
+        sql,
+        1001,
+        Number(first.next),
+        2,
+      );
+      return {
+        first: first.items.map((c) => [c.issue, c.body]),
+        rest: rest.items.map((c) => [c.issue, c.body]),
+        next: rest.next,
+      };
+    });
+    expect(out.first).toEqual([
+      [1, "one"],
+      [1, "three"],
+    ]);
+    expect(out.rest).toEqual([[2, "four"]]);
+    expect(out.next).toBeNull();
   });
 });
 
@@ -439,14 +609,20 @@ describe("actingOf", () => {
         login: null,
         kind: "user" as const,
         chain: [],
+        app: null,
       });
       const answer = (accountId: number, role: "read" | "write") => ({
         role,
         inside: true,
         subject: subject(accountId),
         pushes: true,
+        withheld: [],
         bypass: null,
-        paths: pathGate([], role, () => false, false),
+        skipped: [],
+        act: actOf(accountId, null, { role }),
+        on: () => null,
+        refs: [],
+        paths: pathGate([]),
       });
       return [
         actingOf(access, answer(11, "write")).relation,
@@ -469,10 +645,16 @@ describe("actingOf", () => {
             login: null,
             kind: "user" as const,
             chain: [],
+            app: null,
           },
           pushes: true,
+          withheld: [],
           bypass: null,
-          paths: pathGate([], "write", () => false, false),
+          skipped: [],
+          act: Acts.nobody,
+          on: () => null,
+          refs: [],
+          paths: pathGate([]),
         });
         return "let through";
       } catch (e) {
@@ -896,7 +1078,7 @@ describe("issues: link facts", () => {
 });
 
 describe("issues: a comment's reach", () => {
-  it("keeps the first five mentions' choices, `now` only from a writer, and shows only what asked now", async () => {
+  it("asks the first five mentioned to look now when a writer comments, nobody when a reader does, with no choice to make", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
       const n = IssuesOps.openIssue(
@@ -905,24 +1087,17 @@ describe("issues: a comment's reach", () => {
         { create: { title: "T" }, mentions: [] },
         T0,
       ).number;
-      const asked = new Map<number, "now" | "send">([
-        [21, "now"],
-        [22, "send"],
-        // Not mentioned, and the sixth mention: neither counts.
-        [99, "now"],
-        [26, "now"],
-      ]);
       const mentions = [21, 22, 23, 24, 25, 26];
       const byWriter = IssuesOps.commentOn(
         access,
         owner,
-        { number: n, body: "@a @b look", mentions, reach: asked },
+        { number: n, body: "@a @b look", mentions },
         T0 + 1,
       );
       const byReader = IssuesOps.commentOn(
         access,
         person,
-        { number: n, body: "@a @b look", mentions, reach: asked },
+        { number: n, body: "@a @b look", mentions },
         T0 + 2,
       );
       const plain = IssuesOps.commentOn(
@@ -954,27 +1129,29 @@ describe("issues: a comment's reach", () => {
           .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach),
         excerpts: sql
           .exec<{ payload: string }>(
-            "SELECT payload FROM repo_events WHERE type = 'issues.comment_created' ORDER BY seq",
+            "SELECT json_extract(event, '$.payload') AS payload FROM replication_out " +
+              "WHERE json_extract(event, '$.kind') = 'issues.comment_created' ORDER BY seq",
           )
           .toArray()
           .map((r) => (JSON.parse(r.payload) as { excerpt?: unknown }).excerpt),
-        refused: [
-          thrown(() => IssuesReach.parseReach({ "21": "later" })).status,
-          thrown(() => IssuesReach.parseReach({ bob: "now" })).status,
-          thrown(() => IssuesReach.parseReach(["now"])).status,
-        ],
       };
     });
-    expect(out.writer).toEqual([{ accountId: 21, act: "now" }]);
-    expect(out.writerStored).toBe('{"21":"now","22":"send"}');
-    // A reader's `now` becomes `send`: nothing asked now, so its reads show no reach.
+    // The first five a writer mentions are asked to look now; the sixth isn't.
+    const five = [21, 22, 23, 24, 25];
+    expect(out.writer).toEqual(
+      five.map((accountId) => ({ accountId, act: "now" })),
+    );
+    expect(out.writerStored).toBe(
+      JSON.stringify(Object.fromEntries(five.map((id) => [String(id), "now"]))),
+    );
+    // A reader's mention asks nothing: the agent's own tree decides whether it wakes.
     expect(out.reader).toBeUndefined();
-    expect(out.readerStored).toBe('{"21":"send","22":"send"}');
+    expect(out.readerStored).toBe(null);
     expect(out.plain).toBe(false);
-    expect(out.reread).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.reread).toEqual(out.writer);
     expect(out.payloads).toEqual([
-      { "21": "now", "22": "send" },
-      { "21": "send", "22": "send" },
+      Object.fromEntries(five.map((id) => [String(id), "now"])),
+      undefined,
       undefined,
     ]);
     // The feed's excerpt: the trimmed body, cut at 280 code points and marked when cut.
@@ -983,6 +1160,5 @@ describe("issues: a comment's reach", () => {
       { text: "@a @b look", truncated: false },
       { text: "🙂".repeat(280), truncated: true },
     ]);
-    expect(out.refused).toEqual([422, 422, 422]);
   });
 });

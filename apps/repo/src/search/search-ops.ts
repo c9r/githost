@@ -25,10 +25,13 @@ import {
   type SwapMessage,
 } from "../packs/jobs.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as OrphansOps from "../packs/orphans-ops.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
+import * as RemovalOps from "../packs/removal-ops.ts";
 import { objectsOf } from "../packs/plan.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as CommitsOps from "./commits-ops.ts";
 import * as SearchSql from "./search-sql.ts";
 
 /** pack_work's mark for a wanted build. */
@@ -53,7 +56,12 @@ function markIndex(sql: SqlStorage, at: number): void {
   const due = PacksSql.selectWork(sql, INDEX);
   if (due !== undefined && due <= at) return;
   PacksSql.setWork(sql, INDEX, at);
-  QueueSql.enqueue<IndexMessage>(
+  stepAt(sql, at);
+}
+
+/** Have a packs/index run by `at`: one brought forward that ran too early comes back by this. */
+function stepAt(sql: SqlStorage, at: number): void {
+  QueueSql.ensure<IndexMessage>(
     sql,
     { type: "packs/index" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
@@ -63,6 +71,8 @@ function markIndex(sql: SqlStorage, at: number): void {
 /** A push moved HEAD's branch: a build, a little later. In the push's transaction. */
 function noteTip(sql: SqlStorage, now: number): void {
   markIndex(sql, now + INDEX_DELAY_MS);
+  // Commit search walks the branch's new commits too.
+  CommitsOps.noteTip(sql, now);
 }
 
 /**
@@ -91,7 +101,7 @@ function ask(
 function afterJob(sql: SqlStorage, now: number): void {
   const due = PacksSql.selectWork(sql, INDEX);
   if (due !== undefined)
-    QueueSql.enqueue<IndexMessage>(
+    QueueSql.ensure<IndexMessage>(
       sql,
       { type: "packs/index" },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: Math.max(now, due) },
@@ -108,7 +118,11 @@ async function index(context: Repo.Context): Promise<void> {
   const now = Date.now();
   const started = context.storage.transactionSync(() => {
     const due = PacksSql.selectWork(sql, INDEX);
-    if (due === undefined || due > now) return undefined;
+    if (due === undefined) return undefined;
+    if (due > now) {
+      stepAt(sql, due);
+      return undefined;
+    }
     if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))
       return undefined;
     PacksSql.clearWork(sql, INDEX);
@@ -125,6 +139,8 @@ async function index(context: Repo.Context): Promise<void> {
       deadline: now + JOB_DEADLINE_MS,
     };
     PacksSql.insertJob(sql, job);
+    // Its segments are stored before its report names them (orphans-ops.ts).
+    OrphansOps.noteWriter(sql, now);
     QueueSql.enqueue<SwapMessage>(
       sql,
       { type: "packs/swap", jobId: job.jobId },
@@ -166,8 +182,9 @@ async function index(context: Repo.Context): Promise<void> {
       const t = Date.now();
       PacksSql.endJob(sql, job.jobId, "refused", reason);
       refused(sql, reason, t);
-      // A reclaim step that found this job running goes now.
+      // A reclaim step or a removal's look that found this job running goes now.
       ReclaimOps.afterJob(sql, t);
+      RemovalOps.afterJob(sql, t);
     });
   }
 }

@@ -2,6 +2,7 @@
 // Repo's own values (apps/repo's Pulls.Val, ReviewVal, ReviewCommentVal, ReviewThreadVal). Our
 // additions are extra fields only. The Facts interfaces name exactly the fields read here.
 import { nodeId } from "./ids.ts";
+import { teamShape, type Team } from "./orgs.ts";
 import {
   labelShape,
   milestoneShape,
@@ -12,9 +13,11 @@ import {
 import {
   actor,
   person,
+  reachShape,
   repoApiUrl,
   repoPageUrl,
   type ActorFacts,
+  type ReachFacts,
   type RepoNaming,
   type Shaping,
 } from "./people.ts";
@@ -54,6 +57,8 @@ export interface PullFacts {
     readonly accounts: readonly number[];
   };
   readonly requestedReviewers: readonly number[];
+  /** The owning org's team ids asked to review (absent: none). */
+  readonly requestedTeams?: readonly number[] | undefined;
   readonly autoMerge: {
     readonly enabledBy: ActorFacts;
     readonly method: MergeMethod;
@@ -67,13 +72,20 @@ export interface PullFacts {
     | "contributor"
     | "first-time"
     | "none";
-  readonly commits: number;
+  /** The size, each null until the engine has counted it. */
+  readonly commits: number | null;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+  readonly changedFiles: number | null;
   readonly reviewComments: number;
+  /** Where it stands in its base's queue (a list's row knows no more). */
   readonly queue: {
     readonly position: number;
     readonly state: "queued" | "building" | "landing" | "failed";
     readonly enqueuedAt: number;
   } | null;
+  /** Its whole entry, on a read of one pull; null on a list's row, or when it isn't queued. */
+  readonly queueEntry: QueueEntryFacts | null;
   readonly queueRequired: boolean;
   readonly sessions:
     | readonly {
@@ -86,6 +98,36 @@ export interface PullFacts {
   readonly sessionsTotal: number | null;
 }
 
+/** MergeQueue.EntryVal: a pull's entry in its base's merge queue. */
+export interface QueueEntryFacts {
+  readonly number: number;
+  readonly base: string;
+  readonly position: number;
+  /** GitHub's MergeQueueEntryState. */
+  readonly state:
+    | "QUEUED"
+    | "AWAITING_CHECKS"
+    | "MERGEABLE"
+    | "UNMERGEABLE"
+    | "LOCKED";
+  readonly enqueuer: ActorFacts;
+  readonly jump: boolean;
+  readonly enqueuedAt: number;
+  readonly head: string;
+  readonly group: {
+    readonly base: string;
+    readonly head: string;
+    readonly ref: string;
+  } | null;
+  readonly checks: {
+    readonly state: "success" | "failure" | "pending";
+    readonly contexts: readonly {
+      readonly context: string;
+      readonly state: "success" | "failure" | "pending" | "reported";
+    }[];
+  } | null;
+}
+
 /** A fork a pull's head is in: its names, and its owner's account id. */
 export interface ForkNaming extends RepoNaming {
   readonly ownerId: number;
@@ -95,6 +137,17 @@ export interface ForkNaming extends RepoNaming {
 
 /** What a pull's shape needs besides the Shaping every shape takes. */
 export interface PullShaping extends Shaping {
+  /**
+   * What a webhook's pull carries of the repositories its sides are in: this one's whole object, and
+   * its owner, whom the sides' labels name (`owner:branch`). Absent in REST, whose sides are short.
+   */
+  readonly whole?:
+    | {
+        readonly ownerId: number;
+        readonly repository: Readonly<Record<string, unknown>>;
+        readonly fork: (f: ForkNaming) => Readonly<Record<string, unknown>>;
+      }
+    | undefined;
   /** This repository's visibility (absent: private, as the gateway showed it). */
   readonly private?: boolean | undefined;
   /**
@@ -102,6 +155,16 @@ export interface PullShaping extends Shaping {
    * that was deleted (the head's `goneAt` set) and that the directory no longer names.
    */
   readonly forks: (repoId: number) => ForkNaming | undefined;
+  /**
+   * The requested teams the reader may see, by the org's team id, and the org they're of; absent
+   * (or a team it doesn't name) leaves the team out, as GitHub leaves out one the reader can't see.
+   */
+  readonly teams?:
+    | {
+        readonly org: { readonly id: number; readonly login: string };
+        readonly named: (teamId: number) => Team | undefined;
+      }
+    | undefined;
 }
 
 /** Pulls.ReviewVal. */
@@ -118,6 +181,7 @@ export interface ReviewFacts {
   readonly body: string;
   readonly commitOid: string;
   readonly submittedAt: number | null;
+  readonly reach?: readonly ReachFacts[] | undefined;
 }
 
 export type DiffSide = "LEFT" | "RIGHT";
@@ -143,6 +207,7 @@ export interface ReviewCommentFacts {
   readonly reactions: ReactionCountsFacts;
   readonly createdAt: number;
   readonly updatedAt: number | null;
+  readonly reach?: readonly ReachFacts[] | undefined;
 }
 
 /** Pulls.ReviewThreadVal. */
@@ -183,17 +248,53 @@ function branchRepo(
   };
 }
 
+/** A side in this repository, as a webhook's pull has it. */
+const wholeSide = (
+  s: PullShaping,
+  whole: NonNullable<PullShaping["whole"]>,
+  ref: string,
+  sha: string,
+) => ({
+  label: `${s.repo.owner}:${ref}`,
+  ref,
+  sha,
+  user: person(s, whole.ownerId),
+  repo: whole.repository,
+});
+
+/** The base side, always this repository's. */
+const baseShape = (s: PullShaping, p: PullFacts) => {
+  const ref = short(p.base.ref);
+  return s.whole === undefined
+    ? {
+        label: ref,
+        ref,
+        sha: p.base.oid,
+        user: null,
+        repo: branchRepo(s.origin, s.repo, s.private ?? true, false),
+      }
+    : wholeSide(s, s.whole, ref, p.base.oid);
+};
+
+/** A resource's links, as GitHub's `_links` writes them. */
+const links = <K extends string>(to: Readonly<Record<K, string>>) =>
+  Object.fromEntries(
+    Object.entries<string>(to).map(([k, href]) => [k, { href }]),
+  );
+
 /** The head side: this repository's branch, or a fork's (repo null once the fork is gone). */
 function headShape(s: PullShaping, p: PullFacts) {
   const ref = short(p.head.ref);
   if (p.head.repoId === s.repo.id)
-    return {
-      label: ref,
-      ref,
-      sha: p.head.oid,
-      user: actor(s, p.issue.author),
-      repo: branchRepo(s.origin, s.repo, s.private ?? true, false),
-    };
+    return s.whole === undefined
+      ? {
+          label: ref,
+          ref,
+          sha: p.head.oid,
+          user: actor(s, p.issue.author),
+          repo: branchRepo(s.origin, s.repo, s.private ?? true, false),
+        }
+      : wholeSide(s, s.whole, ref, p.head.oid);
   const fork = s.forks(p.head.repoId);
   if (fork === undefined) {
     if (p.head.goneAt === null)
@@ -208,13 +309,49 @@ function headShape(s: PullShaping, p: PullFacts) {
     sha: p.head.oid,
     user: person(s, fork.ownerId),
     repo:
-      p.head.goneAt === null
-        ? branchRepo(s.origin, fork, fork.private ?? true, true)
-        : null,
+      p.head.goneAt !== null
+        ? null
+        : s.whole === undefined
+          ? branchRepo(s.origin, fork, fork.private ?? true, true)
+          : s.whole.fork(fork),
   };
 }
 
-/** GitHub's merge queue entry state, from Repo's. */
+/** A merge queue entry (GitHub's MergeQueueEntry, in REST): on a pull, and in its base's queue. */
+export function queueEntryShape(s: Shaping, e: QueueEntryFacts) {
+  return {
+    pull_number: e.number,
+    position: e.position,
+    state: e.state,
+    enqueuer: actor(s, e.enqueuer),
+    jump: e.jump,
+    enqueued_at: iso(e.enqueuedAt),
+    base_ref: short(e.base),
+    head_sha: e.head,
+    // The group: what will land, on its temporary branch, and what it was built on.
+    merge_group:
+      e.group === null
+        ? null
+        : {
+            head_sha: e.group.head,
+            head_ref: e.group.ref,
+            base_sha: e.group.base,
+          },
+    // The required checks at the group's head, as the queue weighs them.
+    checks:
+      e.checks === null
+        ? null
+        : {
+            state: e.checks.state,
+            contexts: e.checks.contexts.map((c) => ({
+              name: c.context,
+              state: c.state,
+            })),
+          },
+  };
+}
+
+/** GitHub's merge queue entry state on a list's row, from Repo's. */
 const entryState = (state: "queued" | "building" | "landing" | "failed") =>
   state === "failed"
     ? "UNMERGEABLE"
@@ -222,13 +359,48 @@ const entryState = (state: "queued" | "building" | "landing" | "failed") =>
       ? "LOCKED"
       : "QUEUED";
 
-export function pullShape(s: PullShaping, p: PullFacts) {
+/**
+ * The pull's review state as docs/api/pulls.md has it: merged and closed first, then the reviews'
+ * outcome (changes requested reads "rejected"), otherwise open.
+ */
+function reviewStateOf(
+  p: PullFacts,
+): "open" | "approved" | "rejected" | "merged" | "closed" {
+  if (p.merged !== null) return "merged";
+  if (p.issue.state === "closed") return "closed";
+  if (p.reviewState === "approved") return "approved";
+  if (p.reviewState === "changes_requested") return "rejected";
+  return "open";
+}
+
+/** Merge.Gate, as the caller meets it: what blocks the merge, and GitHub's mergeable_state. */
+export interface GateFacts {
+  readonly blockers: readonly {
+    readonly rule: string;
+    readonly reason: string;
+    readonly hint: string;
+    /** pull: blocks everyone; you: only this caller. */
+    readonly scope: "pull" | "you";
+  }[];
+  readonly mergeableState: string;
+}
+
+/**
+ * GitHub's pull request. `gate`: what the base's protection says to this caller, on a read of one
+ * open pull (null: not asked, and mergeable_state says only what the pull itself does).
+ */
+export function pullShape(
+  s: PullShaping,
+  p: PullFacts,
+  gate: GateFacts | null = null,
+) {
   const i = p.issue;
   const api = repoApiUrl(s.origin, s.repo);
   const page = repoPageUrl(s.origin, s.repo);
   const url = `${api}/pulls/${p.number}`;
   const assignees = i.assignees.map((id) => person(s, id));
   const merged = p.merged !== null;
+  const open = !merged && i.state === "open" ? gate : null;
   return {
     url,
     id: p.number,
@@ -241,6 +413,7 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     review_comments_url: `${url}/comments`,
     review_comment_url: `${api}/pulls/comments{/number}`,
     comments_url: `${api}/issues/${p.number}/comments`,
+    statuses_url: `${api}/statuses/${p.head.oid}`,
     number: p.number,
     state: i.state,
     locked: i.locked,
@@ -258,15 +431,24 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     assignee: assignees[0] ?? null,
     assignees,
     requested_reviewers: p.requestedReviewers.map((id) => person(s, id)),
-    requested_teams: [],
+    requested_teams: (p.requestedTeams ?? []).flatMap((id) => {
+      const t = s.teams?.named(id);
+      return t === undefined || s.teams === undefined
+        ? []
+        : [teamShape(s.origin, s.teams.org, t)];
+    }),
     head: headShape(s, p),
-    base: {
-      label: short(p.base.ref),
-      ref: short(p.base.ref),
-      sha: p.base.oid,
-      user: null,
-      repo: branchRepo(s.origin, s.repo, s.private ?? true, false),
-    },
+    base: baseShape(s, p),
+    _links: links({
+      self: url,
+      html: `${page}/pull/${p.number}`,
+      issue: `${api}/issues/${p.number}`,
+      comments: `${api}/issues/${p.number}/comments`,
+      review_comments: `${url}/comments`,
+      review_comment: `${api}/pulls/comments{/number}`,
+      commits: `${url}/commits`,
+      statuses: `${api}/statuses/${p.head.oid}`,
+    }),
     author_association: ASSOCIATION[p.authorRelation],
     draft: p.draft,
     merged,
@@ -278,23 +460,35 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     rebaseable: null,
     mergeable_state: merged
       ? "unknown"
-      : p.draft
-        ? "draft"
-        : p.mergeable === "conflicting"
-          ? "dirty"
-          : p.mergeable,
+      : open !== null
+        ? open.mergeableState
+        : p.draft
+          ? "draft"
+          : p.mergeable === "conflicting"
+            ? "dirty"
+            : p.mergeable,
     merged_by: p.merged === null ? null : actor(s, p.merged.by),
     comments: i.comments,
     review_comments: p.reviewComments,
     maintainer_can_modify: false,
     commits: p.commits,
-    additions: null,
-    deletions: null,
-    changed_files: null,
+    additions: p.additions,
+    deletions: p.deletions,
+    changed_files: p.changedFiles,
     // Ours: the reviews' outcome so far, the ref git fetches the head from, how it merged, and
     // whose move it is.
-    review_state: p.reviewState,
+    review_state: reviewStateOf(p),
     source: `refs/pull/${p.number}/head`,
+    ...(open === null
+      ? {}
+      : {
+          merge_blockers: open.blockers.map((b) => ({
+            rule: b.rule,
+            reason: b.reason,
+            hint: b.hint,
+            scope: b.scope,
+          })),
+        }),
     merge_method: p.merged?.method ?? null,
     waiting_on: {
       kind: p.waitingOn.kind,
@@ -333,31 +527,36 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     merge_queue_entry:
       p.queue === null || merged
         ? null
-        : {
-            pull_number: p.number,
-            position: p.queue.position,
-            state: entryState(p.queue.state),
-            enqueued_at: iso(p.queue.enqueuedAt),
-            base_ref: short(p.base.ref),
-            head_sha: p.head.oid,
-          },
+        : p.queueEntry !== null
+          ? queueEntryShape(s, p.queueEntry)
+          : {
+              pull_number: p.number,
+              position: p.queue.position,
+              state: entryState(p.queue.state),
+              enqueued_at: iso(p.queue.enqueuedAt),
+              base_ref: short(p.base.ref),
+              head_sha: p.head.oid,
+            },
   };
 }
 
 export function reviewShape(s: Shaping, v: ReviewFacts) {
   const api = repoApiUrl(s.origin, s.repo);
+  const html = `${repoPageUrl(s.origin, s.repo)}/pull/${v.pull}#pullrequestreview-${v.reviewId}`;
   return {
     id: v.reviewId,
     node_id: nodeId("PullRequestReview", s.repo, v.reviewId),
     user: actor(s, v.author),
     body: v.body,
     state: v.state,
-    html_url: `${repoPageUrl(s.origin, s.repo)}/pull/${v.pull}#pullrequestreview-${v.reviewId}`,
+    html_url: html,
     pull_request_url: `${api}/pulls/${v.pull}`,
+    _links: links({ html, pull_request: `${api}/pulls/${v.pull}` }),
     author_association: "COLLABORATOR",
     // A pending review hasn't been submitted (GitHub leaves submitted_at out).
     ...(v.state === "PENDING" ? {} : { submitted_at: iso(v.submittedAt) }),
     commit_id: v.commitOid,
+    ...reachShape(s, v.reach),
   };
 }
 
@@ -372,6 +571,7 @@ export function reviewCommentShape(
 ) {
   const api = repoApiUrl(s.origin, s.repo);
   const url = `${api}/pulls/comments/${m.commentId}`;
+  const html = `${repoPageUrl(s.origin, s.repo)}/pull/${m.pull}#discussion_r${m.commentId}`;
   return {
     url,
     id: m.commentId,
@@ -385,8 +585,13 @@ export function reviewCommentShape(
     body: m.body,
     created_at: iso(m.createdAt),
     updated_at: iso(m.updatedAt ?? m.createdAt),
-    html_url: `${repoPageUrl(s.origin, s.repo)}/pull/${m.pull}#discussion_r${m.commentId}`,
+    html_url: html,
     pull_request_url: `${api}/pulls/${m.pull}`,
+    _links: links({
+      self: url,
+      html,
+      pull_request: `${api}/pulls/${m.pull}`,
+    }),
     author_association: "COLLABORATOR",
     ...(m.inReplyTo === null ? {} : { in_reply_to_id: m.inReplyTo }),
     start_line: m.startLine,
@@ -400,6 +605,7 @@ export function reviewCommentShape(
     // Ours: the thread this comment is in (its root's id), and whether it's resolved.
     thread_id: m.inReplyTo ?? m.commentId,
     ...(resolved === undefined ? {} : { thread_resolved: resolved }),
+    ...reachShape(s, m.reach),
   };
 }
 

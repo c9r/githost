@@ -4,6 +4,7 @@
  * by the engine after ref updates, read in one bounded request.
  */
 import type { ReachMark } from "./reach";
+import { issueSlug } from "@githost/lib/record-page";
 import { ApiError, type Api } from "./api";
 import { repoPath } from "./format";
 
@@ -33,7 +34,10 @@ export type RecordPlan = { path: string; heading: string };
 /** A project: any directory holding a `status:` or `plan:` file. The root's path and name are "". */
 export type RecordProject = {
   path: string;
+  /** Its folder's name (`coast-path`). */
   name: string;
+  /** The name it was started with ("Coast path"), when its status heading is that; else null. */
+  title: string | null;
   /** The nearest project above ("" at the top); null for the root. */
   parent: string | null;
   status_path: string | null;
@@ -71,14 +75,6 @@ export type RecordNote = {
   heading: string;
   last: Commit;
 };
-export type RecordForYou = {
-  path: string;
-  branch: string;
-  project: string | null;
-  line: number;
-  text: string;
-  last: Commit | null;
-};
 export type RecordBranch = {
   name: string;
   sha: string;
@@ -95,58 +91,13 @@ export type RecordBranch = {
  */
 export type RecordActivity = Commit & { branch: string; project: string };
 
-/** Who decided: the commit that set `decided`, and who pushed it as githost saw it (docs/api/record.md "Decisions"). */
-export type DecidedBy = {
-  sha: string;
-  at: string;
-  author: Who;
-  /** `at`: when it was pushed, where that's known (null from repo, which keeps who, not when). */
-  pusher: { login: string; kind: string; at: string | null } | null;
-};
-/** A commit's author as the record reads it: the claimed login (null when the email claims none), and who pushed it when that was someone else. */
-export type DecisionAuthor = {
-  login: string | null;
-  name: string;
-  at: string;
-  pushed_by: string | null;
-};
-/** A decision file (docs/api/record.md "Decisions"): open while `decided` is null. */
-export type Decision = {
-  path: string;
-  project: string;
-  title: string;
-  options: string[];
-  recommend: string | null;
-  for: string[];
-  decided: string | null;
-  reported: boolean;
-  /** Null where repo's index doesn't know the commit that last changed it. */
-  updated: string | null;
-  /** Null while open, or when the engine's walks didn't reach the deciding commit (`known` false). */
-  decided_by: DecidedBy | null;
-  known: boolean;
-  /** The author of the commit that added the file. */
-  asked_by: DecisionAuthor | null;
-  /** The newest commit that grew "## Feedback", by someone other than the asker, while it's open; the asker's next change clears it. */
-  feedback: DecisionAuthor | null;
-};
-/** A folder's README.md, describing an issue or decision folder (never a card or a decision). */
+/** A folder's README.md, describing an issue folder (never a card). */
 export type Description = {
   path: string;
   markdown: string;
   truncated: boolean;
   /** The branch it was read from; null: the default branch. */
   branch: string | null;
-};
-/** On the record summary's pages; null without `decisions:` in .githost/config. */
-export type Decisions = {
-  open: Decision[];
-  open_total: number;
-  /** Of the open ones, those asking this viewer. */
-  for_you: Decision[];
-  decided: Decision[];
-  /** The page's decision folder's README. */
-  description: Description | null;
 };
 /** An issue file on a board (docs/api/record.md "Board"). */
 export type Card = {
@@ -160,8 +111,10 @@ export type Card = {
   /** As written; ordered as a number. */
   rank: string | null;
   assignees: string[];
-  /** Each assignee (as written) and their last ref update in this repository (ISO 8601); null: none. */
-  assignees_active: { [login: string]: string | null };
+  /** The account each assignee is, as the page names them; undefined: the directory knows none. */
+  assignee_accounts?: {
+    [name: string]: { login: string; kind: "user" | "agent" } | undefined;
+  };
   labels: string[];
   /** When the file last changed (its newest commit); null when unknown. */
   updated: string | null;
@@ -175,10 +128,14 @@ export type Card = {
   children: { total: number; closed: number; late: number } | null;
   /** The date it's needed by (YYYY-MM-DD); null without one. */
   due: string | null;
+  /** When the work starts (YYYY-MM-DD); null without one. Absent from older reads. */
+  start?: string | null;
   /** Open, and its date has passed. */
   past_due: boolean;
   /** May the viewer's path grants write its file? True without any: the Move menu shows only where it is. */
   movable: boolean;
+  /** Why not, as a sentence, where the viewer writes here but not to this card's file; null otherwise. */
+  held: string | null;
   /** Its own project's schema when a project below the page has one: the keys and states it's placed and moved by. Null: the page's. */
   schema: {
     project: string;
@@ -207,12 +164,12 @@ export type Board = {
   built_from: string | null;
   /** "No state" (value null) first when any card lacks the key, then the listed columns, then others in use. At most 50 cards each; `count` is the column's size. */
   /** `unlisted`: a state set that no schema here lists, a column of its own before the closed one. */
-  columns: {
+  columns: ({
     value: string | null;
     count: number;
     cards: Card[];
     unlisted: boolean;
-  }[];
+  } & ColumnDetails)[];
   /** The page's issue folder's README. */
   description: Description | null;
 };
@@ -224,6 +181,24 @@ export type ConversationWho = {
   kind: "user" | "agent" | null;
   /** Who pushed the commit, when that isn't the author and githost saw the push. */
   pushed_by: string | null;
+};
+/** The colors a column can be (docs/api/issues.md "Column details"): identities, never statuses. */
+export const COLUMN_COLORS = [
+  "gray",
+  "blue",
+  "green",
+  "yellow",
+  "orange",
+  "red",
+  "pink",
+  "purple",
+] as const;
+export type ColumnColor = (typeof COLUMN_COLORS)[number];
+/** What a column says besides its name: the page's schema's `x-columns`, null for the others. */
+export type ColumnDetails = {
+  color: ColumnColor | null;
+  description: string | null;
+  limit: number | null;
 };
 /** A board's columns changed: the schema file written, the columns now, the issues moved, the commit. */
 export type ColumnChange = {
@@ -283,6 +258,8 @@ export type FileConversation = {
     created: string | null;
     updated: string;
     comments: number;
+    /** Its number in the repository's one sequence, as a numbered issue's; null before the index gives it one. */
+    number: number | null;
     path: string | null;
     project: string | null;
     branch: string | null;
@@ -336,9 +313,17 @@ export type FileConversation = {
 };
 const segs = (path: string) =>
   path.split("/").map(encodeURIComponent).join("/");
-/** An issue file's page, under Issues at the file's own path: /<owner>/<repo>/issues/<path>.md. */
-export const issueFilePath = (repo: string, path: string) =>
-  `${repoPath(repo)}/issues/${segs(path)}`;
+/** A board card's path for a numbered issue, `#12` (the record's board), else null for an issue file. */
+export const numberedOf = (path: string): number | null =>
+  /^#\d+$/.test(path) ? Number(path.slice(1)) : null;
+/**
+ * An issue's page from a card's path: an issue file's under Issues at its own path, less a root
+ * issues/ folder (/<owner>/<repo>/issues/<path>.md), a numbered issue's (`#12`) at its number.
+ */
+export const issueFilePath = (repo: string, path: string) => {
+  const n = numberedOf(path);
+  return `${repoPath(repo)}/issues/${n === null ? segs(issueSlug(path)) : String(n)}`;
+};
 /** A project's own folder name is a page's word (`board`, `overview`): its pages take the word after it too. */
 const reserved = (project: string) => /(^|\/)(board|overview)$/.test(project);
 /**
@@ -351,21 +336,6 @@ export const boardPath = (repo: string, project = "") =>
     : `${repoPath(repo)}/projects/${segs(project)}${reserved(project) ? "/board" : ""}`;
 /** The Projects tab: every project's board. */
 export const projectsPath = (repo: string) => `${repoPath(repo)}/projects`;
-/** GET /api/repos/:repo/decisions/<path>. */
-export type DecisionPage = Decision & {
-  /** The file's blob: the `base` of the commit that decides. */
-  oid: string;
-  body: string;
-  body_truncated: boolean;
-  built_from: string | null;
-  viewer: {
-    can_decide: boolean;
-    reason: "not_asked" | "no_write" | null;
-  };
-};
-/** A decision's page: /<owner>/<repo>/decisions/<path>. */
-export const decisionPath = (repo: string, path: string) =>
-  `${repoPath(repo)}/decisions/${path.split("/").map(encodeURIComponent).join("/")}`;
 /** The record summary of the root (`GET …/record`) or of a project (`?project=<path>`): docs/api/record.md "The record summary". */
 export type Record = {
   config: Config;
@@ -391,10 +361,8 @@ export type Record = {
   branches_truncated: boolean;
   notes: RecordNote[];
   activity: RecordActivity[];
-  for_you: RecordForYou[];
-  decisions: Decisions | null;
   /** Open issues assigned to this viewer, here and below; null without `issues:` in .githost/config. */
-  issues: { for_you: Card[] } | null;
+  issues: { assigned: Card[] } | null;
 };
 
 /** Whether a repository holds any project: a status or plan file at its root or in a folder. Every

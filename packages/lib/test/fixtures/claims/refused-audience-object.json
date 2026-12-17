@@ -3,7 +3,7 @@
   "description": "A principal's seal addressed to an object (r7), as the HMAC version did: aud names Workers",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiazIiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJncmFudFZlcnNpb24iOm51bGwsImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.wiqC4UyxgNJesV9iH90qspqoz0CKxq6t2fKUt2wUkcbq6UnT3pu_VpQCMfvLoFxZ_rEb6xw3nXkiI6_RY7yvAA"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicjciXSwiZXhwIjoxODAwMDAwMDYwMDAwLCJpc3MiOiJhdXRoIiwia2lkIjoiazIiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiY2hhaW4iOltdLCJjcmVkZW50aWFsIjp7ImtpbmQiOiJzaWduZWQtaW4ifSwiZ3JhbnRWZXJzaW9uIjpudWxsLCJpZCI6MSwia2luZCI6InVzZXIiLCJsb2dpbiI6InJvb3QiLCJvd25lciI6bnVsbCwic2Vzc2lvbiI6bnVsbCwidG9rZW4iOm51bGx9LCJ2IjoyfQ.nb_lA2TPVWwJoqDxWOcCMzg_8MfRfHtzJ3E6d9765RDczU32rzk6pKJiNtnoLwWaJD-OwpbudCATLeOyuezBDg"
   },
   "expect": {
     "outcome": "refused",

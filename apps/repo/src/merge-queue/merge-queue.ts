@@ -22,6 +22,8 @@ interface Entry {
   readonly head: Repo.Oid;
   readonly state: EntryState;
   readonly enqueuer: Repo.Actor;
+  /** The act that entered it: its group is built and landed within what that could do. */
+  readonly by: Acts.Val;
   readonly jump: boolean;
   readonly enqueuedAt: Repo.Millis;
   readonly gen: number;
@@ -109,6 +111,10 @@ interface HeadPush {
   readonly before: Repo.Oid;
   readonly after: Repo.Oid;
   readonly forced: boolean;
+  /** One commit that changes no code (Refs.Write.standsFor): the pulls follow it, and nothing starts over. */
+  readonly quiet?: boolean | undefined;
+  /** The push's act. */
+  readonly act: Acts.Def;
 }
 
 export type {

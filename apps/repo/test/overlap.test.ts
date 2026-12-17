@@ -70,7 +70,11 @@ function push(
     RefsOps.apply(
       access,
       [{ name: ref, old, new: next, forced, changed: what }],
-      { by, kind: "user", reason: "push", session: null, chain: [] },
+      {
+        act: actBy(by),
+        reason: "push",
+        session: null,
+      },
       T0,
       true,
     ),
@@ -153,11 +157,13 @@ function seedMain(access: Repo.ContextAccess): void {
 }
 
 describe("overlap: the index", () => {
-  it("takes branches other than the default and the merge queue's, and pull heads; a delete forgets", async () => {
+  it("takes branches other than the default, the merge queue's and saved work (ended/), and pull heads; a delete forgets", async () => {
     await withCollab(async (access) => {
       seedMain(access);
       push(access, agent, "main", B, changed("x.ts"));
       push(access, agent, "gh-readonly-queue/main/pr-1", B, changed("x.ts"));
+      // A stopped agent's saved work is a copy, not work going on.
+      push(access, agent, "ended/a1/20261216T1200Z", B, changed("x.ts"));
       expect(queued(access).filter((m) => m.type === "overlap/fold")).toEqual(
         [],
       );
@@ -280,7 +286,128 @@ describe("overlap: notices", () => {
   });
 });
 
+describe("overlap: the work on a push's paths (a push hook's e.work, program #360)", () => {
+  it("a push to main hears the pull requests into it; another branch, not its own line of work; never the pusher's own", async () => {
+    await withCollab(async (access) => {
+      seedMain(access);
+      push(access, agent2, "base-work", B, changed("lib.ts", "b.ts"));
+      push(access, agent, "on-top", C, changed("lib.ts"));
+      const n = openPull(access, "on-top", C, "base-work", B);
+      push(access, person, "into-main", D, changed("lib.ts", "x.ts"));
+      const m = openPull(access, "into-main", D);
+      await foldAll(access);
+      const seen = (ref: string, by: By | null) =>
+        OverlapOps.workOn(
+          access.context,
+          ref,
+          ["lib.ts", "b.ts"],
+          by,
+          20,
+          T0 + 1,
+        )
+          .groups.map(
+            (g) => `${String(g.branch)} ${String(g.pull)} ${g.paths.join(",")}`,
+          )
+          .toSorted((a, b) => a.localeCompare(b));
+      // main: every piece of work on its paths, the pull requests into it included.
+      expect(seen(HEADS + "main", null)).toEqual([
+        "base-work null b.ts,lib.ts",
+        `into-main ${String(m)} lib.ts`,
+        `on-top ${String(n)} lib.ts`,
+      ]);
+      // base-work: on-top builds on it, so it's one line of work, not other work.
+      expect(seen(HEADS + "base-work", agent2)).toEqual([
+        `into-main ${String(m)} lib.ts`,
+      ]);
+      // AGENT pushing main: its own branch is left out.
+      expect(seen(HEADS + "main", agent)).toEqual([
+        "base-work null b.ts,lib.ts",
+        `into-main ${String(m)} lib.ts`,
+      ]);
+      // At most `refs`, and `more` says there was more.
+      const one = OverlapOps.workOn(
+        access.context,
+        HEADS + "main",
+        ["lib.ts"],
+        null,
+        1,
+        T0 + 1,
+      );
+      expect([one.groups.length, one.more]).toEqual([1, true]);
+      // What's left out isn't more: base-work's push hears one, and nothing past it.
+      const own = OverlapOps.workOn(
+        access.context,
+        HEADS + "base-work",
+        ["lib.ts"],
+        agent2,
+        1,
+        T0 + 1,
+      );
+      expect([own.groups.length, own.more]).toEqual([1, false]);
+      // A week on, a branch with no open pull request is no longer open work; pull requests still are.
+      const later = OverlapOps.workOn(
+        access.context,
+        HEADS + "main",
+        ["lib.ts", "b.ts"],
+        null,
+        20,
+        T0 + Overlap.OPEN_MS + 1,
+      );
+      expect(
+        later.groups
+          .map((g) => String(g.branch))
+          .toSorted((a, b) => a.localeCompare(b)),
+      ).toEqual(["into-main", "on-top"]);
+    });
+  });
+});
+
 describe("overlap: pull requests", () => {
+  it("credits a branch to its pusher, not to who opened its pull request, when merge/compute measures it first", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      const access: Repo.ContextAccess = {
+        ...plain,
+        context: {
+          ...plain.context,
+          ports: {
+            ...plain.context.ports,
+            engine: engineAnswering(
+              {
+                ok: true,
+                value: {
+                  merge: { state: "clean", conflicts: [], conflictsTotal: 0 },
+                  squash: { state: "clean", conflicts: [], conflictsTotal: 0 },
+                  rebase: { state: "clean", conflicts: [], conflictsTotal: 0 },
+                  paths: { paths: ["page.ts"], truncated: false },
+                },
+              },
+              calls,
+            ),
+          },
+        },
+      };
+      seedMain(access);
+      // agent2 pushes the branch; AGENT (its lead, say) opens the pull request, measured before the
+      // push has folded.
+      push(access, agent2, "page", B, changed("page.ts"));
+      const n = openPull(access, "page", B);
+      await MergeActor.receive(
+        { context: access.context },
+        { type: "merge/compute", number: n },
+      );
+      await foldAll(access);
+      expect(
+        access.context.sql
+          .exec<{ agentId: number }>(
+            "SELECT DISTINCT agent_id AS agentId FROM branch_paths WHERE ref = ?",
+            HEADS + "page",
+          )
+          .toArray(),
+      ).toEqual([{ agentId: AGENT2 }]);
+    });
+  });
+
   it("merge/compute's measured paths replace the head's rows (+0 calls); a push of that commit adds nothing else", async () => {
     const calls: EngineCall[] = [];
     await withCollab(async (plain) => {
@@ -308,13 +435,15 @@ describe("overlap: pull requests", () => {
       seedMain(access);
       push(access, agent, "feature", B, changed("kept.ts", "merged-in.ts"));
       await foldAll(access);
+      // The new branch's own measure.
+      expect(calls).toHaveLength(1);
       const n = openPull(access, "feature", B);
       await MergeActor.receive(
         { context: access.context },
         { type: "merge/compute", number: n },
       );
-      expect(calls).toHaveLength(1);
-      expect(calls[0]?.params).toMatchObject({ paths: Overlap.REF_PATHS });
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.params).toMatchObject({ paths: Overlap.REF_PATHS });
       expect(rowsOf(access, "feature")).toEqual(["kept.ts", "new.ts"]);
       // The measured commit's push, folded late, keeps to the measure.
       push(access, agent, "feature", B, changed("merged-in.ts", "kept.ts"));
@@ -491,6 +620,131 @@ describe("overlap: review round 1", () => {
         paths: Overlap.REF_PATHS,
       });
       expect(rowsOf(access, "feature")).toEqual(["kept.ts", "new.ts"]);
+    });
+  });
+
+  it("a branch's push is measured from its merge base: an older start, or a merge of the default branch, adds none of its paths", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      // Started from an older commit: the push's paths against main's tip hold what main changed
+      // since; the measure (merge base..tip) holds the branch's own.
+      const access = measuring(plain, ["own.ts"], calls);
+      push(access, agent, "feature", B, changed("own.ts", "mains-since.ts"));
+      await foldAll(access);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.params).toMatchObject({ ours: A, theirs: B });
+      expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
+      // It merges main in, and main moves on: the push's paths hold main's, the measure doesn't.
+      push(access, agent, "feature", C, changed("mains-merged.ts"));
+      await foldAll(access);
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.params).toMatchObject({ ours: A, theirs: C });
+      expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
+      // Main changes the merged-in file again, and the branch pushes on: it doesn't stick.
+      access.context.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+        B,
+      );
+      push(access, agent, "feature", D, changed("mains-merged.ts", "own.ts"));
+      await foldAll(access);
+      expect(calls[2]?.params).toMatchObject({ ours: B, theirs: D });
+      expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
+    });
+  });
+
+  it("a measured push makes its paths its pusher's: whoever set the branch up isn't told of overlaps on others' work", async () => {
+    const calls: EngineCall[] = [];
+    const agent3: By = { accountId: 66, ownerId: PERSON };
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      const access = measuring(plain, ["shared.ts"], calls);
+      // The agent sets the branch up; agent2 takes it on, pushing the same file.
+      push(access, agent, "page", B, changed("shared.ts"));
+      await foldAll(access);
+      push(access, agent2, "page", C, changed("shared.ts"));
+      await foldAll(access);
+      const before = notices(access, AGENT).length;
+      // Another agent's branch changes it too: agent2 hears, the one who set it up doesn't.
+      push(access, agent3, "feed", D, changed("shared.ts"));
+      await foldAll(access);
+      expect(calls).toHaveLength(3);
+      expect(notices(access, AGENT)).toHaveLength(before);
+      expect(
+        notices(access, AGENT2).map((d) => d.subject.title),
+      ).toContainEqual("shared.ts also changed on feed");
+    });
+  });
+
+  it("tells of open work only: a branch with no push for a week is left out, unless its pull request is open", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      const access = measuring(plain, ["shared.ts"], calls);
+      push(access, agent, "old", B, changed("shared.ts"));
+      await foldAll(access);
+      // Left behind: its last push was eight days before this one.
+      const leftBehind = () =>
+        access.context.sql.exec(
+          "UPDATE branch_paths SET last_push_at = ? WHERE ref = ?",
+          T0 - 8 * 86_400_000,
+          HEADS + "old",
+        );
+      leftBehind();
+      push(access, agent2, "new", C, changed("shared.ts"));
+      await foldAll(access);
+      expect(notices(access, AGENT)).toEqual([]);
+      expect(notices(access, AGENT2)).toEqual([]);
+      // With its pull request open it's open work, however old its last push.
+      openPull(access, "old", B);
+      leftBehind();
+      push(access, agent2, "newer", D, changed("shared.ts"));
+      await foldAll(access);
+      expect(notices(access, AGENT).map((d) => d.subject.title)).toEqual([
+        "shared.ts also changed on newer",
+      ]);
+    });
+  });
+
+  it("never tells of saved work (ended/), even indexed before it was left out and pushed a moment ago", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      const access = measuring(plain, ["shared.ts"], calls);
+      const saved = HEADS + "ended/a1/20261216T1200Z";
+      access.context.sql.exec(
+        "INSERT INTO refs (name, oid) VALUES (?, ?)",
+        saved,
+        B,
+      );
+      access.context.sql.exec(
+        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'shared.ts', ?, NULL, ?)",
+        saved,
+        AGENT,
+        T0,
+      );
+      push(access, agent2, "new", C, changed("shared.ts"));
+      await foldAll(access);
+      expect(notices(access, AGENT)).toEqual([]);
+      expect(notices(access, AGENT2)).toEqual([]);
+    });
+  });
+
+  it("a stacked branch is measured against its pull request's base", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      plain.context.sql.exec(
+        "INSERT INTO refs (name, oid) VALUES ('refs/heads/stable', ?)",
+        D,
+      );
+      const access = measuring(plain, ["own.ts"], calls);
+      push(access, agent, "feature", B, changed("own.ts", "stables.ts"));
+      await foldAll(access);
+      openPull(access, "feature", B, "stable", D);
+      push(access, agent, "feature", C, changed("next.ts", "stables.ts"));
+      await foldAll(access);
+      expect(calls.at(-1)?.params).toMatchObject({ ours: D, theirs: C });
     });
   });
 
@@ -699,16 +953,31 @@ describe("overlap: the built-in watch (the gateway's WATCHED)", () => {
       push(access, person, "main", B, changed("README.md"));
       await foldAll(access);
       // AGENTS.md and CODEOWNERS, by AGENT: AGENT2 hears, AGENT (the pusher) and people don't.
-      push(access, agent, "main", C, changed("AGENTS.md", "CODEOWNERS", "src/x.ts"));
+      push(
+        access,
+        agent,
+        "main",
+        C,
+        changed("AGENTS.md", "CODEOWNERS", "src/x.ts"),
+      );
       await foldAll(access);
       const told = notices(access, AGENT2).slice(wasAgent2);
-      expect(told.map((d) => [d.subject.title, d.subject.url, d.actor?.accountId])).toEqual([
-        ["AGENTS.md, CODEOWNERS changed on main (" + C.slice(0, 7) + ")", "/repos/1001/commits/" + C, AGENT],
+      expect(
+        told.map((d) => [d.subject.title, d.subject.url, d.actor?.accountId]),
+      ).toEqual([
+        [
+          "AGENTS.md, CODEOWNERS changed on main (" + C.slice(0, 7) + ")",
+          "/repos/1001/commits/" + C,
+          AGENT,
+        ],
       ]);
       expect([before(AGENT), before(OTHER)]).toEqual([wasAgent, wasOther]);
 
       // More agents than a page: each is told once, over steps of at most WATCH_PAGE.
-      const many = Array.from({ length: Overlap.WATCH_PAGE + 5 }, (_, i) => 1000 + i);
+      const many = Array.from(
+        { length: Overlap.WATCH_PAGE + 5 },
+        (_, i) => 1000 + i,
+      );
       access.context.storage.transactionSync(() => {
         for (const id of many)
           sql.exec(
@@ -723,9 +992,51 @@ describe("overlap: the built-in watch (the gateway's WATCHED)", () => {
       let steps = 0;
       while (await OverlapOps.foldStep(access, T0 + 2)) steps += 1;
       expect(steps).toBeGreaterThanOrEqual(1);
-      expect(many.map((id) => notices(access, id).length)).toEqual(many.map(() => 1));
+      expect(many.map((id) => notices(access, id).length)).toEqual(
+        many.map(() => 1),
+      );
       expect(notices(access, AGENT).length - wasAgent).toBe(1);
       expect(sql.exec("SELECT seq FROM overlap_pending").toArray()).toEqual([]);
+    });
+  });
+});
+
+describe("overlap: a merged pull request changes the watched files", () => {
+  it("tells agents with open work of the files it changed on the default branch, and of none on another", async () => {
+    await withCollab(async (access) => {
+      const merge = (number: number, oid: string): void =>
+        access.context.storage.transactionSync(() =>
+          PullsOps.recordMerged(
+            access,
+            acting(OTHER, "admin"),
+            number,
+            {
+              at: T0 + 2,
+              by: person,
+              oid,
+              method: "merge",
+            },
+            null,
+          ),
+        );
+      seedMain(access);
+      push(access, agent2, "nav", C, changed("src/nav.ts"));
+      push(access, agent, "guide", B, changed("AGENTS.md", "src/a.ts"));
+      push(access, agent, "onto-nav", D, changed("CLAUDE.md"));
+      const guide = openPull(access, "guide", B);
+      const onto = openPull(access, "onto-nav", D, "nav", C);
+      await foldAll(access);
+      const was = notices(access, AGENT2).length;
+      merge(onto, A);
+      await foldAll(access);
+      expect(notices(access, AGENT2)).toHaveLength(was);
+      merge(guide, D);
+      await foldAll(access);
+      expect(
+        notices(access, AGENT2)
+          .slice(was)
+          .map((n) => [n.subject.title, n.actor?.accountId]),
+      ).toEqual([["AGENTS.md changed on main (ddddddd)", OTHER]]);
     });
   });
 });

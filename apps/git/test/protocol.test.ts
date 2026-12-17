@@ -162,6 +162,14 @@ describe("refs", () => {
       pkts(lsRefsBody(["symrefs", "unborn"], refsUnborn.response)),
     ).toEqual(["0000"]);
   });
+
+  it("answers HEAD for `ref-prefix HEAD` alone, though the refs came narrowed to it (git fetch origin HEAD)", () => {
+    const r: RefsResult = { ...refsUploadV2.response, refs: [] };
+    expect(pkts(lsRefsBody(["symrefs", "ref-prefix HEAD"], r))).toEqual([
+      `${"2".repeat(40)} HEAD symref-target:refs/heads/main\n`,
+      "0000",
+    ]);
+  });
 });
 
 describe("fetch", () => {
@@ -232,6 +240,198 @@ describe("fetch", () => {
     );
     const [line] = pkts(out);
     expect(line).toMatch(/^ERR /);
+  });
+
+  it("says on band 3 why a pack broke after it started, so git names the cause", async () => {
+    const parts = fetchStream.response.map((l) =>
+      typeof l === "string" ? raw(l) : enc.encode(`${JSON.stringify(l)}\n`),
+    );
+    // The head, the pack's first bytes, then the connection drops: on a later read, as it does.
+    const sent = [...parts.slice(0, -1), PACK.subarray(0, 8)];
+    const broken = new ReadableStream<Uint8Array>({
+      pull(c) {
+        const next = sent.shift();
+        if (next === undefined) c.error(new Error("Network connection lost."));
+        else c.enqueue(next);
+      },
+    });
+    const out = await all(
+      renderFetch(new Framed(broken), {
+        v2: true,
+        caps: fetchStream.request.head.caps,
+        done: true,
+        max: 65515,
+      }),
+    );
+    expect(pkts(out, true).at(-1)).toBe(
+      "3|githost: the pack was cut short (Network connection lost.); fetch again\n",
+    );
+  });
+
+  it("says on band 3 that an answer which ends in the packfile section before its pack was cut short", async () => {
+    // The stream's head, then nothing: the object relaying it was reset before the pack began.
+    const head = fetchStream.response[0];
+    const ended = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(enc.encode(`${JSON.stringify(head)}\n`));
+        c.close();
+      },
+    });
+    const out = await all(
+      renderFetch(new Framed(ended), {
+        v2: true,
+        caps: fetchStream.request.head.caps,
+        done: true,
+        max: 65515,
+      }),
+    );
+    expect(pkts(out, true).at(-1)).toBe(
+      "3|githost: the pack was cut short (it ended before the pack); fetch again\n",
+    );
+  });
+
+  it("says in an ERR line that an answer broke before its packfile section began", async () => {
+    // A progress line, then the connection drops before the stream's head.
+    const sent = [
+      enc.encode(`${JSON.stringify({ progress: "Counting\n" })}\n`),
+    ];
+    const broken = new ReadableStream<Uint8Array>({
+      pull(c) {
+        const next = sent.shift();
+        if (next === undefined) c.error(new Error("Network connection lost."));
+        else c.enqueue(next);
+      },
+    });
+    const out = await all(
+      renderFetch(new Framed(broken), {
+        v2: true,
+        caps: fetchStream.request.head.caps,
+        done: true,
+        max: 65515,
+      }),
+    );
+    expect(pkts(out).at(-1)).toBe(
+      "ERR githost: the answer was cut short (Network connection lost.); fetch again\n",
+    );
+  });
+
+  it("says on band 3 an answer that broke after the engine's bytes, before its pack line", async () => {
+    // A flight's follow: the engine's lines opened the packfile section, its count went on band 2,
+    // then the build failed before the pack's first byte.
+    const sent = [
+      enc.encode(`${JSON.stringify({ engine: { bytes: 53, sideband: 2 } })}\n`),
+      raw("53 bytes"),
+      enc.encode(`${JSON.stringify({ progress: "Counting objects: 7\r" })}\n`),
+    ];
+    const broken = new ReadableStream<Uint8Array>({
+      pull(c) {
+        const next = sent.shift();
+        if (next === undefined)
+          c.error(new Error("the engine couldn't build the pack: out of disk"));
+        else c.enqueue(next);
+      },
+    });
+    const out = await all(
+      renderFetch(new Framed(broken), {
+        v2: false,
+        caps: fetchEngine.request.head.caps,
+        done: true,
+        max: 65515,
+      }),
+    );
+    const engine = raw("53 bytes");
+    expect(pkts(out.subarray(engine.length), true)).toEqual([
+      "2|Counting objects: 7\r",
+      "3|githost: the pack was cut short (the engine couldn't build the pack: out of disk); fetch again\n",
+    ]);
+  });
+
+  /** fetchStream's answer with the pack line saying `bytes`, then `pack` as its bytes, then a clean end. */
+  function counted(
+    bytes: number,
+    pack: Uint8Array,
+  ): ReadableStream<Uint8Array> {
+    const parts = fetchStream.response.map((l) =>
+      typeof l === "string"
+        ? raw(l)
+        : enc.encode(
+            `${JSON.stringify("pack" in l ? { pack: true, bytes } : l)}\n`,
+          ),
+    );
+    const sent = [...parts.slice(0, -1), pack];
+    return new ReadableStream<Uint8Array>({
+      pull(c) {
+        const next = sent.shift();
+        if (next === undefined) c.close();
+        else c.enqueue(next);
+      },
+    });
+  }
+
+  const v2Call = {
+    v2: true,
+    caps: fetchStream.request.head.caps,
+    done: true,
+    max: 65515,
+  };
+
+  it("says on band 3 that a pack which ends cleanly short of its length was cut short", async () => {
+    const out = await all(
+      renderFetch(
+        new Framed(counted(PACK.length, PACK.subarray(0, 8))),
+        v2Call,
+      ),
+    );
+    expect(pkts(out, true).at(-1)).toBe(
+      `3|githost: the pack was cut short (8 of ${String(PACK.length)} bytes); fetch again\n`,
+    );
+  });
+
+  it("ends a pack of exactly its length as before, with the flush", async () => {
+    const out = await all(
+      renderFetch(new Framed(counted(PACK.length, PACK)), v2Call),
+    );
+    expect(pkts(out, true).at(-1)).toBe("0000");
+  });
+
+  it("says an error after a clone's wait on band 3, inside the packfile section, never as ERR", async () => {
+    const stream = fetchStream.response.find(
+      (l) => typeof l !== "string" && "stream" in l,
+    );
+    const lines = [
+      stream,
+      { progress: "githost: building one pack for this repository's clones" },
+      {
+        error:
+          "githost: the pack for this clone couldn't be built (out of disk); try again",
+      },
+    ];
+    const out = pkts(
+      await all(
+        renderFetch(
+          new Framed(
+            new Response(lines.map((l) => JSON.stringify(l) + "\n").join(""))
+              .body ?? new ReadableStream(),
+          ),
+          v2Call,
+        ),
+      ),
+      true,
+    );
+    expect(out).toContain(
+      "2|githost: building one pack for this repository's clones",
+    );
+    expect(out.at(-1)).toBe(
+      "3|githost: the pack for this clone couldn't be built (out of disk); try again\n",
+    );
+    expect(out.some((p) => p.startsWith("ERR "))).toBe(false);
+  });
+
+  it("takes a pack line with or without its length, and nothing else in it", () => {
+    expect(isFetchLine({ pack: true })).toBe(true);
+    expect(isFetchLine({ pack: true, bytes: 1234 })).toBe(true);
+    expect(isFetchLine({ pack: true, bytes: -1 })).toBe(false);
+    expect(isFetchLine({ pack: true, bytes: "12" })).toBe(false);
   });
 
   it("refuses a line from repo that isn't a FetchLine", async () => {
@@ -327,11 +527,71 @@ describe("receive", () => {
     ]);
   });
 
+  it("reads a shallow clone's push, and the capabilities behind its boundary when its list is too long", async () => {
+    const shallow = pkt(`shallow ${"c".repeat(40)}`);
+    const first = pkt(`${cmd.old} ${cmd.new} refs/heads/a\0report-status\n`);
+    const body = answer(
+      ["c"],
+      () => new Uint8Array([...shallow, ...first, ...enc.encode("0000")]),
+    );
+    const call = await readReceive(repo, new Framed(body));
+    expect(call.shallow).toBe(true);
+    expect(call.head.commands.map((c) => c.ref)).toEqual(["refs/heads/a"]);
+    const line = pkt(`${cmd.old} ${cmd.new} refs/heads/${"x".repeat(900)}\n`);
+    const many = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(shallow);
+        c.enqueue(first);
+        for (let n = 0; n <= MAX_RECEIVE_HEAD / line.length + 1; n++)
+          c.enqueue(line);
+        c.close();
+      },
+    });
+    const refused = await readReceive(repo, new Framed(many)).catch(
+      (e: unknown) => e,
+    );
+    expect(refused instanceof ListTooLong ? refused.capabilities : []).toEqual([
+      "report-status",
+    ]);
+  });
+
+  it("tells a shallow clone how to push history the repository doesn't have", async () => {
+    const render = async (shallow: boolean): Promise<string> =>
+      dec.decode(
+        await all(
+          renderReceive(
+            new Framed(
+              answer(
+                [
+                  {
+                    report: {
+                      unpack: `missing object ${"b".repeat(40)}`,
+                      refs: [{ ref: "refs/heads/a", error: "unpacker error" }],
+                    },
+                  },
+                ],
+                raw,
+              ),
+            ),
+            {
+              max: 65515,
+              quiet: false,
+              shallow,
+              site: "https://githost.example/acme/kiosk",
+            },
+          ),
+        ),
+      );
+    expect(await render(true)).toContain("git fetch --unshallow");
+    expect(await render(false)).not.toContain("shallow");
+  });
+
   it("renders progress on band 2 and the report as report-status", async () => {
     const out = await all(
       renderReceive(new Framed(answer(receiveOk.response, raw)), {
         max: 65515,
         quiet: false,
+        shallow: false,
         site: "https://githost.example/acme/kiosk",
       }),
     );
@@ -361,6 +621,12 @@ describe("receive", () => {
                   unpack: "ok",
                   refs: [{ ref: "refs/heads/geo", ok: true }],
                   messages: ["overlap: src/map.ts also changing on maps"],
+                  links: [
+                    {
+                      text: "Opened pull request #13 (refs/for/main)",
+                      path: "/pull/13",
+                    },
+                  ],
                   link: {
                     text: "overlap: see pull request #12",
                     path: "/pull/12/files",
@@ -371,12 +637,18 @@ describe("receive", () => {
             raw,
           ),
         ),
-        { max: 65515, quiet: true, site: "https://githost.example/acme/kiosk" },
+        {
+          max: 65515,
+          quiet: true,
+          shallow: false,
+          site: "https://githost.example/acme/kiosk",
+        },
       ),
     );
     const lines = pkts(out, true);
     expect(lines[0]).toBe(
       "2|overlap: src/map.ts also changing on maps\n" +
+        "Opened pull request #13 (refs/for/main): https://githost.example/acme/kiosk/pull/13\n" +
         "overlap: see pull request #12: https://githost.example/acme/kiosk/pull/12/files\n",
     );
     expect(lines.slice(1).every((l) => !l.startsWith("2|"))).toBe(true);
@@ -408,6 +680,7 @@ describe("receive", () => {
         {
           max: 65515,
           quiet: false,
+          shallow: false,
           site: "https://githost.example/acme/kiosk",
         },
       ),
@@ -417,5 +690,48 @@ describe("receive", () => {
       "2|overlap: a?remote: fake?[31m?1m.ts also changing on maps\n" +
         "overlap: see ? x: https://githost.example/acme/kiosk/pull/1/files?\n",
     ]);
+  });
+});
+
+describe("Framed's slices", () => {
+  it("reads its lines as they come, then the rest through its slicer, from the first byte after them", async () => {
+    const enc = new TextEncoder();
+    const pieces = [
+      enc.encode('{"pack":true}\n'),
+      enc.encode("ab"),
+      enc.encode("cd"),
+      enc.encode("ef"),
+    ];
+    const seen: Uint8Array[][] = [];
+    // A slicer that hands the rest on as one chunk, and records what it was given.
+    const whole = (body: ReadableStream<Uint8Array>) =>
+      new ReadableStream<Uint8Array>({
+        async start(c) {
+          const got: Uint8Array[] = [];
+          for await (const b of body) got.push(b);
+          seen.push(got);
+          c.enqueue(new Uint8Array(got.flatMap((b) => [...b])));
+          c.close();
+        },
+      });
+    const framed = new Framed(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          for (const p of pieces) c.enqueue(p);
+          c.close();
+        },
+      }),
+      whole,
+    );
+    expect(
+      await framed.line((v): v is { pack: true } => typeof v === "object"),
+    ).toEqual({ pack: true });
+    // Nothing was sliced to read the line.
+    expect(seen).toEqual([]);
+    expect(new TextDecoder().decode((await framed.read()) ?? undefined)).toBe(
+      "abcdef",
+    );
+    expect(await framed.read()).toBeNull();
+    expect(seen).toHaveLength(1);
   });
 });

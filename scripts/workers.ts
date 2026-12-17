@@ -19,6 +19,7 @@ import {
   readBuildOutput,
 } from "@cloudflare/build-output-utils";
 import {
+  fetch as miniflareFetch,
   Log,
   LogLevel,
   Miniflare,
@@ -56,7 +57,7 @@ function binding(name: string, b: Binding) {
 
 /** An export from the Build Output, as Miniflare takes it. They differ only for a Durable Object
  * with a Container, which a local build doesn't declare: serve runs the engine and the runner as
- * native processes instead (scripts/serve.ts). */
+ * native processes instead (scripts/serve-system.ts). */
 type Export = NonNullable<BuildOutputWorker["config"]["exports"]>[string];
 /** The exports a Container can attach to: SQLite-backed Durable Objects. */
 type SqliteExport = Extract<Export, { storage: "sqlite" }>;
@@ -147,10 +148,38 @@ function withRoutes(
   };
 }
 
-/** Where a Worker's own fetches go, in place of the network (a test run's routing; serve.ts). */
+/** Where a Worker's own fetches go, in place of the network (a test run's routing; serve-system.ts). */
 export type Outbound = (
   request: MiniflareRequest,
 ) => Promise<MiniflareResponse>;
+
+/**
+ * A test run's own servers on loopback, reached by a public name, only when the run asks for them
+ * (GITHOST_TEST_RECEIVERS=1): a fetch to `r<port>.receiver.test` goes to 127.0.0.1:<port>, and every
+ * other fetch goes out as asked. Webhook receivers (tests/api/hookserver.ts) and a connected app's
+ * metadata document (tests/system/connected-chat.test.ts) are fetched this way: the Worker sees a
+ * public https name, so its address checks stay on and no setting turns them off. `.test` is
+ * reserved (RFC 2606): nothing real answers there. Otherwise undefined: the network, as in production.
+ */
+export function testReceivers(): Outbound | undefined {
+  if (process.env.GITHOST_TEST_RECEIVERS !== "1") return undefined;
+  return async (request) => {
+    const url = new URL(request.url);
+    const m = /^r(\d{1,5})\.receiver\.test$/.exec(url.hostname);
+    if (m?.[1] === undefined) return miniflareFetch(request);
+    url.protocol = "http:";
+    url.hostname = "127.0.0.1";
+    url.port = m[1];
+    // The request as sent; redirects not followed, as both callers ask.
+    return miniflareFetch(url, {
+      method: request.method,
+      headers: request.headers,
+      body: request.body,
+      redirect: "manual",
+      ...(request.body === null ? {} : { duplex: "half" }),
+    });
+  };
+}
 
 export interface Project {
   /** The app's directory: its Build Output is <dir>/.cloudflare/output/v1. */
@@ -245,11 +274,14 @@ class LineLog extends Log {
  * routes github.localhost and api.github.localhost to it, and it rewrites their paths to the ones
  * production serves. `GATEWAY` names the Worker that takes the rest; `API`, where given, the one
  * that takes /api/* (the split system's api, which Miniflare's routes reach only from its entry,
- * not from a service binding). Give it after the Worker that takes the port's other requests.
+ * not from a service binding). `AUTH`, where given, takes auth's apex paths (`patterns`, its
+ * PUBLIC_PATTERNS: gh's device flow at /login/device/code and /login/oauth/access_token), for the
+ * same reason. Give it after the Worker that takes the port's other requests.
  */
 export function ghLocalWorker(services: {
   GATEWAY: string;
   API: string | undefined;
+  AUTH?: { worker: string; patterns: readonly string[] } | undefined;
 }): WorkerOptions {
   const source = readFileSync(join(import.meta.dirname, "gh-local.ts"), "utf8");
   return {
@@ -265,6 +297,15 @@ export function ghLocalWorker(services: {
         ...(services.API === undefined
           ? {}
           : { API: { type: "worker" as const, worker: services.API } }),
+        ...(services.AUTH === undefined
+          ? {}
+          : {
+              AUTH: { type: "worker" as const, worker: services.AUTH.worker },
+              AUTH_PATTERNS: {
+                type: "text" as const,
+                value: JSON.stringify(services.AUTH.patterns),
+              },
+            }),
       },
       manifest: {
         mainModule: "gh-local.js",

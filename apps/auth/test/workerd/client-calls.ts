@@ -13,13 +13,18 @@ import * as BudgetClient from "../../src/budget/budget-client.ts";
 import type * as Connector from "../../src/connector/connector.ts";
 import * as ConnectorClient from "../../src/connector/connector-client.ts";
 import type * as Credential from "../../src/credential/credential.ts";
+import * as DeviceClient from "../../src/device/device-client.ts";
 import * as CredentialClient from "../../src/credential/credential-client.ts";
 import type * as Plan from "../../src/plan/plan.ts";
 import * as PlanClient from "../../src/plan/plan-client.ts";
 import type { PitrTarget } from "@githost/lib/pitr";
 import type * as Rate from "@githost/lib/ratelimit";
 import * as RateClient from "../../src/ratelimit/ratelimit-client.ts";
+import * as CapsClient from "../../src/caps/caps-client.ts";
+import type * as Caps from "../../src/caps/caps.ts";
 import type * as Runner from "../../src/runner/runner.ts";
+import type * as Claude from "../../src/claude/claude.ts";
+import * as ClaudeClient from "../../src/claude/claude-client.ts";
 import * as RunnerClient from "../../src/runner/runner-client.ts";
 import type * as Service from "../../src/service/service.ts";
 import * as ServiceClient from "../../src/service/service-client.ts";
@@ -110,6 +115,22 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.openOidcSession(access, ref);
   },
+  "POST /browser/code": (
+    f: Fixture<Credential.BrowserCodeBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.browserCode(access, ref, f.body);
+  },
+  "POST /browser/sessions": (
+    f: Fixture<Credential.BrowserSignInBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.openBrowser(access, ref, f.body);
+  },
   "DELETE /sessions/current": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -128,6 +149,99 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.createToken(access, ref, f.body);
   },
+  "POST /tokens/full": (
+    f: Fixture<Credential.FullTokenBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.createFullToken(access, ref, f.body);
+  },
+  "POST /device/look": (f: Fixture<{ code: string }, unknown>, sent: Sent[]) =>
+    DeviceClient.lookDevice(account(f, sent), refOf(f), f.body.code),
+  "POST /device/approve": (
+    f: Fixture<{ code: string; repositories: "all" }, unknown>,
+    sent: Sent[],
+  ) =>
+    DeviceClient.approveDevice(
+      account(f, sent),
+      refOf(f),
+      f.body.code,
+      f.body.repositories,
+    ),
+  "POST /device/deny": (f: Fixture<{ code: string }, unknown>, sent: Sent[]) =>
+    DeviceClient.denyDevice(account(f, sent), refOf(f), f.body.code),
+  "GET /tokens/ending": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.listEnding(access, ref);
+  },
+  "DELETE /tokens/ending/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.forgetEnding(access, ref, Number(arg(f, 0)));
+  },
+  "PUT /tokens/ending": (
+    f: Fixture<Credential.CarryBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.carryListed(access, ref, f.body);
+  },
+  "PUT /tokens/end": (
+    f: Fixture<Credential.EndBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.carryOn(access, ref, f.body);
+  },
+  "POST /tokens/ending": (
+    f: Fixture<Credential.EndingBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.tellEnding(access, ref, f.body);
+  },
+  "GET /tokens/:tokenId/agents": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.listTokenAgents(access, ref, arg(f, 0), {
+      after: null,
+      limit: 30,
+    });
+  },
+  "POST /tokens/:tokenId/agents": (
+    f: Fixture<Credential.TokenAgentBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.addTokenAgent(access, ref, arg(f, 0), f.body);
+  },
+  "GET /tokens/:tokenId/runners": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.listTokenRunners(access, ref, arg(f, 0), {
+      after: null,
+      limit: 30,
+    });
+  },
+  "POST /tokens/:tokenId/runners": (
+    f: Fixture<Credential.TokenRunnerBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.addTokenRunner(access, ref, arg(f, 0), f.body);
+  },
+  "POST /tokens/replace": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.replaceAgentTokens(access, ref);
+  },
   "DELETE /credentials": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -137,6 +251,19 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return CredentialClient.revokeToken(access, ref, arg(f, 0));
+  },
+  "POST /tokens/:tokenId/exported": (
+    f: Fixture<{ readonly repository: number | null }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.recordTokenExport(
+      access,
+      ref,
+      arg(f, 0),
+      f.body.repository,
+    );
   },
   "POST /tokens/made-by": (
     f: Fixture<{ readonly memberId: number }, unknown>,
@@ -209,6 +336,14 @@ const CALLS = {
     const ref = refOf(f);
     return RateClient.chargeLate(access, ref, f.body);
   },
+  "POST /rate/lease": (
+    f: Fixture<{ resource: "core" | "graphql"; want: number }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return RateClient.leaseRate(access, ref, f.body);
+  },
   "GET /rate": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -218,6 +353,16 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return RateClient.setRateCaps(access, ref, f.body);
+  },
+  "GET /caps": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CapsClient.getCaps(access, ref);
+  },
+  "PUT /caps": (f: Fixture<Caps.Set, unknown>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CapsClient.setCaps(access, ref, f.body);
   },
   "GET /agents/:name": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -244,6 +389,14 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.createAgent(access, ref, f.body);
   },
+  "POST /agents/restore": (
+    f: Fixture<Agents.RebuildBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.restoreOwnedAgent(access, ref, f.body);
+  },
   "POST /acceptance/agents": (
     f: Fixture<{ readonly name: string }, unknown>,
     sent: Sent[],
@@ -256,6 +409,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     const params = paramsOf(f);
+    // ?tree is the same route's tree of them.
+    if (params.has("tree"))
+      return AgentsClient.agentTree(access, ref, {
+        under: num(params, "under"),
+        depth: num(params, "depth"),
+        after: str(params, "after"),
+        limit: num(params, "limit"),
+      });
     return AgentsClient.listAgents(access, ref, {
       after: str(params, "after"),
       limit: num(params, "limit"),
@@ -298,6 +459,27 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.addChild(access, ref, f.body);
   },
+  "POST /tree/making": (
+    f: Fixture<Agents.MakingBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.startMaking(access, ref, f.body);
+  },
+  "POST /tree/narrow": (
+    f: Fixture<Agents.NarrowBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.narrowAgent(access, ref, f.body);
+  },
+  "DELETE /tree/making/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.cancelMaking(access, ref, arg(f, 0));
+  },
   "POST /tree/rechain": (
     f: Fixture<Agents.RechainBody, unknown>,
     sent: Sent[],
@@ -305,6 +487,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return AgentsClient.rechainAgent(access, ref, f.body);
+  },
+  "POST /tree/children/:id/reassign": (
+    f: Fixture<Agents.ReassignBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.reassignAgent(access, ref, Number(arg(f, 0)), f.body);
   },
   "DELETE /tree/children/:id": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -334,6 +524,24 @@ const CALLS = {
     const ref = refOf(f);
     return RunnerClient.setRunnerCapacity(access, ref, arg(f, 0), f.body);
   },
+  "GET /runners/:id/allowed": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.listAllowed(account(f, sent), refOf(f), arg(f, 0)),
+  "PUT /runners/:id/allowed/:accountId": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.changeAllowed(
+      account(f, sent),
+      refOf(f),
+      arg(f, 0),
+      Number(arg(f, 1)),
+      "added",
+    ),
+  "DELETE /runners/:id/allowed/:accountId": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.changeAllowed(
+      account(f, sent),
+      refOf(f),
+      arg(f, 0),
+      Number(arg(f, 1)),
+      "removed",
+    ),
   "DELETE /runners/:id": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -344,6 +552,16 @@ const CALLS = {
     const ref = refOf(f);
     return RunnerClient.verifyRunner(access, ref);
   },
+  "POST /runner/container": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.verifyContainer(account(f, sent), refOf(f)),
+  "PUT /claude-key": (f: Fixture<Claude.KeyBody, unknown>, sent: Sent[]) =>
+    ClaudeClient.putKey(account(f, sent), refOf(f), f.body),
+  "GET /claude-key": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.getKey(account(f, sent), refOf(f)),
+  "DELETE /claude-key": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.removeKey(account(f, sent), refOf(f)),
+  "POST /claude/spend": (f: AnyFixture, sent: Sent[]) =>
+    ClaudeClient.spend(account(f, sent), refOf(f)),
   "POST /runners/pick": (
     f: Fixture<Runner.PickBody, unknown>,
     sent: Sent[],
@@ -356,6 +574,19 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return SessionClient.startSession(access, ref, f.body);
+  },
+  "PUT /stop": (
+    f: Fixture<{ readonly why: string | null }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.stopAgent(access, ref, f.body);
+  },
+  "DELETE /stop": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.liftStop(access, ref);
   },
   "DELETE /session": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -427,6 +658,8 @@ const CALLS = {
       session: str1(params, "session"),
     });
   },
+  "GET /session/ends": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getEnds(account(f, sent), refOf(f)),
   "POST /session/moved": (
     f: Fixture<Session.MovedBody, unknown>,
     sent: Sent[],
@@ -442,6 +675,14 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return SessionClient.wakeCheck(access, ref, f.body);
+  },
+  "POST /session/mod": (
+    f: Fixture<Inbound.ModStartMessage, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.startByMod(access, ref, f.body);
   },
   "POST /session/heard": (
     f: Fixture<Session.HeardBody, unknown>,
@@ -466,6 +707,25 @@ const CALLS = {
     const access = account(f, sent);
     const ref = refOf(f);
     return SessionClient.reportUsage(access, ref, f.body);
+  },
+  "POST /usage/claude": (
+    f: Fixture<Readonly<Record<string, unknown>>, unknown>,
+    sent: Sent[],
+  ) => SessionClient.claudeUsed(account(f, sent), refOf(f), f.body),
+  "GET /usage/goals": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const params = paramsOf(f);
+    return SessionClient.getUsageGoals(access, ref, {
+      limit: num(params, "limit"),
+    });
+  },
+  "GET /usage/days": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return SessionClient.getUsageDays(access, ref, {
+      days: num(paramsOf(f), "days"),
+    });
   },
   "GET /transcripts/:session": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -504,6 +764,8 @@ const CALLS = {
       limit: num(params, "limit"),
     });
   },
+  "GET /budget/spare": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getSpare(account(f, sent), refOf(f)),
   "PUT /budget/children/:id": (
     f: Fixture<Budget.AllotBody, unknown>,
     sent: Sent[],
@@ -520,6 +782,7 @@ const CALLS = {
   "POST /budget/ask": (f: AnyFixture, sent: Sent[]) =>
     BudgetClient.ask(account(f, sent), refOf(f)),
   "POST /budget/below/ask": (
+    f: Fixture<Budget.BelowBody, Budget.BelowAnswer>,
     sent: Sent[],
   ) => BudgetClient.askBelow(account(f, sent), refOf(f), f.body),
   "POST /budget/below/spend": (
@@ -534,6 +797,31 @@ const CALLS = {
       since: params.get("since"),
       sessions: params.get("sessions"),
     });
+  },
+  "POST /budget/fundable": (
+    f: Fixture<Budget.FundableBody, Budget.Fundable>,
+    sent: Sent[],
+  ) => BudgetClient.fundable(account(f, sent), refOf(f), f.body),
+  "POST /budget/give": (
+    f: Fixture<Budget.GiveBody, Budget.Given>,
+    sent: Sent[],
+  ) => BudgetClient.give(account(f, sent), refOf(f), f.body),
+  "POST /budget/land": (
+    f: Fixture<Budget.LandBody, Budget.Landed>,
+    sent: Sent[],
+  ) => BudgetClient.land(account(f, sent), refOf(f), f.body),
+  "PUT /budget": (
+    f: Fixture<Budget.SetBody, Budget.SetAnswer>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return BudgetClient.setBudget(access, ref, f.body);
+  },
+  "POST /budget/above": (f: Fixture<Budget.AboveBody, null>, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return BudgetClient.raisedAbove(access, ref, f.body);
   },
   "GET /plan/usage": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
@@ -588,6 +876,16 @@ const CALLS = {
       limit: num(params, "limit"),
     });
   },
+  "POST /service/rate/charge": (
+    f: Fixture<
+      { readonly meter: Rate.Meter; readonly credential: string },
+      unknown
+    >,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.chargeSeal(access, f.body);
+  },
   "POST /service/credentials/verify": (
     f: Fixture<Credential.ServiceVerifyBody, unknown>,
     sent: Sent[],
@@ -611,7 +909,7 @@ const CALLS = {
     return ServiceClient.getSignInSettings(access);
   },
   "PUT /service/signin/settings": (
-    f: Fixture<Service.SignInPolicy, unknown>,
+    f: Fixture<Service.SignInPolicyChange, unknown>,
     sent: Sent[],
   ) => {
     const access = service(f, sent);
@@ -649,6 +947,20 @@ const CALLS = {
   "GET /service/site-admin": (f: AnyFixture, sent: Sent[]) => {
     const access = service(f, sent);
     return ServiceClient.checkSiteAdmin(access);
+  },
+  "GET /service/signin/accounts/:login/identities": (
+    f: AnyFixture,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.listIdentitiesOf(access, arg(f, 0));
+  },
+  "POST /service/signin/accounts/:login/identities": (
+    f: Fixture<Service.IdentityRestoreBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.restoreIdentity(access, arg(f, 0), f.body);
   },
   "GET /service/signin/identities": (f: AnyFixture, sent: Sent[]) => {
     const access = service(f, sent);

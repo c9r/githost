@@ -43,6 +43,37 @@ describe("the record page", () => {
     expect(post.status).toBe(405);
   });
 
+  it("reads a project's issue schema and value counts from the Repo, GET only", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const schema = await call(w, "GET", PIN + "/issues/schema", { auth });
+    expect(schema.status).toBe(200);
+    expect(schema.body).toMatchObject({ source: "issues/schema.yaml" });
+    const counts = await call(w, "GET", PIN + "/issues/counts?project=/web/", {
+      auth,
+    });
+    expect(counts.status).toBe(200);
+    expect(counts.body).toMatchObject({ project: "web", issues: 1 });
+    const none = await call(w, "GET", PIN + "/issues/schema?project=nowhere", {
+      auth,
+    });
+    expect(none.status).toBe(404);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.path.startsWith("/record"))
+        .map((s) => s.path),
+    ).toEqual([
+      "/record/schema?project=",
+      "/record/counts?project=web",
+      "/record/schema?project=nowhere",
+    ]);
+    const post = await call(w, "POST", PIN + "/issues/counts", {
+      auth,
+      body: {},
+    });
+    expect(post.status).toBe(405);
+  });
+
   it("lists projects, or reads one project's page without the root's branches", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
@@ -71,5 +102,38 @@ describe("the record page", () => {
         .filter((s) => s.to === "repo" && s.path.startsWith("/record"))
         .map((s) => s.path),
     ).toEqual(["/record/projects?after=a", "/record?project=web"]);
+  });
+
+  it("changes a board's columns through the Repo, at main's paths (A-540, A-541)", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    await call(w, "POST", PIN + "/board/columns?project=web", {
+      auth,
+      body: { value: "review", before: "done" },
+    });
+    await call(w, "PATCH", PIN + "/record/board/columns/in%20review", {
+      auth,
+      body: { value: "checking", color: "blue", limit: null },
+    });
+    await call(w, "DELETE", PIN + "/board/columns/todo", { auth });
+    const anonymous = await call(w, "DELETE", PIN + "/board/columns/todo");
+    expect(anonymous.status).toBe(401);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.path.includes("/board/columns"))
+        .map((s) => [s.method, s.path, s.body]),
+    ).toEqual([
+      [
+        "POST",
+        "/record/board/columns?project=web",
+        { value: "review", before: "done" },
+      ],
+      [
+        "PATCH",
+        "/record/board/columns?project=",
+        { from: "in review", to: "checking", color: "blue", limit: null },
+      ],
+      ["DELETE", "/record/board/columns?project=&value=todo", null],
+    ]);
   });
 });

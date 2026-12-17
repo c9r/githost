@@ -3,7 +3,9 @@
 // message at a time per agent, under SessionState's listed mark (session-ops.ts recompact), which
 // stays set until the owner has the generation told (session-ops.ts tellListed). And telling the
 // agent's own Inbox that its goal or role was set anew (session/line), after the request that set
-// it, so the request's calls stay its own.
+// it, so the request's calls stay its own. And the stop of a revoked or retired agent's session, to its
+// runner (session/stop), and a retired agent's folder reclaimed there when no session was open to stop
+// (session/retire).
 import type * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import type * as Session from "./session.ts";
@@ -22,7 +24,41 @@ interface SessionLineMessage {
   readonly attempt?: number | undefined;
 }
 
-type SessionMessage = SessionListedMessage | SessionLineMessage;
+/**
+ * Tell its runner to stop a session whose agent was revoked or retired, by the login `by` (absent: a
+ * cascade's); `attempt`: failures before it.
+ */
+interface SessionStopMessage {
+  readonly type: "session/stop";
+  readonly session: string;
+  readonly by?: string | undefined;
+  readonly attempt?: number | undefined;
+}
+
+/** Wake a session that slept on its owner's Claude limit, now that it's reset; `attempt`: failures before it. */
+interface SessionWaitedMessage {
+  readonly type: "session/waited";
+  readonly session: string;
+  readonly attempt?: number | undefined;
+}
+
+/**
+ * Tell the runner of a retired agent's newest session, ended already, that the agent is retired, so
+ * it reclaims the agent's folder there once its work is kept; `attempt`: failures before it.
+ */
+interface SessionRetireMessage {
+  readonly type: "session/retire";
+  readonly session: string;
+  readonly by?: string | undefined;
+  readonly attempt?: number | undefined;
+}
+
+type SessionMessage =
+  | SessionListedMessage
+  | SessionLineMessage
+  | SessionStopMessage
+  | SessionWaitedMessage
+  | SessionRetireMessage;
 
 const sessionPolicies: Queue.Policies<SessionMessage> = {
   "session/listed": {
@@ -33,6 +69,21 @@ const sessionPolicies: Queue.Policies<SessionMessage> = {
   "session/line": {
     kind: "must-not-be-lost",
     why: "The line is how a running agent hears its goal or role changed, and how an asleep one's Inbox may wake it; nothing sends it again if this is lost. Queued so PUT /session/goal and /session/role make no call for it, and so a failed send is tried again with backoff. The receiver never throws: a send that may pass later (a 5xx, 408, 429, or no answer) queues its own successor; one refused for good is logged and let go. Its event id makes a repeat land once.",
+    cost: 1,
+  },
+  "session/stop": {
+    kind: "must-not-be-lost",
+    why: "Queued with the revoke or retire: nothing else tells the runner, so if this is lost the session goes on working and spending on its computer, cut off from githost. The receiver never throws: a failed send queues its own successor with backoff until the session has ended.",
+    cost: 1,
+  },
+  "session/waited": {
+    kind: "must-not-be-lost",
+    why: "Scheduled for when its owner's Claude limit resets: an agent asleep on it is woken only by this, since its Inbox's wakes are held until then. The receiver never throws: a wake that may pass later queues its own successor with backoff; one refused for good ends the wait.",
+    cost: 1,
+  },
+  "session/retire": {
+    kind: "must-not-be-lost",
+    why: "Queued with the retire of an agent with no open session: nothing else tells its runner, so if this is lost the agent's folder stays on its computer for good. The receiver never throws: a send that may pass later queues its own successor with backoff; one refused for good (the runner removed, say) is logged and let go.",
     cost: 1,
   },
 };
@@ -50,6 +101,12 @@ async function receiveSessionMessage(
         message.line,
         message.attempt ?? 0,
       );
+    case "session/stop":
+      return await SessionOps.tellStop(access.context, message);
+    case "session/waited":
+      return await SessionOps.tellWaited(access.context, message);
+    case "session/retire":
+      return await SessionOps.tellRetire(access.context, message);
   }
 }
 
@@ -57,5 +114,8 @@ export type {
   SessionMessage as Message,
   SessionListedMessage as ListedMessage,
   SessionLineMessage as LineMessage,
+  SessionStopMessage as StopMessage,
+  SessionWaitedMessage as WaitedMessage,
+  SessionRetireMessage as RetireMessage,
 };
 export { sessionPolicies as policies, receiveSessionMessage as receive };

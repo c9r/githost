@@ -30,8 +30,17 @@ void describe("branch protection", () => {
         bypass_pull_request_allowances: { users: ["mona", "mona/helper"] },
       },
       enforce_admins: true,
-      restrictions: null,
-      merge_queue: { grouping_strategy: "ALLGREEN", merge_method: "SQUASH" },
+      // None named, as Terraform sends for no restriction.
+      restrictions: { users: [], teams: [], apps: [] },
+      merge_queue: {
+        check_response_timeout_minutes: 60,
+        grouping_strategy: "ALLGREEN",
+        max_entries_to_build: 5,
+        max_entries_to_merge: 5,
+        min_entries_to_merge: 1,
+        min_entries_to_merge_wait_minutes: 5,
+        merge_method: "SQUASH",
+      },
     });
     assert.equal(collabCalls[0]?.path, "/protection/release%2F*");
     assert.deepEqual(collabCalls.at(0)?.body, {
@@ -87,7 +96,8 @@ void describe("branch protection", () => {
   void it("refuses restrictions, an unknown app and an unknown login, Repo asked only to read the repository for the login", async () => {
     const { deps, counts } = world(mona);
     const bad = [
-      { restrictions: { users: [], teams: [] } },
+      { restrictions: { users: ["mona"], teams: [] } },
+      { restrictions: { users: [], teams: ["docs"], apps: [] } },
       {
         required_status_checks: {
           strict: true,
@@ -100,6 +110,27 @@ void describe("branch protection", () => {
         },
       },
       { required_pull_request_reviews: { required_approving_review_count: 7 } },
+      // A ruleset's integration_id names an app as app_id does.
+      {
+        required_status_checks: {
+          strict: true,
+          checks: [{ context: "build", integration_id: 999 }],
+        },
+      },
+      // A legacy context past 100 characters, as main refused it.
+      { required_status_checks: { strict: true, contexts: ["c".repeat(101)] } },
+      // A merge queue names all seven parameters, as a ruleset's does.
+      { merge_queue: {} },
+      {
+        merge_queue: {
+          check_response_timeout_minutes: 60,
+          grouping_strategy: "ALLGREEN",
+          max_entries_to_build: 5,
+          max_entries_to_merge: 5,
+          min_entries_to_merge: 1,
+          min_entries_to_merge_wait_minutes: 5,
+        },
+      },
     ];
     for (const b of bad)
       await assert.rejects(

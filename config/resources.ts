@@ -46,7 +46,11 @@ export interface QueueProducer {
   readonly queue: string;
 }
 
-/** A Container application, attached to the Durable Object class `className`. */
+/**
+ * One image of a Container application, attached to the Durable Object class `className`. A class whose
+ * object chooses among images at each start (the durable_object scheduling policy's named images) is
+ * listed once per image, under the same `name`.
+ */
 export interface ContainerResource {
   /** The Container application's name, per instance. */
   readonly name: string;
@@ -54,9 +58,17 @@ export interface ContainerResource {
   /** The image's key, as the registry repository's. */
   readonly key: string;
   readonly dockerfile: string;
+  /** The Dockerfile's stage to build; absent, its last. */
+  readonly target?: string | undefined;
   readonly buildContext: string;
   /** A registry reference by digest; absent, the image is built from `dockerfile`. */
   readonly image?: string | undefined;
+  /**
+   * Its Container's stdout and stderr go to Workers Logs. Only for an image whose output never holds
+   * a secret: the engine's does not (lines of repository names, counts and timings), while an
+   * agent's session or a CI job prints whatever it runs.
+   */
+  readonly logs?: true | undefined;
 }
 
 export interface RateLimitResource {
@@ -286,35 +298,74 @@ export function anonLimiter(mode: Mode): RateLimitResource {
 }
 
 /**
+ * Credentials checked per IP (an IPv6 client is its /64), apart from AnonLimiter: a request whose
+ * credential no isolate has a seal for yet goes to auth's verify, charged here first (@githost/lib/shed
+ * chargeVerify), so random credentials are still shed per address. It was AnonLimiter's 60 a minute, and
+ * forty agents of one owner starting together behind one address (a box, a CI runner, a NAT) were refused
+ * from the first minute (sh-sysdog's break-it): each fresh agent misses once in every isolate it reaches.
+ * 1,000 a minute fits a fleet, and a flood of random credentials from one address still costs auth no
+ * more than 1,000 of its cheapest refusals a minute. Shared by api, git and mcp, so a credential checked
+ * by one counts for all.
+ */
+export function verifyLimiter(mode: Mode): RateLimitResource {
+  return {
+    binding: "VerifyLimiter",
+    namespaceId: localNamespace(mode, "1006"),
+    limit: 1_000,
+    period: 60,
+  };
+}
+
+/**
+ * A stranger's raw files per IP (an IPv6 client is its /64), apart from AnonLimiter: the images a
+ * README or a Markdown file embeds load through `raw`, about ten on a well-illustrated page, so
+ * charging them as page views turned a stranger away after five or six pages. GitHub serves them
+ * from a host of its own with its own limits. 600 a minute, ten for each page view AnonLimiter
+ * allows; spending it never spends the address's page views or API calls, nor the reverse.
+ */
+export function rawLimiter(mode: Mode): RateLimitResource {
+  return {
+    binding: "RawLimiter",
+    namespaceId: localNamespace(mode, "1005"),
+    limit: 600,
+    period: 60,
+  };
+}
+
+/**
  * Anonymous git's POSTs per IP (an IPv6 client is its /64), apart from AnonLimiter: git clones and
- * fetches come in bursts (a clone is about 3 requests; ls-remote 2), and CI boxes and NATs put many
- * behind one address, so 300 in 10 s, three for each conversation gitStartLimiter admits; spending
- * it never spends the address's API calls or page views, nor the reverse. git doesn't print a
- * refused POST's body, so this limit is the looser one, met only by a client that POSTs without
- * beginning a conversation. Past it, git gets 429 with Retry-After (apps/git src/serve.ts).
+ * fetches come in bursts (a clone is about 3 requests; ls-remote 2), and offices, CI fleets and
+ * NATs put many people behind one address, so 900 in 10 s, three for each conversation
+ * gitStartLimiter admits; spending it never spends the address's API calls or page views, nor the
+ * reverse. git doesn't print a refused POST's body, so this limit is the looser one, met only by a
+ * client that POSTs without beginning a conversation. Past it, git gets 429 with Retry-After
+ * (apps/git src/serve.ts).
  */
 export function gitLimiter(mode: Mode): RateLimitResource {
   return {
     binding: "GitLimiter",
     namespaceId: localNamespace(mode, "1003"),
     // shed.ts GIT_LIMIT, which git's refusal states.
-    limit: 300,
+    limit: 900,
     period: 10,
   };
 }
 
 /**
- * Anonymous git's conversations begun per IP: each GET info/refs (a clone, fetch or ls-remote),
- * 100 in 10 s. git prints a refused GET's body ("remote: …") and not a refused POST's, so the
- * tighter limit is here, where a person reads why; git's http.maxRetries (git 2.54, off by default)
- * honors its Retry-After.
+ * Anonymous git's conversations begun per IP: each GET info/refs of a clone, fetch or ls-remote,
+ * 300 in 10 s. Sized for a NAT of real people (an office, a CI fleet's jobs starting together),
+ * still a cap on a stranger's bulk reads. A push's anonymous probe isn't charged (it only earns
+ * the 401 that makes git send its credential), and a client that sends its credential up front is
+ * charged to its account instead (docs/start/agent.md). git prints a refused GET's body
+ * ("remote: …") and not a refused POST's, so the tighter limit is here, where a person reads why;
+ * git's http.maxRetries (git 2.54, off by default) honors its Retry-After.
  */
 export function gitStartLimiter(mode: Mode): RateLimitResource {
   return {
     binding: "GitStartLimiter",
     namespaceId: localNamespace(mode, "1004"),
     // shed.ts GIT_STARTS, which git's refusal states.
-    limit: 100,
+    limit: 300,
     period: 10,
   };
 }
@@ -322,7 +373,9 @@ export function gitStartLimiter(mode: Mode): RateLimitResource {
 /**
  * Each presented credential, shed in front of the Durable Objects (program
  * rate-limit-binding.md): far above any rate GitHub's limits allow, so only a runaway loop meets
- * it. Shed once per request, by the public Worker it arrives at (the router for githost.ai's host,
+ * it. GitHub lets a token burst to its secondary limits, 900 REST points and 2,000 GraphQL points a
+ * minute (about 480 in 10 s together), and gh driven back to back does burst: 500 in 10 s stays
+ * above that, where 50 shed the real gh suite (tests/gh --system) mid-run. Shed once per request, by the public Worker it arrives at (the router for githost.ai's host,
  * api and mcp on theirs), never again behind it, or a request would count twice.
  *
  * It keys the credential as presented, before anyone verifies it, so a client sending a fresh
@@ -335,7 +388,7 @@ export function credentialLimiter(mode: Mode): RateLimitResource {
   return {
     binding: "CredentialLimiter",
     namespaceId: localNamespace(mode, "1002"),
-    limit: 50,
+    limit: 500,
     period: 10,
   };
 }

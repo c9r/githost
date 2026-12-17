@@ -7,6 +7,7 @@ import { engineDomain, engineService } from "@githost/engine/client";
 import type { DomainResponse, DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { queueNamed } from "@githost/lib/queue-name";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "./cloudflare.ts";
 import {
@@ -18,7 +19,9 @@ import {
 import { routeCodeService } from "./code/code-service.ts";
 import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
+import * as Dead from "./dead/dead-queue.ts";
 import * as PackJobs from "./packs/jobs-queue.ts";
+import * as HookDeliveries from "./webhooks/webhooks-queue.ts";
 import { routeReadsService } from "./reads/reads-service.ts";
 import { routeRankService } from "./rank/rank-service.ts";
 import { factStoresOf, type FactStores } from "./fact-stores.ts";
@@ -32,10 +35,13 @@ import { routeReposService } from "./repo/repo-service.ts";
 import { answerBeacon, BEACON_PATH } from "./repo/beacon.ts";
 import { reads } from "@githost/directory/d1";
 import type * as Tenant from "./repo/tenant-port.ts";
+import { hooksService, type HooksService } from "@githost/hooks/client";
 
 /** What service routes call beyond env's bindings: the Worker's own, unless a test gives fakes. */
 interface ServicePorts {
   readonly engine: EnginePort;
+  /** The hooks leaf, for a push's hooks (git-service.ts): env's HooksService. */
+  readonly hooks: HooksService;
   readonly tenant: Tenant.Port;
   /** The engine's log put, for a job's log (ci-service.ts). */
   readonly logPut: LogPut;
@@ -64,7 +70,11 @@ async function routeService(
     case "code":
       return await routeCodeService({ ...routing, path }, ports.engine);
     case "git":
-      return await routeGitService({ ...routing, path }, ports.engine);
+      return await routeGitService(
+        { ...routing, path },
+        ports.engine,
+        ports.hooks,
+      );
     case "reads":
       return await routeReadsService({ ...routing, path }, ports);
     case "rank":
@@ -125,6 +135,7 @@ async function handleRepoService(
   const url = new URL(request.url);
   const resolved: ServicePorts = {
     engine: ports.engine ?? engineFromEnv(),
+    hooks: ports.hooks ?? hooksService(env.HooksService),
     tenant: ports.tenant ?? portsFromEnv(env).tenant,
     forks: ports.forks ?? portsFromEnv(env).forks,
     logPut:
@@ -163,6 +174,13 @@ async function handleRepoService(
   }
 }
 
+/** The queues repo consumes, as the code names them; an instance's carry its prefix (queueNamed). */
+const CONSUMED = [
+  "githost-pack-jobs",
+  "githost-hook-deliveries",
+  "githost-dead",
+] as const;
+
 class RepoService extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
     // Resolved only when the reads call their child: nothing else needs it.
@@ -190,11 +208,17 @@ class RepoService extends WorkerEntrypoint<Env> {
 
   /** The queues repo consumes (routes.ts's CONSUMERS), by name. */
   override async queue(batch: MessageBatch<unknown>): Promise<void> {
-    switch (batch.queue) {
+    switch (queueNamed(batch.queue, CONSUMED)) {
       case "githost-pack-jobs":
         return await PackJobs.processBatch(this.env, batch);
+      case "githost-hook-deliveries":
+        return await HookDeliveries.processBatch(this.env, batch);
+      case "githost-dead":
+        return Dead.processBatch(batch);
       default:
-        console.warn("repo: no consumer for queue " + batch.queue);
+        // Retried, so nothing is lost, and dead-lettered past the limit; returning would ack it.
+        console.error("repo: no consumer for queue " + batch.queue);
+        batch.retryAll();
     }
   }
 }

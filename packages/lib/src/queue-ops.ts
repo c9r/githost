@@ -17,7 +17,16 @@ import * as QueueSql from "./queue-sql.ts";
 /** At most this many messages a drain, whatever their cost: a free message still takes time. */
 const QUEUE_DRAIN_MAX = 50;
 
+/**
+ * How long after a message is claimed the alarm comes back for it, in case its drain died; and how
+ * long an alarm already due is trusted to arrive before it's set again.
+ */
+const ALARM_GRACE_MS = 10_000;
+
 /** What a drain runs messages with. */
+/** How long a message that can never fit an invocation's budget is held between its loud logs. */
+const OVER_BUDGET_HOLD_MS = 5 * 60_000;
+
 interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
   /** Names the object in logs: `repo:acme/web`. */
   readonly entity: string;
@@ -35,12 +44,18 @@ interface QueueDrainParams<C extends Queue.Context, M extends Queue.Message> {
    * counter (architect, 2026-12-14).
    */
   readonly budgetLeft: () => number;
+  /**
+   * The whole invocation's budget, when it has one (drainBudget). A message whose type costs more can
+   * never run in any invocation: it's held OVER_BUDGET_HOLD_MS at a time and logged as an error, never
+   * dropped, so the deploy that fixes its cost runs it.
+   */
+  readonly budget?: number | undefined;
   /** The wait before a failed message's next attempt, from its attempts and its type's retry policy. */
   readonly retryAfter: (attempts: number, retry: Queue.Retry) => number;
 }
 
 /**
- * How a drain ended. A head held by its backoff, or work scheduled later, is neither: the alarm says
+ * How a drain ended. A lane held by its backoff, or work scheduled later, is neither: the alarm says
  * when the drain next has something to do (scheduleNextAlarm).
  */
 interface QueueDrained {
@@ -87,8 +102,8 @@ interface QueueHold {
 }
 
 /**
- * A message that has failed: dropped and logged loudly at its type's last attempt, else held at the
- * head with backoff. Whether it was dropped.
+ * A message that has failed: dropped and logged loudly at its type's last attempt, else held, with its
+ * lane, with backoff. Whether it was dropped.
  */
 function failQueueMessage(
   sql: SqlStorage,
@@ -113,11 +128,11 @@ function failQueueMessage(
 /**
  * Run the queue's messages in order, one at a time, while the invocation's subrequest budget covers
  * the next one's declared cost (githost's departure from the skill's unbounded loop: the charter fixes
- * each invocation's subrequests). A receiver that throws stops the drain: its message holds the head
- * with backoff until its type's last attempt, when it's dropped and logged loudly, and the drain goes
- * on. A claim left by an invocation that died counts as an attempt the same way. A subrequest budget
- * overrun is a design error, not the message's failure: its attempt is taken back and the overrun
- * propagates.
+ * each invocation's subrequests). A receiver that throws holds its message's lane, its aspect, with
+ * backoff until its type's last attempt, when it's dropped and logged loudly; the drain goes on with
+ * the other lanes. A claim left by an invocation that died counts as an attempt the same way. A
+ * subrequest budget overrun is a design error, not the message's failure: its attempt is taken back
+ * and the overrun propagates.
  */
 async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
   context: C,
@@ -154,6 +169,20 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
     // A stored type this code doesn't know (rolled back, or written by a newer version) has no
     // policy: it throws below, as the skill's dispatch does, and is bounded like any other.
     const policy = policyOf(message.type);
+    if (
+      policy !== undefined &&
+      params.budget !== undefined &&
+      policy.cost > params.budget
+    ) {
+      QueueSql.release(context.sql, message, {
+        heldUntil: now() + OVER_BUDGET_HOLD_MS,
+        ran: false,
+      });
+      console.error(
+        `NEVER RUNS ${params.entity} ${message.type} #${String(message.messageId)}: its type costs ${String(policy.cost)} subrequests, more than an invocation's whole budget of ${String(params.budget)}. Held until code whose cost fits is deployed.`,
+      );
+      continue;
+    }
     if (policy !== undefined && policy.cost > params.budgetLeft()) {
       QueueSql.release(context.sql, message, {
         heldUntil: undefined,
@@ -185,29 +214,36 @@ async function drainQueue<C extends Queue.Context, M extends Queue.Message>(
         error,
       };
       if (
-        !failQueueMessage(context.sql, message, failure, {
+        failQueueMessage(context.sql, message, failure, {
           retry: policy?.retry ?? RETRY,
           retryAfter: params.retryAfter,
           now: now(),
         })
       )
-        return { done, dropped, more: false };
-      dropped++;
+        dropped++;
     } finally {
       context.activeStream = undefined;
     }
   }
-  // The cap: more only if the next message is due now (not held, not scheduled later).
+  // The cap: more only if a message is due now in a free lane.
   const next = QueueSql.nextDue(context.sql, now());
   return { done, dropped, more: next !== null && next <= now() };
 }
 
 /**
  * The tail of every fetch and alarm, in a `finally`: set the alarm from the queue. Due work fires it
- * now, a held head at its hold's end, scheduled work at its time, and an empty queue deletes it so
- * the object can hibernate. `also` is another time the object needs its alarm for (today's
+ * now, work in a held lane at its hold's end, scheduled work at its time, and an empty queue deletes
+ * it so the object can hibernate. `also` is another time the object needs its alarm for (today's
  * `_retention` passes, while a class moves onto the queue; undefined when it has none). Called only
  * on a constructed Domain: the skill's fetch tail runs it only when the context exists.
+ *
+ * Two things the runtime does with an alarm that this allows for (workerd's armAlarmHandler; its
+ * delivery shows as "canceled" in the logs, and the handler never runs):
+ * - It retries an alarm whose invocation died only while the stored alarm is still that one. A
+ *   request that comes while a drain runs may set the alarm or delete it, and then nothing retries
+ *   the message the drain had claimed. So a claim keeps an alarm of its own, ALARM_GRACE_MS after it.
+ * - It cancels a delivery when the alarm has moved since. So one that's due already is left as it
+ *   is: moved to now by every request, it would be put off by each.
  */
 async function scheduleNextAlarm(
   context: Queue.Context,
@@ -215,18 +251,20 @@ async function scheduleNextAlarm(
   also?: number,
 ): Promise<void> {
   const queued = QueueSql.nextDue(context.sql, now);
-  const at =
-    queued === null
-      ? also
-      : also === undefined
-        ? queued
-        : Math.min(queued, also);
+  const claimed = QueueSql.oldestClaim(context.sql);
+  const times: number[] = [];
+  if (queued !== null) times.push(queued);
+  if (claimed !== null) times.push(claimed + ALARM_GRACE_MS);
+  if (also !== undefined) times.push(also);
+  const at = times.length === 0 ? undefined : Math.min(...times);
   const set = await context.storage.getAlarm();
   if (at === undefined) {
     if (set !== null) await context.storage.deleteAlarm();
     return;
   }
   const when = Math.max(at, now);
+  const arriving = set !== null && set <= now && now - set < ALARM_GRACE_MS;
+  if (when === now && arriving) return;
   if (set !== when) await context.storage.setAlarm(when);
 }
 
@@ -241,7 +279,7 @@ function drainBudget<C extends Queue.Context, M extends Queue.Message>(
   budget: number,
   policies: Queue.Policies<M>,
   receive: (access: Queue.ReceiveAccess<C>, message: M) => Promise<void>,
-): Pick<QueueDrainParams<C, M>, "receive" | "budgetLeft"> {
+): Pick<QueueDrainParams<C, M>, "receive" | "budgetLeft" | "budget"> {
   const costs = new Map<string, number>(
     Object.entries<Queue.TypePolicy>(policies).map(([type, p]) => [
       type,
@@ -250,6 +288,7 @@ function drainBudget<C extends Queue.Context, M extends Queue.Message>(
   );
   let spent = 0;
   return {
+    budget,
     budgetLeft: () => budget - spent,
     receive: async (access, message) => {
       // The drain runs only types with a policy, so every message here has its cost.
@@ -273,9 +312,11 @@ export type {
   QueueFailure as Failure,
 };
 export {
+  OVER_BUDGET_HOLD_MS,
   drainQueue as drain,
   drainBudget,
   maxCost,
   scheduleNextAlarm,
   QUEUE_DRAIN_MAX as DRAIN_MAX,
+  ALARM_GRACE_MS,
 };

@@ -404,9 +404,143 @@ function withStates(
   return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
 }
 
+/**
+ * A schema file's text with column `column`'s look (`x-githost.columns.<column>`) changed: each
+ * detail `set` names set, null clearing it, and the column's entry gone once it holds nothing;
+ * `set` null removes the entry (a deleted column). Every other line as it was, as withStates keeps
+ * them. Undefined when the text doesn't read.
+ */
+function withLook(
+  path: string,
+  text: string,
+  column: string,
+  set: {
+    readonly color?: string | null;
+    readonly description?: string | null;
+    readonly limit?: number | null;
+  } | null,
+): string | undefined {
+  const changes = Object.entries(set ?? {});
+  if (path.endsWith(".json")) {
+    const r = parseSchema(path, text);
+    if ("error" in r) return undefined;
+    const x = isObject(r.schema["x-githost"]) ? r.schema["x-githost"] : {};
+    const cols = isObject(x["columns"]) ? x["columns"] : {};
+    const was = isObject(cols[column]) ? cols[column] : {};
+    const look: JsonObject = { ...was };
+    for (const [k, v] of changes)
+      if (v === null) delete look[k];
+      else look[k] = v;
+    const { [column]: _, ...rest } = cols;
+    const columns =
+      set === null || Object.keys(look).length === 0
+        ? rest
+        : { ...cols, [column]: look };
+    if (set === null && !(column in cols)) return text;
+    return (
+      JSON.stringify({ ...r.schema, "x-githost": { ...x, columns } }, null, 2) +
+      "\n"
+    );
+  }
+  const doc = parseDocument(text);
+  if (doc.errors.length > 0 || !isObject(doc.toJS())) return undefined;
+  const cols = doc.getIn(["x-githost", "columns"]);
+  // Keys compared as text: YAML reads `1:` as a number.
+  const pair = isMap(cols)
+    ? cols.items.find(
+        (it) => isScalar(it.key) && String(it.key.value) === column,
+      )
+    : undefined;
+  if (set === null) {
+    if (isMap(cols) && pair !== undefined)
+      cols.items = cols.items.filter((it) => it !== pair);
+  } else {
+    const key =
+      pair !== undefined && isScalar(pair.key) ? pair.key.value : column;
+    for (const [k, v] of changes)
+      if (v === null) doc.deleteIn(["x-githost", "columns", key, k]);
+      else doc.setIn(["x-githost", "columns", key, k], v);
+    const look = doc.getIn(["x-githost", "columns", key]);
+    if (isMap(look) && look.items.length === 0)
+      doc.deleteIn(["x-githost", "columns", key]);
+  }
+  return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
+}
+
+/**
+ * GitHub's two words, as a board reads them where its schema doesn't list them: `open` is the first
+ * state that isn't the closed one, `closed` the closed one. Keyed lowercase. Anyone coming from
+ * GitHub writes them, and a column of their own would split one state in two.
+ */
+function aliasesOf(state: {
+  readonly values: readonly string[];
+  readonly closed: string | null;
+}): Readonly<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const has = (w: string) => state.values.some((v) => v.toLowerCase() === w);
+  const first = state.values.find((v) => v !== state.closed);
+  if (!has("open") && first !== undefined) out["open"] = first;
+  if (!has("closed") && state.closed !== null) out["closed"] = state.closed;
+  return out;
+}
+
+/** The column a state value goes in: the value where the schema lists it, else its alias, else null. */
+function columnOf(
+  raw: string | null,
+  listed: readonly string[],
+  aliases: Readonly<Record<string, string>>,
+): string | null {
+  if (raw === null) return null;
+  if (listed.includes(raw)) return raw;
+  return aliases[raw.toLowerCase()] ?? null;
+}
+
+/** At most this many schema files below a project are read for their states (statesBelow). */
+const SCHEMAS_BELOW = 64;
+
+/**
+ * The states that projects below `project` list in schema files of their own, under the same state
+ * key, in path order and then each schema's order, leaving out those `own` lists. Their issues'
+ * states are the board's own, as old main's board took them: columns like the page's, never
+ * "unlisted" and never suggested to add. One bounded read of the repo object's own index
+ * (SCHEMAS_BELOW files, inside the board's one call, no subrequest). Past SCHEMAS_BELOW, in path
+ * order, a schema's states aren't read, so a state only those list counts as unlisted: the honest
+ * fallback, a column still, marked as one this board doesn't list.
+ */
+function statesBelow(
+  sql: SqlStorage,
+  project: string,
+  key: string,
+  own: readonly string[],
+): string[] {
+  const files = sql
+    .exec<{ path: string; body: string; body_truncated: number }>(
+      "SELECT path, body, body_truncated FROM record_files WHERE kind = 'issue_schema' AND project > ? AND project < ? ORDER BY path LIMIT ?",
+      project === "" ? "" : project + "/",
+      project === "" ? "\u{10FFFF}" : project + "0",
+      SCHEMAS_BELOW,
+    )
+    .toArray();
+  const out: string[] = [];
+  for (const f of files) {
+    if (f.body_truncated !== 0) continue;
+    const r = parseSchema(f.path, f.body);
+    if ("error" in r) continue;
+    const k = keysOf(r.schema);
+    if (k.state !== key) continue;
+    for (const v of k.values ?? [])
+      if (!own.includes(v) && !out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
 export {
+  aliasesOf,
   chain,
+  columnOf,
+  statesBelow,
   COLUMN_COLORS,
+  withLook,
   DEFAULT_SCHEMA_TEXT,
   columnsFile,
   effectiveSchema,

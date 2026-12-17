@@ -14,10 +14,6 @@
     ],
     "noEmit": true
   },
-  "include": [
-    ".",
-    "../src",
-    "../../../packages/lib/src/sql.d.ts"
-  ],
+  "include": [".", "../src", "../../../packages/lib/src/sql.d.ts"],
   "exclude": ["../src/views"]
 }

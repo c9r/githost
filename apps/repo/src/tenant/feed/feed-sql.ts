@@ -3,7 +3,10 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/feed/0001-feed.sql";
 import migration0002 from "../../../migrations/feed/0002-window.sql";
 import migration0003 from "../../../migrations/feed/0003-subject.sql";
+import migration0004 from "../../../migrations/feed/0004-replaced.sql";
+import migration0005 from "../../../migrations/feed/0005-words.sql";
 import type { Migration } from "@githost/lib/migrate";
+import { POSTED_SQL, type Excerpt } from "../../events/excerpt.ts";
 import type * as Ingest from "../ingest/ingest.ts";
 import type * as ReachSql from "../reach/reach-sql.ts";
 
@@ -11,6 +14,8 @@ const feedMigrations: readonly Migration[] = [
   { aspect: "feed", version: 1, name: "feed", sql: migration0001 },
   { aspect: "feed", version: 2, name: "window", sql: migration0002 },
   { aspect: "feed", version: 3, name: "subject", sql: migration0003 },
+  { aspect: "feed", version: 4, name: "replaced", sql: migration0004 },
+  { aspect: "feed", version: 5, name: "words", sql: migration0005 },
 ];
 
 function insertEvent(sql: SqlStorage, e: Ingest.FeedEvent): number {
@@ -32,8 +37,63 @@ function insertEvent(sql: SqlStorage, e: Ingest.FeedEvent): number {
     .one().seq;
 }
 
+/** Replace the words on the one row that posted `subject` (a comment, a review), by its index. */
+function rewordEvent(
+  sql: SqlStorage,
+  repoId: number,
+  subject: Ingest.Subject,
+  excerpt: Excerpt,
+): void {
+  sql.exec(
+    "UPDATE feed_events SET payload = json_set(payload, '$.excerpt', json(?)) " +
+      "WHERE repo_id = ? AND subject_kind = ? AND subject_id = ? AND " +
+      POSTED_SQL,
+    JSON.stringify(excerpt),
+    repoId,
+    subject.kind,
+    subject.id,
+  );
+}
+
+/** Every tag of a repository at once, as feed_replaced names them. */
+const ALL_TAGS = "refs/tags/";
+
+/** `ref` (or ALL_TAGS) of `repoId` was taken back as of feed row `seq`. */
+function markReplaced(
+  sql: SqlStorage,
+  repoId: number,
+  ref: string,
+  seq: number,
+): void {
+  sql
+    .exec(
+      "INSERT INTO feed_replaced (repo_id, ref, seq) VALUES (?, ?, ?) " +
+        "ON CONFLICT (repo_id, ref) DO UPDATE SET seq = excluded.seq RETURNING seq",
+      repoId,
+      ref,
+      seq,
+    )
+    .toArray();
+}
+
+/** The feed row `ref` of `repoId` was last taken back at, or 0: one seek. */
+function selectReplaced(sql: SqlStorage, repoId: number, ref: string): number {
+  return (
+    sql
+      .exec<{ readonly seq: number }>(
+        "SELECT seq FROM feed_replaced WHERE repo_id = ? AND ref = ?",
+        repoId,
+        ref,
+      )
+      .toArray()[0]?.seq ?? 0
+  );
+}
+
 /** A removed repository's events go with it. */
 function removeRepoEvents(sql: SqlStorage, repoId: number): number {
+  sql
+    .exec("DELETE FROM feed_replaced WHERE repo_id = ? RETURNING seq", repoId)
+    .toArray();
   return sql
     .exec("DELETE FROM feed_events WHERE repo_id = ? RETURNING seq", repoId)
     .toArray().length;
@@ -51,6 +111,8 @@ type EventRow = {
   readonly subjectId: string | null;
   readonly title: string | null;
   readonly rank: number;
+  /** 1 where anyone reads the repository. */
+  readonly open: number;
 };
 
 /**
@@ -87,7 +149,9 @@ function eventsPage(
         "f.subject_kind AS subjectKind, f.subject_id AS subjectId, f.title, " +
         "COALESCE((SELECT " +
         q.rank.sql +
-        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank FROM feed_events AS f" +
+        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank, " +
+        "COALESCE((SELECT r.visibility = 'public' FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS open " +
+        "FROM feed_events AS f" +
         (where.length === 0 ? "" : " WHERE " + where.join(" AND ")) +
         " ORDER BY f.seq DESC LIMIT ?",
       ...q.rank.args,
@@ -124,7 +188,9 @@ function eventsAfter(
         "f.subject_kind AS subjectKind, f.subject_id AS subjectId, f.title, " +
         "COALESCE((SELECT " +
         q.rank.sql +
-        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank FROM feed_events AS f" +
+        " FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS rank, " +
+        "COALESCE((SELECT r.visibility = 'public' FROM repos AS r WHERE r.repo_id = f.repo_id), 0) AS open " +
+        "FROM feed_events AS f" +
         " WHERE " +
         where.join(" AND ") +
         " ORDER BY f.seq ASC LIMIT ?",
@@ -157,17 +223,73 @@ function selectLowSeq(sql: SqlStorage): number {
   );
 }
 
-/** The repositories here an account holds a grant on, directly or through a team, each once. */
-function grantedRepos(sql: SqlStorage, accountId: number): number {
+/**
+ * The repositories here an account holds a grant on, directly or through a team, each once: those
+ * `only` names (null: every one).
+ */
+function grantedRepos(
+  sql: SqlStorage,
+  accountId: number,
+  only: readonly number[] | null,
+): number {
   return sql
     .exec<{ readonly n: number }>(
       "SELECT COUNT(*) AS n FROM (SELECT repo_id FROM access WHERE account_id = ? " +
         "UNION SELECT g.repo_id FROM team_members AS m " +
-        "JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?)",
+        "JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?)" +
+        (only === null
+          ? ""
+          : " WHERE repo_id IN (SELECT value FROM json_each(?))"),
       accountId,
       accountId,
+      ...(only === null ? [] : [JSON.stringify(only)]),
     )
     .one().n;
+}
+
+/** A repository here an account holds a grant on, as the reader sees it named. */
+type SharedRepoRow = {
+  readonly repoId: number;
+  readonly name: string;
+  readonly owner: string;
+  /** Its strongest grant: 3 admin, 2 write or maintain, 1 read or triage. */
+  readonly level: number;
+};
+
+/**
+ * The repositories here `accountId` holds a grant on, directly or through a team, that the reader
+ * sees (`rank` above 0, and among `granted` unless that's null), by name, at most `limit`, each once
+ * with its strongest grant. Local SQL: an index walk of the account's grants.
+ */
+function sharedRepos(
+  sql: SqlStorage,
+  accountId: number,
+  rank: ReachSql.RankSql,
+  granted: readonly number[] | null,
+  limit: number,
+): SharedRepoRow[] {
+  return sql
+    .exec<SharedRepoRow>(
+      "SELECT r.repo_id AS repoId, r.name, o.login AS owner, MAX(CASE g.role " +
+        "WHEN 'admin' THEN 3 WHEN 'maintain' THEN 2 WHEN 'write' THEN 2 ELSE 1 END) AS level " +
+        "FROM (SELECT repo_id, role FROM access WHERE account_id = ? " +
+        "UNION ALL SELECT t.repo_id, t.role FROM team_members AS m " +
+        "JOIN team_grants AS t ON t.team_id = m.team_id WHERE m.account_id = ?) AS g " +
+        "JOIN repos AS r ON r.repo_id = g.repo_id JOIN accounts AS o ON o.account_id = r.owner_id " +
+        "WHERE (" +
+        rank.sql +
+        ") > 0" +
+        (granted === null
+          ? ""
+          : " AND r.repo_id IN (SELECT value FROM json_each(?))") +
+        " GROUP BY r.repo_id ORDER BY r.name, r.repo_id LIMIT ?",
+      accountId,
+      accountId,
+      ...rank.args,
+      ...(granted === null ? [] : [JSON.stringify(granted)]),
+      limit,
+    )
+    .toArray();
 }
 
 /**
@@ -189,6 +311,15 @@ function pruneEvents(sql: SqlStorage, cutoff: number, limit: number): number {
     throughAt = r.at;
   }
   if (through === 0) return 0;
+  // A mark at or before the window's new low has no event left to speak of.
+  sql
+    .exec(
+      "DELETE FROM feed_replaced WHERE (repo_id, ref) IN " +
+        "(SELECT repo_id, ref FROM feed_replaced WHERE seq <= ? ORDER BY seq LIMIT ?) RETURNING seq",
+      through,
+      limit,
+    )
+    .toArray();
   const gone = sql
     .exec("DELETE FROM feed_events WHERE seq <= ? RETURNING seq", through)
     .toArray().length;
@@ -209,14 +340,19 @@ function anyEvents(sql: SqlStorage): boolean {
   return sql.exec("SELECT 1 FROM feed_events LIMIT 1").toArray().length > 0;
 }
 
-export type { EventRow };
+export type { EventRow, SharedRepoRow };
 export {
+  ALL_TAGS,
   feedMigrations as migrations,
+  markReplaced,
+  selectReplaced,
   grantedRepos,
+  sharedRepos,
   anyEvents,
   eventsPage,
   pruneEvents,
   insertEvent,
+  rewordEvent as reword,
   removeRepoEvents,
   eventsAfter,
   selectHead,

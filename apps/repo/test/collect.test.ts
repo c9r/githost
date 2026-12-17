@@ -10,6 +10,7 @@ import * as CollectOps from "../src/packs/collect-ops.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -127,7 +128,7 @@ describe("collect", () => {
         PacksSql.insertGarbage(c.sql, "r9301/c.pack", "job refused", now);
         PacksSql.insertGarbage(c.sql, "r1/elsewhere.pack", "a bad row", now);
         // c is listed again (a key a later swap listed): it stays.
-        PacksSql.insert(
+        listPack(
           c.sql,
           {
             key: "r9301/c.pack",
@@ -138,7 +139,6 @@ describe("collect", () => {
             cut: null,
             merged: null,
           },
-          null,
           now,
         );
       });

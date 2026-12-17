@@ -35,13 +35,24 @@ export const MOVED: Readonly<Record<string, string>> = {
   "start/person": "start/user",
   // Every repository's Overview, no longer a "program's record" a config switches on (2026-12-14).
   "using/record": "using/overview",
+  // A repository's mod and its hooks, named for what a mod is rather than one thing a hook does (2026-12-16).
+  "using/hooks": "using/mods",
+  // Decision files gone: an agent asks on the issue, and a person answers in a comment (2026-12-16).
+  "program/decisions": "using/agents#talk-to-it",
 };
 
-/** Where a /docs path that isn't a page moved to, or undefined. */
+/**
+ * Where a /docs path that isn't a page goes instead, or undefined. A page that moved goes where it
+ * went. A page's file name, `/docs/using/mods.md`, goes to the page: it's what the page's footer
+ * names and what people coming from GitHub write (`index.md` is its folder's page).
+ */
 export function movedTo(path: string): string | undefined {
-  const id = path.replace(/^\/docs\/?/, "").replace(/(?:\.html|\/)$/, "");
+  const bare = path.replace(/^\/docs\/?/, "").replace(/(?:\.html|\/)$/, "");
+  const file = /\.md$/i.test(bare);
+  const folder = bare.replace(/\.md$/i, "").replace(/(?:^|\/)index$/i, "");
+  const id = !file ? bare : folder === "" ? "index" : folder;
   const to = MOVED[id];
-  if (to === undefined) return undefined;
+  if (to === undefined) return file ? docsHref(id) : undefined;
   const [page = "", fragment] = to.split("#");
   return docsHref(page) + (fragment === undefined ? "" : `#${fragment}`);
 }

@@ -96,6 +96,63 @@ const RATELIMIT_FIXTURES = {
     { readonly meter: Rate.Meter; readonly credential: string },
     Rate.State
   >,
+  gitChargesACachedSealThroughAuthService: {
+    name: "git charges a request it serves on a cached seal through auth, to the seal's account",
+    method: "POST",
+    route: "/service/rate/charge",
+    path: "/service/rate/charge",
+    account: null,
+    caller: {
+      kind: "service",
+      iss: "git",
+      purpose: "rate",
+      for: null,
+      on: "person",
+    },
+    body: { meter, credential: credentialHash("person", "personal") },
+    status: 200,
+    answer: { ...fresh, core: bucket(5000, 1) },
+    match: ["resource", "refused", "retryAfter"],
+  } satisfies Fixture<
+    { readonly meter: Rate.Meter; readonly credential: string },
+    Rate.State
+  >,
+  gitSChargeOnARevokedCredentialIsRefused: {
+    name: "git's charge for a credential revoked since it cached the seal is refused 401",
+    method: "POST",
+    route: "/service/rate/charge",
+    path: "/service/rate/charge",
+    account: null,
+    caller: {
+      kind: "service",
+      iss: "git",
+      purpose: "rate",
+      for: null,
+      on: "person",
+    },
+    body: { meter, credential: credentialHash("person", "revoked") },
+    status: 401,
+    answer: { type: "bad_credentials", message: "Bad credentials" },
+    match: ["type"],
+  } satisfies Fixture<
+    { readonly meter: Rate.Meter; readonly credential: string },
+    FixtureError
+  >,
+  aServiceChargeNotOnASealIsForbidden: {
+    name: "a charge through auth that isn't on a principal's seal is refused",
+    method: "POST",
+    route: "/service/rate/charge",
+    path: "/service/rate/charge",
+    account: null,
+    caller: { kind: "service", iss: "git", purpose: "rate", for: null },
+    body: { meter, credential: credentialHash("person", "personal") },
+    status: 403,
+    answer: { type: "forbidden", message: "A charge is on a principal's seal" },
+    match: ["type"],
+  } satisfies Fixture<
+    { readonly meter: Rate.Meter; readonly credential: string },
+    FixtureError
+  >,
   aFrontChargesAConditionalRequestThatAnswered200: {
     name: "a front charges a conditional request that answered 200",
     method: "POST",
@@ -178,6 +235,33 @@ const RATELIMIT_FIXTURES = {
     answer: { type: "forbidden", message: "Not allowed" },
     match: ["type"],
   } satisfies Fixture<Rate.CapsChange, Rate.View>,
+  anAgentLeasesFromItsOwnerSSharedBucket: {
+    name: "an agent leases from its owner's shared bucket",
+    method: "POST",
+    route: "/rate/lease",
+    path: "/rate/lease",
+    account: "person",
+    caller: { kind: "service", iss: "auth", purpose: "lease", for: "agent" },
+    body: { resource: "core", want: 500 },
+    status: 200,
+    answer: { granted: 200, limit: 100_000, used: 200, reset: 0 },
+    match: ["granted", "limit", "used"],
+  } satisfies Fixture<
+    { resource: "core"; want: number },
+    { granted: number; limit: number; used: number; reset: number }
+  >,
+  aStrangerCanTLeaseFromIt: {
+    name: "a stranger can't lease from an owner's shared bucket",
+    method: "POST",
+    route: "/rate/lease",
+    path: "/rate/lease",
+    account: "person",
+    caller: { kind: "service", iss: "auth", purpose: "lease", for: "stranger" },
+    body: { resource: "core", want: 200 },
+    status: 403,
+    answer: { type: "forbidden", message: "" },
+    match: ["type"],
+  } satisfies Fixture<{ resource: "core"; want: number }, FixtureError>,
   aFrontResolvesOwnerNameAtTheOwner: {
     name: "a front resolves owner/name at the owner",
     method: "GET",

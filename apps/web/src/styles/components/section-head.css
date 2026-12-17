@@ -42,10 +42,12 @@
   align-items: baseline;
   column-gap: var(--space-inline);
 }
-/* A section's see-all link: muted at UI size, no underline; clay and underlined on hover. */
+/* A section's see-all link ("Read the plan", "Open the board"): an action beside a heading, so a
+   link in clay as a.link is, at UI size, underlined on hover. Muted, it read as grey text
+   (design-head trying the project page, 2026-12-15). */
 .see-all {
   font-size: var(--text-sm);
-  color: var(--fg-muted);
+  color: var(--fg-accent);
   text-decoration: none;
   min-height: 24px;
   display: inline-flex;
@@ -60,7 +62,7 @@
    content ends (the owner, 2026-12-12). The sheets aren't outdented: a phone has no gutter for it.
    A sheet an island draws (a live job's log) counts too: the island's element is box-less. An
    empty state in the sheet's place counts as the sheet, so a head doesn't move when its section empties. */
-:where(.sec-head, .section-head, .set-head, .sec-sub, .set-sub, .lede, .ct-h, .pf-head, .rp-recent-head, .stage-title, .set-sec > h2, .set-sec > h3, section > h2, section > h3):has(
+:where(.sec-head, .section-head, .set-head, .sec-sub, .set-sub, .lede, .ct-h, .pf-head, .rp-recent-head, .set-sec > h2, .set-sec > h3, section > h2, section > h3):has(
     ~ :is(.box, .panel, .sheet, .set-sheet, .ct-list, .ag-sheet, .ct, .stages, .stage-jobs, .job-log, .sheet-stack, .feed, .diff-tree, .confirm, .pf-stats, .pf-creds, .blankslate, .empty),
     ~ astro-island > :is(.box, .panel, .sheet, .set-sheet, .ct-list, .ag-sheet, .ct, .stages, .stage-jobs, .job-log, .sheet-stack, .feed, .diff-tree, .confirm, .pf-stats, .pf-creds, .blankslate, .empty)
   ) {

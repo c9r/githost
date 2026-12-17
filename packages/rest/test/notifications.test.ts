@@ -3,19 +3,26 @@ import { describe, it } from "node:test";
 import { HttpError } from "@githost/lib/http-error";
 import {
   BOUNDS,
+  ackDelivery,
   deleteThreadSubscription,
   getThread,
+  listInboxThreads,
+  listNotices,
   listNotifications,
   markAllRead,
   markRepoRead,
   markThreadDone,
   markThreadRead,
+  namedDelivery,
   repoNotifications,
   setThreadSubscription,
+  takeDelivery,
 } from "../src/notifications.ts";
 import { cursorOf } from "../src/page.ts";
 import {
+  DELIVERY,
   INBOX_NEXT,
+  MESSAGE_THREAD,
   MONA,
   MUTED_AT,
   ORIGIN,
@@ -32,6 +39,53 @@ const status =
   (code: number, type: string) =>
   (e: unknown): boolean =>
     e instanceof HttpError && e.status === code && e.type === type;
+
+void describe("listNotices", () => {
+  void it("answers the caller's threads with no repository, which GitHub's list leaves out", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const page = await listNotices(deps, { all: true });
+    assert.deepEqual(
+      inboxCalls.map((c) => c.path),
+      ["/threads?all=true&place=account&limit=50"],
+    );
+    assert.deepEqual(
+      page.items.map((t) => [t.id, t.repository, t.subject.type]),
+      [[String(MESSAGE_THREAD.threadId), null, "Message"]],
+    );
+    const [m] = page.items;
+    assert.ok(m !== undefined);
+    assert.deepEqual(m.actor, {
+      login: "mona/helper",
+      type: "Bot",
+      owner: "mona",
+    });
+    assert.deepEqual(m.message, { text: MESSAGE_THREAD.text });
+    within(counts, BOUNDS.listNotices, 2);
+    // GitHub's own list never carries it.
+    const gh = await listNotifications(world(mona).deps, { all: true });
+    assert.ok(gh.items.every((t) => t.repository !== null));
+  });
+});
+
+void describe("listInboxThreads", () => {
+  void it("answers every thread, with a repository or not: web's /notifications lists both", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const page = await listInboxThreads(deps, {});
+    assert.deepEqual(
+      inboxCalls.map((c) => c.path),
+      ["/threads?limit=50"],
+    );
+    assert.deepEqual(
+      page.items.map((t) => [t.id, t.repository?.full_name ?? null]),
+      [
+        ["1", "mona/kiosk"],
+        ["2", "hubber/web"],
+        [String(MESSAGE_THREAD.threadId), null],
+      ],
+    );
+    within(counts, BOUNDS.listInboxThreads, 2);
+  });
+});
 
 void describe("listNotifications", () => {
   void it("answers the caller's threads with their repositories and people named in one batch", async () => {
@@ -61,7 +115,7 @@ void describe("listNotifications", () => {
     assert.equal(page.next, null);
     assert.deepEqual(
       inboxCalls.map((c) => [c.object, c.path]),
-      [["i" + String(MONA), "/threads?limit=50"]],
+      [["i" + String(MONA), "/threads?place=repository&limit=50"]],
     );
     within(counts, BOUNDS.listNotifications, 2);
   });
@@ -76,7 +130,7 @@ void describe("listNotifications", () => {
     });
     assert.equal(
       inboxCalls[0]?.path,
-      "/threads?all=true&participating=true&since=5&before=9&limit=3",
+      "/threads?all=true&participating=true&since=5&before=9&place=repository&limit=3",
     );
     const cursor = page.next;
     assert.equal(cursor, cursorOf("threads", INBOX_NEXT));
@@ -86,10 +140,24 @@ void describe("listNotifications", () => {
     assert.deepEqual(rest, { items: [], next: null });
     assert.equal(
       next.inboxCalls[0]?.path,
-      "/threads?cursor=" + encodeURIComponent(INBOX_NEXT) + "&limit=50",
+      "/threads?place=repository&cursor=" +
+        encodeURIComponent(INBOX_NEXT) +
+        "&limit=50",
     );
     // Nothing to name: no directory read.
     within(next.counts, BOUNDS.listNotifications, 1);
+  });
+  void it("asks for one reason's threads, and refuses a reason there isn't before any call", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    await listNotifications(deps, { reason: "mention" });
+    assert.match(inboxCalls[0]?.path ?? "", /[?&]reason=mention(?:&|$)/);
+    const none = world(mona);
+    await assert.rejects(
+      listNotifications(none.deps, { reason: "mentioned" }),
+      status(422, "validation"),
+    );
+    within(counts, BOUNDS.listNotifications, 2);
+    within(none.counts, BOUNDS.listNotifications, 0);
   });
   void it("refuses another list's cursor, and an anonymous caller, before any call", async () => {
     const { deps, counts } = world(mona);
@@ -104,6 +172,78 @@ void describe("listNotifications", () => {
     );
     within(counts, BOUNDS.listNotifications, 0);
     within(anon.counts, BOUNDS.listNotifications, 0);
+  });
+});
+
+void describe("takeDelivery", () => {
+  void it("answers one delivery of lines, a message's with its sender and whole text", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const { delivery } = await takeDelivery(deps, 0);
+    within(counts, BOUNDS.takeDelivery, 2);
+    assert.deepEqual(
+      inboxCalls.map((c) => c.method + " " + c.path),
+      ["POST /deliveries/take"],
+    );
+    assert.ok(delivery !== null);
+    assert.equal(delivery.id, DELIVERY);
+    assert.equal(delivery.lease_s, 120);
+    assert.equal(delivery.more, 3);
+    const line = delivery.lines.find((l) => l.reason === "message");
+    assert.ok(line !== undefined && "from" in line && "text" in line);
+    assert.equal(line.subject.type, "message");
+    assert.equal(line.subject.repo, "");
+    assert.equal(line.from.kind, "agent");
+    assert.equal(line.from.owner, "mona");
+    assert.match(line.from.login, /^mona\//);
+    assert.equal(line.text, MESSAGE_THREAD.text);
+    // The repository that has left the directory is left out.
+    assert.equal(delivery.lines.length, 3);
+    const issue = delivery.lines.find(
+      (l) => l.thread === String(THREAD.threadId),
+    );
+    assert.match(issue?.subject.url ?? "", new RegExp("^" + ORIGIN + "/"));
+  });
+
+  void it("says what the caller's token or grant keeps from it, and nothing when that's nothing", async () => {
+    const { deps } = world(mona);
+    const none = await namedDelivery(deps, { delivery: null });
+    assert.deepEqual(none, { delivery: null });
+    const some = await namedDelivery(deps, {
+      delivery: null,
+      withheld: ["issues"],
+    });
+    assert.deepEqual(some, { delivery: null, withheld: ["issues"] });
+  });
+
+  void it("names the retired agent a line was meant for", async () => {
+    const { deps } = world(mona);
+    const { delivery } = await namedDelivery(deps, {
+      delivery: {
+        deliveryId: DELIVERY,
+        threads: [
+          {
+            ...MESSAGE_THREAD,
+            retiredMentionId: MESSAGE_THREAD.actor?.accountId ?? 0,
+          },
+          MESSAGE_THREAD,
+        ],
+        more: 0,
+        leaseUntil: 0,
+      },
+    });
+    assert.deepEqual(
+      delivery?.lines.map((l) =>
+        "retired_mention" in l ? l.retired_mention.login : null,
+      ),
+      ["mona/helper", null],
+    );
+  });
+
+  void it("acks a delivery by the id it gave", async () => {
+    const { deps, inboxCalls } = world(mona);
+    const { delivery } = await takeDelivery(deps, 0);
+    await ackDelivery(deps, delivery?.id ?? "");
+    assert.equal(inboxCalls.at(-1)?.path, "/deliveries/" + DELIVERY + "/ack");
   });
 });
 

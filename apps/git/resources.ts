@@ -4,6 +4,7 @@
 import {
   anonLimiter,
   credentialLimiter,
+  verifyLimiter,
   gitLimiter,
   gitStartLimiter,
   NONE,
@@ -19,10 +20,12 @@ export const resources: ResourcesOf = (mode) => ({
   ratelimits: [
     anonLimiter(mode),
     credentialLimiter(mode),
+    verifyLimiter(mode),
     gitLimiter(mode),
     gitStartLimiter(mode),
   ],
   secrets: ["SERVICE_KEYS"],
+  required: ["SERVICE_KEYS"],
   // Its route table's largest bound (src/routes.ts).
   subrequests: maxSubrequests(),
   // A streamed fetch's pack passes through, framed in side-band as it goes.

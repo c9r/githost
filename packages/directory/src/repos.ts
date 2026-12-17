@@ -1,5 +1,5 @@
-// Repositories' tables in the directory (program design/directory.md): repos, repo_redirects and
-// repo_tenants. repo is their one writer, and this its one module. A create or delete spans D1
+// Repo's tables in the directory (program design/directory.md): repos, repo_redirects,
+// repo_tenants and agent_reach. repo is their one writer, and this its one module. A create or delete spans D1
 // and the Repo DO, so a row says how far it got: `pending` until the DO is set up (claimRepo, then
 // settleRepo), `deleting` until the DO is gone (markDeleting, then releaseRepo). The sweep finishes
 // what a request left. A repository in its restore window is `deleted` (markDeleted): its name
@@ -467,4 +467,34 @@ export async function sweep(
     released: release.length,
     left: rows.length - settle.length - release.length,
   };
+}
+
+// ---- agents' reach (directory 0008): repo's own table ----
+
+/** An owned agent's repository count, as its home counted it. */
+export interface AgentReach {
+  readonly id: number;
+  readonly repos: number;
+}
+
+/**
+ * Write a home's counts of its own agents' repositories (agent_reach, repo's table beside auth's
+ * agents: the site administrators' list joins them). `ownerId` is the home: a row another home
+ * wrote isn't overwritten. One statement for them all, one subrequest.
+ */
+export async function setAgentReach(
+  w: Writer,
+  ownerId: number,
+  counts: readonly AgentReach[],
+): Promise<void> {
+  if (counts.length === 0) return;
+  await write(w, [
+    statement<never[]>({
+      sql:
+        "INSERT INTO agent_reach (id, owner_id, repos) " +
+        "SELECT json_extract(value, '$.id'), ?, json_extract(value, '$.repos') FROM json_each(?) WHERE true " +
+        "ON CONFLICT (id) DO UPDATE SET repos = excluded.repos WHERE agent_reach.owner_id = excluded.owner_id",
+      params: [ownerId, JSON.stringify(counts)],
+    }),
+  ]);
 }

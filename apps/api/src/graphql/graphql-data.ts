@@ -5,9 +5,10 @@
 // same arguments), writes always run, and the plan (graphql-plan.ts) bounds how many distinct
 // calls a query can make before any of them runs.
 import {
-  accountsByLogins,
+  accountsByLoginsQuery,
+  agentsByLoginsQuery,
+  batch,
   reposByNamesAndIds,
-  type DirectoryAccount,
   type DirectoryRepo,
 } from "@githost/directory/read";
 import type { Account } from "@githost/github-shapes/users";
@@ -16,6 +17,7 @@ import type * as Ci from "@githost/repo/ci";
 import * as CiClient from "@githost/repo/ci-client";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
+import type * as Merge from "@githost/repo/merge";
 import * as MergeClient from "@githost/repo/merge-client";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import * as MergeQueueClient from "@githost/repo/merge-queue-client";
@@ -27,7 +29,12 @@ import {
   type ReadableAnswer,
 } from "@githost/repo/reads";
 import type { Deps } from "@githost/rest/deps";
-import { namesOf, type Names } from "@githost/rest/names";
+import {
+  mentionsOf,
+  namesOf,
+  type MentionsIn,
+  type Names,
+} from "@githost/rest/names";
 import * as RestPulls from "@githost/rest/pulls";
 import * as RestRepos from "@githost/rest/repos";
 
@@ -147,16 +154,21 @@ class GraphqlData {
   private readonly commentPages = new Memo<
     Named<Repo.Page<Issues.CommentVal>>
   >();
+  private readonly families = new Memo<Issues.Family>();
   private readonly commentTails = new Memo<
     Named<readonly Issues.CommentVal[]>
   >();
   private readonly pullViews = new Memo<Named<Pulls.View>>();
   private readonly reviewPages = new Memo<Named<Repo.Page<Pulls.ReviewVal>>>();
   private readonly rollups = new Memo<Ci.Rollup>();
+  private readonly mergeBoxes = new Memo<Merge.MergeBox>();
   private readonly queues = new Memo<Named<MergeQueue.QueueVal>>();
-  private readonly logins = new Memo<ReadonlyMap<string, DirectoryAccount>>();
+  private readonly logins = new Memo<ReadonlyMap<string, number>>();
   private readonly forkViews = new Memo<Repo.View | null>();
   private readonly others = new Memo<GraphqlOtherRepo | null>();
+  private readonly labelPages = new Memo<Repo.Page<Issues.LabelVal>>();
+  private readonly milestonePages = new Memo<Repo.Page<Issues.MilestoneVal>>();
+  private readonly totals = new Memo<number>();
   readonly deps: Deps;
 
   constructor(deps: Deps) {
@@ -249,14 +261,22 @@ class GraphqlData {
     });
   }
 
-  /** The accounts `logins` name (by lower-cased login): one directory query, part of `issueList`. */
-  accounts(
-    logins: readonly string[],
-  ): Promise<ReadonlyMap<string, DirectoryAccount>> {
-    return this.logins.once(
-      "logins " + JSON.stringify(logins),
-      async () => await accountsByLogins(this.deps.directory, logins),
-    );
+  /**
+   * The account ids `logins` name, by lower-cased login: people and organizations, and owned
+   * agents by their `owner/name`. One directory batch (part of `issueList` and
+   * `replaceActorsForAssignable`).
+   */
+  accounts(logins: readonly string[]): Promise<ReadonlyMap<string, number>> {
+    return this.logins.once("logins " + JSON.stringify(logins), async () => {
+      const [people, owned] = await batch(this.deps.directory, [
+        accountsByLoginsQuery(logins),
+        agentsByLoginsQuery(logins),
+      ] as const);
+      return new Map([
+        ...owned.map((x): [string, number] => [x.asked, x.id]),
+        ...people.map((x): [string, number] => [x.asked, x.id]),
+      ]);
+    });
   }
 
   /** `issue` source: the Repo's GET /issues/:n (1) and its names (1). */
@@ -267,6 +287,63 @@ class GraphqlData {
         const v = await IssuesClient.get(this.deps.collab, r.dir.id, number);
         return await this.named(v, [], issueIds(v));
       },
+    );
+  }
+
+  /** `labelList` source, its page: the repository's labels by name, from `page.cursor` (1). */
+  labels(
+    r: GraphqlRepo,
+    page: Repo.PageParams,
+  ): Promise<Repo.Page<Issues.LabelVal>> {
+    return this.labelPages.once(
+      "labels " + r.dir.id + " " + JSON.stringify(page),
+      async () =>
+        await IssuesClient.listLabels(this.deps.collab, r.dir.id, page),
+    );
+  }
+
+  /** `labelList` source, its total: the label picker's count (1). */
+  labelTotal(r: GraphqlRepo): Promise<number> {
+    return this.totals.once(
+      "labels " + r.dir.id,
+      async () =>
+        (await IssuesClient.pickLabels(this.deps.collab, r.dir.id, "", 1))
+          .total,
+    );
+  }
+
+  /** `milestoneList` source, its page: milestones in `state`, from `page.cursor` (1). */
+  milestones(
+    r: GraphqlRepo,
+    state: Issues.State | "all",
+    page: Repo.PageParams,
+  ): Promise<Repo.Page<Issues.MilestoneVal>> {
+    return this.milestonePages.once(
+      "milestones " + r.dir.id + " " + state + " " + JSON.stringify(page),
+      async () =>
+        await IssuesClient.listMilestones(
+          this.deps.collab,
+          r.dir.id,
+          state,
+          page,
+        ),
+    );
+  }
+
+  /** `milestoneList` source, its total: the milestone picker's count in `state` (1). */
+  milestoneTotal(r: GraphqlRepo, state: Issues.State | "all"): Promise<number> {
+    return this.totals.once(
+      "milestones " + r.dir.id + " " + state,
+      async () =>
+        (
+          await IssuesClient.pickMilestones(
+            this.deps.collab,
+            r.dir.id,
+            "",
+            1,
+            state,
+          )
+        ).total,
     );
   }
 
@@ -299,6 +376,15 @@ class GraphqlData {
           list.items.flatMap(pullIds),
         );
       },
+    );
+  }
+
+  /** `issueFamily` source: an issue's parent and sub-issues as links show them (1); they name nobody. */
+  family(r: GraphqlRepo, number: number): Promise<Issues.Family> {
+    return this.families.once(
+      "family " + r.dir.id + " " + number,
+      async () =>
+        await IssuesClient.getFamily(this.deps.collab, r.dir.id, number),
     );
   }
 
@@ -423,6 +509,18 @@ class GraphqlData {
     );
   }
 
+  /**
+   * `mergeBox` source: what stands between a pull and its merge, for the caller: the Repo's merge
+   * gate (protection's reviews and checks, the head behind the base), GET /pulls/:n/merge (1).
+   */
+  mergeBox(r: GraphqlRepo, number: number): Promise<Merge.MergeBox> {
+    return this.mergeBoxes.once(
+      "merge " + r.dir.id + " " + String(number),
+      async () =>
+        await MergeClient.readMergeBox(this.deps.collab, r.dir.id, number),
+    );
+  }
+
   /** `mergeQueue` source: a base's merge queue (1) and its names (1). */
   mergeQueue(
     r: GraphqlRepo,
@@ -447,39 +545,100 @@ class GraphqlData {
 
   // ---- writes: each runs every time it's asked ----
 
-  /** `createIssue`: the Repo's POST /issues (1) and its names (1). */
+  /**
+   * Who a write's texts @mention, as ids, resolved as REST does: the Repo tells only the ids it's
+   * given. 1, or none when they name no one.
+   */
+  private mentioned(
+    r: GraphqlRepo,
+    texts: readonly (string | undefined)[],
+  ): Promise<MentionsIn> {
+    return failing(mentionsOf(this.deps, r.dir.owner, r.dir.name, texts));
+  }
+
+  /** `createIssue`: its @mentions (1), the Repo's POST /issues (1) and its names (1). */
   async createIssue(
     r: GraphqlRepo,
     create: Issues.Create,
   ): Promise<Named<Issues.Val>> {
+    const mentionsIn = await this.mentioned(r, [create.body]);
     const v = await failing(
-      IssuesClient.open(this.deps.collab, r.dir.id, create),
+      IssuesClient.open(this.deps.collab, r.dir.id, {
+        ...create,
+        ...mentionsIn(create.body),
+      }),
     );
     return await failing(this.named(v, [], issueIds(v)));
   }
 
-  /** `addComment`: the Repo's POST /issues/:n/comments (1) and its names (1). */
+  /** `addComment`: its @mentions (1), the Repo's POST /issues/:n/comments (1) and its names (1). */
   async addComment(
     r: GraphqlRepo,
     number: number,
     body: string,
   ): Promise<Named<Issues.CommentVal>> {
+    const mentionsIn = await this.mentioned(r, [body]);
     const c = await failing(
-      IssuesClient.commentOn(this.deps.collab, r.dir.id, number, { body }),
+      IssuesClient.commentOn(this.deps.collab, r.dir.id, number, {
+        body,
+        ...mentionsIn(body),
+      }),
     );
     return await failing(this.named(c, [], actorIds(c.author)));
   }
 
-  /** `closeIssue`, `reopenIssue`: the Repo's PATCH /issues/:n (1) and its names (1). */
+  /**
+   * `closeIssue`, `reopenIssue`, `updateIssue`: a new body's @mentions (1), the Repo's PATCH
+   * /issues/:n (1) and its names (1).
+   */
   async editIssue(
     r: GraphqlRepo,
     number: number,
     patch: Issues.Patch,
   ): Promise<Named<Issues.Val>> {
+    const mentionsIn = await this.mentioned(r, [patch.body]);
     const v = await failing(
-      IssuesClient.edit(this.deps.collab, r.dir.id, number, patch),
+      IssuesClient.edit(this.deps.collab, r.dir.id, number, {
+        ...patch,
+        ...mentionsIn(patch.body),
+      }),
     );
     return await failing(this.named(v, [], issueIds(v)));
+  }
+
+  /** `addLabelsToLabelable`: the Repo's POST /issues/:n/labels (1) and its names (1). */
+  async addLabels(
+    r: GraphqlRepo,
+    number: number,
+    labels: readonly string[],
+  ): Promise<Named<Issues.Val>> {
+    const v = await failing(
+      IssuesClient.label(this.deps.collab, r.dir.id, number, labels, "add"),
+    );
+    return await failing(this.named(v, [], issueIds(v)));
+  }
+
+  /** `updateIssueComment`: its @mentions (1), the Repo's PATCH /issues/comments/:id (1) and its names (1). */
+  async editComment(
+    r: GraphqlRepo,
+    commentId: number,
+    body: string,
+  ): Promise<Named<Issues.CommentVal>> {
+    const mentionsIn = await this.mentioned(r, [body]);
+    const c = await failing(
+      IssuesClient.editComment(this.deps.collab, r.dir.id, commentId, {
+        body,
+        ...mentionsIn(body),
+      }),
+    );
+    return await failing(this.named(c, [], actorIds(c.author)));
+  }
+
+  /** `deleteIssueComment`: the Repo's DELETE /issues/comments/:id (1). */
+  async deleteComment(r: GraphqlRepo, commentId: number): Promise<void> {
+    await failing(
+      IssuesClient.deleteComment(this.deps.collab, r.dir.id, commentId),
+    );
   }
 
   /** `closePullRequest`: the Repo's PATCH /pulls/:n (1) and its names and head fork (1). */
@@ -492,6 +651,107 @@ class GraphqlData {
       PullsClient.edit(this.deps.collab, r.dir.id, number, patch),
     );
     return await failing(this.named(p, forkIdsOf(r.dir.id, p), pullIds(p)));
+  }
+
+  /**
+   * `updatePullRequest`: each part only when its fields are given, then one names batch (at most
+   * 4). A new body's @mentions are read before any write; then the base, state and
+   * maintainerCanModify are the pulls PATCH, so a base it refuses leaves nothing written; the issue
+   * part (title, body, labels, assignees, milestone) the issues PATCH. With nothing to write, the
+   * pull as read.
+   */
+  async updatePull(
+    r: GraphqlRepo,
+    number: number,
+    u: {
+      readonly base: string | undefined;
+      readonly issue: Issues.Patch | undefined;
+      readonly pull: Pulls.Patch | undefined;
+    },
+  ): Promise<Named<Pulls.Stored> | Named<Issues.Val>> {
+    const { collab } = this.deps;
+    const base =
+      u.base === undefined
+        ? {}
+        : {
+            base: {
+              ref: u.base.replace(/^refs\/heads\//, ""),
+              repoId: r.dir.id,
+            },
+          };
+    const patch: Pulls.Patch = { ...u.pull, ...base };
+    const mentionsIn = await this.mentioned(r, [u.issue?.body]);
+    const stored =
+      Object.keys(patch).length > 0
+        ? await failing(PullsClient.edit(collab, r.dir.id, number, patch))
+        : u.issue === undefined
+          ? await failing(PullsClient.get(collab, r.dir.id, number))
+          : undefined;
+    const issue =
+      u.issue === undefined
+        ? undefined
+        : await failing(
+            IssuesClient.edit(collab, r.dir.id, number, {
+              ...u.issue,
+              ...mentionsIn(u.issue.body),
+            }),
+          );
+    if (stored !== undefined) {
+      const p = issue === undefined ? stored : { ...stored, issue };
+      return await failing(this.named(p, forkIdsOf(r.dir.id, p), pullIds(p)));
+    }
+    if (issue === undefined)
+      throw new Error("graphql: updatePull wrote nothing and read nothing");
+    return await failing(this.named(issue, [], issueIds(issue)));
+  }
+
+  /**
+   * `requestReviewsByLogin`: with `union`, the reviewers added (Repo POST
+   * /pulls/:n/requested_reviewers); without it, the requested set replaced: the pull read (GET
+   * /pulls/:n), then what goes withdrawn (DELETE) and what's new requested (POST). Then names.
+   * At most 4 (the logins' directory batch is the resolver's).
+   */
+  async requestReviews(
+    r: GraphqlRepo,
+    number: number,
+    reviewers: readonly number[],
+    union: boolean,
+  ): Promise<Named<Pulls.Stored>> {
+    const c = this.deps.collab;
+    const now =
+      union && reviewers.length > 0
+        ? undefined
+        : await failing(PullsClient.get(c, r.dir.id, number));
+    const have = new Set(now?.requestedReviewers ?? []);
+    const want = new Set(reviewers);
+    const gone = union ? [] : [...have].filter((id) => !want.has(id));
+    const added = reviewers.filter((id) => !have.has(id));
+    let last: Pulls.Stored | undefined = now;
+    if (gone.length > 0)
+      last = await failing(
+        PullsClient.requestReviewers(
+          c,
+          r.dir.id,
+          number,
+          { reviewers: gone },
+          "remove",
+        ),
+      );
+    if (added.length > 0)
+      last = await failing(
+        PullsClient.requestReviewers(
+          c,
+          r.dir.id,
+          number,
+          { reviewers: added },
+          "add",
+        ),
+      );
+    if (last === undefined)
+      throw new Error("graphql: requestReviews wrote nothing and read nothing");
+    return await failing(
+      this.named(last, forkIdsOf(r.dir.id, last), pullIds(last)),
+    );
   }
 
   /**
@@ -509,14 +769,28 @@ class GraphqlData {
     return stored;
   }
 
-  /** `addPullRequestReview`: the Repo's POST /pulls/:n/reviews (1) and its names (1). */
+  /** `addPullRequestReview`: its and its line comments' @mentions (1), the Repo's POST /pulls/:n/reviews (1) and its names (1). */
   async addReview(
     r: GraphqlRepo,
     number: number,
     review: PullsClient.WireReview,
   ): Promise<Named<Pulls.ReviewVal>> {
+    // Without an event it's pending: it tells nobody yet, and the Repo refuses its mentions.
+    const mentionsIn = await this.mentioned(
+      r,
+      review.event === undefined
+        ? []
+        : [review.body, ...(review.comments ?? []).map((c) => c.body)],
+    );
     const v = await failing(
-      PullsClient.submitReview(this.deps.collab, r.dir.id, number, review),
+      PullsClient.submitReview(this.deps.collab, r.dir.id, number, {
+        ...review,
+        comments: review.comments?.map((c) => ({
+          ...c,
+          ...mentionsIn(c.body),
+        })),
+        ...mentionsIn(review.body),
+      }),
     );
     return await failing(
       this.named(v, [], [...actorIds(v.author), ...v.delegatedBy]),
@@ -572,7 +846,7 @@ class GraphqlData {
   }
 
   /**
-   * `createRepository`: REST's createUserRepo (@githost/rest, its BOUNDS: 3 at most), on the caller's
+   * `createRepository`: REST's createUserRepo (@githost/rest, its BOUNDS: 4 at most), on the caller's
    * seal: repo's service and the Tenant decide who may create, the token's limits included.
    */
   async createRepository(

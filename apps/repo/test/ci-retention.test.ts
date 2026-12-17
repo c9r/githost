@@ -99,6 +99,7 @@ async function as(id: number): Promise<Record<string, string>> {
       chain: [],
       token: null,
       grantVersion: null,
+      credential: { kind: "signed-in" },
       session: null,
     },
   });
@@ -158,6 +159,8 @@ function runWithLogs(
       triggeringActor: person,
       status: "in_progress",
       pulls: [],
+      act: Acts.NOBODY,
+      noSecrets: null,
     },
     at,
   );

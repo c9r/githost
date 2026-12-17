@@ -9,6 +9,7 @@
 // - packs/repack and packs/swap: a Container job's start and end (jobs-ops.ts).
 // - packs/reclaim: reclaim's scan or rewrite, started as a Container job (reclaim-ops.ts).
 // - packs/index: code search's index build, started as a Container job (search/search-ops.ts).
+// - packs/commits: a step of commit search's walk, one engine log page (search/commits-ops.ts).
 // - packs/collect: garbage packs deleted from R2 past their grace, a page at a time (collect-ops.ts).
 // - packs/orphans: packs a job stored and never listed, found a page at a time (orphans-ops.ts).
 import * as ForksSql from "../forks/forks-sql.ts";
@@ -20,10 +21,16 @@ import { storageKey } from "../git/git-fetch.ts";
 import type * as Jobs from "./jobs.ts";
 import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
+import * as CheckOps from "./check-ops.ts";
+import * as CoverOps from "./cover-ops.ts";
 import * as CollectOps from "./collect-ops.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as RemovalOps from "./removal-ops.ts";
+import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import type * as Mirror from "../mirror/mirror.ts";
+import * as MirrorOps from "../mirror/mirror-ops.ts";
 
 interface PacksReceiveExpireMessage {
   readonly type: "packs/receive-expire";
@@ -49,8 +56,14 @@ interface PacksSettleMessage {
 type PacksMessage =
   | PacksReceiveExpireMessage
   | PacksSettleMessage
+  | CheckOps.CheckMessage
+  | CoverOps.CoverMessage
+  | CoverOps.CoverSwapMessage
+  | RemovalOps.RemovalMessage
+  | Mirror.MirrorMessage
   | CollectOps.CollectMessage
   | OrphansOps.OrphansMessage
+  | Jobs.CommitsMessage
   | Jobs.IndexMessage
   | Jobs.ReclaimMessage
   | Jobs.RepackMessage
@@ -99,15 +112,30 @@ function expireReceive(
   enqueueSettle(context, receive, 0);
 }
 
-function receiveExpire(
+async function receiveExpire(
   context: Repo.Context,
   message: PacksReceiveExpireMessage,
-): void {
-  context.storage.transactionSync(() => {
-    const receive = PacksSql.takeReceive(context.sql, message.id);
-    if (receive !== undefined)
-      expireReceive(context, receive, "receive expired", Date.now());
+): Promise<void> {
+  const receive = context.storage.transactionSync(() => {
+    const taken = PacksSql.takeReceive(context.sql, message.id);
+    if (taken !== undefined)
+      expireReceive(context, taken, "receive expired", Date.now());
+    return taken;
   });
+  // A staged push's upload, which the receive owned (push-via-r2.md): a push its client left mid-pack
+  // never reached RepoService's own abort, which went with the cancelled invocation. One completed
+  // already answers an error: nothing left to end.
+  const uploadId = receive?.uploadId ?? null;
+  if (receive === undefined || uploadId === null) return;
+  try {
+    await context.env.packs
+      .resumeMultipartUpload(`packs/${receive.packKey}`, uploadId)
+      .abort();
+  } catch (error) {
+    console.log(
+      `packs/receive-expire ${receive.packKey}: upload ${uploadId} not aborted (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
 }
 
 async function receiveSettle(
@@ -156,6 +184,19 @@ async function receivePacksMessage(
       return ReclaimOps.reclaim(access.context);
     case "packs/index":
       return SearchOps.index(access.context);
+    case "packs/check":
+      return CheckOps.start(access.context, message);
+    case "packs/cover":
+      return CoverOps.start(access.context, message);
+    case "packs/cover-swap":
+      CoverOps.swap(access.context, message);
+      return;
+    case "packs/removal":
+      return RemovalOps.look(access.context, message);
+    case "packs/mirror":
+      return MirrorOps.start(access.context);
+    case "packs/commits":
+      return CommitsOps.walk(access.context);
     case "packs/collect":
       return CollectOps.collect(access.context);
     case "packs/orphans":
@@ -188,7 +229,8 @@ const PURGE_GRACE_MS = 15 * 60_000;
  * deletes only what the ledger answers no one holds: a pack a fork still borrows stays, an orphan
  * the ledger deletes with its last borrow. Kept keys stay listed, so its listing pages on by cursor
  * (`purge-cursor`) and ends at the last page. 3 subrequests a step, and the step that finds its
- * code search segments gone (`search-purged`) one more.
+ * code search segments gone (`search-purged`) one more, as does the step that finds its flights' parts
+ * gone (`flights-purged`).
  */
 async function purgeStep(
   context: Repo.Context,
@@ -210,6 +252,20 @@ async function purgeStep(
       return 0;
     }
     PacksSql.setCount(context.sql, "search-purged", 1);
+  }
+  // Its flights' parts (clone-via-r2.md), a page a step (2 subrequests): a clone being followed
+  // when the purge began is long over by now (PURGE_GRACE_MS), and no fork reads another's flight.
+  // R2's lifecycle rule on flights/ would take them within a day; the purge doesn't wait for it.
+  if (PacksSql.selectCount(context.sql, "flights-purged") === 0) {
+    const parts = await context.ports.engine.listPacks(repo, null, "flights");
+    if (parts.objects.length > 0) {
+      await context.ports.engine.deletePacks(
+        repo,
+        parts.objects.map((o) => o.key),
+      );
+      return 0;
+    }
+    PacksSql.setCount(context.sql, "flights-purged", 1);
   }
   const networkId = ForksSql.selectNetwork(context.sql);
   if (networkId !== undefined && PacksSql.selectOwnPurged(context.sql))
@@ -236,16 +292,23 @@ async function purgeStep(
   return 0;
 }
 
+/** One owner's borrowed keys: those listed here first, then those held for a deleted head's pulls. */
+function nextBorrowed(
+  context: Repo.Context,
+  repo: string,
+  limit: number,
+): string[] {
+  const listed = PacksSql.selectBorrowed(context.sql, repo + "/", limit);
+  return listed.length > 0 ? listed : ForksSql.selectHeld(context.sql, limit);
+}
+
 /** The own prefix is done: a purge that borrowed goes on to release what it did; any other is done. */
 function ownDone(
   context: Repo.Context,
   networkId: number | undefined,
   repo: string,
 ): number | "done" {
-  if (
-    networkId === undefined ||
-    PacksSql.selectBorrowed(context.sql, repo + "/", 1).length === 0
-  ) {
+  if (networkId === undefined || nextBorrowed(context, repo, 1).length === 0) {
     PacksSql.markPurged(context.sql);
     return "done";
   }
@@ -263,7 +326,7 @@ async function releaseBorrowedStep(
   networkId: number,
   repo: string,
 ): Promise<number | "done"> {
-  const keys = PacksSql.selectBorrowed(context.sql, repo + "/", 1000);
+  const keys = nextBorrowed(context, repo, 1000);
   if (keys.length === 0) {
     PacksSql.markPurged(context.sql);
     return "done";
@@ -282,6 +345,7 @@ async function releaseBorrowedStep(
   }
   context.storage.transactionSync(() => {
     for (const key of keys) PacksSql.deletePack(context.sql, key);
+    ForksSql.dropHeld(context.sql, keys);
   });
   return 0;
 }
@@ -308,12 +372,42 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
   },
   "packs/reclaim": {
     kind: "must-not-be-lost",
-    why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Its one call starts the Container job; a failed start is recorded and retried by itself, never thrown.",
-    cost: 1,
+    why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Two calls: the job's roots stored (EngineService put), then the Container job started; a failed start is recorded and retried by itself, never thrown.",
+    cost: 2,
   },
   "packs/index": {
     kind: "may-be-dropped",
     why: "A code index build, marked by a push to HEAD's branch or a query that found the index behind: ordered against the pack jobs, one at a time. Lost, its mark stays set and the next job's end, push or query sends it again; only the index's freshness waits. Its one call starts the Container job; a failed start is recorded and marked again, never thrown.",
+    cost: 1,
+  },
+  "packs/mirror": {
+    kind: "may-be-dropped",
+    why: "The mirror's push, wanted when its default branch or a v* tag moves, when it's set up, or when an admin asks: ordered against the pack jobs, one at a time. Lost, its want stays on the mirror's row and the next pack job's end, push or ask sends it again; only the mirror's freshness waits. Two calls: the key as given to the mirror, and the Container job's start; a failed start is recorded and tried again later, never thrown.",
+    cost: 2,
+  },
+  "packs/cover": {
+    kind: "must-not-be-lost",
+    why: "A clone's cover, which full clones wait for: lost, its row stays running until its deadline's packs/cover-swap fails it, and clones asking meanwhile wait on it. Two calls: the roots object's put, then the Container job's start; a failed start ends the cover failed, never thrown.",
+    cost: 2,
+  },
+  "packs/cover-swap": {
+    kind: "must-not-be-lost",
+    why: "A cover's report made the ready cover, or its deadline: lost, the cover stays building and clones wait on it until the next ask finds it past its deadline. No call: one transaction.",
+    cost: 0,
+  },
+  "packs/check": {
+    kind: "must-not-be-lost",
+    why: "An administrator's connectivity check, recorded as the running pack job: lost, its job holds the repository's one job slot until its deadline swap refuses it. Two calls: the roots object's put, then the Container job's start; a failed start ends the job refused, never thrown.",
+    cost: 2,
+  },
+  "packs/removal": {
+    kind: "must-not-be-lost",
+    why: "A removal's look, which an administrator waits for: lost, the removal stays looking and no other can be asked. Two calls: the roots object's put, then the Container job's start; a failed start ends the removal failed, never thrown. Sent again when a pack job it waited for ends.",
+    cost: 2,
+  },
+  "packs/commits": {
+    kind: "may-be-dropped",
+    why: "A step of commit search's walk, marked by a push to HEAD's branch, by the step before, or by a query that found the index behind. Lost, its mark stays set, and the next push, or a query once it's overdue, sends it again; only the index's freshness waits. Its one call is the engine's log page; a failure is logged and marked again, never thrown.",
     cost: 1,
   },
   "packs/collect": {

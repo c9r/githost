@@ -3,11 +3,11 @@
   "description": "A principal carrying siteAdmin, signed by auth's own key: no authority rides in a seal",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImdyYW50VmVyc2lvbiI6bnVsbCwiaWQiOjEsImtpbmQiOiJ1c2VyIiwibG9naW4iOiJyb290Iiwib3duZXIiOm51bGwsInNlc3Npb24iOm51bGwsInNpdGVBZG1pbiI6dHJ1ZSwidG9rZW4iOm51bGx9LCJ2IjoyfQ.01ZNDzbBh6CEcEAfncwBrQyOpBIwH9AsddqPtaSmWeo2SZyiONy_Y8r2ouoTOPNGnf9NoLNErOPSO9Iz-teOCQ"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImNyZWRlbnRpYWwiOnsia2luZCI6InNpZ25lZC1pbiJ9LCJncmFudFZlcnNpb24iOm51bGwsImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJzaXRlQWRtaW4iOnRydWUsInRva2VuIjpudWxsfSwidiI6Mn0.Z3Zxl6yE_fh4u1Sgu_4cZ4z_7-TaNUOk9ll3QiMukNjnTK5B5cdqFHtaZIZqQfUDkcDD6gacJ6gXjwejJ77YDg"
   },
   "expect": {
     "outcome": "refused",
-    "status": 401,
+    "status": 503,
     "type": "claims-invalid"
   }
 }

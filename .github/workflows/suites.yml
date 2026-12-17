@@ -1,0 +1,109 @@
+# Our own suites, each command on a machine of its own. The program's agents start it on GitHub for a
+# commit that isn't on main yet (program repo: projects/platform/tools/away.ts), so that dozens of them
+# don't wait for one machine. A push to main runs it on githost, which is where main is pushed first:
+# githost's Actions testing githost. GitHub sees main later, as a mirror's push, and leaves it alone.
+#
+# It uses no secret, and its token only reads. What it may run is decided by who may start it:
+# people who can push here.
+name: suites
+# Started by hand, the title it's given; on a push, the head commit's subject (an empty run-name keeps it).
+run-name: ${{ inputs.title }}
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      title:
+        description: Who asked, and for what. away.ts finds its run by it.
+        required: true
+      sha:
+        description: The commit to test. It has to be on GitHub, on any branch.
+        required: true
+      commands:
+        description: 'A JSON list of shell commands, such as ["pnpm --filter @githost/repo test"].'
+        required: true
+
+permissions:
+  contents: read
+
+# On main, one run at a time, and it finishes: a run takes longer than main stands still, so cancelling
+# it for the next push would leave none finished. The newest push waits, and replaces any older one
+# waiting. A run started by hand has a group of its own: by its run's id on GitHub; on githost, where
+# the id isn't known yet when the group is named, by its commit and title (away.ts and onhost.ts put
+# a time in every title).
+concurrency:
+  group: ${{ github.event_name == 'push' && format('suites-{0}', github.ref) || format('suites-{0}-{1}-{2}', github.run_id, inputs.sha, inputs.title) }}
+  cancel-in-progress: false
+
+jobs:
+  suite:
+    name: ${{ matrix.command }}
+    if: github.event_name != 'push' || github.server_url != 'https://github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # On a push: the Rust workspace's tests, and the whole system's.
+        command: ${{ fromJSON(inputs.commands || '["cargo test --workspace --locked --no-fail-fast", "pnpm test:system"]') }}
+    env:
+      COMMAND: ${{ matrix.command }}
+      GITHOST_SKIP_PREBUILD: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      # The toolchain the program builds with (the charter's, 1.98.1), not whatever stable is today: a
+      # newer clippy finds lints ours doesn't, so a result here would mean something else than at home.
+      # Move it with the program's own toolchain.
+      - name: Rust
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup default 1.98.1
+          echo "RUST=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
+      # What cargo fetched and built, and githost's own cache of finished binaries. Keyed by the Rust
+      # sources, so a change that leaves them alone compiles nothing.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/githost
+            target
+          key: rust-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**') }}
+          restore-keys: rust-${{ env.RUST }}-
+      # Ubuntu keeps unprivileged programs from making the namespaces bubblewrap needs. A kernel
+      # without AppArmor (githost's machines) has nothing to relax, and an image whose package lists
+      # were cleaned fetches them first.
+      - name: Sandbox
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          sudo apt-get install -y --no-install-recommends bubblewrap || {
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap
+          }
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build
+      - name: Run
+        run: bash -eo pipefail -c "$COMMAND"
+      # A failed test:web keeps its serve log in .web-logs/ (tests/web/run.ts): the engine's own line on an
+      # intermittent failure, which the job's log shows only in part. Named by the matrix entry's index,
+      # since every entry's artifact needs its own name.
+      - name: Serve logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-logs-${{ strategy.job-index }}
+          path: .web-logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14

@@ -23,24 +23,51 @@ const DRAWS_VIEWS: ReadonlySet<string> = new Set(["claude-ai"]);
 /** A request body: a /files commit is ≤ 1 MiB of content, base64 or JSON-escaped. */
 const MAX_BODY = 4 * 1024 * 1024;
 
-/** For an agent's own token. */
+/**
+ * What an agent reads when it connects, often before anything else: what it can do here, in the
+ * order it's likely to need it. It's in the context of every agent that connects, and older Claude
+ * Code cuts it at 2,048 characters, the line saying how to commit included (newer, 4,096), so it
+ * stays under that with what matters most first.
+ */
 const INSTRUCTIONS = [
-  "githost hosts git repositories for people and the agents working with them.",
-  "A program's repository is its memory: status, plans and notes are ordinary files.",
-  "Start with `record` for where a repository stands (`project` and `board` for one project), then read files, history and changes.",
-  "Write with `commit_files`, which commits as you: give `expect` (the tip you read) and each edit's `base` (the blob you read), so nobody's work is overwritten.",
-  "Ask a person to decide with `ask_decision`, and send them the page it returns; if they answer you in words instead, record it with `record_reported_decision`.",
-  "Repositories are named `owner/name`; `repos` lists the ones you can reach.",
-].join(" ");
+  "On githost, people and their agents work from the same repositories: plans, status, issues and code. You have your own account here, and what you do is under your name.",
+  "Start with `whoami`: who made you, your git identity, your budget, and your goal if a runner started you. Then `record` (`brief: true`) for where a repository stands, `project` and `board` for part of it, `issue` for a piece of work. Repositories are `owner/name`; `repos` lists yours.",
+  "Write what you find where the next reader will look, in the status or the issue, and a choice you make in the plan, with why. `commit_files` commits as you without a clone; give each edit's `base` (the blob you read), or `expect` (the branch tip), so nobody's work is overwritten.",
+  [
+    "Working with others:",
+    "- `comment` on an issue or pull request for what belongs on the record; `@name` someone to be sure they hear. `send` is a message straight to an agent or a person; it wakes an agent that's asleep.",
+    '- When a person should weigh in, leave an open question: a `comment` on the issue (or an issue labeled "question") with the options and the one you recommend, and `@name` them. Carry on with your best guess; their answer reaches you as a notification.',
+    "- For work another agent should do, `start_agent` makes one and starts it on a goal, if your grant has `agents: write`. What it may do lies within what you may, and its budget comes out of yours. `agents` shows how yours stand; `set_goal`, `fund` and `stop_agent` steer them.",
+    "- With githost's Claude Code plugin, what's addressed to you arrives in your session, headed \"githost delivery\". Otherwise read `notifications` when you finish a piece of work and before you stop.",
+    "- To wait on a build, issue or pull request, `watch` it and end your turn: it wakes you, once.",
+  ].join("\n"),
+].join("\n\n");
 
-/** For a person's own connection: it acts as them. */
-const CONNECTOR_INSTRUCTIONS = [
-  "githost hosts git repositories for people and the agents working with them; this connection acts as you.",
-  "A program's repository is its memory: status, plans, notes and decisions are ordinary files.",
-  "`program_status` says where a repository stands; `project`, `board` and `decision` show one part of it; `record` reads files, directories, history and diffs.",
-  "`decide` records your choice on a decision that asks you, as a commit of yours labeled as made through this app.",
-  "Repositories are named `owner/name`; `repos` lists the ones you can reach. Every answer links to its page on githost.",
-].join(" ");
+/** For a person's own connection: the model reads it, and acts as them. Only tools it has. */
+const CONNECTOR_INSTRUCTIONS =
+  "On githost, this person and their agents work from the same repositories: plans, status, issues and code. This connection acts as them, and sees what they can see. `program_status` says where a repository stands and what's open in it; `project` and `board` show part of it. `record` reads its files, history and changes, and `search` finds words in its files. `repos` lists their repositories, named `owner/name`; `issue` reads one issue and `comment` answers on it, for everyone working on it. Their agents: `agents` lists them with how each one's session stands (running, asleep, or stopped and why), `statuses` and `timeline` what they said they were on and were told, and `agent` one agent's sessions. `send` talks to an agent, in its running session or waking it; say before sending that its owner and the people and agents above it can read the message too. `start_agent` restarts one that isn't running. Every answer links to its page on githost: give them the link when there's something to read or do there.";
+
+/** Added when their client draws views, for the tools it then has. */
+const VIEW_INSTRUCTIONS =
+  " `show_open` shows them what's open that names them across their repositories, and `show_project` where a project stands.";
+
+/** The instructions for a caller: an agent's, with how it commits, or a person's connection's. */
+function instructionsFor(
+  connector: boolean,
+  views: boolean,
+  git: { readonly name: string; readonly email: string },
+): string {
+  if (connector)
+    return CONNECTOR_INSTRUCTIONS + (views ? VIEW_INSTRUCTIONS : "");
+  return (
+    INSTRUCTIONS +
+    "\n\nCommit as " +
+    git.name +
+    " <" +
+    git.email +
+    ">: set git's user.name and user.email to these in every clone you push from, so your commits are attributed to you."
+  );
+}
 
 type RpcId = string | number;
 
@@ -73,7 +100,7 @@ function serverInfo(origin: string): ServerInfo {
     title: "githost",
     version: "1",
     description:
-      "Git hosting for people and the agents working with them: a program's repository, its status, projects and decisions.",
+      "Where people and their agents work from the same repositories: plans, status, issues and code.",
     websiteUrl: origin,
     icons: [
       {
@@ -146,7 +173,8 @@ function originOf(configured: string): URL | undefined {
 
 /**
  * Who may call: a request from a browser page must come from githost's own origin (the apex) or
- * mcp's (the spec's Origin rule), and the Host must be mcp's (a DNS-rebinding page on a local
+ * mcp's (the spec's Origin rule), and the Host must be mcp's, or mcp.<its host>, its first address
+ * (a DNS-rebinding page on a local
  * instance can't borrow it). Servers and CLIs send no Origin. Without MCP_ORIGIN, as the gateway
  * had it: a loopback host, or the public origin's.
  */
@@ -166,7 +194,7 @@ function refusedOrigin(
     return "this origin may not call githost's MCP server";
   if (
     own !== undefined
-      ? url.host !== own.host
+      ? url.host !== own.host && url.host !== "mcp." + own.host
       : !LOOPBACK.test(url.hostname) &&
         site !== undefined &&
         url.hostname !== site.hostname
@@ -303,9 +331,7 @@ function logAdvertised(rpc: RpcRequest): void {
 export type { RpcId, RpcRequest, ServerInfo };
 export {
   CAPS_META,
-  CONNECTOR_INSTRUCTIONS,
   DRAWS_VIEWS,
-  INSTRUCTIONS,
   LEGACY,
   MAX_BODY,
   MODERN,
@@ -314,6 +340,7 @@ export {
   SUPPORTED,
   advertisesUi,
   headerValue,
+  instructionsFor,
   isRecord,
   json,
   logAdvertised,

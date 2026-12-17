@@ -4,9 +4,7 @@
 // list may only shrink: test/pending-pages.test.ts holds it equal to the pages that still reach
 // the gateway, read from the source. When it's empty, web is ready for the switch.
 
-export const PENDING_PAGES: ReadonlySet<string> = new Set([
-  "/[owner]/[repo]/compare",
-]);
+export const PENDING_PAGES: ReadonlySet<string> = new Set([]);
 
 /** Whether the page at `routePattern` (Astro's ctx.routePattern) still reaches the gateway. */
 export const pendingPage = (routePattern: string): boolean =>

@@ -17,6 +17,17 @@ async function listRules(
   >();
 }
 
+/** `GET /rules`: every rule as a reader sees them; `actors` asks whether the caller may change them. */
+async function readRules(
+  access: CollabAccess,
+  repoId: number,
+  actors: boolean,
+): Promise<Protection.Rules> {
+  return (
+    await callRepo(access, repoId, "GET", actors ? "/rules?actors=1" : "/rules")
+  ).json<Protection.Rules>();
+}
+
 /** `GET /protection/:pattern`: the rule written for exactly `pattern`; 404 when it isn't protected. */
 async function getRule(
   access: CollabAccess,
@@ -49,4 +60,4 @@ async function deleteRule(
   await callRepo(access, repoId, "DELETE", rulePath(pattern));
 }
 
-export { listRules, getRule, putRule, deleteRule };
+export { listRules, readRules, getRule, putRule, deleteRule };

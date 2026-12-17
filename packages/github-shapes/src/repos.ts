@@ -20,6 +20,12 @@ export interface RepoFacts {
     readonly hasProjects: boolean;
     readonly hasWiki: boolean;
     readonly archived: boolean;
+    /** How pulls may be merged; absent where the facts come without them (a webhook's). */
+    readonly allowMergeCommit?: boolean;
+    readonly allowSquashMerge?: boolean;
+    readonly allowRebaseMerge?: boolean;
+    readonly allowAutoMerge?: boolean;
+    readonly deleteBranchOnMerge?: boolean;
   };
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -46,8 +52,54 @@ export const repoHtmlUrl = (
 ): string =>
   origin + "/" + encodeURIComponent(owner) + "/" + encodeURIComponent(name);
 
-/** GitHub's full repository object. */
-export function repoShape(r: RepoFacts, s: RepoShaping) {
+/** The links every one of GitHub's repository objects carries, from its API address. */
+const repoLinks = (api: string) => ({
+  archive_url: api + "/{archive_format}{/ref}",
+  assignees_url: api + "/assignees{/user}",
+  blobs_url: api + "/git/blobs{/sha}",
+  branches_url: api + "/branches{/branch}",
+  collaborators_url: api + "/collaborators{/collaborator}",
+  comments_url: api + "/comments{/number}",
+  commits_url: api + "/commits{/sha}",
+  compare_url: api + "/compare/{base}...{head}",
+  contents_url: api + "/contents/{+path}",
+  contributors_url: api + "/contributors",
+  deployments_url: api + "/deployments",
+  downloads_url: api + "/downloads",
+  events_url: api + "/events",
+  forks_url: api + "/forks",
+  git_commits_url: api + "/git/commits{/sha}",
+  git_refs_url: api + "/git/refs{/sha}",
+  git_tags_url: api + "/git/tags{/sha}",
+  hooks_url: api + "/hooks",
+  issue_comment_url: api + "/issues/comments{/number}",
+  issue_events_url: api + "/issues/events{/number}",
+  issues_url: api + "/issues{/number}",
+  keys_url: api + "/keys{/key_id}",
+  labels_url: api + "/labels{/name}",
+  languages_url: api + "/languages",
+  merges_url: api + "/merges",
+  milestones_url: api + "/milestones{/number}",
+  notifications_url: api + "/notifications{?since,all,participating}",
+  pulls_url: api + "/pulls{/number}",
+  releases_url: api + "/releases{/id}",
+  stargazers_url: api + "/stargazers",
+  statuses_url: api + "/statuses/{sha}",
+  subscribers_url: api + "/subscribers",
+  subscription_url: api + "/subscription",
+  tags_url: api + "/tags",
+  teams_url: api + "/teams",
+  trees_url: api + "/git/trees{/sha}",
+});
+
+/**
+ * GitHub's full repository object without a reader's permissions: what a webhook carries, which
+ * goes to no one in particular.
+ */
+export function repoUnscopedShape(
+  r: RepoFacts,
+  s: Pick<RepoShaping, "origin" | "owner" | "cloneUrl">,
+) {
   const full = s.owner.login + "/" + r.name;
   const api = s.origin + "/api/v3/repos/" + full;
   return {
@@ -65,26 +117,25 @@ export function repoShape(r: RepoFacts, s: RepoShaping) {
     description: r.description,
     fork: r.parentId !== null,
     url: api,
-    archive_url: api + "/{archive_format}{/ref}",
-    branches_url: api + "/branches{/branch}",
-    collaborators_url: api + "/collaborators{/collaborator}",
-    commits_url: api + "/commits{/sha}",
-    contents_url: api + "/contents/{+path}",
-    events_url: api + "/events",
-    hooks_url: api + "/hooks",
-    issues_url: api + "/issues{/number}",
-    pulls_url: api + "/pulls{/number}",
-    teams_url: api + "/teams",
+    ...repoLinks(api),
     git_url: s.cloneUrl,
     ssh_url: null,
     clone_url: s.cloneUrl,
     svn_url: null,
+    mirror_url: null,
     homepage: r.homepage,
     size: 0,
     stargazers_count: 0,
     watchers_count: 0,
     forks_count: 0,
     open_issues_count: 0,
+    forks: 0,
+    open_issues: 0,
+    watchers: 0,
+    license: null,
+    is_template: false,
+    web_commit_signoff_required: false,
+    custom_properties: {},
     language: null,
     has_issues: r.settings.hasIssues,
     has_projects: r.settings.hasProjects,
@@ -102,6 +153,39 @@ export function repoShape(r: RepoFacts, s: RepoShaping) {
     created_at: iso(r.createdAt),
     updated_at: iso(r.updatedAt),
     pushed_at: iso(r.pushedAt),
+  };
+}
+
+/**
+ * The merge settings GitHub shows an administrator on a repository read (`allow_auto_merge` and
+ * the rest), so whoever can set them can read back what they set. Empty for anyone else, or where
+ * the facts don't carry them.
+ */
+function mergeSettingsShape(r: RepoFacts, role: Role | null) {
+  const t = r.settings;
+  if (
+    role !== "admin" ||
+    t.allowMergeCommit === undefined ||
+    t.allowSquashMerge === undefined ||
+    t.allowRebaseMerge === undefined ||
+    t.allowAutoMerge === undefined ||
+    t.deleteBranchOnMerge === undefined
+  )
+    return {};
+  return {
+    allow_merge_commit: t.allowMergeCommit,
+    allow_squash_merge: t.allowSquashMerge,
+    allow_rebase_merge: t.allowRebaseMerge,
+    allow_auto_merge: t.allowAutoMerge,
+    delete_branch_on_merge: t.deleteBranchOnMerge,
+  };
+}
+
+/** GitHub's full repository object. */
+export function repoShape(r: RepoFacts, s: RepoShaping) {
+  return {
+    ...repoUnscopedShape(r, s),
+    ...mergeSettingsShape(r, s.role),
     permissions: permissionsOf(s.role),
     // Ours.
     role_name: s.role,
@@ -147,16 +231,7 @@ export function repoNamedShape(
     owner: simpleUser(s.origin, s.owner),
     html_url: repoHtmlUrl(s.origin, s.owner.login, r.name),
     url: api,
-    archive_url: api + "/{archive_format}{/ref}",
-    branches_url: api + "/branches{/branch}",
-    collaborators_url: api + "/collaborators{/collaborator}",
-    commits_url: api + "/commits{/sha}",
-    contents_url: api + "/contents/{+path}",
-    events_url: api + "/events",
-    hooks_url: api + "/hooks",
-    issues_url: api + "/issues{/number}",
-    pulls_url: api + "/pulls{/number}",
-    teams_url: api + "/teams",
+    ...repoLinks(api),
     git_url: s.cloneUrl,
     clone_url: s.cloneUrl,
   };

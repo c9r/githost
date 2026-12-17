@@ -1,7 +1,7 @@
 // githost's plugin for Claude Code: githost inside an agent's session.
 //
-// It long-polls githost for what has settled for this agent (asked of you, said
-// to you, watched, you're next) through the session's own `githost` MCP
+// It long-polls githost for what has settled for this agent (requests, what's said
+// to it, watches, you're next) through the session's own `githost` MCP
 // connection, and submits each delivery into the session as one message. The
 // engine labels it "The githost plugin sent a message", so it never reads as the
 // person's words. Each line is a pointer: the subject, why it's yours, the net
@@ -26,14 +26,21 @@ const TAKE = "take_delivery";
 const ACK = "ack_delivery";
 const SESSION = "session";
 const USAGE = "report_usage";
+const SINCE = "status_since";
 /** The plugin's own tools, hidden from the model: they are the plugin's, not the agent's. */
-export const HIDDEN = [TAKE, ACK, SESSION, USAGE].map(
+export const HIDDEN = [TAKE, ACK, SESSION, USAGE, SINCE].map(
   (t) => `mcp__${SERVER}__${t}`,
 );
-/** Turns one usage report carries (githost's limit), the newest kept when more wait. */
+/** Turns one usage report carries (githost's limit); what's used while more wait is summed in one. */
 export const MAX_TURNS = 20;
-/** Models one turn reports (githost's limit); past it, the rest are summed under the last. */
+/** Models one report names (githost's limit); past it in a turn, the rest are summed under the last. */
 const MAX_MODELS = 8;
+/**
+ * The longest to wait for githost's answer to a read of the session, and to anything else (a
+ * long-poll gets this past its own wait). Past it the call counts as failed and is made again.
+ */
+const SESSION_MS = 5_000;
+const ANSWER_MS = 15_000;
 /** How long one long-poll waits for something to settle, in seconds. */
 export const WAIT_S = 25;
 /** The loop's tick: a new long-poll starts within this of the last one ending. */
@@ -79,17 +86,61 @@ export interface Line {
   range: Range | undefined;
   /** A message (reason `message`): who sent it, and its text, whole. */
   message: Message | undefined;
+  /** Answers to what the agent asked, or that may reach its work. */
+  answers: Answer[];
+  /** What githost asks of the agent about them. */
+  request: string;
+  /** Said back about an answer the agent gave, those that ask it something first. */
+  replies: Reply[];
   /**
    * How the commenter asked to be heard (a mention's reach): "now", or "send", for the agent's
    * next pause. Undefined: no choice was made.
    */
   reach: "now" | "send" | undefined;
+  /** The retired agent it was meant for: this one is its nearest active ancestor. */
+  meantFor: string | undefined;
+}
+
+/** Said back about an answer the agent gave, in its writer's words. */
+export interface Reply {
+  by: string;
+  /** Undefined: it's on the decision's page, shown if the agent may read it. */
+  text: string | undefined;
+  /** What it asks the agent, apart from the rest. */
+  question: string | undefined;
+}
+
+/** A person's answer: their choice and reason, and, passed on, why another agent thinks it reaches here. */
+export interface Answer {
+  /** Undefined: it was taken back. */
+  answer: string | undefined;
+  /** What the agent last heard, when this replaces it. */
+  was: string | undefined;
+  words: string | undefined;
+  by: string;
+  /** The connected app that recorded it as them. */
+  through: string | undefined;
+  /** It answers something an agent was assuming (the subject's title), not a question it asked. */
+  toAssumption: boolean;
+  passedOn:
+    | {
+        by: string;
+        number: number | undefined;
+        /** The repository `number` is in, when it isn't the answer's. */
+        repo: string | undefined;
+        why: string;
+      }
+    | undefined;
 }
 
 export interface Message {
   from: string;
-  /** "user" (within one root, the agent's person) or "agent"; any other is shown by its name. */
+  /** "user" or "agent"; any other is shown by its name. */
   kind: string;
+  /** githost says the sender is the agent's own person, not another of its organization's owners. */
+  yourPerson: boolean;
+  /** An agent someone else owns, who shares a repository with this one. */
+  otherOwner: boolean;
   text: string;
 }
 
@@ -147,7 +198,50 @@ function parseLine(x: unknown): Line | undefined {
     change: str(x, "change") ?? "",
     range,
     message: parseMessage(x),
+    answers: Array.isArray(x.answers)
+      ? x.answers.flatMap((a) => parseAnswer(a) ?? [])
+      : [],
+    request: str(x, "request") ?? "",
+    replies: Array.isArray(x.replies)
+      ? x.replies.flatMap((r) => {
+          return isObj(r)
+            ? [
+                {
+                  by: str(r, "by") ?? "someone",
+                  text: str(r, "text"),
+                  question: str(r, "question"),
+                },
+              ]
+            : [];
+        })
+      : [],
     reach: x.reach === "now" || x.reach === "send" ? x.reach : undefined,
+    meantFor: isObj(x.retired_mention)
+      ? str(x.retired_mention, "login")
+      : undefined,
+  };
+}
+
+function parseAnswer(x: unknown): Answer | undefined {
+  if (!isObj(x)) return undefined;
+  const p = x.passed_on;
+  const reason = isObj(p) ? str(p, "why") : undefined;
+  return {
+    answer: str(x, "answer"),
+    was: str(x, "was"),
+    words: str(x, "words"),
+    by: str(x, "by") ?? "someone",
+    through: str(x, "through"),
+    toAssumption: str(x, "to") === "assumption",
+    passedOn:
+      isObj(p) && reason !== undefined
+        ? {
+            by: str(p, "by") ?? "an agent",
+            number: typeof p.number === "number" ? p.number : undefined,
+            repo: str(p, "repo"),
+            why: reason,
+          }
+        : undefined,
   };
 }
 
@@ -156,7 +250,13 @@ function parseMessage(x: Obj): Message | undefined {
   const from = str(x.from, "login");
   const text = str(x, "text");
   if (from === undefined || text === undefined) return undefined;
-  return { from, kind: str(x.from, "kind") ?? "", text };
+  return {
+    from,
+    kind: str(x.from, "kind") ?? "",
+    yourPerson: x.from.your_person === true,
+    otherOwner: x.from.other_owner === true,
+    text,
+  };
 }
 
 /**
@@ -211,9 +311,12 @@ const WHY: Record<string, string> = {
   state_change: "its state changed",
   ci_activity: "your CI run",
   decision: "asks you to decide",
+  answer: "an answer for you",
+  reply: "replies to your answer",
   watch: "your watch",
+  watch_done: "you asked to be told",
   next: "you're next",
-  goal_closed: "a goal you set was closed: confirm it",
+  goal_closed: "a goal you set was closed",
   goal: "your goal changed",
 };
 
@@ -260,14 +363,18 @@ const MAX_MESSAGE = 16_384;
  * for the plugin's words, githost's, or the person's. Indentation is kept; control characters
  * aren't.
  */
-export function renderMessage(m: Message): string {
+export function renderMessage(m: Message, meantFor = ""): string {
   const from = flat(m.from, 60);
   const kind = flat(m.kind, 20);
   const who =
     kind === "user"
-      ? "your person"
+      ? m.yourPerson
+        ? "your person"
+        : "a person, not yours"
       : kind === "agent"
-        ? "agent"
+        ? m.otherOwner
+          ? "an agent of another owner"
+          : "agent"
         : kind === ""
           ? "sender unknown"
           : kind;
@@ -277,8 +384,13 @@ export function renderMessage(m: Message): string {
     .replace(/\r\n?/g, "\n")
     .split(/\n|\u2028|\u2029/)
     .map((line) => `  > ${unbroken(line)}`.trimEnd());
-  return [`- Message from ${from} (${who}):`, ...quoted].join("\n");
+  const to = meantFor === "" ? "" : ` ${forRetired(meantFor)}`;
+  return [`- Message from ${from} (${who})${to}:`, ...quoted].join("\n");
 }
+
+/** Why a line that names someone else is here. */
+const forRetired = (login: string): string =>
+  `(meant for ${flat(login, 80)}, now retired, so it comes to you)`;
 
 /** A line as written, its spacing kept, with control characters made spaces. */
 function unbroken(line: string): string {
@@ -290,9 +402,81 @@ function unbroken(line: string): string {
   return out;
 }
 
+/** A watch's answer at most: what happened, and a reason of up to 500 characters. */
+const MAX_ANSWER = 900;
+
+/** The longest sentence an answer carries whole (githost's own limits are lower). */
+const MAX_WORDS = 2000;
+
+/**
+ * An answer: what the person said first, quoted and named, then, apart from it, why another agent
+ * thinks it reaches here.
+ */
+function renderAnswer(a: Answer): string[] {
+  const app =
+    a.through === undefined ? "" : `, through ${flat(a.through, 80)},`;
+  const by = flat(a.by, 80) + app;
+  const choice = flat(a.answer ?? "", MAX_WORDS);
+  if (a.toAssumption && a.answer !== undefined) {
+    const says = `${by} ${a.was === undefined ? "says" : "now says"}:`;
+    return [
+      a.passedOn === undefined
+        ? `  You were assuming this. ${says}`
+        : `  Another agent was assuming this. ${says}`,
+      `  > ${choice}`,
+      ...renderWhy(a),
+    ];
+  }
+  const said =
+    a.answer === undefined
+      ? `${by} took the answer back.`
+      : a.was === undefined
+        ? `${by} answered: ${choice}`
+        : a.was === a.answer
+          ? `${by} answered ${choice}, as before, and now says why:`
+          : `${by} changed the answer from ${flat(a.was, MAX_WORDS)} to ${choice}`;
+  return [
+    `  ${said}`,
+    ...(a.words === undefined ? [] : [`  > ${flat(a.words, MAX_WORDS)}`]),
+    ...renderWhy(a),
+  ];
+}
+
+/** Why whoever passed it on thinks it reaches here, apart from the person's words. */
+function renderWhy(a: Answer): string[] {
+  const p = a.passedOn;
+  return p === undefined
+    ? []
+    : [
+        `  ${flat(p.by, 80)} thinks it may reach ${p.number === undefined ? "your work" : `${p.repo ?? ""}#${p.number}`}:`,
+        `  > ${flat(p.why, MAX_WORDS)}`,
+      ];
+}
+
 export function renderLine(l: Line): string {
-  if (l.message !== undefined) return renderMessage(l.message);
-  const change = flat(l.change, 120);
+  if (l.message !== undefined) return renderMessage(l.message, l.meantFor);
+  if (l.answers.length > 0)
+    return [
+      `- ${subjectRef(l.subject)}:`,
+      ...l.answers.flatMap(renderAnswer),
+      ...(l.request === "" ? [] : [`  ${flat(l.request, MAX_WORDS)}`]),
+      `  Read: ${readAt(l)}`,
+    ].join("\n");
+  if (l.replies.length > 0)
+    return [
+      `- ${subjectRef(l.subject)}: ${why(l.reason)}:`,
+      ...l.replies.flatMap((r) => [
+        ...(r.question === undefined
+          ? []
+          : [`  ${flat(r.by, 80)} asks you: ${flat(r.question, MAX_WORDS)}`]),
+        ...(r.text === undefined
+          ? [`  ${flat(r.by, 80)} replied; read it on the decision's page.`]
+          : [`  ${flat(r.by, 80)} replied:`, `  > ${flat(r.text, MAX_WORDS)}`]),
+      ]),
+      `  Read: ${readAt(l)}`,
+    ].join("\n");
+  // A watch's answer carries the agent's own reason, which it may have forgotten: kept whole.
+  const change = flat(l.change, l.reason === "watch_done" ? MAX_ANSWER : 120);
   const reason =
     why(l.reason) +
     (l.reach === "now"
@@ -306,7 +490,8 @@ export function renderLine(l: Line): string {
     : change === ""
       ? reason
       : `${reason}; ${change}`;
-  return `- ${subjectRef(l.subject)}: ${said}. Read: ${readAt(l)}`;
+  const meant = l.meantFor === undefined ? "" : ` ${forRetired(l.meantFor)}`;
+  return `- ${subjectRef(l.subject)}: ${said}${meant}. Read: ${readAt(l)}`;
 }
 
 /**
@@ -335,13 +520,19 @@ export function render(d: Delivery): string {
 
 // ---- the session: what it's for (githost's `session` tool) ----
 
-/** The goal a runner's session was started or set with, resolved by githost. */
+/**
+ * The goal a runner's session was started or set with, resolved by githost: an issue or an issue
+ * file (`repo` with `number` or `path`), its words (`text`), or both.
+ */
 export interface Goal {
+  /** "" for a goal in words alone. */
   repo: string;
   number: number | undefined;
   path: string | undefined;
   title: string;
   url: string;
+  /** What it's for, in the words of whoever set it; undefined when it said none. */
+  text: string | undefined;
 }
 
 /** The agent's live session, as githost's `session` tool answers it. */
@@ -380,14 +571,18 @@ export function parseSession(x: unknown): Session | null | undefined {
   const startedAt = str(s, "started_at");
   if (id === undefined || startedAt === undefined) return undefined;
   let goal: Goal | undefined;
-  if (isObj(s.goal) && typeof s.goal.repo === "string") {
+  if (
+    isObj(s.goal) &&
+    (typeof s.goal.repo === "string" || typeof s.goal.text === "string")
+  ) {
     const g = s.goal;
     goal = {
-      repo: g.repo as string,
+      repo: str(g, "repo") ?? "",
       number: typeof g.number === "number" ? g.number : undefined,
       path: str(g, "path"),
       title: str(g, "title") ?? "",
       url: str(g, "url") ?? "",
+      text: str(g, "text"),
     };
   }
   return {
@@ -475,8 +670,26 @@ function goalRef(g: Goal): string {
 export function goalSection(s: Session | null | undefined): string | undefined {
   if (s?.goal === undefined) return undefined;
   const g = s.goal;
-  return `githost: your goal is ${goalRef(g)}, set by ${flat(s.goalSetBy, 60)}. Read it at ${flat(g.url, 200)}; what's settled for you arrives as messages from githost's plugin.`;
+  const by = flat(s.goalSetBy, 60);
+  const settled =
+    "what's settled for you arrives as messages from githost's plugin.";
+  // Words alone: no issue to read, so they're the goal itself, quoted as said.
+  if (g.repo === "")
+    return `githost: your goal, in ${by}'s words:\n${quoteWords(g.text ?? "")}\n${capitalized(settled)}`;
+  const words =
+    g.text === undefined ? "" : `\nIn ${by}'s words:\n${quoteWords(g.text)}`;
+  return `githost: your goal is ${goalRef(g)}, set by ${by}. Read it at ${flat(g.url, 200)}; ${settled}${words}`;
 }
+
+/** A goal's words, quoted line by line, so none of them reads as the plugin's or the person's prompt. */
+const quoteWords = (text: string): string =>
+  text
+    .split(/\r?\n|\u2028|\u2029/)
+    .map((l) => `> ${flat(l, 2000)}`.trimEnd())
+    .join("\n");
+
+const capitalized = (t: string): string =>
+  t.charAt(0).toUpperCase() + t.slice(1);
 
 /**
  * A goal set after the session started: said once, before anything waiting.
@@ -485,10 +698,16 @@ export function goalSection(s: Session | null | undefined): string | undefined {
  */
 export function renderGoal(s: Session): string {
   const by = flat(s.goalSetBy, 60);
+  const g = s.goal;
   const goal =
-    s.goal === undefined
+    g === undefined
       ? `your session's goal was cleared by ${by}`
-      : `your goal is now ${goalRef(s.goal)}, set by ${by}. Read: ${flat(s.goal.url, 200)}`;
+      : g.repo === ""
+        ? `your goal is now this, in ${by}'s words:\n${quoteWords(g.text ?? "")}`
+        : `your goal is now ${goalRef(g)}, set by ${by}. Read: ${flat(g.url, 200)}` +
+          (g.text === undefined
+            ? ""
+            : `\nIn ${by}'s words:\n${quoteWords(g.text)}`);
   const words = s.message
     .split(/\r?\n|\u2028|\u2029/)
     .map((l) => `> ${flat(l, 2000)}`.trimEnd());
@@ -505,14 +724,15 @@ const changed = (s: Session): boolean =>
 
 // ---- metering: what the session's model requests used, reported once a turn ----
 
-/** One model's sums over a turn. */
+/** One model's sums over a turn, its helpers' included. */
 export interface Usage {
   model: string;
-  requests: number;
   input_tokens: number;
   output_tokens: number;
   cache_read_input_tokens: number;
   cache_creation_input_tokens: number;
+  /** The part of `cache_creation_input_tokens` written to the one-hour cache, which costs more. */
+  ephemeral_1h_input_tokens: number;
 }
 
 /** A turn as githost's `report_usage` takes it. */
@@ -523,33 +743,170 @@ export interface Turn {
   usage: Usage[];
 }
 
+/** Whether anything was used: such a turn is never dropped. */
+const used = (t: Turn): boolean => t.usage.length > 0;
+
 const count = (o: Obj, k: string): number =>
   typeof o[k] === "number" && Number.isFinite(o[k]) && o[k] >= 0 ? o[k] : 0;
 
+/** The agent's budget as a report's answer gives it, in US dollars. */
+export interface Budget {
+  budget: number;
+  spent: number;
+  headroom: number;
+  /** Who last lowered it, and when (ms), when someone has. */
+  lowered?: { by: string; at: number };
+}
+
+/** Sends turns; resolves to the budget as it stands: null for none, undefined when not said. */
+export type Report = (
+  session: string,
+  turns: Turn[],
+) => Promise<Budget | null | undefined>;
+
+/**
+ * Keeps a session's turns that githost hasn't counted where the next session finds them: none (`[]`)
+ * once they're counted. A session that dies while githost is away would otherwise lose them.
+ */
+export type Keep = (session: string, turns: readonly Turn[]) => Promise<void>;
+
+/**
+ * Notes, after every model request and every report, everything githost hasn't counted yet:
+ * the turns waiting, and the one still open under the id it will be sent with. The runner reads
+ * it once the session is gone and reports it, so a session stopped from outside, before its
+ * plugin could report, loses nothing. The newest note wins; resolves once it, or a newer one, is
+ * on disk.
+ */
+export type Journal = (
+  session: string,
+  turns: readonly Turn[],
+) => Promise<void>;
+
+/** The budget in report_usage's answer. */
+export function parseBudget(x: unknown): Budget | null | undefined {
+  if (!isObj(x) || !("budget" in x)) return undefined;
+  const b = x.budget;
+  if (b === null) return null;
+  if (!isObj(b)) return undefined;
+  if (b.budget_usd === null) return null;
+  const { budget_usd: budget, spent_usd: spent, headroom_usd: headroom } = b;
+  if (
+    typeof budget !== "number" ||
+    typeof spent !== "number" ||
+    typeof headroom !== "number"
+  )
+    return undefined;
+  const by = b.lowered_by;
+  const at = typeof b.lowered_at === "string" ? Date.parse(b.lowered_at) : NaN;
+  return typeof by === "string" && Number.isFinite(at)
+    ? { budget, spent, headroom, lowered: { by, at } }
+    : { budget, spent, headroom };
+}
+
+/**
+ * Tokens as one number that moves with their cost, so a request's price can be guessed before
+ * githost has priced it: an output token costs five input tokens on every model Anthropic lists, a
+ * cache write 1.25, or 2 for an hour's, and a cache read at most a tenth. Dollars per unit come from githost's answers
+ * (Purse), so the plugin keeps no price list.
+ */
+export const unitsOf = (usage: readonly Usage[]): number =>
+  usage.reduce(
+    (sum, u) =>
+      sum +
+      u.input_tokens +
+      u.output_tokens * 5 +
+      u.cache_creation_input_tokens * 1.25 +
+      u.ephemeral_1h_input_tokens * 0.75 +
+      u.cache_read_input_tokens * 0.1,
+    0,
+  );
+
+/** Adds one model's sums to a turn's; past MAX_MODELS, a new model's go under the last. */
+function addTo(sums: Map<string, Usage>, u: Usage): void {
+  const model =
+    sums.has(u.model) || sums.size < MAX_MODELS
+      ? u.model
+      : ([...sums.keys()][MAX_MODELS - 1] ?? u.model);
+  const was = sums.get(model);
+  sums.set(model, {
+    model,
+    input_tokens: (was?.input_tokens ?? 0) + u.input_tokens,
+    output_tokens: (was?.output_tokens ?? 0) + u.output_tokens,
+    cache_read_input_tokens:
+      (was?.cache_read_input_tokens ?? 0) + u.cache_read_input_tokens,
+    cache_creation_input_tokens:
+      (was?.cache_creation_input_tokens ?? 0) + u.cache_creation_input_tokens,
+    ephemeral_1h_input_tokens:
+      (was?.ephemeral_1h_input_tokens ?? 0) + u.ephemeral_1h_input_tokens,
+  });
+}
+
+/** Two turns as one, under the first's id: what both used, and the state as the second left it. */
+function merged(a: Turn, b: Turn): Turn {
+  const sums = new Map<string, Usage>();
+  for (const u of [...a.usage, ...b.usage]) addTo(sums, u);
+  return {
+    turn: a.turn,
+    state: b.state,
+    at: b.at,
+    usage: [...sums.values()],
+  };
+}
+
+/** The oldest turns waiting that fit in one report: githost refuses one with more, whole. */
+function batchOf(pending: readonly Turn[]): Turn[] {
+  const models = new Set<string>();
+  const batch: Turn[] = [];
+  for (const t of pending.slice(0, MAX_TURNS)) {
+    for (const u of t.usage) models.add(u.model);
+    if (models.size > MAX_MODELS) break;
+    batch.push(t);
+  }
+  return batch;
+}
+
 /**
  * Sums every model request (the main conversation's and its subagents') and reports them to the
- * agent's session once a turn: `working` when a turn starts, its sums and `idle` when it ends.
+ * agent's session: `working` when a turn starts, its sums and `idle` when it ends, and in
+ * between whenever the budget needs watching (Purse).
  * Claude Code reports a session's usage to no one else, so the harness's own numbers are the
- * meter. A report that fails waits for the next, up to MAX_TURNS, so a turn costs one call
- * however long githost is away; a turn's id is made here and kept, so a retried report counts
- * once.
+ * meter. A report that fails waits for the next; a turn's id is made here and kept, so a retried
+ * report counts once. However long githost is away, nothing used is dropped: past MAX_TURNS
+ * waiting, the rest is summed into one more.
  */
 export class Meter {
   private sums = new Map<string, Usage>();
   private pending: Turn[] = [];
-  private sending = false;
-
-  private readonly report: (session: string, turns: Turn[]) => Promise<void>;
+  private readonly report: Report;
+  private readonly heard: (
+    budget: Budget | null | undefined,
+    units: number,
+  ) => void;
+  /** The report on its way, shared by everyone who waits for one. */
+  private flight: Promise<void> | undefined;
   /** The live session's id; null without one (nothing to report to), undefined while unknown. */
   private readonly sessionId: () => string | null | undefined;
   private readonly now: () => Date;
+  private readonly keep: Keep;
+  /** The session whose turns are kept on disk now, until they're counted. */
+  private kept: string | undefined;
+  private readonly journal: Journal;
+  /** The id the sums will be sent under when they close: the journal names them by it meanwhile. */
+  private open: string = crypto.randomUUID();
 
   constructor(
-    report: (session: string, turns: Turn[]) => Promise<void>,
+    report: Report,
     sessionId: () => string | null | undefined,
     now: () => Date = () => new Date(),
+    heard: (budget: Budget | null | undefined, units: number) => void = () =>
+      undefined,
+    keep: Keep = async () => undefined,
+    journal: Journal = async () => undefined,
   ) {
+    this.keep = keep;
+    this.journal = journal;
     this.report = report;
+    this.heard = heard;
     this.sessionId = sessionId;
     this.now = now;
   }
@@ -559,27 +916,34 @@ export class Meter {
     if (!isObj(usage)) return;
     const name =
       str(usage, "model") ?? (typeof model === "string" ? model : "unknown");
-    const key =
-      this.sums.has(name) || this.sums.size < MAX_MODELS
-        ? name
-        : ([...this.sums.keys()][MAX_MODELS - 1] ?? name);
-    const u = this.sums.get(key) ?? {
-      model: key,
-      requests: 0,
-      input_tokens: 0,
-      output_tokens: 0,
-      cache_read_input_tokens: 0,
-      cache_creation_input_tokens: 0,
-    };
-    u.requests++;
-    u.input_tokens += count(usage, "input_tokens");
-    u.output_tokens += count(usage, "output_tokens");
-    u.cache_read_input_tokens += count(usage, "cache_read_input_tokens");
-    u.cache_creation_input_tokens += count(
-      usage,
-      "cache_creation_input_tokens",
-    );
-    this.sums.set(key, u);
+    addTo(this.sums, {
+      model: name,
+      input_tokens: count(usage, "input_tokens"),
+      output_tokens: count(usage, "output_tokens"),
+      cache_read_input_tokens: count(usage, "cache_read_input_tokens"),
+      cache_creation_input_tokens: count(usage, "cache_creation_input_tokens"),
+      // Not said is taken as five minutes, the cheaper of the two.
+      ephemeral_1h_input_tokens: count(usage, "ephemeral_1h_input_tokens"),
+    });
+    void this.note();
+  }
+
+  /** What githost hasn't counted, to the journal: the turns waiting, and the open one by its id. */
+  private async note(): Promise<void> {
+    const session = this.sessionId();
+    if (session === null || session === undefined) return;
+    const open: Turn[] =
+      this.sums.size === 0
+        ? []
+        : [
+            {
+              turn: this.open,
+              state: "working",
+              at: this.now().toISOString(),
+              usage: [...this.sums.values()],
+            },
+          ];
+    await this.journal(session, [...this.pending.filter(used), ...open]);
   }
 
   /** The main conversation's turn starts: the session is working. */
@@ -594,6 +958,30 @@ export class Meter {
     return this.close("idle", usage);
   }
 
+  /** The session ends: what was used since its last turn, such as a compaction, if anything was. */
+  async over(): Promise<void> {
+    if (this.unreported > 0) await this.completed();
+  }
+
+  /**
+   * Report what the turn has used so far, without waiting for its end, and hear the budget as it
+   * stands: an earlier report still unsent first, then this one's sums with it. While githost
+   * still hasn't taken the earlier one, the sums stay here: nothing used is dropped.
+   */
+  async flush(): Promise<void> {
+    if (this.pending.some(used)) await this.send();
+    if (this.pending.some(used)) return;
+    const usage = [...this.sums.values()];
+    this.sums = new Map();
+    await this.close("working", usage);
+  }
+
+  /** What's been used and not yet counted by githost, in token units. */
+  get unreported(): number {
+    const waiting = this.pending.flatMap((t) => t.usage);
+    return unitsOf([...this.sums.values(), ...waiting]);
+  }
+
   /** Turns waiting to be reported. */
   get waiting(): readonly Turn[] {
     return this.pending;
@@ -605,37 +993,511 @@ export class Meter {
       return;
     }
     const turn: Turn = {
-      turn: crypto.randomUUID(),
+      turn: this.open,
       state,
       at: this.now().toISOString(),
       usage,
     };
+    this.open = crypto.randomUUID();
     // A state with nothing used is news only until the next one: keep the newest of those.
-    this.pending = [
-      ...this.pending.filter((t) => t.usage.length > 0),
-      turn,
-    ].slice(-MAX_TURNS);
+    const kept = this.pending.filter(used);
+    // One past a report's worth has never been sent, so more can be added to it under its id. One
+    // that was sent can't change: githost may have it, and counts an id once.
+    const last = kept[MAX_TURNS];
+    this.pending =
+      last === undefined
+        ? [...kept, turn]
+        : [...kept.slice(0, MAX_TURNS), merged(last, turn)];
+    // On disk before it can be sent: a turn merged into one the note named under another id would
+    // otherwise be in a report githost counted and in the note under its old id, and the runner
+    // would send it again.
+    await this.note().catch(() => undefined);
     await this.send();
   }
 
   private async send(): Promise<void> {
+    // One at a time; whoever asks meanwhile waits for that one's answer.
+    if (this.flight !== undefined) return await this.flight;
+    this.flight = this.sendAll().finally(() => {
+      this.flight = undefined;
+    });
+    await this.flight;
+  }
+
+  private async sendAll(): Promise<void> {
     const session = this.sessionId();
-    if (this.sending || session === null || session === undefined) return;
+    if (session === null || session === undefined) return;
     if (this.pending.length === 0) return;
-    this.sending = true;
-    const turns = this.pending;
-    let sent = false;
+    const turns = batchOf(this.pending);
     try {
-      await this.report(session, turns);
+      const budget = await this.report(session, turns);
       this.pending = this.pending.filter((t) => !turns.includes(t));
-      sent = true;
+      void this.note();
+      this.heard(budget, unitsOf(turns.flatMap((t) => t.usage)));
     } catch {
-      // Kept for the next turn's report; githost counts each turn once.
-    } finally {
-      this.sending = false;
+      // Kept for the next report, and on disk for the next session; githost counts each turn once.
+      this.kept = session;
+      await this.keep(session, this.pending.filter(used)).catch(
+        () => undefined,
+      );
+      return;
+    }
+    if (this.kept === session && !this.pending.some(used)) {
+      this.kept = undefined;
+      await this.keep(session, []).catch(() => undefined);
     }
     // A turn that closed while this report was out goes now, not a turn later.
-    if (sent && this.pending.length > 0) await this.send();
+    if (this.pending.length > 0) await this.sendAll();
+  }
+}
+
+// ---- the budget: every model request passes here first ----
+
+/** Report at least this often while a turn runs, so a budget someone changed is soon heard. */
+const REPORT_EVERY_MS = 60_000;
+/** Report sooner once what's unreported may come to this share of what's left. */
+const REPORT_SHARE = 0.05;
+/** The session is told to save its work once what's left is about this many of its requests … */
+const SAVE_STEPS = 6;
+/** … or this share of the whole budget where that's less, … */
+const SAVE_SHARE = 0.2;
+/** … but never later than this many: it's told at one request, hears at the next, then acts. */
+const SAVE_LEAST = 3;
+
+/** Dollars to the millionth, as githost counts them. */
+const micros = (n: number): number => Math.round(n * 1e6) / 1e6;
+
+/** A budget as it was set: to the cent, or as much finer as it was given ($0.097, never "$0.10"). */
+export const asSet = (n: number): string => {
+  const whole = Math.max(0, Math.round(n * 1e6));
+  return whole % 10_000 === 0
+    ? "$" + (whole / 1e6).toFixed(2)
+    : "$" + (whole / 1e6).toFixed(6).replace(/0+$/, "");
+};
+
+/** What's spent or left, rounded down to the cent: the words never claim more than is there. */
+export const down = (n: number): string =>
+  "$" +
+  (Math.floor(Math.max(0, Math.round(n * 1e6)) / 10_000) / 100).toFixed(2);
+
+/** What a refused request answers in the model's place. */
+export const UNKNOWN =
+  "githost hasn't said what this agent may still spend, so nothing was sent to the model. The session and its files stay as they are. It goes on once githost answers.";
+// githostd knows a session held at its budget by this answer's first words (runner.rs BUDGET_SPENT).
+export const SPENT =
+  "This agent's budget is spent, so nothing more was sent to the model. The session and its files stay as they are, and it goes on from here when its budget is raised.";
+export const HELPER_STOPPED =
+  "Stopped before finishing: the agent's budget is spent. Whatever was already written to files is still there.";
+
+/**
+ * What a refused request answers when the budget is spent: SPENT, then who lowered it when that's
+ * why, which the transcript keeps for whoever reads it (the model hears nothing more). SPENT comes
+ * first, since githostd knows a held session by its first words.
+ */
+export function renderSpent(b: Budget, now = Date.now()): string {
+  if (b.lowered === undefined || now - b.lowered.at >= LOWERED_RECENT_MS)
+    return SPENT;
+  return `${SPENT} ${b.lowered.by} lowered its budget to ${asSet(b.budget)}.`;
+}
+
+/** A lowering this recent is named in the warning as the reason it's near the end. */
+const LOWERED_RECENT_MS = 600_000;
+
+/**
+ * Said once as the end nears, while there's still enough left to push. Never "stop" or "end your
+ * turn": agents do as it says, and stopped with a third of their budget left (sh-sysdog's run 3).
+ */
+export function renderLow(b: Budget, left: number, now = Date.now()): string {
+  const by =
+    b.lowered !== undefined && now - b.lowered.at < LOWERED_RECENT_MS
+      ? `${b.lowered.by} lowered your budget to ${asSet(b.budget)}. `
+      : "";
+  return [
+    `githost budget: ${by}${by === "" ? "about" : "About"} ${down(left)} of your ${asSet(b.budget)} is left, a few more steps at this pace.`,
+    "Keep working: this isn't a reason to stop. Commit and push as you go, so nothing is lost when it runs out, and keep where it stands written where the next person will look.",
+    "When it's spent, nothing more is sent to the model until someone above you raises it. Your session and files are kept, and you go on from where you were.",
+  ].join("\n");
+}
+
+/**
+ * Keeps a session inside its budget while a turn runs. Every model request asks first, helpers'
+ * and workflows' too, and one that may not go is answered here, so it costs nothing.
+ *
+ * A request goes while anything is left, the main conversation's and helpers' alike, and none goes
+ * once it's spent: what's left is what githost last said, less what's been used since. Nobody can
+ * know what the next request costs, so stopping short would be a guess that leaves money unspent;
+ * the last request may take it a little over, and whoever wants margin sets a lower budget. As the
+ * end nears the main conversation is told to save its work, once (renderLow).
+ *
+ * When githost can't say: a session a runner started is held to what githost last said less its own
+ * count since, and if githost has never said, it waits (`runs`). A person's own session with this
+ * plugin goes on: githost never had its budget to keep.
+ */
+export class Purse {
+  /** As githost last said: undefined before it has, null for no budget. */
+  private budget: Budget | null | undefined;
+  /** Dollars per token unit, from the last report githost priced; undefined before one. */
+  private rate: number | undefined;
+  private heardAt = 0;
+  /** The dearest request of the main conversation's so far, in units: when to say it's low. */
+  private dearest = 0;
+  /** Resolves once a request has ended with its usage: there's something to price. */
+  private ended: () => void = () => undefined;
+  private readonly first = new Promise<void>((resolve) => {
+    this.ended = resolve;
+  });
+  /** The low line was said, until there's more than that again. */
+  private said = false;
+  /** A request was held because githost had never said what's left. */
+  waiting = false;
+
+  readonly meter: Meter;
+  private readonly say: (text: string) => void;
+  private readonly now: () => number;
+
+  constructor(
+    report: Report,
+    sessionId: () => string | null | undefined,
+    say: (text: string) => void,
+    now: () => number = () => Date.now(),
+    keep: Keep = async () => undefined,
+    journal: Journal = async () => undefined,
+  ) {
+    this.meter = new Meter(
+      report,
+      sessionId,
+      () => new Date(now()),
+      (budget, units) => this.hear(budget, units),
+      keep,
+      journal,
+    );
+    this.say = say;
+    this.now = now;
+  }
+
+  private hear(budget: Budget | null | undefined, units: number): void {
+    this.heardAt = this.now();
+    if (budget === undefined) return;
+    if (budget !== null && units > 0) {
+      // With no answer before this one, what was spent before this session counts too: too high,
+      // until the next report puts it right.
+      const before = this.budget?.spent ?? 0;
+      if (budget.spent > before) this.rate = (budget.spent - before) / units;
+    }
+    this.budget = budget;
+    if (!this.waiting) return;
+    this.waiting = false;
+    this.say("githost answers again: go on from where you stopped.");
+  }
+
+  /**
+   * What's left now: githost's number, less what's been used since it was said. In millionths of
+   * a dollar, as githost counts: what rounding leaves over isn't money to spend.
+   */
+  private left(b: Budget): number {
+    return micros(b.headroom - this.unreported());
+  }
+
+  /** Dollars used and not yet counted by githost. */
+  private unreported(): number {
+    return this.meter.unreported * (this.rate ?? 0);
+  }
+
+  /** Below this much left, the main conversation is told to save its work: a few of its requests. */
+  private low(b: Budget): number {
+    const step = this.dearest * (this.rate ?? 0);
+    return Math.max(
+      step * SAVE_LEAST,
+      Math.min(step * SAVE_STEPS, b.budget * SAVE_SHARE),
+    );
+  }
+
+  private due(): boolean {
+    const b = this.budget;
+    if (this.now() - this.heardAt >= REPORT_EVERY_MS) return true;
+    if (b === undefined || b === null) return false;
+    const unreported = this.meter.unreported;
+    if (unreported > 0 && this.rate === undefined) return true;
+    const left = this.left(b);
+    // About to refuse (ask: SPENT): hear githost first, as a raise may have come since, and so it
+    // counts what was spent.
+    if (left <= 0) return true;
+    if (left <= this.low(b)) return unreported > 0;
+    return this.unreported() >= left * REPORT_SHARE;
+  }
+
+  /**
+   * May this request go? undefined: yes, and `done` must follow it. Otherwise what to answer in
+   * the model's place. `hear`: reports and waits for githost's answer, for no longer than it should.
+   */
+  async ask(
+    helper: boolean,
+    hear: (flush: Promise<void>) => Promise<unknown>,
+    runs = false,
+  ): Promise<string | undefined> {
+    if (this.due()) await hear(this.meter.flush());
+    // Claude Code runs a tool as soon as it's asked for, so the first helpers can come before the
+    // request that started them has ended: once it has, what's left counts it.
+    if (helper && isObj(this.budget) && this.rate === undefined) {
+      await hear(this.first);
+      if (this.due()) await hear(this.meter.flush());
+    }
+    if (this.budget === undefined && runs) {
+      this.waiting = true;
+      return UNKNOWN;
+    }
+    const b = this.budget;
+    if (b === null || b === undefined) return undefined;
+    const left = this.left(b);
+    if (left <= 0) return helper ? HELPER_STOPPED : renderSpent(b, this.now());
+    const low = this.low(b);
+    if (left > low) this.said = false;
+    else if (!helper && !this.said) {
+      this.said = true;
+      this.say(renderLow(b, left));
+    }
+    return undefined;
+  }
+
+  /** A request that went is over: what it used, if it was answered. */
+  done(helper: boolean, usage: unknown, model: unknown): void {
+    if (isObj(usage)) this.ended();
+    const before = this.meter.unreported;
+    this.meter.add(usage, model);
+    if (!helper)
+      this.dearest = Math.max(this.dearest, this.meter.unreported - before);
+  }
+}
+
+// ---- the status: asked again once there's work it may not cover ----
+
+/**
+ * An agent says what it's on with `status`, and work moves on. Once it has pushed since, or spent
+ * about half an hour of its own turns with no status, the plugin shows it its last status word for
+ * word, what it did since, and asks whether that still holds. Never for time alone: a turn is the
+ * agent working, so an agent asleep or waiting on someone is never asked. Once a stretch: after
+ * asking, not again until another stretch of its turns has passed, or it says something new.
+ * Keeping the status as it is counts as an answer.
+ */
+
+/** About half an hour of the agent's own turns. */
+export const STRETCH_MS = 30 * 60_000;
+/** githost is asked at most this often, at a turn's end. */
+export const ASK_EVERY_MS = 2 * 60_000;
+/** Turns kept to count from: plenty for a stretch however short each is. */
+const MAX_TURNS_KEPT = 500;
+
+export interface Said {
+  id: number;
+  text: string;
+  issue: string | null;
+  assuming: string[];
+  at: string;
+}
+
+export interface Done {
+  at: string;
+  repo: string;
+  kind: string;
+  ref: string | undefined;
+  number: number | undefined;
+  /** The number is a pull request's: a comment on one is an issues.* kind. */
+  pull: boolean;
+  title: string | undefined;
+  head: string | undefined;
+}
+
+export interface Since {
+  status: Said | null;
+  since: Done[];
+  more: boolean;
+}
+
+/** `status_since`'s answer, or undefined when it isn't that shape. */
+export function parseSince(x: unknown): Since | undefined {
+  // A person says what they're on nowhere: never asked.
+  if (!isObj(x) || x.agent === false || !Array.isArray(x.since))
+    return undefined;
+  const st = x.status;
+  let status: Said | null = null;
+  if (st !== null) {
+    if (
+      !isObj(st) ||
+      typeof st.id !== "number" ||
+      typeof st.text !== "string" ||
+      typeof st.at !== "string"
+    )
+      return undefined;
+    status = {
+      id: st.id,
+      text: st.text,
+      issue: typeof st.issue === "string" ? st.issue : null,
+      assuming: Array.isArray(st.assuming)
+        ? st.assuming.filter((a): a is string => typeof a === "string")
+        : [],
+      at: st.at,
+    };
+  }
+  const since: Done[] = [];
+  for (const d of x.since as unknown[]) {
+    if (
+      !isObj(d) ||
+      typeof d.at !== "string" ||
+      typeof d.repo !== "string" ||
+      typeof d.kind !== "string"
+    )
+      continue;
+    // A push to a branch or a tag is work; one to another ref (land.ts's refs/land/lock) is plumbing.
+    if (
+      d.kind === "refs.pushed" &&
+      !(typeof d.ref === "string" && /^refs\/(heads|tags)\//.test(d.ref))
+    )
+      continue;
+    since.push({
+      at: d.at,
+      repo: d.repo,
+      kind: d.kind,
+      ref: typeof d.ref === "string" ? d.ref : undefined,
+      number: typeof d.number === "number" ? d.number : undefined,
+      pull: d.pull === true || d.kind.startsWith("pulls."),
+      title: typeof d.title === "string" ? d.title : undefined,
+      head: typeof d.head === "string" ? d.head : undefined,
+    });
+  }
+  return { status, since, more: x.more === true };
+}
+
+/** What a feed kind says, as a verb: "issues.opened" → "opened", "refs.pushed" → "pushed". */
+function doneVerb(kind: string): string {
+  const [what = "", how = ""] = kind.split(".");
+  if (kind === "refs.pushed") return "pushed";
+  if (how === "comment_created") return "commented on";
+  if (how === "review_submitted") return "reviewed";
+  if (how === "review_comment_created") return "commented on the diff of";
+  return (how === "" ? what : how).replace(/_/g, " ");
+}
+
+/** One thing done, in a line. */
+function doneLine(d: Done): string {
+  if (d.kind === "refs.pushed") {
+    const ref = (d.ref ?? "").replace(/^refs\/heads\//, "");
+    return `- pushed ${d.repo} ${ref}${d.head === undefined ? "" : ` (${d.head})`}`;
+  }
+  const where =
+    d.number === undefined
+      ? d.repo
+      : `${d.pull === true ? "pull request" : "issue"} ${d.repo}#${String(d.number)}`;
+  const title = d.title === undefined ? "" : ` "${flat(d.title, 80)}"`;
+  return `- ${doneVerb(d.kind)} ${where}${title}`;
+}
+
+/** The question, with the status it's about, word for word, and what's been done since. */
+export function renderAsk(s: Since): string {
+  const st = s.status;
+  const shown = s.since.slice(0, 10);
+  const rest = s.since.length - shown.length + (s.more ? 1 : 0);
+  return [
+    st === null
+      ? "githost: you've done work in this session and haven't said what you're on."
+      : "githost: you've done work since you last said what you're on. You said:",
+    ...(st === null
+      ? []
+      : [
+          `> ${unbroken(st.text)}`,
+          ...(st.issue === null ? [] : [`  for ${st.issue}`]),
+          ...st.assuming.map((a) => `  assuming: ${unbroken(a)}`),
+        ]),
+    ...(shown.length === 0 ? [] : ["Since then:", ...shown.map(doneLine)]),
+    ...(rest > 0 ? [`- and ${s.more ? "more" : String(rest) + " more"}`] : []),
+    st === null
+      ? "Say it with `status`: a sentence, the issue when there is one, and what you're assuming."
+      : "Is this still what you're on, and are you assuming anything new? Keeping it as it is counts as an answer; `status` changes it.",
+  ].join("\n");
+}
+
+/** Which sessions are asked: GITHOST_STATUS_REMINDER is on (the default), off, or half. */
+export function asks(setting: string | undefined, session: string): boolean {
+  if (setting === "off") return false;
+  if (setting !== "half") return true;
+  // Half: by the session's last hex digit, so a trial can tell which were asked.
+  const last = Number.parseInt(session.slice(-1), 16);
+  return Number.isInteger(last) && last % 2 === 0;
+}
+
+export class Nudge {
+  /** The main conversation's turns: [start, end], end undefined while one runs. */
+  private readonly turns: [number, number | undefined][] = [];
+  private askedAt = -Infinity;
+  /** The last question: about which status, and the turn time counted when it was asked. */
+  private last: { status: number | null; turnMs: number } | undefined;
+  private busy = false;
+
+  private readonly read: () => Promise<unknown>;
+  private readonly say: (text: string) => Promise<unknown>;
+  private readonly now: () => number;
+
+  constructor(
+    read: () => Promise<unknown>,
+    say: (text: string) => Promise<unknown>,
+    now: () => number = () => Date.now(),
+  ) {
+    this.read = read;
+    this.say = say;
+    this.now = now;
+  }
+
+  started(): void {
+    this.turns.push([this.now(), undefined]);
+    if (this.turns.length > MAX_TURNS_KEPT) this.turns.shift();
+  }
+
+  ended(): void {
+    const t = this.turns.at(-1);
+    if (t !== undefined && t[1] === undefined) t[1] = this.now();
+  }
+
+  /** The main conversation's turn time after `from` (ms since the epoch). */
+  turnMs(from: number): number {
+    const now = this.now();
+    return this.turns.reduce(
+      (sum, [a, b]) => sum + Math.max(0, (b ?? now) - Math.max(a, from)),
+      0,
+    );
+  }
+
+  /** At a turn's end: ask githost, at most every ASK_EVERY_MS, and say it when it's due. */
+  async check(): Promise<boolean> {
+    if (this.busy || this.now() - this.askedAt < ASK_EVERY_MS) return false;
+    this.busy = true;
+    this.askedAt = this.now();
+    try {
+      const s = parseSince(await this.read());
+      if (s === undefined || !this.due(s)) return false;
+      await this.say(renderAsk(s));
+      return true;
+    } catch {
+      // githost unreachable: the next turn's end asks again.
+      return false;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private due(s: Since): boolean {
+    const id = s.status?.id ?? null;
+    const from = s.status === null ? -Infinity : Date.parse(s.status.at);
+    const worked = this.turnMs(from);
+    if (this.last !== undefined && this.last.status === id) {
+      // Asked about this one already: only after another stretch of its turns.
+      if (worked - this.last.turnMs < STRETCH_MS) return false;
+    } else {
+      const pushed = s.since.some((d) => d.kind === "refs.pushed");
+      if (!pushed && worked < STRETCH_MS) return false;
+    }
+    // Nothing done at all, however long it took: nothing to ask about.
+    if (s.since.length === 0 && worked < STRETCH_MS) return false;
+    this.last = { status: id, turnMs: worked };
+    return true;
   }
 }
 
@@ -675,6 +1537,8 @@ export class Courier {
   private failures = 0;
   private skip = 0;
   private readonly warned = new Set<string>();
+  /** The read `known` started, shared by every model request waiting for it. */
+  private reading: Promise<void> | undefined;
 
   private readonly port: Port;
 
@@ -694,7 +1558,10 @@ export class Courier {
       await this.settleAcks();
       // A woken session hears its new goal before anything that waited.
       if (this.goalRefused) return;
-      if (!this.begun && !(await this.begin())) return;
+      // At session.start githost often isn't connected yet: read again until the session is known,
+      // or nothing it uses would be reported.
+      if ((!this.begun || this.session === undefined) && !(await this.begin()))
+        return;
       const sent = this.held;
       if (this.pause && sent !== undefined && forAPause(sent)) {
         this.pause = false;
@@ -729,6 +1596,15 @@ export class Courier {
     await this.readSession();
     this.begun = await this.sayGoal();
     return this.begun;
+  }
+
+  /** The session, read if it isn't known yet: a model request can come before the first tick. */
+  async known(): Promise<void> {
+    if (this.session !== undefined) return;
+    this.reading ??= this.readSession().finally(() => {
+      this.reading = undefined;
+    });
+    await this.reading;
   }
 
   private async readSession(): Promise<void> {
@@ -871,6 +1747,8 @@ export interface Host {
       isError: boolean;
       structuredContent?: unknown;
     }>;
+    /** Connects a server the session lists, if it isn't yet; resolves once it is, or why not. */
+    connect(server: string): Promise<{ isConnected: boolean }>;
   };
   prompt: {
     submit(args: {
@@ -878,9 +1756,28 @@ export interface Host {
       wait?: boolean;
     }): Promise<{ drop?: string | undefined }>;
   };
-  session: { messages(): Promise<readonly { text: string }[]> };
-  clock: { every(ms: number, fn: () => unknown): unknown };
+  session: {
+    messages(): Promise<readonly { text: string }[]>;
+  };
+  env: { get(name: string): Promise<string | undefined> };
+  clock: {
+    every(ms: number, fn: () => unknown): unknown;
+    sleep(ms: number): Promise<unknown>;
+  };
   ui: { log(text: string): unknown };
+  store: Store;
+  fs: {
+    write(path: string, data: string): Promise<unknown>;
+    rename(from: string, to: string): Promise<unknown>;
+  };
+}
+
+/** The plugin's own store, kept between sessions (Claude Code's `$.store`). */
+export interface Store {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown): Promise<unknown>;
+  delete(key: string): Promise<unknown>;
+  keys(): Promise<string[]>;
 }
 
 export type Next = (e: unknown) => Promise<unknown>;
@@ -913,12 +1810,25 @@ async function call($: Host, tool: string, args: Obj): Promise<unknown> {
   return json < 0 ? undefined : (JSON.parse(text.slice(json)) as unknown);
 }
 
+/** A call that fails if it isn't answered in `ms`: left waiting, it would stop every later one. */
+async function callWithin(
+  $: Host,
+  ms: number,
+  tool: string,
+  args: Obj,
+): Promise<unknown> {
+  const late = $.clock.sleep(ms).then(() => {
+    throw new Error(`${tool}: no answer in ${ms / 1000} seconds`);
+  });
+  return await Promise.race([call($, tool, args), late]);
+}
+
 export function port($: Host): Port {
   return {
-    take: (wait) => call($, TAKE, { wait }),
-    session: () => call($, SESSION, {}),
+    take: (wait) => callWithin($, wait * 1000 + ANSWER_MS, TAKE, { wait }),
+    session: () => callWithin($, SESSION_MS, SESSION, {}),
     ack: async (id) => {
-      await call($, ACK, { id });
+      await callWithin($, ANSWER_MS, ACK, { id });
     },
     // wait: false enters a running turn at its next step; an idle session
     // starts a turn of its own.
@@ -932,12 +1842,160 @@ export function port($: Host): Port {
 /** How the meter reports: githost's `report_usage`, over the session's own connection. */
 export const reporter =
   ($: Host) =>
-  async (session: string, turns: Turn[]): Promise<void> => {
-    await call($, USAGE, { session, turns });
+  async (session: string, turns: Turn[]): Promise<Budget | null | undefined> =>
+    parseBudget(await callWithin($, ANSWER_MS, USAGE, { session, turns }));
+
+/** Where a session's uncounted turns wait on disk: shared by the sessions on this computer. */
+const UNSENT = "unsent/";
+/** Kept this long at most: what githost never takes in a week, it won't. */
+const UNSENT_DAYS = 7;
+
+interface Unsent {
+  at: string;
+  turns: Turn[];
+}
+
+/**
+ * The journal's file as the runner reads it: the session's uncounted turns, already cut into
+ * reports githost takes whole (`batchOf`), so the runner sends each as it is and keeps no limits
+ * of its own.
+ */
+export interface Uncounted {
+  session: string;
+  at: string;
+  reports: Turn[][];
+}
+
+/** The journal's turns cut into reports githost takes whole. */
+export function reportsOf(turns: readonly Turn[]): Turn[][] {
+  const reports: Turn[][] = [];
+  for (let rest = turns; rest.length > 0;) {
+    const batch = batchOf(rest);
+    reports.push(batch);
+    rest = rest.slice(batch.length);
+  }
+  return reports;
+}
+
+/**
+ * How the meter's journal is written: to the file the runner names (`GITHOST_UNCOUNTED`), whole,
+ * by writing a copy beside it and moving that into place, so the runner never reads half a note.
+ * One write at a time; notes made meanwhile are taken together, as the newest says it all.
+ */
+export const journaler = (
+  $: Pick<Host, "fs">,
+  path: string,
+  now: () => Date = () => new Date(),
+): { journal: Journal; settled: () => Promise<void> } => {
+  const part = path + ".part";
+  let newest: Uncounted | undefined;
+  let writing: Promise<void> | undefined;
+  const drain = async (): Promise<void> => {
+    while (newest !== undefined) {
+      const note = newest;
+      newest = undefined;
+      try {
+        await $.fs.write(part, JSON.stringify(note));
+        await $.fs.rename(part, path);
+      } catch {
+        // The plugin's own reports go on; only what a stop from outside would lose is at stake.
+      }
+    }
+    writing = undefined;
+  };
+  return {
+    journal: (session, turns) => {
+      newest = { session, at: now().toISOString(), reports: reportsOf(turns) };
+      writing ??= drain();
+      return writing;
+    },
+    settled: async () => {
+      while (writing !== undefined) await writing;
+    },
+  };
+};
+
+/** How the meter keeps turns on disk: in the plugin's store, by session. */
+export const keeper =
+  ($: Pick<Host, "store">, now: () => Date = () => new Date()): Keep =>
+  async (session, turns) => {
+    if (turns.length === 0) await $.store.delete(UNSENT + session);
+    else
+      await $.store.set(UNSENT + session, {
+        at: now().toISOString(),
+        turns: [...turns],
+      } satisfies Unsent);
   };
 
+/**
+ * At a session's start: send what earlier sessions on this computer kept and githost never counted.
+ * Another agent's are refused and left for its own next session; each set is deleted once sent, or
+ * after a week. Stops at the first that can't reach githost.
+ */
+export async function resend(
+  store: Pick<Store, "get" | "keys" | "delete">,
+  report: Report,
+  current: string | null | undefined,
+  now: () => Date = () => new Date(),
+): Promise<number> {
+  let sent = 0;
+  for (const key of await store.keys()) {
+    if (!key.startsWith(UNSENT)) continue;
+    const session = key.slice(UNSENT.length);
+    if (session === current) continue;
+    const value: unknown = await store.get(key);
+    const at =
+      isObj(value) && typeof value.at === "string" ? Date.parse(value.at) : NaN;
+    const turns: Turn[] =
+      isObj(value) && Array.isArray(value.turns) ? (value.turns as Turn[]) : [];
+    if (
+      !(now().getTime() - at < UNSENT_DAYS * 86_400_000) ||
+      turns.length === 0
+    ) {
+      await store.delete(key);
+      continue;
+    }
+    try {
+      for (let rest = turns; rest.length > 0;) {
+        const batch = batchOf(rest);
+        await report(session, batch);
+        rest = rest.slice(batch.length);
+      }
+    } catch (error) {
+      if (error instanceof Refused) continue;
+      return sent;
+    }
+    await store.delete(key);
+    sent++;
+  }
+  return sent;
+}
+
 let courier: Courier | undefined;
-let meter: Meter | undefined;
+let purse: Purse | undefined;
+let nudge: Nudge | undefined;
+
+/** A runner started this session (githostd sets GITHOST_SESSION), so githost keeps its budget. */
+let runs: boolean | undefined;
+
+/**
+ * The longest one model request waits, in all: for githost to be connected, to say what's left, and
+ * for a first price. Claude Code gives a hook 10 seconds, and past that the request would go.
+ */
+const HOLD_MS = 7_000;
+
+/** The longest a session's end waits for its last use to be reported. */
+const END_MS = 1_000;
+
+/**
+ * The longest a session's start waits for githost's server to connect. Claude Code composes the
+ * system prompt once for a thread (a resumed one keeps it, until a compaction), so a goal not known
+ * by the first request isn't in it at all: run.githost.ai, 2026-12-16, the server still connecting.
+ */
+const CONNECT_MS = 4_000;
+
+/** The longest the system prompt waits for the session, where the start didn't settle it. */
+const COMPOSE_MS = 3_000;
 
 /** The main conversation's event, not a subagent's. */
 const isMain = (e: unknown): boolean => !isObj(e) || e.agentId === undefined;
@@ -949,19 +2007,62 @@ export function register(on: On): void {
     if (courier === undefined) {
       const c = new Courier(port($));
       courier = c;
-      meter = new Meter(reporter($), () =>
-        c.session === undefined ? undefined : (c.session?.id ?? null),
+      // Where the runner reads what githost hasn't counted once the session is gone: set only by
+      // a runner (githostd) that reads it.
+      const uncounted = (await $.env.get("GITHOST_UNCOUNTED")) ?? "";
+      const journal =
+        uncounted === "" ? undefined : journaler($, uncounted).journal;
+      purse = new Purse(
+        reporter($),
+        () => (c.session === undefined ? undefined : (c.session?.id ?? null)),
+        (text) =>
+          void $.prompt.submit({ text, wait: false }).catch(() => undefined),
+        () => Date.now(),
+        keeper($),
+        journal,
       );
+      // githost's server first: until it's connected the session can't be read, and the system
+      // prompt is composed without the goal. A Claude Code without `connect` goes on as before.
+      const connected = (async () => await $.mcp.connect(SERVER))().catch(
+        () => undefined,
+      );
+      await Promise.race([connected, $.clock.sleep(CONNECT_MS)]);
       // The goal before the first request, and a woken session's new goal
       // before anything that waited; the loop starts after.
       await c.begin().catch(() => false);
-      $.clock.every(TICK_MS, () => c.tick());
+      // Then, in the background, what an earlier session couldn't report.
+      // Claude Code loads a hooks module only where $ is spelled $.noun.event(...) at each call:
+      // the store's calls are made here, never `$.store` handed on.
+      void resend(
+        {
+          get: (key) => $.store.get(key),
+          keys: () => $.store.keys(),
+          delete: (key) => $.store.delete(key),
+        },
+        reporter($),
+        c.session?.id,
+      ).catch(() => 0);
+      const session = (await $.env.get("GITHOST_SESSION")) ?? "";
+      if (asks(await $.env.get("GITHOST_STATUS_REMINDER"), session))
+        nudge = new Nudge(
+          () => callWithin($, ANSWER_MS, SINCE, {}),
+          (text) => $.prompt.submit({ text, wait: false }),
+        );
+      $.clock.every(TICK_MS, () => {
+        // Held until githost answers: ask here, as the long-poll may itself still be waiting.
+        if (purse?.waiting === true)
+          void c.known().then(() => purse?.meter.flush());
+        return c.tick();
+      });
     }
     return next(e);
   });
 
   // The goal stays in the system prompt, so compaction never loses it.
-  on("prompt.compose", async (_$, e, next) => {
+  on("prompt.compose", async ($, e, next) => {
+    // Composed once for the thread: worth a moment for the session, where the start didn't read it.
+    if (courier !== undefined && courier.session === undefined)
+      await Promise.race([courier.known(), $.clock.sleep(COMPOSE_MS)]);
     const composed = await next(e);
     const guide = guideSection(courier?.session);
     const goal = goalSection(courier?.session);
@@ -985,7 +2086,8 @@ export function register(on: On): void {
 
   on("turn.start", async (_$, e, next) => {
     if (isMain(e)) {
-      void meter?.started();
+      void purse?.meter.started();
+      nudge?.started();
       if (courier !== undefined) courier.pause = false;
     }
     return next(e);
@@ -993,18 +2095,75 @@ export function register(on: On): void {
 
   on("turn.complete", async (_$, e, next) => {
     if (isMain(e)) {
-      void meter?.completed();
+      void purse?.meter.completed();
+      nudge?.ended();
+      void nudge?.check();
       if (courier !== undefined) courier.pause = true;
       if (courier !== undefined) void courier.retry();
     }
     return next(e);
   });
 
-  // Every model request, subagents' too: what it used, summed for the turn's report.
-  on("turn.step", async function* (_$, e, next) {
-    const result = yield* next(e);
-    if (isObj(result)) meter?.add(result.usage, isObj(e) ? e.model : undefined);
-    return result;
+  on("session.end", async ($, e, next) => {
+    await Promise.race([purse?.meter.over(), $.clock.sleep(END_MS)]);
+    return next(e);
+  });
+
+  // Every model request, helpers' and workflows' too: asked of the budget before it's sent, and
+  // what it used summed for the next report.
+  on("turn.step", async function* ($, e, next) {
+    const helper = !isMain(e);
+    runs ??= ((await $.env.get("GITHOST_SESSION")) ?? "") !== "";
+    const until = Date.now() + HOLD_MS;
+    // Every wait on githost goes through here, so together they end in time.
+    const hear = async (answer: Promise<void> | undefined): Promise<void> => {
+      const left = Math.max(0, until - Date.now());
+      await Promise.race([answer, $.clock.sleep(left)]);
+    };
+    // A runner's session can start before githost is connected: give it a moment.
+    if (courier?.session === undefined) await hear(courier?.known());
+    while (runs && courier?.session === undefined && Date.now() < until) {
+      await $.clock.sleep(250);
+      await hear(courier?.known());
+    }
+    const no = await purse?.ask(helper, hear, runs);
+    if (no !== undefined) {
+      yield { kind: "text", index: 0, text: no };
+      yield { kind: "stop", stopReason: "end_turn", usage: null };
+      const at = isObj(e) ? { turnId: e.turnId, index: e.index } : {};
+      return {
+        ...at,
+        answer: no,
+        toolUses: [],
+        stopReason: "end_turn",
+        usage: null,
+      };
+    }
+    const model = isObj(e) ? e.model : undefined;
+    let open = true;
+    const done = (usage: unknown): void => {
+      if (open) purse?.done(helper, usage, model);
+      open = false;
+    };
+    const stream = next(e);
+    try {
+      for (;;) {
+        const r = await stream.next();
+        if (r.done === true) {
+          done(isObj(r.value) ? r.value.usage : undefined);
+          return r.value;
+        }
+        // The answer's end carries its usage. The result comes later, once the tools it asked for
+        // have run, which for helpers can be their whole life: counted then, a crowd starts unseen.
+        if (isObj(r.value) && r.value.kind === "stop" && isObj(r.value.usage)) {
+          done(r.value.usage);
+        }
+        yield r.value;
+      }
+    } finally {
+      done(undefined);
+      await stream.return(undefined);
+    }
   });
 
   // take_delivery and ack_delivery are the plugin's, not the agent's.

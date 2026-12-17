@@ -14,6 +14,7 @@ import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import { appliedMigrations, type Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/export/0001-exports.sql";
 import { EXPORTED, NOT_EXPORTED } from "./export-tables.ts";
+import { GHOST_ID } from "./restore-remap.ts";
 import {
   PAGE_BYTES,
   PAGE_ROWS,
@@ -198,11 +199,15 @@ function snapshot(sql: SqlStorage): {
       );
       installTriggers(sql, t.name, top);
     }
-    // Who the rows name, as they are now: the moment.
+    // Who the rows name, as they are now: the moment. Not the ghost (GHOST_ID, 0), whom an earlier
+    // restore made of a login it didn't have: it's no account, has no login to carry, and comes back
+    // the ghost anyway (restore maps an id that isn't in people to it). Counted, it was one row the
+    // pages, which start after 0, never served: "people: N-1 rows read, the snapshot has N".
     for (const [column, kind] of Object.entries(ids))
       if (kind === "account")
         sql.exec(
-          `INSERT OR IGNORE INTO export_people (account_id) SELECT DISTINCT ${q(column)} FROM ${q(t.name)} WHERE ${q(column)} IS NOT NULL`,
+          `INSERT OR IGNORE INTO export_people (account_id) SELECT DISTINCT ${q(column)} FROM ${q(t.name)} WHERE ${q(column)} IS NOT NULL AND ${q(column)} <> ?`,
+          GHOST_ID,
         );
     tables.push({ name: t.name, columns: columnsOf(sql, t.name), rows, ids });
   }

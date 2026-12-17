@@ -3,8 +3,9 @@
 // caller's `code` claim. The Repo object decides who may read (contents:read; others not found),
 // resolves the ref (a branch, a tag or a sha) and joins who pushed the commit; this shapes it.
 //
-// Bounded as the engine bounds it, and said where it is: a commit's files are the engine's first
-// MAX_FILES (by path), `total_files` all of them and `files_truncated` when some aren't listed; a
+// Bounded as the engine bounds it, and said where it is: a commit's files are its first MAX_FILES
+// (by path), and with `page` and `per_page` up to FILES_MAX of them, as GitHub's; `total_files` is
+// all of them and `files_truncated` says when the list stops short of them; a
 // file whose patch the engine didn't make (binary, or past its size) has no `patch`, and
 // `patch_too_large` says which.
 import { MAX_LOOKUP, namedByIds, type Named } from "@githost/directory/read";
@@ -12,6 +13,7 @@ import { commitPeople, type Person } from "@githost/directory/people";
 import type {
   CodeActions,
   CodeCommit,
+  CodeListedCommit,
   CodeDiffFile,
   CodeProvenance,
   CodeSignature,
@@ -22,13 +24,39 @@ import { codeClient } from "@githost/repo/code-client";
 import type { CodeAnswered, CodeFailed, Refused } from "@githost/repo/packs";
 import type { Deps } from "./deps.ts";
 
-/** Each function's subrequests at most: the code read, the people's 2 directory reads, the chain's names. */
-export const BOUNDS = { getCommit: 4, getProvenance: 2 } as const;
+/**
+ * Each function's subrequests at most: the code read, the people's 2 directory reads, the chain's
+ * names; a commit of more files than one read lists, its page or its sums too.
+ */
+export const BOUNDS = {
+  getCommit: 5,
+  getProvenance: 2,
+  listCommits: 4,
+  compareCommits: 4,
+  listPullFiles: 1,
+  listPullCommits: 4,
+} as const;
 
-/** Files a commit lists, at most: the engine's cap on one commit's diff. */
+/** Commits one compare page lists, at most (GitHub's). */
+export const COMPARE_PER_PAGE = 250;
+
+/** A pull request's files GitHub lists, at most (Repo's cap: past it, empty pages, truncated). */
+export const PULL_FILES_MAX = 3000;
+/** A pull request's commits GitHub lists, at most (Repo's PULL_COMMITS). */
+export const PULL_COMMITS_MAX = 250;
+
+/** Files a commit lists over all its pages, at most: GitHub's, and the engine's change list. */
+export const FILES_MAX = 3000;
+/** Files a commit lists without paging, at most: the engine's cap on one commit's diff. */
 export const MAX_FILES = 300;
 /** Files one page lists, at most (GitHub's per_page cap). */
 export const MAX_PER_PAGE = 100;
+/**
+ * Commits one list request walks, at most: the engine's log and history limit. A `page` number
+ * reads its page's commits and every one before it, so a page past this is refused (422) and the
+ * Link header's cursor, which resumes where the last page stopped, reaches the rest.
+ */
+export const MAX_WALK = 500;
 
 /** A code read's answer as REST answers it: the value, or the failure or refusal as its HttpError. */
 function answered<T>(r: CodeAnswered<T> | CodeFailed | Refused): T {
@@ -88,7 +116,7 @@ function chainIds(p: CodeProvenance): number[] {
 
 function commitShape(
   links: { readonly api: string; readonly html: string },
-  c: CodeCommit & { readonly tree: string },
+  c: CodeCommit & { readonly tree?: string | undefined },
   people: (email: string) => Person | null,
   named: Named,
 ) {
@@ -104,7 +132,11 @@ function commitShape(
       author: person(c.author),
       committer: person(c.committer),
       message: c.message.replace(/\n$/, ""),
-      tree: { sha: c.tree, url: links.api + "/git/trees/" + c.tree },
+      // A compare's commits carry no tree (a pull request's list): null there.
+      tree:
+        c.tree === undefined
+          ? null
+          : { sha: c.tree, url: links.api + "/git/trees/" + c.tree },
       url: links.api + "/git/commits/" + c.oid,
       comment_count: 0,
       verification: {
@@ -141,9 +173,10 @@ function fileShape(
     sha: f.sha,
     filename: f.path,
     status: f.status === "deleted" ? "removed" : f.status,
-    additions: f.additions,
-    deletions: f.deletions,
-    changes: f.changes,
+    // Null where the engine's diff budget didn't read the file: 0, as main's v3.ts.
+    additions: f.additions ?? 0,
+    deletions: f.deletions ?? 0,
+    changes: f.changes ?? 0,
     blob_url: links.html + "/blob?ref=" + head + "&path=" + path,
     raw_url: links.html + "/raw?ref=" + head + "&path=" + path,
     contents_url:
@@ -151,22 +184,36 @@ function fileShape(
     ...(f.patch !== null ? { patch: f.patch } : {}),
     ...(f.oldPath !== null ? { previous_filename: f.oldPath } : {}),
     // Ours: a text file whose patch the engine didn't make (past its size) says so.
-    ...(f.patch === null && !f.binary && f.changes > 0
+    ...(f.patch === null && !f.binary && (f.changes ?? 0) > 0
       ? { patch_too_large: true }
       : {}),
   };
 }
 
-/** `?page=&per_page=` of a commit's files: the whole first MAX_FILES without them. */
+/** `?page=&per_page=` of a commit's files: the first MAX_FILES without them. */
 export interface FilesPage {
   readonly page: number | null;
   readonly perPage: number | null;
 }
 
+/** A commit, and where its list of files goes on. */
+export interface CommitPage {
+  readonly body: Readonly<Record<string, unknown>>;
+  /** The page this is, of `listed` files in all; without paging, the pages of 100 it holds. */
+  readonly paging: {
+    readonly page: number;
+    readonly perPage: number;
+    readonly listed: number;
+  };
+  /** The commit changes more files than any page lists. */
+  readonly beyond: boolean;
+}
+
 /**
- * `GET /api/v3/repos/:owner/:repo/commits/:ref`: the commit at `ref` with its stats and files
- * (MAX_FILES at most, `files_truncated` past them; `?page=&per_page=` pages those). 4 calls: the
- * code read, the authors' accounts (2), the provenance chain's names.
+ * `GET /api/v3/repos/:owner/:repo/commits/:ref`: the commit at `ref` with its stats, over every
+ * file, and its files: the first MAX_FILES, or the page asked for of the first FILES_MAX. 5 calls:
+ * the code read, the authors' accounts (2), the provenance chain's names, and for a commit of more
+ * than MAX_FILES files one read more, of the page or the sums.
  */
 export async function getCommit(
   deps: Deps,
@@ -174,7 +221,7 @@ export async function getCommit(
   name: string,
   ref: string,
   q: FilesPage,
-): Promise<Readonly<Record<string, unknown>>> {
+): Promise<CommitPage> {
   const c = answered<CodeActions["commit"]["answer"]>(
     await codeClient.read(await deps.code(), {
       repo: { owner, name },
@@ -182,28 +229,147 @@ export async function getCommit(
       params: { oid: ref },
     }),
   );
-  const [people, named] = await Promise.all([
+  const paged = q.page !== null || q.perPage !== null;
+  const perPage = Math.min(Math.max(q.perPage ?? 30, 1), MAX_PER_PAGE);
+  const page = Math.max(q.page ?? 1, 1);
+  const from = (page - 1) * perPage;
+  const cut = c.filesTruncated || c.totalFiles > c.files.length;
+  // Past what the first read lists, the page asked for (none past FILES_MAX), and every file's sums.
+  const inReach = paged && from < FILES_MAX;
+  const [people, named, more] = await Promise.all([
     commitPeople(deps.directory, deps.origin, [
       c.author.email,
       c.committer.email,
     ]),
     namedByIds(deps.directory, chainIds(c.provenance)),
+    cut
+      ? deps
+          .code()
+          .then((code) =>
+            codeClient.read(code, {
+              repo: { owner, name },
+              action: "diff",
+              params: {
+                head: c.oid,
+                page: inReach ? page : 1,
+                perPage: inReach ? perPage : 0,
+                stats: true,
+              },
+            }),
+          )
+          .then((r) => answered<CodeActions["diff"]["answer"]>(r))
+      : undefined,
   ]);
   const links = linksOf(deps.origin, owner, name);
-  const listed = c.files.slice(0, MAX_FILES);
-  const paged = q.page !== null || q.perPage !== null;
-  const perPage = Math.min(Math.max(q.perPage ?? 30, 1), MAX_PER_PAGE);
-  const page = Math.max(q.page ?? 1, 1);
-  const files = paged
-    ? listed.slice((page - 1) * perPage, page * perPage)
-    : listed;
+  const files = !paged
+    ? c.files.slice(0, MAX_FILES)
+    : more === undefined
+      ? c.files.slice(from, from + perPage)
+      : more.files.slice(0, Math.max(0, FILES_MAX - from));
+  const additions = more?.additions ?? c.stats.additions;
+  const deletions = more?.deletions ?? c.stats.deletions;
+  const total = more?.totalFiles ?? c.totalFiles;
+  const beyond = more?.truncated === true || total > FILES_MAX;
   return {
-    ...commitShape(links, c, people, named),
-    stats: c.stats,
-    files: files.map((f) => fileShape(links, c.oid, f)),
-    // Ours: how many files the commit changes, and whether the list stops short of them.
-    total_files: c.totalFiles,
-    files_truncated: c.filesTruncated || c.totalFiles > listed.length,
+    body: {
+      ...commitShape(links, c, people, named),
+      stats: { additions, deletions, total: additions + deletions },
+      files: files.map((f) => fileShape(links, c.oid, f)),
+      // Ours: how many files the commit changes (at least this many, past FILES_MAX), and whether
+      // the list, or all its pages when paged, stops short of them.
+      total_files: total,
+      files_truncated: paged ? beyond : cut,
+    },
+    paging: {
+      page: paged ? page : MAX_FILES / MAX_PER_PAGE,
+      perPage: paged ? perPage : MAX_PER_PAGE,
+      listed: Math.min(total, FILES_MAX),
+    },
+    beyond,
+  };
+}
+
+/** A page by GitHub's numbers (`page`, `per_page`): the pull lists page as the engine does. */
+export interface NumberedPage {
+  readonly page: number;
+  readonly perPage: number;
+}
+
+/** A page of a pull request's list, and whether another follows. */
+export interface PullPage<T> {
+  readonly items: readonly T[];
+  readonly more: boolean;
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/pulls/:number/files`: a page of the pull request's files (its
+ * head against its merge base with its base), the engine building only this page; at most 3000,
+ * past which pages are empty. 1 call.
+ */
+export async function listPullFiles(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: NumberedPage,
+): Promise<PullPage<ReturnType<typeof fileShape>>> {
+  const d = answered<CodeActions["diff"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "diff",
+      params: { page: q.page, perPage: q.perPage },
+      pull: number,
+    }),
+  );
+  const links = linksOf(deps.origin, owner, name);
+  const listed = Math.min(d.totalFiles, PULL_FILES_MAX);
+  // The diff names no head commit: the pull's own ref names it for the files' links.
+  const head = "refs/pull/" + String(number) + "/head";
+  return {
+    items: d.files.map((f) => fileShape(links, head, f)),
+    more: q.page * q.perPage < listed,
+  };
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/pulls/:number/commits`: a page of the pull request's commits,
+ * oldest first; at most 250, past which pages are empty. 4 calls: the code read, the authors'
+ * accounts (2), the provenance chains' names.
+ */
+export async function listPullCommits(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  q: NumberedPage,
+): Promise<PullPage<ReturnType<typeof commitShape>>> {
+  const c = answered<CodeActions["compare"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "compare",
+      params: { page: q.page, perPage: q.perPage, files: false },
+      pull: number,
+    }),
+  );
+  const [people, named] = await Promise.all([
+    commitPeople(
+      deps.directory,
+      deps.origin,
+      c.commits.flatMap((m) => [m.author.email, m.committer.email]),
+    ),
+    namedByIds(
+      deps.directory,
+      [...new Set(c.commits.flatMap((m) => chainIds(m.provenance)))].slice(
+        0,
+        MAX_LOOKUP,
+      ),
+    ),
+  ]);
+  const links = linksOf(deps.origin, owner, name);
+  const listed = Math.min(c.totalCommits, PULL_COMMITS_MAX);
+  return {
+    items: c.commits.map((m) => commitShape(links, m, people, named)),
+    more: q.page * q.perPage < listed,
   };
 }
 
@@ -235,5 +401,222 @@ export async function getProvenance(
     sha: c.oid,
     commit_url: linksOf(deps.origin, owner, name).api + "/commits/" + c.oid,
     ...provenanceShape(c.provenance, named),
+  };
+}
+
+/** A list of commits' request: where it starts, the path it follows, and which page. */
+export interface CommitsQuery {
+  /** A branch, tag or commit; absent: the default branch. */
+  readonly sha: string | undefined;
+  /** Only commits that change this path. */
+  readonly path: string | undefined;
+  readonly perPage: number;
+  /** 1-based; a page past MAX_WALK commits is refused. */
+  readonly page: number;
+  /** Where the page before stopped (the Link header's), in place of `page`. */
+  readonly cursor: string | undefined;
+}
+
+const invalid = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "validation", message });
+
+/** A list's code read as REST answers it: an unknown ref is GitHub's 404 here, not 422. */
+function listed<T>(r: CodeAnswered<T> | CodeFailed | Refused): T {
+  if (!("refused" in r) && !r.ok && r.status === 404)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No commit found for SHA",
+    });
+  return answered(r);
+}
+
+/**
+ * The page's commits and the cursor after it: one walk of at most MAX_WALK commits. A log's cursor
+ * is the last commit listed (the walk resumes after it); a path's history keeps the engine's own.
+ */
+async function walk(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: CommitsQuery,
+): Promise<{
+  readonly commits: CodeListedCommit[];
+  readonly next: string | null;
+}> {
+  const repo = { owner, name };
+  const skip = q.cursor === undefined ? (q.page - 1) * q.perPage : 0;
+  // One more than the page: whether it was there says whether a next page is.
+  const limit = skip + q.perPage + 1;
+  if (limit > MAX_WALK)
+    throw invalid(
+      "page " +
+        String(q.page) +
+        " is past the first " +
+        String(MAX_WALK) +
+        " commits: follow the Link header's next",
+    );
+  const code = await deps.code();
+  if (q.path === undefined) {
+    if (q.cursor !== undefined && !/^[0-9a-f]{40}$/.test(q.cursor))
+      throw invalid("cursor must be the Link header's");
+    const all = listed<CodeActions["log"]["answer"]>(
+      await codeClient.read(code, {
+        repo,
+        action: "log",
+        params: {
+          ...(q.sha !== undefined ? { ref: q.sha } : {}),
+          limit,
+          ...(q.cursor !== undefined ? { after: q.cursor } : {}),
+        },
+      }),
+    );
+    const commits = all.slice(skip, skip + q.perPage);
+    const last = commits.at(-1);
+    return {
+      commits,
+      next:
+        all.length > skip + q.perPage && last !== undefined ? last.oid : null,
+    };
+  }
+  const h = listed<CodeActions["history"]["answer"]>(
+    await codeClient.read(code, {
+      repo,
+      action: "history",
+      params: {
+        ...(q.sha !== undefined ? { ref: q.sha } : {}),
+        path: q.path,
+        limit: skip + q.perPage,
+        ...(q.cursor !== undefined ? { cursor: q.cursor } : {}),
+      },
+    }),
+  );
+  return { commits: h.commits.slice(skip, skip + q.perPage), next: h.next };
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/commits?sha=&path=&per_page=&page=`: newest first, as GitHub's
+ * list, each with its authors' accounts and ours (pushed_by, provenance). A page is read in one
+ * bounded walk (MAX_WALK); `next` is the cursor the Link header carries. 4 calls: the code read,
+ * the authors' accounts (2), the provenance chains' names.
+ */
+export async function listCommits(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: CommitsQuery,
+): Promise<{ readonly items: unknown[]; readonly next: string | null }> {
+  const { commits, next } = await walk(deps, owner, name, q);
+  const [people, named] = await Promise.all([
+    commitPeople(
+      deps.directory,
+      deps.origin,
+      commits.flatMap((c) => [c.author.email, c.committer.email]),
+    ),
+    namedByIds(
+      deps.directory,
+      [...new Set(commits.flatMap((c) => chainIds(c.provenance)))].slice(
+        0,
+        MAX_LOOKUP,
+      ),
+    ),
+  ]);
+  const links = linksOf(deps.origin, owner, name);
+  return {
+    items: commits.map((c) => commitShape(links, c, people, named)),
+    next,
+  };
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/compare/:basehead?page=&per_page=`: `base...head` (or
+ * `base..head`), each a branch, tag or sha, an `owner:` prefix dropped (one repository here): the
+ * commits from the merge base to head, a page of at most COMPARE_PER_PAGE, and the files changed.
+ * The engine's caps are said: counts stop at 100,000 commits (`counts_capped`), the file list at its
+ * 300 (`files_truncated`, `total_files`). 404 for a basehead that doesn't parse, an unknown ref, or
+ * no common ancestor. 4 calls: the code read, the authors' accounts (2), the chains' names.
+ */
+export async function compareCommits(
+  deps: Deps,
+  owner: string,
+  name: string,
+  basehead: string,
+  q: { readonly page: number; readonly perPage: number },
+): Promise<{
+  readonly body: Readonly<Record<string, unknown>>;
+  readonly next: boolean;
+}> {
+  const m = /^(.+?)(\.\.\.?)(.+)$/.exec(basehead);
+  const [, baseName, , headName] = m ?? [];
+  if (baseName === undefined || headName === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  // `owner:branch` names a fork's branch on GitHub; a compare here is within the repository.
+  const strip = (x: string): string => x.replace(/^[^:]+:/, "");
+  const perPage = Math.min(q.perPage, COMPARE_PER_PAGE);
+  const c = listed<CodeActions["compare"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "compare",
+      params: {
+        base: strip(baseName),
+        head: strip(headName),
+        page: q.page,
+        perPage,
+      },
+    }),
+  );
+  if (c.mergeBase === null && c.base !== c.head)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message:
+        "No common ancestor between " + baseName + " and " + headName + ".",
+    });
+  const [people, named] = await Promise.all([
+    commitPeople(
+      deps.directory,
+      deps.origin,
+      c.commits.flatMap((x) => [x.author.email, x.committer.email]),
+    ),
+    namedByIds(
+      deps.directory,
+      [...new Set(c.commits.flatMap((x) => chainIds(x.provenance)))].slice(
+        0,
+        MAX_LOOKUP,
+      ),
+    ),
+  ]);
+  const links = linksOf(deps.origin, owner, name);
+  const commitUrl = (sha: string) => ({
+    sha,
+    url: links.api + "/commits/" + sha,
+  });
+  return {
+    body: {
+      url: links.api + "/compare/" + basehead,
+      html_url: links.html + "/compare/" + basehead,
+      permalink_url: links.api + "/compare/" + c.base + "..." + c.head,
+      diff_url: links.html + "/compare/" + basehead + ".diff",
+      patch_url: links.html + "/compare/" + basehead + ".patch",
+      base_commit: commitUrl(c.base),
+      merge_base_commit: c.mergeBase === null ? null : commitUrl(c.mergeBase),
+      status: c.status,
+      ahead_by: c.aheadBy,
+      behind_by: c.behindBy,
+      total_commits: c.totalCommits,
+      commits: c.commits.map((x) => commitShape(links, x, people, named)),
+      ...(c.files !== null
+        ? { files: c.files.map((f) => fileShape(links, c.head, f)) }
+        : {}),
+      // Ours: where the engine's caps stopped the counts and the file list.
+      counts_capped: c.countsCapped,
+      files_truncated: c.filesTruncated,
+      total_files: c.totalFiles,
+    },
+    next: q.page * perPage < c.totalCommits,
   };
 }

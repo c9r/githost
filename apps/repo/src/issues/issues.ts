@@ -3,6 +3,9 @@
 // by issues, pull requests and issue files). Its tables: issue_numbers, issues, labels,
 // issue_labels, milestones, issue_assignees, issue_mentions, issue_comments, reactions,
 // issue_events, issues_versions (migrations/issues).
+import type * as Acts from "../acts/acts.ts";
+import type { PathGate } from "../repo/path-gate.ts";
+import type { Judged } from "../repo/judged.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { Role } from "../repo/actions.ts";
 
@@ -24,6 +27,13 @@ const MAX_ASSIGNEES = 10;
 /** Longest title (the gateway's 1024) and body (GitHub's 65536), in characters. */
 const MAX_TITLE = 1024;
 const MAX_BODY = 65_536;
+/**
+ * GitHub's sub-issue caps: sub-issues under one parent, and levels of nesting (a parent with no parent
+ * is level 1). The first keeps a reorder, which renumbers the siblings, bounded; the second, the walk
+ * up an issue's parents that refuses a loop.
+ */
+const MAX_SUB_ISSUES = 100;
+const MAX_SUB_DEPTH = 8;
 
 /** Counts per reaction, and the total. */
 interface IssueReactionCounts {
@@ -79,10 +89,11 @@ interface IssueActingFacts {
   readonly role: Role | null;
   /** The caller's relation, kept on what they write. */
   readonly relation: IssueAuthorRelation;
-  /** An agent's chain as can() answered it, creator first, ending at a person; absent or [] for a person. */
-  readonly chain?: readonly Repo.AccountId[] | undefined;
-  /** can()'s `pushes`: false when a token, job or grant lacks contents:write; absent is unknown. */
-  readonly pushes?: boolean | undefined;
+  /**
+   * can()'s `paths`: the caller's path limits, which the path rule holds an issue's writes to
+   * (project-items-gate.ts). Absent where no can() answered: no limit.
+   */
+  readonly paths?: PathGate | undefined;
 }
 
 interface IssueRef extends Repo.Ref {
@@ -95,7 +106,28 @@ interface IssueDef extends IssueRef {
   readonly author: Repo.Actor;
 }
 
+/**
+ * Whom a value names when no account here is known for it (a commit's author by an address githost
+ * didn't write): no account has this id, so the fronts show GitHub's "ghost".
+ */
+const NOBODY: Repo.AccountId = 0;
+
+/** The file an issue or a comment is, when it's one in the repository's record and not a row here. */
+interface IssueFile {
+  readonly path: string;
+  /** The branch it's on when that isn't the default one; null for the default branch. */
+  readonly branch: string | null;
+  /** Its author as git names them, whether or not they have an account. */
+  readonly author: string | null;
+  /** An issue's assignees as its front matter writes them; those with an account are in `assignees`. */
+  readonly assignees: readonly string[];
+  /** `body` is the start of a longer text: the file has the rest. */
+  readonly truncated: boolean;
+}
+
 interface IssueVal extends IssueDef, Repo.Versioned {
+  /** Absent for an issue that isn't a file (record/record-numbers.ts reads one by its number). */
+  readonly file?: IssueFile | undefined;
   /** True for a pull request's issue part. Its pull fields come from the pulls aspect. */
   readonly isPull: boolean;
   readonly authorRelation: IssueAuthorRelation;
@@ -114,15 +146,94 @@ interface IssueVal extends IssueDef, Repo.Versioned {
   readonly closedBy: Repo.Actor | null;
   /** A pull request's merge time; null for an issue and an unmerged pull request. */
   readonly mergedAt: Repo.Millis | null;
+  /** Its parent's number (GitHub's sub-issues), null for none. */
+  readonly parent: number | null;
+  /** Its sub-issues, counted: GitHub's sub_issues_summary. */
+  readonly subIssues: IssueSubIssues;
+  /** Its type (GitHub's issue types), null for none. */
+  readonly type: IssueTypeVal | null;
+}
+
+/** An issue type as a write names it: by name (REST's `type`) or by its id (GraphQL's `issueTypeId`). */
+type IssueTypeRef = string | number;
+
+/** An issue's type (GitHub's issue types): its organization's, as this repository last read them. */
+interface IssueTypeVal {
+  readonly typeId: number;
+  readonly name: string;
+  readonly description: string | null;
+  readonly color: string | null;
+  readonly isEnabled: boolean;
+  readonly createdAt: Repo.Millis;
+  readonly updatedAt: Repo.Millis;
+}
+
+/**
+ * How long the owner's issue types, as read, name issues' types before they're read again: a rename
+ * or a deletion shows within it.
+ */
+const TYPES_HELD_MS = 60_000;
+
+/** An issue's sub-issues, counted: all of them, and those closed as done (GitHub's `completed`). */
+interface IssueSubIssues {
+  readonly total: number;
+  readonly completed: number;
+}
+
+/** An issue as a link to it shows it: its number, title and state. */
+interface IssueHead {
+  readonly number: number;
+  readonly title: string;
+  readonly state: IssueState;
+  readonly stateReason: IssueStateReason | null;
+}
+
+/** GET /issues/:n/family: its parent and its sub-issues in their order, as links show them. */
+interface IssueFamily {
+  readonly parent: IssueHead | null;
+  readonly subIssues: readonly IssueHead[];
+}
+
+/** POST /issues/:n/sub_issues: the issue made one of this one's sub-issues, last among them. */
+interface SubIssueAdd {
+  readonly subIssue: number;
+  /** Take it from the parent it has, if any; without it, one that has a parent is a 422. */
+  readonly replaceParent: boolean;
+}
+
+/** PATCH /issues/:n/sub_issues/priority: a sub-issue moved just after or just before a sibling. */
+interface SubIssueMove {
+  readonly subIssue: number;
+  readonly after?: number | undefined;
+  readonly before?: number | undefined;
+}
+
+/**
+ * Which kind an opened issue is, and why: `file`, the repository keeps its issues as files (a
+ * `.githost/` folder), so it's committed there; `no-files`, it keeps none, so it's numbered;
+ * `refused`, it keeps them but this one couldn't be committed for whoever opened it (no role here,
+ * or a branch that takes nothing), so it's numbered, as a stranger's always was.
+ */
+type IssueKept = "file" | "no-files" | "refused";
+
+/** `POST /issues`' answer: the issue, and which kind it is and why. */
+interface IssueOpened extends IssueVal {
+  readonly kept: IssueKept;
+  /** Where `refused`, why it couldn't be committed, as the refusal said it; null otherwise. */
+  readonly refused: string | null;
 }
 
 /** POST /issues. Unknown label names are created, as GitHub does. */
 interface IssueCreate {
   readonly title: string;
   readonly body?: string | undefined;
+  /** Where issues are files, the project whose folder takes it; the repository's own when left out. */
+  readonly project?: string | undefined;
   readonly labels?: readonly string[] | undefined;
   readonly assignees?: readonly Repo.AccountId[] | undefined;
   readonly milestone?: number | null | undefined;
+  /** Its issue type, by name or id (triage; dropped for others, as labels are). */
+  readonly type?: IssueTypeRef | null | undefined;
 }
 
 /** PATCH /issues/:n. Title and body: the author or triage. The rest: triage. */
@@ -134,6 +245,27 @@ interface IssuePatch {
   readonly labels?: readonly string[] | undefined;
   readonly assignees?: readonly Repo.AccountId[] | undefined;
   readonly milestone?: number | null | undefined;
+  /** Its issue type by name or id, null for none (triage). */
+  readonly type?: IssueTypeRef | null | undefined;
+}
+
+/** A checklist item's longest text, in characters. */
+const MAX_ITEM = 1024;
+
+/** POST /issues/:n/promote: the issue's unticked checklist item `item` made an issue of its own. */
+interface IssuePromotion {
+  readonly item: string;
+  /** The new issue's title; the item's text when not given. */
+  readonly title?: string | undefined;
+  readonly body?: string | undefined;
+}
+
+/** The issue an item became: an issue by number, or beside an issue file, a file and its commit. */
+interface IssuePromoted {
+  /** Null for a file the index hasn't numbered. */
+  readonly number: number | null;
+  readonly path: string | null;
+  readonly commit: string | null;
 }
 
 /** PUT/DELETE /issues/:n/lock. */
@@ -150,11 +282,15 @@ interface IssueQuery extends Repo.PageParams {
   readonly author?: Repo.AccountId | undefined;
   readonly mentioned?: Repo.AccountId | undefined;
   readonly milestone?: number | "none" | "any" | undefined;
+  /** An issue type's name, or GitHub's `none` (no type) and `*` (any type). */
+  readonly type?: string | undefined;
   readonly since?: Repo.Millis | undefined;
   readonly sort?: "created" | "updated" | "comments" | undefined;
   readonly direction?: "asc" | "desc" | undefined;
   /** Include pull requests (GitHub's issue lists do). */
   readonly pulls?: boolean | undefined;
+  /** Include the issue files that have numbers, for a caller who may read the repository's contents. */
+  readonly files?: boolean | undefined;
 }
 
 interface CommentRef extends Repo.Ref {
@@ -179,6 +315,8 @@ interface ReachMark {
 }
 
 interface CommentVal extends CommentRef, CommentDef, Repo.Versioned {
+  /** Absent for a comment that isn't a file. */
+  readonly file?: IssueFile | undefined;
   readonly authorRelation: IssueAuthorRelation;
   readonly reactions: IssueReactionCounts;
   readonly createdAt: Repo.Millis;
@@ -250,6 +388,34 @@ type IssueHandedFrom = {
 };
 
 /**
+ * Whose stop put down a merge they had arranged: the agent, and the login of who stopped it, or null
+ * when it was revoked or retired. A type, so it's assignable to an event's JSON.
+ */
+type IssueStoppedAgent = {
+  readonly accountId: Repo.AccountId;
+  readonly ownerId: Repo.AccountId | null;
+  readonly by: string | null;
+};
+
+/**
+ * What a merge skipped of its base's rule (bypass): the rule's pattern; each blocker the merge box
+ * would have listed for anyone else, by GitHub's rule name and the box's short reason; and the
+ * required checks that hadn't passed at the head. A type literal, so it stays assignable to an
+ * event's JSON.
+ */
+type IssueBypass = {
+  readonly pattern: string | null;
+  readonly skipped: readonly {
+    readonly rule: string;
+    readonly reason: string;
+  }[];
+  readonly checks: readonly {
+    readonly context: string;
+    readonly state: "pending" | "failure" | "reported";
+  }[];
+};
+
+/**
  * A timeline event and its facts, one shape per event, so readers (github-shapes, the pages) switch
  * on `event` and know each key. Accounts are ids.
  */
@@ -262,6 +428,12 @@ type IssueEventData =
       readonly pull: number | null;
     }
   | { readonly event: "reopened" }
+  | {
+      /** Moved on the repository's board, GitHub's project card event: from a column (null: none the board had) to another. */
+      readonly event: "moved_columns_in_project";
+      readonly column: string;
+      readonly from: string | null;
+    }
   | {
       readonly event: "labeled" | "unlabeled";
       readonly label: { readonly name: string; readonly color: string };
@@ -285,6 +457,11 @@ type IssueEventData =
   | {
       readonly event: "referenced";
       readonly commitOid: Repo.Oid;
+      /**
+       * The commit closes it by its words, and githost left it open: why (the closer's paths don't
+       * cover a folder whose Project it's an item of, or they couldn't be known). Ours; absent else.
+       */
+      readonly heldOpen?: string;
     }
   | {
       readonly event: "cross-referenced";
@@ -297,10 +474,17 @@ type IssueEventData =
        */
       readonly sourceTitle?: string;
       readonly sourceIsPull?: boolean;
+      /**
+       * The sentence that named this one, from a source here or in a public repository; absent for a
+       * private one's, and for references kept before githost kept it.
+       */
+      readonly sourceSentence?: string;
     }
   | {
       readonly event: "merged";
       readonly commitOid: Repo.Oid;
+      /** Merged past its base's rule; absent when nothing was skipped (and before this was kept). */
+      readonly bypass?: IssueBypass;
     }
   | {
       readonly event: "head_ref_force_pushed";
@@ -334,6 +518,8 @@ type IssueEventData =
       readonly event: "auto_merge_disabled";
       readonly reason: string | null;
       readonly handedFrom?: IssueHandedFrom;
+      /** Who turned it on was stopped: githost turned it off. */
+      readonly stopped?: IssueStoppedAgent;
     }
   | {
       /** A push hook refused auto-merge; the page shows the hook's reason. */
@@ -346,6 +532,8 @@ type IssueEventData =
       readonly code: QueueRemoval;
       /** The hook's lines for BRANCH_PROTECTIONS, else null. */
       readonly detail: string | null;
+      /** Who entered it was stopped: githost took it out. */
+      readonly stopped?: IssueStoppedAgent;
     }
   | {
       /** A review was submitted: the pulls aspect's review, read by id. */
@@ -373,7 +561,28 @@ type IssueEventData =
       readonly holder: Repo.AccountId;
       readonly from: Repo.AccountId | null;
       readonly outcome: "approved" | "feedback" | null;
-      readonly note: string | null;
+    }
+  | {
+      /** Its type set, changed or taken off (GitHub's issue_type_added, _changed, _removed): by name, as it was. */
+      readonly event:
+        | "issue_type_added"
+        | "issue_type_changed"
+        | "issue_type_removed";
+      readonly typeName: string | null;
+      readonly fromName: string | null;
+    }
+  | {
+      /**
+       * Sub-issues (GitHub's timeline events of the same names): on the parent, `sub_issue_added` or
+       * `_removed` naming the sub-issue; on the sub-issue, `parent_issue_added` or `_removed` naming
+       * the parent.
+       */
+      readonly event:
+        | "sub_issue_added"
+        | "sub_issue_removed"
+        | "parent_issue_added"
+        | "parent_issue_removed";
+      readonly issue: number;
     }
   | {
       /** A prior version was restored from the history (undo). */
@@ -410,6 +619,8 @@ interface IssueSource {
   readonly state: IssueState | null;
   readonly draft: boolean | null;
   readonly mergedAt: Repo.Millis | null;
+  /** The sentence that named this one (EventData's sourceSentence); null where none was kept. */
+  readonly sentence: string | null;
 }
 
 interface IssueEventVal {
@@ -512,6 +723,11 @@ interface IssueViewer {
   readonly can: Readonly<Record<IssueViewerAction, IssueAllowance>>;
   /** The caller's own reactions on the issue (none for an anonymous caller). */
   readonly reactions: readonly IssueReaction[];
+  /**
+   * The caller's subscription to it, as `GET /issues/:n/subscription` answers it: subscribed or
+   * not, and what subscribed it; null for an anonymous caller or one who never was.
+   */
+  readonly subscription: Subscription | null;
 }
 
 /** A picker's first page and how many there are in all (filter with the list route's `q`). */
@@ -528,6 +744,8 @@ interface IssuePageRead {
   /** The label and milestone pickers (assignee candidates are the Tenant's collaborators). */
   readonly labels: IssuePicker<LabelVal>;
   readonly milestones: IssuePicker<MilestoneVal>;
+  /** The owner's issue types that can be set, oldest first: [] for a person's repository. */
+  readonly types: readonly IssueTypeVal[];
 }
 
 /**
@@ -542,6 +760,11 @@ interface IssueLists {
     readonly milestone: number | null;
     readonly assignees: readonly Repo.AccountId[];
   };
+}
+
+/** A page of a subject's reactions, oldest first; with `content`, only that one's. */
+interface IssueReactionsQuery extends Repo.PageParams {
+  readonly content?: IssueReaction | undefined;
 }
 
 /** GET /issues/:n/page's parameters. */
@@ -593,7 +816,39 @@ interface ReactionCursor {
   readonly content: string;
 }
 
+/**
+ * What subscribed an account to an issue: the first thing it did, or its own watch (`manual`).
+ * `review` is a pull request's reviewer: asked for a review, or giving one, as on GitHub.
+ */
+type SubscribedBy =
+  | "author"
+  | "comment"
+  | "assign"
+  | "mention"
+  | "review"
+  | "status"
+  | "manual";
+const SUBSCRIBED_BY: readonly SubscribedBy[] = [
+  "author",
+  "comment",
+  "assign",
+  "mention",
+  "review",
+  "status",
+  "manual",
+];
+
+/** An account's subscription to an issue or pull request; `subscribed` false: it unsubscribed. */
+interface Subscription {
+  readonly number: number;
+  readonly subscribed: boolean;
+  readonly reason: SubscribedBy;
+  readonly at: number;
+}
+
 export type {
+  SubscribedBy,
+  Subscription,
   ReachChoice,
   ReachChoices,
   ReachMark,
@@ -611,9 +866,21 @@ export type {
   IssueActingFacts as ActingFacts,
   IssueRef as Ref,
   IssueDef as Def,
+  IssueFile as File,
   IssueVal as Val,
+  IssueSubIssues as SubIssues,
+  IssueTypeVal as TypeVal,
+  IssueTypeRef as TypeRef,
+  IssueHead as Head,
+  IssueFamily as Family,
+  SubIssueAdd,
+  SubIssueMove,
+  IssueKept as Kept,
+  IssueOpened as Opened,
   IssueCreate as Create,
   IssuePatch as Patch,
+  IssuePromotion as Promotion,
+  IssuePromoted as Promoted,
   IssueLock as Lock,
   IssueQuery as Query,
   CommentRef,
@@ -632,6 +899,8 @@ export type {
   IssueEventVal as EventVal,
   IssueSource as Source,
   IssueHandedFrom as HandedFrom,
+  IssueStoppedAgent as StoppedAgent,
+  IssueBypass as Bypass,
   QueueRemoval,
   IssueTimelineItem as TimelineItem,
   IssueTimelineCursor as TimelineCursor,
@@ -643,16 +912,23 @@ export type {
   IssuePageRead as PageRead,
   IssueLists as Lists,
   IssuePageParams as PageParams,
+  IssueReactionsQuery as ReactionsQuery,
   IssueCounts as Counts,
   IssueList as List,
   IssueLinkFacts as LinkFacts,
   IssueRestore as Restore,
 };
 export {
+  SUBSCRIBED_BY,
+  NOBODY,
   MAX_ASSIGNEES,
   MAX_BODY,
+  MAX_ITEM,
   MAX_LABELS,
   MAX_LINK_NUMBERS,
+  MAX_SUB_DEPTH,
+  TYPES_HELD_MS,
+  MAX_SUB_ISSUES,
   MAX_TITLE,
   REACTIONS,
   TIMELINE_BYTES,

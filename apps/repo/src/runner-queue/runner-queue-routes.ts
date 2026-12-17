@@ -5,9 +5,9 @@
 // call: moves go to the outbox, and only the alarm's drain sends them.
 
 //
-// A route a principal calls may be acting for an agent, so its bound counts one read of the agent's
-// grant version at its home Tenant (`GET /reach/grants/:accountId`, system-design.md's claims; 401
-// grant-stale on an older seal). A Tenant that is the agent's home reads its own row instead.
+// A principal is a person, never an agent (404), as at auth's runner routes: a runner runs its
+// owner's agents' sessions, so no agent registers, sizes, revokes or enqueues on one. A route a
+// principal calls counts one read: an org's owners at its Tenant, when the row is an org's.
 import {
   principal,
   runner,
@@ -61,7 +61,7 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     ],
     subrequests: 1,
     summary:
-      "Enqueue a job (dispatch, session start, wake, fresh, stop, retire); the agent's owner is checked against the row. Sends 'ready' on the channel.",
+      "Enqueue a job (dispatch, session start, wake, fresh, stop, retire): auth's session or wake seal (mayRun was checked there), repo's dispatch, or the row's person owner. Sends 'ready' on the channel.",
   },
   {
     aspect: "channel",
@@ -111,8 +111,27 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/report",
     accepts: [runner],
-    subrequests: 0,
-    summary: "The runner's reconcile: what it holds. 413 past the report caps.",
+    subrequests: 1,
+    summary:
+      "The runner's reconcile: what it holds. 413 past the report caps. A container's renews its place among its owner's agents running at once when it nears its end (the Tenant's places, 1).",
+  },
+  {
+    aspect: "sessions",
+    method: "POST",
+    path: "/ran",
+    accepts: [runner],
+    subrequests: 1,
+    summary:
+      "A running container's minutes so far (`ran`: its start, and the stretch from to to), charged to its owner's (the Tenant's usage/ci/charge, 1), once by the stretch. The engine's alone.",
+  },
+  {
+    aspect: "sessions",
+    method: "POST",
+    path: "/ended",
+    accepts: [runner],
+    subrequests: 2,
+    summary:
+      "The container is gone: its sessions are asleep, and with `cut` one that was running is woken. With `ran`, its minutes are charged to its owner's (the Tenant's usage/ci/charge, 1), once by its stretch, before anything else; then its place among its owner's agents running at once goes back (the Tenant's places, 1). The engine's alone: api passes on no container's or computer's own call to it.",
   },
 ];
 

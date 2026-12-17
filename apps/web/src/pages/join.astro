@@ -4,7 +4,11 @@
 import AuthSheet from "../components/AuthSheet.astro";
 import Button from "../components/Button.astro";
 import Flash from "../components/Flash.astro";
-import { JOIN_ERRORS, claimInProgress, noSignInInfo, shownAs } from "../lib/signin";
+import { JOIN_ERRORS, claimInProgress, joinPending, noSignInInfo, shownAs } from "../lib/signin";
+
+// Nobody's provider answer is waiting (signed out, expired, or come here by hand): there's no
+// username to choose, so start at sign-in.
+if (!joinPending(Astro.cookies)) return Astro.redirect("/signin", 303);
 
 const q = Astro.url.searchParams;
 const login = (q.get("login") ?? "").slice(0, 39);
@@ -30,7 +34,7 @@ const error = JOIN_ERRORS[q.get("error") ?? ""] ?? null;
         class="mono"
         required
         maxlength="39"
-        pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,38}"
+        pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)*"
         value={login}
         autocomplete="username"
         spellcheck="false"
@@ -39,9 +43,10 @@ const error = JOIN_ERRORS[q.get("error") ?? ""] ?? null;
         aria-describedby={`login-hint${error ? " username-error" : ""}`}
         aria-invalid={error ? "true" : undefined}
       />
-      <span class="hint" id="login-hint">Letters, digits, dots, hyphens and underscores; up to 39.</span>
+      <span class="hint" id="login-hint">Letters, digits and single hyphens, starting and ending with a letter or digit; up to 39.</span>
     </div>
-    <Button variant="primary" type="submit" size="lg" block>{claim ? "Create account and claim this instance" : "Create account"}</Button>
+    <Button variant="primary" type="submit" size="lg" block>Create account</Button>
+    {claim && <p class="hint">Next, you'll confirm claiming this instance.</p>}
   </form>
   <p slot="foot">Not you? <a href="/signin">Start over</a>.</p>
 </AuthSheet>

@@ -181,7 +181,9 @@ describe("the Account stream", () => {
 
   it("bumps an agent's grant version when its token is revoked or rotated, and delivers it", async () => {
     await makeWorld(AGENTS_FIXTURES.narrowGrant);
-    await rawToken("agent", "personal", "agent");
+    // An owner rotates its agent's fine-grained token; a full-access one is the agent's own to
+    // rotate, or an administrator's (credential-ops.ts rotateToken).
+    await rawToken("agent", "fine-grained", "agent");
     const asOwner = async (method: string, path: string) =>
       await stubOf("agent").fetch("https://auth" + path, {
         method,
@@ -189,9 +191,9 @@ describe("the Account stream", () => {
           Authorization: "Bearer " + (await principalSeal("person", "session")),
         },
       });
-    expect((await asOwner("POST", "/tokens/t-personal/rotate")).status).toBe(
-      201,
-    );
+    expect(
+      (await asOwner("POST", "/tokens/t-fine-grained/rotate")).status,
+    ).toBe(201);
     expect((await delivered(ACCOUNTS.agent)).at(-1)).toMatchObject({
       type: "account/grant",
       version: 1,

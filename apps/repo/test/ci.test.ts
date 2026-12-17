@@ -5,6 +5,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
+  SqlStorage,
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
@@ -59,6 +60,7 @@ async function as(id: number): Promise<Record<string, string>> {
       chain: [],
       token: null,
       grantVersion: null,
+      credential: { kind: "signed-in" },
       session: null,
     },
   });
@@ -139,6 +141,7 @@ describe("ci checks and statuses", () => {
         actor: { accountId: 33, ownerId: null },
         role: "write",
         relation: "collaborator",
+        act: actOf(33),
       });
       expect(() =>
         CiOps.updateCheck(
@@ -174,6 +177,95 @@ describe("ci checks and statuses", () => {
     ).toBe(422);
   });
 
+  it("reads a check suite and a commit's suites, their state from their checks", async () => {
+    const stub = await fresh("ci-suites");
+    const built = await (
+      await post(stub, "/ci/checks", {
+        name: "build",
+        headOid: HEAD,
+        status: "in_progress",
+      })
+    ).json<Ci.CheckVal>();
+    const suiteOf = async (id: number) =>
+      (
+        await stub.fetch("https://repo/ci/suites/" + String(id))
+      ).json<Ci.SuiteVal>();
+    expect(await suiteOf(built.suiteId)).toMatchObject({
+      suiteId: built.suiteId,
+      headOid: HEAD,
+      status: "in_progress",
+      conclusion: null,
+      checks: 1,
+      runId: null,
+    });
+    // Both done: failure outranks success, as GitHub's precedence has it.
+    await post(stub, "/ci/checks", {
+      name: "lint",
+      headOid: HEAD,
+      conclusion: "failure",
+    });
+    await post(stub, "/ci/checks", {
+      name: "build",
+      headOid: HEAD,
+      conclusion: "success",
+    });
+    const done = await suiteOf(built.suiteId);
+    expect(done).toMatchObject({ status: "completed", conclusion: "failure" });
+    const listed = await (
+      await stub.fetch("https://repo/ci/commits/" + HEAD + "/suites")
+    ).json<Ci.SuiteVal[]>();
+    expect(listed.map((x) => x.suiteId)).toEqual([built.suiteId]);
+    expect(
+      await (
+        await stub.fetch("https://repo/ci/commits/" + OTHER_HEAD + "/suites")
+      ).json(),
+    ).toEqual([]);
+    expect((await stub.fetch("https://repo/ci/suites/999")).status).toBe(404);
+  });
+
+  it("pages a check suite's check runs, the newest per name or every one", async () => {
+    const stub = await fresh("ci-suite-checks");
+    const write = async (name: string, conclusion: string) =>
+      (
+        await post(stub, "/ci/checks", { name, headOid: HEAD, conclusion })
+      ).json<Ci.CheckVal>();
+    const build = await write("build", "failure");
+    const lint = await write("lint", "success");
+    const rebuilt = await write("build", "success");
+    const checksOf = async (q: string) =>
+      (
+        await stub.fetch(
+          "https://repo/ci/suites/" + String(build.suiteId) + "/checks" + q,
+        )
+      ).json<Ci.SuiteChecks>();
+    const latest = await checksOf("");
+    expect(latest.items.map((c) => c.checkId)).toEqual([
+      lint.checkId,
+      rebuilt.checkId,
+    ]);
+    expect(latest).toMatchObject({ total: 2, next: null });
+    const first = await checksOf("?filter=all&limit=2");
+    expect(first.items.map((c) => c.checkId)).toEqual([
+      build.checkId,
+      lint.checkId,
+    ]);
+    expect(first).toMatchObject({ total: 3, next: String(lint.checkId) });
+    const rest = await checksOf("?filter=all&limit=2&cursor=" + first.next);
+    expect(rest.items.map((c) => c.checkId)).toEqual([rebuilt.checkId]);
+    expect((await stub.fetch("https://repo/ci/suites/999/checks")).status).toBe(
+      404,
+    );
+    expect(
+      (
+        await stub.fetch(
+          "https://repo/ci/suites/" +
+            String(build.suiteId) +
+            "/checks?filter=x",
+        )
+      ).status,
+    ).toBe(400);
+  });
+
   it("pages check runs by cursor, by name or failing first", async () => {
     const stub = await fresh("ci-check-pages");
     const report = async (name: string, conclusion: string | null) =>
@@ -198,7 +290,9 @@ describe("ci checks and statuses", () => {
           await stub.fetch(
             "https://repo/ci/commits/" + HEAD + "/checks?" + q.toString(),
           )
-        ).json<Repo.Page<Ci.CheckVal>>();
+        ).json<Repo.Page<Ci.CheckVal> & { total: number }>();
+        // Every page carries the commit's count, not the page's.
+        expect(page.total).toBe(5);
         names.push(...page.items.map((c) => c.name));
         cursor = page.next;
         if (cursor === null) break;
@@ -224,6 +318,30 @@ describe("ci checks and statuses", () => {
     );
     expect(bad.status).toBe(400);
     await bad.text();
+  });
+
+  it("lists every status posted at a commit, newest first, by cursor", async () => {
+    const stub = await fresh("ci-status-history");
+    const report = async (oid: string, context: string, state: string) =>
+      post(stub, "/ci/statuses/" + oid, { context, state });
+    await report(HEAD, "b", "pending");
+    await report(HEAD, "a", "success");
+    await report(OTHER_HEAD, "a", "failure");
+    await report(HEAD, "b", "success");
+    const read = async (q: string) =>
+      (
+        await stub.fetch("https://repo/ci/commits/" + HEAD + "/statuses" + q)
+      ).json<Repo.Page<Ci.StatusVal>>();
+    const seen = (p: Repo.Page<Ci.StatusVal>) =>
+      p.items.map((s) => [s.context, s.state]);
+    const first = await read("?limit=2");
+    expect(seen(first)).toEqual([
+      ["b", "success"],
+      ["a", "success"],
+    ]);
+    const rest = await read("?limit=2&cursor=" + String(first.next));
+    expect(seen(rest)).toEqual([["b", "pending"]]);
+    expect(rest.next).toBeNull();
   });
 
   it("rolls up each commit's state over its check runs and statuses", async () => {
@@ -398,8 +516,9 @@ describe("ci checks and statuses", () => {
     const listed = await (
       await stub.fetch("https://repo/ci/commits/" + HEAD + "/statuses?limit=2")
     ).json<Repo.Page<Ci.StatusVal>>();
-    expect(listed.items.map((s) => s.context)).toEqual(["a", "b"]);
-    expect(listed.next).toBe("b");
+    // The list is every status posted, newest first; only the combined status keeps one a context.
+    expect(listed.items.map((s) => s.context)).toEqual(["b", "c"]);
+    expect(listed.next).toBe(String(listed.items[1]?.statusId));
     // Anonymous readers of a public repository read; they never write.
     expect(
       (
@@ -558,6 +677,55 @@ describe("ci checks and statuses", () => {
         expect(CiSql.checkStates(sql, HEAD, [], [])).toEqual([
           { context: "flaky", state: "failure" },
         ]);
+      },
+    );
+    // A comment's commit has the checks of the code under it. A job run there by hand counts as the
+    // newest, and still does once someone posts a check by its name.
+    const said = "5".repeat(40);
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        sql.exec(
+          "INSERT INTO commit_pushes (oid, seq, act, at, stands_for, stands_since) VALUES (?, 1, 0, 0, ?, 1)",
+          said,
+          HEAD,
+        );
+        expect(CiSql.checkStates(sql, said, ["docs"], [])).toEqual(
+          CiSql.checkStates(sql, HEAD, ["docs"], []),
+        );
+        const job = (runId: number, oid: string, conclusion: string) => {
+          sql.exec(
+            "INSERT INTO ci_runs (run_id, workflow_id, run_number, event, head_oid, actor_id, triggering_actor_id, act, " +
+              "status, conclusion, suite_id, created_at, updated_at, started_at) " +
+              "VALUES (?1, 1, ?1, 'workflow_dispatch', ?2, 1, 1, 0, 'completed', ?3, 1, 0, 0, 0)",
+            runId,
+            oid,
+            conclusion,
+          );
+          sql.exec(
+            "INSERT INTO ci_checks (kind, run_id, attempt, suite_id, head_oid, name, status, conclusion, creator_id, created_at, updated_at) " +
+              "VALUES ('job', ?, 1, 1, ?, 'e2e', 'completed', ?, 1, 0, 0)",
+            runId,
+            oid,
+            conclusion,
+          );
+        };
+        job(900, HEAD, "success");
+        job(901, said, "failure");
+      },
+    );
+    await post(stub, "/ci/checks", {
+      name: "e2e",
+      headOid: said,
+      conclusion: "success",
+    });
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        expect(
+          CiSql.checkStates(state.storage.sql, said, ["e2e"], ["e2e"])[0],
+        ).toEqual({ context: "e2e", state: "failure" });
       },
     );
   });
@@ -806,6 +974,148 @@ describe("ci check-run annotations", () => {
     ).json<Ci.CommitAnnotations>();
     expect(all.items).toHaveLength(CiSql.MAX_FOR_SHA);
     expect(all).toMatchObject({ total: CiSql.MAX_PER_CHECK, dropped: 3 });
+  });
+
+  it("expire with the log, and go a page at a time with the count kept", async () => {
+    const stub = await fresh("ci-annotations-expired");
+    const check = async (name: string, headOid: string) =>
+      (
+        await post(stub, "/ci/checks", {
+          name,
+          headOid,
+          status: "completed",
+          conclusion: "failure",
+          output: output([note("src/a.ts", 1), note("src/a.ts", 2)]),
+        })
+      ).json<Ci.CheckVal>();
+    const old = await check("lint", HEAD);
+    const recent = await check("types", HEAD);
+    expect(old.annotationsExpiredAt).toBeNull();
+    const day = 86_400_000;
+    const sql = <T>(fn: (sql: SqlStorage) => T): Promise<T> =>
+      runInDurableObject(stub, (_i: RepoDomain, state: DurableObjectState) =>
+        fn(state.storage.sql),
+      );
+    const left = () =>
+      sql((db) =>
+        db
+          .exec<{ id: number }>("SELECT check_id AS id FROM ci_annotations")
+          .toArray()
+          .map((r) => r.id),
+      );
+    const path = "https://repo/ci/checks/" + String(old.checkId);
+    const now = Date.now();
+    await sql((db) => {
+      db.exec(
+        "UPDATE ci_checks SET annotations_at = ? WHERE check_id = ?",
+        now - 10 * day,
+        old.checkId,
+      );
+      // When the caller says it completed doesn't count, long ago or far ahead.
+      db.exec(
+        "UPDATE ci_checks SET completed_at = ? WHERE check_id = ?",
+        now - 1000 * day,
+        recent.checkId,
+      );
+      db.exec(
+        "UPDATE ci_checks SET completed_at = ? WHERE check_id = ?",
+        now + 36_500 * day,
+        old.checkId,
+      );
+      expect(CiSql.pruneAnnotations(db, now, 10)).toBe(0);
+      CiSql.setRetentionDays(db, 7);
+    });
+    // Expired by the setting as it is now, before anything has deleted them.
+    expect((await stub.fetch(path + "/annotations")).status).toBe(410);
+    expect(
+      await (
+        await stub.fetch("https://repo/ci/commits/" + HEAD + "/annotations")
+      ).json(),
+    ).toMatchObject({ total: 2, items: [{ checkId: recent.checkId }, {}] });
+    await sql((db) => {
+      expect(CiSql.pruneAnnotations(db, now, 1)).toBe(1);
+      expect(CiSql.pruneAnnotations(db, now, 10)).toBe(1);
+      expect(CiSql.pruneAnnotations(db, now, 10)).toBe(0);
+      // What went isn't promised again by a longer setting.
+      CiSql.setRetentionDays(db, 90);
+    });
+    expect(await left()).toEqual([recent.checkId, recent.checkId]);
+    expect(await (await stub.fetch(path)).json()).toMatchObject({
+      output: { annotations: 2 },
+      annotationsExpiredAt: now,
+    });
+    expect((await stub.fetch(path + "/annotations")).status).toBe(410);
+    // Annotations added after that are read again, and counted alone.
+    await sql((db) =>
+      CiSql.appendAnnotations(
+        db,
+        old.checkId,
+        [
+          {
+            path: "src/a.ts",
+            startLine: 3,
+            endLine: 3,
+            level: "notice",
+            message: "again",
+          },
+        ],
+        now,
+      ),
+    );
+    expect(await (await stub.fetch(path)).json()).toMatchObject({
+      output: { annotations: 1 },
+      annotationsExpiredAt: null,
+    });
+    const again = await (await stub.fetch(path + "/annotations")).json();
+    expect(again).toMatchObject({ items: [{ message: "again" }] });
+    expect(again).toHaveProperty("items.length", 1);
+  });
+
+  it("read alone when added partway through their expiry", async () => {
+    const stub = await fresh("ci-annotations-partway");
+    const made = await (
+      await post(stub, "/ci/checks", {
+        name: "lint",
+        headOid: HEAD,
+        output: output([note("src/a.ts", 1), note("src/a.ts", 2)]),
+      })
+    ).json<Ci.CheckVal>();
+    const path = "https://repo/ci/checks/" + String(made.checkId);
+    const now = Date.now();
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        const db = state.storage.sql;
+        db.exec(
+          "UPDATE ci_checks SET annotations_at = ? WHERE check_id = ?",
+          now - 100 * 86_400_000,
+          made.checkId,
+        );
+        // A page of one: the check run's first is gone, its second still stored.
+        expect(CiSql.pruneAnnotations(db, now, 1)).toBe(1);
+        CiSql.appendAnnotations(
+          db,
+          made.checkId,
+          [
+            {
+              path: "src/a.ts",
+              startLine: 3,
+              endLine: 3,
+              level: "notice",
+              message: "again",
+            },
+          ],
+          now,
+        );
+      },
+    );
+    expect(await (await stub.fetch(path)).json()).toMatchObject({
+      output: { annotations: 1 },
+      annotationsExpiredAt: null,
+    });
+    const read = await (await stub.fetch(path + "/annotations")).json();
+    expect(read).toMatchObject({ items: [{ message: "again" }] });
+    expect(read).toHaveProperty("items.length", 1);
   });
 
   it("isn't read by a caller without checks:read", async () => {

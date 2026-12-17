@@ -16,6 +16,8 @@ use serde_json::{Map, Value, json};
 const NESTED: [&str; 3] = ["projects", "board", "builtins"];
 /// Known top-level keys that take a string or a list.
 const PLACES: [&str; 5] = ["status", "plan", "issues", "decisions", "branch"];
+/// Known top-level keys whose values their readers judge (the repo Worker's record-config.ts).
+const SETTINGS: [&str; 3] = ["transcripts", "transcripts_days", "roles"];
 
 pub fn parse(text: &str) -> Value {
     match parse_inner(text) {
@@ -126,7 +128,7 @@ fn parse_inner(text: &str) -> Result<Value, String> {
             }
             if k == "board" {
                 warnings.push(
-                    "board: is the old form, read until v0.8.0 and only where an issue folder has no schema file: a board's columns are its schema's state values, so write the schema out (GET /api/repos/:repo/record/schema hands out the default) as <issues folder>/schema.yaml with your columns as the state enum, then remove board:"
+                    "board: is the old form, ignored: a board's columns are its schema's state values, so write them as the state enum in <issues folder>/schema.yaml (GET /api/repos/:owner/:repo/issues/schema gives the text to start from), then remove board:"
                         .into(),
                 );
             }
@@ -134,7 +136,7 @@ fn parse_inner(text: &str) -> Result<Value, String> {
             if v.is_object() {
                 return Err(format!("{k}: a name or a list of names"));
             }
-        } else {
+        } else if !SETTINGS.contains(&k.as_str()) {
             warnings.push(format!("unknown key {k}: ignored"));
         }
         out.insert(k, v);
@@ -227,6 +229,12 @@ mod tests {
         assert_eq!(list(&v, "projects.include"), Some(vec!["**".to_string()]));
         assert_eq!(v["builtins"], json!({"keep-comments": ["issues/**"], "other": "x: y"}));
         assert_eq!(v["warnings"], json!(["unknown key future: ignored"]));
+    }
+
+    #[test]
+    fn the_sessions_settings_are_known_and_every_value_is_a_string() {
+        let v = parse("transcripts: off\ntranscripts_days: 30\nroles: team\n");
+        assert_eq!(v, json!({"keys": {"transcripts": "off", "transcripts_days": "30", "roles": "team"}, "builtins": {}, "warnings": []}));
     }
 
     #[test]

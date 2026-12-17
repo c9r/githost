@@ -53,7 +53,18 @@ function inboxDest(accountId: number): string {
 /** Who an event notifies, and why: one reason per account. */
 type Recipients = ReadonlyMap<number, Inbox.Reason>;
 
+/** Whom the teams a write mentions hold: the first page, and what's left to tell from the queue. */
+interface TeamMentions {
+  readonly members: readonly number[];
+  /** The teams to go on with, past account `after`; null when `members` is all of them. */
+  readonly rest: {
+    readonly slugs: readonly string[];
+    readonly after: number;
+  } | null;
+}
+
 export type {
+  TeamMentions,
   DecisionItem,
   NotifyItem as Item,
   NotifyDelivery as DeliveryItem,
@@ -61,4 +72,10 @@ export type {
   OutboxItem,
   Recipients,
 };
-export { inboxDest };
+/**
+ * How many of an item's earlier commenters one write tells. As on GitHub, everyone who took part
+ * hears what follows: the first page with the event, each later one a notify/participant-page.
+ */
+const PARTICIPANT_PAGE = 25;
+
+export { PARTICIPANT_PAGE, inboxDest };

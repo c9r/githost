@@ -30,6 +30,7 @@ export function mockRepo(): WorkerOptions {
         TenantDomain: DO,
         InboxDomain: DO,
         RunnerQueueDomain: DO,
+        ProjectDomain: DO,
       },
       manifest: {
         mainModule: "repo.ts",
@@ -61,9 +62,9 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
     ),
     // ada and hopper are site administrators: every Users list says so (directory site_admin).
     db.prepare("UPDATE accounts SET site_admin = 1 WHERE id IN (101, 103)"),
-    // The acceptance org's agent, acceptance/scout (test/mock/repo.ts SCOUT).
+    // The acceptance org's agent, acceptance/scout (test/mock/repo.ts SCOUT), and two it made.
     db.prepare(
-      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627778, 1, 'scout', 'scout')",
+      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627778, 1, 'scout', 'scout'), (1099511627790, 1, 'lookout', 'lookout'), (1099511627791, 1, 'courier', 'courier')",
     ),
     // hopper's private diary (9), which ada can't see: its Repo object refuses her; ada's notes (10).
     db.prepare(
@@ -83,8 +84,20 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
       .bind(Date.now() - 2 * 86_400_000, Date.now() - 86_400_000),
     // ada's agent builder-1, who opens pull requests in the repo stand-in's collab answers.
     db.prepare(
-      // old-bot is revoked, as auth's mock lists it: the directory's copy says so too.
-      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc, revoked, created_at) VALUES (1099511627777, 101, 'builder-1', 'builder-1', 0, 1767225600000), (1099511627779, 101, 'old-bot', 'old-bot', 1, NULL)",
+      // old-bot is revoked, as auth's mock lists it: the directory's copy says so too. ledger-bot,
+      // which builder-1 made, for the part of the tree below it.
+      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc, revoked, created_at) VALUES (1099511627777, 101, 'builder-1', 'builder-1', 0, 1793664000000), (1099511627779, 101, 'old-bot', 'old-bot', 1, NULL), (1099511627785, 101, 'x-sync', 'x-sync', 0, 1793664000000), (1099511627781, 101, 'ledger-bot', 'ledger-bot', 0, 1793664000000)",
+    ),
+    // Retired: old-scribe, which builder-1 made (auth's mock tree says who retired it).
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc, revoked, created_at, retired_at) VALUES (1099511627816, 101, 'old-scribe', 'old-scribe', 0, 1793664000000, ?)",
+      )
+      .bind(Date.now() - 30 * 3_600_000),
+    // builder-1 reaches 2 repositories as its home counted them (repo's agent_reach); old-bot
+    // isn't counted yet.
+    db.prepare(
+      "INSERT OR IGNORE INTO agent_reach (id, owner_id, repos) VALUES (1099511627777, 101, 2)",
     ),
   ]);
 }

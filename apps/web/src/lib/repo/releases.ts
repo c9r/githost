@@ -14,7 +14,7 @@ import { downloadAsset } from "@githost/repo/releases-download-client";
 import type * as Releases from "@githost/repo/releases";
 import { HttpError } from "@githost/lib/http-error";
 import type { Kind } from "../api";
-import { gap } from "../gaps";
+import { bodyOf } from "../code/shape";
 import { releasesPath } from "../format";
 import type { Services } from "../services/request";
 import { bodies, onRepo, people, type People } from "./collab";
@@ -23,7 +23,7 @@ import type { FoundRepo } from "./page";
 /** Releases a page lists. */
 export const RELEASES_LISTED = 10;
 
-/** An uploaded asset as the pages link it. */
+/** An asset as the pages list it. */
 export interface ReleaseAsset {
   readonly id: number;
   readonly name: string;
@@ -31,6 +31,8 @@ export interface ReleaseAsset {
   readonly bytes: number;
   /** web's download route for it. */
   readonly href: string;
+  /** Still uploading: not yet downloadable. Repo answers these only to a caller who may write. */
+  readonly uploading: boolean;
 }
 
 /** A release as the pages draw it. */
@@ -53,6 +55,8 @@ export interface ReleaseRow {
 export interface ReleasesPage {
   readonly items: readonly ReleaseRow[];
   readonly next: string | null;
+  /** The latest release's id (GitHub's "Latest"), on this page or not; null for none. */
+  readonly latest: number | null;
 }
 
 /** The download route of an asset: GitHub's browser_download_url, on web. */
@@ -81,17 +85,16 @@ function rowOf(
     // An empty render (no notes) is none.
     bodyHtml: html === "" ? undefined : html,
     body: r.body,
-    // Only an uploaded asset downloads. One still uploading isn't listed, its uploader's included
-    // (gap uploading-assets).
-    assets: r.assets
-      .filter((a) => a.state === "uploaded" || gap("uploading-assets", false))
-      .map((a) => ({
-        id: a.assetId,
-        name: a.name,
-        label: a.label,
-        bytes: a.bytes,
-        href: downloadPath(full, r.tag, a.name),
-      })),
+    // Only an uploaded asset downloads. One still uploading comes only to a writer, who sees it
+    // listed as uploading.
+    assets: r.assets.map((a) => ({
+      id: a.assetId,
+      name: a.name,
+      label: a.label,
+      bytes: a.bytes,
+      href: downloadPath(full, r.tag, a.name),
+      uploading: a.state !== "uploaded",
+    })),
   };
 }
 
@@ -131,7 +134,11 @@ export async function readReleases(
       limit: RELEASES_LISTED,
     }),
   );
-  return { items: await named(s, found, page.items), next: page.next };
+  return {
+    items: await named(s, found, page.items),
+    next: page.next,
+    latest: page.latest,
+  };
 }
 
 /** The tag's commit as the release page names it. */
@@ -205,9 +212,8 @@ export async function downloadRelease(
     asset.assetId,
   );
   // Its own headers: the binding's answer has immutable ones, and the middleware adds to them.
-  const r = answer as unknown as Response;
-  return new Response(r.body, {
-    status: r.status,
-    headers: new Headers(r.headers),
+  return new Response(answer.body === null ? null : bodyOf(answer.body), {
+    status: answer.status,
+    headers: new Headers([...answer.headers]),
   });
 }

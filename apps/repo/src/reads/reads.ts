@@ -34,6 +34,8 @@ interface ReposQuery {
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
+  /** Repositories to pass over first, at most MAX_MERGED_SKIP; 0 when absent. */
+  readonly skip?: number | undefined;
 }
 
 interface ReposAnswer {
@@ -71,6 +73,11 @@ interface ReviewsAnswer {
    * page; `capped` when a source stopped counting at MAX_COUNT or didn't answer, so it's at least.
    */
   readonly total?: Reviews.Total | undefined;
+  /**
+   * The permissions the reader's token or grant lacks, by GitHub's names: issues or pull requests
+   * aren't here without them, but for a public repository's. Absent when it lacks none.
+   */
+  readonly withheld?: readonly string[];
   /**
    * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
    * Absent when every source was read.
@@ -113,6 +120,17 @@ interface EventsAnswer {
    * Absent when every source was read.
    */
   readonly omitted?: number;
+  /**
+   * The tail only: Tenants this read started following, at their newest event, because `after` had
+   * no position in them (the reader gained one since, or the repository moved to it). What they
+   * held before isn't here; a first page has it. Absent when there were none.
+   */
+  readonly joined?: readonly number[];
+  /**
+   * The permissions the reader's token or grant lacks, by GitHub's names: events that ask for them
+   * aren't here, but for a public repository's. Absent when it lacks none.
+   */
+  readonly withheld?: readonly string[];
 }
 
 interface SearchQuery {
@@ -122,11 +140,19 @@ interface SearchQuery {
   readonly narrow?: Directory.SearchNarrow | undefined;
   readonly cursor: string | null;
   readonly limit: number;
+  /**
+   * "bm25": every public repository and the reader's own, by relevance over the public corpus
+   * (notebooks/search-ranking.md), paged by offset. Absent: the tier order, by cursor.
+   */
+  readonly rank?: "bm25" | undefined;
+  /** With rank=bm25: "updated", the most recently pushed first, in place of relevance. */
+  readonly sort?: "updated" | undefined;
 }
 
 /**
- * Matches in the search's order (directory-narrow.ts): by how the name meets the words, then pushed
- * newest first. Not relevance across Tenants, whose scores wouldn't compare.
+ * Matches in the search's order: with rank=bm25, relevance over every public repository and the
+ * reader's own; else the tiers (directory-narrow.ts), by how the name meets the words, then pushed
+ * newest first.
  */
 interface SearchAnswer {
   readonly repos: readonly Directory.RepoEntry[];

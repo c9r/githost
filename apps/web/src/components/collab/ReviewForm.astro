@@ -68,7 +68,7 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
     <header class="rf-head">
       <h2 id={folded ? `${id}-full-h` : `${id}-h`} class="rf-title">{finishing ? "Finish your review" : delegate && !full ? "Request a review" : "Review"} <span class="rf-on">on <span class="mono">{short(pull.head.sha)}</span></span></h2>
       {finishing && <p class="rf-pending">{pending.comments === 1 ? "1 pending comment" : `${pending.comments} pending comments`}, seen only by you until you send them, together, as one review.</p>}
-      <p class="rf-lede">{folded && full ? "Request changes, or ask someone else to review. Each is recorded in the conversation." : full ? "Approve, request changes, or ask someone else to review. Each is recorded in the conversation." : !delegate ? "Only writers approve or ask someone here. You can still comment below." : "Authors can't approve their own pull request. Ask someone else to review it."}</p>
+      <p class="rf-lede">{folded && full ? "Request changes, or ask someone else to review. Each is recorded in the conversation." : full ? "Approve, request changes, or ask someone else to review. Each is recorded in the conversation." : !delegate ? `${can.can_review.ok || can.can_review.why === "" ? "Only writers approve or ask someone here." : can.can_review.why} You can still comment below.` : "Authors can't approve their own pull request. Ask someone else to review it."}</p>
     </header>
     {(full || delegate || finishing) && (
       <form method="post" class="rf-form">

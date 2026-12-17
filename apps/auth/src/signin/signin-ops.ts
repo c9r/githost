@@ -11,6 +11,7 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import { isUpgrading } from "../error-response.ts";
 import type * as Service from "../service/service.ts";
+import { PROVIDERS } from "./providers.ts";
 import * as SignInD1 from "./signin-d1.ts";
 
 /** A fresh instance lets nobody join until its administrator says otherwise (the claim aside). */
@@ -140,7 +141,7 @@ function normalizeEmail(email: string): string | undefined {
 }
 
 /** PUT /service/signin/settings' body. */
-function parsePolicy(body: unknown): Service.SignInPolicy {
+function parsePolicy(body: unknown): Service.SignInPolicyChange {
   if (typeof body !== "object" || body === null)
     throw invalid("Expected an object");
   const join: unknown = Reflect.get(body, "join");
@@ -161,20 +162,38 @@ function parsePolicy(body: unknown): Service.SignInPolicy {
     throw invalid("domains: at most " + MAX_DOMAINS + " domains");
   if (join === "domains" && valid.length === 0)
     throw invalid("domains: at least one, to join by domain");
+  const domainSet = [...new Set(valid)];
+  if (verifiedEmail === undefined) return { join, domains: domainSet };
   if (typeof verifiedEmail !== "boolean") throw invalid("verifiedEmail");
-  return { join, domains: [...new Set(valid)], verifiedEmail };
+  return { join, domains: domainSet, verifiedEmail };
 }
 
-/** Set the join policy. One subrequest. */
+/**
+ * Set the join policy; an omitted verifiedEmail keeps the stored one. Returns the policy as it now
+ * stands, read in the same batch. One subrequest.
+ */
 async function setPolicy(
   reads: Reads,
-  policy: Service.SignInPolicy,
-): Promise<void> {
-  await SignInD1.write(SignInD1.writer(reads), [
-    SignInD1.upsertSettingQuery("join", policy.join),
-    SignInD1.upsertSettingQuery("domains", policy.domains),
-    SignInD1.upsertSettingQuery("verifiedEmail", policy.verifiedEmail),
-  ]);
+  change: Service.SignInPolicyChange,
+): Promise<Service.SignInPolicy> {
+  const w = SignInD1.writer(reads);
+  const join = SignInD1.upsertSettingQuery("join", change.join);
+  const domains = SignInD1.upsertSettingQuery("domains", change.domains);
+  const [, , stored] =
+    change.verifiedEmail === undefined
+      ? await SignInD1.write(w, [join, domains, SignInD1.settingsQuery()])
+      : await SignInD1.write(w, [
+          join,
+          domains,
+          SignInD1.settingsQuery(),
+          SignInD1.upsertSettingQuery("verifiedEmail", change.verifiedEmail),
+        ]);
+  const now = settingsFrom(stored);
+  return {
+    join: now.join,
+    domains: now.domains,
+    verifiedEmail: change.verifiedEmail ?? now.verifiedEmail,
+  };
 }
 
 /** PUT /service/signin/instance's body: the name, normalized. */
@@ -198,25 +217,59 @@ async function setInstanceName(reads: Reads, name: string): Promise<void> {
 
 /** POST /service/signin/invites' body: the email, normalized. */
 function parseInviteBody(body: unknown): Service.InviteBody {
-  const email: unknown =
+  const field = (k: string): unknown =>
     typeof body === "object" && body !== null
-      ? Reflect.get(body, "email")
+      ? Reflect.get(body, k)
       : undefined;
+  const email = field("email");
   const normalized =
     typeof email === "string" ? normalizeEmail(email) : undefined;
   if (normalized === undefined) throw invalid("email: an email address");
-  return { email: normalized };
+  const restored = field("restored");
+  if (restored === undefined) return { email: normalized };
+  const r = (k: string): unknown =>
+    typeof restored === "object" && restored !== null
+      ? Reflect.get(restored, k)
+      : undefined;
+  const id = (v: unknown): v is number =>
+    typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+  const invitedBy = r("invitedBy");
+  const createdAt = r("createdAt");
+  const usedBy = r("usedBy");
+  const usedAt = r("usedAt");
+  if (!id(invitedBy) || !id(createdAt))
+    throw invalid(
+      "restored: {invitedBy, createdAt, usedBy, usedAt}, account ids and milliseconds since 1970",
+    );
+  if (usedBy !== null && !id(usedBy))
+    throw invalid("restored.usedBy: an account id, or null");
+  if (usedAt !== null && !id(usedAt))
+    throw invalid("restored.usedAt: milliseconds since 1970, or null");
+  // Used or not, both or neither.
+  if ((usedBy === null) !== (usedAt === null))
+    throw invalid("restored: usedBy and usedAt are both set or both null");
+  return {
+    email: normalized,
+    restored: { invitedBy, createdAt, usedBy, usedAt },
+  };
 }
 
-/** Invite an email (again: the first invitation stands). One subrequest. */
+/** Invite an email, or restore an invitation (again: the first stands). One subrequest. */
 async function invite(
   reads: Reads,
-  email: string,
-  invitedBy: number,
+  body: Service.InviteBody,
+  admin: number,
   now: number,
 ): Promise<Service.Invite> {
+  const r = body.restored;
   const [[row]] = await SignInD1.write(SignInD1.writer(reads), [
-    SignInD1.insertInviteQuery(email, invitedBy, now),
+    SignInD1.insertInviteQuery(
+      body.email,
+      r?.invitedBy ?? admin,
+      r?.createdAt ?? now,
+      r?.usedBy ?? null,
+      r?.usedAt ?? null,
+    ),
   ]);
   if (row === undefined)
     throw new HttpError({
@@ -360,13 +413,24 @@ async function link(
   external: External,
   now: number,
 ): Promise<LinkRefusal | null> {
+  return await linkAs(reads, identityOf(external, accountId, now));
+}
+
+/**
+ * Link an identity as given, its times included: a signed-in person's (link), or a backup's
+ * restored by a site administrator. One subrequest.
+ */
+async function linkAs(
+  reads: Reads,
+  identity: SignInD1.IdentityVal,
+): Promise<LinkRefusal | null> {
   try {
     const [, inserted, [owner]] = await SignInD1.write(
       SignInD1.writer(reads),
-      SignInD1.linkIdentityQuery(identityOf(external, accountId, now)),
+      SignInD1.linkIdentityQuery(identity),
     );
     if (inserted.length > 0) return null;
-    return owner?.account_id === accountId ? "linked" : "linked_other";
+    return owner?.account_id === identity.accountId ? "linked" : "linked_other";
   } catch (error) {
     if (isUpgrading(error)) throw error;
     if (error instanceof Refused) return "linked_full";
@@ -438,6 +502,47 @@ function parseLinkBody(body: unknown): Service.SignInLinkBody {
   )
     throw invalid("hours: a whole number from 1 to " + String(MAX_LINK_HOURS));
   return { login, hours };
+}
+
+/** A backup's time: milliseconds since 1970, or undefined when absent. */
+function backupTime(v: unknown, what: string): number | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0)
+    throw invalid(what + ": milliseconds since 1970");
+  return v;
+}
+
+/** A string field within `max` characters, never empty. */
+function boundedText(v: unknown, what: string, max: number): string {
+  if (typeof v !== "string" || v === "" || v.length > max)
+    throw invalid(what + ": a string of at most " + String(max));
+  return v;
+}
+
+/** POST /service/signin/accounts/:login/identities' body (main's limits: api.ts, its identities route). */
+function parseIdentityRestoreBody(body: unknown): Service.IdentityRestoreBody {
+  if (typeof body !== "object" || body === null)
+    throw invalid("Expected an object");
+  const provider: unknown = Reflect.get(body, "provider");
+  const found = PROVIDERS.find((p) => p === provider);
+  if (found === undefined) throw invalid("provider: github, google or oidc");
+  const email: unknown = Reflect.get(body, "email");
+  let normalized: string | null = null;
+  if (email !== undefined && email !== null) {
+    normalized =
+      typeof email === "string" && email.length <= 254
+        ? (normalizeEmail(email) ?? null)
+        : null;
+    if (normalized === null) throw invalid("email: not an email address");
+  }
+  return {
+    provider: found,
+    issuer: boundedText(Reflect.get(body, "issuer"), "issuer", 500),
+    subject: boundedText(Reflect.get(body, "subject"), "subject", 255),
+    email: normalized,
+    createdAt: backupTime(Reflect.get(body, "createdAt"), "createdAt"),
+    lastUsedAt: backupTime(Reflect.get(body, "lastUsedAt"), "lastUsedAt"),
+  };
 }
 
 /** Issue a person's sign-in link, replacing any they had. One subrequest. */
@@ -577,6 +682,7 @@ export type { Admission, External, LinkRefusal, LinkUsed, Refusal, Settings };
 export {
   issueLink,
   liveLink,
+  parseIdentityRestoreBody,
   parseLinkBody,
   revokeLink,
   useLink,
@@ -588,6 +694,7 @@ export {
   invite,
   joinIdentity,
   link,
+  linkAs,
   lookup,
   normalizeEmail,
   parseInstanceName,

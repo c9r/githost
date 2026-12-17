@@ -13,6 +13,8 @@ import {
   addressKey,
   identify,
   pageMeter,
+  TOKEN_METER,
+  tokenOf,
   type AccountNamespace,
   type AnonLimiter,
   type IdentityDeps,
@@ -29,7 +31,11 @@ function sessionAnswer(siteAdmin: boolean): Credential.Verified {
       x.caller.token === "session",
   );
   assert.ok(f !== undefined && f.answer !== null && "principal" in f.answer);
-  return { ...f.answer, seal: "v2.seal", viewer: { siteAdmin } };
+  return {
+    ...f.answer,
+    seal: "v2.seal",
+    viewer: { siteAdmin, signedIn: true },
+  };
 }
 
 interface World {
@@ -83,7 +89,13 @@ function world(answer: (bearer: string) => Response, allow = 60): World {
   };
 }
 
-const page = (cookie: string | null, ip = "203.0.113.7", method = "GET") => ({
+const page = (
+  cookie: string | null,
+  ip = "203.0.113.7",
+  method = "GET",
+  token = false,
+) => ({
+  token,
   cookie,
   ip,
   method,
@@ -111,13 +123,24 @@ void test("a session: one verify at its account, for repo and auth, charging a p
   assert.deepEqual(id, {
     kind: "viewer",
     seal: "v2.seal",
-    viewer: { name: "mona", kind: "user", admin: false, accountId: 101 },
+    viewer: {
+      name: "mona",
+      kind: "user",
+      admin: false,
+      signedIn: true,
+      accountId: 101,
+    },
   });
   assert.equal(w.verifies.length, 1);
   assert.deepEqual(w.verifies[0], {
     object: "a101",
     bearer: session,
-    body: { aud: ["repo", "auth"], rid: "rid-1", meter: pageMeter("GET") },
+    body: {
+      aud: ["repo", "auth"],
+      rid: "rid-1",
+      meter: pageMeter("GET"),
+      page: true,
+    },
   });
   assert.deepEqual(w.charged, []);
   assert.deepEqual(w.spent, ["auth verify"]);
@@ -147,15 +170,51 @@ void test("the administrator hint shows; an agent is an agent", async () => {
       Response.json({
         ...bot,
         principal: { ...bot.principal, type: "Bot", ownerId: 101 },
-      }),
+      } satisfies Credential.Verified),
     ).deps,
   );
   assert.ok(agent.kind === "viewer" && agent.viewer.kind === "agent");
 });
 
+void test("an agent's browser session (docs/api/runners.md): a page's viewer as the agent, verified as a page's", async () => {
+  const browser = mint("w", 202);
+  const w = world(() =>
+    Response.json({
+      ...sessionAnswer(false),
+      principal: { accountId: 202, login: "scout", type: "Bot", ownerId: 101 },
+      kind: "w",
+      viewer: null,
+    } satisfies Credential.Verified),
+  );
+  assert.deepEqual(await identify(page(browser), w.deps), {
+    kind: "viewer",
+    seal: "v2.seal",
+    viewer: {
+      name: "scout",
+      kind: "agent",
+      admin: false,
+      signedIn: false,
+      accountId: 202,
+    },
+  });
+  // auth passes one only to a page's verify; a download's Authorization never says it's a page.
+  const pageOf = (v: { body: unknown } | undefined): unknown =>
+    v !== undefined && typeof v.body === "object" && v.body !== null
+      ? Reflect.get(v.body, "page")
+      : "no verify";
+  assert.equal(pageOf(w.verifies[0]), true);
+  const download = world(refuse);
+  await identify(page(browser, undefined, "GET", true), download.deps);
+  assert.equal(pageOf(download.verifies[0]), undefined);
+});
+
 void test("a cookie holding a token that isn't a session is dropped", async () => {
   const w = world(() =>
-    Response.json({ ...sessionAnswer(false), kind: "p", viewer: null }),
+    Response.json({
+      ...sessionAnswer(false),
+      kind: "p",
+      viewer: null,
+    } satisfies Credential.Verified),
   );
   assert.deepEqual(await identify(page(mint("p", 101)), w.deps), {
     kind: "anonymous",
@@ -179,6 +238,7 @@ void test("over the account's own limit: a 429 with verify's Retry-After", async
   const w = world(() => Response.json(limited));
   assert.deepEqual(await identify(page(mint("s", 101)), w.deps), {
     kind: "limited",
+    by: "account",
     retryAfter: 17,
   });
 });
@@ -247,7 +307,11 @@ void test("from an address that went over, even a real session waits out the per
   const w = world(refuse, 0);
   await identify(page(mint("s", 1)), w.deps);
   const id = await identify(page(mint("s", 101)), w.deps);
-  assert.deepEqual(id, { kind: "limited", retryAfter: ANON_PERIOD_S });
+  assert.deepEqual(id, {
+    kind: "limited",
+    retryAfter: ANON_PERIOD_S,
+    by: "address",
+  });
 });
 
 void test("a limiter that fails refuses, as main did, without holding the address", async () => {
@@ -257,7 +321,11 @@ void test("a limiter that fails refuses, as main did, without holding the addres
     AnonLimiter: { limit: () => Promise.reject(new Error("down")) },
   };
   const failing = await identify(page(mint("s", 101)), deps);
-  assert.deepEqual(failing, { kind: "limited", retryAfter: ANON_PERIOD_S });
+  assert.deepEqual(failing, {
+    kind: "limited",
+    retryAfter: ANON_PERIOD_S,
+    by: "address",
+  });
   // A failure isn't the address going over: the next request asks the limiter again.
   assert.equal(deps.over.size, 0);
 });
@@ -268,4 +336,67 @@ void test("an address's key: IPv4 whole, IPv6 by its /64", () => {
   assert.equal(addressKey("2001:DB8:0001:0002::9"), "anon:2001:db8:1:2::/64");
   assert.equal(addressKey("2001:db8::1"), "anon:2001:db8:0:0::/64");
   assert.equal(addressKey(null), "anon:unknown");
+});
+
+void test("a download's token is read from Authorization as the API and git present it", () => {
+  assert.equal(tokenOf("Bearer ghp_a.1.2"), "ghp_a.1.2");
+  assert.equal(tokenOf("token ghp_a.1.2"), "ghp_a.1.2");
+  assert.equal(tokenOf("Basic " + btoa("builder:ghp_a.1.2")), "ghp_a.1.2");
+  assert.equal(tokenOf("Basic " + btoa("ghp_a.1.2:")), "ghp_a.1.2");
+  assert.equal(tokenOf(null), null);
+  assert.equal(tokenOf("Digest x"), null);
+  assert.equal(tokenOf("Basic !!!"), null);
+});
+
+void test("a download's token: any credential the API takes, charged to core; refused, a 401", async () => {
+  const token = mint("p", 101);
+  const w = world(() =>
+    Response.json({
+      ...sessionAnswer(false),
+      kind: "p",
+    } satisfies Credential.Verified),
+  );
+  assert.deepEqual(
+    await identify(page(token, undefined, "GET", true), w.deps),
+    {
+      kind: "viewer",
+      seal: "v2.seal",
+      viewer: {
+        name: "mona",
+        kind: "user",
+        admin: false,
+        signedIn: true,
+        accountId: 101,
+      },
+    },
+  );
+  assert.deepEqual(w.verifies[0]?.body, {
+    aud: ["repo", "auth"],
+    rid: "rid-1",
+    meter: TOKEN_METER,
+  });
+  // The same token as a page's cookie is dropped: a page takes only a session.
+  const asCookie = world(() =>
+    Response.json({
+      ...sessionAnswer(false),
+      kind: "p",
+    } satisfies Credential.Verified),
+  );
+  assert.deepEqual(await identify(page(token), asCookie.deps), {
+    kind: "anonymous",
+    dropCookie: true,
+  });
+  const bad = world(refuse);
+  assert.deepEqual(
+    await identify(page(token, undefined, "GET", true), bad.deps),
+    { kind: "refused", message: "Bad credentials" },
+  );
+  const message = "This agent was revoked at 2026-12-15T22:40:04Z";
+  const ended = world(() =>
+    Response.json({ type: "agent-revoked", message }, { status: 401 }),
+  );
+  assert.deepEqual(
+    await identify(page(token, undefined, "GET", true), ended.deps),
+    { kind: "refused", message },
+  );
 });

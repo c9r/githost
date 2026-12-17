@@ -4,7 +4,7 @@
  * on the Overview a quiet Clone, since Code has its own in the file toolbar), recent ref updates,
  * who's added directly, and open pull requests. What a page adds goes first, in the default slot.
  *
- * @example <RepoSide name={name} repo={repo} refs={refs} log={log} openPulls={openPulls} url={url} clone />
+ * @example <RepoSide name={name} repo={repo} refs={refs} log={log} openPulls={openPulls} added={added} url={url} clone />
  */
 import Badge from "../Badge.astro";
 import CloneUrl from "../CloneUrl.astro";
@@ -13,6 +13,7 @@ import Time from "../Time.astro";
 import Who from "../Who.astro";
 import type { LogEntry, Ref as GitRef, RepoDetail } from "../../lib/api";
 import type { ListPage, Pull } from "../../lib/collab";
+import type { Added } from "../../lib/code-home";
 import type { RefsCapped } from "../../lib/repo/read";
 import { refLimitWords } from "../../lib/access";
 import { queueRef } from "../../lib/queueref";
@@ -27,6 +28,8 @@ interface Props {
   capped?: RefsCapped | undefined;
   log: LogEntry[];
   openPulls: ListPage<Pull>;
+  /** Who is added directly; null where the viewer isn't shown who has access. */
+  added: Added | null;
   /** The repository's own description, when it has one. */
   description?: string | null | undefined;
   /** The clone URL, shown in About (the Overview); Code's file toolbar has its own Clone. */
@@ -34,12 +37,11 @@ interface Props {
   /** Open pull requests here; false where the page lists them in its main column (the Overview). */
   pulls?: boolean;
 }
-const { name, repo, refs, capped, log, openPulls, description = null, url, pulls = true } = Astro.props;
+const { name, repo, refs, capped, log, openPulls, added, description = null, url, pulls = true } = Astro.props;
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/"));
 const tags = refs.filter((r) => r.name.startsWith("refs/tags/"));
 // The totals past a page (repo's GET /refs/counts, read when a page is capped); without them "100+".
 const count = (n: number, more: boolean | undefined, total: number | undefined) => (more === true ? (total === undefined ? `${n}+` : `${total}`) : `${n}`);
-const sortedGrants = [...(repo.grants ?? [])].sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "writer" ? -1 : 1));
 const verb = { created: "created", deleted: "deleted", updated: "pushed to" } as const;
 // Work, not machinery: the merge queue's own refs (gh-readonly-queue/…) are left out, as on Home.
 const pushed = log.filter((l) => !queueRef(l.ref)).slice(0, 5);
@@ -48,6 +50,9 @@ const REVIEWS_SHOWN = 5;
 const reviews = pulls ? openPulls.items.slice(0, REVIEWS_SHOWN) : [];
 const moreReviews = openPulls.items.length > REVIEWS_SHOWN;
 const signedIn = Astro.locals.me !== null;
+// The sidebar names the first few grants; Everyone with access (People) has the rest, so a
+// repository sixty agents work in doesn't fill the side with them.
+const ACCESS_SHOWN = 8;
 ---
 <slot />
 <section class="panel panel-pad stack" aria-labelledby="about-h">
@@ -79,19 +84,21 @@ const signedIn = Astro.locals.me !== null;
     </ul>
   )}
 </section>
-{repo.grants !== null && <section class="panel panel-pad stack" aria-labelledby="access-h">
+{added !== null && <section class="panel panel-pad stack" aria-labelledby="access-h">
   {/* The repository's own grants only; owners, org members and teams are on People (githost-product: say what this lists). */}
   <div class="section-head"><h2 id="access-h">Access</h2><a class="see-all" href={peoplePath(name)}>Everyone with access</a></div>
-  {sortedGrants.length === 0 ? <p class="muted">No one is added directly.</p> : (<>
+  {added.grants.length === 0 && !added.more ? <p class="muted">No one is added directly.</p> : (<>
     <p class="muted small">Added directly to {(repo.full_name ?? repo.name).split("/").pop()}:</p>
     <ul class="grants access">
-      {sortedGrants.map((g) => (
+      {added.grants.slice(0, ACCESS_SHOWN).map((g) => (
         <li>
           <span class="grant"><Who name={g.name} kind={g.kind} /><Badge value={g.role} plain /></span>
           {g.refs && <div class="small muted">limited to {g.refs.map((p, i) => <>{i > 0 && ", "}<span title={p}>{refLimitWords(p)}</span></>)}</div>}
+          {g.paths && <div class="small muted">changing only {g.paths.map((p, i) => <>{i > 0 && ", "}<code>{p}</code></>)}</div>}
         </li>
       ))}
     </ul>
+    {(added.grants.length > ACCESS_SHOWN || added.more) && <p class="small"><a href={peoplePath(name)}>{added.grants.length > ACCESS_SHOWN ? `${added.grants.length - ACCESS_SHOWN}${added.more ? "+" : ""} more added directly` : "More added directly"}</a></p>}
   </>)}
 </section>}
 {reviews.length > 0 && (

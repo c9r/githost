@@ -3,7 +3,7 @@
   "description": "A user signed in with a session: a full credential, so token null. No authority rides in it",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImdyYW50VmVyc2lvbiI6bnVsbCwiaWQiOjEsImtpbmQiOiJ1c2VyIiwibG9naW4iOiJyb290Iiwib3duZXIiOm51bGwsInNlc3Npb24iOm51bGwsInRva2VuIjpudWxsfSwidiI6Mn0.1que8WzP8EjeVSjjensLKAHwobVx5RjGR0LFDH2bXlWhObpVESRhsZ6mfkh0ZuUWcqbw7C-0Krz1jDtudJHMAA"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImNyZWRlbnRpYWwiOnsia2luZCI6InNpZ25lZC1pbiJ9LCJncmFudFZlcnNpb24iOm51bGwsImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.7xX9Muon7EPdxI2TJQO_bpT54mLvDu7BuuWimP-3V58HuzcevuxJ_CN5KtVCk77E9eUFALKxrf9YAivXSIbeDA"
   },
   "expect": {
     "outcome": "opened",
@@ -15,6 +15,9 @@
       "owner": null,
       "chain": [],
       "token": null,
+      "credential": {
+        "kind": "signed-in"
+      },
       "session": null,
       "grantVersion": null
     }

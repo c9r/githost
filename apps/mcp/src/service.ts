@@ -2,7 +2,10 @@
 // its path; /mcp reaches SessionDomain through its client. routes.ts MCP_ROUTES lists them, with
 // what each accepts and its bound.
 import { boundedBindings } from "./transport/bounded.ts";
+import { Budget, budgeted } from "@githost/lib/subrequest-budget";
+import { mcpMaxSubrequests } from "./routes.ts";
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { requestLine } from "./request-log.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
@@ -69,16 +72,30 @@ async function routeMcpService(routing: McpRouting): Promise<Response> {
   }
 }
 
-/** One request to mcp's host, `env` its bindings: what the entrypoint runs, and what tests call. */
+/**
+ * One request to mcp's host, `env` its bindings: what the entrypoint runs, and what tests call. mcp
+ * shares the web app's origin and its session cookie, so no answer may be read as a page: each is
+ * JSON or an event stream (an app's HTML view travels inside JSON-RPC), and each says nosniff.
+ */
 async function handleMcpRequest(
   request: Request,
   env: Bindings,
 ): Promise<Response> {
+  const answer = await answerMcp(request, env);
+  const out = new Response(answer.body, answer);
+  out.headers.set("x-content-type-options", "nosniff");
+  console.log(JSON.stringify(requestLine(request, out.status)));
+  return out;
+}
+
+async function answerMcp(request: Request, env: Bindings): Promise<Response> {
   const url = new URL(request.url);
   try {
     // Every answer a tool reads from another Domain is capped at 8 MiB (bounded.ts).
     return await routeMcpService({
-      env: boundedBindings(env),
+      // Every call that leaves the Worker counts, and the one past the most any route declares
+      // throws instead of being made, in every mode (main's enforced budget).
+      env: budgeted(boundedBindings(env), new Budget(mcpMaxSubrequests())),
       url,
       path: url.pathname,
       request,

@@ -20,6 +20,11 @@ void test("words go to the titles; nothing typed searches nothing", () => {
     involves: null,
     labels: [],
     noLabel: false,
+    parent: null,
+    issueType: null,
+    hasParent: undefined,
+    typed: undefined,
+    subIssues: undefined,
     repo: null,
     merged: undefined,
     draft: undefined,
@@ -152,11 +157,57 @@ void test("label: is a name, quoted with spaces, or any of several; each one mor
   assert.deepEqual(many.ignored, ["label:l10"]);
 });
 
+void test("type: with any other name is an issue type, and parent-issue: names its parent and repo:", () => {
+  const q = issueQuery("type:Bug parent-issue:octo/app#12 crash", involved);
+  assert.deepEqual(
+    [q.issueType, q.kind, q.parent, q.repo, q.words, q.ignored],
+    ["Bug", "issue", { repo: "octo/app", number: 12 }, "octo/app", "crash", []],
+  );
+  // An issue type and is:pr can't both hold; a parent needs its repository.
+  assert.deepEqual(issueQuery("is:pr type:Bug", involved).ignored, [
+    "type:Bug",
+  ]);
+  assert.deepEqual(issueQuery("parent-issue:12", involved).ignored, [
+    "parent-issue:12",
+  ]);
+});
+
+void test("has: and no: parent-issue, type and sub-issues narrow to issues", () => {
+  const q = issueQuery("no:parent-issue has:sub-issues no:type", involved);
+  assert.deepEqual(
+    [q.hasParent, q.subIssues, q.typed, q.kind, q.ignored],
+    [false, true, false, "issue", []],
+  );
+  const r = issueQuery("has:parent-issue no:sub-issues has:type", involved);
+  assert.deepEqual([r.hasParent, r.subIssues, r.typed], [true, false, true]);
+  assert.deepEqual(
+    [
+      issueQuery("", involved).hasParent,
+      issueQuery("has:milestone", involved).ignored,
+    ],
+    [undefined, ["has:milestone"]],
+  );
+});
+
 void test("other qualifiers are searched without, as typed", () => {
   const q = issueQuery("milestone:v1 quoted", involved);
   assert.deepEqual(q.ignored, ["milestone:v1"]);
   assert.equal(q.words, "quoted");
   assert.equal(q.filter, "involved");
+});
+
+void test("gh's state: and type: are is:'s, and a second value for what takes one is ignored", () => {
+  const q = issueQuery("type:pr state:open is:open", involved);
+  assert.deepEqual([q.kind, q.state, q.ignored], ["pull", "open", []]);
+  const two = issueQuery(
+    "author:grace author:linus is:issue is:merged type:issue",
+    involved,
+  );
+  assert.deepEqual(
+    [two.author, two.kind, two.merged, two.ignored],
+    ["grace", "issue", undefined, ["author:linus", "is:merged"]],
+  );
+  assert.deepEqual(repoQuery("csv org:a user:b").ignored, ["user:b"]);
 });
 
 void test("created:, closed: and merged: are date ranges, as updated: is", () => {
@@ -178,26 +229,33 @@ void test("created:, closed: and merged: are date ranges, as updated: is", () =>
   ]);
 });
 
-void test("a repository search takes in:, org:, user: and pushed:, and says what it ignored", () => {
+void test("a repository search takes in:, org:, user:, pushed: and sort:updated, and says what it ignored", () => {
   assert.deepEqual(repoQuery("csv  toolkit"), {
     words: "csv toolkit",
     in: undefined,
     owner: null,
     pushed: undefined,
+    sort: undefined,
     ignored: [],
   });
-  const q = repoQuery("csv in:NAME org:Acceptance pushed:>=2026-01-02 stars:>5");
+  const q = repoQuery(
+    "csv in:NAME org:Acceptance pushed:>=2026-01-02 stars:>5",
+  );
   assert.equal(q.words, "csv");
   assert.equal(q.in, "name");
   assert.equal(q.owner, "Acceptance");
-  assert.deepEqual(q.pushed, { min: Date.parse("2026-01-02T00:00:00Z"), max: null });
+  assert.deepEqual(q.pushed, {
+    min: Date.parse("2026-01-02T00:00:00Z"),
+    max: null,
+  });
   assert.deepEqual(q.ignored, ["stars:>5"]);
   assert.equal(repoQuery("in:description").in, "description");
   assert.equal(repoQuery("in:name,description").in, undefined);
   assert.equal(repoQuery("user:mona").owner, "mona");
-  assert.deepEqual(repoQuery("in:readme org:-bad pushed:soon").ignored, [
-    "in:readme",
-    "org:-bad",
-    "pushed:soon",
-  ]);
+  assert.equal(repoQuery("csv sort:updated").sort, "updated");
+  assert.equal(repoQuery("csv sort:updated-desc").words, "csv");
+  assert.deepEqual(
+    repoQuery("in:readme org:-bad pushed:soon sort:stars").ignored,
+    ["in:readme", "org:-bad", "pushed:soon", "sort:stars"],
+  );
 });

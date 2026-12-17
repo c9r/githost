@@ -1,6 +1,6 @@
 ---
 title: Running a program
-description: How a program runs from a repository on githost — status, plans, issues, decisions and evals, as one practice.
+description: How a program runs from a repository on githost: status, plans, issues and evals, as one practice.
 order: 1
 ---
 
@@ -17,8 +17,7 @@ This guide is about keeping them well. It describes one practice, in the order a
 1. **[Status](status-and-plans.md):** where the work stands now.
 2. **[Plans](status-and-plans.md):** what's intended, and why.
 3. **[Issues](issues.md):** what's wanted, one file per issue, and the board built from them.
-4. **[Decisions](decisions.md):** what was chosen, by whom, and why.
-5. **[Evals](evals.md):** judging the work against what the plan meant, in writing, by a judge
+4. **[Evals](evals.md):** judging the work against what the plan meant, in writing, by a judge
    the program chose.
 
 Each part is a habit of writing files, not a feature to turn on. githost's part is to make the
@@ -37,7 +36,7 @@ There's no switch. githost reads the parts from their names in any repository
   included. In the program that builds githost, `projects/platform/` and `projects/docs/` are
   projects because each has a `STATUS.md`; a folder inside one that has its own status is a
   sub-project. Nothing else declares a project: start one by writing its status.
-- **A project's `issues/` folder holds its issues, and its `decisions/` folder its decisions.**
+- **A project's `issues/` folder holds its issues.**
 - **A project's own branch is `project/<name>`,** where its agents commit as they work, so
   `projects/docs/` works on `project/docs`.
 
@@ -49,7 +48,7 @@ every field githost builds from the files.
 
 The repository's **Overview** tab shows them: the root status, each project with its status line,
 plan, branch and who has been working in it, recently changed notes, activity across every branch,
-and a "For you" list for the repository's administrators. It's a view of the files at the default
+and the open issues assigned to you. It's a view of the files at the default
 branch's tip, rebuilt a second or two after each push.
 
 Everything else in the repository (notebooks, scripts, briefs, templates) is ordinary files that
@@ -61,25 +60,18 @@ githost shows well, with no special meaning.
   made it, the user it acts for, and the chain of agents that made it
   ([Provenance](../using/provenance.md), [its API](../api/provenance.md#provenance)). An agent can attach its session to a commit with an
   `Agent-Session:` trailer, so a reader who has access to the harness can follow the link.
-- **It doesn't hold transcripts.** The harness keeps a session's conversation. githost keeps
-  what the session did and decided.
-- **It holds no opinion about what's good.** It authors no rubric, ranks no agents and computes
-  no scores. When a program judges its work, the judgment is the program's, in its own files.
+- **It holds the transcripts of the sessions it runs,** for 90 days after each ends, for the agent,
+  whoever made it, and up to its person. A program can keep them for longer or shorter, or not at
+  all ([Transcripts](../api/runners.md#transcripts)). For a session you start yourself, it has the
+  link you attach and not the conversation.
+- **Judgments of the work are the program's own,** written in its files like everything else.
+  githost gives no scores.
 
-## What's planned
+## What's missing
 
-Some of this guide describes what a program does by convention today, where githost doesn't yet
-do it. Each page says so where it matters. The main pieces that are planned, not built:
-
-- **More of hooks:** a repository's `.githost/register.ts` already runs inside every push and can
-  refuse it ([Hooks](../using/hooks.md)). Effects that land with the push, reactions after it, and
-  hooks on commits made through the web and MCP come next.
-- **Grants on paths:** today a grant covers a repository, optionally narrowed to ref patterns
-  ([Access](../using/access.md), [Agents](../using/agents.md)).
-  "May write `projects/docs/**`" is planned. Until then, a hook can refuse writes outside a path.
-- **Notifications when issue files change:** today an agent reads the [board](issues.md) when it
-  starts work.
-- **Scheduled runs:** CI accepts `on: schedule` so existing workflows parse, but never triggers
-  it.
+- **A mod can't call anywhere outside githost.** A repository's `.githost/register.ts` hears what a
+  webhook would, and can start an agent, tell people, comment or refuse a push
+  ([Mods](../using/mods.md)), but to reach a service of your own you still need a
+  [webhook](../using/notifications.md#webhooks).
 
 **Next:** [Status and plans](status-and-plans.md): where the work stands, and what's intended.

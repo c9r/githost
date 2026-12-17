@@ -21,6 +21,46 @@ const MAX_TRACKING = 100;
 const MAX_REVIEW_COMMENTS = 100;
 
 /**
+ * The most refs/for refs one push carries: each opens or updates a pull request in the push's one
+ * transaction, so the bound keeps its work fixed (main's MAX_REVIEW_REFS). Past it the whole push
+ * is refused before anything is checked.
+ */
+const MAX_PROPOSALS = 20;
+
+/** The ref a proposal's head is fetched at, and named by in the API (it has no branch). */
+function proposalRef(number: number): string {
+  return "pull/" + String(number) + "/head";
+}
+
+/** Where a push to refs/for/<branch>[%topic=<t>] proposes to: the base branch and the ref's topic. */
+interface ProposalTarget {
+  /** The base branch's short name. */
+  readonly base: string;
+  /** `%topic=` in the ref, or null for none (the push's `-o topic=` then, else ''). */
+  readonly topic: string | null;
+}
+
+/**
+ * refs/for/<branch>[%topic=<t>,...] → its base and topic (main's reviewTarget); null for a ref
+ * that isn't one, or names no branch. A base under refs/ must be a branch: a pull's base is one.
+ */
+function proposalTarget(ref: string): ProposalTarget | null {
+  const FOR = "refs/for/";
+  if (!ref.startsWith(FOR)) return null;
+  let rest = ref.slice(FOR.length);
+  let topic: string | null = null;
+  const pct = rest.indexOf("%");
+  if (pct >= 0) {
+    for (const kv of rest.slice(pct + 1).split(","))
+      if (kv.startsWith("topic=")) topic = kv.slice("topic=".length);
+    rest = rest.slice(0, pct);
+  }
+  if (rest.startsWith("refs/heads/")) rest = rest.slice("refs/heads/".length);
+  if (rest === "" || rest.startsWith("refs/")) return null;
+  return { base: rest, topic };
+}
+
+/**
  * One side of a pull: a branch and the commit it pointed at when last read. The repository is an
  * id: the front resolves its owner and name in its one directory read, so a fork renamed never
  * rewrites a pull's rows.
@@ -84,10 +124,11 @@ interface PullFacts {
   readonly mergeable: PullMergeable;
   /** null: not computed. */
   readonly rebaseable: boolean | null;
-  readonly commits: number;
-  readonly additions: number;
-  readonly deletions: number;
-  readonly changedFiles: number;
+  /** The size, each null until it's known: never 0 for a count nobody made. */
+  readonly commits: number | null;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+  readonly changedFiles: number | null;
 }
 
 interface PullRef extends Repo.Ref {
@@ -114,10 +155,11 @@ interface PullStored extends PullDef, Repo.Versioned {
   readonly requestedTeams: readonly number[];
   /** The author's relation when the pull was opened (its issue part's). */
   readonly authorRelation: Issues.AuthorRelation;
-  readonly commits: number;
-  readonly additions: number;
-  readonly deletions: number;
-  readonly changedFiles: number;
+  /** The size against the base, null until the engine has counted this head. */
+  readonly commits: number | null;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+  readonly changedFiles: number | null;
   readonly reviewComments: number;
   /** 1 at opening, one more each time the head moves ("revision N"). */
   readonly revision: number;
@@ -145,10 +187,16 @@ interface PullListedChecks {
   readonly failing: readonly PullFailingCheck[];
 }
 
-/** A failing check a list row names: its context, and whether the base's rule requires it. */
+/**
+ * A failing check a list row names: its context, whether the base's rule requires it, and what to
+ * link it to: its check run (and a job's run), or a status's target URL.
+ */
 interface PullFailingCheck {
   readonly context: string;
   readonly required: boolean;
+  readonly checkId: number | null;
+  readonly runId: number | null;
+  readonly url: string | null;
 }
 
 /** The whole pull: its stored part, and its auto-merge and queue entry (the merge aspect's). */
@@ -187,8 +235,8 @@ interface PullPatch {
   readonly title?: string | undefined;
   readonly body?: string | undefined;
   readonly state?: "open" | "closed" | undefined;
-  /** A new base, resolved by the route. */
-  readonly base?: PullBranch | undefined;
+  /** The base: a branch here, so its `oid` may be left out. The one it has already changes nothing. */
+  readonly base?: PullBranchAsked | undefined;
   readonly draft?: boolean | undefined;
   readonly maintainerCanModify?: boolean | undefined;
 }
@@ -249,11 +297,12 @@ interface ReviewCreate {
   /** The reviewer's teams (code owners), resolved by the route. */
   readonly teams?: readonly number[] | undefined;
   /**
-   * The accounts the summary mentions, in the order the text names them, and how the agents among
-   * them hear it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
+   * The accounts the summary mentions, in the order the text names them. A review tells at most 50
+   * accounts in all, the first named.
    */
   readonly mentions?: readonly Repo.AccountId[] | undefined;
-  readonly reach?: Issues.ReachChoices | undefined;
+  /** The owner's teams it mentions, as slugs: the route expands them (NotifyTeams). */
+  readonly mentionedTeams?: readonly string[] | undefined;
 }
 
 type DiffSide = "LEFT" | "RIGHT";
@@ -279,11 +328,12 @@ interface ReviewCommentCreate {
    */
   readonly inReplyTo?: number | undefined;
   /**
-   * The accounts it mentions, in the order the text names them, and how the agents among them hear
-   * it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
+   * The accounts it mentions, in the order the text names them. A review tells at most 50 accounts
+   * in all, the first named.
    */
   readonly mentions?: readonly Repo.AccountId[] | undefined;
-  readonly reach?: Issues.ReachChoices | undefined;
+  /** The owner's teams it mentions, as slugs: the route expands them (NotifyTeams). */
+  readonly mentionedTeams?: readonly string[] | undefined;
 }
 
 /** A comment on a line of the diff. A thread is a root comment and its replies. */
@@ -348,6 +398,9 @@ type PullViewerAction = "review" | "approve" | "dismiss" | "resolve";
 interface PullViewer extends Issues.Viewer {
   readonly pull: Readonly<Record<PullViewerAction, Issues.Allowance>>;
 }
+
+/** A page of reviews or threads: oldest first, or newest first. */
+type PageOrder = "asc" | "desc";
 
 /** How many threads the pull page carries, each with at most this many comments. */
 const PAGE_THREADS = 30;
@@ -431,6 +484,7 @@ export type {
   PullPatch as Patch,
   PullMerge as Merge,
   PullQuery as Query,
+  PageOrder,
   ReviewVerdict,
   ReviewState,
   ReviewRef,
@@ -447,8 +501,12 @@ export type {
   PullPageRead as PageRead,
   PullView as View,
   PullVerdicts as Verdicts,
+  ProposalTarget,
 };
 export {
+  MAX_PROPOSALS,
+  proposalRef,
+  proposalTarget,
   MAX_TRACKING,
   VIEW_PAGE,
   MAX_REVIEW_COMMENTS,

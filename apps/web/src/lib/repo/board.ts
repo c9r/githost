@@ -3,7 +3,12 @@
 // (repo's `schema` null).
 
 import type * as Record_ from "@githost/repo/record";
-import type { Board, Card } from "../record";
+import {
+  COLUMN_COLORS,
+  type Board,
+  type Card,
+  type ColumnColor,
+} from "../record";
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
@@ -16,8 +21,6 @@ function cardOf(c: Record_.Card): Card {
     state: c.state,
     rank: c.rank,
     assignees: [...c.assignees],
-    // No board page draws when each assignee last pushed.
-    assignees_active: {},
     labels: [...c.labels],
     updated: c.changedAt === null ? null : iso(c.changedAt),
     branch: c.branch,
@@ -27,7 +30,9 @@ function cardOf(c: Record_.Card): Card {
     children: c.children === null ? null : { ...c.children },
     due: c.due,
     past_due: c.pastDue,
+    start: c.start,
     movable: c.movable,
+    held: c.held,
     schema:
       c.schema === null ? null : { ...c.schema, states: [...c.schema.states] },
   };
@@ -52,6 +57,12 @@ export function boardOf(b: Record_.Board): Board | null {
       count: c.count,
       cards: c.cards.map(cardOf),
       unlisted: c.unlisted,
+      // The schema's look for it (Record.Column): an unknown color reads as none.
+      color: COLUMN_COLORS.includes(c.color as ColumnColor)
+        ? (c.color as ColumnColor)
+        : null,
+      description: c.description,
+      limit: c.limit,
     })),
     description: b.description === null ? null : { ...b.description },
   };

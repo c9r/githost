@@ -6,17 +6,15 @@
 // - `DELETE …/:id`, `POST …/:id/commit` → the directory, RepoDomain (the commit's one Tenant call is
 //   the Domain's). 2.
 // - `POST …/:id/tables/:table` {columns, rows}, at most 2 × PAGE_BYTES (B-7) → {staged}: 2.
+// - `POST …/:id/keys/:part` {rows}, at most 2 × PAGE_BYTES → {restored, skipped, dropped}: the directory,
+//   RepoDomain (its directory read and the keys object are the Domain's, export-keys.ts). 2.
 // - `PUT …/:id/object?path=`, at most PART with a Content-Length (B-8) → {path, size}: the directory,
 //   RepoDomain (its key), R2's put, RepoDomain (its size). 4.
 // - `POST …/:id/uploads?path=` → 201 {upload, partSize}: the directory, RepoDomain. 2.
 // - `PUT …/:id/uploads/:upload/parts/:n` (B-9) → {partNumber, etag}: the directory, RepoDomain (the
 //   upload, 404 when this restore didn't start it), R2's uploadPart. 3.
 // - `POST …/:id/uploads/:upload/complete` {parts} (B-10) → {path, size}: the directory, RepoDomain. 2.
-import {
-  getAuthClaims,
-  importIssuerKeys,
-  requireService,
-} from "@githost/lib/claims";
+import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { repoByName } from "@githost/directory/read";
@@ -24,7 +22,7 @@ import { reads } from "@githost/directory/d1";
 import type { Env } from "../cloudflare.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import { EXPORT_ID } from "./export-http.ts";
-import { API_EXPORT, PAGE_BYTES } from "./export.ts";
+import { PAGE_BYTES, requireExportClaims } from "./export.ts";
 import { PART } from "./restore-ops.ts";
 
 /** The most a manifest may be (B-6). */
@@ -75,10 +73,7 @@ async function routeRestoreService(routing: Routing<Env>): Promise<Response> {
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
   );
-  requireService(
-    await getAuthClaims(request, { keys, self: "repo" }),
-    API_EXPORT,
-  );
+  requireExportClaims(await getAuthClaims(request, { keys, self: "repo" }));
   const [owner = "", afterOwner] = nextPathSegment(routing.path);
   const [name = "", rest] = nextPathSegment(afterOwner);
   if (owner === "" || name === "") return notFound();
@@ -134,6 +129,12 @@ async function routeRestoreService(routing: Routing<Env>): Promise<Response> {
       "POST",
       `/${id}/tables/${encodeURIComponent(arg)}`,
       await bounded(request, 2 * PAGE_BYTES, "a page"),
+    );
+  if (what === "keys" && arg !== "" && isPathEnd(afterArg) && method === "POST")
+    return await call(
+      "POST",
+      `/${id}/keys/${encodeURIComponent(arg)}`,
+      await bounded(request, 2 * PAGE_BYTES, "a page of keys"),
     );
   if (what === "object" && isPathEnd(afterWhat) && method === "PUT") {
     const bytes = lengthOf(request);

@@ -6,6 +6,7 @@
 //
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS), or for a
 // download, RepoService's one call; each route's sum in routes.ts.
+import { credentialed } from "@githost/rest/names";
 import { HttpError } from "@githost/lib/http-error";
 import {
   downloadAsset,
@@ -38,14 +39,15 @@ function idOf(segment: string): number {
 /** A write's deps: 401 for a stranger, before the body is read. */
 async function writing(call: RestCall): Promise<Deps> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   return deps;
 }
+
+/** GitHub's media types that add each release's notes as HTML, `body_html`. */
+const wantsNotesHtml = (request: Request): boolean =>
+  /application\/vnd\.github(\.v3)?\.(html|full)\+json/.test(
+    request.headers.get("accept") ?? "",
+  );
 
 /** @route GET /api/v3/repos/:owner/:repo/releases */
 async function getReleases(
@@ -59,6 +61,7 @@ async function getReleases(
     owner,
     name,
     pageQueryOf(call.url),
+    wantsNotesHtml(call.request),
   );
   return pageResponse(deps.origin, call.url, page);
 }
@@ -74,7 +77,15 @@ async function getRelease(
   which: Releases.Which,
 ): Promise<Response> {
   const deps = await depsOf(call, READ_METER);
-  return json(await Releases.getRelease(deps, owner, name, which));
+  return json(
+    await Releases.getRelease(
+      deps,
+      owner,
+      name,
+      which,
+      wantsNotesHtml(call.request),
+    ),
+  );
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/releases/:release_id */
@@ -196,7 +207,10 @@ async function postAsset(
     deps,
     async (repoId, release, meta, bytes) =>
       await uploadAsset(
-        { RepoService: call.env.RepoService, token: await streamToken(call, deps) },
+        {
+          RepoService: call.env.RepoService,
+          token: await streamToken(call, deps),
+        },
         repoId,
         release,
         meta,

@@ -143,10 +143,11 @@ async function client(
   call: string,
   head: unknown,
   body: Uint8Array | null = null,
+  more: Record<string, string> = {},
 ): Promise<Response> {
   const res = await mf.dispatchFetch("http://client/", {
     method: "POST",
-    headers: { "x-call": call, "x-head": JSON.stringify(head) },
+    headers: { ...more, "x-call": call, "x-head": JSON.stringify(head) },
     body,
   });
   return new Response(await res.arrayBuffer(), {
@@ -155,11 +156,15 @@ async function client(
   });
 }
 
-/** git's own check of a pack: index-pack reads it whole and verifies its trailer. */
-function indexPack(pack: Uint8Array): string {
+/** git's own check of a pack: index-pack reads it whole and verifies its trailer (`strict`: and that no object is in it twice). */
+function indexPack(pack: Uint8Array, strict = false): string {
   const file = join(tmp, `check-${String(Date.now())}.pack`);
   writeFileSync(file, pack);
-  return execFileSync("git", ["index-pack", file], { encoding: "utf8" }).trim();
+  return execFileSync(
+    "git",
+    ["index-pack", ...(strict ? ["--strict"] : []), file],
+    { encoding: "utf8" },
+  ).trim();
 }
 
 before(async () => {
@@ -200,6 +205,11 @@ before(async () => {
               type: "durable-object",
               worker: built.config.name,
               exportName: "EngineDomain",
+            },
+            EngineReader: {
+              type: "durable-object",
+              worker: built.config.name,
+              exportName: "EngineReader",
             },
             EngineService: { type: "worker", worker: built.config.name },
           },
@@ -300,6 +310,9 @@ const packKey = `${REPO}/1700000000000-0000-test.pack`;
 let egressUrl = "";
 let egressSecrets: EngineSecrets = [];
 
+/** Where a pack's index is stored: beside it. */
+const indexOf = (key: string): string => key.replace(/\.pack$/, ".idx");
+
 void describe("EngineDomain", () => {
   void it("stores a push's pack in R2 through the egress, under a push grant", async () => {
     git(tmp, "init", "-q", "-b", "main", work);
@@ -350,6 +363,8 @@ void describe("EngineDomain", () => {
     const body = JSON.stringify({
       grant: await grant("code", scope),
       scope,
+      // Its only pack as lazy: the tree names a commit no other pack holds, so it's filled anyway.
+      lazy: [packKey],
       action: "tree",
       params: { commit: tip, path: "" },
     });
@@ -375,6 +390,7 @@ void describe("EngineDomain", () => {
         JSON.stringify({
           grant: await grant("code", scope),
           scope,
+          lazy: [],
           action: "archive",
           params: {
             commit: tip,
@@ -402,10 +418,10 @@ void describe("EngineDomain", () => {
     assert.equal((await sized.arrayBuffer()).byteLength, 0);
   });
 
-  void it("refuses a call whose grant is for another purpose, or whose scope was changed", async () => {
+  void it("refuses a call whose grant is for another purpose, whose scope was changed, or whose lazy packs it doesn't grant", async () => {
     const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
     const fetchGrant = await grant("fetch", scope);
-    const tree = { action: "tree", params: { commit: tip } };
+    const tree = { action: "tree", params: { commit: tip }, lazy: [] };
     const wrongPurpose = await domain(
       "/warm",
       JSON.stringify({ grant: await grant("job", scope), scope }),
@@ -422,6 +438,17 @@ void describe("EngineDomain", () => {
     assert.equal(widened.status, 401);
     const none = await domain("/code/tree", JSON.stringify(tree));
     assert.equal(none.status, 401);
+    // `lazy` narrows what's filled, never what's granted: a key the scope doesn't list is refused.
+    const outside = await domain(
+      "/code/tree",
+      JSON.stringify({
+        grant: await grant("code", scope),
+        scope,
+        ...tree,
+        lazy: [`${REPO}/other.pack`],
+      }),
+    );
+    assert.equal(outside.status, 400, await outside.clone().text());
   });
 
   void it("refuses a grant for another repository", async () => {
@@ -513,6 +540,7 @@ void describe("engine clients", () => {
         JSON.stringify({
           grant: g,
           scope,
+          lazy: [],
           action: "merge",
           params: {
             key: k,
@@ -550,7 +578,7 @@ void describe("engine clients", () => {
       "the merge's pack is in R2",
     );
     // Repo never committed it: gone, as an abandoned merge's pack is, for the listing below.
-    await r2.delete(`packs/${key}`);
+    await r2.delete([`packs/${key}`, `packs/${indexOf(key)}`]);
   });
 
   void it("fetches through upload-pack: the pack streams from the engine, and nothing is stored", async () => {
@@ -583,6 +611,84 @@ void describe("engine clients", () => {
       [],
       "no fetch pack in R2",
     );
+  });
+
+  void it("has a reader build a fetch for the grant's repository, any reader, and nothing stored", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const g = await grant("fetch", scope);
+    const request = new TextEncoder().encode(
+      pktLine(`want ${tip2} ofs-delta\n`) + "0000" + pktLine("done\n"),
+    );
+    for (const reader of ["reader-0", "reader-3"]) {
+      const res = await client(
+        "readerUploadPack",
+        {
+          grant: g,
+          scope,
+          tags: [],
+          deepenNot: [],
+          protocol: 0,
+          objects: first + objects2,
+        },
+        request,
+        { "x-reader": reader, "x-last": "1" },
+      );
+      assert.equal(res.status, 200, await res.clone().text());
+      assert.equal(res.headers.get("x-kind"), "stream");
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      assert.match(indexPack(bytes), /^[0-9a-f]{40}$/);
+    }
+  });
+
+  void it("has a reader refuse a grant that writes, one for another purpose, and every route but upload-pack", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const request = new TextEncoder().encode(
+      pktLine(`want ${tip2} ofs-delta\n`) + "0000" + pktLine("done\n"),
+    );
+    const head = (g: string) => ({
+      grant: g,
+      scope,
+      tags: [],
+      deepenNot: [],
+      protocol: 0,
+    });
+    const writes = await client(
+      "readerUploadPack",
+      head(await grant("fetch", scope, REPO)),
+      request,
+    );
+    assert.equal(writes.status, 403);
+    assert.equal(
+      ((await writes.json()) as { type?: string }).type,
+      "grant-write",
+    );
+    const push = await client(
+      "readerUploadPack",
+      head(await grant("push", scope, REPO)),
+      request,
+    );
+    assert.equal(push.status, 403);
+    const ns = await mf.getDurableObjectNamespace(
+      "EngineReader",
+      "githost-engine",
+    );
+    const stub = ns.get(ns.idFromName("reader-0"));
+    for (const path of ["/receive-pack", "/code/tree", "/jobs", "/import"]) {
+      const res = await stub.fetch(`http://engine${path}`, {
+        method: "POST",
+        body: "{}",
+      });
+      assert.equal(res.status, 404, path);
+      await res.arrayBuffer();
+    }
   });
 
   void it("streams the stored packs as one through concat, which git accepts", async () => {
@@ -650,6 +756,169 @@ void describe("engine clients", () => {
     assert.equal(sr.ok, true, JSON.stringify(sr));
     assert.equal(record(sr.value).missing, 0);
 
+    // What holds a commit, for removing it: the same roots, and the commit in the job.
+    const reaches = (id: string, commit: string): Promise<Response> =>
+      client("startJob", {
+        grant: job,
+        scope,
+        objects: 0,
+        bytes: 0,
+        job_id: id,
+        job: { kind: "reaches", rootsKey, commit, files: true },
+      });
+    const asked = await reaches("reaches-1", tip);
+    assert.equal(asked.status, 200, await asked.clone().text());
+    const held = record((await report("reaches-1")).result);
+    assert.equal(held.ok, true, JSON.stringify(held));
+    assert.equal(held.kind, "reaches");
+    const holds = record(held.value);
+    assert.equal(holds.stored, true);
+    assert.deepEqual(holds.holding, [tip2], JSON.stringify(holds));
+    assert.equal((await reaches("reaches-2", "main")).status, 400);
+
+    // A clone's cover (cover.rs): one stored pack of what the roots reach, which concat streams and
+    // git takes whole.
+    const cover = `${REPO}/cover-1700000000004-a.pack`;
+    const covered = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "cover-1",
+      job: { kind: "cover", rootsKey, key: cover },
+    });
+    assert.equal(covered.status, 200, await covered.clone().text());
+    const cr = record((await report("cover-1")).result);
+    assert.equal(cr.ok, true, JSON.stringify(cr));
+    assert.equal(cr.kind, "cover");
+    const cv = record(cr.value);
+    assert.equal(cv.key, cover);
+    const stored = await bucket.head(`packs/${cover}`);
+    assert.ok(stored !== null);
+    assert.equal(cv.bytes, stored.size);
+    assert.equal(typeof cv.objects, "number");
+    const coverScope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second, cover],
+      forget: [],
+    };
+    const streamed = await client("concat", {
+      grant: await grant("fetch", coverScope),
+      scope: coverScope,
+      packs: [cover],
+      objects: cv.objects,
+    });
+    assert.equal(streamed.status, 200, await streamed.clone().text());
+    assert.match(
+      indexPack(new Uint8Array(await streamed.arrayBuffer())),
+      /^[0-9a-f]{40}$/,
+    );
+    // Only a key named cover-, new, under the repository's prefix.
+    for (const key of [`${REPO}/other-1.pack`, packKey])
+      assert.equal(
+        (
+          await client("startJob", {
+            grant: job,
+            scope,
+            objects: 0,
+            bytes: 0,
+            job_id: `cover-bad-${key.length}`,
+            job: { kind: "cover", rootsKey, key },
+          })
+        ).status,
+        400,
+      );
+    // Every cover's index is stored beside it, and goes with it.
+    assert.ok((await bucket.head(`packs/${indexOf(cover)}`)) !== null);
+    for (const k of [cover, indexOf(cover)]) await bucket.delete(`packs/${k}`);
+
+    // A base of the first tip, its index beside it, and a rest of the second beyond it: concat
+    // streams the two as one pack that git's strict index-pack takes, nothing in it twice.
+    const base = `${REPO}/cover-1700000000005-base.pack`;
+    const rest = `${REPO}/cover-1700000000006-rest.pack`;
+    const baseRoots = `${REPO}/1700000000005-base.roots`;
+    await bucket.put(`packs/${baseRoots}`, `${tip}\n`);
+    const built = async (
+      id: string,
+      j: Record<string, unknown>,
+    ): Promise<{ objects: number; bytes: number }> => {
+      const res = await client("startJob", {
+        grant: job,
+        scope,
+        objects: 0,
+        bytes: 0,
+        job_id: id,
+        job: { kind: "cover", ...j },
+      });
+      assert.equal(res.status, 200, await res.clone().text());
+      const r = record((await report(id)).result);
+      assert.equal(r.ok, true, JSON.stringify(r));
+      const v = record(r.value);
+      assert.ok(typeof v.objects === "number" && typeof v.bytes === "number");
+      return { objects: v.objects, bytes: v.bytes };
+    };
+    const b = await built("cover-base", {
+      rootsKey: baseRoots,
+      key: base,
+      index: true,
+    });
+    assert.ok(
+      (await bucket.head(`packs/${REPO}/cover-1700000000005-base.idx`)) !==
+        null,
+      "the base's index is stored beside it",
+    );
+    const r = await built("cover-rest", {
+      rootsKey,
+      key: rest,
+      beyond: { key: base, tip },
+    });
+    const bothScope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second, base, rest],
+      forget: [],
+    };
+    const both = await client("concat", {
+      grant: await grant("fetch", bothScope),
+      scope: bothScope,
+      packs: [base, rest],
+      objects: b.objects + r.objects,
+    });
+    assert.equal(both.status, 200, await both.clone().text());
+    assert.match(
+      indexPack(new Uint8Array(await both.arrayBuffer()), true),
+      /^[0-9a-f]{40}$/,
+    );
+    assert.equal(
+      b.objects + r.objects,
+      cv.objects,
+      "base and rest hold what the whole cover did",
+    );
+    // A rest is built beyond another cover of this repository, never beside an index of its own.
+    for (const [i, j] of [
+      { rootsKey, key: rest, beyond: { key: packKey, tip } },
+      { rootsKey, key: rest, beyond: { key: base, tip: "main" } },
+      { rootsKey, key: rest, beyond: { key: base, tip }, index: true },
+    ].entries())
+      assert.equal(
+        (
+          await client("startJob", {
+            grant: job,
+            scope,
+            objects: 0,
+            bytes: 0,
+            job_id: `cover-bad-rest-${String(i)}`,
+            job: { kind: "cover", ...j },
+          })
+        ).status,
+        400,
+      );
+    assert.ok(
+      (await bucket.head(`packs/${indexOf(rest)}`)) !== null,
+      "a rest's index is stored beside it too",
+    );
+    for (const k of [base, rest, baseRoots, indexOf(base), indexOf(rest)])
+      await bucket.delete(`packs/${k}`);
+
     const merged = `${REPO}/1700000000002-merged.pack`;
     const repack = await client("startJob", {
       grant: job,
@@ -665,7 +934,9 @@ void describe("engine clients", () => {
     assert.equal(record(rr.value).key, merged);
     assert.ok((await bucket.head(`packs/${merged}`)) !== null);
     // Repo would swap it in; here it goes, so the listing test below sees the two packs it made.
-    await bucket.delete(`packs/${merged}`);
+    // Its index was stored beside it.
+    assert.ok((await bucket.head(`packs/${indexOf(merged)}`)) !== null);
+    await bucket.delete([`packs/${merged}`, `packs/${indexOf(merged)}`]);
 
     const refused = await client("startJob", {
       grant: await grant("fetch", scope),
@@ -706,6 +977,71 @@ void describe("engine clients", () => {
     assert.equal(failed.ok, false, JSON.stringify(failed));
     assert.equal(typeof failed.error, "string");
     await bucket.delete(`packs/${badRoots}`);
+  });
+
+  void it("takes a mirror job only well formed, and reports one with no Container to push from as failed", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
+    const job = await grant("job", scope, REPO);
+    const reports = await mf.getKVNamespace("REPORTS", "jobs-sink");
+    const key = {
+      key: "r12.k1",
+      name: "MIRROR_KEY",
+      shape: { prefix: "gho_", length: 40, alphabet: "base62" },
+      hosts: ["github.com"],
+    };
+    const mirror = {
+      kind: "mirror",
+      repoId: 12,
+      remote: { host: "github.com", path: "c9r/githost" },
+      refs: [["refs/heads/main", tip2]],
+      key,
+    };
+    const start = (id: string, j: unknown) =>
+      client("startJob", {
+        grant: job,
+        scope,
+        objects: 0,
+        bytes: 0,
+        job_id: id,
+        job: j,
+      });
+    for (const [why, bad] of [
+      [
+        "a path that isn't owner/name",
+        { ...mirror, remote: { host: "github.com", path: "../x" } },
+      ],
+      [
+        "a name that climbs",
+        { ...mirror, remote: { host: "github.com", path: "c9r/.." } },
+      ],
+      [
+        "a key that doesn't go to the host",
+        { ...mirror, key: { ...key, hosts: ["example.com"] } },
+      ],
+      [
+        "a ref outside heads and tags",
+        { ...mirror, refs: [["refs/pull/1/head", tip2]] },
+      ],
+      ["no refs", { ...mirror, refs: [] }],
+    ] as const) {
+      const res = await start("mirror-bad", bad);
+      assert.equal(res.status, 400, why);
+      await res.body?.cancel();
+    }
+    // Here the engine runs natively: nothing stands between it and the internet, so no key, so no push.
+    const started = await start("mirror-1", mirror);
+    assert.equal(started.status, 200, await started.clone().text());
+    let got: string | null = null;
+    for (let i = 0; i < 200 && got === null; i++) {
+      got = await reports.get("mirror-1", "text");
+      if (got === null) await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.ok(got !== null, "no report for mirror-1");
+    const reported = record(JSON.parse(got));
+    assert.equal(reported.kind, "mirror");
+    const result = record(reported.result);
+    assert.equal(result.ok, false);
+    assert.match(String(result.error), /only from a Container/);
   });
 
   void it("builds a code index as a job, searches it under a code grant, and collects its segments", async () => {
@@ -799,6 +1135,49 @@ void describe("engine clients", () => {
     assert.equal(outside.status, 403);
   });
 
+  void it("lists its flights' parts whole and deletes them under a job grant, never another repository's", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
+    const job = await grant("job", scope, REPO);
+    const bucket = await mf.getR2Bucket("packs", "githost-engine");
+    const own = [`flights/${REPO}/f1/0`, `flights/${REPO}/f1/1`];
+    const other = "flights/r999/f2/0";
+    for (const k of [...own, other]) await bucket.put(k, "part");
+    const listed = await client("list", {
+      grant: job,
+      scope,
+      cursor: null,
+      area: "flights",
+    });
+    assert.equal(listed.status, 200, await listed.clone().text());
+    const keys = (record(await listed.json()).objects as unknown[]).map((o) =>
+      String(record(o).key),
+    );
+    assert.deepEqual(keys, own);
+    // The orphan sweep lists packs (no area): a flight is never one, so it skips flights on purpose;
+    // their parts go with the engine's linger delete, the purge, or R2's lifecycle rule.
+    const packs = await client("list", { grant: job, scope, cursor: null });
+    assert.equal(packs.status, 200, await packs.clone().text());
+    const packKeys = (record(await packs.json()).objects as unknown[]).map(
+      (o) => String(record(o).key),
+    );
+    assert.ok(packKeys.every((k) => !k.includes("flights")));
+    const outside = await client("deleteKeys", {
+      grant: job,
+      scope,
+      keys: [other],
+    });
+    assert.equal(outside.status, 403);
+    const deleted = await client("deleteKeys", {
+      grant: job,
+      scope,
+      keys: own,
+    });
+    assert.equal(deleted.status, 200, await deleted.clone().text());
+    for (const k of own) assert.equal(await bucket.head(k), null);
+    assert.ok((await bucket.head(other)) !== null);
+    await bucket.delete(other);
+  });
+
   void it("lists and deletes the repository's packs under a job grant only", async () => {
     const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
     const job = await grant("job", scope, REPO);
@@ -812,6 +1191,10 @@ void describe("engine clients", () => {
         .map((o: unknown) => String(record(o).key))
         .sort((a, b) => a.localeCompare(b));
     };
+    // Each pack's index is beside it, and the listing names packs only.
+    const bucket = await mf.getR2Bucket("packs", "githost-engine");
+    for (const k of [packKey, second])
+      await bucket.put(`packs/${indexOf(k)}`, "index");
     assert.deepEqual(await listed(), [packKey, second]);
     const fetchGrant = await grant("fetch", scope);
     const refused = await client("deleteKeys", {
@@ -827,6 +1210,13 @@ void describe("engine clients", () => {
     });
     assert.equal(res.status, 200, await res.clone().text());
     assert.deepEqual(record(await res.json()), { deleted: 1 });
+    assert.deepEqual(await listed(), [packKey]);
+    assert.equal(await bucket.head(`packs/${indexOf(second)}`), null);
+    // An index left without its pack is listed as the pack, so collection can take it.
+    const gone = `${REPO}/1700000000009-gone.pack`;
+    await bucket.put(`packs/${indexOf(gone)}`, "index");
+    assert.deepEqual(await listed(), [packKey, gone]);
+    await client("deleteKeys", { grant: job, scope, keys: [gone] });
     assert.deepEqual(await listed(), [packKey]);
   });
 
@@ -1000,10 +1390,13 @@ void describe("engine clients", () => {
       have: string[],
       from = [source],
       purpose: Purpose = "push",
-    ): Promise<Response> =>
-      client("adopt", {
-        grant: await grant(purpose, scope, TARGET, TARGET),
-        scope,
+      maxBytes?: number,
+      packs: string[] = [],
+    ): Promise<Response> => {
+      const reads: GrantScope = { ...scope, keys: [...scope.keys, ...packs] };
+      return client("adopt", {
+        grant: await grant(purpose, reads, TARGET, TARGET),
+        scope: reads,
         objects: 0,
         bytes: 0,
         source: REPO,
@@ -1012,7 +1405,9 @@ void describe("engine clients", () => {
         have,
         ancestor: null,
         key,
+        maxBytes,
       });
+    };
     const key = `${TARGET}/1700000000005-0000-adopt.pack`;
     const res = await adopt(key, []);
     assert.equal(res.status, 200, await res.clone().text());
@@ -1029,6 +1424,7 @@ void describe("engine clients", () => {
       JSON.stringify({
         grant: await grant("code", own, null, TARGET),
         scope: own,
+        lazy: [],
         action: "tree",
         params: { commit: main, path: "" },
       }),
@@ -1043,9 +1439,71 @@ void describe("engine clients", () => {
     );
     // What the target holds already: nothing new, nothing stored.
     const none = `${TARGET}/1700000000006-0000-adopt.pack`;
-    const held = record(await (await adopt(none, [main])).json());
+    const held = record(
+      await (
+        await adopt(none, [main], [source], "push", undefined, [key])
+      ).json(),
+    );
     assert.equal(held.objects, 0);
+    assert.equal(held.tooLarge, false);
     assert.equal(await bucket.head(`packs/${none}`), null);
+    // More bytes than the caller allows: said so, and nothing stored.
+    const large = record(
+      await (await adopt(none, [], [source], "push", 100)).json(),
+    );
+    assert.equal(large.tooLarge, true);
+    assert.equal(large.objects, 0);
+    assert.equal(await bucket.head(`packs/${none}`), null);
+    // A fork of a fork that never pushed: the source is r4, which lists only REPO's pack, so the
+    // grant reads that pack's prefix and the target's (repo's readPrefixes), never r4's.
+    const forkOfFork: GrantScope = {
+      read: [REPO, "r3"],
+      keys: [source],
+      forget: [],
+    };
+    const third = `r3/1700000000007-0000-adopt.pack`;
+    const across = await client("adopt", {
+      grant: await grant("push", forkOfFork, "r3", "r3"),
+      scope: forkOfFork,
+      objects: 0,
+      bytes: 0,
+      source: "r4",
+      from: [source],
+      head: [main],
+      have: [],
+      ancestor: null,
+      key: third,
+    });
+    assert.equal(across.status, 200, await across.clone().text());
+    const carried = record(await across.json());
+    assert.equal(carried.headMissing, false);
+    assert.equal(carried.objects, v.objects);
+    assert.ok((await bucket.head(`packs/${third}`)) !== null, "r3's pack");
+    // Nothing of the source's but what the target lists: the head is found there, and nothing's new.
+    const listed = await adopt(none, [main], [], "push", undefined, [key]);
+    assert.equal(listed.status, 200, await listed.clone().text());
+    const nothing = record(await listed.json());
+    assert.equal(nothing.headMissing, false);
+    assert.equal(nothing.objects, 0);
+    // And no pack of either's has the head: said so, for repo to keep the source's packs.
+    const gone = await client("adopt", {
+      grant: await grant("push", scope, TARGET, TARGET),
+      scope,
+      objects: 0,
+      bytes: 0,
+      source: REPO,
+      from: [],
+      head: ["e".repeat(40)],
+      have: [],
+      ancestor: null,
+      key: none,
+    });
+    assert.equal(gone.status, 200, await gone.clone().text());
+    assert.equal(record(await gone.json()).headMissing, true);
+    // The target's own pack is never the source's.
+    const self = await adopt(none, [], [key], "push", undefined, [key]);
+    assert.equal(self.status, 403);
+    await self.body?.cancel();
     // A source pack the grant doesn't name, and a grant that writes nothing, are refused.
     const outside = await adopt(none, [], [`${REPO}/1-unnamed.pack`]);
     assert.equal(outside.status, 403);

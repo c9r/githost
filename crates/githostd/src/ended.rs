@@ -110,6 +110,37 @@ pub fn find_repos(workdir: &Path) -> Vec<PathBuf> {
         }
     }
     walk(workdir, 3, &mut out);
+    // Linked worktrees are found from the repository they share: an agent makes them beside its
+    // clone or inside it (where the walk doesn't look). Each names its own folder in
+    // `.git/worktrees/<name>/gitdir`; those outside the agent's folder are left alone.
+    let root = workdir
+        .canonicalize()
+        .unwrap_or_else(|_| workdir.to_path_buf());
+    let mut linked = Vec::new();
+    for r in &out {
+        let Ok(rd) = std::fs::read_dir(r.join(".git").join("worktrees")) else {
+            continue;
+        };
+        for w in rd.flatten() {
+            let Ok(text) = std::fs::read_to_string(w.path().join("gitdir")) else {
+                continue;
+            };
+            let Some(dir) = Path::new(text.trim()).parent() else {
+                continue;
+            };
+            if let Ok(dir) = dir.canonicalize()
+                && dir.starts_with(&root)
+                && std::fs::symlink_metadata(dir.join(".git")).is_ok_and(|m| m.is_file())
+            {
+                let dir = workdir.join(dir.strip_prefix(&root).unwrap_or(&dir));
+                if !out.contains(&dir) && !linked.contains(&dir) {
+                    linked.push(dir);
+                }
+            }
+        }
+    }
+    out.extend(linked);
+    out.sort();
     out
 }
 
@@ -142,34 +173,76 @@ pub fn keep(workdir: &Path, repo_dir: &Path, ctx: &Ctx, http: &ureq::Agent) -> K
     k
 }
 
-/// Refuse object stores that reach outside the agent's folder.
+/// Where a `.git` file points (`gitdir: <path>`, as a linked worktree's or a submodule's does),
+/// resolved against the folder it's in.
+fn gitdir_of(dot_git: &Path) -> Res<PathBuf> {
+    let text = std::fs::read_to_string(dot_git).map_err(e)?;
+    let to = text
+        .strip_prefix("gitdir:")
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .ok_or(".git is a file that doesn't say `gitdir:`; not read")?;
+    let to = Path::new(to);
+    Ok(if to.is_absolute() {
+        to.to_path_buf()
+    } else {
+        dot_git.parent().unwrap_or(Path::new(".")).join(to)
+    })
+}
+
+/// Whether the folder is a linked worktree (or a submodule): its `.git` a file pointing elsewhere.
+fn linked(repo_dir: &Path) -> bool {
+    std::fs::symlink_metadata(repo_dir.join(".git")).is_ok_and(|m| m.is_file())
+}
+
+/// Refuse object stores that reach outside the agent's folder. A linked worktree's `.git` is a file
+/// naming its git folder, whose `commondir` names the repository it shares objects and refs with:
+/// all of them must be in the agent's folder too.
 fn contained(workdir: &Path, repo_dir: &Path) -> Res<PathBuf> {
     let root = workdir.canonicalize().map_err(e)?;
-    let git = repo_dir.join(".git");
-    let md = std::fs::symlink_metadata(&git).map_err(e)?;
-    if !md.is_dir() {
-        return Err(
-            ".git is a file or symlink (a linked worktree or a pointer elsewhere); not read".into(),
-        );
-    }
-    for f in [
-        "commondir",
-        "objects/info/alternates",
-        "objects/info/http-alternates",
-    ] {
-        if std::fs::symlink_metadata(git.join(f)).is_ok() {
+    let dot_git = repo_dir.join(".git");
+    let md = std::fs::symlink_metadata(&dot_git).map_err(e)?;
+    let inside = |p: &Path, what: &str| -> Res<PathBuf> {
+        let c = p.canonicalize().map_err(e)?;
+        if c.starts_with(&root) {
+            Ok(c)
+        } else {
+            Err(format!(
+                "{what} resolves outside the agent's folder; not read"
+            ))
+        }
+    };
+    let (git, common) = if md.is_dir() {
+        if std::fs::symlink_metadata(dot_git.join("commondir")).is_ok() {
+            return Err(
+                ".git/commondir exists: its objects could come from outside the agent's folder; not read"
+                    .into(),
+            );
+        }
+        (dot_git.clone(), dot_git.clone())
+    } else if md.is_file() {
+        let git = inside(&gitdir_of(&dot_git)?, "the git folder its .git names")?;
+        let common = match std::fs::read_to_string(git.join("commondir")) {
+            Ok(c) => inside(&git.join(c.trim()), "its commondir")?,
+            Err(_) => git.clone(),
+        };
+        (git, common)
+    } else {
+        return Err(".git is a symlink; not read".into());
+    };
+    for f in ["objects/info/alternates", "objects/info/http-alternates"] {
+        if std::fs::symlink_metadata(common.join(f)).is_ok() {
             return Err(format!(
                 ".git/{f} exists: its objects could come from outside the agent's folder; not read"
             ));
         }
     }
-    for d in ["objects", "refs", "."] {
-        let p = git.join(d).canonicalize().map_err(e)?;
-        if !p.starts_with(&root) {
-            return Err(format!(
-                ".git/{d} resolves outside the agent's folder; not read"
-            ));
-        }
+    for (p, d) in [
+        (common.join("objects"), "objects"),
+        (common.join("refs"), "refs"),
+        (git.clone(), "."),
+    ] {
+        inside(&p, &format!(".git/{d}"))?;
     }
     Ok(git)
 }
@@ -230,7 +303,18 @@ fn keep_inner(
     k.url = Some(url.clone());
     k.result = "failed";
 
-    let advertised = advertise(http, &url, ctx)?;
+    let advertised = match advertise(http, &url, ctx) {
+        Ok(a) => a,
+        // Not this agent's to write (read only in its grant, or not at all): its work stays on
+        // disk, and a person can save it by hand. githost's refusal is the authority.
+        Err((Some(403 | 404), why)) => {
+            k.result = "skipped";
+            return Err(format!(
+                "githost won't take a push to {url} from this agent ({why}): its work there is left on disk, for a person to save"
+            ));
+        }
+        Err((_, why)) => return Err(format!("githost refused reading {url}'s refs: {why}")),
+    };
     let haves: Vec<ObjectId> = advertised
         .iter()
         .map(|(_, o)| *o)
@@ -315,7 +399,21 @@ fn keep_inner(
     }
 
     // The worktree as it was.
-    let snap = snapshot(&repo, repo_dir, ctx.limits, &mut k.notes)?;
+    // The runner's own folder in the agent's (session_env's XDG folders) is never the agent's work,
+    // though it often sits in the clone: git ignores it through the session's global config,
+    // which this isolated read doesn't see.
+    let runners = workdir
+        .join(RUNNERS_OWN)
+        .strip_prefix(repo_dir)
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+    let snap = snapshot(
+        &repo,
+        repo_dir,
+        runners.as_deref(),
+        ctx.limits,
+        &mut k.notes,
+    )?;
     let mut snap_objs = Vec::new();
     let snap_tree = build_tree(&snap, "", &mut snap_objs)?;
     let head_tree = head.and_then(|h| tree_of(&repo, &h));
@@ -381,11 +479,31 @@ fn keep_inner(
         id
     };
 
-    let refname = format!("refs/heads/{}", ctx.branch);
+    // A linked worktree shares its repository's remote, and so would its ended branch: it gets
+    // one of its own, named for its folder.
+    let branch = if linked(repo_dir) {
+        let name: String = repo_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        format!("{}-{}", ctx.branch, name.trim_matches('-'))
+    } else {
+        ctx.branch.to_string()
+    };
+    let refname = format!("refs/heads/{branch}");
     let p = pack(&objects)?;
     push(http, &url, ctx, &refname, target, &p)?;
     k.result = "kept";
-    k.ref_name = Some(ctx.branch.to_string());
+    k.ref_name = Some(branch);
     k.sha = Some(target.to_string());
     Ok(())
 }
@@ -438,17 +556,50 @@ fn pkt_lines(mut b: &[u8]) -> Res<Vec<Vec<u8>>> {
 }
 
 /// githost's refs for the repository: (name, id), as receive-pack advertises them.
-fn advertise(http: &ureq::Agent, url: &str, ctx: &Ctx) -> Res<Vec<(String, ObjectId)>> {
+/// What githost answered, or why not: a refusal keeps its status and the first line of its reason
+/// ("stopped", "not in the grant"), which a bare status hides.
+type Response = ureq::http::Response<ureq::Body>;
+/// A refusal: githost's status when it answered one, and why.
+type Refused = (Option<u16>, String);
+fn answered(r: Result<Response, ureq::Error>) -> Result<Response, Refused> {
+    let mut r = match r {
+        Ok(r) => r,
+        Err(ureq::Error::StatusCode(s)) => return Err((Some(s), format!("http status {s}"))),
+        Err(x) => return Err((None, x.to_string())),
+    };
+    let status = r.status().as_u16();
+    if status < 400 {
+        return Ok(r);
+    }
+    let body = r.body_mut().read_to_string().unwrap_or_default();
+    let why: String = body
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect();
+    Err((
+        Some(status),
+        if why.is_empty() {
+            format!("http status {status}")
+        } else {
+            format!("http status {status}: {why}")
+        },
+    ))
+}
+
+fn advertise(http: &ureq::Agent, url: &str, ctx: &Ctx) -> Result<Vec<(String, ObjectId)>, Refused> {
     let u = format!("{url}/info/refs?service=git-receive-pack");
-    let mut r = http
-        .get(&u)
-        .header("Authorization", basic(ctx))
-        .call()
-        .map_err(|x| format!("githost refused reading {url}'s refs: {x}"))?;
+    let mut r = answered(http.get(&u).header("Authorization", basic(ctx)).call())?;
     let mut body = Vec::new();
-    r.body_mut().as_reader().read_to_end(&mut body).map_err(e)?;
+    r.body_mut()
+        .as_reader()
+        .read_to_end(&mut body)
+        .map_err(|x| (None, x.to_string()))?;
     let mut out = Vec::new();
-    for l in pkt_lines(&body)? {
+    for l in pkt_lines(&body).map_err(|x| (None, x))? {
         if l.starts_with(b"#") || l.len() < 40 {
             continue;
         }
@@ -482,12 +633,13 @@ fn push(
     );
     body.extend_from_slice(b"0000");
     body.extend_from_slice(pack);
-    let mut r = http
-        .post(format!("{url}/git-receive-pack"))
-        .header("Authorization", basic(ctx))
-        .header("Content-Type", "application/x-git-receive-pack-request")
-        .send(&body[..])
-        .map_err(|x| format!("githost refused the push to {url}: {x}"))?;
+    let mut r = answered(
+        http.post(format!("{url}/git-receive-pack"))
+            .header("Authorization", basic(ctx))
+            .header("Content-Type", "application/x-git-receive-pack-request")
+            .send(&body[..]),
+    )
+    .map_err(|(_, why)| format!("githost refused the push to {url}: {why}"))?;
     let mut out = Vec::new();
     r.body_mut().as_reader().read_to_end(&mut out).map_err(e)?;
     let lines = pkt_lines(&out)?;
@@ -637,9 +789,13 @@ struct Snap {
 
 /// Read the worktree: tracked paths from the index, plus untracked paths that aren't ignored.
 /// Symlinks are recorded as links, never followed; nested repositories are left out.
+/// The runner's folder inside each agent's folder: see session_env.
+pub const RUNNERS_OWN: &str = ".xdg";
+
 fn snapshot(
     repo: &gix::Repository,
     root: &Path,
+    runners: Option<&str>,
     lim: Limits,
     notes: &mut Vec<String>,
 ) -> Res<Snap> {
@@ -741,7 +897,7 @@ fn snapshot(
             };
             let Ok(ft) = ent.file_type() else { continue };
             if ft.is_dir() {
-                if gitlinks.contains_key(&rel) {
+                if gitlinks.contains_key(&rel) || runners == Some(rel.as_str()) {
                     continue;
                 }
                 let excluded = excludes

@@ -5,6 +5,9 @@
 // fork). Refs past the snapshot's first page come by `forks/copy-refs`, one page a step; a step
 // that meets a pack the fork doesn't list yet borrows it first, so every ref it writes has its
 // objects. No R2 object is copied.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import { isAgentId } from "@githost/directory/read";
 import type { Principal } from "@githost/lib/claims";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
@@ -12,6 +15,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
 import { storageKey } from "../git/git-fetch.ts";
+import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
@@ -19,6 +23,7 @@ import * as PullsOps from "../pulls/pulls-ops.ts";
 import { MAX_TRACKING } from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
+import { recorded } from "../repo/acting.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { allows, can, canAsCaller, canStill, subjectOf } from "../repo/can.ts";
@@ -81,6 +86,8 @@ function lent(sql: SqlStorage): Forks.Pack[] {
     objects: p.objects,
     bytes: p.bytes,
     duplicates: p.duplicates,
+    // A hidden pack holds what the fork has no root for: lent, it's never streamed.
+    stray: p.stray !== undefined || p.hidden,
   }));
 }
 
@@ -95,7 +102,14 @@ async function snapshot(
   req: Forks.SnapshotRequest,
   now: number,
 ): Promise<Forks.Snapshot> {
-  await can(access, "contents:read");
+  const answer = await can(access, "contents:read");
+  // A fork is recorded here, as its maker's: not a visitor's to do.
+  if (answer.visitor === true)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "this credential doesn't include the repository to fork",
+    });
   const { context } = access;
   if (req.fork.repoId === context.entity.repoId)
     return invalid("parent", "a repository can't fork itself");
@@ -126,6 +140,7 @@ async function snapshot(
         },
       },
       now,
+      { act: ActsSql.put(context.sql, answer.act) },
     );
     const page: Forks.RefsPage = req.defaultBranchOnly
       ? defaultOnly(context.sql, entity.defaultBranch)
@@ -233,7 +248,13 @@ async function lend(
       await canAsCaller(access, loan.caller, "contents:read");
     else await canStill(access, loan.reader, "contents:read");
   } catch (e) {
-    if (e instanceof HttpError && (e.status === 403 || e.status === 404))
+    // An agent whose grant has expired since it opened the pull (401) is an author who can't read it, said of the pull: whoever asks isn't the one to sign in again.
+    if (
+      e instanceof HttpError &&
+      (e.status === 403 ||
+        e.status === 404 ||
+        (e.status === 401 && loan.caller === null))
+    )
       throw new HttpError({
         status: 403,
         type: "unreadable",
@@ -279,7 +300,7 @@ async function borrowedFor(
       context,
       pull.headRepoId,
       null,
-      { accountId: issue.authorId, ownerId: issue.authorOwnerId },
+      ActsSql.select(context.sql, PullsSql.selectAct(context.sql, number)),
       null,
     )
   ).keys;
@@ -296,7 +317,7 @@ async function headKeys(
   context: Repo.Context,
   headRepoId: number,
   track: string | null,
-  reader: Repo.Actor,
+  reader: Acts.Def,
   caller: Principal | null,
 ): Promise<Forks.Lent> {
   const networkId = ForksSql.selectNetwork(context.sql);
@@ -324,22 +345,36 @@ async function headKeys(
   return keys;
 }
 
-/** Packs not listed yet: the fork's borrowed rows (no cut; a repack plans only its own). */
+/**
+ * The lender's live packs (`packs`: all of them, as it lists them), those not listed yet: the
+ * borrower's rows for them (no cut; a repack plans only its own). Each was counted against the
+ * lender's, so a pack the borrower lists that the lender doesn't (its own push, or one the lender
+ * has since merged into a pack listed here now) leaves the count open (insertPack).
+ */
 function addPacks(
   sql: SqlStorage,
   packs: readonly Forks.Pack[],
   now: number,
 ): void {
   const listed = new Set(PacksSql.select(sql).map((p) => p.key));
-  for (const p of packs) {
-    if (listed.has(p.key)) continue;
+  const fresh = packs.filter((p) => !listed.has(p.key));
+  const against = packs.map((p) => p.key);
+  for (const { key, objects, bytes, duplicates, stray } of fresh)
     PacksSql.insert(
       sql,
-      { ...p, agent: "fork", cut: null, merged: null },
-      null,
+      {
+        key,
+        objects,
+        bytes,
+        agent: "fork",
+        cut: null,
+        merged: null,
+        stray: stray ? [PacksSql.UNKNOWN_TIP] : [],
+      },
+      { kind: "counted", duplicates, against },
       now,
     );
-  }
+  if (fresh.length > 0) JobsOps.noteInsert(sql, now);
 }
 
 /** Write the copied refs: each a create, so a ref the fork has already (pushed since) is left as it is. */
@@ -370,7 +405,6 @@ const forkWrite = (act: Acts.Def): Refs.Write => ({
   act,
   reason: "fork",
   session: null,
-  chain: [],
 });
 
 /**
@@ -447,8 +481,9 @@ async function listForks(
   access: Repo.ContextAccess,
   cursor: string | null,
   perPage: number,
+  skip: number,
 ): Promise<Forks.List> {
-  await allows(access, "contents:read");
+  const viewer = await allows(access, "contents:read");
   let before: ForksSql.Cursor | null = null;
   if (cursor !== null) {
     const parsed = ForksSql.parseCursor(cursor);
@@ -462,9 +497,10 @@ async function listForks(
   }
   return ForksSql.selectForks(
     access.context.sql,
-    subjectOf(access).accountId,
+    viewer.accountId,
     before,
     Math.min(Math.max(perPage, 1), Forks.MAX_FORKS_PAGE),
+    skip,
   );
 }
 
@@ -477,7 +513,8 @@ interface ForksSyncOutgoingMessage {
   readonly before: Repo.Oid;
   readonly after: Repo.Oid;
   readonly forced: boolean;
-  readonly by: Repo.Actor | null;
+  /** Who moved it (acts). */
+  readonly act: Acts.Id;
   /** The last base told: the step resumes after it. */
   readonly cursor: number;
 }
@@ -495,14 +532,14 @@ function headPushed(
     readonly after: Repo.Oid;
     readonly forced: boolean;
   },
-  by: Repo.Actor | null,
+  act: Acts.Def,
 ): void {
   if (push.after === ZERO_OID || !ForksSql.hasOutgoing(sql, ref)) return;
   const message: ForksSyncOutgoingMessage = {
     type: "forks/sync-outgoing",
     ref,
     ...push,
-    by,
+    act: ActsSql.put(sql, act),
     cursor: 0,
   };
   QueueSql.enqueue(sql, message, { priority: Queue.PRIORITY_BACKGROUND });
@@ -536,7 +573,7 @@ async function syncOutgoingStep(
       before: message.before,
       after: message.after,
       forced: message.forced,
-      by: message.by,
+      act,
     });
     if (answer === "gone" || answer.open === 0) done.push(base);
   }
@@ -586,15 +623,42 @@ function synchronized(
 }
 
 /** A head repository's push, which this base's pulls from it follow (forks/follow). */
-interface ForksFollowMessage extends Forks.Synchronized {
+interface ForksFollowMessage extends Omit<Forks.Synchronized, "act"> {
   readonly type: "forks/follow";
+  /** Who pushed it there (acts). */
+  readonly act: Acts.Id;
+}
+
+/**
+ * Whose role a head repository's pusher has here, where not its own: this repository's own Tenant
+ * says (1 call), since a role in the fork is nobody's role here. Not asked for a person, or for an
+ * agent a person made: each counts as itself. Without the agent's home, so nothing is asked of its
+ * grant: it may have been revoked since it pushed, and its push still counts.
+ */
+async function pusherRoleFrom(
+  context: Repo.Context,
+  { accountId, chain }: Acts.Def,
+): Promise<Acts.RoleFrom | null> {
+  const maker = chain[0];
+  if (accountId === null || maker === undefined || !isAgentId(maker))
+    return null;
+  const answer = await context.ports.tenant.role(context.entity.tenantId, {
+    repoId: context.entity.repoId,
+    accountId,
+    chain,
+    homeId: null,
+  });
+  return answer.countsAs;
 }
 
 /**
  * forks/follow, in a base: the open pulls headed at `m.ref` in `m.head` follow its push
  * (MergeQueueOps.pushedHead, as a push here does, as whoever pushed), each only while its author
  * reads the head now (the head's forks/readers, ≤ 2 calls: MAX_TRACKING authors, MAX_READERS a
- * call). Someone who opened a pull from a repository they could read then, and can't now, gets
+ * call), as whom its Tenant says the pusher counts (≤ 1 more),
+ * and only while the head's branch is still at `m.after`: a step retried after a later
+ * push, or run after it, would move the pulls back to an older head (main's syncForkPulls skipped
+ * a sync once the branch had moved again). The later push's own step carries them. Someone who opened a pull from a repository they could read then, and can't now, gets
  * none of its later commits (hardening M1). A failed call throws, and the queue retries the step.
  */
 async function followStep(
@@ -625,10 +689,13 @@ async function followStep(
     const answer = await context.ports.forks.readers(
       m.head,
       asked.slice(i, i + Forks.MAX_READERS),
+      m.ref,
     );
     // A head deleted since: its head-gone marks the pulls.
     if (answer === "gone") return;
-    for (const id of answer) reading.add(id);
+    // Moved again since this push: the later push's step carries the pulls.
+    if (answer.tip !== m.after) return;
+    for (const id of answer.readers) reading.add(id);
   }
   const follows = new Set(
     numbers.filter((n) => {
@@ -637,13 +704,21 @@ async function followStep(
     }),
   );
   if (follows.size === 0) return;
+  const pushed = ActsSql.select(context.sql, m.act);
+  // It held no role here to push with: the one it had was the head repository's.
+  const act: Acts.Def = {
+    ...pushed,
+    role: null,
+    roleFrom: await pusherRoleFrom(context, pushed),
+  };
+  const actor = Acts.actorOf(act);
   context.storage.transactionSync(() =>
     MergeQueueOps.pushedHead(
       { context, claims: undefined, iss: undefined },
       MergeQueuePath.domainPath,
       actor === null
         ? null
-        : { actor: m.by, role: null, relation: "contributor", chain: [] },
+        : recorded({ actor, act, role: null, relation: "contributor" }),
       {
         branch: m.ref,
         before: m.before,
@@ -661,10 +736,12 @@ async function followStep(
 /**
  * POST /forks/readers, in a head: of `readers`, those who read this repository now. Everyone for
  * a public one; the owner and the owner's agents; else whoever the Tenant answers a role for (1).
+ * With `branch`, its tip here now too (null when it's gone).
  */
 async function readersOf(
   context: Repo.Context,
   readers: readonly Repo.Actor[],
+  branch?: string,
 ): Promise<Forks.ReadersAnswer> {
   const repo = context.entity;
   if (repo.state !== "live")
@@ -673,8 +750,14 @@ async function readersOf(
       type: "not-found",
       message: "Not Found",
     });
+  const tip =
+    branch === undefined
+      ? {}
+      : {
+          tip: RefsSql.select(context.sql, "refs/heads/" + branch)?.oid ?? null,
+        };
   if (repo.visibility === "public")
-    return { readers: readers.map((r) => r.accountId) };
+    return { readers: readers.map((r) => r.accountId), ...tip };
   const owned = (r: Repo.Actor): boolean =>
     r.accountId === repo.ownerId || r.ownerId === repo.ownerId;
   const rest = readers.filter((r) => !owned(r)).map((r) => r.accountId);
@@ -694,6 +777,7 @@ async function readersOf(
     readers: readers
       .filter((r) => owned(r) || roled.has(r.accountId))
       .map((r) => r.accountId),
+    ...tip,
   };
 }
 
@@ -724,6 +808,15 @@ function deleting(context: Repo.Context): void {
 }
 
 /**
+ * Whether this deleted repository is still telling the bases its branches head pulls in
+ * (forks/head-gone, held or not): its purge keeps its packs, and its storage, until it's done or
+ * dropped. A head-gone that throws holds only its own lane, so the purge looks.
+ */
+function telling(context: Repo.Context): boolean {
+  return QueueSql.pending(context.sql, "forks/head-gone");
+}
+
+/**
  * The packs a base keeps of a deleted head (a public one's listed there, a private one's adopted from): this repository's listed packs but the base's own, or
  * none past MAX_LENT_PACKS (a deleted repository never repacks; its pulls then lose their heads at
  * its purge, as before).
@@ -739,12 +832,15 @@ function keptBy(sql: SqlStorage, base: number): Forks.Pack[] {
       objects: p.objects,
       bytes: p.bytes,
       duplicates: p.duplicates,
+      stray: p.stray !== undefined || p.hidden,
     }));
 }
 
 /**
  * One step of forks/head-gone, for one base: it lists this repository's packs and marks its pulls
- * from here (1); then the ledger records its borrow (≤1), so this repository's purge leaves them.
+ * from here (1); then the ledger records its borrow (≤1), so this repository's purge leaves them. A
+ * private head's are the base's to borrow (forks/adopt's first step), since it gives them back too:
+ * borrowed from here, one could reach the ledger after its release and stay for good.
  * Told first, so a base that's gone borrows nothing; a lost step runs again whole, each part
  * idempotent, and the purge waits the restore window. A base with more pulls to mark is asked
  * again. 2 subrequests.
@@ -758,7 +854,7 @@ async function headGoneStep(
   const networkId = ForksSql.selectNetwork(context.sql);
   // The base lists a public head's packs, which show no one anything they couldn't read. A private
   // one's hold whatever else it kept (rev-git F2): the base only adopts from them what each pull's
-  // head reaches beyond it (forks/adopt), and the ledger holds them for it until then.
+  // head reaches beyond it (forks/adopt), and borrows them in the ledger until then.
   const packs = networkId === undefined ? [] : keptBy(context.sql, base);
   const answer = await context.ports.forks.headGone(
     base,
@@ -766,7 +862,12 @@ async function headGoneStep(
     packs,
     context.entity.visibility === "public",
   );
-  if (answer !== "gone" && networkId !== undefined && packs.length > 0)
+  if (
+    answer !== "gone" &&
+    networkId !== undefined &&
+    packs.length > 0 &&
+    context.entity.visibility === "public"
+  )
     await context.ports.forks.borrow(
       networkId,
       base,
@@ -788,7 +889,7 @@ async function headGoneStep(
 
 /**
  * POST /forks/head-gone, in a base: repository `head` was deleted. Its `packs` are listed here
- * (the head borrows them for this repository next), and its pulls here are marked head-gone, ≤
+ * (the head borrows a public one's for this repository next), and its pulls here are marked head-gone, ≤
  * HEAD_GONE_STEP a call (`more` when others remain). No subrequest.
  */
 function headGone(
@@ -833,6 +934,7 @@ export {
   borrowedFor,
   copyRefsStep,
   deleting,
+  telling,
   followStep,
   headGone,
   headGoneStep,

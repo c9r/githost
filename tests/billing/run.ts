@@ -13,10 +13,13 @@
 //   GET /v1/subscriptions/:id from the state each test sets (the fixture's shape, the test's
 //   values), the way real Stripe holds a subscription's current state. Every other call goes to
 //   stripe-mock and comes back as it answered. It records every request for the checks.
-// - A serve with GITHOST_PLANS and GITHOST_STRIPE_* (scripts/serve.ts), STRIPE_API_BASE at the proxy.
+// - A serve with GITHOST_PLANS and GITHOST_STRIPE_* (scripts/serve-system.ts), STRIPE_API_BASE at the proxy.
 //
-// The webhook fixtures are signed here with node:crypto, independently of the gateway's WebCrypto
+// The webhook fixtures are signed here with node:crypto, independently of auth's WebCrypto
 // verifier, exactly as Stripe documents: HMAC-SHA256 of `${t}.${body}` with the whsec secret.
+// Billing is a person's, on its pages (./pages.ts): the checks read the Billing page and press its
+// buttons as signed-in people do. Who is refused at the service itself (another person, an agent)
+// is apps/auth/test/workerd/billing.test.ts's.
 // Node built-ins only. Exit 0 iff every check passes.
 import { spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
@@ -29,6 +32,19 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
+import {
+  claimFirstAdminSession,
+  claimIdp,
+  signInByLink,
+} from "../signin/claim.ts";
+import {
+  page,
+  pressBilling,
+  viewBilling,
+  type Answer,
+  type Person,
+  type View,
+} from "./pages.ts";
 import { toolPath } from "./fetch-pinned.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -76,32 +92,14 @@ interface Sub {
   created?: number | undefined;
   periodEnd?: number | undefined;
 }
-interface User {
-  login: string;
-  token: string;
-  id: number;
-}
 interface Notice {
   subject: { title: string };
   repository: unknown;
 }
 interface Json {
-  name: string;
-  token: string;
   id: number;
-  session: string;
   url: string;
   outcome: string;
-  plan: string;
-  hasCustomer: boolean;
-  /** Null until there's a subscription. */
-  subscription: {
-    status: string;
-    plan: string;
-    currentPeriodEnd: number;
-  } | null;
-  paymentFailedAt: number | null;
-  plans: { name: string; purchasable: boolean }[];
 }
 interface MockJson {
   id: string;
@@ -137,6 +135,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 // ---- configuration ----
 
 const TOKEN = randomBytes(16).toString("hex");
+const CLAIM = randomBytes(24).toString("hex");
 const WHSEC = `whsec_${randomBytes(24).toString("base64url")}`;
 const SECRET_KEY = "sk_test_51GithostBillingTests000000000000";
 const PRICE_PAID = "price_githost_paid";
@@ -342,9 +341,17 @@ const PROXY = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
 
 const PORT = await servePort();
 const BASE = `http://127.0.0.1:${PORT}`;
+const idp = await claimIdp(BASE, [
+  "ada",
+  "alice",
+  "bob",
+  "carol",
+  "dave",
+  "erin",
+]);
 {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], {
+  const child = spawn("pnpm", ["serve:system"], {
     cwd: root,
     env: {
       ...process.env,
@@ -354,6 +361,8 @@ const BASE = `http://127.0.0.1:${PORT}`;
       GITHOST_STRIPE_SECRET_KEY: SECRET_KEY,
       GITHOST_STRIPE_WEBHOOK_SECRET: WHSEC,
       GITHOST_STRIPE_API_BASE: PROXY,
+      ADMIN_CLAIM: CLAIM,
+      ...idp.env,
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
@@ -408,17 +417,27 @@ async function http(
   return { status: res.status, json: json as Json, text, headers: res.headers };
 }
 type HttpResult = Awaited<ReturnType<typeof http>>;
-const admin = `Bearer ${TOKEN}`;
 const bearer = (t: string) => `Bearer ${t}`;
 const R = Date.now().toString(36);
 
-async function mkUser(name: string): Promise<User> {
-  const r = await http("POST", "/api/users", {
+// ada claims the instance, and hands each person in: an account, then a one-time sign-in link.
+// All on her signed-in session: a sign-in link is never made on a token.
+const admin = bearer(
+  (await claimFirstAdminSession(BASE, CLAIM, "ada")).session,
+);
+async function mkUser(login: string): Promise<Person> {
+  const made = await http("POST", "/api/v3/admin/users", {
     auth: admin,
-    body: { login: `${name}-${R}` },
+    body: { login },
   });
-  expect(r.status === 201, `create user ${name}: ${r.status} ${r.text}`);
-  return { login: r.json.name, token: r.json.token, id: r.json.id };
+  expect(made.status === 201, `create ${login}: ${made.status} ${made.text}`);
+  const link = await http("POST", "/api/admin/signin/links", {
+    auth: admin,
+    body: { login },
+  });
+  expect(link.status === 201, `link ${login}: ${link.status} ${link.text}`);
+  const signedIn = await signInByLink(BASE, link.json.url, login, login);
+  return { login, id: made.json.id, ...signedIn };
 }
 
 // ---- webhook fixtures, signed as Stripe signs them ----
@@ -448,7 +467,7 @@ function event(
 const subObject = (
   id: string,
   customer: string | null,
-  account: User,
+  account: Person,
   status: string,
   price: string,
   extra: Record<string, unknown> = {},
@@ -476,6 +495,7 @@ const subObject = (
   ...extra,
 });
 
+let deliveries = 0;
 async function deliver(
   ev: unknown,
   {
@@ -485,41 +505,65 @@ async function deliver(
   }: { signature?: string; t?: number; raw?: string } = {},
 ) {
   const payload = raw ?? JSON.stringify(ev);
-  return http("POST", "/api/billing/webhook", {
+  return http("POST", "/billing/webhook", {
     raw: payload,
     headers: {
+      // An address of its own: the webhook takes 60 deliveries a minute from one address, and
+      // answers 429 past that, which Stripe retries.
+      "cf-connecting-ip": `198.51.100.${(++deliveries % 250) + 1}`,
       "content-type": "application/json",
       "stripe-signature": signature ?? sign(payload, t),
     },
   });
 }
 
-/** The account's billing view, as its owner sees it. */
-const viewOf = (who: User, login = who.login) =>
-  http("GET", `/api/billing/accounts/${login}`, { auth: bearer(who.token) });
+/** The account's billing, as its owner sees it: the person's own, or `org`'s. */
+const viewOf = (who: Person, org: string | null = null) =>
+  viewBilling(BASE, who, org);
 
-/** Wait for the account's queue to apply: poll its view until `pred` holds. */
+/** Wait for the account's queue to apply: read its page until `pred` holds. */
 async function until(
-  who: User,
-  pred: (v: Json) => boolean,
+  who: Person,
+  pred: (v: View) => boolean,
   what: string,
-  login = who.login,
+  org: string | null = null,
   ms = 15_000,
-): Promise<Json> {
+): Promise<View> {
   const t0 = Date.now();
-  let last: Json | null = null;
+  let last: View | null = null;
   while (Date.now() - t0 < ms) {
-    const r = await viewOf(who, login);
-    last = r.json;
-    if (r.status === 200 && pred(r.json)) return r.json;
+    last = await viewOf(who, org);
+    if (last.status === 200 && pred(last)) return last;
     await sleep(150);
   }
-  throw new Error(`${what}: timed out; last view ${JSON.stringify(last)}`);
+  throw new Error(
+    `${what}: timed out; last view ${JSON.stringify({ ...last, text: undefined })}`,
+  );
+}
+
+/** Upgrade to `plan`: the browser is sent to Checkout. */
+async function checkout(
+  who: Person,
+  plan: string,
+  org: string | null = null,
+): Promise<void> {
+  const r = await pressBilling(BASE, who, plan, org);
+  eq(r.status, 303, "upgrade redirects");
+  expect(
+    r.location.startsWith("https://checkout.stripe.com/"),
+    `to Checkout: ${r.location}`,
+  );
+}
+
+/** The page came back saying why it wasn't done, in words matching `why`. */
+function refused(r: Answer, why: RegExp, what: string): void {
+  const said = new URL(r.location, BASE).searchParams.get("failed") ?? "";
+  expect(r.status === 303 && why.test(said), `${what}: ${r.status} ${said}`);
 }
 
 /** The account's inbox notices (GET /api/v3/user/notices), once `pred` holds. */
 async function noticesOf(
-  who: User,
+  who: Person,
   pred: (n: Notice[]) => boolean,
   what: string,
   ms = 15_000,
@@ -553,62 +597,47 @@ const alice = await mkUser("alice");
 const bob = await mkUser("bob");
 const carol = await mkUser("carol");
 let aliceCustomer: string | null = null;
+let orgId = 0;
 
 await check(
-  "billing view: the configured plans, the default plan, no customer yet",
+  "billing page: the plans to buy with their prices, the default plan, no customer yet",
   async () => {
-    const r = await viewOf(alice);
-    eq(r.status, 200, "status");
-    eq(r.json.plan, "free", "plan");
-    eq(r.json.hasCustomer, false, "hasCustomer");
-    eq(r.json.subscription, null, "subscription");
+    const v = await viewOf(alice);
     eq(
-      r.json.plans.map((p) => [p.name, p.purchasable]),
-      [
-        ["free", false],
-        ["paid", true],
-        ["team", true],
-      ],
-      "plans",
+      [v.status, v.plan, v.hasCustomer, v.pays, v.ended, v.offers],
+      [200, "free", false, null, null, ["Paid", "Team"]],
+      "view",
     );
+    expect(v.text.includes("$10 a month"), "the price before the button");
   },
 );
 
 await check(
   "checkout: a person upgrades; githost records a customer, then a subscription-mode Checkout Session naming the account",
   async () => {
-    const r = await http(
-      "POST",
-      `/api/billing/accounts/${alice.login}/checkout`,
-      { auth: bearer(alice.token), body: { plan: "paid" } },
-    );
-    eq(r.status, 201, `status (${r.text})`);
-    expect(
-      /^https:\/\/checkout\.stripe\.com\//.test(r.json.url),
-      `url ${r.json.url}`,
-    );
+    await checkout(alice, "paid");
     const c = lastCall("POST", "/v1/customers");
     expect(
       c !== undefined && c.mockStatus === 200,
       "stripe-mock accepted the customer",
     );
     eq(
-      c.form["metadata[githost_account]"],
-      alice.login,
-      "customer metadata account",
+      [
+        c.form["metadata[githost_account]"],
+        c.form["metadata[githost_account_id]"],
+        c.headers["idempotency-key"],
+        c.headers["stripe-version"],
+        c.headers.authorization,
+      ],
+      [
+        alice.login,
+        String(alice.id),
+        `githost-customer-${alice.id}`,
+        "2026-11-18.endive",
+        `Bearer ${SECRET_KEY}`,
+      ],
+      "the customer",
     );
-    eq(
-      c.form["metadata[githost_account_id]"],
-      String(alice.id),
-      "customer metadata account id",
-    );
-    eq(
-      c.headers["idempotency-key"],
-      `githost-customer-${alice.id}`,
-      "idempotency key",
-    );
-    eq(c.headers["stripe-version"], "2026-11-18.endive", "Stripe-Version");
-    eq(c.headers.authorization, `Bearer ${SECRET_KEY}`, "authorization");
     const s = lastCall("POST", "/v1/checkout/sessions");
     expect(
       s !== undefined && s.mockStatus === 200,
@@ -628,28 +657,22 @@ await check(
         s.form.client_reference_id,
         s.form["subscription_data[metadata][githost_account]"],
         s.form["subscription_data[metadata][githost_account_id]"],
+        s.form.success_url,
+        s.form.cancel_url,
       ],
       [
         "subscription",
         PRICE_PAID,
         "1",
-        alice.login,
+        String(alice.id),
         alice.login,
         String(alice.id),
+        `${BASE}/settings/billing?checkout=done`,
+        `${BASE}/settings/billing?checkout=canceled`,
       ],
       "session params",
     );
-    eq(
-      s.form.success_url,
-      `${BASE}/settings/billing?checkout=done`,
-      "success_url",
-    );
-    eq(
-      s.form.cancel_url,
-      `${BASE}/settings/billing?checkout=canceled`,
-      "cancel_url",
-    );
-    eq((await viewOf(alice)).json.hasCustomer, true, "hasCustomer after");
+    eq((await viewOf(alice)).hasCustomer, true, "a customer after");
   },
 );
 
@@ -657,19 +680,14 @@ await check(
   "checkout again before paying reuses the recorded customer",
   async () => {
     const before = calls.filter((c) => c.path === "/v1/customers").length;
-    const r = await http(
-      "POST",
-      `/api/billing/accounts/${alice.login}/checkout`,
-      { auth: bearer(alice.token), body: { plan: "team" } },
-    );
-    eq(r.status, 201, `status (${r.text})`);
+    await checkout(alice, "team");
     eq(
       calls.filter((c) => c.path === "/v1/customers").length,
       before,
       "no second customer",
     );
     eq(
-      lastCall("POST", "/v1/checkout/sessions")!.form.customer,
+      lastCall("POST", "/v1/checkout/sessions")?.form.customer,
       aliceCustomer,
       "same customer",
     );
@@ -677,151 +695,87 @@ await check(
 );
 
 await check(
-  "checkout refuses a plan that isn't sold, and an unknown one",
+  "checkout refuses a plan that isn't sold, and an unknown one, saying so",
   async () => {
-    eq(
-      (
-        await http("POST", `/api/billing/accounts/${alice.login}/checkout`, {
-          auth: bearer(alice.token),
-          body: { plan: "free" },
-        })
-      ).status,
-      422,
-      "free",
-    );
-    eq(
-      (
-        await http("POST", `/api/billing/accounts/${alice.login}/checkout`, {
-          auth: bearer(alice.token),
-          body: { plan: "gold" },
-        })
-      ).status,
-      422,
-      "unknown",
-    );
+    const before = calls.length;
+    for (const plan of ["free", "gold"])
+      refused(
+        await pressBilling(BASE, alice, plan),
+        new RegExp(`plan ${plan} can't be bought here`),
+        plan,
+      );
+    eq(calls.length, before, "nothing asked of Stripe");
   },
 );
 
 await check(
-  "only the account's person, or an org's owner: others get 404, agents and anonymous callers are refused",
+  "a visitor has no billing page: nothing reaches Stripe",
   async () => {
-    eq(
-      (
-        await http("POST", `/api/billing/accounts/${alice.login}/checkout`, {
-          auth: bearer(bob.token),
-          body: { plan: "paid" },
-        })
-      ).status,
-      404,
-      "another person",
-    );
-    eq((await viewOf(bob, alice.login)).status, 404, "another person's view");
-    eq(
-      (await http("GET", `/api/billing/accounts/${alice.login}`)).status,
-      401,
-      "anonymous",
-    );
-    const ag = await http("POST", "/api/principals", {
-      auth: admin,
-      body: { name: `agent-${R}`, kind: "agent", owner: alice.login },
-    });
-    expect(ag.status === 201, `agent: ${ag.text}`);
-    eq(
-      (
-        await http("POST", `/api/billing/accounts/${alice.login}/checkout`, {
-          auth: bearer(ag.json.token),
-          body: { plan: "paid" },
-        })
-      ).status,
-      403,
-      "alice's agent",
-    );
-    eq(
-      (
-        await http("GET", `/api/billing/accounts/${ag.json.name}`, {
-          auth: bearer(ag.json.token),
-        })
-      ).status,
-      403,
-      "an agent's own",
-    );
+    const before = calls.length;
+    for (const form of [
+      undefined,
+      { action: "billing-checkout", plan: "paid" },
+    ]) {
+      const r = await page(BASE, null, "/settings/billing", form);
+      expect(
+        r.status !== 200 && !r.location.includes("stripe.com"),
+        `visitor: ${r.status} ${r.location}`,
+      );
+    }
+    eq(calls.length, before, "nothing asked of Stripe");
   },
 );
 
 const org = `org-${R}`;
 await check(
-  "an org: its owner starts Checkout (success returns to the org's billing page); a member can't",
+  "an org: its owner starts Checkout (success returns to the org's settings); a member can't",
   async () => {
-    eq(
-      (
-        await http("POST", "/api/orgs", {
-          auth: bearer(carol.token),
-          body: { login: org },
-        })
-      ).status,
-      201,
-      "create org",
-    );
-    eq(
-      (
-        await http("PUT", `/api/orgs/${org}/members/${bob.login}`, {
-          auth: bearer(carol.token),
-          body: { role: "member" },
-        })
-      ).status < 300,
-      true,
-      "add member",
-    );
-    eq(
-      (
-        await http("POST", `/api/billing/accounts/${org}/checkout`, {
-          auth: bearer(bob.token),
-          body: { plan: "team" },
-        })
-      ).status,
-      404,
-      "member",
-    );
-    const r = await http("POST", `/api/billing/accounts/${org}/checkout`, {
+    const made = await http("POST", "/api/orgs", {
       auth: bearer(carol.token),
-      body: { plan: "team" },
+      body: { login: org },
     });
-    eq(r.status, 201, `owner (${r.text})`);
+    eq(made.status, 201, `create org (${made.text})`);
+    orgId = made.json.id;
+    const added = await http(
+      "PUT",
+      `/api/v3/orgs/${org}/memberships/${bob.login}`,
+      { auth: bearer(carol.token), body: { role: "member" } },
+    );
+    eq(added.status, 200, `invite bob (${added.text})`);
+    const joined = await http("PATCH", `/api/v3/user/memberships/orgs/${org}`, {
+      auth: bearer(bob.token),
+      body: { state: "active" },
+    });
+    eq(joined.status, 200, `bob joins (${joined.text})`);
+    const before = calls.length;
+    eq((await pressBilling(BASE, bob, "team", org)).status, 404, "member");
+    eq(calls.length, before, "a member asks nothing of Stripe");
+    await checkout(carol, "team", org);
     const s = lastCall("POST", "/v1/checkout/sessions");
     eq(
-      s!.form.success_url,
-      `${BASE}/orgs/${org}/settings?checkout=done`,
-      "org success_url",
+      [s?.form.success_url, s?.form.client_reference_id],
+      [`${BASE}/orgs/${org}/settings?checkout=done`, String(orgId)],
+      "the org's session",
     );
-    eq(s!.form.client_reference_id, org, "client_reference_id");
   },
 );
 
 await check(
   "portal: refused before any checkout; a session for the recorded customer after",
   async () => {
-    eq(
-      (
-        await http("POST", `/api/billing/accounts/${bob.login}/portal`, {
-          auth: bearer(bob.token),
-        })
-      ).status,
-      409,
+    refused(
+      await pressBilling(BASE, bob, null),
+      /no billing record yet: upgrade first/,
       "bob, no customer",
     );
-    const r = await http(
-      "POST",
-      `/api/billing/accounts/${alice.login}/portal`,
-      { auth: bearer(alice.token) },
-    );
-    eq(r.status, 201, `status (${r.text})`);
+    const r = await pressBilling(BASE, alice, null);
     expect(
-      /^https:\/\/billing\.stripe\.com\//.test(r.json.url),
-      `url ${r.json.url}`,
+      r.status === 303 && r.location.startsWith("https://billing.stripe.com/"),
+      `to the portal: ${r.status} ${r.location}`,
     );
     const p = lastCall("POST", "/v1/billing_portal/sessions");
     eq(
-      [p!.mockStatus, p!.form.customer, p!.form.return_url],
+      [p?.mockStatus, p?.form.customer, p?.form.return_url],
       [200, aliceCustomer, `${BASE}/settings/billing`],
       "portal params",
     );
@@ -841,13 +795,13 @@ await check(
       customer: aliceCustomer,
       status: "active",
       price: PRICE_PAID,
-      metadata: { githost_account: alice.login },
+      metadata: { githost_account_id: String(alice.id) },
     });
     const payload = JSON.stringify(ev);
     const bad: [string, HttpResult][] = [
       [
         "missing",
-        await http("POST", "/api/billing/webhook", {
+        await http("POST", "/billing/webhook", {
           raw: payload,
           headers: { "content-type": "application/json" },
         }),
@@ -875,7 +829,7 @@ await check(
     ];
     for (const [name, r] of bad) eq(r.status, 400, name);
     await sleep(500);
-    eq((await viewOf(alice)).json.plan, "free", "plan unchanged");
+    eq((await viewOf(alice)).plan, "free", "plan unchanged");
     subs.delete("sub_sig");
   },
 );
@@ -914,7 +868,7 @@ await check(
     const g = await deliver(
       event("customer.subscription.created", {
         ...o,
-        metadata: { githost_account: `nobody-${R}` },
+        metadata: { githost_account_id: "999999" },
       }),
     );
     eq([g.status, g.json.outcome], [200, "ignored"], "no such account");
@@ -925,13 +879,13 @@ await check(
 
 const SUB = `sub_${R}_a`;
 await check(
-  "customer.subscription.created (active) → the paid plan; one subrequest, answered before it's applied",
+  "customer.subscription.created (active) → the paid plan, applied after the answer",
   async () => {
     subs.set(SUB, {
       customer: aliceCustomer,
       status: "active",
       price: PRICE_PAID,
-      metadata: { githost_account: alice.login },
+      metadata: { githost_account_id: String(alice.id) },
     });
     const r = await deliver(
       event(
@@ -940,16 +894,11 @@ await check(
       ),
     );
     eq([r.status, r.json.outcome], [200, "queued"], `answer (${r.text})`);
-    eq(r.headers.get("x-githost-subrequests"), "1", "subrequests");
     const v = await until(alice, (v) => v.plan === "paid", "plan paid");
     eq(
-      [
-        v.subscription?.status,
-        v.subscription?.plan,
-        v.subscription?.currentPeriodEnd,
-      ],
-      ["active", "paid", 1_900_000_000],
-      "subscription",
+      [v.pays, v.renews],
+      ["Paid", new Date(1_900_000_000_000).toISOString().slice(0, 10)],
+      "the page says what's paid, and when it renews",
     );
     const read = lastCall("GET", `/v1/subscriptions/${SUB}`);
     eq(
@@ -987,12 +936,11 @@ await check(
 await check(
   "checkout again while subscribed is refused (change plans in the portal)",
   async () => {
-    const r = await http(
-      "POST",
-      `/api/billing/accounts/${alice.login}/checkout`,
-      { auth: bearer(alice.token), body: { plan: "team" } },
+    refused(
+      await pressBilling(BASE, alice, "team"),
+      /already has a subscription/,
+      "subscribed",
     );
-    eq(r.status, 409, `status (${r.text})`);
   },
 );
 
@@ -1040,13 +988,8 @@ await check(
       "queued",
       "queued",
     );
-    const v = await until(
-      alice,
-      (v) => v.subscription?.status === "past_due",
-      "past_due",
-    );
+    const v = await until(alice, (v) => v.failing, "the failed payment shows");
     eq(v.plan, "team", "plan holds");
-    expect(typeof v.paymentFailedAt === "number", "paymentFailedAt set");
     const n = await noticesOf(
       alice,
       (n) => n.some((t) => /payment for Team failed/.test(t.subject.title)),
@@ -1075,11 +1018,7 @@ await check("unpaid lapses to the free plan, deleting nothing", async () => {
     "queued",
   );
   const v = await until(alice, (v) => v.plan === "free", "plan free");
-  eq(
-    [v.subscription?.status, v.hasCustomer],
-    ["unpaid", true],
-    "the record stays",
-  );
+  eq([v.ended, v.hasCustomer], ["unpaid", true], "the record stays");
   await noticesOf(
     alice,
     (n) =>
@@ -1102,7 +1041,7 @@ await check(
         type: "subscription_details",
         subscription_details: {
           subscription: SUB,
-          metadata: { githost_account: alice.login },
+          metadata: { githost_account_id: String(alice.id) },
         },
       },
     };
@@ -1112,7 +1051,7 @@ await check(
       "queued",
     );
     const v = await until(alice, (v) => v.plan === "team", "plan team");
-    eq(v.paymentFailedAt, null, "failure cleared");
+    eq([v.pays, v.failing], ["Team", false], "failure cleared");
   },
 );
 
@@ -1151,12 +1090,8 @@ await check(
     )
       await sleep(100);
     await sleep(300);
-    const v = (await viewOf(alice)).json;
-    eq(
-      [v.plan, v.subscription?.status],
-      ["free", "canceled"],
-      "still canceled",
-    );
+    const v = await viewOf(alice);
+    eq([v.plan, v.ended], ["free", "canceled"], "still canceled");
   },
 );
 
@@ -1168,7 +1103,7 @@ await check(
       customer: aliceCustomer,
       status: "active",
       price: PRICE_PAID,
-      metadata: { githost_account: alice.login },
+      metadata: { githost_account_id: String(alice.id) },
       created: 1_800_000_000,
     });
     const evs = ["incomplete", "active", "active", "past_due", "active"].map(
@@ -1186,7 +1121,7 @@ await check(
     );
     await until(
       alice,
-      (v) => v.plan === "paid" && v.subscription?.status === "active",
+      (v) => v.plan === "paid" && v.pays === "Paid" && !v.failing,
       "paid, active",
     );
   },
@@ -1195,7 +1130,7 @@ await check(
 await check(
   "wrong customer on the event: refused and recorded (a replay is a duplicate); the plan doesn't move",
   async () => {
-    const before = (await viewOf(alice)).json.plan;
+    const before = (await viewOf(alice)).plan;
     const ev = event(
       "customer.subscription.updated",
       subObject(`sub_${R}_x`, "cus_someone_else", alice, "active", PRICE_TEAM),
@@ -1204,20 +1139,20 @@ await check(
     eq([r.status, r.json.outcome], [200, "refused"], `refused (${r.text})`);
     eq((await deliver(ev)).json.outcome, "duplicate", "replay");
     await sleep(300);
-    eq((await viewOf(alice)).json.plan, before, "plan unchanged");
+    eq((await viewOf(alice)).plan, before, "plan unchanged");
   },
 );
 
 await check(
   "right customer on the event, but Stripe says the subscription is someone else's: refused at the re-read",
   async () => {
-    const before = (await viewOf(alice)).json.plan;
+    const before = (await viewOf(alice)).plan;
     const S3 = `sub_${R}_forged`;
     subs.set(S3, {
       customer: "cus_mallory",
       status: "active",
       price: PRICE_TEAM,
-      metadata: { githost_account: alice.login },
+      metadata: { githost_account_id: String(alice.id) },
     });
     eq(
       (
@@ -1238,25 +1173,56 @@ await check(
     )
       await sleep(100);
     await sleep(300);
-    eq((await viewOf(alice)).json.plan, before, "plan unchanged");
+    eq((await viewOf(alice)).plan, before, "plan unchanged");
   },
 );
 
-await check("metadata naming another account id is refused", async () => {
-  const o = subObject(
-    `sub_${R}_id`,
-    aliceCustomer,
-    alice,
-    "active",
-    PRICE_TEAM,
-  );
-  o.metadata.githost_account_id = "999999";
-  eq(
-    (await deliver(event("customer.subscription.updated", o))).json.outcome,
-    "refused",
-    "refused",
-  );
-});
+await check(
+  "metadata naming another account: refused on the event, and at the re-read when only Stripe's copy names it",
+  async () => {
+    const before = (await viewOf(alice)).plan;
+    const id = `sub_${R}_id`;
+    const o = subObject(id, aliceCustomer, alice, "active", PRICE_TEAM);
+    o.metadata.githost_account_id = String(bob.id);
+    eq(
+      (await deliver(event("customer.subscription.updated", o))).json.outcome,
+      "refused",
+      "the event names bob, whose customer it isn't",
+    );
+    subs.set(id, {
+      customer: aliceCustomer,
+      status: "active",
+      price: PRICE_TEAM,
+      metadata: { githost_account_id: String(bob.id) },
+      created: 1_850_000_000,
+    });
+    eq(
+      (
+        await deliver(
+          event(
+            "customer.subscription.updated",
+            subObject(id, aliceCustomer, alice, "active", PRICE_TEAM),
+          ),
+        )
+      ).json.outcome,
+      "queued",
+      "the event names alice",
+    );
+    for (
+      let i = 0;
+      i < 50 && !calls.some((c) => c.path === `/v1/subscriptions/${id}`);
+      i++
+    )
+      await sleep(100);
+    expect(
+      calls.some((c) => c.path === `/v1/subscriptions/${id}`),
+      "the subscription was re-read",
+    );
+    await sleep(300);
+    eq((await viewOf(alice)).plan, before, "alice's plan unchanged");
+    eq((await viewOf(bob)).plan, "free", "bob's plan unchanged");
+  },
+);
 
 await check(
   "an event for an account that recorded no customer is refused",
@@ -1268,7 +1234,7 @@ await check(
       ),
     );
     eq(r.json.outcome, "refused", `refused (${r.text})`);
-    eq((await viewOf(bob)).json.plan, "free", "bob free");
+    eq((await viewOf(bob)).plan, "free", "bob free");
   },
 );
 
@@ -1280,7 +1246,7 @@ await check(
       .find(
         (c) =>
           c.path === "/v1/checkout/sessions" &&
-          c.form.client_reference_id === org,
+          c.form.client_reference_id === String(orgId),
       );
     const orgCustomer = s!.form.customer;
     expect(
@@ -1292,7 +1258,7 @@ await check(
       customer: orgCustomer,
       status: "active",
       price: PRICE_TEAM,
-      metadata: { githost_account: org },
+      metadata: { githost_account_id: String(orgId) },
     });
     const session = {
       id: "cs_test_org",
@@ -1300,8 +1266,8 @@ await check(
       mode: "subscription",
       customer: orgCustomer,
       subscription: S4,
-      client_reference_id: org,
-      metadata: { githost_account: org },
+      client_reference_id: String(orgId),
+      metadata: { githost_account_id: String(orgId) },
     };
     eq(
       (await deliver(event("checkout.session.completed", session))).json
@@ -1310,7 +1276,7 @@ await check(
       "queued",
     );
     await until(carol, (v) => v.plan === "team", "org plan team", org);
-    eq((await viewOf(carol)).json.plan, "free", "carol's own plan untouched");
+    eq((await viewOf(carol)).plan, "free", "carol's own plan untouched");
   },
 );
 
@@ -1319,23 +1285,14 @@ await check(
   async () => {
     const S5 = `sub_${R}_retry`;
     const dave = await mkUser("dave");
-    eq(
-      (
-        await http("POST", `/api/billing/accounts/${dave.login}/checkout`, {
-          auth: bearer(dave.token),
-          body: { plan: "paid" },
-        })
-      ).status,
-      201,
-      "dave checkout",
-    );
+    await checkout(dave, "paid");
     const cus = lastCall("POST", "/v1/checkout/sessions")!.form.customer;
     expect(cus !== undefined, "dave's checkout session names its customer");
     subs.set(S5, {
       customer: cus,
       status: "active",
       price: PRICE_PAID,
-      metadata: { githost_account: dave.login },
+      metadata: { githost_account_id: String(dave.id) },
     });
     failReads.set(S5, 1);
     const r = await deliver(
@@ -1349,7 +1306,7 @@ await check(
       dave,
       (v) => v.plan === "paid",
       "applied after a retry",
-      dave.login,
+      null,
       30_000,
     );
     eq(
@@ -1362,84 +1319,16 @@ await check(
 
 // -- the pages (apps/web: Settings → Plan, and the org's settings) --
 
-async function signIn(who: User) {
-  const r = await http("POST", "/api/session", {
-    body: { name: who.login, token: who.token },
-  });
-  expect(r.status === 201, `sign in ${who.login}: ${r.status}`);
-  return `githost_session=${r.json.session}`;
-}
-async function page(
-  cookie: string,
-  method: string,
-  path: string,
-  form?: Record<string, string>,
-) {
-  const res = await fetch(`${BASE}${path}`, {
-    method,
-    redirect: "manual",
-    headers: {
-      cookie,
-      origin: BASE,
-      ...(form !== undefined
-        ? { "content-type": "application/x-www-form-urlencoded" }
-        : {}),
-    },
-    body: form !== undefined ? new URLSearchParams(form).toString() : null,
-  });
-  const html = await res.text();
-  // The page's words, without markup (Astro separates interpolations with comments).
-  const text = html
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ");
-  return {
-    status: res.status,
-    location: res.headers.get("location"),
-    html,
-    text,
-  };
-}
-
 await check(
-  "Settings → Plan: a free person sees the plans to buy; Upgrade sends them to Stripe Checkout; Manage billing to the portal",
+  "back from a canceled Checkout, the page says nothing was charged, and offers Manage billing",
   async () => {
     const erin = await mkUser("erin");
-    const c = await signIn(erin);
-    const p = await page(c, "GET", "/settings/billing");
-    eq(p.status, 200, "page");
-    expect(
-      p.text.includes("Upgrade to Paid") &&
-        p.text.includes("Upgrade to Team") &&
-        p.text.includes("$10 a month"),
-      "offers shown, with their prices",
-    );
-    expect(
-      !p.html.includes("Manage billing"),
-      "no portal before a customer exists",
-    );
-    const up = await page(c, "POST", "/settings/billing", {
-      action: "billing-checkout",
-      plan: "paid",
-    });
-    eq(up.status, 303, "upgrade redirects");
-    expect(
-      /^https:\/\/checkout\.stripe\.com\//.test(up.location ?? ""),
-      `to Checkout: ${up.location}`,
-    );
-    const after = await page(c, "GET", "/settings/billing?checkout=canceled");
+    await checkout(erin, "paid");
+    const after = await page(BASE, erin, "/settings/billing?checkout=canceled");
     expect(
       after.text.includes("Manage billing") &&
         after.text.includes("nothing was charged"),
       "back from a canceled Checkout",
-    );
-    const portal = await page(c, "POST", "/settings/billing", {
-      action: "billing-portal",
-    });
-    expect(
-      portal.status === 303 &&
-        /^https:\/\/billing\.stripe\.com\//.test(portal.location ?? ""),
-      `to the portal: ${portal.status} ${portal.location}`,
     );
   },
 );
@@ -1447,12 +1336,9 @@ await check(
 await check(
   "the org's settings: its owner sees what the org pays for, with Manage billing",
   async () => {
-    const p = await page(await signIn(carol), "GET", `/orgs/${org}/settings`);
-    expect(
-      p.text.includes("This organization pays for Team through Stripe") &&
-        p.text.includes("Manage billing"),
-      "org billing box",
-    );
+    const v = await viewOf(carol, org);
+    eq([v.pays, v.hasCustomer], ["Team", true], "org billing");
+    expect(v.text.includes("This organization pays for"), "speaks of the org");
   },
 );
 
@@ -1481,4 +1367,5 @@ if (process.env.BILLING_HOLD === "1") {
   );
   await new Promise(() => {});
 }
+await idp.close();
 process.exit(failures > 0 ? 1 : 0);

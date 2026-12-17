@@ -10,21 +10,20 @@ binary on `PATH`.
 
 ## Running
 
-Against a host you started yourself:
-
-```sh
-PORT=8787 ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts
-```
-
-Starting the host too (from the repo root, runs `pnpm acceptance:serve`, waits for a
-line containing `ready`, stops the host at the end):
+Starting the host too (from the repo root, runs `pnpm serve:system`, waits for a line
+containing `ready`, stops the host at the end), with real flows and production's request cap:
 
 ```sh
 node tests/battery/run.ts --serve
 ```
 
-With `--serve` the host goes on a free port the OS picks, with a fresh token, unless `PORT` /
-`ACCEPTANCE_TOKEN` are set; a `PORT` that's already taken stops the run before serve starts
+Against a host already running, through `/acceptance` (a deployment's check runs it so):
+
+```sh
+PORT=8787 ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts
+```
+
+With `--serve` the host goes on a free port the OS picks, unless `PORT` is set; a `PORT` that's already taken stops the run before serve starts
 (many agents share the machine, so a fixed port would test someone else's host).
 
 Exit status is 0 only if every check passes.
@@ -67,33 +66,36 @@ line is the total.
 
 ## Environment
 
-| Variable                   | Default                   | Meaning                                                                                                 |
-| -------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `PORT`                     | required                  | Port the host listens on (`127.0.0.1`).                                                                 |
-| `ACCEPTANCE_TOKEN`         | required                  | Administrator bearer token.                                                                             |
-| `BATTERY_CACHE`            | `$TMPDIR/battery-cache`   | Where the large repository is generated once and kept, keyed by generator version.                      |
-| `BATTERY_LOCK`             | unset                     | `0` runs the large and import phases without the program-wide lock.                                     |
-| `BATTERY_LOCK_REMOTE`      | `origin` of this checkout | Where the lock ref `refs/locks/battery-large` lives.                                                    |
-| `BATTERY_SKIP_LARGE`       | unset                     | `1` skips the large-repo phase.                                                                         |
-| `BATTERY_PHASES`           | unset                     | Only these phases, comma-separated by name (e.g. `large,import` to time the import); setup always runs. |
-| `BATTERY_FLOWS`            | unset                     | `real` sets the host up by real flows instead of `/acceptance` (below).                                 |
-| `BATTERY_ADMIN_TOKEN`      | unset                     | Real flows without `--serve`: a site administrator's API token on that host.                            |
-| `BATTERY_SERVE_SCRIPT`     | `acceptance:serve`        | The pnpm script `--serve` starts (say `serve:system`).                                                  |
-| `BATTERY_CONCURRENCY`      | `5`                       | Writers in the concurrency phase.                                                                       |
-| `BATTERY_SERVE_TIMEOUT_MS` | `600000`                  | How long `--serve` waits for `ready`.                                                                   |
-| `BATTERY_KEEP`             | unset                     | `1` keeps the temporary directory for inspection.                                                       |
+| Variable                   | Default                                  | Meaning                                                                                                                                      |
+| -------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                     | required without `--serve`               | Port the host listens on (`127.0.0.1`).                                                                                                      |
+| `ACCEPTANCE_TOKEN`         | required for `/acceptance`               | Administrator bearer token, for the `/acceptance` flows against a running host.                                                              |
+| `BATTERY_CACHE`            | `$TMPDIR/battery-cache`                  | Where the large repository is generated once and kept, keyed by generator version.                                                           |
+| `BATTERY_LOCK`             | unset                                    | `0` runs the large and import phases without the program-wide lock.                                                                          |
+| `BATTERY_LOCK_REMOTE`      | `origin` of this checkout                | Where the lock ref `refs/locks/battery-large` lives.                                                                                         |
+| `BATTERY_SKIP_LARGE`       | unset                                    | `1` skips the large-repo phase.                                                                                                              |
+| `BATTERY_PHASES`           | unset                                    | Only these phases, comma-separated by name (e.g. `large,import` to time the import); setup always runs.                                      |
+| `BATTERY_FLOWS`            | `real` with `--serve`, else `acceptance` | How the host is set up: `real` flows (below) or `/acceptance`.                                                                               |
+| `BATTERY_ADMIN_SESSION`    | unset                                    | Real flows without `--serve`: a site administrator's `githost_session` there.                                                           |
+| `BATTERY_SERVE_SCRIPT`     | `serve:system`                           | The pnpm script `--serve` starts.                                                                                                            |
+| `BATTERY_STRICT`           | `1` with `--serve`, else unset           | `1`: the host enforces the 100 MB request cap, so the single large push is skipped and the large repository arrives by import; `0`: push it. |
+| `BATTERY_CONCURRENCY`      | `5`                                      | Writers in the concurrency phase.                                                                                                            |
+| `BATTERY_SERVE_TIMEOUT_MS` | `600000`                                 | How long `--serve` waits for `ready`.                                                                                                        |
+| `BATTERY_KEEP`             | unset                                    | `1` keeps the temporary directory for inspection.                                                                                            |
 
 ## Real flows
 
-`BATTERY_FLOWS=real` drives the host as a stranger and an operator do, and never calls `/acceptance`.
-With `--serve` the battery starts a mock IdP (`tests/signin/claim.ts`), passes its settings and a
+Real flows (the default with `--serve`) drive the host as a stranger and an operator do, and never
+call `/acceptance`. With `--serve` the battery starts a mock IdP (`tests/signin/claim.ts`), passes its settings and a
 fresh `ADMIN_CLAIM` to serve, and claims the first site administrator through it. That
-administrator makes the owner, and a person of its own for each agent (`POST /api/v3/admin/users`
-and a token for each), who makes that agent (`POST /api/v3/user/agents`; its login is
-`p-<name>/<name>`). An agent never exceeds the people above it: its role in a repository is the
-lowest over it and its person. So the owner makes private repositories (`POST /api/v3/user/repos`)
-and grants each writer `push` and each reader `pull` twice, to the agent's person (an invitation
-they accept) and to the agent. The outsider's person has no grant, so the outsider reaches nothing.
+administrator makes the owner, and a person of its own for each agent (`POST /api/v3/admin/users`),
+with a one-time sign-in link for each (`POST /api/admin/signin/links`, on the administrator's signed-in session). Each person signs in by it
+through the mock IdP and mints their own full token (only the account itself may), then makes their
+agent (`POST /api/v3/user/agents`; its login is `p-<name>/<name>`). An agent never exceeds the people
+above it: its role in a repository is the lowest over it and its person. So the owner makes private
+repositories (`POST /api/v3/user/repos`) and grants each writer `push` and each reader `pull` twice,
+to the agent's person and to the agent. A grant may be an invitation, and the person accepts it,
+for themselves and for their agent, on their signed-in session, never on a token. The outsider's person has no grant, so the outsider reaches nothing.
 The ref
 log is the repository's activity (`GET /api/v3/repos/<o>/<r>/activity?direction=asc`, followed by
 `Link: rel="next"`), with `actor.login`, `before` and `after` as agent, old and new. The checks are the

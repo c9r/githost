@@ -20,19 +20,30 @@
 // `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
-import { isAgentId } from "@githost/directory/read";
+import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
+import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
+import type { SqlStorage } from "@cloudflare/workers-types";
+import { reads } from "@githost/directory/d1";
+import { isAgentId, repoByName } from "@githost/directory/read";
+import { gitIdentity } from "@githost/lib/git-identity";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as Queue from "@githost/lib/queue";
 import type { Principal } from "@githost/lib/claims";
 import * as InboxClient from "@githost/repo/inbox";
+import type * as Inbound from "@githost/lib/inbound";
+import * as RecordClient from "@githost/repo/record-client";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import type * as RunnerQueue from "@githost/repo/runner-queue";
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import { agentPage } from "../account/names.ts";
+import * as AgentsClient from "../agents/agents-client.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as DeputyOps from "../agents/deputy-ops.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Budget from "../budget/budget.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
@@ -40,10 +51,16 @@ import * as BudgetSpendOps from "../budget/budget-spend-ops.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as RunnerClient from "../runner/runner-client.ts";
+import type * as Runner from "../runner/runner.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import { signService } from "../sign.ts";
+import * as Stop from "../stop/stop.ts";
+import * as StopOps from "../stop/stop-ops.ts";
+import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
+import type { Ingest } from "@githost/repo/tenant";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
+import * as TreeOps from "../tree/tree-ops.ts";
 import * as UsageSql from "../usage/usage-sql.ts";
 import * as Session from "./session.ts";
 import * as SessionClient from "./session-client.ts";
@@ -94,6 +111,13 @@ function parseMessage(value: unknown): string | null {
 /** A role to read from a program, or null for none. */
 type SessionRoleAsk = NonNullable<Session.StartBody["role"]>;
 
+/** A guide as read from its program, before it's set on a session. */
+type SessionGuideRead = Omit<Session.Guide, "setAt" | "setBy">;
+/** A guide as read, with what its program gives its agents (for the start's job, never kept). */
+type SessionGuideKit = SessionGuideRead & {
+  readonly kit: RunnerQueue.JobKit | null;
+};
+
 function parseRole(value: unknown): SessionRoleAsk | null {
   if (value === null) return null;
   if (
@@ -112,21 +136,32 @@ function parseRole(value: unknown): SessionRoleAsk | null {
 /** POST /session's body. */
 function parseStartBody(body: unknown): Session.StartBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
-  const { runner, goal, message, role, fresh, resume } = body;
+  const { runner, goal, message, role, fresh, resume, size, image } = body;
+  const repos = Session.parseRepos(body.repos);
+  if (typeof repos === "string") throw invalid(repos);
   if (
     runner !== null &&
     (typeof runner !== "string" || !RUNNER_ID.test(runner))
   )
-    throw invalid("runner: a runner's id, or null for the owner's pick");
+    throw invalid(
+      "runner: a runner's id, \"githost\" for its container, or null for the owner's pick",
+    );
   if (typeof fresh !== "boolean") throw invalid("fresh: true or false");
   if (typeof resume !== "boolean") throw invalid("resume: true or false");
+  if (size !== undefined && size !== null && !isAgentSize(size))
+    throw invalid("size: one of " + agentSizesSaid() + ", or left out");
+  if (image !== undefined && image !== null && !isAgentImage(image))
+    throw invalid("image: one of " + agentImagesSaid() + ", or left out");
   return {
     runner,
     goal: parseGoal(goal),
     message: parseMessage(message),
     role: parseRole(role),
+    repos,
     fresh,
     resume,
+    ...(size === undefined || size === null ? {} : { size }),
+    ...(image === undefined || image === null ? {} : { image }),
   };
 }
 
@@ -210,6 +245,9 @@ function parseHeardBody(body: unknown): Session.HeardBody {
 }
 
 /** PUT /session/listed's body. */
+/** The longest goal a list keeps: a repository's full name and an issue file's path. */
+const MAX_GOAL_KEY = 1024;
+
 function parseListedBody(body: unknown): Session.ListedBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
   const { agentId, generation, compact, runner } = body;
@@ -235,6 +273,10 @@ function parseListedBody(body: unknown): Session.ListedBody {
   const budget = body.budget === null ? null : Budget.readState(body.budget);
   if (budget === undefined)
     throw invalid("budget: {budget, spent, allotted, unpriced, exhaustedAt}");
+  // Absent from an agent that told its list before goals were listed: none.
+  const goal = body.goal ?? null;
+  if (goal !== null && (typeof goal !== "string" || goal.length > MAX_GOAL_KEY))
+    throw invalid("goal: what it's on, or null");
   return {
     agentId,
     generation,
@@ -246,6 +288,7 @@ function parseListedBody(body: unknown): Session.ListedBody {
     runner,
     usage: parseListedUsage(body.usage),
     budget,
+    goal,
   };
 }
 
@@ -298,12 +341,15 @@ function chainOf(context: Account.Context): readonly number[] {
 }
 
 /**
- * mayRun: the principal acting when it is this agent's person owner, an account in its chain, or a
- * site administrator (one call to its own Account, only when nothing nearer settles it). 404
- * otherwise, as if there were no such agent.
+ * mayRun: the principal acting when it is this agent's person owner, an account in its chain, an
+ * agent of its organization outside the chain whose grant covers this one's (DeputyOps, 2; 403 when
+ * it doesn't), or a site administrator (one call to its own Account, only when nothing nearer
+ * settles it). 404 otherwise, as if there were no such agent. `what` is said in a refusal.
  */
 async function requireMayRun(
   access: Account.ContextAccess,
+  what: string,
+  now: number,
 ): Promise<Principal> {
   const { context } = access;
   if (context.entity.type !== "Bot") throw notFound();
@@ -316,16 +362,31 @@ async function requireMayRun(
   if (AccountOps.isPersonOwner(access)) return principal;
   if (await AccountOps.isChainMember(access, chainOf(context)))
     return principal;
+  const deputy = await DeputyOps.deputyOf(access, now);
+  if (deputy !== undefined) {
+    DeputyOps.requireWithin(deputy, DeputyOps.grantHere(context), what);
+    return principal;
+  }
   if (await AccountOps.isSiteAdmin(access)) return principal;
   throw notFound();
 }
 
-/** Who may read its sessions: the agent itself, its person owner or its chain (still a member, 1). 404 otherwise. */
+/**
+ * Who may read its sessions: the agent itself, its person owner, its chain (still a member, 1), an
+ * owner of its organization (1), or a deputy of it (2), as may read its budget. 404 otherwise.
+ */
 async function requireReader(access: Account.ContextAccess): Promise<void> {
   const { context } = access;
   if (context.entity.type !== "Bot") throw notFound();
   if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access)) return;
-  if (await AccountOps.isChainMember(access, chainOf(context))) return;
+  // Its chain, or else an owner of its organization, who may start, stop and fund it (1 either way).
+  const chain = chainOf(context);
+  const principal = AccountOps.principalOf(access);
+  if (principal !== undefined && chain.includes(principal.id)) {
+    if (await AccountOps.isChainMember(access, chain)) return;
+  } else if (await AccountOps.isOrgOwner(access)) return;
+  // A deputy may start, stop and fund it, so it reads how its sessions went (DeputyOps, 2).
+  else if ((await DeputyOps.deputyOf(access, Date.now())) !== undefined) return;
   throw notFound();
 }
 
@@ -350,25 +411,22 @@ function newSessionId(): string {
     .join("");
 }
 
-/** The host commit emails are under: PUBLIC_ORIGIN's, or `localhost`. */
-function noreplyHost(origin: string): string {
-  try {
-    return origin.trim() === ""
-      ? "localhost"
-      : new URL(origin).hostname.toLowerCase();
-  } catch {
-    return "localhost";
-  }
-}
-
-/** The agent as its runner's job names it: its login, and its git identity (`<id>+<login>@noreply`). */
-function jobAgentOf(agent: Account.Val, origin: string): Session.JobAgent {
-  const local = agent.login.replace(/\//g, ".");
+/**
+ * The agent as its runner's job names it: its login, its git identity (`<id>+<login>@noreply`), and
+ * whether it may be held to a budget, which the runner must be able to keep: its own, or, for one
+ * another agent made, one above it that it spends from (budget-spend-ops.ts). Whether that one has a
+ * limit isn't known here without asking it, so any agent's agent counts as held.
+ */
+function jobAgentOf(
+  context: Account.Context,
+  agent: Account.Val,
+): Session.JobAgent {
+  const chain = AgentsSql.selectTree(context.sql, agent.accountId)?.chain ?? [];
   return {
     login: agent.login,
-    name: agent.login,
-    email:
-      String(agent.accountId) + "+" + local + "@noreply." + noreplyHost(origin),
+    ...gitIdentity(agent.login, agent.accountId, context.env.PUBLIC_ORIGIN),
+    budget:
+      LedgerSql.booksOf(context).limited || chain.some((id) => isAgentId(id)),
   };
 }
 
@@ -461,6 +519,25 @@ async function listedUse(
   };
 }
 
+/**
+ * What the session is doing, as its plugin last said, unless it isn't up: then it isn't
+ * working, whatever that said. A turn's end that never reached githost (it slept, stopped or was
+ * held at its budget meanwhile) would otherwise read as busy for good.
+ */
+function activityOf(doing: Session.Doing, session: Session.Val): Session.Doing {
+  if (
+    doing.activity !== "working" ||
+    session.state === "running" ||
+    session.state === "starting"
+  )
+    return doing;
+  return {
+    ...doing,
+    activity: "idle",
+    activitySince: Math.max(doing.activitySince, session.since),
+  };
+}
+
 /** The agent's compact state, as kept. */
 function compactOf(context: Account.Context): Session.Compact {
   const row = SessionSql.selectState(context.sql, context.entity.accountId);
@@ -474,18 +551,46 @@ interface SessionRenewed {
   readonly since: number;
 }
 
-/** Undo a start: the session ended, a renewed one as it was. Synchronous: one transaction. */
+/**
+ * Undo a start: the session ended, a renewed one as it was, and a stop it lifted back as it stood.
+ * An agent stopped, revoked or retired meanwhile has its renewed session stopped instead.
+ * Synchronous: one transaction.
+ */
 function undo(
   context: Account.Context,
   ref: Session.Ref,
-  why: string,
+  /** Why it ended; null: its start was refused before any job was queued, and it goes. */
+  why: string | null,
   renewed: SessionRenewed | null,
   now: number,
 ): void {
-  context.storage.transactionSync(() => {
-    SessionSql.move(context.sql, ref, "ended", now, { why });
-    if (renewed !== null)
+  AuditActs.following(context, now, "start-undone", () => {
+    const { endedBy } = SessionSql.select(context.sql, ref) ?? {};
+    // Refused by its runner's queue, so no job was ever queued: the refusal goes back to whoever
+    // started it, and no session is left behind. Its transcript row goes at the next retention
+    // pass, as a pruned session's. One undone later (undoStart) may have a job, and ends.
+    if (why === null) {
+      SessionSql.deleteUnstarted(context.sql, ref);
+      TranscriptOps.scheduleAfterChange(context);
+    } else SessionSql.move(context.sql, ref, "ended", now, { why });
+    if (renewed !== null) {
       SessionSql.revert(context.sql, renewed.ref, renewed.state, renewed.since);
+      const agent = refreshAgent(context);
+      const stopped = StopOps.factOf(context);
+      if (
+        stopped !== null ||
+        agent.revokedAt !== null ||
+        agent.retiredAt !== null
+      )
+        stopEnded(
+          context,
+          { id: endedBy ?? undefined, login: stopped?.by },
+          now,
+        );
+    }
+    endGrant(context, now);
+    if (StopOps.restore(context, ref.id))
+      AgentsOps.bumpGrantVersion(context, now);
     recompact(context);
   });
 }
@@ -494,7 +599,7 @@ function undo(
 
 /** The RunnerQueue access for this agent: a service seal from auth for `purpose`, for the agent. */
 async function runnerQueueAccess(
-  access: Account.ContextAccess,
+  access: RunnerAccess,
   purpose: "session" | "wake",
 ): Promise<RunnerQueue.DomainAccess> {
   const { context } = access;
@@ -514,6 +619,7 @@ function refusalOf(error: unknown): unknown {
   switch (error.type) {
     case "revoked":
     case "wrong-owner":
+    case "wrong-agent":
       return new HttpError({
         status: 422,
         type: "no-runner",
@@ -524,6 +630,14 @@ function refusalOf(error: unknown): unknown {
         status: 409,
         type: "busy",
         message: "This agent's last session on that runner is still stopping",
+      });
+    case "no-plugin":
+      return new HttpError({
+        status: 422,
+        type: "no-plugin",
+        message:
+          "This agent has a budget, and its runner couldn't count what it spends or stop it there. " +
+          "Set `plugin_dir` in the runner's config.json to githost's plugin, and restart githostd",
       });
     case "jobs-full":
     case "sessions-full":
@@ -541,21 +655,79 @@ function refusalOf(error: unknown): unknown {
   }
 }
 
-/** The repositories a job clones: the goal's, as this instance serves it. */
+/** The repositories a job clones, as this instance serves them: those named, else the goal's. */
 function reposOf(
+  named: readonly string[] | undefined,
   goal: Session.Goal | null,
   origin: string,
 ): RunnerQueue.JobSpec["repos"] {
-  return goal === null
+  const repo = goal === null ? undefined : Session.goalRepo(goal);
+  const repos = named ?? (repo === undefined ? [] : [repo]);
+  return repos.length === 0
     ? undefined
-    : [{ url: origin.replace(/\/+$/, "") + "/" + goal.repo + ".git" }];
+    : repos.map((r) => ({
+        url: origin.replace(/\/+$/, "") + "/" + r + ".git",
+      }));
 }
 
-/** Queue a wake for `session` on its runner. */
-async function enqueueWake(
+/**
+ * How long the goal's repository keeps its sessions' transcripts (2: its id, then its Repo's
+ * setting): 0 for none, null for the default. Only a repository of the agent's own owner decides it:
+ * whoever answers for the agent decides whether it's recorded, so naming a stranger's repository
+ * that says off changes nothing (1). One that doesn't answer (503), or whose config doesn't parse
+ * (422, its line), refuses the start: recording against its setting can't be taken back, and the
+ * start can be asked again.
+ */
+async function keptDays(
   access: Account.ContextAccess,
+  goalRepo: string,
+): Promise<number | null> {
+  const { context } = access;
+  const [owner = "", name = ""] = goalRepo.split("/");
+  const repo = await repoByName(reads(context.env.directory), owner, name);
+  if (repo === undefined || repo.ownerId !== refreshAgent(context).ownerId)
+    return null;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "session",
+    aud: ["repo"],
+    acting: { for: context.entity.accountId },
+    rid: access.rid,
+  });
+  let kept: Awaited<ReturnType<typeof RecordClient.readTranscripts>>;
+  try {
+    kept = await RecordClient.readTranscripts(
+      { RepoDomain: context.env.RepoDomain, token },
+      repo.id,
+    );
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return null;
+    console.error("session/start: transcripts setting", repo.id, error);
+    throw new HttpError({
+      status: 503,
+      type: "unavailable",
+      message:
+        goalRepo +
+        " didn't say how its transcripts are kept, so nothing was started: try again",
+    });
+  }
+  if (kept.error !== null)
+    throw new HttpError({
+      status: 422,
+      type: "bad-config",
+      message:
+        goalRepo +
+        "'s .githost/config doesn't parse, so it can't say whether to keep a transcript, and nothing was started: " +
+        kept.error,
+    });
+  return kept.days;
+}
+
+/** Queue a wake for `session` on its runner, by `by` (the agent itself, for one githost wakes). */
+async function enqueueWake(
+  access: RunnerAccess,
   session: Session.Val,
-  by: Principal,
+  by: Pick<Principal, "id" | "login">,
 ): Promise<void> {
   const { context } = access;
   const agent = refreshAgent(context);
@@ -566,7 +738,7 @@ async function enqueueWake(
     {
       spec: {
         kind: "wake",
-        agent: jobAgentOf(agent, context.env.PUBLIC_ORIGIN),
+        agent: jobAgentOf(context, agent),
         session: session.id,
         by: by.login,
       },
@@ -581,13 +753,18 @@ async function enqueueWake(
   });
 }
 
-/** An asleep session gets a wake (its goal or role set anew); a refusal leaves the change standing. */
+/**
+ * An asleep session gets a wake (its goal or role set anew); a refusal leaves the change standing.
+ * One with nothing left of its budget isn't woken: funding it wakes it, and it hears the change then.
+ */
 async function wakeIfAsleep(
   access: Account.ContextAccess,
   session: Session.Val,
   by: Principal,
 ): Promise<void> {
   if (session.state !== "asleep") return;
+  const { spentAt } = await BudgetSpendOps.standing(access.context, access.rid);
+  if (spentAt !== null) return;
   try {
     await enqueueWake(access, session, by);
   } catch (error) {
@@ -597,63 +774,180 @@ async function wakeIfAsleep(
 
 // ---- Routes at the agent
 
-/** The guide a start runs with: the role asked, else a renewed session's. */
-function guideFor(
-  role: SessionRoleAsk | null,
-  renewed: Session.Val | undefined,
-): Session.Guide | SessionRoleAsk | null {
-  const prior = renewed?.guide ?? null;
-  if (role === null) return prior;
-  if (
-    prior !== null &&
-    prior.role === role.role &&
-    prior.program === role.program
-  )
-    return prior;
-  return role;
+/** The caller's own seal, as a front passed it on or as it came. */
+function callerSeal(access: Account.ContextAccess): string {
+  const { caller } = access;
+  if (caller.kind !== "claims") throw notFound();
+  const { claims } = caller.opened;
+  const seal =
+    claims.kind === "service" && claims.acting.kind === "on"
+      ? claims.acting.seal
+      : caller.seal;
+  if (seal === undefined) throw notFound();
+  return seal;
 }
 
-/** Record a role's guide on a session. Its text is read from its program by whoever serves it. */
+/**
+ * A role's guide, read from its program's repository now, as the starter may read it (2: the
+ * repository's id, then its Repo's GET /record/guide on the starter's seal). 422 when there's no such
+ * repository for them, or no such role in it, saying which: an agent never starts without the
+ * instructions it was given. 503 when the repository doesn't answer.
+ */
+async function readGuide(
+  access: Account.ContextAccess,
+  role: SessionRoleAsk,
+): Promise<SessionGuideKit> {
+  const { context } = access;
+  const refused = (message: string): HttpError =>
+    new HttpError({ status: 422, type: "no-role", message });
+  const unseen =
+    "role: there's no repository " + role.program + " you can read";
+  const [owner = "", name = ""] = role.program.split("/");
+  const repo = await repoByName(reads(context.env.directory), owner, name);
+  if (repo === undefined) throw refused(unseen);
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "session",
+    aud: ["repo"],
+    acting: { on: callerSeal(access) },
+    rid: access.rid,
+  });
+  try {
+    const read = await RecordClient.readGuide(
+      { RepoDomain: context.env.RepoDomain, token },
+      repo.id,
+      role.role,
+    );
+    return { ...read, kit: read.kit ?? null, program: role.program };
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status >= 500) {
+      console.error("session/role: reading the guide", repo.id, error);
+      throw new HttpError({
+        status: 503,
+        type: "unavailable",
+        message:
+          role.program + " didn't answer for the role's guide: try again",
+      });
+    }
+    if (error.status === 422)
+      throw refused("role: " + error.message + " (in " + role.program + ")");
+    if (error.status === 403 || error.status === 404) throw refused(unseen);
+    throw error;
+  }
+}
+
+/** Record a role's guide on a session. */
 function writeGuide(
   context: Account.Context,
   ref: Session.Ref,
-  guide: Session.Guide | SessionRoleAsk,
+  guide: SessionGuideRead,
   by: number,
   now: number,
 ): void {
   SessionSql.upsertGuide(context.sql, ref, {
     role: guide.role,
     program: guide.program,
-    commit: "commit" in guide ? guide.commit : "",
-    files: "files" in guide ? guide.files : [],
-    cut: "cut" in guide ? guide.cut : false,
-    text: "text" in guide ? guide.text : "",
+    commit: guide.commit,
+    files: guide.files,
+    cut: guide.cut,
+    text: guide.text,
     by,
     now,
   });
 }
 
 /**
+ * The last session that ran, if a start asking to resume goes on from it: stopped, on a runner it
+ * may use. Starts since that never ran (refused, or given up before their container came) have no
+ * conversation of their own, so they don't stand between the agent and the one it had.
+ */
+function resumable(
+  sql: SqlStorage,
+  accountId: number,
+  body: Session.StartBody,
+): Session.Val | undefined {
+  const last = body.resume
+    ? SessionSql.selectLastRan(sql, accountId)
+    : undefined;
+  return last !== undefined &&
+    last.state === "ended" &&
+    // Or "stopped, not confirmed: …": its runner stops what's left of it before it takes a job.
+    last.endedWhy?.startsWith("stopped") === true &&
+    last.nativeId !== null &&
+    (body.runner === null || body.runner === last.runner)
+    ? last
+    : undefined;
+}
+
+/**
  * POST /session: start the agent's session (`fresh`: renew its live one, in the same folder on the
  * same runner; `resume`: resume its last stopped session's conversation, on that runner, if it
  * can). Recorded here as starting, then queued on the runner; a failed enqueue is undone. Named no
- * runner and resuming or renewing none, the owner picks one (1 call).
+ * runner and resuming or renewing none, the owner picks one (1 call). A goal's repository says how
+ * the transcript is kept (2 calls), and a role's guide is read from its program (2).
+ *
+ * A stopped agent is started by whoever may undo its stop (StopOps.requireMayLift), which lifts it
+ * for every token of its own; its home hears before its runner does (1). A stop that comes while
+ * this waits isn't undone by it.
  */
 async function startSession(
   access: Account.ContextAccess,
   body: Session.StartBody,
   now: number,
 ): Promise<Session.View> {
-  const by = await requireMayRun(access);
   const { context } = access;
-  let agent = requireRunnable(refreshAgent(context));
+  const mark = StopOps.markOf(context);
+  const by = await StopOps.standingOf(access, "start", now);
+  if (mark !== undefined) StopOps.requireMayLift(context, by, mark);
+  // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
+  if (by.rank === "agent") await AgentsOps.requireStartsAgents(access, by, now);
+  return await startAs(access, by, body, mark, null, now);
+  const budget = await BudgetSpendOps.standing(context, access.rid);
+  return await startAs(access, by, body, { mark, budget }, null, now, key);
+}
+
+/**
+ * The start itself, once whoever starts it (`by`) is known to be allowed to: the same for a start by
+ * hand and a mod's (startByMod). `mark`: the stop read before `by` was judged, which a stop made
+ * meanwhile mustn't be confused with. `cause`: a mod's, recorded on the session.
+ */
+async function startAs(
+  access: Account.ContextAccess,
+  by: Stop.Standing,
+  body: Session.StartBody,
+  was: {
+    readonly mark: Stop.Mark | undefined;
+    readonly budget: Budget.Standing;
+  },
+  cause: Session.Cause | null,
+  now: number,
+): Promise<Session.View> {
+  const { context } = access;
+  // Words alone name no repository: nothing says its transcripts are off.
+  const goalRepo = body.goal === null ? undefined : Session.goalRepo(body.goal);
+  const asked =
+    goalRepo === undefined ? null : await keptDays(access, goalRepo);
+  // The role asked, else the one the renewed or resumed session has, read again as its program has
+  // it now: a resumed conversation still needs its instructions after its next compaction.
+  const self = context.entity.accountId;
+  const held = body.fresh
+    ? SessionSql.selectLive(context.sql, self)
+    : resumable(context.sql, self, body);
+  const role = body.role ?? held?.guide ?? null;
+  const read =
+    role === null
+      ? null
+      : await readGuide(access, { program: role.program, role: role.role });
+  let agent = requireRunnable(context, was.budget);
   const { sql } = context;
   const accountId = agent.accountId;
   let live = SessionSql.selectLive(sql, accountId);
   let renewed: Session.Val | undefined;
   let resumes: Session.Val | undefined;
   if (body.fresh) {
-    if (live === undefined || live.state === "starting") throw noSession();
+    // Any live session, one still starting too: one whose runner never answered is renewed, not
+    // left stuck (a plain start over it is busy). Its queue ends its start in the fresh job's place.
+    if (live === undefined) throw noSession();
     if (body.runner !== null && body.runner !== live.runner)
       throw new HttpError({
         status: 422,
@@ -663,36 +957,74 @@ async function startSession(
     renewed = live;
   } else {
     if (live !== undefined) throw busy();
-    const last = body.resume
-      ? SessionSql.list(sql, accountId, null, 1)[0]
-      : undefined;
-    if (
-      last !== undefined &&
-      last.state === "ended" &&
-      last.endedWhy === "stopped" &&
-      last.nativeId !== null &&
-      (body.runner === null || body.runner === last.runner)
-    )
-      resumes = last;
+    resumes = resumable(sql, accountId, body);
   }
-  let runner = renewed?.runner ?? resumes?.runner ?? body.runner;
-  if (runner === null) {
-    runner = await pickRunner(access, agent);
-    // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
-    // and nothing has been recorded yet, so nothing is left live.
-    agent = requireRunnable(refreshAgent(context));
-    live = SessionSql.selectLive(sql, accountId);
-    if (live !== undefined) throw busy();
-  }
+  // Asked of the owner whether a runner is named or not: a computer takes only those its list allows,
+  // a resumed or renewed session's included.
+  const { id: runner, container } = await pickRunner(
+    access,
+    agent,
+    by,
+    renewed?.runner ?? resumes?.runner ?? body.runner,
+  );
+  if (body.size !== undefined && container === null)
+    throw new HttpError({
+      status: 422,
+      type: "no-size",
+      message:
+        "A size is for an agent in githost's own container; this one runs on a computer, which has the size it has",
+    });
+  if (body.image !== undefined && container === null)
+    throw new HttpError({
+      status: 422,
+      type: "no-image",
+      message:
+        "An image is for an agent in githost's own container; this one runs on a computer, which has what it has",
+    });
+  // After the await: what the record holds now decides. A revoke or retire meanwhile refuses,
+  // and nothing has been recorded yet, so nothing is left live.
+  agent = requireRunnable(context, was.budget);
+  live = SessionSql.selectLive(sql, accountId);
+  if (renewed === undefined ? live !== undefined : live?.id !== renewed.id)
+    throw busy();
   const ref = { accountId, id: newSessionId() };
-  // A renew keeps its session's goal unless given one; a role likewise.
-  const goal = body.goal ?? renewed?.goal ?? null;
-  const guide = guideFor(body.role, renewed);
+  // A role set anew while this one's guide was read is the session's now, its guide just read too.
+  const current = renewed ?? resumes;
+  const guide =
+    body.role !== null
+      ? read
+      : current?.id === held?.id && current?.guide?.setAt === held?.guide?.setAt
+        ? read
+        : (renewed?.guide ?? null);
+  // Given none, a start goes on with the goal its last session had: a renew's, a resumed
+  // conversation's, or a stopped or failed one's started again (a restart from the Agents page or a
+  // person's connector names none). Saying it once is enough. A role likewise, for a renew.
+  const goal =
+    body.goal ??
+    renewed?.goal ??
+    resumes?.goal ??
+    SessionSql.list(sql, accountId, null, 1)[0]?.goal ??
+    null;
+  // A goal's repository says how long the transcript is kept; without one, a renewed or resumed
+  // session's setting carries over. A resumed conversation's log holds what was said before, so
+  // one that kept none still keeps none.
+  const before = renewed ?? resumes;
+  const carried =
+    before === undefined
+      ? null
+      : TranscriptOps.transcriptOf(context, before.id).keepDays;
+  const keepDays =
+    resumes !== undefined && carried === 0
+      ? 0
+      : body.goal === null
+        ? carried
+        : asked;
   const prior: SessionRenewed | null =
     renewed === undefined
       ? null
       : { ref: renewed, state: renewed.state, since: renewed.since };
-  context.storage.transactionSync(() => {
+  const lifted = AuditActs.byCaller(access, now, () => {
+    StopOps.requireSameStop(context, was.mark);
     if (renewed !== undefined)
       SessionSql.move(sql, renewed, "stopping", now, { by: by.id });
     SessionSql.insert(
@@ -706,15 +1038,28 @@ async function startSession(
         message: body.message,
         renews: renewed?.id ?? null,
         resumes: resumes?.id ?? null,
+        cause,
+        // On a person's own sign-in, its calls don't pass githost's door.
+        metered:
+          container !== null &&
+          !(
+            body.remoteControl ?? SessionSql.selectRemoteControl(sql, accountId)
+          ),
       },
       now,
     );
+    TranscriptOps.begin(context, ref.id, keepDays);
     if (guide !== null) writeGuide(context, ref, guide, by.id, now);
     // Sessions let go take their transcripts at the next retention pass.
     const pruned = SessionSql.prune(sql, accountId);
     if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
+    const lifted = StopOps.lift(context, ref.id);
+    if (lifted) AgentsOps.bumpGrantVersion(context, now);
     recompact(context);
+    return lifted;
   });
+  // Not delivered, it's queued: the agent's requests wait (grant-pending) until its home has it.
+  if (lifted) await StreamOps.deliverNow(context, access.rid);
   const origin = context.env.PUBLIC_ORIGIN;
   const spec: RunnerQueue.JobSpec = {
     kind:
@@ -723,7 +1068,7 @@ async function startSession(
         : resumes !== undefined
           ? "resume"
           : "start",
-    agent: jobAgentOf(agent, origin),
+    agent: jobAgentOf(context, agent),
     session: ref.id,
     by: by.login,
     ends: renewed?.id,
@@ -731,21 +1076,35 @@ async function startSession(
     native_id: resumes?.nativeId ?? undefined,
     goal: goal ?? undefined,
     message: body.message ?? undefined,
-    repos: reposOf(goal, origin),
+    repos: reposOf(body.repos, goal, origin),
+    // What its role's program gives its agents, read with the guide just now.
+    ...(read?.kit != null ? { kit: read.kit } : {}),
+    // Off: the runner uploads none (and an append would be refused).
+    ...(keepDays === 0 ? { transcripts: false as const } : {}),
   };
   try {
     const queue = await runnerQueueAccess(access, "session");
     await RunnerQueueClient.enqueue(
       queue,
       { runnerId: runner },
-      { spec, agentId: accountId, ownerId: agent.ownerId },
+      {
+        spec,
+        agentId: accountId,
+        ownerId: agent.ownerId,
+        ...(container === null
+          ? {}
+          : {
+              container: {
+                ...container,
+                ...(body.size === undefined ? {} : { size: body.size }),
+                ...(body.image === undefined ? {} : { image: body.image }),
+              },
+            }),
+      },
     );
   } catch (error) {
-    const why =
-      error instanceof HttpError
-        ? "refused by the runner: " + (error.type ?? String(error.status))
-        : "the runner's queue didn't answer";
-    undo(context, ref, why, prior, Date.now());
+    // Whoever started it hears why; nothing was queued, so no session is left behind.
+    undo(context, ref, null, prior, Date.now());
     throw refusalOf(error);
   }
   const started = SessionSql.select(sql, ref);
@@ -753,15 +1112,236 @@ async function startSession(
   return Session.viewOf(started);
 }
 
-/** The agent, if it may start a session: not revoked or retired (422 otherwise). */
-function requireRunnable<A extends Account.Val>(agent: A): A {
+/**
+ * POST /session/mod: a repository's mod asked to start this agent (`$.start`, githost-mod-start), and
+ * what it was answered: the session started, or why not, in a sentence the hook's run shows. Asked
+ * again with the same key, it answers as it did the first time and starts nothing.
+ *
+ * A refusal of the agent's own (who answers for the mod, its budget, its stop, a live session) is an
+ * answer. Anything else (a repository or a runner's queue that didn't answer) is thrown, so the
+ * message is tried again.
+ */
+async function startByMod(
+  access: Account.ContextAccess,
+  m: Inbound.ModStartMessage,
+  now: number,
+): Promise<Session.ModStart> {
+  const { sql, entity } = access.context;
+  const had = SessionSql.selectModStart(sql, entity.accountId, m.key);
+  if (had !== undefined) return had;
+  let answer: Session.ModStart;
+  try {
+    const started = await modStart(access, m, now);
+    answer = { key: m.key, session: started.id, why: null };
+  } catch (error) {
+    if (
+      !(error instanceof HttpError) ||
+      error.status >= 500 ||
+      error.status === 408 ||
+      error.status === 429
+    )
+      throw error;
+    answer = { key: m.key, session: null, why: modWhy(error, entity.login) };
+  }
+  return SessionSql.insertModStart(sql, entity.accountId, answer, Date.now());
+}
+
+/**
+ * A mod's start, as whoever landed its register.ts, who must be able to start this agent by hand
+ * (StopOps.standingsOf, 1; an agent with its grant's `agents: write`, ≤ 1): landing the file is what
+ * makes its hooks theirs, whoever wrote it. A mod lifts no stop, and starts only an agent with a
+ * budget and something left of it. The session hears the hook's words under a line saying what started it, and keeps
+ * that (`cause`).
+ */
+async function modStart(
+  access: Account.ContextAccess,
+  m: Inbound.ModStartMessage,
+  now: number,
+): Promise<Session.View> {
+  const { context } = access;
+  const { entity } = context;
+  const [lander] = await StopOps.standingsOf(access, [m.lander]);
+  if (lander === null || lander === undefined)
+    throw refusedByMod(
+      m.lander.login +
+        ", who landed the mod, couldn't start " +
+        entity.login +
+        " by hand, and a mod starts only an agent that whoever landed it could",
+    );
+  if (lander.rank === "agent")
+    await AgentsOps.requireStartsAgents(access, lander, now);
+  if (m.picker !== undefined) await refuseOwnPick(access, m.picker);
+  const mark = StopOps.markOf(context);
+  if (mark !== undefined)
+    throw refusedByMod(
+      entity.login +
+        " is stopped, and a mod doesn't lift a stop: whoever may can start it by hand",
+    );
+  const budget = await BudgetSpendOps.standing(context, access.rid, 2);
+  if (budget.state.budget === null)
+    throw refusedByMod(
+      entity.login + " has no budget, and a mod starts only an agent with one",
+    );
+  const cause: Session.Cause = {
+    kind: "mod",
+    repo: { repoId: m.repo.repoId, name: m.repo.name },
+    run: m.run,
+    hook: m.hook,
+    event: m.cause.event,
+    subject: m.cause.subject,
+    by: m.cause.by,
+    brought: m.cause.brought,
+    ...(m.cause.fork === true ? { fork: true } : {}),
+    ...(m.picker === undefined
+      ? {}
+      : { picker: { accountId: m.picker.id, login: m.picker.login } }),
+  };
+  const body: Session.StartBody = {
+    runner: null,
+    goal: m.goal === null ? null : { repo: m.repo.name, number: m.goal },
+    message: modLine(cause) + (m.message === "" ? "" : "\n\n" + m.message),
+    role: null,
+    fresh: false,
+    resume: false,
+  };
+  return await startAs(access, lander, body, undefined, cause, now);
+}
+
+/**
+ * A mod starts no agent that its own chain picked (program project/hooks notebooks/api-as-author.md
+ * §6): an assignment or review request made by the agent itself, by an agent above it, or by one it
+ * made (or one they made), so agents can't set each other off in a loop. Below it is the picker's own
+ * chain's to say (GET /tree there, 1); a person or an account with no tree has none.
+ */
+async function refuseOwnPick(
+  access: Account.ContextAccess,
+  picker: Inbound.ModStartPerson,
+): Promise<void> {
+  const { context } = access;
+  const { entity } = context;
+  const refuse = (): never => {
+    throw refusedByMod(
+      entity.login +
+        " was picked by " +
+        (picker.id === entity.accountId
+          ? "itself"
+          : picker.login + ", an agent in its own chain") +
+        ", and a mod doesn't start an agent its own chain picked",
+    );
+  };
+  if (picker.id === entity.accountId) refuse();
+  if (picker.kind !== "agent") return;
+  const above =
+    AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [];
+  if (above.includes(picker.id)) refuse();
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "mod-start",
+    aud: ["auth"],
+    acting: { for: entity.accountId },
+    rid: access.rid,
+  });
+  try {
+    const tree = await AgentsClient.getTree(
+      { AccountDomain: context.env.AccountDomain, token },
+      { accountId: picker.id },
+    );
+    if (tree.chain.includes(entity.accountId)) refuse();
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return;
+    throw error;
+  }
+}
+
+/** The line githost writes above a mod's words: which hook started the session, and on what. */
+function modLine(c: Session.Cause): string {
+  return (
+    "register.ts's hook " +
+    c.hook +
+    " in " +
+    c.repo.name +
+    " started you, on " +
+    c.event +
+    " (" +
+    (c.fork === true
+      ? "a fork's pull request " + c.subject.id
+      : c.subject.type + " " + c.subject.id) +
+    ") by " +
+    c.by.login +
+    (c.brought ? ", who brought it by git" : "") +
+    (c.picker === undefined
+      ? ""
+      : ", and " + c.picker.login + " chose you there") +
+    "."
+  );
+}
+
+const refusedByMod = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "mod-start", message });
+
+/**
+ * A refusal of a mod's start in the words of the docs' list (docs/using/mods.md, `$.start`), for the
+ * hook's run, where it follows "didn't start <agent>: ": the start by hand's own words are said to
+ * whoever asked, and some begin with a capital or tell them to stop or renew it.
+ */
+function modWhy(error: HttpError, login: string): string {
+  if (error.type === "busy")
+    return (
+      login + " is already running, and a mod starts only an agent that isn't"
+    );
+  if (error.type === "revoked") return login + " is retired or revoked";
+  const m = error.message;
+  return m.charAt(0).toLowerCase() + m.slice(1);
+}
+
+/** The agent, if it may start a session: not revoked or retired, with something left of its budget (422). */
+function requireRunnable(
+  context: Account.Context,
+  budget: Budget.Standing,
+): Account.BotDef & Account.Val {
+  const agent = refreshAgent(context);
   if (agent.revokedAt !== null || agent.retiredAt !== null)
     throw new HttpError({
       status: 422,
       type: "revoked",
       message: "This agent is revoked or retired",
     });
+  requireUnspent(agent, BudgetSpendOps.again(context, budget));
   return agent;
+}
+
+/**
+ * Refuse (422) to have an agent run when nothing is left of the budget it spends from, whoever asks:
+ * funding it comes first. It says how much of its own it handed to other agents, which it didn't spend.
+ */
+function requireUnspent(
+  agent: Account.BotDef & Account.Val,
+  { budgetId, spentAt, state }: Budget.Standing,
+): void {
+  if (spentAt === null) return;
+  if (budgetId !== agent.accountId)
+    throw new HttpError({
+      status: 422,
+      type: "budget",
+      message:
+        agent.login +
+        " has no budget of its own, and the budget above it that it spends from is spent: fund that one, or give " +
+        agent.login +
+        " a budget of its own",
+    });
+  throw new HttpError({
+    status: 422,
+    type: "budget",
+    message:
+      agent.login +
+      " has nothing left of its " +
+      (state.budget === null ? "" : Budget.usd(state.budget) + " ") +
+      "budget" +
+      (state.allotted === 0
+        ? ""
+        : " (it handed " + Budget.usd(state.allotted) + " to agents it made)") +
+      ": fund it first",
+  });
 }
 
 const busy = (): HttpError =>
@@ -771,11 +1351,20 @@ const busy = (): HttpError =>
     message: "This agent has a live session: stop or renew it",
   });
 
-/** The owner's pick of a runner for this agent's start (1 call): 422 when it has none. */
+/**
+ * The owner's pick of a runner for this agent's start (1 call): the one named, its container, or one
+ * of the owner's computers that `by` may start agents on; 422, with what to do about it, when there's
+ * none, or the one named won't take `by`.
+ */
 async function pickRunner(
   access: Account.ContextAccess,
   agent: Account.BotDef,
-): Promise<string> {
+  by: { readonly id: number; readonly login: string },
+  runner: string | null,
+): Promise<{
+  readonly id: string;
+  readonly container: Runner.Container | null;
+}> {
   const { context } = access;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
@@ -787,51 +1376,238 @@ async function pickRunner(
   const picked = await RunnerClient.pickRunner(
     { AccountDomain: context.env.AccountDomain, token },
     { accountId: agent.ownerId },
-    { agentId: agent.accountId, runner: null },
+    { agentId: agent.accountId, by: by.id, runner },
   );
+  if (!picked.picked && picked.why === "not-allowed") {
+    // Said so it can be passed on in a sentence: whose computer, who adds, and whom.
+    const { name, owner } = picked;
+    const adder = owner ?? "whoever registered it";
+    throw new HttpError({
+      status: 422,
+      type: "not-allowed",
+      message:
+        `${name} is ${owner === null ? "a computer whose" : owner + "'s computer, whose"} list doesn't have ` +
+        `${by.login} on it. Ask ${adder} to add ${by.login} on ${name}'s page`,
+    });
+  }
+  if (!picked.picked && picked.why === "no-container")
+    throw new HttpError({
+      status: 422,
+      type: "no-container",
+      message:
+        picked.because === "off"
+          ? "This githost doesn't run agents in its own containers. Start it on a computer instead"
+          : "There's no Claude key for this agent to run on in githost's containers. " +
+            (picked.ownerType === "Organization"
+              ? "An owner of " + picked.owner + " can add one in its settings"
+              : picked.owner + " can add one in their settings"),
+    });
+  if (!picked.picked && runner !== null)
+    throw new HttpError({
+      status: 422,
+      type: "no-runner",
+      message: "There's no such runner of this agent's owner",
+    });
   if (!picked.picked)
     throw new HttpError({
       status: 422,
       type: "no-runner",
-      message: "This agent's owner has no runner: register one (POST /runners)",
+      message:
+        "There's nowhere to run this agent. Its owner can add a Claude API key, and githost runs it in a container, or register a computer to run it on (githostd register)",
     });
-  return picked.id;
+  return { id: picked.id, container: picked.container };
 }
 
 /**
- * DELETE /session: have its session stop. Stopping keeps its tokens good until its runner answers
- * (an hour at most), so its work is pushed home; asked again past that hour, it's ended here. Its grant version goes up and reaches its home Tenant first (1), so
- * seals minted before the stop are refused; then the runner's stop job (1). A runner with nothing
- * to stop ends it here. A delivery that failed is queued, and said (503) after the job is queued.
+ * PUT /stop: stop the agent, with a session or without one (DELETE /session is the same for one that
+ * has a session, 404 without). The stop is recorded (StopOps.putStop), so from its next request every
+ * token of the agent's own may read and save its work and nothing else, until it's started again
+ * (startSession) or its stop is lifted (liftStop).
+ *
+ * Its session is stopping, which keeps its runner's tokens good until the runner answers (an hour
+ * at most), so its work is pushed home; asked again past that hour, it's ended here. The grant
+ * version goes up and reaches the home Tenant first (1), so seals minted before the stop are
+ * refused; then the runner's stop job (1), queued again when it's
+ * asked again, since the first may never have reached the runner. A runner with nothing
+ * to stop ends it here; any other refusal is said, and the session stays stopping. A delivery that
+ * failed is queued, and said (503) after the job is queued. A retired agent is refused (422). The
+ * agents it made pass up to its creator, from its queue (TreeOps.startPass).
  */
-async function stopSession(
+async function stopAgent(
+  access: Account.ContextAccess,
+  params: SessionStopParams,
+): Promise<Session.Stopped> {
+  const { now } = params;
+  const by = await StopOps.standingOf(access, "stop", now);
+  const { context } = access;
+  const agent = refreshAgent(context);
+  // Its session was stopped as it was retired, and its runs were left to finish: "stopped" would say
+  // they're cut off.
+  if (agent.retiredAt !== null)
+    throw new HttpError({
+      status: 422,
+      type: "revoked",
+      message:
+        "This agent is retired, so there's nothing to stop. CI runs it started before that finish; to cut them off from githost, revoke it, and to end one, cancel it",
+    });
+  const open = SessionSql.selectOpen(context.sql, agent.accountId);
+  if (open === undefined && params.sessionOnly) throw noSession();
+  // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.
+  const overdue = open !== undefined && isOverdue(open, now);
+  const changed = AuditActs.byCaller(access, now, () => {
+    const stopped = StopOps.putStop(context, by, params.why, now);
+    const stopping = open !== undefined && open.state !== "stopping";
+    if (stopping)
+      SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
+    if (stopped || stopping) AgentsOps.bumpGrantVersion(context, now);
+    // Its agents answer to whoever answers for it now, from its queue; starting it again doesn't
+    // bring them back.
+    TreeOps.startPass(context, by.id, now);
+    if (overdue) endOverdue(context, open, now);
+    recompact(context);
+    return stopped || stopping;
+  });
+  const delivered = changed
+    ? await StreamOps.deliverNow(context, access.rid)
+    : "done";
+  if (open !== undefined && !overdue) await queueStop(access, open, by.login);
+  if (delivered === "failed") throw undelivered("The agent is stopped");
+  // Whose stop stands: this one, or one above it made before.
+  const stopped = StopOps.saidOf(context) ?? {
+    at: now,
+    by: by.login,
+    why: params.why,
+  };
+  const last =
+    open === undefined ? undefined : SessionSql.select(context.sql, open);
+  return {
+    stopped,
+    session: last === undefined ? null : { id: last.id, state: last.state },
+  };
+}
+
+/** Has its runner had its hour to stop it? Its tokens are done. */
+function isOverdue(session: Session.Val, now: number): boolean {
+  return (
+    session.state === "stopping" && now - session.since >= Session.LAST_HOUR_MS
+  );
+}
+
+/** End a session its runner didn't finish stopping in its hour. Call it in a transaction. */
+function endOverdue(
+  context: Account.Context,
+  session: Session.Val,
+  now: number,
+): void {
+  SessionSql.move(context.sql, session, "ended", now, {
+    why: "stopped; its runner didn't finish stopping within the hour",
+  });
+  recompact(context);
+  TranscriptOps.scheduleAfterChange(context);
+  endGrant(context, now);
+}
+
+/**
+ * A session just ended. A retired agent's home held its grant only so this session could save its
+ * work, so now it hears the empty one (AgentsOps.homeGrant), from the agent's queue. Call it in the
+ * transaction that ends the session.
+ */
+function endGrant(context: Account.Context, now: number): void {
+  const { entity } = context;
+  if (entity.type !== "Bot" || entity.retiredAt === null) return;
+  if (AgentsOps.bumpGrantVersion(context, now))
+    StreamOps.scheduleDelivery(context, now, 0);
+}
+
+/** PUT /stop and DELETE /session: whether a session is what's to stop (404 `no-session` without one). */
+interface SessionStopParams {
+  readonly now: number;
+  readonly sessionOnly: boolean;
+  /** In the stopper's words: '' when they gave none. */
+  readonly why: string;
+}
+
+/** PUT /stop's body: none, or `{why}` (a string of at most Stop.MAX_WHY characters, or null). */
+function parseStopBody(body: unknown): { readonly why: string } {
+  if (body === null) return { why: "" };
+  if (!Session.isRecord(body)) throw invalid("Expected an object");
+  const { why } = body;
+  if (why === undefined || why === null) return { why: "" };
+  if (typeof why !== "string" || why.length > Stop.MAX_WHY)
+    throw invalid(
+      "why: at most " + String(Stop.MAX_WHY) + " characters, or null",
+    );
+  return { why: why.trim() };
+}
+
+const undelivered = (saved: string): HttpError =>
+  new HttpError({
+    status: 503,
+    type: "grant-undelivered",
+    message:
+      saved +
+      ". It can do nothing until this reaches its home, which is queued; we're retrying",
+  });
+
+/**
+ * DELETE /stop: let a stopped agent work again without starting a session, as one working outside
+ * githost on its own token does. Whoever may start it again may (StopOps.requireMayLift). Its home
+ * hears before this answers (1). Nothing when it isn't stopped. A retired agent's stays (422): it's
+ * what keeps its last session to saving its work.
+ */
+async function liftStop(
   access: Account.ContextAccess,
   now: number,
 ): Promise<void> {
-  const by = await requireMayRun(access);
+  const { context } = access;
+  const held = StopOps.markOf(context);
+  const by = await StopOps.standingOf(access, "start", now);
+  if (held === undefined) return;
+  StopOps.requireMayLift(context, by, held);
+  const lifted = AuditActs.byCaller(access, now, () => {
+    requireNotRetired(refreshAgent(context));
+    StopOps.requireSameStop(context, held);
+    const lifted = StopOps.lift(context, "");
+    if (lifted) AgentsOps.bumpGrantVersion(context, now);
+    return lifted;
+  });
+  if (lifted && (await StreamOps.deliverNow(context, access.rid)) === "failed")
+    throw undelivered("The stop is lifted");
+}
+
+function requireNotRetired(agent: Account.Val): void {
+  if (agent.retiredAt !== null)
+    throw new HttpError({
+      status: 422,
+      type: "revoked",
+      message: "This agent is retired",
+    });
+}
+
+/** A RunnerQueue's refusals of a stop that say there's nothing there to stop. */
+const NOTHING_TO_STOP: ReadonlySet<string> = new Set([
+  "no-session",
+  "ended",
+  // The runner was removed, or is another owner's now: no job reaches it.
+  "revoked",
+  "wrong-owner",
+]);
+
+/** The agent's own object, and the request it acts in: what a call to its runner's queue needs. */
+type RunnerAccess = Pick<Account.ContextAccess, "context" | "rid">;
+
+/**
+ * Queue the stop of `open` on its runner (1), which keeps one waiting; nothing there to stop ends it.
+ * A retired agent's is a retire: the runner ends it the same way, then reclaims the agent's folder
+ * once its work is kept. `by`: the login of who stopped it, undefined when githost did.
+ */
+async function queueStop(
+  access: RunnerAccess,
+  open: Session.Val,
+  by: string | undefined,
+): Promise<void> {
   const { context } = access;
   const agent = refreshAgent(context);
-  const open = SessionSql.selectOpen(context.sql, agent.accountId);
-  if (open === undefined) throw noSession();
-  if (open.state === "stopping") {
-    // Asked again within the hour: its runner is still stopping it. Past it (its tokens are done),
-    // it's ended here, as when the runner has nothing to stop.
-    if (now - open.since < Session.LAST_HOUR_MS) return;
-    context.storage.transactionSync(() => {
-      SessionSql.move(context.sql, open, "ended", now, {
-        why: "stopped; its runner didn't finish stopping within the hour",
-      });
-      recompact(context);
-      TranscriptOps.scheduleAfterChange(context);
-    });
-    return;
-  }
-  context.storage.transactionSync(() => {
-    SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
-    AgentsOps.bumpGrantVersion(context, now);
-    recompact(context);
-  });
-  const delivered = await StreamOps.deliverNow(context, access.rid);
   try {
     const queue = await runnerQueueAccess(access, "session");
     await RunnerQueueClient.enqueue(
@@ -839,20 +1615,26 @@ async function stopSession(
       { runnerId: open.runner },
       {
         spec: {
-          kind: "stop",
-          agent: jobAgentOf(refreshAgent(context), context.env.PUBLIC_ORIGIN),
+          kind: agent.retiredAt === null ? "stop" : "retire",
+          agent: jobAgentOf(context, agent),
           session: open.id,
-          by: by.login,
+          by,
         },
         agentId: agent.accountId,
         ownerId: agent.ownerId,
       },
     );
   } catch (error) {
-    if (!(error instanceof HttpError) || error.status !== 409) throw error;
+    if (
+      !(error instanceof HttpError) ||
+      error.status !== 409 ||
+      !NOTHING_TO_STOP.has(error.type ?? "")
+    )
+      throw error;
     // The runner has no live session to stop (it ended there, or the runner is gone): it's over.
+    const now = Date.now();
     context.storage.transactionSync(() => {
-      SessionSql.move(context.sql, open, "ended", Date.now(), {
+      SessionSql.move(context.sql, open, "ended", now, {
         why:
           "stopped; the runner had nothing to stop (" +
           (error.type ?? "refused") +
@@ -860,15 +1642,180 @@ async function stopSession(
       });
       recompact(context);
       TranscriptOps.scheduleAfterChange(context);
+      endGrant(context, now);
     });
   }
-  if (delivered === "failed")
-    throw new HttpError({
-      status: 503,
-      type: "grant-undelivered",
-      message:
-        "The session is stopping. Its grant change is queued for its home; we're retrying",
+}
+
+/**
+ * The agent is revoked or retired: its open session is stopping, and its runner is told from
+ * the agent's queue (session/stop), so it stops working and spending there too. Whether the agent may
+ * still save its work is its token's (Session.mayHoldToken): a retired one's may, a revoked one's
+ * not. Call it in the transaction that ends the account, or that puts a renewed session back after
+ * one did (undo). True when it has an open session.
+ */
+function stopEnded(
+  context: Account.Context,
+  by: {
+    readonly id: number | undefined;
+    readonly login: string | undefined;
+  },
+  now: number,
+): boolean {
+  const open = SessionSql.selectOpen(context.sql, context.entity.accountId);
+  if (open === undefined) return false;
+  if (open.state !== "stopping")
+    SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
+  recompact(context);
+  QueueSql.enqueue(
+    context.sql,
+    { type: "session/stop", session: open.id, by: by.login },
+    { priority: Queue.PRIORITY_FOREGROUND },
+  );
+  return true;
+}
+
+/**
+ * The session/stop message, at the agent: tell the session's runner to stop it (1), unless it has
+ * ended. Must not be lost: whatever the failure, it's tried again with backoff while the session is
+ * open, since it goes on spending until its runner hears. Told, it looks again when the runner's hour
+ * is up, and ends a session still stopping then, telling the runner a last time in case it never
+ * heard. Never throws.
+ */
+async function tellStop(
+  context: Account.Context,
+  message: {
+    readonly session: string;
+    readonly by?: string | undefined;
+    readonly attempt?: number | undefined;
+  },
+): Promise<void> {
+  const ref = { accountId: context.entity.accountId, id: message.session };
+  const session = SessionSql.select(context.sql, ref);
+  if (session === undefined || session.state === "ended") return;
+  const stillOpen = (): boolean =>
+    SessionSql.select(context.sql, ref)?.state === "stopping";
+  const overdue = isOverdue(session, Date.now());
+  try {
+    await queueStop({ context, rid: crypto.randomUUID() }, session, message.by);
+    if (!overdue && stillOpen())
+      QueueSql.enqueue(
+        context.sql,
+        { type: "session/stop", session: session.id, by: message.by },
+        {
+          priority: Queue.PRIORITY_FOREGROUND,
+          scheduled: session.since + Session.LAST_HOUR_MS,
+        },
+      );
+    if (!overdue) return;
+  } catch (error) {
+    console.error("session/stop: failed", error);
+  }
+  if (overdue) {
+    context.storage.transactionSync(() => {
+      if (stillOpen()) endOverdue(context, session, Date.now());
     });
+    return;
+  }
+  const attempt = message.attempt ?? 0;
+  QueueSql.enqueue(
+    context.sql,
+    {
+      type: "session/stop",
+      session: message.session,
+      by: message.by,
+      attempt: attempt + 1,
+    },
+    {
+      priority: Queue.PRIORITY_FOREGROUND,
+      scheduled: Date.now() + Session.listedRetryMs(attempt),
+    },
+  );
+}
+
+/**
+ * Retired with no session open (stopEnded found none): its newest session's runner still holds its
+ * folder, so that runner is told from the agent's queue (session/retire). Call it in the retire's
+ * transaction.
+ */
+function reclaimFolder(
+  context: Account.Context,
+  by: { readonly login: string | undefined },
+): void {
+  const last = SessionSql.selectNewest(context.sql, context.entity.accountId);
+  if (last === undefined) return;
+  QueueSql.enqueue(
+    context.sql,
+    { type: "session/retire", session: last.id, by: by.login },
+    { priority: Queue.PRIORITY_FOREGROUND },
+  );
+}
+
+/**
+ * The session/retire message, at a retired agent with no open session: queue a retire job for its
+ * newest session on that session's runner (1), which reclaims the agent's folder there once its work
+ * is kept, and notes the session again if it has forgotten it. Tried again with backoff until the job
+ * is in or refused for good. Never throws.
+ */
+async function tellRetire(
+  context: Account.Context,
+  message: {
+    readonly session: string;
+    readonly by?: string | undefined;
+    readonly attempt?: number | undefined;
+  },
+): Promise<void> {
+  const agent = refreshAgent(context);
+  const session = SessionSql.select(context.sql, {
+    accountId: agent.accountId,
+    id: message.session,
+  });
+  if (session === undefined || agent.retiredAt === null) return;
+  let done: boolean;
+  try {
+    const queue = await runnerQueueAccess(
+      { context, rid: crypto.randomUUID() },
+      "session",
+    );
+    await RunnerQueueClient.enqueue(
+      queue,
+      { runnerId: session.runner },
+      {
+        spec: {
+          kind: "retire",
+          agent: jobAgentOf(context, agent),
+          session: session.id,
+          by: message.by,
+        },
+        agentId: agent.accountId,
+        ownerId: agent.ownerId,
+      },
+    );
+    done = true;
+  } catch (error) {
+    done = isFinalRefusal(error);
+    console.error(
+      done ? "session/retire: refused" : "session/retire: failed",
+      error,
+    );
+  }
+  if (done) return;
+  const attempt = message.attempt ?? 0;
+  context.storage.transactionSync(() => {
+    QueueSql.enqueue(
+      context.sql,
+      {
+        type: "session/retire",
+        session: message.session,
+        by: message.by,
+        attempt: attempt + 1,
+      },
+      {
+        priority: Queue.PRIORITY_FOREGROUND,
+        scheduled: Date.now() + Session.listedRetryMs(attempt),
+      },
+    );
+  });
 }
 
 /**
@@ -880,18 +1827,37 @@ async function setGoal(
   body: Session.GoalBody,
   now: number,
 ): Promise<Session.View> {
-  const by = await requireMayRun(access);
+  const by = await requireMayRun(access, "set the goal of", now);
   const { context } = access;
   const agent = refreshAgent(context);
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined) throw noSession();
-  const after = context.storage.transactionSync(() => {
+  const after = AuditActs.byCaller(access, now, () => {
     const set = SessionSql.setGoal(context.sql, live, {
       goal: body.goal,
       message: body.message,
       by: by.id,
       now,
     });
+    // That it was set, and its version: never the words, which stay where they can be taken out.
+    if (set !== undefined)
+      AuditSql.entry(context.sql, {
+        what: "goal",
+        who: { kind: "account", id: agent.accountId },
+        on: { kind: "agent", id: agent.accountId },
+        before: {
+          session: live.id,
+          version: live.goalVersion,
+          set: live.goal !== null,
+        },
+        after: {
+          session: set.id,
+          version: set.goalVersion,
+          set: set.goal !== null,
+        },
+      });
+    // Its owner's list shows what it's on.
+    if (set !== undefined) relist(context);
     if (set !== undefined && by.id !== agent.accountId)
       enqueueLine(context, {
         kind: "goal",
@@ -911,22 +1877,27 @@ async function setGoal(
 
 /**
  * PUT /session/role: its live session's role set anew, or cleared (null). Set anew, its setAt is
- * strictly later than the last, so each recast is said. An asleep session is woken to hear it (1).
+ * strictly later than the last, so each recast is said. Its guide is read from its program first
+ * (2). An asleep session is woken to hear it (1).
  */
 async function setRole(
   access: Account.ContextAccess,
   body: Session.RoleBody,
   now: number,
 ): Promise<Session.View> {
-  const by = await requireMayRun(access);
+  const by = await requireMayRun(access, "recast", now);
   const { context } = access;
   const agent = refreshAgent(context);
-  const live = SessionSql.selectLive(context.sql, agent.accountId);
+  const accountId = agent.accountId;
+  if (SessionSql.selectLive(context.sql, accountId) === undefined)
+    throw noSession();
+  const guide = body.role === null ? null : await readGuide(access, body.role);
+  // After the await: the session live now is the one recast.
+  const live = SessionSql.selectLive(context.sql, accountId);
   if (live === undefined) throw noSession();
-  const role = body.role;
   const after = context.storage.transactionSync(() => {
-    if (role === null) SessionSql.clearGuide(context.sql, live);
-    else writeGuide(context, live, guideFor(role, live) ?? role, by.id, now);
+    if (guide === null) SessionSql.clearGuide(context.sql, live);
+    else writeGuide(context, live, guide, by.id, now);
     const set = SessionSql.select(context.sql, live);
     if (set !== undefined && by.id !== agent.accountId)
       enqueueLine(context, {
@@ -958,6 +1929,9 @@ function enqueueLine(context: Account.Context, line: Session.Line): void {
  * The line as the agent's Inbox takes it: the gateway's goal and role deliveries (events/goal.ts,
  * sessions-routes.ts setRole), reason `goal`, its subject the session, settled on facet `goal` or
  * `role`. The goal's event is per goal version, the role's per its setAt, so a repeat lands once.
+ * The goal's subject carries the session's id, which keys its slot: its version counts from 0 in
+ * each session, and a slot shared by the agent's sessions would take a later session's version 1
+ * for news already heard, and drop it unsaid. The role's setAt only grows, so its slot is the agent's.
  */
 function lineDelivery(
   agent: Account.BotDef,
@@ -987,6 +1961,7 @@ function lineDelivery(
       event: "goal:" + line.session + ":" + String(line.version),
       subject: {
         type: "Session",
+        id: line.session,
         title: line.now === "" ? "Goal cleared" : "Goal: " + line.now,
         url: page,
       },
@@ -1008,13 +1983,18 @@ function lineDelivery(
   };
 }
 
-/** POST /session/wake: wake its asleep (or running) session now (1). */
-async function wakeSession(access: Account.ContextAccess): Promise<void> {
-  const by = await requireMayRun(access);
+/** POST /session/wake: wake its asleep (or running) session now (1), unless nothing is left of its budget. */
+async function wakeSession(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<void> {
+  const by = await requireMayRun(access, "wake", now);
   const { context } = access;
+  const budget = await BudgetSpendOps.standing(context, access.rid);
   const agent = refreshAgent(context);
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   if (live === undefined || live.state === "starting") throw noSession();
+  requireUnspent(agent, budget);
   try {
     await enqueueWake(access, live, by);
   } catch (error) {
@@ -1025,7 +2005,8 @@ async function wakeSession(access: Account.ContextAccess): Promise<void> {
 /**
  * POST /session/undo: undo a start whose enqueue failed (auth `session`, for this agent). Only a
  * session still starting; the one it renewed goes back to asleep, which its runner's next report
- * corrects if it's running. Done twice, the second changes nothing.
+ * corrects if it's running, or to starting if its runner never answered its start (no native id).
+ * Done twice, the second changes nothing.
  */
 function undoStart(
   access: Account.ContextAccess,
@@ -1051,7 +2032,11 @@ function undoStart(
     body.why,
     renewed === undefined
       ? null
-      : { ref: renewed, state: "asleep", since: now },
+      : {
+          ref: renewed,
+          state: renewed.nativeId === null ? "starting" : "asleep",
+          since: now,
+        },
     now,
   );
 }
@@ -1096,11 +2081,16 @@ async function reachOf(access: Account.ContextAccess): Promise<Session.Reach> {
     throw notFound();
   const tree = AgentsSql.selectTree(context.sql, agent.accountId);
   const chain = tree?.chain ?? [];
+  const grant = AgentsSql.selectGrant(context.sql, agent.accountId)?.grant;
   const live = SessionSql.selectLive(context.sql, agent.accountId);
   return {
     ownerId: agent.ownerId,
     creatorId: tree?.creatorId ?? null,
     chain,
+    grant:
+      grant === undefined || grant === null
+        ? null
+        : { repos: grant.repos, refs: grant.refs, paths: grant.paths },
     session: live === undefined ? null : { state: live.state, goal: live.goal },
     exhausted:
       (await BudgetSpendOps.standing(context, access.rid)).spentAt !== null,
@@ -1150,6 +2140,9 @@ async function listSessions(
   return {
     sessions: page.map((row) => detailOf(context, row)),
     next: rows.length > limit ? (page.at(-1)?.startedAt ?? null) : null,
+    prunedBefore:
+      SessionSql.selectState(context.sql, context.entity.accountId)
+        ?.prunedBefore ?? null,
   };
 }
 
@@ -1240,10 +2233,335 @@ async function sessionToken(
 }
 
 /**
+ * GET /session/ends: whether the agent should still be running, for a runner of its owner's. The
+ * engine asks of a container's agent each minute and ends the container itself, since nothing inside
+ * one can be relied on to stop. Its own rows: a revoke reaches each agent below at its own object.
+ * Also auth's own, for its owner (`budget`), which asks before every call a container makes to Claude.
+ * Spent: its own budget, or the one above it that it spends from.
+ */
+async function endsOf(access: Account.ContextAccess): Promise<Session.Ends> {
+  const { context } = access;
+  const ended = endedOf(access);
+  const agent = context.entity;
+  if (agent.type !== "Bot") throw notFound();
+  const { accountId, ownerId } = agent;
+  return {
+    ...ended,
+    spentAt:
+      ended.revokedAt === null &&
+      ended.retiredAt === null &&
+      ended.stoppedAt === null
+        ? (await BudgetSpendOps.standing(context, access.rid)).spentAt
+        : null,
+    ...remoteControlOf(context.sql, accountId),
+    personId:
+      AgentsSql.selectTree(context.sql, accountId)?.chain.at(-1) ?? ownerId,
+  };
+}
+
+/**
+ * Since when somebody has ended the agent: revoked, retired or stopped, each null while it isn't. For a
+ * runner of its owner's, or auth acting for its owner (`budget`). 404 for anyone else. Its own rows.
+ */
+function endedOf(
+  access: Account.ContextAccess,
+): Pick<Session.Ends, "revokedAt" | "retiredAt" | "stoppedAt"> {
+  const { caller, context } = access;
+  const agent = context.entity;
+  if (agent.type !== "Bot" || caller.kind !== "claims") throw notFound();
+  const { claims } = caller.opened;
+  const runner = claims.kind === "runner" && claims.owner === agent.ownerId;
+  const auth =
+    caller.opened.iss === "auth" &&
+    claims.kind === "service" &&
+    claims.purpose === "budget" &&
+    claims.acting.kind === "for" &&
+    claims.acting.id === agent.ownerId;
+  if (!runner && !auth) throw notFound();
+  return {
+    revokedAt: agent.revokedAt,
+    retiredAt: agent.retiredAt,
+    stoppedAt: StopSql.selectMark(context.sql, agent.accountId)?.at ?? null,
+  };
+}
+
+/**
+ * Whoever made the agent hears that it stays asleep, and why (1): what it's waiting for is on its
+ * runner, which only they can put right. A courtesy: the session keeps why, so a failure is logged.
+ */
+async function tellWakeRefused(
+  access: Account.ContextAccess,
+  agent: Account.BotDef,
+  why: string,
+  now: number,
+): Promise<void> {
+  await tellMaker(
+    access,
+    agent,
+    agent.login + " couldn't be woken: " + why.replace(/^failed: /, ""),
+    "wake-refused",
+    now,
+  );
+}
+
+/** Asleep on a limit until `until`, as its maker reads it: a UTC minute. */
+const untilWords = (until: number): string =>
+  new Date(until).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+
+/**
+ * Whoever made the agent hears, once a wait begins, that it sleeps on its owner's Claude limit and
+ * carries on by itself when the limit resets (1). A courtesy, as tellWakeRefused is.
+ */
+async function tellWaiting(
+  access: Account.ContextAccess,
+  agent: Account.BotDef,
+  until: number,
+  now: number,
+): Promise<void> {
+  await tellMaker(
+    access,
+    agent,
+    agent.login +
+      " is waiting on its owner's Claude usage limit until " +
+      untilWords(until) +
+      ", and carries on by itself then",
+    "waiting",
+    now,
+  );
+}
+
+/** One delivery to whoever made the agent, about where it stands (1); a failure is logged. */
+async function tellMaker(
+  access: Account.ContextAccess,
+  agent: Account.BotDef,
+  title: string,
+  kind: string,
+  now: number,
+): Promise<void> {
+  const { context } = access;
+  const to = AgentsSql.selectTree(context.sql, agent.accountId)?.creatorId;
+  if (to === undefined) return;
+  const toAgent = isAgentId(to);
+  const url = agentPage(agent.login);
+  try {
+    const token = await signService({
+      keys: context.env.SERVICE_KEYS,
+      purpose: "deliver",
+      aud: ["repo"],
+      acting: { for: to },
+      rid: access.rid,
+    });
+    await InboxClient.deliver(
+      { InboxDomain: context.env.InboxDomain, token },
+      { accountId: to },
+      {
+        event: kind + ":" + String(agent.accountId) + ":" + String(now),
+        repo: null,
+        subject: {
+          type: toAgent ? "Session" : "AccountNotice",
+          title,
+          url,
+        },
+        reason: toAgent ? "state_change" : "account",
+        involved: null,
+        actor: {
+          accountId: agent.accountId,
+          kind: "Bot",
+          ownerId: agent.ownerId,
+        },
+        retiredMentionId: null,
+        watch: null,
+        state: toAgent
+          ? {
+              v: now,
+              now: {
+                wake:
+                  (kind === "wake-refused" ? "refused" : kind) +
+                  "@" +
+                  String(now),
+              },
+              was: { wake: "" },
+            }
+          : null,
+        look: false,
+        admin: false,
+        at: now,
+      },
+    );
+  } catch (error) {
+    console.error("session: telling who made it", kind, error);
+  }
+}
+
+/** A session moment as its home keeps it, without its agent and session. */
+type Moment = Pick<
+  Ingest.AccountSessionEvent,
+  "moment" | "why" | "until" | "detail"
+>;
+
+/**
+ * What a runner's move is to the agent's supervisors (the home's timeline, kind session): its first
+ * run, back at work after a wait or a refused wake, a wait on the limit, a failure it can't get past
+ * by itself (said once, as its maker is told), or its end, and why in a fixed word. Undefined: a
+ * plain sleep or wake, which toggles every turn.
+ */
+function momentOf(
+  before: Session.Val,
+  body: Session.MovedBody,
+  until: number | null,
+): Moment | undefined {
+  const plain = { why: null, until: null, detail: null };
+  switch (body.state) {
+    case "running":
+      // Running after a refused wake isn't back at work: a wake its runner refuses runs first too.
+      if (before.state === "starting") return { moment: "started", ...plain };
+      return before.waitsUntil !== null
+        ? { moment: "resumed", ...plain }
+        : undefined;
+    case "asleep": {
+      if (until !== null)
+        return { moment: "waiting", why: "limit", until, detail: null };
+      // A plain sleep after a refused wake: a turn got through, so it's back at work.
+      if (body.why === null)
+        return before.wakeRefused !== null
+          ? { moment: "resumed", ...plain }
+          : undefined;
+      if (before.wakeRefused !== null) return undefined;
+      return { moment: "failed", until: null, ...Session.refusalOf(body.why) };
+    }
+    case "ended":
+      return endedMoment(before, body.why ?? "");
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Who stopped or retired the agent, for its supervisors to read beside the end: the stop that stands
+ * on it now, which is what ended the session. Null for any other moment, or when none stands.
+ */
+function stoppedBy(
+  context: Account.Context,
+  agentId: number,
+  m: Moment,
+): number | null {
+  if (m.moment !== "ended" || (m.why !== "stopped" && m.why !== "retired"))
+    return null;
+  return StopSql.selectMark(context.sql, agentId)?.by.id ?? null;
+}
+
+/** An end as its supervisors read it: asked for (stopped, retired, revoked, renewed), or not. */
+function endedMoment(before: Session.Val, why: string): Moment {
+  const ended = (
+    w: Ingest.SessionWhy,
+    detail: string | null = null,
+  ): Moment => ({
+    moment: "ended",
+    why: w,
+    until: null,
+    detail,
+  });
+  // Asked for, whatever the runner added: "stopped, not confirmed: …", "retired; its folder was kept: …".
+  if (why.startsWith("stopped"))
+    return ended("stopped", why === "stopped" ? null : Session.wordsOf(why));
+  if (why === "revoked") return ended("revoked");
+  if (why.startsWith("renewed")) return ended("renewed");
+  if (why.startsWith("retired"))
+    return ended("retired", why === "retired" ? null : Session.wordsOf(why));
+  // A start, resume or renew whose job failed: it never got going.
+  if (why.startsWith("failed: "))
+    return {
+      moment: "failed",
+      why: "start",
+      until: null,
+      detail: Session.wordsOf(why.slice("failed: ".length)),
+    };
+  // Stopped or retired without its runner's word, or ended there unasked.
+  return ended(
+    before.state === "starting" ? "start" : "runner-lost",
+    Session.wordsOf(why),
+  );
+}
+
+/** The longest a limit holds an agent asleep: a week's limit, and a day to spare. */
+const MAX_WAIT_MS = 8 * 24 * 3_600_000;
+
+/** When an asleep move's wait on its owner's Claude limit ends; null: it doesn't wait. */
+function waitOf(body: Session.MovedBody, now: number): number | null {
+  const until = body.until;
+  if (body.state !== "asleep" || body.why !== null) return null;
+  if (typeof until !== "number" || !Number.isSafeInteger(until)) return null;
+  return until > now ? Math.min(until, now + MAX_WAIT_MS) : null;
+}
+
+/**
+ * The agent's own queue at the end of a wait (session/waited): its session, still asleep on the
+ * limit, is woken by githost for the agent to carry on (1). A wait moved later since is queued again
+ * for then; a session that ran or ended since, or a spent budget, ends it here. A refused wake ends
+ * the wait (the runner's answer is the session's next move); one that may pass is tried again. A
+ * queued wake leaves the wait on the session until it runs.
+ */
+async function tellWaited(
+  context: Account.Context,
+  message: { readonly session: string; readonly attempt?: number | undefined },
+): Promise<void> {
+  const agent = context.entity;
+  if (agent.type !== "Bot") return;
+  const live = SessionSql.selectLive(context.sql, agent.accountId);
+  if (
+    live === undefined ||
+    live.id !== message.session ||
+    live.state !== "asleep" ||
+    live.waitsUntil === null
+  )
+    return;
+  const now = Date.now();
+  if (live.waitsUntil > now) {
+    QueueSql.enqueue(
+      context.sql,
+      { type: "session/waited", session: live.id },
+      { priority: Queue.PRIORITY_FOREGROUND, scheduled: live.waitsUntil },
+    );
+    return;
+  }
+  // The wait stays on the session until it runs (its running move clears it), so that move is said
+  // to be back at work. Past `until`, it no longer holds a wake.
+  const over = (): void => SessionSql.setWaitsUntil(context.sql, live, null);
+  try {
+    const budget = await BudgetSpendOps.standing(context, crypto.randomUUID());
+    if (budget.spentAt !== null) return over();
+    await enqueueWake({ context, rid: crypto.randomUUID() }, live, {
+      id: agent.accountId,
+      login: agent.login,
+    });
+  } catch (error) {
+    console.error("session/waited: waking", agent.accountId, error);
+    if (error instanceof HttpError && error.status < 500) return over();
+    const attempt = (message.attempt ?? 0) + 1;
+    QueueSql.enqueue(
+      context.sql,
+      { type: "session/waited", session: live.id, attempt },
+      {
+        priority: Queue.PRIORITY_FOREGROUND,
+        scheduled: now + Session.listedRetryMs(attempt),
+      },
+    );
+  }
+}
+
+/**
  * POST /session/moved: a runner moved the session (the githost-session-moved consumer, auth
  * `runner-queue/moved` for this agent). Applied when its seq is past the last applied, by the runner
  * the session is on; anything else changes nothing. A move to asleep tells the agent's Inbox (1),
- * which ends its dead take and judges a wake at once.
+ * which ends its dead take and judges a wake at once. But not when it's a wake its runner refused
+ * (its `why`): nothing was taken, and judging at once would wake it again as soon as it was refused,
+ * for as long as the runner refused. Its Inbox already has the next try, at backoff. Instead the
+ * session keeps why, and the first refusal since it last ran tells whoever made the agent (1).
+ *
+ * Asleep with `until` and no why: its turn met its owner's Claude limit, which resets then. It's
+ * asleep as any other, so its Inbox is told (1), but nothing wakes it before `until` (wakeCheck):
+ * the agent's own queue wakes it then (session/waited), and whoever made it hears it's waiting and
+ * until when (1), each time a wait begins.
  */
 async function sessionMoved(
   access: Account.ContextAccess,
@@ -1258,6 +2576,10 @@ async function sessionMoved(
   const ref = { accountId: context.entity.accountId, id: body.session };
   const session = SessionSql.select(context.sql, ref);
   if (session === undefined || session.runner !== body.runner) return;
+  const until = waitOf(body, now);
+  let moment: Moment | undefined;
+  // Set inside the write below: a property, since a closure's assignment to a `let` isn't seen here.
+  const caught = { up: false };
   const moved = context.storage.transactionSync(() => {
     if (!SessionSql.advanceMoveSeq(context.sql, ref, body.seq))
       return undefined;
@@ -1274,12 +2596,92 @@ async function sessionMoved(
       workdir: body.workdir,
       kept: body.kept,
     });
+    if (after?.state === "asleep")
+      SessionSql.setWakeRefused(context.sql, ref, body.why);
+    if (after !== undefined)
+      SessionSql.setWaitsUntil(
+        context.sql,
+        ref,
+        after.state === "asleep" ? until : null,
+      );
+    moment = after === undefined ? undefined : momentOf(session, body, until);
+    // A session its home hasn't been told of (it began before githost kept moments) is said to be at
+    // work at its next move, so it isn't read as no session at all.
+    if (
+      after !== undefined &&
+      (moment !== undefined ||
+        after.state === "running" ||
+        after.state === "asleep") &&
+      SessionSql.markMomentTold(context.sql, ref, now) &&
+      moment === undefined
+    ) {
+      moment = { moment: "resumed", why: null, until: null, detail: null };
+      // Its maker isn't told: nothing happened to it, its home just hadn't heard.
+      caught.up = true;
+    }
+    if (moment !== undefined)
+      StreamOps.record(
+        context,
+        {
+          type: "account/session",
+          accountId: ref.accountId,
+          session: ref.id,
+          ...moment,
+          by: stoppedBy(context, ref.accountId, moment),
+        },
+        now,
+      );
+    // Delivered to its home off this request (1, from the queue): recorded alone, a moment waited for
+    // whatever else of the agent's was next delivered, and most never reached its timeline.
+    if (moment !== undefined) StreamOps.scheduleDelivery(context, now, 0);
+    if (after?.state === "asleep" && until !== null)
+      QueueSql.enqueue(
+        context.sql,
+        { type: "session/waited", session: ref.id },
+        { priority: Queue.PRIORITY_FOREGROUND, scheduled: until },
+      );
     recompact(context);
     // Ended: its transcript is kept its days from now.
-    if (after?.state === "ended") TranscriptOps.scheduleAfterChange(context);
+    if (after?.state === "ended") {
+      TranscriptOps.scheduleAfterChange(context);
+      endGrant(context, now);
+    }
     return after;
   });
+  // Back at work after a wait or a refused wake, or ended unasked: whoever made it hears (1).
+  if (moment?.moment === "resumed" && !caught.up)
+    await tellMaker(
+      access,
+      context.entity,
+      context.entity.login + " is back at work",
+      "resumed",
+      now,
+    );
+  if (
+    (moment?.moment === "failed" && moment.why === "start") ||
+    (moment?.moment === "ended" &&
+      (moment.why === "runner-lost" || moment.why === "start"))
+  )
+    await tellMaker(
+      access,
+      context.entity,
+      context.entity.login +
+        (moment.why === "start"
+          ? " couldn't start"
+          : " stopped without being asked") +
+        (moment.detail === null ? "" : ": " + moment.detail),
+      "ended",
+      now,
+    );
   if (moved?.state !== "asleep") return;
+  if (body.why !== null) {
+    if (session.wakeRefused === null)
+      await tellWakeRefused(access, context.entity, body.why, now);
+    return;
+  }
+  // Each time a wait begins: at most once a reset, since it must have run since the last.
+  if (until !== null && session.waitsUntil === null)
+    await tellWaiting(access, context.entity, until, now);
   // Asleep: whatever take its plugin held is dead. Its Inbox ends it and judges a wake now.
   try {
     const token = await signService({
@@ -1332,6 +2734,7 @@ function trustedAuthors(
  * left, and an author (not the agent) inside its tree (V7): its chain, its owner, a teammate the
  * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent
  * (or, for a message, under its root or its owner's). An author not judged here comes back as `ask`, once.
+ * An answer to a watch of its own (`watch_done`) needs no author's trust while it has a budget.
  * Running: nothing takes its deliveries, so it's marked unheard (unless a take came since), never
  * woken. The budget it spends from says how it stands (1 call, and 1 for each it's passed on to).
  */
@@ -1354,6 +2757,18 @@ async function wakeCheck(
   const live = up();
   if (live === undefined) return { wake: false, why: "no-session" };
   if (budget.spentAt !== null) return { wake: false, why: "budget" };
+  // Asleep on its owner's Claude limit: githost wakes it when that resets (session/waited).
+  if (
+    live.state === "asleep" &&
+    live.waitsUntil !== null &&
+    now < live.waitsUntil
+  )
+    return { wake: false, why: "waiting" };
+  // A watch of its own was answered: its asking lets that wake it, whoever did the thing. With no
+  // budget nothing bounds what a stranger's acts may cost, so then only its own act does, or (below,
+  // as for anything else) its tree's.
+  const asked =
+    body.reasons.includes("watch_done") &&
     (budget.state.budget !== null || body.authors.includes(agent.accountId));
   const chain = chainOf(context);
   const trusted = trustedAuthors(agent, chain, body);
@@ -1366,9 +2781,9 @@ async function wakeCheck(
     runner: live.runner,
     session: live.id,
     ownerId: agent.ownerId,
-    agent: jobAgentOf(agent, context.env.PUBLIC_ORIGIN),
+    agent: jobAgentOf(context, agent),
   };
-  if (!others.some((a) => trusted.has(a))) {
+  if (!asked && !others.some((a) => trusted.has(a))) {
     const unknown = others.find((a) => !trusted.has(a));
     return unknown !== undefined && body.asked === null
       ? { ...go, ask: unknown }
@@ -1384,12 +2799,11 @@ async function wakeCheck(
     return { wake: false, why: "running" };
   }
   // The consumer queues this wake: the session says who it was for ("Woken by …"), the first
-  // author trusted to wake it.
-  const by = others.find((a) => trusted.has(a));
-  if (by !== undefined)
-    context.storage.transactionSync(() => {
-      SessionSql.markWoken(context.sql, live, by, now);
-    });
+  // author trusted to wake it, or itself: it asked for an answer a stranger's act gave.
+  const by = others.find((a) => trusted.has(a)) ?? agent.accountId;
+  context.storage.transactionSync(() => {
+    SessionSql.markWoken(context.sql, live, by, now);
+  });
   return { ...go, ask: null };
 }
 
@@ -1463,6 +2877,10 @@ async function tellListed(
     compact: Session.compactOfRow(row),
     runner: live?.runner ?? null,
     ...use,
+    goal:
+      live === undefined || live.goal === null
+        ? null
+        : Session.goalKey(live.goal),
   };
   let told: boolean;
   try {
@@ -1481,10 +2899,16 @@ async function tellListed(
     told = true;
   } catch (error) {
     told = isFinalRefusal(error);
-    console.error(
-      told ? "session/listed: refused" : "session/listed: failed",
-      error,
-    );
+    // A refusal for good is by design (an owner that doesn't list this agent: 404) and lets the
+    // message go, so it's no error; one that may pass later is retried, and is.
+    if (told && error instanceof HttpError)
+      console.info(
+        "session/listed: refused, let go",
+        agent.accountId,
+        error.status,
+        error.type,
+      );
+    else console.error("session/listed: failed", error);
   }
   context.storage.transactionSync(() => {
     if (told && SessionSql.clearListed(sql, agent.accountId, body.generation))
@@ -1576,6 +3000,7 @@ function putListed(
 
 export type { SessionRenewed as Renewed, SessionRoleAsk as RoleAsk };
 export {
+  startByMod,
   compactOf,
   currentSession,
   getSession,
@@ -1585,6 +3010,7 @@ export {
   parseHeardBody,
   parseListedBody,
   parseRoleBody,
+  parseStopBody,
   parseStartBody,
   parseUndoBody,
   parseWakeCheckBody,
@@ -1593,12 +3019,20 @@ export {
   sessionHeard,
   sessionMoved,
   reachOf,
+  endedOf,
+  endsOf,
   sessionToken,
   setGoal,
   setRole,
   startSession,
-  stopSession,
+  liftStop,
+  stopAgent,
+  reclaimFolder,
+  stopEnded,
+  tellRetire,
   tellLine,
+  tellStop,
+  tellWaited,
   tellListed,
   undoStart,
   wakeCheck,

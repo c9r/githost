@@ -5,6 +5,8 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/merge/0001-merge.sql";
 import migration0002 from "../../migrations/merge/0002-auto-merge-decision.sql";
+import migration0003 from "../../migrations/merge/0003-merge-base.sql";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Merge from "./merge.ts";
@@ -18,6 +20,7 @@ const mergeMigrations: readonly Migration[] = [
     name: "auto-merge-decision",
     sql: migration0002,
   },
+  { aspect: "merge", version: 3, name: "merge-base", sql: migration0003 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -33,18 +36,26 @@ function selectCheck(sql: SqlStorage, number: number): Merge.Check | undefined {
     .exec<{
       head: string;
       tip: string;
+      base: string | null;
       methods: string;
       owners: string | null;
       at: number;
     }>(
-      "SELECT head_oid AS head, tip_oid AS tip, methods, owners, at FROM merge_checks WHERE number = ?",
+      "SELECT head_oid AS head, tip_oid AS tip, base_oid AS base, methods, owners, at FROM merge_checks WHERE number = ?",
       number,
     )
     .toArray()[0];
   if (row === undefined) return undefined;
   const owners = row.owners === null ? null : ownersOf(row.owners);
   const methods = methodsOf(row.methods);
-  return { head: row.head, tip: row.tip, methods, owners, at: row.at };
+  return {
+    head: row.head,
+    tip: row.tip,
+    base: row.base,
+    methods,
+    owners,
+    at: row.at,
+  };
 }
 
 // The JSON columns are written only by putCheck from typed values. Reading them back narrows
@@ -158,12 +169,13 @@ function ownersOf(json: string): Merge.Owners {
 
 function putCheck(sql: SqlStorage, number: number, check: Merge.Check): void {
   sql.exec(
-    "INSERT INTO merge_checks (number, head_oid, tip_oid, methods, owners, at) VALUES (?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT (number) DO UPDATE SET head_oid = excluded.head_oid, tip_oid = excluded.tip_oid, " +
+    "INSERT INTO merge_checks (number, head_oid, tip_oid, base_oid, methods, owners, at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT (number) DO UPDATE SET head_oid = excluded.head_oid, tip_oid = excluded.tip_oid, base_oid = excluded.base_oid, " +
       "methods = excluded.methods, owners = excluded.owners, at = excluded.at",
     number,
     check.head,
     check.tip,
+    check.base ?? null,
     JSON.stringify(check.methods),
     check.owners === null ? null : JSON.stringify(check.owners),
     check.at,
@@ -198,26 +210,64 @@ function selectAutoMerge(
   };
 }
 
+/**
+ * Turn auto-merge on for `number` as `auto` says. `act`: its enabler's, which the merge goes on
+ * within (can.ts canStill).
+ */
 function putAutoMerge(
   sql: SqlStorage,
   number: number,
   auto: Pulls.AutoMerge,
+  act: Acts.Def,
   at: Repo.Millis,
 ): void {
   sql.exec(
-    "INSERT INTO auto_merge (number, method, commit_title, commit_message, enabled_by_id, enabled_by_owner_id, enabled_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (number) DO UPDATE SET method = excluded.method, " +
+    "INSERT INTO auto_merge (number, method, commit_title, commit_message, enabled_by_id, enabled_by_owner_id, " +
+      "act, enabled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (number) DO UPDATE SET method = excluded.method, " +
       "commit_title = excluded.commit_title, commit_message = excluded.commit_message, " +
       "enabled_by_id = excluded.enabled_by_id, enabled_by_owner_id = excluded.enabled_by_owner_id, " +
-      "enabled_at = excluded.enabled_at, decision = NULL",
+      "act = excluded.act, enabled_at = excluded.enabled_at, decision = NULL",
     number,
     auto.method,
     auto.commitTitle,
     auto.commitMessage,
     auto.enabledBy.accountId,
     auto.enabledBy.ownerId,
+    ActsSql.put(sql, act),
     at,
   );
+}
+
+/** The act that turned pull `number`'s auto-merge on; nobody's while it's off. */
+function selectAutoMergeAct(sql: SqlStorage, number: number): Acts.Val {
+  const row = sql
+    .exec<{ act: number }>(
+      "SELECT act FROM auto_merge WHERE number = ?",
+      number,
+    )
+    .toArray()[0];
+  return ActsSql.select(sql, row?.act ?? Acts.NOBODY);
+}
+
+/** The pulls whose auto-merge `accountId`, an agent, turned on. One row a pull with auto-merge on. */
+function selectArmedBy(sql: SqlStorage, accountId: number): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM auto_merge WHERE enabled_by_id = ?",
+      accountId,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+/** When pull `number`'s auto-merge was turned on, or undefined while it's off. */
+function selectEnabledAt(sql: SqlStorage, number: number): number | undefined {
+  return sql
+    .exec<{ at: number }>(
+      "SELECT enabled_at AS at FROM auto_merge WHERE number = ?",
+      number,
+    )
+    .toArray()[0]?.at;
 }
 
 /** The merge decision that turned pull `number`'s auto-merge on, or null (on directly, or off). */
@@ -267,8 +317,8 @@ function selectAutoMergeAtHead(
     .exec<{ number: number }>(
       "SELECT a.number FROM auto_merge a JOIN pulls p ON p.number = a.number " +
         "JOIN issues i ON i.number = a.number " +
-        "WHERE p.head_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY a.number LIMIT ?",
-      oid,
+        "WHERE p.code_oid = ? AND p.merged_at IS NULL AND i.state = 'open' ORDER BY a.number LIMIT ?",
+      ProvenanceSql.codeOf(sql, oid),
       limit,
     )
     .toArray()
@@ -327,6 +377,23 @@ function selectOpenPage(
     )
     .toArray()
     .map((r) => r.number);
+}
+
+/**
+ * The open pulls by base, built again from the pulls a restore brought, and the bases they're into:
+ * an export leaves merge_open out as derived. Into an empty table.
+ */
+function rebuildOpen(sql: SqlStorage): string[] {
+  sql.exec(
+    "INSERT INTO merge_open (number, base_ref) SELECT p.number, p.base_ref FROM pulls p " +
+      "JOIN issues i ON i.number = p.number WHERE i.state = 'open' AND p.merged_at IS NULL",
+  );
+  return sql
+    .exec<{ baseRef: string }>(
+      "SELECT DISTINCT base_ref AS baseRef FROM merge_open ORDER BY base_ref",
+    )
+    .toArray()
+    .map((r) => r.baseRef);
 }
 
 // ---- the coalescing marks ----
@@ -397,13 +464,17 @@ export {
   selectCheck,
   putCheck,
   selectAutoMerge,
+  selectArmedBy,
+  selectEnabledAt,
   putAutoMerge,
+  selectAutoMergeAct,
   deleteAutoMerge,
   selectAutoMergeAtHead,
   selectAutoMergeDecision,
   setAutoMergeDecision,
   putOpen,
   deleteOpen,
+  rebuildOpen,
   selectOpenPage,
   selectOpenAfter,
   markCompute,

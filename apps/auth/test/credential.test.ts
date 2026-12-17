@@ -66,11 +66,14 @@ const row: Credential.Row = {
   repositories: "[7]",
   refs: '["refs/heads/main"]',
   paths: null,
+  agentsOrg: null,
   expiresAt: null,
   lastUsedAt: null,
   revokedAt: null,
   createdAt: 0,
   openedBy: null,
+  madeBy: 101,
+  madeWith: "token",
 };
 
 void describe("fromRow", () => {
@@ -95,6 +98,7 @@ void describe("fromRow", () => {
       { ...row, repositories: "1.5" },
       { ...row, refs: '"refs/heads/main"' },
       { ...row, paths: "[1]" },
+      { ...row, madeWith: "guess" },
     ])
       assert.throws(() => Credential.fromRow(damaged), /malformed/);
   });

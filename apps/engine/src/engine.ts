@@ -9,6 +9,7 @@
 // the seal carries their digest, so the seal's size is fixed and no list meets a header's limit.
 // Every route verifies the seal and the digest before anything else.
 
+import { PART_MAX_BYTES } from "./flight-bounds.ts";
 import type {
   DurableObjectNamespace,
   Fetcher,
@@ -99,8 +100,14 @@ export interface ReceiveHead extends Granted, Sizing {
   head: { ref: string; oid: string } | null;
   /** The repository's push-hook matchers, when it has a registration; null: none. */
   hooks: HookSpec | null;
-  /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][]}`), for one only. */
-  pathGrant: { s: string[][] } | null;
+  /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][], n: paths[]}`), for one only. */
+  pathGrant: { s: string[][]; n?: string[] } | null;
+  /**
+   * The pack is already in R2 at `key` (push-via-r2.md): the body holds only the commands, and the
+   * engine reads the pack from there, writes only its index, and answers the same when asked again.
+   * Absent: false, the pack follows in the body.
+   */
+  stored?: boolean | undefined;
 }
 
 /** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
@@ -121,6 +128,8 @@ export interface TipInfo {
   kind: string;
   peeled: string | null;
   workflows?: boolean | undefined;
+  /** A commit tip's subject (first line, ≤ 200 characters): a refs/for pull request's title. */
+  subject?: string | undefined;
 }
 
 /**
@@ -248,9 +257,12 @@ export interface HookGithost {
 /**
  * One branch's path-grant check. `outside`: the first 5 paths (sorted) outside the writer's
  * scopes, of `count` in all; any makes repo refuse the push, so the rest are only for the message
- * (the whole set is a code read: `compare`). `unknown`: couldn't tell; repo refuses.
+ * (the whole set is a code read: `compare`). `unknown`: couldn't tell; repo refuses. `excused`:
+ * something outside them didn't count because `base`, the merge base with the default branch, has it
+ * too: the first such path. Repo asks whether `base` was ever accepted.
  */
 export interface PathsOutside {
+  excused?: { base: string; path: string } | undefined;
   ref: string;
   outside?: string[] | undefined;
   count?: number | undefined;
@@ -258,12 +270,36 @@ export interface PathsOutside {
 }
 
 /** POST /upload-pack: framed; the head is this, the body the client's upload-pack request. */
+/**
+ * What a read by id is checked against (crates/engine/src/readable.rs): the ids a caller named that
+ * repo couldn't vouch for itself, which the engine answers as never pushed unless the last scan's
+ * reachable set (`reach`) or a pack listed since it (`fresh`) holds them. In a code call's params, and
+ * a fetch's head.
+ */
+export interface Readable {
+  reach: string | null;
+  fresh: string[];
+  ids: string[];
+}
+
 export interface UploadPackHead extends Granted {
   /** `<tag oid>:<peeled oid>` for include-tag. */
   tags: string[];
   /** deepen-not's resolved commits. */
   deepenNot: string[];
   protocol: 0 | 2;
+  /** The wants repo couldn't vouch for, checked before any is served (main.rs upload_pack). */
+  readable?: Readable;
+  /**
+   * The pack goes to R2 as a flight, which the caller follows (`x-githost-follow: 1`,
+   * clone-via-r2.md); absent or false, it streams in the answer.
+   */
+  follow?: boolean | undefined;
+  /**
+   * The objects the listed packs hold: a reader's admission weighs the build by it
+   * (engine-reader.ts). Absent, the build weighs its base alone.
+   */
+  objects?: number | undefined;
 }
 
 /**
@@ -281,12 +317,72 @@ export type UploadPackResult =
       pack: ReadableStream<Uint8Array>;
       /** 0: no side-band; 1: side-band; 2: side-band-64k. */
       sideband: 0 | 1 | 2;
+    }
+  | {
+      /**
+       * The pack goes to R2 as the engine builds it, in parts, and the caller follows it there
+       * (program clone-via-r2.md): the answer ends after the protocol lines, so a reset of the
+       * Durable Object between cuts nothing a client is reading.
+       */
+      kind: "flight";
+      /** The git-encoded protocol lines before the pack. */
+      lines: Uint8Array;
+      sideband: 0 | 1 | 2;
+      flight: FlightPlan;
     };
+
+/** A flight's parts as the engine plans them (`x-githost-flight`, `x-githost-flight-plan`). */
+export interface FlightPlan {
+  /** 64 lowercase hex characters: its parts are `flights/<repo>/<hash>/<n>` in the packs bucket. */
+  hash: string;
+  /** Part 0's size, small so the first pack bytes leave early. */
+  part0: number;
+  /** The planned size of each part after it. */
+  size: number;
+  /** The planned number of parts; a pack past its estimate may take more, up to PARTS_MAX (flight-bounds.ts). */
+  count: number;
+}
+
+/**
+ * One line of a flight's follow (`POST /flight/follow`, NDJSON), from the engine's own registry:
+ * part `stored` is in R2; bytes written so far; the pack ended at `total` bytes over `parts`, with
+ * its trailer (the pack's SHA-1, hex); all of a small pack, base64, when it ended within part 0
+ * (then nothing is in R2); it failed, saying why; or `{}`, a keepalive every 5 s, so a cut
+ * shows as silence.
+ */
+export type FlightEvent =
+  | { stored: number }
+  | {
+      progress: {
+        /** Objects the build has counted so far (eng-flight /3); most of a large clone's wait. */
+        counted?: number | undefined;
+        written: number;
+      };
+    }
+  | { done: true; total: number; trailer: string; parts: number }
+  | { inline: string; total: number; trailer: string }
+  | { failed: true; reason: string }
+  | Record<string, never>;
+
+/**
+ * Part n's size in a flight's plan: part 0 small; then `size` up to the planned count; past the
+ * estimate, each part twice the one before, up to PART_MAX_BYTES. The last part holds the rest.
+ */
+export function flightPartSize(plan: FlightPlan, n: number): number {
+  if (n === 0) return plan.part0;
+  if (n < plan.count) return plan.size;
+  return Math.min(plan.size * 2 ** (n - plan.count + 1), PART_MAX_BYTES);
+}
+
+/** What a follow asks: the flight, and the first part not yet seen stored. */
+export interface FollowRequest {
+  hash: string;
+  from: number;
+}
 
 /**
  * POST /code/:action: a read the Container answers from the repository's packs. The actions and
- * their parameters are today's (crates/engine/src/code.rs and api.rs, ARCHITECTURE.md "Engine: code
- * reads"), copied as they are; the body is the grant and the action's own JSON object.
+ * their parameters are today's (crates/engine/src/code.rs and api.rs), copied as they are; the body is the grant and the action's own JSON object.
  */
 export type CodeAction =
   | "tree"
@@ -310,6 +406,8 @@ export type CodeAction =
   | "record"
   | "workflows"
   | "merge"
+  | "make"
+  | "reach"
   | "tags"
   | "mergeability"
   | "hunks"
@@ -319,7 +417,16 @@ export type CodeAction =
   | "tree-commits"
   | "push-hooks"
   | "search";
-export interface CodeRequest extends Granted {
+/** A grant for code reads, with the packs it fills only on a miss (CodeRequest's `lazy`). */
+export interface CodeGranted extends Granted {
+  /**
+   * Of the scope's `keys`, the hidden packs (repo's packsFor): filled only if the read names an
+   * object the others lack (code.rs view_for). Empty when none may be left out.
+   */
+  readonly lazy: readonly string[];
+}
+
+export interface CodeRequest extends CodeGranted {
   action: CodeAction;
   /**
    * The action's own parameters, as today's body has them less `repo` and `packs`, which the
@@ -401,6 +508,9 @@ export interface CodeEngineCommit {
 }
 
 /** A commit on the /code path: the Repo DO drops `tree` and `sessions` and joins who pushed it. */
+/** A commit in a list (log, history): with its tree, which REST's commit.tree names. */
+export type CodeListedCommit = CodeCommit & { tree: string };
+
 export interface CodeCommit extends Omit<
   CodeEngineCommit,
   "tree" | "sessions"
@@ -418,18 +528,30 @@ export interface CodeCommit extends Omit<
   provenance: CodeProvenance;
 }
 
-/** One file of a diff (commit, compare): at most 300, by path. */
+/**
+ * One file of a diff (commit, compare, a pull request's files): at most 300, by path, built
+ * through one diff budget (api.rs Budget). Its header and counts always; its patch only within the
+ * budget, else `omitted` says why.
+ */
 export interface CodeDiffFile {
   path: string;
   /** Set for renamed and copied. */
   oldPath: string | null;
   status: "added" | "deleted" | "modified" | "renamed" | "copied";
-  additions: number;
-  deletions: number;
-  changes: number;
+  /** Null where the file wasn't read: a side past 4 MiB, or past the response's read budget. */
+  additions: number | null;
+  deletions: number | null;
+  changes: number | null;
+  /** Changed lines, as `changes`. */
+  lines?: number | null | undefined;
   binary: boolean;
-  /** Null when binary, or too large to diff (old + new > 4 MiB, or a patch > 1 MiB). */
+  /** Null when binary, too large to diff, or left out (`omitted`). */
   patch: string | null;
+  /**
+   * Why the patch is left out, null when it's inline: past the budget (about 50 files, 3,000
+   * lines or 2 MiB), a side too large, binary, or a generated file. Asked for by `path`, it comes.
+   */
+  omitted?: "budget" | "large" | "binary" | "generated" | null | undefined;
   /** The new blob (the removed one, for deleted). */
   sha: string;
   /** With `hl`: per patch line, `[class, text]` tokens, or null for a line that isn't highlighted. */
@@ -453,6 +575,56 @@ export interface CodeCarryRefusal {
   cap: "objects";
   objects: number;
   limit: number;
+}
+
+/** What a path holds at a commit (code.rs contents). */
+export type CodeContents =
+  | {
+      type: "dir";
+      name: string;
+      path: string;
+      oid: string;
+      entries: CodeTreeEntry[];
+      truncated: boolean;
+      total: number;
+    }
+  | {
+      type: "file" | "symlink";
+      name: string;
+      path: string;
+      oid: string;
+      /** Six octal digits, "100644". */
+      mode: string;
+      size: number;
+      /** Base64; absent past 1 MiB, except a symlink's. */
+      content?: string;
+      target?: string;
+    }
+  | { type: "submodule"; name: string; path: string; oid: string };
+
+/** An annotated tag object as the engine reads it (tags.rs): null for an id that isn't a tag. */
+export interface CodeTagObject {
+  sha: string;
+  tag: string;
+  message: string;
+  tagger: { name: string; email: string; at: number } | null;
+  object: { sha: string; type: string };
+  signature: string | null;
+}
+
+/** GitHub's git/trees body (code.rs git_tree). */
+export interface CodeGitTree {
+  sha: string;
+  url: string;
+  tree: {
+    path: string;
+    mode: string;
+    type: "blob" | "tree" | "commit";
+    sha: string;
+    size?: number;
+    url?: string;
+  }[];
+  truncated: boolean;
 }
 
 export interface CodeTreeEntry {
@@ -517,6 +689,8 @@ export interface CodeRecordDoc {
 export interface CodeRecordProject {
   path: string;
   name: string;
+  /** Its status file's first line, when that's a level-one heading. */
+  heading: string | null;
   parent: string | null;
   status_path: string | null;
   status_line: string | null;
@@ -628,6 +802,11 @@ export type CodeRecordIssues = {
   sources: Record<string, string>;
   at: number;
   files: CodeRecordFile[];
+  /** The ask's `seek`, found in all of history: each file's adding commit and its version's, or null. */
+  found?: Record<
+    string,
+    { added_by: CodeRecordCommit | null; changed_by: CodeRecordCommit | null }
+  >;
 } & (
   | {
       mode: "diff";
@@ -680,14 +859,6 @@ export type CodeRecordAnswer =
       }[];
       branches_total: number;
       activity: (CodeRecordCommit & { branch: string; project: string })[];
-      for_you: {
-        path: string;
-        branch: string;
-        project: string | null;
-        line: number;
-        text: string;
-        last: CodeRecordCommit | null;
-      }[];
       issues: CodeRecordIssues | null;
     }
   | {
@@ -701,7 +872,16 @@ export type CodeRecordAnswer =
 export type CodeRecordIssuesAsk =
   | Record<string, never>
   | { cursor: string }
-  | { from: string; sig: string; sources: Record<string, string> };
+  | {
+      from: string;
+      sig: string;
+      sources: Record<string, string>;
+      /**
+       * Files the record has no adding commit for (a rebuild's bounded walk missed them), at most
+       * 50: sought in all of history, with the blob when its version's commit is missing too.
+       */
+      seek?: { path: string; oid?: string }[];
+    };
 
 /** Each JSON action's parameters (as a surface sends them: refs by name) and its answer. */
 export interface CodeActions {
@@ -730,6 +910,32 @@ export interface CodeActions {
       summary?: boolean;
     };
     answer: CodeRecordAnswer;
+  };
+  /**
+   * What is at a path (code.rs contents): a directory's entries (at most `limit`, `truncated` past
+   * them, `total` all of them), a file or symlink with its content as base64 (absent past 1 MiB;
+   * a symlink's target), or a submodule. 404 "path not found".
+   */
+  contents: {
+    params: { ref?: string; path?: string; limit?: number };
+    answer: CodeContents & { ref: string; commit: string };
+  };
+  /**
+   * A tree by its id, or a commit's or tag's (a ref names one too), as GitHub's git/trees body
+   * (code.rs object): its entries' URLs under `api`, at most 100,000 entries and 7,000,000 bytes of
+   * them, `truncated` past either. 404 "tree not found".
+   */
+  gitTree: {
+    params: { sha: string; recursive?: boolean; api: string };
+    answer: CodeGitTree;
+  };
+  /**
+   * An annotated tag object by its id (tags.rs, the engine's `tags` action for one oid): 404 for
+   * anything but 40 hex or an object that isn't a tag.
+   */
+  gitTag: {
+    params: { sha: string };
+    answer: CodeTagObject;
   };
   /** 404 "directory not found". */
   tree: {
@@ -774,13 +980,13 @@ export interface CodeActions {
   /** Newest first; resumes after `after` (an oid). 422 CodeTimeout. */
   log: {
     params: { ref?: string; limit?: number; after?: string };
-    answer: CodeCommit[];
+    answer: CodeListedCommit[];
   };
   /** History of a path, a page at a time: `next` is an opaque cursor. */
   history: {
     params: { ref?: string; path: string; limit?: number; cursor?: string };
     answer: {
-      commits: CodeCommit[];
+      commits: CodeListedCommit[];
       next: string | null;
       scanned: number;
       skipped?: number;
@@ -792,10 +998,18 @@ export interface CodeActions {
     answer: CodeCommit & {
       /** Kept on a single commit (REST's commit.tree), though lists of commits drop it. */
       tree: string;
-      stats: { additions: number; deletions: number; total: number };
+      /** `partial`: some file wasn't read, so the sums don't cover the change. */
+      stats: {
+        additions: number;
+        deletions: number;
+        total: number;
+        partial?: boolean | undefined;
+      };
       files: CodeDiffFile[];
       filesTruncated: boolean;
       totalFiles: number;
+      /** The change list stopped at 3,000: `totalFiles` is at least this many. */
+      totalFilesCapped?: boolean | undefined;
     };
   };
   /**
@@ -820,7 +1034,12 @@ export interface CodeActions {
       totalFiles: number;
       additions?: number;
       deletions?: number;
-      /** Repo's, for a pull's files (the body's `pull`, no base or head): past 3000, empty pages. */
+      /** With `stats`: some file wasn't read, or the list stopped, so the sums don't cover the change. */
+      statsPartial?: boolean | undefined;
+      /**
+       * The change list stopped at 3,000 (the engine's), or repo's, for a pull's files (the body's
+       * `pull`, no base or head): past 3000, empty pages.
+       */
       truncated?: boolean;
     };
   };
@@ -834,6 +1053,8 @@ export interface CodeActions {
       perPage?: number;
       files?: boolean;
       hl?: boolean;
+      /** One changed file alone, under a one-file budget (a page's "Load diff"). */
+      path?: string | undefined;
     };
     answer: {
       base: string;
@@ -848,10 +1069,16 @@ export interface CodeActions {
       totalCommits: number;
       page: number;
       perPage: number;
-      commits: CodeCommit[];
+      commits: CodeListedCommit[];
       files: CodeDiffFile[] | null;
       filesTruncated: boolean;
       totalFiles: number | null;
+      /** With files: the change list stopped at 3,000, so `totalFiles` is at least this many. */
+      totalFilesCapped?: boolean | undefined;
+      /** With files: the listed files' sums; `partial` when some file wasn't read. */
+      stats?:
+        | { additions: number; deletions: number; partial: boolean }
+        | undefined;
       /** Repo's, for a pull's commits (the body's `pull`, no base or head): past 250, empty pages. */
       truncated?: boolean;
     };
@@ -974,6 +1201,45 @@ export interface CodeActions {
     answer: SearchCodeResult & { indexed: string | null; behind: boolean };
   };
   /**
+   * What the code index holds (GET /api/v3/search/index/:owner/:repo): the default-branch commit its
+   * segments index (null before the first build), when that last moved, its segments' sums, and the
+   * engine's build stats. Read from the Repo's own manifest, with no engine call.
+   */
+  searchIndex: {
+    params: Record<string, never>;
+    answer: {
+      indexed: string | null;
+      updatedAt: number | null;
+      segments: number;
+      documents: number;
+      bytes: number;
+      stats: unknown;
+    };
+  };
+  /**
+   * Commit search over HEAD's branch's history as the Repo indexes it (search/commits-ops.ts):
+   * words in messages and GitHub's commit qualifiers (author-name:, author-email:, committer-name:,
+   * committer-email:, author:, committer:, author-date:, committer-date:, merge:, hash:, parent:,
+   * tree:), best match first, or by a date. Answered from the Repo's own index, with no engine call.
+   * `indexed` is the tip whose history is wholly indexed; while a walk is still reading, or the
+   * branch has moved past it, `incomplete_results`. Only the first 1,000 results are served.
+   */
+  searchCommits: {
+    params: {
+      q: string;
+      sort?: "author-date" | "committer-date";
+      order?: "asc" | "desc";
+      page?: number;
+      per_page?: number;
+    };
+    answer: {
+      total_count: number;
+      incomplete_results: boolean;
+      items: SearchCommitItem[];
+      indexed: string | null;
+    };
+  };
+  /**
    * A dry run of each merge method of `theirs` into `ours` (oids), writing nothing; with `owners`
    * the code owners of the change (CODEOWNERS at `ours`), with `paths: N` the change's paths, with
    * `size` its sums. 422 when the merge base is too far (compare's answer). With `carry` (a
@@ -997,8 +1263,32 @@ export interface CodeActions {
       rebase?: CodeMergeMethodState;
       owners?: CodeOwners;
       paths?: { paths: string[]; truncated: boolean };
-      size?: { files: number; additions: number; deletions: number };
+      /** `partial` only when the sums don't cover the whole change (past the list or the read budget). */
+      size?: {
+        /** The commits of `theirs` that `ours` lacks; absent when the count stopped at a cap. */
+        commits?: number | undefined;
+        files: number;
+        additions: number;
+        deletions: number;
+        partial?: true | undefined;
+        /** The commit both share; absent when they share none. */
+        base?: string | undefined;
+      };
     };
+  };
+  /**
+   * GitHub's diff_hunk and position for each comment on the diff base..head, or from their merge
+   * base with `mergeBase` (a pull's diff): null for a line that isn't in it. At most 300 comments
+   * (api.rs hunks). 422 when the merge base is too far.
+   */
+  hunks: {
+    params: {
+      base?: string | null;
+      head: string;
+      mergeBase?: boolean;
+      comments: { path: string; line: number; side?: "LEFT" | "RIGHT" }[];
+    };
+    answer: ({ diffHunk: string; position: number } | null)[];
   };
   /**
    * The entries of each directory in `dirs` ("" is the root) at `commit`, as git's tree rows
@@ -1034,6 +1324,17 @@ export interface CodeActions {
       email: string;
       author?: { name: string; email: string };
       now?: number;
+      /**
+       * Squash only: the pull's stored sessions (push option, API), ≤20. The squash commit's
+       * message gains an `Agent-Session:` trailer for each, beside its commits' trailer sessions.
+       */
+      sessions?: readonly string[] | undefined;
+      /**
+       * Push hooks (api.rs merge_hooks): the answer's `hooks` is push-hooks' for `ref` moving to
+       * the merge's tip, from the objects it just wrote. `spec`: the matchers, percent-encoded
+       * JSON; `head`: the default branch and its tip. Never on a dry run.
+       */
+      hooks?: { ref: string; spec?: string; head?: string[] } | undefined;
     };
     answer: {
       method: "up-to-date" | "fast-forward" | "merge" | "squash" | "rebase";
@@ -1043,15 +1344,109 @@ export interface CodeActions {
       conflictsTotal: number;
       conflictCommit?: string;
       commits?: number;
-      pack?: { key: string; objects: number; bytes: number };
+      pack?: {
+        key: string;
+        objects: number;
+        bytes: number;
+      };
       /**
        * Rebase: each commit it wrote, as [original, new], in order (a commit dropped as already
        * applied has no pair). Empty otherwise: a merge or squash writes the one commit, `oid`.
        */
       rewritten: readonly (readonly [string, string])[];
+      /** Push hooks' inputs for the merge, when `hooks` asked; `error`: the engine couldn't read them. */
+      hooks?: (HookChanges & { error?: string | undefined }) | undefined;
+    };
+  };
+  /**
+   * One git object made from its parts (make.rs), with the subtrees and inline blobs a tree needs,
+   * stored as one pack under `key` (a push grant's write prefix). What it names must be stored and of
+   * the right kind, and a commit in `strangers` must also be one `tips` reach: else 422 in GitHub's
+   * words.
+   */
+  make: {
+    params: {
+      key: string;
+      /** The API's base for the repository, which a tree's entry URLs start with. */
+      api: string;
+      object: MakeObject;
+      tips: readonly string[];
+      strangers: readonly string[];
+    };
+    answer: {
+      oid: string;
+      kind: MakeObject["kind"];
+      /** Null: every object was stored already, and nothing was written. */
+      pack: {
+        key: string;
+        objects: number;
+        bytes: number;
+      } | null;
+      /** The ids it names directly: holding it holds them. */
+      names: string[];
+      /** The object as its own read answers it (`commit`, `gitTag`, `object`); null for a blob. */
+      value: unknown;
+    };
+  };
+  /**
+   * Whether a ref may be pointed at `oid` (make.rs reach). `kind` null: not stored. `known`: a commit
+   * one of `tips` reaches. `forward`: moving from `old` only adds commits; null when `old` isn't
+   * given or either isn't a commit. 422 past compare's caps.
+   */
+  reach: {
+    params: { oid: string; tips: readonly string[]; old?: string | undefined };
+    answer: {
+      kind: MakeObject["kind"] | null;
+      known: boolean;
+      forward: boolean | null;
     };
   };
 }
+
+/** Who made a commit or a tag, and when: seconds since the epoch, the zone's offset in seconds. */
+export interface MakeWho {
+  readonly name: string;
+  readonly email: string;
+  readonly time: number;
+  readonly offset: number;
+}
+
+/** A git object as `make` takes it. */
+export type MakeObject =
+  | {
+      readonly kind: "blob";
+      readonly content: string;
+      readonly encoding: "utf-8" | "base64";
+    }
+  | {
+      readonly kind: "tree";
+      /** A tree, or a commit for its tree, that `entries` are laid over; null: an empty one. */
+      readonly base: string | null;
+      /** An entry with neither `sha` nor `content` takes its path out. */
+      readonly entries: readonly {
+        readonly path: string;
+        readonly mode?: string | undefined;
+        readonly sha?: string | undefined;
+        readonly content?: string | undefined;
+      }[];
+    }
+  | {
+      readonly kind: "commit";
+      readonly tree: string;
+      readonly parents: readonly string[];
+      readonly author: MakeWho;
+      readonly committer: MakeWho;
+      readonly message: string;
+      readonly signature?: string | undefined;
+    }
+  | {
+      readonly kind: "tag";
+      readonly tag: string;
+      readonly object: string;
+      readonly target: "commit" | "tree" | "blob" | "tag";
+      readonly tagger: MakeWho;
+      readonly message: string;
+    };
 
 /** How one merge method would go (api.rs mergeability). */
 export interface CodeMergeMethodState {
@@ -1090,13 +1485,33 @@ export interface CodeOwners {
  * (`head: true` answers its size and no body, building it if it isn't cached).
  */
 export interface CodeStreams {
-  blob: { ref?: string; oid?: string; path: string; head?: number };
+  /**
+   * A file at a ref by its path (at most `head` bytes), or a blob by its id (git/blobs: base64
+   * text with `encoding`). Past 100 MB, 413 either way.
+   */
+  blob:
+    | { ref?: string; path: string; head?: number }
+    | { oid: string; encoding?: "base64" };
   archive: { ref?: string; format: "zip" | "tar.gz"; head?: boolean };
   /**
    * A pull request as text (with the body's `pull`): its diff or its commits as patches, at most
    * 300 files and 3 MiB, else 406 `{error: "too_large", files, maxFiles, maxBytes}`.
    */
   rawdiff: { format: "diff" | "patch" };
+}
+
+/**
+ * What a clone may be given, of a reclaim job's roots and packs (program design/clone-carries.md,
+ * step 2). Absent: every root is visible and no pack hidden, as before it.
+ */
+export interface Split {
+  /**
+   * How many of the roots, from the first, a clone or fetch may reach (refs, pull request heads);
+   * the rest only keep what they reach (kept tips, drafts, decisions, the queue).
+   */
+  visible?: number;
+  /** Listed packs no clone or fetch is given. */
+  hidden?: string[];
 }
 
 /** A Container job: repo's pack maintenance, reported by queue (PackJobReport). */
@@ -1111,19 +1526,66 @@ export type Job =
    * roots). EngineDomain streams it into the engine's body, so no Worker or Durable Object holds the
    * list, however many roots a repository has.
    */
-  | { kind: "scan"; rootsKey: string }
+  | ({
+      kind: "scan";
+      rootsKey: string;
+      /**
+       * Key for the reachable set the engine stores (`<repo>/<id>.reach`, packstore.ts
+       * validReachKey): what a read by id may be given (readable.rs). Absent: not stored.
+       */
+      reach?: string;
+    } & Split)
   /**
    * Copy `pack`'s live entries into a new pack under `key`; what roots that moved since the
    * engine's record of this job reach that only `pack` holds goes into a pack under `extra`
    * (reclaim.rs collect). The engine keeps the job by `key`: the same job started again is
    * collected, never rewritten.
    */
-  | {
+  | ({
       kind: "rewrite";
       pack: string;
       rootsKey: string;
       key: string;
       extra: string;
+      /**
+       * Key for a pack of the live entries only roots past `visible` reach, which repo lists
+       * hidden: stored only when there are some. Only with `visible`.
+       */
+      kept?: string;
+      /**
+       * Key for a pack of what kept roots (past `visible`) that moved since the engine's record
+       * newly reach and only `pack` holds, which repo lists hidden (reclaim.rs collect): stored only
+       * then. Only with `visible`; without it such a collect fails rather than list them for clones.
+       */
+      extraKept?: string;
+    } & Split)
+  /**
+   * A read-only connectivity check from the roots stored at `rootsKey` (reclaim.rs check), over
+   * exactly the listed packs: every object they reach that no listed pack holds, and with the split,
+   * every object a visible root reaches that only a hidden pack holds (set apart), each named with
+   * its root. Writes nothing; an administrator's, to say of a repository which objects it lost.
+   */
+  | ({ kind: "check"; rootsKey: string } & Split)
+  /**
+   * What still holds `commit`, of the roots stored at `rootsKey` (reaches.rs): read-only, for
+   * removing a commit for good. With `files`, also exact copies of the files it brought in, held by
+   * roots that don't reach it: that costs a scan's walk, and without it the answer is one walk over
+   * the commits (git/git: 1.4 s, against 27 s).
+   */
+  | { kind: "reaches"; rootsKey: string; commit: string; files: boolean }
+  /**
+   * A clone's cover (cover.rs; program design/clone-cover.md, design/cover-base.md): one pack of what
+   * the roots at `rootsKey` reach, stored at `key` (`<repo>/cover-<name>.pack`) for full clones to
+   * stream when the live packs can't be. A base (`index`) has its pack index stored beside it; a rest
+   * (`beyond`) leaves out what the base at `beyond.key` holds and what `beyond.tip` reaches, so the
+   * two streamed back to back hold nothing twice. Neither: everything the roots reach.
+   */
+  | {
+      kind: "cover";
+      rootsKey: string;
+      key: string;
+      index?: true;
+      beyond?: { key: string; tip: string };
     }
   /**
    * Build the code search index of `target` (search.rs index): from `base` and its `segments`
@@ -1137,7 +1599,34 @@ export type Job =
       base: string | null;
       segments: SearchSegment[];
       prefix: string;
+    }
+  /**
+   * The repository's mirror: githost's own push of `refs` to `remote` (crates/engine push.rs), with the
+   * saved key `key` (given to the mirror; its value never leaves the key door). Fast-forwards only: a
+   * mirror never forces.
+   */
+  | {
+      kind: "mirror";
+      repoId: number;
+      remote: MirrorRemote;
+      refs: [string, string][];
+      key: MirrorKey;
     };
+
+/** Where a mirror pushes: `https://<host>/<path>.git`. */
+export interface MirrorRemote {
+  host: string;
+  /** `owner/name`. */
+  path: string;
+}
+
+/** The saved key a mirror pushes with, as the keys object lists it for a stand-in. */
+export interface MirrorKey {
+  key: string;
+  name: string;
+  shape: { prefix: string; length: number; alphabet: string };
+  hosts: string[];
+}
 
 /** A code search index segment in R2 (search.rs SegRef): `search/<repo>/<name>.seg`. */
 export interface SearchSegment {
@@ -1177,6 +1666,16 @@ export interface SearchCodeResult {
   path_only?: number | undefined;
   items: SearchCodeItem[];
 }
+/** A commit commit search found: the commit whole, and its score (1 without words). */
+export interface SearchCommitItem {
+  oid: string;
+  tree: string;
+  parents: string[];
+  author: CodeSignature;
+  committer: CodeSignature;
+  message: string;
+  score: number;
+}
 export interface SearchCodeItem {
   repo: string;
   path: string;
@@ -1191,6 +1690,81 @@ export interface SearchCodeItem {
 }
 
 /** What each job answers, in its report (today's engine JSON). */
+/** A check's answer (reclaim.rs walk_missing). */
+export interface CheckResult {
+  /** Objects the roots reach, found or not. */
+  objects: number;
+  roots: number;
+  /** Objects missing, all of them. */
+  missing_total: number;
+  /** False when more were missing or set apart than the lists name (CHECK_MISSING, 250 each). */
+  complete: boolean;
+  /** The first missing objects, each with the root it hangs from (`is_root`: the root itself). */
+  missing: { id: string; root: string; is_root: boolean }[];
+  /**
+   * Objects a visible root reaches that only a hidden pack holds: stored, but a clone or a push that
+   * needs one fails. 0 and [] from an engine from before the split's check.
+   */
+  set_apart_total: number;
+  set_apart: { id: string; root: string; is_root: boolean }[];
+}
+/** What holds a commit (reaches.rs), or what the id is when it isn't a commit's. */
+export type ReachesResult = HoldsResult | NotCommitResult;
+
+/** A cover job's answer (cover.rs): the pack stored at `key`, its header's count and its length. */
+export interface CoverResult {
+  key: string;
+  objects: number;
+  bytes: number;
+}
+
+/** A mirror's push (push.rs): each ref's outcome, and what it cost. */
+export interface MirrorResult {
+  refs: {
+    ref: string;
+    old: string;
+    new: string;
+    ok: boolean;
+    message: string;
+  }[];
+  unpack?: string;
+  upToDate?: boolean;
+  bytes: number;
+  ms: number;
+}
+/** The id asked about is a tag's, a tree's or a file's: nothing here says what holds it. */
+export interface NotCommitResult {
+  commit: string;
+  kind: "tag" | "tree" | "blob";
+  stored: boolean;
+  /** The commit a tag names. */
+  names: string | null;
+}
+/** The lists are cut to fit a queue message; the totals aren't. */
+export interface HoldsResult {
+  commit: string;
+  /** Null when the engine has no such object: a commit gone for good, or one that never was. */
+  kind: "commit" | null;
+  /** Whether a listed pack has it: false once it's gone from storage, not only unreachable. */
+  stored: boolean;
+  roots: number;
+  /** The roots that reach it. */
+  holding: string[];
+  holding_total: number;
+  /** Roots whose history isn't all stored: whether they reach it can't be known. */
+  broken: string[];
+  broken_total: number;
+  /** Files it brought in, and how many of them were looked for elsewhere (0 unless `files`). */
+  files_total: number;
+  files_checked: number;
+  /** Its own trees that aren't stored: above 0, it brought in files nobody could look for. */
+  files_unread: number;
+  copies_total: number;
+  /** Trees and commits of the other roots that aren't stored: above 0, there may be copies nobody could see. */
+  copies_unread: number;
+  /** Each copy's blob id, its path, and one root that holds it there without reaching the commit. */
+  copies: { id: string; path: string; root: string }[];
+}
 export interface RepackResult {
   key: string;
   objects: number;
@@ -1204,25 +1778,40 @@ export interface ScanResult {
     live: number;
     /** Bytes of entries nothing reaches. */
     unreachable: number;
+    /** Of `live`, the bytes only roots past `visible` reach. Absent from an engine before it. */
+    hidden?: number;
     /** Entries an older pack holds (exact). */
     duplicates: number;
   }[];
   reachable: number;
   /** Roots the engine couldn't find. */
   missing: number;
+  /** Whether it was asked for `hidden` (an engine before it never says). */
+  split?: boolean;
+  /** The key its reachable set was stored under: the job's `reach`; absent from an engine before it. */
+  reach?: string;
 }
 /** `objects: 0`: nothing of the pack is live, nothing stored. */
 export interface RewriteResult extends RepackResult {
   /** Reachable entries left to an older pack holding them: the copy has no cut then. */
   deduplicated: number;
-  /** Packs of what roots that moved during the job reach that only the rewritten pack held. */
-  extras: RepackResult[];
+  /**
+   * Packs of what roots that moved during the job reach that only the rewritten pack held; `hidden`
+   * for what only kept roots reach (the job's `extraKept`), which repo lists hidden.
+   */
+  extras: (RepackResult & { hidden?: boolean })[];
+  /**
+   * The pack of what only roots past `visible` reach, null when there was none: present only when
+   * the job asked for it (`kept`) and the engine knows how. Absent, the output holds it all.
+   */
+  kept?: RepackResult | null;
 }
 
 /**
  * POST /adopt: bring objects from another repository of the network into this one (a fork's pull
  * request head into its base; a parent's branch into a fork). A `push` grant whose `read` holds the
- * source's prefix. Synchronous: the caller waits on it (forks.rs adopt).
+ * source's prefix, and whose keys are the source's packs and this repository's own: only what those
+ * hold of `have` is left out. Synchronous: the caller waits on it (forks.rs adopt).
  */
 export interface AdoptRequest extends Granted, Sizing {
   /** The repository the head lives in, and its live packs. */
@@ -1235,8 +1824,13 @@ export interface AdoptRequest extends Granted, Sizing {
   ancestor: string | null;
   /** Key for the new pack, under the grant's write prefix. */
   key: string;
+  /** Most bytes the new pack may have; a larger one isn't stored (`tooLarge`). Absent: no limit. */
+  maxBytes?: number | undefined;
 }
-/** `objects: 0`: nothing new, nothing stored. */
+/**
+ * `objects: 0`: nothing stored: nothing new; with `tooLarge`, more than `maxBytes`; with
+ * `headMissing`, a head that none of the listed packs hold, which the same packs answer again.
+ */
 export interface AdoptResult extends Forgotten {
   key: string;
   objects: number;
@@ -1244,6 +1838,8 @@ export interface AdoptResult extends Forgotten {
   duplicates: number;
   commits: string[];
   fastForward: boolean;
+  tooLarge: boolean;
+  headMissing: boolean;
 }
 
 /**
@@ -1264,13 +1860,14 @@ export const JOB_DEADLINE_MS = 30 * 60_000;
 export const MAX_STREAM_BYTES = 32 * 2 ** 30;
 
 /**
- * CPU a streamed fetch spends per GiB it carries (ms), measured on the gateway over 1 MiB slices:
- * native SHA-1 for the trailer, as crypto.DigestStream hashes (0.57 s), and side-band framing
- * (0.17 s), in V8 on Apple silicon, 2026-12-15 (program projects/platform/notebooks/mainfix.md).
- * The system splits that work, hashing in EngineService and framing in git, so each Worker
- * spends a part of it; the whole is held against each. Hashing in wasm cost 2.1 s.
+ * CPU a streamed fetch costs the busiest Worker on its path per GiB it carries (ms), measured on
+ * the system in workerd under Miniflare, over what handing the body on untouched costs (program
+ * projects/platform/tools/stream-cpu, 2026-12-15): EngineService's concat, 1 MiB BYOB slices and
+ * DigestStream SHA-1, 1.3 s; git's side-band framing on 1 MiB slices (apps/git/src/sliced.ts),
+ * 0.5 s; RepoService's pipe, none to measure. git stepping once a 4 KiB piece cost 8 s, and
+ * hashing in wasm cost 2.1 s on the gateway. Each Worker is held to this alone.
  */
-export const STREAM_CPU_MS_PER_GIB = 750;
+export const STREAM_CPU_MS_PER_GIB = 1300;
 
 /** How much more a production core, and R2 handing over the bytes, may cost than measured. */
 export const STREAM_CPU_MARGIN = 4;
@@ -1311,7 +1908,7 @@ export interface ImportRequest extends Granted, Sizing {
   /** The default branch and its tip: what new branches compare against; null: unborn. */
   head: { ref: string; oid: string } | null;
   /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][]}`), for one only. */
-  pathGrant: { s: string[][] } | null;
+  pathGrant: { s: string[][]; n?: string[] } | null;
 }
 /** A bundle's own refs, which are the updates when none are asked. */
 export interface ImportedRef {
@@ -1381,6 +1978,19 @@ export interface LogsDeleteRequest extends Granted {
   keys: string[];
 }
 
+/**
+ * POST /logs/parts: a running job's live log parts, under a `log` grant whose scope's keys are
+ * exactly `keys`, 1 to logs.ts LIVE_PAGE, each `ci/<repo>/logs/<job id>/parts/<seq>`.
+ */
+export interface LogPartsRequest extends Granted {
+  keys: string[];
+}
+
+/** /logs/parts' answer: each part's text in the order asked, "" for one not stored. */
+export interface LogParts {
+  texts: string[];
+}
+
 /** A whole log: its bytes as a stream, and its size (the stream's length). */
 export interface LogBody {
   body: ReadableStream<Uint8Array>;
@@ -1426,10 +2036,11 @@ export interface LogsZipResult {
 export interface ListRequest extends Granted {
   cursor: string | null;
   /**
-   * What it lists under the grant's write prefix: its packs (absent), or its code search segments,
-   * whose keys come back whole (`search/<repo>/<name>.seg`, as delete takes them).
+   * What it lists under the grant's write prefix: its packs (absent), its code search segments,
+   * whose keys come back whole (`search/<repo>/<name>.seg`, as delete takes them), or its flights'
+   * parts (`flights/<repo>/<flight>/<part>`, whole too: clone-via-r2.md).
    */
-  area?: "search" | undefined;
+  area?: "search" | "flights" | undefined;
 }
 export interface ListPage {
   objects: { key: string; uploaded: number; size: number }[];
@@ -1453,6 +2064,10 @@ export interface PackJobReport {
     | { ok: true; kind: "scan"; value: ScanResult }
     | { ok: true; kind: "rewrite"; value: RewriteResult }
     | { ok: true; kind: "index"; value: IndexResult }
+    | { ok: true; kind: "check"; value: CheckResult }
+    | { ok: true; kind: "reaches"; value: ReachesResult }
+    | { ok: true; kind: "cover"; value: CoverResult }
+    | { ok: true; kind: "mirror"; value: MirrorResult }
     | { ok: false; error: string };
 }
 
@@ -1485,6 +2100,38 @@ export type EgressRoute =
 export interface DomainAccess {
   EngineDomain: DurableObjectNamespace;
 }
+/** The header that marks a reader's try with no second choice after it (RepoService's spill). */
+export const LAST_CHOICE = "x-githost-last-choice";
+/** The refusal's type when a reader has no room: RepoService tries its second choice on it. */
+export const READER_BUSY = "reader-busy";
+
+/** repo's access to the readers (engine-reader.ts), addressed by name (`reader-<i>`). */
+export interface ReaderAccess {
+  EngineReader: DurableObjectNamespace;
+}
+
+/**
+ * A reader, chosen by RepoService (repo's git/readers.ts): POST /upload-pack, as EngineDomain's.
+ * `lastChoice`: nothing comes after this try, so a full reader waits for room rather than refuse
+ * at once. A refusal for room is an HttpError 503 of type `reader-busy`.
+ */
+export interface EngineReaderClient {
+  uploadPack(
+    access: ReaderAccess,
+    reader: string,
+    head: UploadPackHead,
+    request: ReadableStream<Uint8Array> | Uint8Array,
+    lastChoice: boolean,
+  ): Promise<UploadPackResult & Forgotten>;
+  /** POST /flight/follow on the reader that built it; "unknown" when its engine has no such flight. */
+  follow(
+    access: ReaderAccess,
+    reader: string,
+    head: UploadPackHead,
+    req: FollowRequest,
+  ): Promise<ReadableStream<Uint8Array> | "unknown">;
+}
+
 /** repo's access to EngineService. */
 export interface ServiceAccess {
   EngineService: Fetcher;
@@ -1506,6 +2153,15 @@ export interface EngineDomainClient {
     head: UploadPackHead,
     request: ReadableStream<Uint8Array>,
   ): Promise<UploadPackResult & Forgotten>;
+  /**
+   * POST /flight/follow: the flight's events as NDJSON (FlightEvent), under the same grant as the
+   * upload-pack that answered it; "unknown" when the engine has no such flight (404).
+   */
+  follow(
+    access: DomainAccess,
+    head: UploadPackHead,
+    req: FollowRequest,
+  ): Promise<ReadableStream<Uint8Array> | "unknown">;
   /** POST /code/:action. */
   code(access: DomainAccess, req: CodeRequest): Promise<CodeResult>;
   /** A code search; an HttpError 422 when the engine can't read the query. */
@@ -1558,6 +2214,8 @@ export interface EngineServiceClient {
     req: LogPutRequest,
     log: ReadableStream<Uint8Array>,
   ): Promise<{ key: string; bytes: number }>;
+  /** POST /logs/parts: a running job's live log parts, LIVE_PAGE at most. */
+  logParts(access: ServiceAccess, req: LogPartsRequest): Promise<LogParts>;
   /** POST /logs/range: a bounded range of a stored log, and its size. */
   logRange(access: ServiceAccess, req: LogRangeRequest): Promise<LogRange>;
   /** POST /logs/get: the whole stored log, streamed, and its size. */
@@ -1567,4 +2225,14 @@ export interface EngineServiceClient {
     access: ServiceAccess,
     req: LogsDeleteRequest,
   ): Promise<{ deleted: number }>;
+}
+
+/**
+ * The length of POST /packs/concat's answer over packs of these stored sizes: one 12-byte header for
+ * all, each pack's entries (its own header and 20-byte trailer left out), one new 20-byte trailer.
+ * repo sends it to git as the pack's `bytes`, which git counts what it relays against, so it must be
+ * the concat's length exactly (test/concat-workerd.test.ts holds it to service.ts concatenated).
+ */
+export function concatBytes(sizes: readonly number[]): number {
+  return 12 + sizes.reduce((n, b) => n + b - 32, 0) + 20;
 }

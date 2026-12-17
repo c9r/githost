@@ -2,7 +2,7 @@
 // this. On the server it goes through the API service binding with the signed-in person's
 // session as a bearer token; in the browser (islands) it uses same-origin fetch and the cookie.
 import { ApiError } from "./api-error";
-import { exactly, paged, type Paged } from "./paging";
+import { paged, type Paged } from "./paging";
 import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
 import type { Budget } from "./budget";
 import type { SubjectPage } from "./conversations-model";
@@ -16,7 +16,6 @@ import type {
   Board,
   RecordProject,
   ColumnChange,
-  DecisionPage,
   FileConversation,
   Record as RecordSummary,
 } from "./record";
@@ -30,6 +29,8 @@ export interface Me {
   name: string;
   kind: Kind;
   admin: boolean;
+  /** Whether the person signed in themselves; false for a session a token opened. Display only. */
+  signedIn?: boolean;
   /** Present on a host with plans: the Plan settings page exists. */
   plans?: boolean;
   /** Present where Stripe billing is configured too: plans can be bought (docs/api/billing.md "Billing"). */
@@ -140,11 +141,13 @@ export interface RepoSummary {
   /** Reviews open or approved. */
   openReviews: number;
 }
+/** Someone added directly to a repository, with what their writes are limited to (null: nothing). */
 export interface Grant {
   name: string;
   kind: Kind;
-  role: Role;
-  refs: string[] | null;
+  role: string;
+  refs: readonly string[] | null;
+  paths: readonly string[] | null;
 }
 /** A decision put to someone (docs/api/record.md "Delegation"); only what the UI reads. */
 export type Decision = {
@@ -164,7 +167,7 @@ export type Decision = {
   };
 };
 
-/** A decision file whose `for:` names the viewer (GET /api/user/decisions); `page` is its page's URL. */
+/** A decision asked of the viewer, as Home lists it (lib/home/read.ts); `page` is where it's decided. */
 export type AskedDecision = {
   repo: string;
   path: string;
@@ -198,6 +201,8 @@ export interface RepoPermissions {
 export interface RepoDetail {
   /** Has `.githost/config` on the default branch, so a record (the Record tab). Absent until the platform sends it. */
   record?: boolean;
+  /** A new issue here is a file, for someone who may commit: the repository has `.githost/`. */
+  issue_files?: boolean;
   /** What the viewer may do (platform adds it; until then lib/can.ts falls back to role). */
   permissions?: RepoPermissions;
   name: string;
@@ -214,9 +219,8 @@ export interface RepoDetail {
   defaultBranch: string | null;
   createdAt: number;
   protected: string[];
-  /** The repository's direct grants; null when they're hidden from the viewer (someone reading only
-   *  because it's public: githost-product, 2026-12-12). [] means no one is added directly. */
-  grants: Grant[] | null;
+  /** Whether the viewer holds a role here, rather than reading only because it's public. */
+  inside: boolean;
   /** Plans: the owner's warnings (past 80% of storage or CI minutes), for administrators only. */
   plan_warnings?: {
     code: "storage_warning" | "ci_minutes_warning";
@@ -244,8 +248,9 @@ export interface LogEntry {
   agent: string;
   kind: Kind;
   ref: string;
-  old: string;
-  new: string;
+  /** null where a later force push or deletion took it back and the viewer can't write. */
+  old: string | null;
+  new: string | null;
   at: number;
   /** `pull_request`: a pull request's head moved (`ref` is refs/pull/<n>/head, `pull_request` its number). */
   reason:
@@ -323,15 +328,23 @@ export interface DiffFile {
   path: string;
   oldPath: string | null;
   status: "added" | "modified" | "deleted" | "renamed" | "copied";
-  additions: number;
-  deletions: number;
+  /** Null where the engine didn't read the file (a side past 4 MiB, or past its read budget). */
+  additions: number | null;
+  deletions: number | null;
   binary: boolean;
   patch: string | null;
+  /** Additions plus deletions, null where unread. */
+  lines?: number | null | undefined;
+  /** Why `patch` is null under the diff budget (docs/api/repositories.md); null when inline. */
+  omitted?: "budget" | "large" | "binary" | "generated" | null | undefined;
   /** With compare's hl=1: per patch line, `[class, text]` tokens or null (docs/API.md). */
   hl?: (Array<[string, string]> | null)[];
 }
 export interface CommitDetail extends Commit {
   files: DiffFile[];
+  /** More files changed than `files` lists (300). */
+  filesTruncated?: boolean;
+  totalFiles?: number;
 }
 /** History by path: one page, and the cursor for the next (from the Link header). */
 /** A directory's README, rendered to sanitized HTML by the engine (docs/api/repositories.md, "README"). */
@@ -450,10 +463,19 @@ export interface Compare {
   aheadBy: number;
   behindBy: number;
   totalCommits: number;
+  /** Commits a page (250) and this one's number. */
+  page: number;
+  perPage: number;
   commits: Commit[];
   files: DiffFile[] | null;
   filesTruncated: boolean;
   totalFiles: number | null;
+  /** The change has more than `totalFiles` (3,000) files. */
+  totalFilesCapped?: boolean | undefined;
+  /** Sums over `files`; `partial` when that isn't every file. */
+  stats?:
+    | { additions: number; deletions: number; partial: boolean }
+    | undefined;
 }
 export interface TreeEntry {
   name: string;
@@ -619,6 +641,8 @@ export interface ReviewPage {
   cursor: string | null;
 }
 export interface Principal {
+  /** An agent's account, where its row came with it. */
+  accountId?: number;
   name: string;
   kind: Kind;
   /** When it joined; null when that isn't known (another owner's agent): the row leaves it out. */
@@ -662,8 +686,9 @@ export type GitEvent = EventBase &
     | ({
         type: "ref.updated";
         ref: string;
-        old: string;
-        new: string;
+        /** Null: a commit the repository took back, for a reader who can't write there. */
+        old: string | null;
+        new: string | null;
         reason: LogEntry["reason"];
         /** It rewrote history: the tip it replaced isn't in the new one's (absent: not known). */
         forced?: boolean;
@@ -732,7 +757,7 @@ export interface CodeSearch {
 
 // The step and its states live in ci.ts, which imports nothing: joblog.ts needs them, and its
 // tests run under Node without this module's Workers graph.
-import type { CiConclusion, CiStatus, CiStep } from "./ci";
+import type { CiConclusion, CiStatus, CiStep, Wait } from "./ci";
 export type { CiConclusion, CiStatus, CiStep } from "./ci";
 export interface CiUser {
   login: string;
@@ -744,6 +769,10 @@ export interface CiWorkflow {
   id: number;
   name: string;
   path: string;
+  /** Whether anything in its file on the default branch starts it. */
+  can_start: boolean;
+  /** The events there that start nothing here: `release`, `pull_request: labeled`. */
+  unsupported_events: readonly string[];
 }
 export interface CiRun {
   id: number;
@@ -766,19 +795,17 @@ export interface CiRun {
   run_started_at: string;
   check_suite_id: number;
   cancel_requested: boolean;
+  /** Ours: why nobody can re-run it, its workflow off or the run past 30 days; null when it can be. */
+  rerun_closed: string | null;
   /** Ours: who approved this run from a fork (it waited: conclusion action_required), and when. */
   approved_by?: { login: string } | null;
   approved_at?: string | null;
-  /** Ours: no runner has taken this run yet; githost keeps trying. */
+  /** Ours: why its jobs get no secrets and a read-only token; null when they have them. */
+  no_secrets: string | null;
   /** A finished run's re-run that hasn't reached a runner (githost's): queued, or refused and why. */
   rerun_waiting?: {
     state: "pending" | "refused" | "failed";
     error: string | null;
-  } | null;
-  waiting_for_runner?: {
-    tries: number;
-    next_try_at: string | null;
-    last_error: string | null;
   } | null;
 }
 export interface CiJob {
@@ -796,6 +823,10 @@ export interface CiJob {
   started_at: string | null;
   completed_at: string | null;
   workflow_name: string | null;
+  /** What the job wrote to GITHUB_STEP_SUMMARY, in bytes; null when it wrote none. */
+  summary_bytes: number | null;
+  /** What a queued job waits for (repo's Ci.Wait); null once it runs. */
+  waits_for: Wait | null;
   steps: CiStep[];
   log: {
     complete: boolean;
@@ -803,15 +834,6 @@ export interface CiJob {
     live_url: string;
     expired_at?: string | null;
   };
-}
-/** One page of a running job's log (`…/jobs/{id}/logs/live?after=`). */
-export interface CiLivePage {
-  job_id: number;
-  status: CiStatus;
-  complete: boolean;
-  parts: number;
-  next: number;
-  text: string;
 }
 /** A check run's note on lines of a file (GitHub's annotation, with the check run it's from). */
 export interface CheckAnnotation {
@@ -1122,40 +1144,6 @@ export function api(
       ? `/v3/repos/${r.split("/").map(seg).join("/")}`
       : `/v3/repos/acceptance/${seg(r)}`;
 
-  /** A text body (a job's log), and whether the server says it is whole. */
-  async function text(
-    path: string,
-  ): Promise<{ text: string; complete: boolean }> {
-    budget?.spend(`API GET ${path}`);
-    const headers = new Headers({ accept: "text/plain" });
-    if (given(session)) headers.set("authorization", `Bearer ${session}`);
-    let res: Response;
-    try {
-      res = await gateway.fetch(
-        new Request(`http://gateway/api${path}`, { headers }),
-      );
-    } catch (e) {
-      throw new ApiError(
-        502,
-        `the API is unreachable (${(e as Error).message})`,
-      );
-    }
-    const body = await res.text();
-    if (!res.ok) {
-      let msg = `HTTP ${res.status}`;
-      try {
-        msg = (JSON.parse(body) as { message?: string }).message ?? msg;
-      } catch {
-        /* not JSON */
-      }
-      throw new ApiError(res.status, msg);
-    }
-    return {
-      text: body,
-      complete: res.headers.get("x-githost-log-complete") !== "false",
-    };
-  }
-
   /** A body as text with its answer's headers (a session's transcript: ndjson, paged by Link). */
   async function raw(
     path: string,
@@ -1192,145 +1180,6 @@ export function api(
   return {
     /** A GitHub-shaped read from /api/v3 as text, with its headers (lib/sessions.ts: transcripts). One call. */
     v3text: (path: string) => raw(`/v3${path}`),
-    // CI (docs/api/ci.md, "CI"): one call each.
-    ci: {
-      /** A page of a repository's workflows (100 a page); `total_count` is all of them. */
-      workflows: (r: string, page = 1) =>
-        call<{ total_count: number; workflows: CiWorkflow[] }>(
-          "GET",
-          `${v3(r)}/actions/workflows`,
-          { per_page: 100, page },
-        ),
-      runs: (
-        r: string,
-        q: {
-          workflow?: string | number | undefined;
-          actor?: string | undefined;
-          branch?: string | undefined;
-          status?: string | undefined;
-          event?: string | undefined;
-          page?: number | undefined;
-          per_page?: number | undefined;
-        } = {},
-      ) => {
-        const { workflow, ...rest } = q;
-        const path =
-          workflow !== undefined && workflow !== "" && workflow !== 0
-            ? `${v3(r)}/actions/workflows/${seg(String(workflow))}/runs`
-            : `${v3(r)}/actions/runs`;
-        return call<{ total_count: number; workflow_runs: CiRun[] }>(
-          "GET",
-          path,
-          rest,
-        );
-      },
-      run: (r: string, id: string | number) =>
-        call<CiRun>("GET", `${v3(r)}/actions/runs/${seg(String(id))}`),
-      /** The jobs of the latest attempt, or of attempt `attempt`. */
-      /** A page of a run's jobs (100 a page); `total_count` is all of them. */
-      jobs: (r: string, id: string | number, attempt?: number, page = 1) =>
-        call<{ total_count: number; jobs: CiJob[] }>(
-          "GET",
-          attempt !== undefined && attempt !== 0
-            ? `${v3(r)}/actions/runs/${seg(String(id))}/attempts/${attempt}/jobs`
-            : `${v3(r)}/actions/runs/${seg(String(id))}/jobs`,
-          { per_page: 100, page },
-        ),
-      job: (r: string, id: string | number) =>
-        call<CiJob>("GET", `${v3(r)}/actions/jobs/${seg(String(id))}`),
-      /** The whole log, or (still running) its first live page: `complete` says which. */
-      log: (r: string, id: string | number) =>
-        text(`${v3(r)}/actions/jobs/${seg(String(id))}/logs`),
-      live: (r: string, id: string | number, after: number) =>
-        call<CiLivePage>(
-          "GET",
-          `${v3(r)}/actions/jobs/${seg(String(id))}/logs/live`,
-          { after },
-        ),
-      rerun: (r: string, id: string | number) =>
-        call<unknown>(
-          "POST",
-          `${v3(r)}/actions/runs/${seg(String(id))}/rerun`,
-          undefined,
-          {},
-        ),
-      rerunFailed: (r: string, id: string | number) =>
-        call<unknown>(
-          "POST",
-          `${v3(r)}/actions/runs/${seg(String(id))}/rerun-failed-jobs`,
-          undefined,
-          {},
-        ),
-      cancel: (r: string, id: string | number) =>
-        call<unknown>(
-          "POST",
-          `${v3(r)}/actions/runs/${seg(String(id))}/cancel`,
-          undefined,
-          {},
-        ),
-      /** A run from a fork that waits for approval runs (writers). */
-      approve: (r: string, id: string | number) =>
-        call<unknown>(
-          "POST",
-          `${v3(r)}/actions/runs/${seg(String(id))}/approve`,
-          undefined,
-          {},
-        ),
-      /** A page of a commit's check runs (100 a page, failing first), as a list that knows its size. */
-      checkRunsPage: async (
-        r: string,
-        ref: string,
-        page = 1,
-      ): Promise<Paged<CheckRun>> => {
-        const x = await call<{ total_count: number; check_runs: CheckRun[] }>(
-          "GET",
-          `${v3(r)}/commits/${seg(ref)}/check-runs`,
-          { per_page: 100, page, sort: "state" },
-        );
-        return {
-          items: x.check_runs,
-          page,
-          perPage: 100,
-          next: page * 100 < x.total_count ? page + 1 : null,
-          after: null,
-          last: null,
-          total: exactly(x.total_count),
-        };
-      },
-      /** Check runs on a commit (jobs and agents' own), latest per name: the first 100 by state, failing first. */
-      checkRuns: (r: string, ref: string) =>
-        call<{ total_count: number; check_runs: CheckRun[] }>(
-          "GET",
-          `${v3(r)}/commits/${seg(ref)}/check-runs`,
-          { per_page: 100, sort: "state" },
-        ),
-      /** A commit's check-run annotations (newest check run per name), by path and line: the first 100. */
-      checkAnnotations: (r: string, sha: string) =>
-        call<{
-          total_count: number;
-          dropped: number;
-          annotations: CheckAnnotation[];
-        }>("GET", `${v3(r)}/commits/${seg(sha)}/check-annotations`, {
-          per_page: 100,
-        }),
-      /** Rolled-up checks of up to 100 commits, by sha (commits without checks left out). */
-      commitStates: (
-        r: string,
-        shas: string[],
-      ): Promise<Record<string, CommitCheckState>> =>
-        shas.length > 0
-          ? call<{ states: Record<string, CommitCheckState> }>(
-              "GET",
-              `${v3(r)}/actions/commit-states`,
-              { sha: shas.slice(0, 100).join(",") },
-            ).then((x) => x.states)
-          : Promise.resolve({}),
-      status: (r: string, ref: string) =>
-        call<CombinedStatus>("GET", `${v3(r)}/commits/${seg(ref)}/status`, {
-          per_page: 100,
-        }),
-    },
-
     ...collabApi({
       call,
       list,
@@ -1444,10 +1293,6 @@ export function api(
     /** End a connection and its tokens at once. One call. */
     revokeConnection: (id: string) =>
       call<void>("DELETE", `/user/connections/${encodeURIComponent(id)}`),
-    /** Decision files asked of the viewer in every repository they read, oldest asked first
-     *  (docs/api/record.md "Decisions asked of you"). One call. */
-    decisionsAsked: (q: { per_page?: number; page?: number } = {}) =>
-      call<AskedDecisions>("GET", "/user/decisions", { state: "open", ...q }),
     /** Open decisions waiting on the viewer in one repository (docs/api/record.md "Delegation"): kind and
      *  subject only matter to the shell (which tab carries the waiting mark). One call. */
     decisionsForMe: (r: string) =>
@@ -1793,7 +1638,6 @@ export function api(
       ),
     blob: (r: string, q: { ref?: string | undefined; path: string }) =>
       call<Blob>("GET", `${repo(r)}/blob`, q),
-    /** One decision file, with what this viewer may do (docs/api/record.md "Decisions"): 404 when there's none at `path`. */
     /** Issue files and database issues together, with both states' counts (docs/api/record.md "Conversations, one model"): one Repo DO read. */
     conversations: (
       r: string,
@@ -1844,30 +1688,19 @@ export function api(
         { project: project !== "" ? project : undefined },
         { value: to },
       ),
-    decision: (r: string, path: string) =>
-      call<DecisionPage>(
-        "GET",
-        `${repo(r)}/decisions/${path.split("/").map(seg).join("/")}`,
-      ),
     /** An issue file's conversation (docs/api/record.md "Conversations, one model"): 404 when there's no issue at `path`. */
     fileConversation: (r: string, path: string) =>
       call<FileConversation>(
         "GET",
         `${repo(r)}/conversations/${seg(`file:${path}`)}`,
       ),
-    /** Comment on an issue file: a commit as the caller, beside it. `reach`: how each mentioned agent
-     *  hears it (lib/reach.ts), when the form chose; else the server's defaults. */
-    commentOnFile: (
-      r: string,
-      path: string,
-      markdown: string,
-      reach: Record<string, "now" | "send"> = {},
-    ) =>
+    /** Comment on an issue file: a commit as the caller, beside it. */
+    commentOnFile: (r: string, path: string, markdown: string) =>
       call<{ entry: string; commit: { sha: string } | null }>(
         "POST",
         `${repo(r)}/conversations/${seg(`file:${path}`)}/entries`,
         undefined,
-        { markdown, ...(Object.keys(reach).length > 0 ? { reach } : {}) },
+        { markdown },
       ),
     /**
      * Edit a comment (`markdown`), or delete it (null), on an issue file (`file:<path>`) or a
@@ -1959,7 +1792,7 @@ export function api(
     ) => call<ReviewPage>("GET", "/pulls", q),
     compare: (
       r: string,
-      q: { base: string; head: string; page?: number; hl?: 1 },
+      q: { base: string; head: string; page?: number; hl?: 1; path?: string },
     ) => call<Compare>("GET", `${repo(r)}/compare`, q),
     /** History of a file or directory; `next` is the cursor for the following page. */
     history: async (

@@ -7,19 +7,18 @@ import type {
   Card,
   Commit,
   Config,
-  Decisions,
   Record,
   RecordActivity,
   RecordBranch,
   RecordProject,
   RecordStatus,
+  Who,
 } from "../record";
 import type { People } from "./collab";
-import { decisionOf, recordWhoOf } from "./decision";
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** The account ids a summary names: every commit's author, its projects' authors, its decisions' people. */
+/** The account ids a summary names: every commit's author, and its projects' authors. */
 export function recordPeople(s: Record_.Summary): number[] {
   const commits: (Record_.Commit | null)[] = [
     s.status?.last ?? null,
@@ -27,45 +26,56 @@ export function recordPeople(s: Record_.Summary): number[] {
     ...s.branches.map((b) => b.last),
     ...s.activity,
     ...s.projectActivity,
-    ...s.forYou.map((f) => f.last),
     ...[s.project, ...s.projects].flatMap((p) =>
       p === null ? [] : [p.last, p.branch?.last ?? null],
     ),
   ];
-  const signed = [
-    ...(s.decisions === null
-      ? []
-      : [
-          ...s.decisions.open,
-          ...s.decisions.forYou,
-          ...s.decisions.decided,
-        ].flatMap((d) => [d.added, d.decision.decided, d.decision.feedback])),
-  ];
   const authors = [
     ...commits.flatMap((c) => (c === null ? [] : [c.author])),
-    ...signed.flatMap((x) => (x === null ? [] : [x.author])),
-    // The deciding commits' pushers (decisionOf names them).
-    ...(s.decisions === null
-      ? []
-      : [...s.decisions.open, ...s.decisions.forYou, ...s.decisions.decided]
-          .flatMap((d) => {
-            const p = d.decision.decided?.pushedBy ?? null;
-            return p === null ? [] : [{ accountId: p.accountId }];
-          })),
     ...[s.project, ...s.projects].flatMap((p) => (p === null ? [] : p.authors)),
   ];
-  return authors.flatMap((a) => (a.accountId === null ? [] : [a.accountId]));
+  return [
+    ...authors.flatMap((a) => (a.accountId === null ? [] : [a.accountId])),
+    ...s.workers,
+  ];
 }
 
-/** The account ids a list of projects names: each one's last commit's author, its branch's, and its authors. */
-export function projectPeople(ps: readonly Record_.ProjectPage[]): number[] {
-  return ps
+/**
+ * The account ids a list of projects names: each one's last commit's author, its branch's, its
+ * authors, and the agents who have worked in the repository, whose a bare assignee may be.
+ */
+export function projectPeople(
+  l: Pick<Record_.ProjectList, "projects" | "workers">,
+): number[] {
+  const named = l.projects
     .flatMap((p) => [
       ...(p.last === null ? [] : [p.last.author]),
       ...(p.branch === null ? [] : [p.branch.last.author]),
       ...p.authors,
     ])
     .flatMap((a) => (a.accountId === null ? [] : [a.accountId]));
+  return [...named, ...l.workers];
+}
+
+/** A commit's author as a page names them: their login where the email names an account here. */
+export function recordWhoOf(w: Record_.Who, who: People): Who {
+  const id = w.accountId;
+  if (id === null)
+    return {
+      login: null,
+      name: w.name,
+      email: "",
+      kind: "unknown",
+      owner: null,
+    };
+  const u = who(id);
+  return {
+    login: u.login,
+    name: w.name,
+    email: "",
+    kind: u.type === "Bot" ? "agent" : "user",
+    owner: u.agent_owner?.login ?? null,
+  };
 }
 
 function commitOf(c: Record_.Commit, who: People): Commit {
@@ -99,6 +109,8 @@ export function projectOf(p: Record_.ProjectPage, who: People): RecordProject {
   return {
     path: p.path,
     name: p.name,
+    // A record stored before titles has none: it gets one at the next push.
+    title: p.title ?? null,
     parent: p.parent,
     status_path: p.statusPath,
     status_line: p.statusLine,
@@ -135,18 +147,6 @@ function configOf(c: Record_.Config): Config {
     include: [...c.include],
     exclude: [...c.exclude],
     branch: c.branch,
-  };
-}
-
-function decisionsOf(d: Record_.Decisions, who: People): Decisions {
-  const of = (x: Record_.Decision) => decisionOf(x, x.decision, who);
-  return {
-    open: d.open.map(of),
-    open_total: d.openTotal,
-    for_you: d.forYou.map(of),
-    decided: d.decided.map(of),
-    // The decision folder's README isn't on the summary; no record page draws it.
-    description: null,
   };
 }
 
@@ -190,15 +190,6 @@ export function recordOf(
       branch: a.branch,
       project: a.project,
     })),
-    for_you: s.forYou.map((f) => ({
-      path: f.path,
-      branch: f.branch,
-      project: f.project,
-      line: f.line,
-      text: f.text,
-      last: commitOrNull(f.last, who),
-    })),
-    decisions: s.decisions === null ? null : decisionsOf(s.decisions, who),
-    issues: s.issues === null ? null : { for_you: issues(s.issues) },
+    issues: s.issues === null ? null : { assigned: issues(s.issues) },
   };
 }

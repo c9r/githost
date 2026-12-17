@@ -1,13 +1,25 @@
 // An agent's sessions and the runners they run on (docs/api/runners.md), read and written through
 // /api/v3. This adapter is the only place that knows the shapes. Each call is one subrequest.
 import { ApiError, type Api } from "./api";
+import type { LedgerEntry, LedgerState } from "./ledger.ts";
+import { issuePath } from "./format";
+import { usd, usdDown, usdExact, usdRow } from "./money";
+import type { Goal } from "./goal";
+import { issueFilePath } from "./record";
+
+export { usd, usdDown, usdExact, usdRow };
+export { ledgerChange, type LedgerEntry, type LedgerState } from "./ledger.ts";
 
 type Json = Record<string, unknown>;
 
-/** A goal: an issue (a number in a repository) or an issue file (a path in one). */
-export type Goal =
-  | { repo: string; number: number }
-  | { repo: string; path: string };
+export {
+  GOAL_TEXT_MAX,
+  goalInput,
+  goalOfKey,
+  goalWords,
+  parseGoal,
+  type Goal,
+} from "./goal";
 
 export type SessionState =
   | "starting"
@@ -55,6 +67,60 @@ export interface AgentSession {
   resumes: string | null;
   resumed: boolean | null;
   freshWhy: string | null;
+  /** What its runner kept of its work when it ended, repository by repository; null before an end. */
+  kept: Kept[] | null;
+}
+
+/** One repository's work at a session's end, as its runner kept it (or couldn't). */
+export interface Kept {
+  /** The repository's folder, relative to the agent's. */
+  folder: string;
+  /** The repository on githost, owner/name, where the runner said. */
+  repository: string | null;
+  /** The ended branch it was pushed to, and its commit; null when nothing was pushed. */
+  ref: string | null;
+  sha: string | null;
+  /** Not kept: nothing to keep, skipped or failed; null when kept. */
+  result: "nothing" | "skipped" | "failed" | null;
+  notes: string[];
+}
+
+/** A kept entry from the API (`kept` on a session), or null when it isn't one. */
+export function keptOf(v: unknown): Kept | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.repo !== "string") return null;
+  const result =
+    o.result === "nothing" || o.result === "skipped" || o.result === "failed"
+      ? o.result
+      : null;
+  return {
+    folder: o.repo,
+    repository: str(o.repository),
+    ref: str(o.ref),
+    sha: str(o.sha),
+    result,
+    notes: Array.isArray(o.notes)
+      ? o.notes.filter((n): n is string => typeof n === "string")
+      : [],
+  };
+}
+
+/** A session's kept work from the API: null when it has none to say. */
+export function keptListOf(v: unknown): Kept[] | null {
+  if (!Array.isArray(v)) return null;
+  return v.flatMap((k) => {
+    const one = keptOf(k);
+    return one === null ? [] : [one];
+  });
+}
+
+/** What happened to one repository's work, in a few words, beside its branch when it has one. */
+export function keptWords(k: Kept): string {
+  if (k.result === "nothing") return "nothing to keep: all of it was pushed";
+  if (k.result === "skipped") return "not kept";
+  if (k.result === "failed") return "couldn't be kept";
+  return "kept on";
 }
 
 export interface Role {
@@ -66,20 +132,19 @@ export interface Role {
   files: string[];
 }
 
-/** Token sums by model, as the harness reported them: githost neither prices nor checks them. */
+/** Token sums by model. */
 export interface Usage {
-  turns: number;
   /** The latest turn's state: working, or idle (waiting for its next message). */
   activity: "working" | "idle" | null;
   activitySince: number | null;
   reportedAt: number | null;
   models: {
     model: string;
-    requests: number;
-    input: number;
+    /** Read afresh or written to the cache: input's price and up. */
+    uncached: number;
+    /** Read from the cache. */
+    cached: number;
     output: number;
-    cacheWrite: number;
-    cacheRead: number;
   }[];
 }
 
@@ -105,18 +170,14 @@ export interface Budget {
   unpriced: string[];
 }
 
-export interface LedgerEntry {
-  id: string;
-  at: number;
-  kind: "set" | "spend" | "allot" | "release" | "fund" | "return" | "returned";
-  amount: number;
-  by: string | null;
-  session: string | null;
-  agent: string | null;
-  /** The state after it. */
-  budget: number | null;
-  spent: number;
-  allotted: number;
+function ledgerStateOf(v: unknown): LedgerState | null {
+  if (typeof v !== "object" || v === null) return null;
+  const b = v as Json;
+  return {
+    budget: dollars(b.budget_usd),
+    spent: dollars(b.spent_usd) ?? 0,
+    allotted: dollars(b.allotted_usd) ?? 0,
+  };
 }
 
 const dollars = (v: unknown): number | null =>
@@ -159,27 +220,19 @@ function ledgerOf(v: unknown): LedgerEntry[] {
       by: str(e.by),
       session: str(e.session),
       agent: str(e.agent),
+      tokens:
+        e.kind === "spend"
+          ? {
+              uncached: num(e.uncached_input_tokens),
+              cached: num(e.cached_input_tokens),
+              output: num(e.output_tokens),
+            }
+          : null,
       budget: dollars(e.budget_usd),
       spent: dollars(e.spent_usd) ?? 0,
       allotted: dollars(e.allotted_usd) ?? 0,
+      before: ledgerStateOf(e.before),
     }));
-}
-
-/** "$12.40", "$0.04", "$1,250": notional dollars as a person reads them. */
-export function usd(n: number): string {
-  const cents = Math.abs(n) < 1000;
-  return `$${n.toLocaleString("en-US", { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 })}`;
-}
-
-/**
- * Dollars as exact as the ledger keeps them: cents, or to the tenth of a cent where the amount has
- * one ($0.435), so a ledger's rows add up to the totals beside them. Rounded only here, for display.
- */
-export function usdExact(n: number): string {
-  const r = Math.round(n * 10_000) / 10_000;
-  const whole = (k: number) => Math.abs(r * k - Math.round(r * k)) < 1e-6;
-  const d = whole(100) ? 2 : whole(1000) ? 3 : 4;
-  return `$${r.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
 }
 
 /**
@@ -195,10 +248,10 @@ export function budgetWords(b: Budget): {
   const gone = b.spent + b.allotted;
   const over = gone > total;
   return {
-    spent: `${usd(b.spent)} spent of ${usd(total)}`,
+    spent: `${usdDown(b.spent)} spent of ${usdExact(total)}`,
     rest: over
       ? `${usd(gone - total)} over`
-      : `${usd(b.headroom ?? total - gone)} left`,
+      : `${usdDown(b.headroom ?? total - gone)} left`,
     over,
   };
 }
@@ -251,9 +304,13 @@ const time = (v: unknown): number | null =>
 export function goalOf(v: unknown): Goal | null {
   if (typeof v !== "object" || v === null) return null;
   const o = v as Json;
-  if (typeof o.repo !== "string") return null;
-  if (typeof o.number === "number") return { repo: o.repo, number: o.number };
-  if (typeof o.path === "string") return { repo: o.repo, path: o.path };
+  const words = typeof o.text === "string" ? { text: o.text } : {};
+  if (typeof o.repo !== "string")
+    return typeof o.text === "string" ? { text: o.text } : null;
+  if (typeof o.number === "number")
+    return { repo: o.repo, number: o.number, ...words };
+  if (typeof o.path === "string")
+    return { repo: o.repo, path: o.path, ...words };
   return null;
 }
 
@@ -283,6 +340,7 @@ export function sessionOf(s: Json): AgentSession {
     resumes: str(s.resumes),
     resumed: typeof s.resumed === "boolean" ? s.resumed : null,
     freshWhy: str(s.fresh_why),
+    kept: keptListOf(s.kept),
   };
 }
 
@@ -302,7 +360,7 @@ export function roleOf(v: unknown): Role | null {
 const num = (v: unknown): number =>
   typeof v === "number" && Number.isFinite(v) ? v : 0;
 
-/** A session's reported usage, or the agent's (its sums by model, a bare list: no turns or activity). */
+/** A session's reported usage, or the agent's (its sums by model, a bare list: no activity). */
 export function usageOf(v: unknown): Usage | null {
   if (typeof v !== "object" || v === null) return null;
   const u: Json = Array.isArray(v) ? { models: v } : (v as Json);
@@ -310,7 +368,6 @@ export function usageOf(v: unknown): Usage | null {
   if (Array.isArray(v) && models.length === 0) return null;
   const a = str(u.activity);
   return {
-    turns: num(u.turns),
     activity: a === "working" || a === "idle" ? a : null,
     activitySince: time(u.activity_since),
     reportedAt: time(u.reported_at),
@@ -318,11 +375,9 @@ export function usageOf(v: unknown): Usage | null {
       .filter((m): m is Json => typeof m === "object" && m !== null)
       .map((m) => ({
         model: txt(m.model, "a model"),
-        requests: num(m.requests),
-        input: num(m.input_tokens),
+        uncached: num(m.uncached_input_tokens),
+        cached: num(m.cached_input_tokens),
         output: num(m.output_tokens),
-        cacheWrite: num(m.cache_creation_input_tokens),
-        cacheRead: num(m.cache_read_input_tokens),
       })),
   };
 }
@@ -335,21 +390,13 @@ export function tokens(n: number): string {
   return String(n);
 }
 
-/**
- * Reported use in words: "6.3 M tokens in, 50 k out over 14 turns". In counts everything the
- * model read (fresh, written to the cache, read from it), as a bill would; the models are listed
- * where the page has room.
- */
-export function usageWords(u: Usage, turns = true): string {
-  const sum = (k: "input" | "output" | "cacheWrite" | "cacheRead") =>
-    u.models.reduce((a, m) => a + m[k], 0);
-  const inn = sum("input") + sum("cacheWrite") + sum("cacheRead");
-  const out = sum("output");
-  const t =
-    turns && u.turns > 0
-      ? ` over ${u.turns} ${u.turns === 1 ? "turn" : "turns"}`
-      : "";
-  return `${tokens(inn)} tokens in, ${tokens(out)} out${t}`;
+/** Use in words, by what it costs: "180 k tokens in, 6.1 M from the cache, 50 k out". */
+export function usageWords(
+  used: readonly { uncached: number; cached: number; output: number }[],
+): string {
+  const sum = (k: "uncached" | "cached" | "output") =>
+    used.reduce((a, m) => a + m[k], 0);
+  return `${tokens(sum("uncached"))} tokens in, ${tokens(sum("cached"))} from the cache, ${tokens(sum("output"))} out`;
 }
 
 export function compactOf(v: unknown): Compact {
@@ -628,35 +675,20 @@ export const online = (
   return t !== null && now - t < ONLINE_MS;
 };
 
-/** The goal in words: `atlas#12`, or the issue file's name (`atlas: duplicates.md`); goalInput has the whole path. */
-export function goalWords(g: Goal): string {
-  const repo = g.repo.startsWith("acceptance/")
-    ? g.repo.slice("acceptance/".length)
-    : g.repo;
-  return "number" in g
-    ? `${repo}#${g.number}`
-    : `${repo}: ${g.path.split("/").at(-1) ?? g.path}`;
-}
-
-/**
- * The goal as typed in a form: `owner/repo#12`, or `owner/repo/path/to/issue.md` (an issue file).
- * Empty: no goal. undefined: not a goal.
- */
-export function parseGoal(v: string): Goal | null | undefined {
-  const t = v.trim();
-  if (t === "") return null;
-  const n = /^([^/\s#]+\/[^/\s#]+)#(\d+)$/.exec(t);
-  if (n !== null) return { repo: n[1]!, number: Number(n[2]) };
-  const p = /^([^/\s#]+\/[^/\s#]+)\/(\S+\.md)$/.exec(t);
-  if (p !== null) return { repo: p[1]!, path: p[2]! };
-  return undefined;
-}
-export const goalInput = (g: Goal | null) =>
-  g === null
-    ? ""
+/** Where a goal's issue or file is; null for one in words alone, which has no page. */
+export const goalHref = (g: Goal): string | null =>
+  !("repo" in g)
+    ? null
     : "number" in g
-      ? `${g.repo}#${g.number}`
-      : `${g.repo}/${g.path}`;
+      ? issuePath(g.repo, g.number)
+      : issueFilePath(g.repo, g.path);
+
+/** What an agent spent on each goal, in dollars, as its Sessions tab lists it. */
+export interface GoalSpend {
+  goal: Goal;
+  spent: number;
+  lastAt: number;
+}
 
 /**
  * The state a session shows: an ended one that never started reads "failed to start"; a live one
@@ -684,6 +716,8 @@ export function endedWords(s: AgentSession, renewedBy: string | null): string {
   const by = (who: string | null) =>
     who !== null && who !== "" ? ` by ${who}` : "";
   if (why === "stopped") return `Stopped${by(s.endedBy)}`;
+  if (why.startsWith("stopped, not confirmed"))
+    return `Stopped${by(s.endedBy)}, but its runner never confirmed it`;
   if (why === "renewed") return `Renewed${by(renewedBy ?? s.endedBy)}`;
   if (why === "retired") return `Retired${by(s.endedBy)}`;
   if (why.startsWith("failed")) return "Failed to start";

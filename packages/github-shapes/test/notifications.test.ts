@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  doneWords,
   muteShape,
   notificationSummary,
   repoSubscriptionShape,
+  thingOf,
+  thingShape,
   threadShape,
   threadSubscriptionShape,
   watchShape,
@@ -45,6 +48,54 @@ const thread: ThreadFacts = {
   },
   text: null,
 };
+
+void describe("a watch's answer", () => {
+  void it("says what happened, who did it, and what they had asked", () => {
+    const c = {
+      kind: "done",
+      what: "finished: failure",
+      how: "started",
+      askedAt: Date.UTC(2026, 11, 15, 22, 10, 9),
+      why: "If green, merge #3.",
+    } as const;
+    const asked =
+      'You asked at 2026-12-15 22:10 UTC, and your reason was: "If green, merge #3."';
+    assert.equal(
+      doneWords(c, ["bo"]),
+      "finished: failure, started by bo. " + asked,
+    );
+    assert.equal(doneWords(c, []), "finished: failure. " + asked);
+    assert.equal(
+      doneWords({ ...c, what: "merged", how: "" }, ["bo"]),
+      "merged by bo. " + asked,
+    );
+  });
+
+  void it("reads the one thing named, and names it back the same way", () => {
+    const sha = "A".repeat(40);
+    assert.equal(thingOf({ paths: ["a"] }), undefined);
+    for (const [given, thing] of [
+      [{ run: 41 }, "run/41"],
+      [{ commit: sha.toLowerCase() }, "commit/" + sha.toLowerCase()],
+      [{ issue: 12 }, "issue/12"],
+      [{ pull_request: 7 }, "pull/7"],
+    ] as const) {
+      assert.deepEqual(thingOf(given), { thing });
+      assert.deepEqual(thingShape(thing), given);
+    }
+    assert.deepEqual(thingOf({ commit: sha }), {
+      thing: "commit/" + sha.toLowerCase(),
+    });
+    for (const bad of [
+      { run: 41, issue: 2 },
+      { run: "41" },
+      { issue: 0 },
+      { commit: "abc1234" },
+      { issue: 1, ref: "dev" },
+    ])
+      assert.equal("wrong" in (thingOf(bad) ?? {}), true, JSON.stringify(bad));
+  });
+});
 
 void describe("threads", () => {
   void it("answers the gateway's thread fields, with the subject's path made absolute", () => {
@@ -128,6 +179,33 @@ void describe("threads", () => {
     });
     assert.equal(t.summary, "octo/helper, an agent octo made · closed");
   });
+  void it("takes an agent's owner from its name when the Inbox wasn't told one", () => {
+    const t = threadShape(
+      {
+        ...thread,
+        reason: "decision",
+        actor: { accountId: 2 ** 40 + 1, kind: "Bot", ownerId: null },
+      },
+      {
+        origin: ORIGIN,
+        repository,
+        people: (id) =>
+          id === 2 ** 40 + 1
+            ? {
+                id,
+                login: "octo/helper",
+                type: "Bot",
+                owner: { login: "octo", type: "User" },
+              }
+            : people.get(id),
+      },
+    );
+    assert.deepEqual(t.actor, {
+      login: "octo/helper",
+      type: "Bot",
+      owner: "octo",
+    });
+  });
 });
 
 void describe("the summary", () => {
@@ -149,6 +227,82 @@ void describe("the summary", () => {
     assert.equal(
       s("comment", [{ kind: "comments", count: 1 }], ["ana"], "ana"),
       "You commented · 1 new comment",
+    );
+    // A decision a connected app answered: to the person it answered as, then to whoever asked,
+    // who hears the same way when it's taken back.
+    assert.equal(
+      s("decision", [
+        { kind: "recorded", to: "hold" },
+        { kind: "state", to: "decided" },
+        { kind: "through", app: "Claude (claude.ai)" },
+      ]),
+      "Recorded as your answer: hold · through Claude (claude.ai)",
+    );
+    assert.equal(
+      s("state_change", [
+        { kind: "state", to: "decided" },
+        { kind: "through", app: "Claude (claude.ai)" },
+      ]),
+      "You asked · decided, through Claude (claude.ai)",
+    );
+    assert.equal(
+      s("answer", [
+        {
+          kind: "answered",
+          choice: "hold",
+          was: null,
+          words: null,
+          byId: 1,
+          belief: false,
+        },
+        { kind: "state", to: "decided" },
+        { kind: "through", app: "Claude (claude.ai)" },
+      ]),
+      "An answer for you · answered: hold, through Claude (claude.ai)",
+    );
+    assert.equal(
+      s("state_change", [{ kind: "state", to: "open" }, { kind: "feedback" }]),
+      "You asked · reopened, new feedback",
+    );
+    assert.equal(
+      s("comment", [{ kind: "feedback" }]),
+      "You asked · new feedback",
+    );
+    assert.equal(
+      s("comment", [{ kind: "feedback" }]),
+      "You asked · new feedback",
+    );
+    // Replies to an answer, together: what they ask first, so it isn't lost among the reports.
+    const reply = (byId: number, question: string | null) => ({
+      kind: "replied" as const,
+      byId,
+      text: "I looked through this repository.",
+      question,
+    });
+    assert.equal(
+      s("reply", [reply(7, null), reply(8, null)], ["octo", "ana"]),
+      "Replies to your answer · 2 replies from octo, ana",
+    );
+    assert.equal(
+      s("reply", [reply(7, null), reply(8, "Should the totals change too?")]),
+      "Replies to your answer · 1 asks you: Should the totals change too?",
+    );
+    // Named where names are at hand, and the repliers' list left off, so the question isn't
+    // taken for another's.
+    assert.equal(
+      notificationSummary({
+        reason: "reply",
+        change: {
+          by: ["octo", "ana"],
+          items: [reply(7, null), reply(8, "Should the totals change too?")],
+        },
+        nameOf: (id) => (id === 8 ? "ana" : "octo"),
+      }),
+      "Replies to your answer · ana asks you: Should the totals change too?",
+    );
+    assert.equal(
+      s("state_change", [{ kind: "state", to: "closed" }]),
+      "You closed or reopened it · closed",
     );
     assert.equal(
       s("watch", [
@@ -185,8 +339,20 @@ void describe("the summary", () => {
     );
     assert.equal(s("ci_activity", []), "Ci activity");
     assert.equal(
-      s("x", [{ kind: "said", hook: "h", text: "t".repeat(200) }]).length,
+      s("x", [{ kind: "said", hook: "h", on: null, text: "t".repeat(200) }])
+        .length,
       140,
+    );
+    assert.equal(
+      s("hook", [
+        {
+          kind: "said",
+          hook: "triage",
+          on: "when ines labeled #12",
+          text: "t",
+        },
+      ]),
+      "register.ts's hook triage, when ines labeled #12",
     );
   });
 });

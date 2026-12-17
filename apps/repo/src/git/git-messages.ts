@@ -13,9 +13,12 @@ import type {
   RefsRequest,
   RepoName,
 } from "../packs/packs.ts";
-import type { PathScope } from "../repo/path-gate.ts";
+import type { PathNeeds, PathScope } from "../repo/path-gate.ts";
+import { parseVerdict } from "../pushhooks/pushhooks-messages.ts";
 import type {
+  ProposeOptions,
   ReceiveCommit,
+  ReceiveStage,
   PushChanged,
   ReceiveOutcome,
   ReceiveStart,
@@ -155,10 +158,26 @@ function refReports(v: unknown, name: string): RefReport[] {
   );
 }
 
+/** A limit's permission (path-gate.ts PathNeeds), so a refusal after the pack still names it. */
+function needs(v: unknown, at: string): PathNeeds {
+  if (!isRecord(v)) return contract(at + " must be an object");
+  const code = v.code;
+  if (code !== "token_limit" && code !== "agent_grant")
+    return contract(at + ".code must be token_limit or agent_grant");
+  return {
+    accepted: str(v.accepted, at + ".accepted"),
+    permission: str(v.permission, at + ".permission"),
+    hint: str(v.hint, at + ".hint"),
+    code,
+  };
+}
+
 function scopes(v: unknown): PathScope[] {
   return list(v, "scopes", (s, at) => ({
     source: str(s.source, at + ".source"),
     paths: strings(s.paths, at + ".paths"),
+    ...(s.except === true ? { except: true } : {}),
+    ...(s.needs === undefined ? {} : { needs: needs(s.needs, at + ".needs") }),
   }));
 }
 
@@ -186,7 +205,19 @@ function parseReceiveStart(body: unknown): ReceiveStart {
     commands: commands(body.commands),
     atomic: bool(body.atomic, "atomic"),
     declared: body.declared === null ? null : size(body.declared, "declared"),
+    // Absent from an older RepoService: none given.
+    hooksOption:
+      body.hooksOption === undefined
+        ? null
+        : nullableStr(body.hooksOption, "hooksOption"),
+    // From a RepoService before the stage route only (git.ts ReceiveStart.staged).
+    staged: body.staged === undefined ? false : bool(body.staged, "staged"),
   };
+}
+
+function parseReceiveStage(body: unknown): ReceiveStage {
+  if (!isRecord(body)) return contract("Body must be an object");
+  return { id: str(body.id, "id") };
 }
 
 function tips(v: unknown): TipInfo[] {
@@ -194,6 +225,9 @@ function tips(v: unknown): TipInfo[] {
     oid: str(t.oid, at + ".oid"),
     kind: str(t.kind, at + ".kind"),
     peeled: nullableStr(t.peeled, at + ".peeled"),
+    ...(t.subject === undefined
+      ? {}
+      : { subject: str(t.subject, at + ".subject") }),
   }));
 }
 
@@ -209,6 +243,11 @@ function protects(v: unknown): ProtectCheck[] {
   });
 }
 
+function excusal(v: unknown, at: string): { base: string; path: string } {
+  if (!isRecord(v)) return contract(at + " must be an object");
+  return { base: str(v.base, at + ".base"), path: str(v.path, at + ".path") };
+}
+
 function outsides(v: unknown): PathsOutside[] {
   return list(v, "outcome.outside", (p, at) => ({
     ref: str(p.ref, at + ".ref"),
@@ -219,6 +258,9 @@ function outsides(v: unknown): PathsOutside[] {
     ...(p.unknown === undefined
       ? {}
       : { unknown: bool(p.unknown, at + ".unknown") }),
+    ...(p.excused === undefined
+      ? {}
+      : { excused: excusal(p.excused, at + ".excused") }),
   }));
 }
 
@@ -297,6 +339,8 @@ function outcome(v: unknown): ReceiveOutcome {
     commits: oids(v.commits, "outcome.commits"),
     carriedBy: carriedBy(v.carriedBy, v.commits),
     sessions: strings(v.sessions, "outcome.sessions"),
+    sessionsTruncated: bool(v.sessionsTruncated, "outcome.sessionsTruncated"),
+    sessionsIgnored: size(v.sessionsIgnored, "outcome.sessionsIgnored"),
     githost: nullableStr(v.githost, "outcome.githost"),
   };
 }
@@ -325,12 +369,29 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     refused: refReports(body.refused, "refused"),
     bypass: strings(body.bypass, "bypass"),
     scopes: scopes(body.scopes),
-    hooksRule: strings(body.hooksRule, "hooksRule"),
     admin: bool(body.admin, "admin"),
+    choosesDefault: bool(body.choosesDefault, "choosesDefault"),
+    act:
+      Acts.parseWhole(body.act) ?? contract("act must be start's, as it came"),
     outcome: outcome(body.outcome),
+    hooks: parseVerdict(body.hooks),
     // Absent from an older RepoService: no session named.
     session:
       body.session === undefined ? null : nullableStr(body.session, "session"),
+    propose: proposeOptions(body.propose),
+    // Absent from an older RepoService: the engine stored the pack, as it did then.
+    staged: body.staged === undefined ? false : bool(body.staged, "staged"),
+  };
+}
+
+/** `propose`: the push's refs/for options; absent from an older RepoService, none given. */
+function proposeOptions(v: unknown): ProposeOptions {
+  if (v === undefined) return { title: null, description: null, topic: null };
+  if (!isRecord(v)) return contract("propose must be an object");
+  return {
+    title: nullableStr(v.title, "propose.title"),
+    description: nullableStr(v.description, "propose.description"),
+    topic: nullableStr(v.topic, "propose.topic"),
   };
 }
 
@@ -340,6 +401,7 @@ export {
   parseFetchHead,
   parseReceiveCommit,
   parseReceiveHead,
+  parseReceiveStage,
   parseReceiveStart,
   parseRefsRequest,
   repoName,

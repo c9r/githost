@@ -1,13 +1,21 @@
 // REST v3 through api: the caller, the seal on the Domain call, and what only api adds (paging
 // parameters, Link, ETag and 304, 301). What each read answers is @githost/rest's, tested there.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   notModified,
   pageQueryOf,
   pageResponse,
 } from "../src/rest/rest-http.ts";
+import { expirationOf } from "../src/rest/credential-http.ts";
 import { forStranger } from "../src/rest/strangers.ts";
-import { REPO_VIEW, SCOUT_ID, fakeWorld, field } from "./fakes.ts";
+import {
+  REPO_VIEW,
+  REVOKED_MESSAGE,
+  REVOKED_TOKEN,
+  SCOUT_ID,
+  fakeWorld,
+  field,
+} from "./fakes.ts";
 import { ORIGIN, call } from "./http.ts";
 
 describe("GET /api/v3/repos/:owner/:repo", () => {
@@ -45,6 +53,21 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
         .filter((s) => s.to === "repo")
         .map((s) => s.authorization !== null),
     ).toEqual([true, true]);
+  });
+
+  it("takes a session cookie alone for no one: it shares the origin that sets it", async () => {
+    const w = fakeWorld();
+    const cookie = "githost_session=" + w.accounts.person.token;
+    const me = await call(w, "GET", "/api/v3/user", { headers: { cookie } });
+    expect(me.status).toBe(401);
+    expect(me.headers.get("x-content-type-options")).toBe("nosniff");
+    const read = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      headers: { cookie },
+    });
+    expect(read.status).toBe(200);
+    expect(read.headers.get("x-content-type-options")).toBe("nosniff");
+    const repo = w.sent.filter((s) => s.to === "repo");
+    expect(repo.map((s) => s.authorization)).toEqual([null]);
   });
 
   it("answers a stranger, charged to its address, with the repository and its ETag", async () => {
@@ -87,7 +110,8 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     expect(r.status).toBe(200);
     const [repo] = w.sent.filter((s) => s.to === "repo");
     expect(repo?.authorization).toMatch(/^Bearer \S+$/);
-    expect(w.credentials.keys.length + w.anon.keys.length).toBeGreaterThan(0);
+    // Charged before auth was asked: to the address's verify bucket, or the credential's own.
+    expect(w.credentials.keys.length + w.verify.keys.length).toBeGreaterThan(0);
   });
 
   it("reads GitHub's `token` scheme (gh's) and Basic's password as a bearer", async () => {
@@ -193,16 +217,20 @@ describe("POST /api/v3/repos/:owner/:repo/pulls", () => {
 describe("REST's HTTP", () => {
   const url = (q: string) => new URL(ORIGIN + "/api/v3/user/repos" + q);
 
-  it("reads cursor and per_page, and refuses a page number past 1", () => {
+  it("reads cursor, per_page and page, and a cursor over a page number", () => {
     expect(pageQueryOf(url("?per_page=5&cursor=abc"))).toEqual({
       cursor: "abc",
       limit: 5,
     });
-    expect(pageQueryOf(url("?page=1"))).toEqual({
-      cursor: undefined,
+    expect(pageQueryOf(url("?page=3&per_page=500"))).toEqual({
+      limit: 100,
+      page: 3,
+    });
+    expect(pageQueryOf(url("?page=3&cursor=abc"))).toEqual({
+      cursor: "abc",
       limit: undefined,
     });
-    expect(() => pageQueryOf(url("?page=2"))).toThrow(/Link/);
+    expect(() => pageQueryOf(url("?page=x"))).toThrow(/whole/);
     expect(() => pageQueryOf(url("?per_page=x"))).toThrow(/whole/);
   });
 
@@ -220,6 +248,14 @@ describe("REST's HTTP", () => {
       next: null,
     });
     expect(last.headers.get("link")).toBeNull();
+    expect(last.headers.get("x-githost-withheld")).toBeNull();
+    // A bare list says in a header what the caller's token or grant kept out of it.
+    const held = pageResponse("https://githost.test", url(""), {
+      items: [],
+      next: null,
+      withheld: ["issues", "account"],
+    });
+    expect(held.headers.get("x-githost-withheld")).toBe("issues, account");
   });
 
   it("matches If-None-Match by any listed tag, weak or strong, or *", () => {
@@ -249,6 +285,49 @@ describe("rate limits", () => {
         "retry-after",
       ].map((n) => [n, h.get(n)]),
     );
+
+  it("charges a conditional read only when it isn't answered 304, after its answer, its headers counting it", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const etag = (await call(w, "GET", PIN, { auth })).headers.get("etag");
+    const ask = async (headers: Record<string, string>, path = PIN) => {
+      const before = w.sent.length;
+      const r = await call(w, "GET", path, { auth, headers });
+      return {
+        status: r.status,
+        used: r.headers.get("x-ratelimit-used"),
+        account: w.sent
+          .slice(before)
+          .filter((s) => s.to === "account" && s.path.startsWith("/rate/"))
+          .map((s) => [
+            s.path,
+            s.path === "/rate/late"
+              ? field(s.body, "cost")
+              : field(field(s.body, "meter"), "cost"),
+          ]),
+      };
+    };
+    const conditional = ["/rate/charge", 0];
+    expect(await ask({ "if-none-match": etag ?? "" })).toEqual({
+      status: 304,
+      used: "0",
+      account: [conditional],
+    });
+    const late = ["/rate/late", 1];
+    for (const headers of [
+      { "if-none-match": '"stale"' },
+      { "if-modified-since": new Date(0).toUTCString() },
+    ])
+      expect(await ask(headers)).toEqual({
+        status: 200,
+        used: "1",
+        account: [conditional, late],
+      });
+    // A path no route answers is charged too, so probing with a conditional isn't free.
+    expect(
+      await ask({ "if-none-match": '"x"' }, "/api/v3/no/such/route"),
+    ).toEqual({ status: 404, used: "1", account: [conditional, late] });
+  });
 
   it("charges every authenticated request, a cached seal's too, and answers GitHub's headers", async () => {
     const w = fakeWorld();
@@ -289,10 +368,78 @@ describe("rate limits", () => {
     ).toBe(true);
   });
 
-  it("refuses past the primary limit 403 and the secondary 429, in GitHub's words", async () => {
+  it("tells a revoked agent's token so, as auth does", async () => {
+    const r = await call(fakeWorld(), "GET", PIN, {
+      auth: "Bearer " + REVOKED_TOKEN,
+    });
+    expect(r.status).toBe(401);
+    expect(r.body).toMatchObject({ message: REVOKED_MESSAGE });
+  });
+
+  it("goes on with a fresh seal when the agent's grant changed since its seal was cached", async () => {
+    const w = fakeWorld({
+      account: (s) =>
+        s.path === "/rate/charge"
+          ? { status: 401, body: { type: "grant-stale", message: "stale" } }
+          : undefined,
+    });
+    const auth = "Bearer " + w.accounts.agent.token;
+    const first = await call(w, "GET", PIN, { auth });
+    const before = w.sent.length;
+    const again = await call(w, "GET", PIN, { auth });
+    expect([first.status, again.status]).toEqual([200, 200]);
+    expect(
+      w.sent
+        .slice(before)
+        .map((s) => s.path)
+        .slice(0, 2),
+    ).toEqual(["/rate/charge", "/service/credentials/verify"]);
+  });
+
+  it("logs one line a request: who made it, and its owner, never its credential", async () => {
+    const w = fakeWorld();
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      await call(w, "GET", PIN + "?per_page=5", {
+        auth: "Bearer " + w.accounts.agent.token,
+      });
+      await call(w, "GET", PIN);
+    } finally {
+      log.mockRestore();
+    }
+    const parsed: unknown[] = lines.map((l): unknown => JSON.parse(l));
+    expect(parsed).toEqual([
+      expect.objectContaining({
+        front: "api",
+        method: "GET",
+        path: PIN,
+        status: 200,
+        caller: "account",
+        login: "mona/scout",
+        owner: 101,
+        resource: "core",
+      }),
+      expect.objectContaining({
+        caller: "anonymous",
+        login: null,
+        owner: null,
+      }),
+    ]);
+    expect(lines.join("\n")).not.toContain(w.accounts.agent.token);
+  });
+
+  it("refuses past the primary limit 403, the owner's shared one 403 and the secondary 429, in GitHub's words", async () => {
     for (const [refused, status, message] of [
       ["primary", 403, /^API rate limit exceeded for user ID \d+\./],
       ["secondary", 429, /^You have exceeded a secondary rate limit\./],
+      [
+        "owner",
+        403,
+        /^API rate limit exceeded for the owner of user ID \d+: .*share one bucket.*A site administrator can raise/,
+      ],
     ] as const) {
       const w = fakeWorld({ rateRefused: refused });
       const auth = "Bearer " + w.accounts.person.token;
@@ -306,7 +453,7 @@ describe("rate limits", () => {
       );
       expect(field(r.body, "status")).toBe(String(status));
       expect(r.headers.get("retry-after")).toBe("30");
-      if (refused === "primary")
+      if (refused !== "secondary")
         expect(r.headers.get("x-ratelimit-remaining")).toBe("0");
       expect(w.sent.slice(before).some((s) => s.to === "repo")).toBe(false);
     }
@@ -342,7 +489,7 @@ describe("rate limits", () => {
     const before = w.sent.length;
     const r = await call(w, "GET", "/api/v3/rate_limit", { auth });
     expect(r.status).toBe(200);
-    const core = { limit: 5000, used: 1, remaining: 4999, reset: 1700003600 };
+    const core = { limit: 5000, used: 0, remaining: 5000, reset: 1700003600 };
     expect(r.body).toEqual({
       resources: {
         core,
@@ -424,6 +571,20 @@ describe("a fine-grained token's account and org writes", () => {
       body: { title: "t" },
     });
     expect(issue.status).not.toBe(403);
+    // So are a repository's keys: its Repo decides, by the token's secrets permission.
+    const key = await call(
+      w,
+      "PUT",
+      "/api/repos/acceptance/pin/keys/SITE_TOKEN",
+      {
+        auth: narrow,
+        body: {
+          value: "made-up",
+          where: { hosts: ["api.example.com"], headers: [], calls: null },
+        },
+      },
+    );
+    expect(JSON.stringify(key.body)).not.toContain("fine-grained tokens can't");
     // Nothing reached a Domain for the refused ones.
     expect(
       w.sent.filter((s) => s.to === "repo-service" && s.path === "/repos")
@@ -498,6 +659,66 @@ describe("a collaborator's role", () => {
     );
   });
 
+  it("says what a role leaves out: the branches writes are kept to, whose role caps an agent, and no role outside its grant", async () => {
+    const asked = async (reach: {
+      readonly roles: Record<number, string>;
+      readonly refs?: Record<number, string[]>;
+      readonly grant?: {
+        repos: number[] | "all";
+        refs: string[] | null;
+        paths: string[] | null;
+      };
+    }) => {
+      const w = fakeWorld({
+        reach: {
+          session: null,
+          exhausted: false,
+          ...reach,
+          roles: { ...reach.roles, 102: "admin" },
+        },
+      });
+      const r = await call(w, "GET", PIN + "mona/scout/permission", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status).toBe(200);
+      return r.body;
+    };
+    const bot = ["refs/heads/bot/**"];
+    // Its own grant, its role here and its owner's role each keep it to less.
+    expect(
+      await asked({
+        roles: { 101: "write", [SCOUT_ID]: "write" },
+        refs: { 101: ["refs/heads/m/**"] },
+        grant: { repos: [501], refs: bot, paths: ["docs/"] },
+      }),
+    ).toMatchObject({
+      permission: "write",
+      limits: [
+        { login: "mona/scout", ref_patterns: bot, paths: ["docs/"] },
+        { login: "mona", ref_patterns: ["refs/heads/m/**"], paths: null },
+      ],
+      limited_by: null,
+    });
+    // Its owner's role is the lower: named, and a reader's writes have no limits to show.
+    expect(
+      await asked({
+        roles: { 101: "write", [SCOUT_ID]: "admin" },
+        grant: { repos: "all", refs: null, paths: null },
+      }),
+    ).toMatchObject({
+      permission: "write",
+      limits: [],
+      limited_by: { login: "mona", role_name: "write" },
+    });
+    // A grant that leaves the repository out: no role, whatever someone gave it here.
+    expect(
+      await asked({
+        roles: { 101: "admin", [SCOUT_ID]: "write" },
+        grant: { repos: [999], refs: bot, paths: null },
+      }),
+    ).toMatchObject({ permission: "none", role_name: "none", limits: [] });
+  });
+
   it("caps an agent by its chain, refuses a reader asking about another 403 and a stranger 401", async () => {
     const w = fakeWorld({
       reach: {
@@ -517,5 +738,410 @@ describe("a collaborator's role", () => {
         .status,
     ).toBe(403);
     expect((await call(w, "GET", PIN + "mona/scout")).status).toBe(401);
+  });
+});
+
+describe("the lists gh reads", () => {
+  const AT = "/api/v3/repos/acceptance/pin/";
+
+  it("answers an issue's comments and a pull's reviews as GitHub's arrays", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const comments = await call(w, "GET", AT + "issues/1/comments", { auth });
+    expect(comments.status, JSON.stringify(comments.body)).toBe(200);
+    expect(comments.body).toHaveLength(1);
+    const comment: unknown = Array.isArray(comments.body)
+      ? comments.body[0]
+      : null;
+    expect(typeof field(comment, "body")).toBe("string");
+    const reviews = await call(w, "GET", AT + "pulls/5/reviews", { auth });
+    expect(reviews.status, JSON.stringify(reviews.body)).toBe(200);
+    // The caller's own pending review comes last, as on GitHub.
+    expect(reviews.body).toMatchObject([
+      { state: "APPROVED" },
+      { state: "PENDING", body: "So far." },
+    ]);
+  });
+
+  it("answers a commit's check runs in GitHub's envelope, the next page linked", async () => {
+    const w = fakeWorld();
+    const sha = "a".repeat(40);
+    const r = await call(w, "GET", AT + "commits/" + sha + "/check-runs", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      total_count: 2,
+      check_runs: [{ head_sha: sha, name: "test" }],
+    });
+    expect(r.headers.get("link") ?? "").toContain('rel="next"');
+    const asked = w.sent.find((s) => s.path.startsWith("/ci/commits/"));
+    expect(asked?.path).toContain("/ci/commits/" + sha + "/checks");
+    // A filter not kept is refused rather than ignored.
+    const filtered = await call(
+      w,
+      "GET",
+      AT + "commits/" + sha + "/check-runs?check_name=test",
+      { auth: "Bearer " + w.accounts.person.token },
+    );
+    expect(filtered.status).toBe(422);
+  });
+});
+
+describe("a repository's teams", () => {
+  it("pages the org Tenant's grants as GitHub's teams, each with its permission", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const first = await call(w, "GET", "/api/v3/repos/acceptance/pin/teams", {
+      auth,
+    });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body).toEqual([
+      expect.objectContaining({
+        slug: "core",
+        permission: "push",
+        members_count: 2,
+      }),
+    ]);
+    const team: unknown = Array.isArray(first.body) ? first.body[0] : null;
+    expect(field(team, "permissions")).toMatchObject({
+      push: true,
+      maintain: false,
+    });
+    const link = first.headers.get("link") ?? "";
+    const next = /<([^>]+)>; rel="next"/.exec(link)?.[1];
+    expect(next).toBeDefined();
+    const second = await call(
+      w,
+      "GET",
+      new URL(next ?? "").pathname + new URL(next ?? "").search,
+      { auth },
+    );
+    expect(second.body).toEqual([
+      expect.objectContaining({ slug: "docs", permission: "pull" }),
+    ]);
+    expect(second.headers.get("link")).toBeNull();
+    const asked = w.sent.filter((s) => s.to === "tenant");
+    expect(asked.map((s) => s.path)).toEqual([
+      "/reach/repos/501/teams?after=0&limit=30",
+      "/reach/repos/501/teams?after=3&limit=30",
+    ]);
+  });
+
+  it("refuses a stranger and an unreadable cursor", async () => {
+    const w = fakeWorld();
+    const at = "/api/v3/repos/acceptance/pin/teams";
+    expect((await call(w, "GET", at)).status).toBe(401);
+    expect(
+      (
+        await call(w, "GET", at + "?cursor=bogus", {
+          auth: "Bearer " + w.accounts.person.token,
+        })
+      ).status,
+    ).toBe(422);
+  });
+});
+
+describe("a team's grant on an org repository", () => {
+  const AT = "/api/v3/orgs/acceptance/teams/";
+  it("checks, grants and withdraws it by slug through the org's Tenant", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const has = await call(w, "GET", AT + "core/repos/acceptance/pin", {
+      auth,
+    });
+    expect(has.status).toBe(204);
+    const none = await call(w, "GET", AT + "docs/repos/acceptance/pin", {
+      auth,
+    });
+    expect(none.status).toBe(404);
+    const put = await call(w, "PUT", AT + "core/repos/acceptance/pin", {
+      auth,
+      body: { permission: "maintain" },
+    });
+    expect(put.status).toBe(204);
+    const sent = w.sent.find(
+      (s) => s.method === "PUT" && s.path.startsWith("/reach/team-slugs/"),
+    );
+    expect(sent?.path).toBe("/reach/team-slugs/core/grants/501");
+    expect(sent?.body).toEqual({ role: "maintain" });
+    // No permission: GitHub's push.
+    await call(w, "PUT", AT + "core/repos/acceptance/pin", { auth });
+    expect(w.sent.filter((s) => s.method === "PUT").at(-1)?.body).toEqual({
+      role: "write",
+    });
+    const custom = await call(w, "PUT", AT + "core/repos/acceptance/pin", {
+      auth,
+      body: { permission: "reviewer" },
+    });
+    expect(custom.status).toBe(422);
+    // A team's grant has no limits: one asked for is refused, not dropped.
+    const limited = await call(w, "PUT", AT + "core/repos/acceptance/pin", {
+      auth,
+      body: { permission: "push", refs: ["main"] },
+    });
+    expect(limited.status).toBe(422);
+    expect(w.sent.filter((s) => s.method === "PUT")).toHaveLength(2);
+    // Another org's path for this repository: not this org's.
+    const elsewhere = await call(
+      w,
+      "PUT",
+      "/api/v3/orgs/other/teams/core/repos/acceptance/pin",
+      {
+        auth,
+        body: {},
+      },
+    );
+    expect(elsewhere.status).toBe(422);
+    const gone = await call(w, "DELETE", AT + "core/repos/acceptance/pin", {
+      auth,
+    });
+    expect(gone.status).toBe(204);
+    expect(
+      (await call(w, "GET", AT + "core/repos/acceptance/pin")).status,
+    ).toBe(401);
+    expect(
+      (await call(w, "POST", AT + "core/repos/acceptance/pin", { auth }))
+        .status,
+    ).toBe(405);
+  });
+});
+
+describe("a repository's events", () => {
+  it("answers the feed as GitHub's events, newest first, ending at 90 days", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/events", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        id: "1:5",
+        type: "PushEvent",
+        actor: { id: 101 },
+        repo: { id: 501, name: "acceptance/pin" },
+        payload: {
+          ref: "refs/heads/main",
+          before: "a".repeat(40),
+          head: "b".repeat(40),
+        },
+        public: true,
+      },
+      { type: "CreateEvent", payload: { ref: "topic", ref_type: "branch" } },
+      {
+        type: "PushEvent",
+        payload: { ref: "refs/heads/main", before: null, head: null },
+      },
+      {
+        type: "PullRequestEvent",
+        payload: {
+          action: "opened",
+          number: 5,
+          pull_request: { number: 5, title: "Pins" },
+        },
+      },
+    ]);
+    // The resolved thread has no GitHub event, and the 100-day-old one is past the window, which
+    // also ends the list.
+    expect(r.body).toHaveLength(4);
+    expect(r.headers.get("link")).toBeNull();
+    const asked = w.sent.find((s) => s.path.startsWith("/reads/events?"));
+    expect(asked?.path).toContain("repoId=501");
+  });
+
+  it("says a private repository's events aren't public", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.method === "GET" && s.path === "/"
+          ? {
+              status: 200,
+              body: {
+                ...REPO_VIEW,
+                repo: { ...REPO_VIEW.repo, visibility: "private" },
+              },
+            }
+          : undefined,
+    });
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/events", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.body).toMatchObject([
+      { type: "PushEvent", public: false },
+      { type: "CreateEvent", public: false },
+      { type: "PushEvent", public: false },
+      { type: "PullRequestEvent", public: false },
+    ]);
+  });
+});
+
+describe("a pull request as text", () => {
+  it("answers GitHub's diff media type with the engine's text, and 406 past its caps", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/pulls/5", {
+      auth,
+      headers: { accept: "application/vnd.github.v3.diff" },
+    });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toMatch(/^text\/plain/);
+    expect(r.body).toMatch(/^diff --git a\/a b\/a\n/);
+    const asked = w.sent.find((s) => s.path === "/code/rawdiff");
+    expect(asked?.body).toMatchObject({
+      repo: { owner: "acceptance", name: "pin" },
+      params: { format: "diff" },
+      pull: 5,
+    });
+    const patch = await call(w, "GET", "/api/v3/repos/acceptance/pin/pulls/5", {
+      auth,
+      headers: { accept: "application/vnd.github.patch" },
+    });
+    expect(patch.status).toBe(200);
+    expect(
+      w.sent.filter((s) => s.path === "/code/rawdiff").at(-1)?.body,
+    ).toMatchObject({ params: { format: "patch" } });
+    const big = await call(w, "GET", "/api/v3/repos/acceptance/pin/pulls/6", {
+      auth,
+      headers: { accept: "application/vnd.github.diff" },
+    });
+    expect(big.status).toBe(406);
+    expect(String(field(big.body, "message"))).toContain(
+      "maximum number of files (300)",
+    );
+    // JSON stays JSON.
+    const json = await call(w, "GET", "/api/v3/repos/acceptance/pin/pulls/5", {
+      auth,
+    });
+    expect(json.headers.get("content-type")).toMatch(/json/);
+  });
+});
+
+describe("a pull request's files and commits", () => {
+  it("pages the files by GitHub's numbers, the engine building one page", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const first = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/pulls/5/files",
+      { auth },
+    );
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body).toHaveLength(30);
+    const one: unknown = Array.isArray(first.body) ? first.body[0] : null;
+    expect(one).toMatchObject({
+      filename: "f00",
+      status: "modified",
+      additions: 1,
+    });
+    expect(typeof field(one, "patch")).toBe("string");
+    expect(first.headers.get("link")).toContain("page=2");
+    expect(w.sent.find((s) => s.path === "/code/diff")?.body).toMatchObject({
+      pull: 5,
+      params: { page: 1, perPage: 30 },
+    });
+    const second = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/pulls/5/files?page=2",
+      { auth },
+    );
+    expect(second.body).toMatchObject([{ filename: "f30" }]);
+    expect(second.headers.get("link")).toBeNull();
+    const bad = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/pulls/5/files?page=0",
+      { auth },
+    );
+    expect(bad.status).toBe(422);
+  });
+
+  it("lists the commits oldest first as GitHub's commits", async () => {
+    const w = fakeWorld();
+    const r = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/pulls/5/commits",
+      { auth: "Bearer " + w.accounts.person.token },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject([
+      { sha: "b".repeat(40), commit: { message: "Pins b" } },
+      { sha: "c".repeat(40), parents: [{ sha: "b".repeat(40) }] },
+    ]);
+    expect(r.headers.get("link")).toBeNull();
+    expect(w.sent.find((s) => s.path === "/code/compare")?.body).toMatchObject({
+      pull: 5,
+      params: { files: false },
+    });
+  });
+});
+
+describe("what the caller's credential may do", () => {
+  const PIN = "/api/v3/repos/acceptance/pin";
+  const told = (h: Headers) => ({
+    scopes: h.get("x-oauth-scopes"),
+    asked: h.get("x-accepted-oauth-scopes"),
+    permissions: h.get("x-githost-token-permissions"),
+    accepted: h.get("x-accepted-github-permissions"),
+  });
+
+  it("tells a person's full credential its classic scopes, a fine-grained token its permissions, and an agent neither", async () => {
+    const w = fakeWorld();
+    const as = async (token: string) =>
+      told((await call(w, "GET", PIN, { auth: "Bearer " + token })).headers);
+    expect(await as(w.accounts.person.token)).toEqual({
+      scopes:
+        "admin:org, admin:repo_hook, delete_repo, notifications, repo, user, workflow",
+      asked: "",
+      permissions: null,
+      accepted: null,
+    });
+    expect(await as(w.accounts.narrow.token)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: "issues=write,metadata=read",
+      accepted: null,
+    });
+    expect(await as(w.accounts.manager.token)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: "issues=write,metadata=read,agents=write",
+      accepted: null,
+    });
+    expect(await as(w.accounts.agent.token)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: null,
+      accepted: null,
+    });
+    // A stranger is told nothing of a credential.
+    expect(told((await call(w, "GET", PIN)).headers)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: null,
+      accepted: null,
+    });
+  });
+
+  it("names what a refused request takes, beside what the token has", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/user/repos", {
+      auth: "Bearer " + w.accounts.narrow.token,
+      body: { name: "kiosk" },
+    });
+    expect(r.status).toBe(403);
+    expect(told(r.headers)).toEqual({
+      scopes: null,
+      asked: null,
+      permissions: "issues=write,metadata=read",
+      accepted: "administration=write",
+    });
+  });
+
+  it("writes a token's end as GitHub does", () => {
+    expect(expirationOf(Date.UTC(2026, 11, 31, 23, 59, 59, 250))).toBe(
+      "2026-12-31 23:59:59 UTC",
+    );
   });
 });

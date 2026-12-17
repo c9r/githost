@@ -13,6 +13,7 @@ import {
   type OpenedClaims,
   requireService,
 } from "@githost/lib/claims";
+import * as Audit from "@githost/lib/audit";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { isPathEnd, type Routing } from "@githost/lib/routing";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
@@ -32,12 +33,20 @@ import { parseCreate } from "./repo-messages.ts";
 import { validName } from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
-import { requireCreateRepository } from "./creator.ts";
+import {
+  OWN_MAKING,
+  makingUnder,
+  requireCreateRepository,
+  type Making,
+} from "./creator.ts";
+import { overLimit } from "./over-limit.ts";
 
 /** A front creating for its caller, on the caller's seal: under the caller's own account. */
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
 /** The acceptance battery's administrator, through api: under any owner (the built-in org, id 1). */
 const ACCEPTANCE = { iss: ["api"], purpose: "acceptance" } as const;
+/** A site administrator restoring a backup, whom api has asked auth about: under any owner. */
+const ADMIN = { iss: ["api"], purpose: "admin" } as const;
 
 const json = (body: unknown, status: number): Response =>
   new Response(JSON.stringify(body), {
@@ -61,20 +70,31 @@ async function routeReposService(
 }
 
 /**
- * Who creates under `ownerId`: undefined for the acceptance administrator (anyone) and for a caller
- * under its own account; otherwise the caller, whom the owner's Tenant checks as it reserves the
- * slot (an org's member creating in it), in the same call.
+ * How the caller makes a repository under `ownerId` (creator.ts): the acceptance administrator and a
+ * site administrator may under anyone, who then owns it as if they'd made it; whom or what the owner's Tenant checks, it checks as it reserves the slot, in the
+ * same call.
  */
-function creatorOf(
-  opened: OpenedClaims | undefined,
-  ownerId: number,
-): number | undefined {
+function makingOf(opened: OpenedClaims | undefined, ownerId: number): Making {
   if (
     opened?.claims.kind === "service" &&
     opened.claims.purpose === ACCEPTANCE.purpose
   ) {
     requireService(opened, ACCEPTANCE);
-    return undefined;
+    return { ...OWN_MAKING, cause: Audit.causeOf(opened.claims) };
+  }
+  if (
+    opened?.claims.kind === "service" &&
+    opened.claims.purpose === ADMIN.purpose
+  ) {
+    const { acting } = requireService(opened, ADMIN);
+    if (acting.kind !== "for")
+      throw new HttpError({
+        status: 403,
+        type: "service-refused",
+        message: "An administrator's restore acts for the administrator",
+      });
+    const cause = Audit.causeOf(opened.claims, true);
+    return { ...OWN_MAKING, cause, restorer: acting.id };
   }
   const claims = requireService(opened, CREATE);
   const acting = claims.acting;
@@ -88,7 +108,7 @@ function creatorOf(
       message: "A repository is created by a person or an agent",
     });
   requireCreateRepository(acting.claims.token);
-  return acting.claims.id === ownerId ? undefined : acting.claims.id;
+  return makingUnder(acting.claims, ownerId);
 }
 
 async function postRepos(
@@ -103,7 +123,7 @@ async function postRepos(
   const opened = await getAuthClaims(request, { keys, self: "repo" });
   const body: unknown = await readJson(request);
   const create = parseCreate(body);
-  const creator = creatorOf(opened, create.ownerId);
+  const making = makingOf(opened, create.ownerId);
   if (!validName(create.name))
     throw new HttpError({
       status: 422,
@@ -115,7 +135,7 @@ async function postRepos(
   const claim = await claimAndReserve(env, tenant, {
     ownerId: create.ownerId,
     name: create.name,
-    creator,
+    making,
   });
   if (claim instanceof Response) return claim;
   const { repoId, tenantId, reservationId, writer: w } = claim;
@@ -129,7 +149,12 @@ async function postRepos(
     name: create.name,
     visibility: create.visibility,
     description: create.description,
+    homepage: create.homepage,
+    settings: create.settings,
     reservationId,
+    makers: making.makers,
+    cause: making.cause,
+    restorer: making.restorer,
   });
   await settleRepo(w, repoId);
   const created: Repo.Created = {
@@ -148,11 +173,11 @@ interface Claimed {
   readonly writer: Writer;
 }
 
-/** Who claims what: the owner, the name, and the creator the owner's Tenant checks (creatorOf). */
+/** Who claims what: the owner, the name, and how it's made (makingOf). */
 interface ClaimRequest {
   readonly ownerId: number;
   readonly name: string;
-  readonly creator: number | undefined;
+  readonly making: Making;
 }
 
 /**
@@ -198,7 +223,8 @@ async function claimAndReserve(
       bytes: 0,
       use: "push",
       repo: true,
-      creator: create.creator,
+      creator: create.making.creator,
+      agent: create.making.agent,
     });
   } catch (error) {
     await releaseRepo(w, repoId);
@@ -206,11 +232,7 @@ async function claimAndReserve(
   }
   if (!reserved.ok) {
     await releaseRepo(w, repoId);
-    throw new HttpError({
-      status: 403,
-      type: "over-limit",
-      message: reserved.message,
-    });
+    throw overLimit(reserved);
   }
 
   return {
@@ -268,7 +290,15 @@ async function nameTaken(
   throw new HttpError({
     status: 422,
     type: "validation",
-    message: "name already exists on this account",
+    message: "Repository creation failed.",
+    errors: [
+      {
+        resource: "Repository",
+        field: "name",
+        code: "custom",
+        message: "name already exists on this account",
+      },
+    ],
   });
 }
 

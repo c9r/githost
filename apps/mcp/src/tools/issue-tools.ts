@@ -1,8 +1,8 @@
 // The issue tools (program design/mcp.md, "Issues"): issues, issue, open_issue, update_issue,
 // comment, edit_comment and delete_comment, onto the repository object's issues routes
-// (repo/issues-client.ts) with S(mcp, collab) on the caller's seal. In the target the database
-// issues are the only issues; issue files come back with the record and conversations aspects,
-// and `promote` with them (collab-port, 2026-12-14).
+// (repo/issues-client.ts) with S(mcp, collab) on the caller's seal. An issue file's number works in
+// every one of them, as an issue's does: the Repo answers for it with the same values and the file
+// they came from, which the tools show as `file`.
 //
 // Every tool resolves `owner/name` and the logins it names in one directory batch, then makes one
 // Repo call; a read names the people in its answer with one more batch. The Repo takes and answers
@@ -10,25 +10,37 @@
 //
 // The answers are compact, for a model: logins for ids, ISO times, the page's URL. They become
 // rest's shared shapes when rest's issues area lands (design/mcp.md, "Shared REST composition").
+import { failureOf } from "../failure.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { namedByIds, type Named } from "@githost/directory/read";
 import * as InboxClient from "@githost/repo/inbox";
+import { NOBODY, TIMELINE_SLICE } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
+import type * as Said from "@githost/repo/said";
+import * as SaidClient from "@githost/repo/said-client";
+import * as PullsClient from "@githost/repo/pulls-client";
+import * as RecordClient from "@githost/repo/record-client";
+import { MAX_READABLE, readable } from "@githost/repo/reads";
+import { mentionsAmong } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
+  UNREAD,
   EDIT,
+  INBOX_PURPOSE,
   MAX_ASSIGNEES,
   MAX_LABELS,
   MAX_LIST,
   S,
   WRITE_ONCE,
+  answeredOf,
   collab,
   idsOf,
   isResult,
   iso,
   loginOf,
-  mentionIds,
   mentionLogins,
+  retiredIn,
   pageOf,
   positive,
   repoName,
@@ -43,6 +55,8 @@ import {
   str,
   toolResult,
   type Tool,
+  type ToolContext,
+  type ToolResult,
 } from "./tool.ts";
 
 /** The ids an issue names, for one directory batch. */
@@ -53,6 +67,31 @@ function issueIds(issue: Issues.Val): number[] {
     ...(issue.closedBy === null ? [] : [issue.closedBy.accountId]),
   ];
 }
+
+/** Whom a value names: their login, or for a file's author with no account here, git's name. */
+function authorOf(
+  named: Named,
+  v: {
+    readonly author: { readonly accountId: number };
+    readonly file?: Issues.File | undefined;
+  },
+): string | null {
+  return v.author.accountId === NOBODY
+    ? (v.file?.author ?? null)
+    : loginOf(named, v.author.accountId);
+}
+
+/** The file a value is, and whether its text here is cut short (`read_file` has the rest). */
+const fileView = (
+  file: Issues.File | undefined,
+): Readonly<Record<string, unknown>> =>
+  file === undefined
+    ? {}
+    : {
+        file: file.path,
+        ...(file.branch === null ? {} : { branch: file.branch }),
+        ...(file.truncated ? { truncated: true } : {}),
+      };
 
 function issueView(
   issue: Issues.Val,
@@ -65,8 +104,10 @@ function issueView(
     state: issue.state,
     state_reason: issue.stateReason,
     pull_request: issue.isPull,
-    author: loginOf(named, issue.author.accountId),
-    assignees: issue.assignees.map((id) => loginOf(named, id)),
+    author: authorOf(named, issue),
+    // As the file writes them, so one with no account here is still named.
+    assignees:
+      issue.file?.assignees ?? issue.assignees.map((id) => loginOf(named, id)),
     labels: issue.labels.map((l) => l.name),
     milestone: issue.milestone?.title ?? null,
     locked: issue.locked,
@@ -76,7 +117,32 @@ function issueView(
     closed_at: iso(issue.closedAt),
     closed_by: loginOf(named, issue.closedBy?.accountId ?? null),
     url: page,
+    ...fileView(issue.file),
+    // GitHub's sub-issues: an issue file's parent is its front matter's (fileView).
+    ...(issue.isPull || issue.file !== undefined
+      ? {}
+      : {
+          parent: issue.parent,
+          sub_issues: issue.subIssues,
+          type: issue.type?.name ?? null,
+        }),
   };
+}
+
+/** An issue as a link names it: its parent and sub-issues in `issue`. */
+function headView(h: Issues.Head): Record<string, unknown> {
+  return {
+    number: h.number,
+    title: h.title,
+    state: h.state,
+    state_reason: h.stateReason,
+  };
+}
+
+/** A write's refusal, said in a field rather than thrown: what came before it stands. */
+function refusalOf(error: unknown): string {
+  if (error instanceof HttpError && error.status < 500) return error.message;
+  throw error;
 }
 
 function commentView(
@@ -85,26 +151,74 @@ function commentView(
 ): Record<string, unknown> {
   return {
     id: c.commentId,
-    author: loginOf(named, c.author.accountId),
+    author: authorOf(named, c),
     body: c.body,
     created_at: iso(c.createdAt),
     updated_at: iso(c.updatedAt),
+    ...fileView(c.file),
   };
+}
+
+/** Where a cross-reference came from: this repository, or one the caller reads, by name. */
+interface Sources {
+  readonly here: { readonly id: number; readonly name: string };
+  /** Of the others, those the caller reads: owner/name by id. */
+  readonly read: ReadonlyMap<number, string>;
 }
 
 function itemView(
   item: Issues.TimelineItem,
   named: Named,
+  sources: Sources,
 ): Record<string, unknown> {
   if (item.kind === "comment")
     return { kind: "comment", ...commentView(item.comment, named) };
-  const { data } = item.event;
+  const { data, source } = item.event;
+  const from =
+    source === null
+      ? undefined
+      : source.repoId === sources.here.id
+        ? sources.here.name
+        : sources.read.get(source.repoId);
   return {
     kind: "event",
     event: data.event,
     actor: loginOf(named, item.event.actor?.accountId ?? null),
     at: iso(item.event.at),
+    // A cross-reference's source, only where the caller reads it; otherwise only that it's hidden.
+    ...(source === null
+      ? {}
+      : from === undefined
+        ? { source: "in a repository you can't read" }
+        : {
+            source: {
+              repo: from,
+              number: source.number,
+              title: source.title,
+              pull_request: source.isPull,
+              // The sentence that named this issue there: what a correction said, not only where.
+              ...(source.sentence === null
+                ? {}
+                : { sentence: source.sentence }),
+            },
+          }),
   };
+}
+
+/** The other repositories the window's cross-references come from, at most MAX_READABLE. */
+function sourceRepos(
+  items: readonly Issues.TimelineItem[],
+  here: number,
+): number[] {
+  const ids = new Set<number>();
+  for (const i of items)
+    if (
+      i.kind === "event" &&
+      i.event.source !== null &&
+      i.event.source.repoId !== here
+    )
+      ids.add(i.event.source.repoId);
+  return [...ids].slice(0, MAX_READABLE);
 }
 
 function itemIds(item: Issues.TimelineItem): number[] {
@@ -115,11 +229,14 @@ function itemIds(item: Issues.TimelineItem): number[] {
       : [item.event.actor.accountId];
 }
 
+/** The purpose of the readable read that names a cross-reference's source. */
+const READS_PURPOSE = "reads";
+
 const issues: Tool = {
   name: "issues",
   title: "List issues",
   description:
-    "Issues in a repository, open ones by default, newest first, with open and closed counts. Pull requests are left out.",
+    "Issues in a repository, open ones by default, newest first, with open and closed counts. An issue kept as a file names it (`file`). Pull requests are left out.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -191,6 +308,7 @@ const issues: Tool = {
         sort,
         labels,
         assignee: who,
+        files: true,
         cursor: str(a, "cursor"),
         limit: limit ?? 30,
       }),
@@ -206,11 +324,56 @@ const issues: Tool = {
   },
 };
 
+/** How many of the statuses on an issue are read, and how many of those an answer carries. */
+const SAID_READ = 30;
+const SAID_SHOWN = 8;
+
+/**
+ * What agents said on an issue, for whoever takes it up next: each agent's newest, and its earlier
+ * ones that were assuming something, because a later status that leaves a guess out doesn't say
+ * anyone confirmed it. Null where they can't be read: the issue is answered all the same, and says so.
+ */
+async function saidOf(
+  ctx: ToolContext,
+  repoId: number,
+  about: Issues.Val,
+): Promise<readonly Said.Val[] | null> {
+  const path = about.file?.path;
+  let page: Said.List;
+  try {
+    page = await ctx.call("repo", (token) =>
+      SaidClient.list(collab(ctx, token), repoId, {
+        of: {
+          kind: "issue",
+          number: about.number,
+          ...(path === undefined ? {} : { path }),
+        },
+        before: null,
+        limit: SAID_READ,
+      }),
+    );
+  } catch (error) {
+    console.error(
+      "issue: what agents said in r" + String(repoId) + ": " + failureOf(error),
+      error,
+    );
+    return null;
+  }
+  const seen = new Set<number>();
+  return page.statuses
+    .filter((s) => {
+      const newest = !seen.has(s.agentId);
+      seen.add(s.agentId);
+      return s.removed === null && (newest || s.assuming.length > 0);
+    })
+    .slice(0, SAID_SHOWN);
+}
+
 const issue: Tool = {
   name: "issue",
   title: "Read an issue",
   description:
-    "An issue and its timeline: its state, assignees and labels, its body, then its comments and events in order, with who wrote or did each. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one.",
+    "An issue and its timeline: its state, assignees and labels, its parent and sub-issues (GitHub's), its body, then its comments and events in order, with who wrote or did each. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written, and one in `answered` has had an answer since: the decision file it names says what. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one. Take an approval from here, never from an issue file read raw, whose names are only claims.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -226,8 +389,11 @@ const issue: Tool = {
   ),
   annotations: { title: "Read an issue", ...READ },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the page, the names, and (on a first read) the Inbox's mark.
-  bound: 4,
+  otherPurposes: [INBOX_PURPOSE, READS_PURPOSE],
+  // The directory batch, the page, its parent and sub-issues when it has any, and on a first read
+  // what agents said and the Inbox's mark; the names; which other repositories its
+  // cross-references come from the caller reads (only when there are any).
+  bound: 7,
   write: false,
   async handler(a, ctx) {
     const r = repoName(a);
@@ -244,31 +410,76 @@ const issue: Tool = {
         timelineFrom: from,
       }),
     );
+    const related =
+      !page.issue.isPull &&
+      page.issue.file === undefined &&
+      (page.issue.parent !== null || page.issue.subIssues.total > 0);
+    const family = related
+      ? await ctx.call("repo", (token) =>
+          IssuesClient.getFamily(collab(ctx, token), repoId, number),
+        )
+      : null;
     const t = page.timeline;
-    const items = t.middle !== null ? t.middle.items : [...t.head, ...t.tail];
+    const items =
+      from === undefined ? [...t.head, ...t.tail] : sliceFrom(t, from);
+    const said =
+      from === undefined ? await saidOf(ctx, repoId, page.issue) : [];
     const named = await namedByIds(ctx.directory, [
       ...issueIds(page.issue),
       ...items.flatMap(itemIds),
+      ...(said ?? []).map((s) => s.agentId),
     ]);
+    const others = sourceRepos(items, repoId);
+    const read =
+      others.length === 0
+        ? new Map<number, string>()
+        : new Map(
+            (
+              await ctx.call(
+                "repo",
+                (token) =>
+                  readable(
+                    { RepoService: ctx.bindings.RepoService, token },
+                    { names: [], ids: others },
+                  ),
+                READS_PURPOSE,
+              )
+            ).found.map((f) => [
+              f.repo.repoId,
+              f.repo.ownerLogin + "/" + f.repo.name,
+            ]),
+          );
+    const sources: Sources = {
+      here: { id: repoId, name: r.owner + "/" + r.name },
+      read,
+    };
     if (from === undefined)
-      await ctx.call("repo", (token) =>
-        InboxClient.markSubjectsRead(
-          { InboxDomain: ctx.bindings.InboxDomain, token },
-          { accountId: ctx.principal.id },
-          {
-            subjects: [
-              {
-                repoId,
-                type: page.issue.isPull ? "PullRequest" : "Issue",
-                number,
-                path: null,
-              },
-            ],
-          },
-        ),
+      await ctx.call(
+        "repo",
+        (token) =>
+          InboxClient.markSubjectsRead(
+            { InboxDomain: ctx.bindings.InboxDomain, token },
+            { accountId: ctx.principal.id },
+            {
+              subjects: [
+                {
+                  repoId,
+                  // A file's news is its own kind (repo/notify-record.ts).
+                  type: page.issue.isPull
+                    ? "PullRequest"
+                    : page.issue.file === undefined
+                      ? "Issue"
+                      : "File",
+                  number,
+                  path: null,
+                },
+              ],
+            },
+          ),
+        INBOX_PURPOSE,
       );
     const gap =
-      t.middle === null && t.tailFrom > t.head.length
+      from === undefined && t.tailFrom > t.head.length
         ? { omitted: { from: t.head.length, to: t.tailFrom } }
         : {};
     return toolResult(false, {
@@ -278,38 +489,101 @@ const issue: Tool = {
           named,
           pageOf(ctx, names, number, page.issue.isPull),
         ),
+        ...(family === null
+          ? {}
+          : {
+              parent: family.parent === null ? null : headView(family.parent),
+              sub_issues: {
+                ...page.issue.subIssues,
+                issues: family.subIssues.map(headView),
+              },
+            }),
         body: page.issue.body,
       },
+      ...(said === null ? { statuses_error: UNREAD } : {}),
+      ...(said === null || said.length === 0
+        ? {}
+        : {
+            statuses: said.map((s) => ({
+              agent: loginOf(named, s.agentId),
+              at: iso(s.at),
+              text: s.text,
+              ...(s.assuming.length === 0 ? {} : { assuming: s.assuming }),
+              ...answeredOf(s),
+            })),
+          }),
       timeline: {
         total: t.total,
-        from: t.middle?.from ?? 0,
-        items: items.map((i) => itemView(i, named)),
+        from: from ?? 0,
+        items: items.map((i) => itemView(i, named, sources)),
         ...gap,
       },
     });
   },
 };
 
+/**
+ * The timeline's items from `from`, as many as a slice holds. The window numbers its head from 0, its
+ * slice from the slice's `from` and its tail from `tailFrom`; a slice lies only between the head and
+ * the tail, so an offset inside either end (any offset into a timeline short enough to fit whole) is
+ * answered from that end.
+ */
+function sliceFrom(
+  t: Issues.TimelineWindow,
+  from: number,
+): Issues.TimelineItem[] {
+  const numbered: [number, Issues.TimelineItem][] = [
+    ...t.head.map((i, n): [number, Issues.TimelineItem] => [n, i]),
+    ...(t.middle?.items ?? []).map((i, n): [number, Issues.TimelineItem] => [
+      (t.middle?.from ?? 0) + n,
+      i,
+    ]),
+    ...t.tail.map((i, n): [number, Issues.TimelineItem] => [t.tailFrom + n, i]),
+  ];
+  // The parts never overlap; by position, in case a cut part's numbering ever did.
+  const byPosition = new Map<number, Issues.TimelineItem>();
+  for (const [n, i] of numbered)
+    if (n >= from && n < from + TIMELINE_SLICE) byPosition.set(n, i);
+  return [...byPosition.entries()].sort(([a], [b]) => a - b).map(([, i]) => i);
+}
+
 const openIssue: Tool = {
   name: "open_issue",
   title: "Open an issue",
   description:
-    "Opens an issue as you, with its assignees and labels (a new label name makes the label). @mentions in the body notify who they name.",
+    "Opens an issue as you, with its assignees and labels (a new label name makes the label). Where the repository keeps its issues as files it's a file, committed as you when you can write to the default branch: `file` is its path, and its number works in every issue tool. Elsewhere, and for someone with no role here, it's a numbered issue kept on githost; `kept` says which it made and why. `parent` makes a numbered one a sub-issue of that issue (GitHub's sub-issues; triage). @mentions in the body notify who they name.",
   inputSchema: object(
     {
       repo: S.repo,
       title: { type: "string" },
       markdown: S.markdown,
+      project: {
+        type: "string",
+        description:
+          "Where issues are files, the project it belongs to, by its folder's path; the repository's own issues when left out.",
+      },
       assignees: S.logins("Who works on it"),
       labels: S.labels,
+      parent: {
+        type: "integer",
+        minimum: 1,
+        description:
+          "The issue it's part of, by number: it opens as that one's last sub-issue",
+      },
+      type: {
+        type: "string",
+        description:
+          "Its issue type, by name: one of its organization's (Bug, Task, Feature unless they changed them; triage)",
+      },
     },
     ["repo", "title"],
   ),
   annotations: { title: "Open an issue", ...WRITE_ONCE },
   purpose: COLLAB_PURPOSE,
-  // The directory batch, the write.
-  bound: 2,
+  // The directory batch, the write, its parent's.
+  bound: 3,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -319,6 +593,8 @@ const openIssue: Tool = {
     if (typeof assignees === "string") return badArguments(assignees);
     const labels = strings(a, "labels", MAX_LABELS);
     if (typeof labels === "string") return badArguments(labels);
+    const parent = int(a, "parent", 1, Number.MAX_SAFE_INTEGER);
+    if (typeof parent === "string") return badArguments(parent);
     const body = str(a, "markdown");
     const full = r.owner + "/" + r.name;
     const names = await resolve(ctx, r.owner, r.name, [
@@ -333,25 +609,86 @@ const openIssue: Tool = {
       IssuesClient.open(collab(ctx, token), repoId, {
         title,
         body,
+        project: str(a, "project"),
         labels,
+        type: str(a, "type"),
         assignees: assignees === undefined ? undefined : ids,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     const url = pageOf(ctx, names, opened.number, false);
+    const gone = retiredIn(names, body, full);
+    const kept = keptWords(opened);
+    // Its parent, once it's open: a refusal is said beside the issue, which stands.
+    let parentRefused: string | undefined;
+    if (parent !== undefined && opened.file !== undefined)
+      parentRefused =
+        "an issue file names its parent in its front matter, not as a sub-issue";
+    else if (parent !== undefined)
+      try {
+        await ctx.call("repo", (token) =>
+          IssuesClient.addSubIssue(collab(ctx, token), repoId, parent, {
+            subIssue: opened.number,
+            replaceParent: false,
+          }),
+        );
+      } catch (error) {
+        parentRefused = refusalOf(error);
+      }
     return toolResult(
       false,
-      { number: opened.number, url },
-      "opened #" + String(opened.number),
+      {
+        number: opened.number,
+        url,
+        ...fileView(opened.file),
+        kept,
+        ...(parent === undefined
+          ? {}
+          : parentRefused === undefined
+            ? { parent }
+            : { parent: null, parent_refused: parentRefused }),
+        ...gone.fields,
+      },
+      "opened #" +
+        String(opened.number) +
+        (opened.file === undefined ? "" : " as " + opened.file.path) +
+        (parent === undefined
+          ? ""
+          : parentRefused === undefined
+            ? ", a sub-issue of #" + String(parent)
+            : ", not a sub-issue of #" +
+              String(parent) +
+              " (" +
+              parentRefused +
+              ")") +
+        ": " +
+        kept +
+        gone.words,
     );
   },
 };
+
+/** Which kind an opened issue is and why, as the tool says it: the next one on the work finds it either way. */
+function keptWords(o: Issues.Opened): string {
+  switch (o.kept) {
+    case "file":
+      return "this repository keeps its issues as files, so it's committed there, and whoever works here next reads it, and what's said on it, in the repository";
+    case "no-files":
+      return "this repository keeps no issue files (no .githost/ folder), so it's a numbered issue, kept on githost: read it with issue, and find it with issues and board";
+    case "refused":
+      return (
+        "this repository keeps its issues as files, but this one couldn't be committed for you" +
+        (o.refused === null || o.refused === "" ? "" : " (" + o.refused + ")") +
+        ", so it's a numbered issue, kept on githost, as anyone's from outside is"
+      );
+  }
+}
 
 const updateIssue: Tool = {
   name: "update_issue",
   title: "Update an issue",
   description:
-    "Changes an issue as you: its title or body (its author, or triage and up), its state (close as completed or not_planned, or reopen), its labels or its assignees (each replaced whole). Pass only what changes.",
+    "Changes an issue as you: its title or body (its author, or triage and up), its state (close as completed or not_planned, or reopen), its labels or its assignees (each replaced whole), its issue type (`type`, by name; triage), or where it stands on the repository's board (triage and up): `column`, one of the board's (see board; its closed column closes it, any other reopens it), and `rank`, its order there, lowest first. Any issue moves this way, a file or not. `parent` makes a numbered issue a sub-issue of another, moving it from any parent it had, and null takes it from its parent (GitHub's sub-issues; triage). Pass only what changes.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -365,13 +702,34 @@ const updateIssue: Tool = {
       },
       labels: S.labels,
       assignees: S.logins("Who works on it, replacing who did"),
+      column: {
+        type: "string",
+        description: "The board column to move it to, one of board's",
+      },
+      rank: {
+        type: "number",
+        description: "Its order in its column, lowest first",
+      },
+      parent: {
+        type: ["integer", "null"],
+        minimum: 1,
+        description:
+          "The issue it's part of, by number (it goes last among that one's sub-issues), or null for none",
+      },
+      type: {
+        type: ["string", "null"],
+        description:
+          "Its issue type, by name (one of its organization's), or null for none (triage)",
+      },
     },
     ["repo", "number"],
   ),
   annotations: { title: "Update an issue", ...EDIT },
   purpose: COLLAB_PURPOSE,
-  bound: 2,
+  // The directory batch, the edit, the board's move, and its parent's: a read to find it, and the write.
+  bound: 5,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
@@ -396,10 +754,29 @@ const updateIssue: Tool = {
       );
     const title = str(a, "title");
     const body = str(a, "markdown");
+    const column = str(a, "column");
+    const rankArg = a["rank"];
     if (
-      [title, body, state, reason, labels, assignees].every(
-        (x) => x === undefined,
-      )
+      rankArg !== undefined &&
+      (typeof rankArg !== "number" || !Number.isFinite(rankArg))
+    )
+      return badArguments("rank must be a number");
+    const rank = rankArg;
+    // `parent`: a number to set, null to clear, absent to leave.
+    const parentArg = a["parent"];
+    const parent =
+      parentArg === null ? null : int(a, "parent", 1, Number.MAX_SAFE_INTEGER);
+    if (typeof parent === "string") return badArguments(parent);
+    const typeArg = a["type"];
+    const type = typeArg === null ? null : str(a, "type");
+    const edits = [title, body, state, reason, labels, assignees, type].some(
+      (x) => x !== undefined,
+    );
+    if (
+      !edits &&
+      column === undefined &&
+      rank === undefined &&
+      parent === undefined
     )
       return badArguments("pass at least one thing to change");
     const full = r.owner + "/" + r.name;
@@ -411,50 +788,195 @@ const updateIssue: Tool = {
     const ids = idsOf(names, assignees ?? []);
     if (typeof ids === "string") return badArguments(ids);
     const repoId = names.repo.id;
-    const updated = await ctx.call("repo", (token) =>
-      IssuesClient.edit(collab(ctx, token), repoId, number, {
-        title,
-        body,
-        state,
-        stateReason: reason,
-        labels,
-        assignees: assignees === undefined ? undefined : ids,
-        mentions: mentionIds(names, body, full),
-      }),
-    );
+    const updated = edits
+      ? await ctx.call("repo", (token) =>
+          IssuesClient.edit(collab(ctx, token), repoId, number, {
+            title,
+            body,
+            state,
+            stateReason: reason,
+            labels,
+            assignees: assignees === undefined ? undefined : ids,
+            type,
+            ...mentionsAmong(names, body, full),
+          }),
+        )
+      : null;
+    // Where it stands on the board: the record's move, by number, whichever kind the issue is.
+    if (column !== undefined || rank !== undefined)
+      await ctx.call("repo", (token) =>
+        RecordClient.moveCards(collab(ctx, token), repoId, {
+          said: column !== undefined ? `Moved to ${column}` : "Reordered",
+          cards: [
+            {
+              path: "#" + String(number),
+              ...(column === undefined ? {} : { column }),
+              ...(rank === undefined ? {} : { rank: String(rank) }),
+            },
+          ],
+        }),
+      );
+    // Its parent: added to one (from any it had), or taken from the one it has.
+    if (parent !== undefined) {
+      const sub = number;
+      if (parent !== null)
+        await ctx.call("repo", (token) =>
+          IssuesClient.addSubIssue(collab(ctx, token), repoId, parent, {
+            subIssue: sub,
+            replaceParent: true,
+          }),
+        );
+      else {
+        const had = (
+          updated ??
+          (await ctx.call("repo", (token) =>
+            IssuesClient.get(collab(ctx, token), repoId, sub),
+          ))
+        ).parent;
+        if (had !== null)
+          await ctx.call("repo", (token) =>
+            IssuesClient.removeSubIssue(collab(ctx, token), repoId, had, sub),
+          );
+      }
+    }
     return toolResult(
       false,
       {
         number,
-        state: updated.state,
-        state_reason: updated.stateReason,
-        url: pageOf(ctx, names, number, updated.isPull),
+        ...(updated === null
+          ? {}
+          : { state: updated.state, state_reason: updated.stateReason }),
+        ...(column === undefined ? {} : { column }),
+        ...(rank === undefined ? {} : { rank }),
+        ...(parent === undefined ? {} : { parent }),
+        url: pageOf(ctx, names, number, updated?.isPull ?? false),
       },
       "updated #" + String(number),
     );
   },
 };
 
+/**
+ * An answer in a line comment's thread, then the thread settled if asked; or, with no text, only
+ * settled. An answer that was made stands however settling goes: an error would have it made again.
+ */
+async function answerLine(
+  ctx: ToolContext,
+  repoId: number,
+  number: number,
+  answer: {
+    readonly inReplyTo: number;
+    readonly resolve: boolean;
+    readonly body: string | undefined;
+  } & ReturnType<typeof mentionsAmong>,
+): Promise<ToolResult> {
+  const { resolve: settle, body, ...said } = answer;
+  const settled = () =>
+    ctx.call("repo", (token) =>
+      PullsClient.resolveThread(
+        collab(ctx, token),
+        repoId,
+        answer.inReplyTo,
+        true,
+      ),
+    );
+  if (body === undefined) {
+    // An answer is refused by the Repo on another pull request; with none, that's asked here.
+    const on = await ctx.call("repo", (token) =>
+      PullsClient.getLineComment(collab(ctx, token), repoId, answer.inReplyTo),
+    );
+    if (on.pull !== number)
+      return badArguments(
+        `comment ${String(answer.inReplyTo)} is on #${String(on.pull)}, not #${String(number)}`,
+      );
+    await settled();
+    return toolResult(false, { number, resolved: true }, "settled");
+  }
+  const made = await ctx.call("repo", (token) =>
+    // A reply sits where the comment it answers does, whatever these say.
+    PullsClient.commentOnLine(collab(ctx, token), repoId, number, {
+      ...said,
+      body,
+      path: "",
+      line: 1,
+    }),
+  );
+  let refused: string | undefined;
+  if (settle)
+    try {
+      await settled();
+    } catch (error) {
+      console.error("mcp: an answered thread wasn't settled:", error);
+      refused =
+        error instanceof HttpError && error.status < 500
+          ? error.message
+          : "githost couldn't settle it just now: call comment again with the same in_reply_to and resolve, and no text";
+    }
+  return toolResult(
+    false,
+    {
+      id: made.commentId,
+      number,
+      path: made.path,
+      line: made.line,
+      created_at: iso(made.createdAt),
+      ...(settle ? { resolved: refused === undefined } : {}),
+      ...(refused === undefined ? {} : { not_resolved: refused }),
+    },
+    refused === undefined
+      ? settle
+        ? "answered, and settled"
+        : "answered"
+      : "answered, but not settled: " + refused,
+  );
+}
+
 const comment: Tool = {
   name: "comment",
   title: "Comment on an issue",
   description:
-    "Adds a comment as you to an issue or a pull request's conversation. @mentions notify who they name.",
+    "Adds a comment as you to an issue or a pull request's conversation. With `in_reply_to`, it answers a comment on a line of a pull request, in its thread; `resolve: true` also settles the thread, for the pull request's author or someone who can write there. @mentions notify who they name. Where the issue is a file, so is your comment, and deleting it later leaves it in the repository's history and every clone: never put a secret in one.",
   inputSchema: object(
-    { repo: S.repo, number: S.number, markdown: S.markdown },
-    ["repo", "number", "markdown"],
+    {
+      repo: S.repo,
+      number: S.number,
+      markdown: S.markdown,
+      in_reply_to: {
+        type: "integer",
+        minimum: 1,
+        description:
+          "The line comment you're answering: a comment's `id` in pull_request's `line_comments`.",
+      },
+      resolve: {
+        type: "boolean",
+        description:
+          "With in_reply_to: settle the thread too. Without text, only settle it.",
+      },
+    },
+    // Text too, unless it only settles a thread.
+    ["repo", "number"],
   ),
   annotations: { title: "Comment on an issue", ...WRITE_ONCE },
   purpose: COLLAB_PURPOSE,
-  bound: 2,
+  // The directory batch, the comment, the thread settled.
+  bound: 3,
   write: true,
+  tells: true,
   async handler(a, ctx) {
     const r = repoName(a);
     if (typeof r === "string") return badArguments(r);
     const number = positive(a, "number");
     if (typeof number === "string") return badArguments(number);
     const body = str(a, "markdown");
-    if (body === undefined) return badArguments("markdown is required");
+    const inReplyTo =
+      a["in_reply_to"] == null ? undefined : positive(a, "in_reply_to");
+    if (typeof inReplyTo === "string") return badArguments(inReplyTo);
+    if (a["resolve"] === true && inReplyTo === undefined)
+      return badArguments(
+        "resolve goes with in_reply_to: the thread it settles",
+      );
+    if (body === undefined && a["resolve"] !== true)
+      return badArguments("markdown is required");
     const full = r.owner + "/" + r.name;
     const names = await resolve(
       ctx,
@@ -464,16 +986,30 @@ const comment: Tool = {
     );
     if (isResult(names)) return names;
     const repoId = names.repo.id;
+    if (inReplyTo !== undefined)
+      return await answerLine(ctx, repoId, number, {
+        inReplyTo,
+        resolve: a["resolve"] === true,
+        body,
+        ...mentionsAmong(names, body, full),
+      });
+    if (body === undefined) return badArguments("markdown is required");
     const made = await ctx.call("repo", (token) =>
       IssuesClient.commentOn(collab(ctx, token), repoId, number, {
         body,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
+    const gone = retiredIn(names, body, full);
     return toolResult(
       false,
-      { id: made.commentId, number, created_at: iso(made.createdAt) },
-      "commented",
+      {
+        id: made.commentId,
+        number,
+        created_at: iso(made.createdAt),
+        ...gone.fields,
+      },
+      "commented" + gone.words,
     );
   },
 };
@@ -509,7 +1045,7 @@ const editComment: Tool = {
     const edited = await ctx.call("repo", (token) =>
       IssuesClient.editComment(collab(ctx, token), repoId, id, {
         body,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full),
       }),
     );
     return toolResult(
@@ -523,7 +1059,8 @@ const editComment: Tool = {
 const deleteComment: Tool = {
   name: "delete_comment",
   title: "Delete a comment",
-  description: "Deletes a comment as you.",
+  description:
+    "Deletes a comment as you. A comment in a file leaves the page, not the repository's history.",
   inputSchema: object({ repo: S.repo, comment: S.comment }, [
     "repo",
     "comment",

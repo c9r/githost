@@ -6,7 +6,12 @@ import { nodeId, type NodeType } from "./ids.ts";
 import { repoHtmlUrl } from "./repos.ts";
 import { iso } from "./time.ts";
 import { simpleUser } from "./users.ts";
-import type { Shaping } from "./people.ts";
+import { repoApiUrl, type Shaping } from "./people.ts";
+import {
+  headCommitShape,
+  statusCommitShape,
+  type CommitFacts,
+} from "./push.ts";
 
 /** Repo's principal: ids only, resolved to an Account through `people`. */
 export interface ActorFacts {
@@ -32,12 +37,21 @@ export type CiConclusion =
   | "stale"
   | "startup_failure";
 
+/** A workflow on, or why it is off: by hand, its repository idle for 60 days, or brought by a fork (GitHub's). */
+export type WorkflowState =
+  | "active"
+  | "disabled_manually"
+  | "disabled_inactivity"
+  | "disabled_fork";
+
 /** The parts of Repo's WorkflowVal the workflow shape reads. */
 export interface WorkflowFacts {
   readonly workflowId: number;
   readonly path: string;
   readonly name: string;
-  readonly state: "active" | "disabled_manually";
+  readonly state: WorkflowState;
+  readonly canStart: boolean;
+  readonly unsupportedEvents: readonly string[];
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -91,12 +105,17 @@ export interface JobFacts {
   readonly headOid: string;
   readonly headBranch: string | null;
   readonly name: string;
+  /** The job's key in its workflow (`jobs.<key>`), and the keys it waits for. */
+  readonly key: string | null;
+  readonly needs: readonly string[];
   readonly status: CiStatus;
   readonly conclusion: CiConclusion | null;
   readonly steps: readonly StepFacts[];
   readonly startedAt: number | null;
   readonly completedAt: number | null;
   readonly log: "live" | "stored" | "expired" | "none";
+  /** Live parts uploaded while it ran (GET …/logs/live pages them). */
+  readonly logParts: number;
   readonly workflowName: string | null;
   readonly summaryBytes: number | null;
   readonly createdAt: number;
@@ -124,6 +143,8 @@ export interface CheckRunFacts {
     readonly annotations: number;
     readonly annotationsDropped: number;
   };
+  /** When its annotations expired with the log; null while they haven't, or when it has none. */
+  readonly annotationsExpiredAt: number | null;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly createdAt: number;
@@ -191,11 +212,14 @@ const ACTIONS_APP = {
   owner: null,
 };
 
-const apiOf = (s: Shaping): string =>
+/** What a shape needs to name the repository's URLs and node ids: no people. */
+type Naming = Pick<Shaping, "origin" | "repo">;
+
+const apiOf = (s: Naming): string =>
   s.origin + "/api/v3/repos/" + s.repo.owner + "/" + s.repo.name;
-const htmlOf = (s: Shaping): string =>
+const htmlOf = (s: Naming): string =>
   repoHtmlUrl(s.origin, s.repo.owner, s.repo.name);
-const node = (s: Shaping, type: NodeType, id: number): string =>
+const node = (s: Naming, type: NodeType, id: number): string =>
   nodeId(type, s.repo, id);
 const person = (s: Shaping, a: ActorFacts) =>
   simpleUser(s.origin, s.people(a.accountId));
@@ -238,6 +262,9 @@ export function workflowShape(s: Shaping, w: WorkflowFacts) {
     name: w.name,
     path: w.path,
     state: w.state,
+    // Ours: GitHub starts every event it accepts.
+    can_start: w.canStart,
+    unsupported_events: w.unsupportedEvents,
     created_at: iso(w.createdAt),
     updated_at: iso(w.updatedAt),
     url: apiOf(s) + "/actions/workflows/" + w.workflowId,
@@ -324,7 +351,7 @@ export function stepShape(x: StepFacts) {
   };
 }
 
-export function jobShape(s: Shaping, j: JobFacts) {
+export function jobShape(s: Naming, j: JobFacts) {
   const api = apiOf(s);
   const url = api + "/actions/jobs/" + j.checkId;
   return {
@@ -351,18 +378,18 @@ export function jobShape(s: Shaping, j: JobFacts) {
     runner_group_id: null,
     runner_group_name: null,
     workflow_name: j.workflowName,
-    // Ours: where the log is, and whether it is whole yet (else read the live parts). Repo keeps
-    // the log's state, not its part count or when it expired: those are null.
+    // Ours: where the log is, whether it is whole yet (else read the live parts at live_url), and
+    // how many live parts there are. Repo doesn't say when a log expired: that is null.
     logs_url: url + "/logs",
     log: {
       complete: j.log === "stored",
-      parts: null,
+      parts: j.logParts,
       live_url: url + "/logs/live",
       expired_at: null,
     },
-    // Ours: the job's key in the workflow and the keys it waits for. Repo doesn't keep them.
-    key: null,
-    needs: [],
+    // Ours: the job's key in the workflow and the keys it waits for.
+    key: j.key,
+    needs: j.needs,
     // Ours: when it was archived. Repo doesn't say.
     archived_at: null,
     // Ours: the job's step summary (markdown), or null if it wrote none.
@@ -395,8 +422,8 @@ export function checkRunShape(s: Shaping, c: CheckRunFacts) {
       annotations_url: api + "/check-runs/" + c.checkId + "/annotations",
       // Ours: how many of them weren't stored.
       annotations_dropped: c.output.annotationsDropped,
-      // Ours: when the annotations expired with the log. Repo doesn't say.
-      annotations_expired_at: null,
+      // Ours: when the annotations expired with the log.
+      annotations_expired_at: iso(c.annotationsExpiredAt),
     },
     name: c.name,
     // Ours: when output.text moved to the archive. Repo doesn't say.
@@ -545,33 +572,152 @@ export const checkSuiteList = (
   check_suites: cs.map((c) => checkSuiteShape(s, c)),
 });
 
-// Webhook payloads (the event-specific part: webhooks.ts adds action, repository and sender).
+// Webhook payloads (the event-specific part: webhooks.ts adds action, repository and sender). They
+// say more of the commit than the REST shapes do: GitHub's carry it, and the open pull requests at it.
+
+/** An open pull request of this repository's own branch whose head is the commit. */
+export interface PullAtFacts {
+  readonly number: number;
+  readonly head: { readonly ref: string; readonly oid: string };
+  readonly base: { readonly ref: string; readonly oid: string };
+}
+
+/** The commit a run, suite or check is of: itself (null: it couldn't be read), and its pulls. */
+export interface AtCommitFacts {
+  readonly commit: CommitFacts | null;
+  readonly pulls: readonly PullAtFacts[];
+}
+
+function pullsAt(s: Shaping, pulls: readonly PullAtFacts[]) {
+  const url = repoApiUrl(s.origin, s.repo);
+  const side = (b: PullAtFacts["head"]) => ({
+    ref: branchOf(b.ref),
+    sha: b.oid,
+    repo: { id: s.repo.id, url, name: s.repo.name },
+  });
+  return pulls.map((p) => ({
+    url: url + "/pulls/" + p.number,
+    id: p.number,
+    number: p.number,
+    head: side(p.head),
+    base: side(p.base),
+  }));
+}
+
+const commitAt = (s: Shaping, at: AtCommitFacts) =>
+  at.commit === null ? null : headCommitShape(s, at.commit);
 
 /** `workflow_run`: the run and its workflow. */
 export const workflowRunPayload = (
   s: Shaping,
   r: RunFacts,
-  w: WorkflowFacts,
-) => ({ workflow_run: runShape(s, r), workflow: workflowShape(s, w) });
+  w: WorkflowFacts | null,
+  at: AtCommitFacts,
+) => ({
+  workflow_run: {
+    ...runShape(s, r),
+    pull_requests: pullsAt(s, at.pulls),
+    head_commit: commitAt(s, at),
+    head_repository: ciRepository(s),
+  },
+  workflow: w === null ? null : workflowShape(s, w),
+});
 
 /** `workflow_job`. */
 export const workflowJobPayload = (s: Shaping, j: JobFacts) => ({
   workflow_job: jobShape(s, j),
 });
 
-/** `check_run`. */
-export const checkRunPayload = (s: Shaping, c: CheckRunFacts) => ({
-  check_run: checkRunShape(s, c),
-});
+/** `check_run`, with its whole suite when there is one. */
+export const checkRunPayload = (
+  s: Shaping,
+  c: CheckRunFacts,
+  suite: CheckSuiteFacts | null,
+  pulls: readonly PullAtFacts[],
+) => {
+  const pull_requests = pullsAt(s, pulls);
+  return {
+    check_run: {
+      ...checkRunShape(s, c),
+      pull_requests,
+      check_suite:
+        suite === null
+          ? { id: c.suiteId }
+          : { ...checkSuiteShape(s, suite), pull_requests },
+    },
+  };
+};
 
 /** `check_suite`. */
-export const checkSuitePayload = (s: Shaping, c: CheckSuiteFacts) => ({
-  check_suite: checkSuiteShape(s, c),
+export const checkSuitePayload = (
+  s: Shaping,
+  c: CheckSuiteFacts,
+  at: AtCommitFacts,
+) => ({
+  check_suite: {
+    ...checkSuiteShape(s, c),
+    pull_requests: pullsAt(s, at.pulls),
+    head_commit: commitAt(s, at),
+  },
 });
 
-/** `status`: the status's fields at the top level, with its commit and the repository's full name. */
-export const statusPayload = (s: Shaping, x: StatusFacts) => ({
+/**
+ * `status`: the status's fields at the top level, with its commit, the branches whose tip it is
+ * and the repository's full name.
+ */
+export const statusPayload = (
+  s: Shaping,
+  x: StatusFacts,
+  commit: CommitFacts | null,
+  branches: readonly { readonly name: string; readonly protected: boolean }[],
+) => ({
   sha: x.oid,
   ...statusShape(s, x),
   name: s.repo.owner + "/" + s.repo.name,
+  commit: commit === null ? null : statusCommitShape(s, commit),
+  branches: branches.map((b) => ({
+    name: branchOf(b.name),
+    commit: { sha: x.oid, url: apiOf(s) + "/commits/" + x.oid },
+    protected: b.protected,
+  })),
 });
+
+/** What an artifact's shape needs: GitHub's fields, in our words. */
+export interface ArtifactFacts {
+  readonly artifactId: number;
+  readonly runId: number;
+  readonly name: string;
+  readonly bytes: number;
+  readonly digest: string | null;
+  readonly state: "uploading" | "ready" | "expired";
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly expiresAt: number;
+  readonly headOid: string | null;
+  readonly headBranch: string | null;
+}
+
+/** GitHub's artifact. */
+export function artifactShape(s: Naming, a: ArtifactFacts) {
+  const url = apiOf(s) + "/actions/artifacts/" + String(a.artifactId);
+  return {
+    id: a.artifactId,
+    node_id: node(s, "Artifact", a.artifactId),
+    name: a.name,
+    size_in_bytes: a.bytes,
+    url,
+    archive_download_url: url + "/zip",
+    expired: a.state === "expired",
+    digest: a.digest,
+    created_at: new Date(a.createdAt).toISOString(),
+    updated_at: new Date(a.updatedAt).toISOString(),
+    expires_at: new Date(a.expiresAt).toISOString(),
+    workflow_run: {
+      id: a.runId,
+      repository_id: s.repo.id,
+      head_repository_id: s.repo.id,
+      head_branch: a.headBranch,
+      head_sha: a.headOid,
+    },
+  };
+}

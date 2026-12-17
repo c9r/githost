@@ -18,10 +18,10 @@ import {
 } from "@githost/repo/tenant";
 import { parsePaths } from "@githost/repo/paths";
 import { normalizePattern, validPattern } from "@githost/repo/patterns";
-import { invalid, oneOf, type Body } from "./body.ts";
+import { invalid, oneOf, onlyFields, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { cloneUrl, namesOf, notFound, signedIn, writeNames } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -31,6 +31,12 @@ export const BOUNDS = {
 } as const;
 
 export type { Body } from "./body.ts";
+
+/** GitHub's repository invitation, and ours: the limits its grant will have. */
+export type InvitedCollaborator = ReturnType<typeof invitationShape> & {
+  readonly ref_patterns: readonly string[] | null;
+  readonly paths: readonly string[] | null;
+};
 
 /** GitHub's `permission` names, as the Tenant's roles. */
 const ROLES = {
@@ -45,32 +51,41 @@ const ROLES = {
 
 const PERMISSIONS = Object.keys(ROLES) as (keyof typeof ROLES)[];
 
-/** `ref_patterns`, as main took them: a non-empty list of ref patterns, normalized; null for every ref. */
-function refPatternsOf(b: Body): readonly string[] | null {
-  const v = b.ref_patterns;
-  if (v === undefined || v === null) return null;
+/** What a PUT takes; anything else is refused, so no limit is dropped without a word. */
+const PUT_FIELDS = ["permission", "refs", "ref_patterns", "paths"] as const;
+
+/**
+ * `refs`, as a token's and an agent's grant name it, or `ref_patterns`, as this list answers it: a
+ * non-empty list of ref patterns, normalized; null for every ref; undefined, left out, to keep the
+ * limit there is.
+ */
+function refPatternsOf(b: Body): readonly string[] | null | undefined {
+  if (b.refs !== undefined && b.ref_patterns !== undefined)
+    throw invalid("refs and ref_patterns are the same limit: send one");
+  const field = b.refs !== undefined ? "refs" : "ref_patterns";
+  const v = b[field];
+  if (v === undefined || v === null) return v;
   if (Array.isArray(v) && v.length > 0 && v.every(validPattern))
     return v.map(normalizePattern);
-  throw invalid(
-    "ref_patterns must be a non-empty list of ref patterns, or null",
-  );
+  throw invalid(field + " must be a non-empty list of ref patterns, or null");
 }
 
-/** `paths`: the folders and files writes are limited to; null for every path. */
-function pathsOf(b: Body): readonly string[] | null {
+/** `paths`: the folders and files writes are limited to; null for every path; undefined to keep them. */
+function pathsOf(b: Body): readonly string[] | null | undefined {
   const v = b.paths;
-  if (v === undefined || v === null) return null;
+  if (v === undefined || v === null) return v;
   const paths = parsePaths(v, "paths");
   if (typeof paths === "string") throw invalid(paths);
   return paths;
 }
 
 /**
- * `PUT /repos/:owner/:repo/collaborators/:username {permission?, ref_patterns?, paths?}` (push by
- * default; ours: `ref_patterns` and `paths`, the refs and the folders and files their writes are
- * limited to, which an invitation carries until it's accepted): undefined (204) when the grant is
- * changed at once (an agent, an org member, or a person who already holds one, a demotion
- * included); for a person new to the repository, an invitation, answered as GitHub's repository
+ * `PUT /repos/:owner/:repo/collaborators/:username {permission?, refs?, paths?}` (push by
+ * default; ours: `refs`, or `ref_patterns`, and `paths`, the refs and the folders and files their writes are
+ * limited to, which an invitation carries until it's accepted; one left out stays as it is, so a
+ * GitHub client changing `permission` alone lifts no limit, and null lifts it): `granted` when the
+ * grant is changed at once (an agent, an org member, or a person who already holds one, a demotion
+ * included), with the limits in force; for a person new to the repository, an invitation, answered as GitHub's repository
  * invitation. Calls: the repository and the login in one directory batch (1), the Tenant's grant
  * (1), and for an invitation the Tenant's invitation (1) and the inviter's name (1).
  */
@@ -80,8 +95,12 @@ export async function putCollaborator(
   name: string,
   username: string,
   b: Body,
-) {
+): Promise<
+  | { readonly granted: Reach.GrantPut }
+  | { readonly invited: InvitedCollaborator }
+> {
   const viewer = signedIn(deps);
+  onlyFields(b, PUT_FIELDS);
   const role = ROLES[oneOf(b, "permission", PERMISSIONS) ?? "push"];
   const refs = refPatternsOf(b);
   const paths = pathsOf(b);
@@ -107,12 +126,12 @@ export async function putCollaborator(
   // a demotion takes effect now (as main applied it), not when an invitation is accepted. Only a
   // person new to the repository is invited: the Tenant answers that 422 `invite-them`.
   try {
-    await putAccess(deps.tenant, tenant, d.id, inviteeId, {
+    const granted = await putAccess(deps.tenant, tenant, d.id, inviteeId, {
       role,
       refs,
       paths,
     });
-    return undefined;
+    return { granted };
   } catch (error) {
     if (!(error instanceof HttpError) || error.type !== "invite-them")
       throw error;
@@ -128,7 +147,7 @@ export async function putCollaborator(
   const names = await namesOf(deps, [], [viewer.accountId, inviteeId]);
   const person = (id: number): Account =>
     names.accounts.get(id) ?? { id, login: "ghost", type: "User" };
-  return invitationShape(
+  const shape = invitationShape(
     {
       origin: deps.origin,
       repo: { repoId: d.id, name: d.name },
@@ -140,6 +159,13 @@ export async function putCollaborator(
     },
     { ...invitation, tenantId: d.ownerId },
   );
+  return {
+    invited: {
+      ...shape,
+      ref_patterns: invitation.refs,
+      paths: invitation.paths,
+    },
+  };
 }
 
 /** GitHub's `affiliation` of `GET /repos/:owner/:repo/collaborators`. */
@@ -149,13 +175,15 @@ export type Affiliation = Reach.Affiliation;
 export interface SourceShape {
   readonly kind: Reach.Source["kind"];
   readonly team?: string;
+  /** For `maker`: the login of the agent that made it, whose role here it acts with. */
+  readonly maker?: string;
   readonly role_name: Reach.Role;
 }
 
 /** A collaborator as GitHub lists one, with where its role comes from. */
 export type CollaboratorShape = ReturnType<typeof simpleUser> & {
   readonly permissions: ReturnType<typeof permissionsOf>;
-  readonly role_name: Reach.Role;
+  readonly role_name: Reach.Role | "none";
   readonly ref_patterns: readonly string[] | null;
   readonly paths: readonly string[] | null;
   readonly sources: readonly SourceShape[];
@@ -171,7 +199,7 @@ export type CollaboratorShape = ReturnType<typeof simpleUser> & {
 
 /**
  * `GET /repos/:owner/:repo/collaborators?affiliation=`: who holds a role on the repository, by
- * login, each with its role and its sources (a team by slug), a page at a time. The owner's Tenant
+ * login, each with its role and its sources (a team by slug, an agent's maker by login), a page at a time. The owner's Tenant
  * decides who may see what: a reader who reads it only because it's public is refused (403); one
  * outside the owning org who can't write sees direct grants and the owner (`trimmed`). An account
  * the directory doesn't name (deleted since its grant) isn't listed. Calls: directory repoByName,
@@ -184,7 +212,7 @@ export async function listCollaborators(
   q: PageQuery & { readonly affiliation?: Affiliation | undefined },
 ): Promise<Page<CollaboratorShape> & { readonly trimmed: boolean }> {
   signedIn(deps);
-  const limit = limitOf(q);
+  const { limit, skip } = spanOf(q);
   const after = keyOf(q, "people") ?? null;
   const d = await repoByName(deps.directory, owner, name);
   if (d === undefined) throw notFound();
@@ -194,30 +222,37 @@ export async function listCollaborators(
   const answer = await tenantPeople(
     deps.tenant,
     { tenantId: d.ownerId },
-    { repoId: d.id, affiliation: q.affiliation ?? "all", after, limit },
+    { repoId: d.id, affiliation: q.affiliation ?? "all", after, limit, skip },
   );
-  const { accounts } = await namesOf(
+  const { accounts, retired } = await namesOf(
     deps,
     [],
-    answer.people.flatMap((p) =>
-      p.limitedBy === null
-        ? [p.accountId]
-        : [p.accountId, p.limitedBy.accountId],
-    ),
+    answer.people.flatMap((p) => [
+      p.accountId,
+      ...(p.limitedBy === null ? [] : [p.limitedBy.accountId]),
+      ...p.sources.flatMap((s) => (s.maker === undefined ? [] : [s.maker])),
+    ]),
   );
   const items: CollaboratorShape[] = [];
   for (const p of answer.people) {
     const a = accounts.get(p.accountId);
     if (a === undefined) continue;
+    // An agent of another home's that another made is kept a while after it retires there.
+    if (retired.has(p.accountId) && p.sources.every((s) => s.kind === "maker"))
+      continue;
     items.push({
       ...simpleUser(deps.origin, a),
       permissions: permissionsOf(p.role),
-      role_name: p.role,
+      // As the permission endpoint says it: an agent capped to nothing has none.
+      role_name: p.role ?? "none",
       ref_patterns: p.refs,
       paths: p.paths,
       sources: p.sources.map((s): SourceShape => ({
         kind: s.kind,
         ...(s.team === undefined ? {} : { team: s.team }),
+        ...(s.maker === undefined
+          ? {}
+          : { maker: accounts.get(s.maker)?.login ?? "ghost" }),
         role_name: s.role,
       })),
       ...(isAgentId(p.accountId)
@@ -243,7 +278,8 @@ export async function listCollaborators(
 
 /**
  * `DELETE /repos/:owner/:repo/collaborators/:username`: the direct grant withdrawn by the owner's
- * Tenant on the caller's seal (a repository admin), at once. Calls: the repository and the login in
+ * Tenant on the caller's seal (a repository admin), at once; an agent that acts with its maker's
+ * role is shut out of the repository, until PUT gives it one. Calls: the repository and the login in
  * one directory batch (1), the Tenant (1).
  */
 export async function deleteCollaborator(

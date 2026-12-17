@@ -1,0 +1,684 @@
+---
+/**
+ * A board's issues on a timeline (projects/design/roadmap-ux/DIRECTION.md on the program repository):
+ * items as bars from `start` to `due`, grouped (by goal when any has one), each group's span on its
+ * head, goals with a date as milestones on the ruler, today in clay. Drawn from the one board read.
+ *
+ * - The window is the URL's (`zoom`, `at`); Today and ‹ › are links; the frame scrolls sideways.
+ * - Every bar is a button that opens its dates (a popover with a form that posts: one commit). With
+ *   script (RoadmapDrag), bars also drag, resize at their ends, and lift with Space.
+ * - Below 720px the same items are an agenda by month (designed for a phone, not a squeezed chart).
+ * - What a sighted reader takes from position is in each bar's name; the ruler and lines are hidden
+ *   from assistive technology.
+ *
+ * @example <BoardRoadmap repo="acme/plans" board={board} group="parent" sort="start" zoom="month" today="2026-12-14" href={href} />
+ */
+import Icon from "../Icon.astro";
+import IdentityMark from "../IdentityMark.astro";
+import RoadmapDrag from "./RoadmapDrag.astro";
+import { closedOf, inOrder, markOf, titleOf } from "../../lib/board-order";
+import { issueFilePath, type Board, type Card } from "../../lib/record";
+import type { Group, RoadmapOrder } from "../../lib/board-page";
+import { dayLabel, dayOf, firstOf, isDate, isoOf, lengthLabel, monthKey, monthLines, monthSpan, rangeLabel, rulerOf, spanOf, stepped, windowOf, yearOf, type Span, type Zoom } from "../../lib/roadmap";
+import TitleText from "../TitleText.astro";
+
+interface Props {
+  repo: string;
+  board: Board;
+  group: Group;
+  sort: RoadmapOrder;
+  zoom: Zoom;
+  /** The date the window is drawn around (YYYY-MM-DD); today when unset. */
+  at: string | undefined;
+  today: string;
+  /** This page with another zoom or `at` (filters kept). */
+  href: (change: { zoom?: Zoom; at?: string | undefined }) => string;
+  /** Changing dates, for someone who may: where the dates form posts. */
+  steer?: { action: string; focus?: string | undefined } | undefined;
+  /** Dates just written, ahead of the index: shown as written. */
+  written?: { path: string; start: string | null; due: string | null } | undefined;
+}
+const { repo, group, sort, zoom, today: todayIso, href, steer, written } = Astro.props;
+const board = inOrder(Astro.props.board);
+const done = closedOf(board);
+const today = dayOf(todayIso);
+const at = isDate(Astro.props.at) ? dayOf(Astro.props.at) : today;
+const w = windowOf(zoom, at);
+const thisYear = yearOf(today);
+const ruler = rulerOf(zoom, w);
+const lines = monthLines(w);
+
+// Every card in the board's order, with dates just written laid over the read.
+const ordered: Card[] = board.columns.flatMap((c) => c.cards).map((k) => (written !== undefined && k.path === written.path ? { ...k, start: written.start, due: written.due } : k));
+const order = new Map(ordered.map((k, i) => [k.path, i]));
+const byPath = new Map(ordered.map((k) => [k.path, k]));
+const isOpen = (k: Card) => done === null || k.column !== done;
+
+type Item = { card: Card; span: Span | null; open: boolean; late: { by: string; on: number } | null; i: number };
+let n = 0;
+const itemOf = (k: Card): Item => {
+  const open = isOpen(k);
+  const span = spanOf(k, today, open);
+  const head = k.parent !== null ? byPath.get(k.parent.path) : undefined;
+  const hd = head !== undefined && isDate(head.due) ? dayOf(head.due) : null;
+  const late = open && span !== null && hd !== null && span.kind !== "start" && span.e > hd ? { by: head!.title, on: hd } : null;
+  return { card: k, span, open, late, i: n++ };
+};
+
+// Goals: the parents named by cards here. Grouped by goal, a parent heads its group rather than
+// being a row of its own. Grouped by goal with no goals at all, it's one list.
+const parents = new Set(ordered.flatMap((k) => (k.parent !== null ? [k.parent.path] : [])));
+const by: Group = group === "parent" && parents.size === 0 ? "none" : group;
+const sortKey = (it: Item): number => (sort === "due" ? (isDate(it.card.due) ? dayOf(it.card.due) : 1e9) : sort === "priority" ? order.get(it.card.path)! : (it.span?.s ?? 1e9));
+const sorted = (xs: Item[]) => [...xs].sort((a, b) => sortKey(a) - sortKey(b) || order.get(a.card.path)! - order.get(b.card.path)!);
+
+type G = { key: string; name: string; head: Card | null; headPath: string | null; items: Item[] };
+const groups: G[] = [];
+const named = (key: string, name: string, head: Card | null = null, headPath: string | null = null): G => {
+  let g = groups.find((x) => x.key === key);
+  if (g === undefined) groups.push((g = { key, name, head, headPath, items: [] }));
+  return g;
+};
+if (by === "none") named("all", "").items.push(...ordered.map(itemOf));
+else if (by === "state") for (const c of board.columns) named(c.value ?? ":none", titleOf(c.value)).items.push(...c.cards.map((k) => itemOf(byPath.get(k.path) ?? k)));
+else {
+  for (const k of ordered) {
+    if (by === "parent" && parents.has(k.path) && k.parent === null) continue; // heads its own group
+    const keys = by === "assignee" ? (k.assignees.length > 0 ? k.assignees.map((a) => a.replace(/^@/, "")) : [null]) : by === "project" ? [k.project] : [k.parent?.path ?? null];
+    for (const v of keys) {
+      if (v === null) named(":none", by === "assignee" ? "No one assigned" : "No goal").items.push(itemOf(k));
+      else if (by === "parent") named(v, k.parent?.title ?? v, byPath.get(v) ?? null, v).items.push(itemOf(k));
+      else named(v, by === "project" ? (v === "" ? (repo.split("/").pop() ?? repo) : v) : v).items.push(itemOf(k));
+    }
+  }
+  // A parent that's also part of a goal is a row there too; "No goal" and "No one" go last.
+  groups.sort((a, b) => (a.key === ":none" ? 1 : b.key === ":none" ? -1 : 0));
+}
+for (const g of groups) g.items = sorted(g.items);
+
+// A group's span: its dated items' first and last day. A goal's milestone: its own due.
+const spanOfGroup = (g: G) => {
+  const d = g.items.flatMap((x) => (x.span !== null && x.span.kind !== "start" ? [x.span] : x.span !== null ? [{ ...x.span, e: x.span.s }] : []));
+  return d.length === 0 ? null : { s: Math.min(...d.map((x) => x.s)), e: Math.max(...d.map((x) => x.e)) };
+};
+const milestones = groups.flatMap((g) => {
+  const h = g.head;
+  if (h === null || !isDate(h.due)) return [];
+  const d = dayOf(h.due);
+  const late = g.items.filter((x) => x.late !== null).length;
+  const doneKids = g.items.filter((x) => !x.open).length;
+  return [{ key: g.key, title: h.title, path: h.path, d, late, done: doneKids, total: g.items.length, open: isOpen(h) }];
+});
+
+// Positions, in days from the window's start; a bar off the window is a chip at its edge.
+const clip = (s: number, e: number) => {
+  if (e < w.start) return { off: "before" as const, s: 0, n: 0 };
+  if (s >= w.end) return { off: "after" as const, s: 0, n: 0 };
+  const cs = Math.max(s, w.start), ce = Math.min(e, w.end - 1);
+  return { off: null, s: cs - w.start, n: ce - cs + 1, cutStart: s < w.start, cutEnd: e > w.end - 1 };
+};
+// Where a bar's title goes: inside when it fits, else after it (or before it near the window's end).
+// What a bar says after its title when it's late: in words, so it reads at a skim (the cap is the accent).
+// What's wrong, in words: overdue is "past due"; ending after its goal's due date is said as that, not as "late".
+// A goal's count of issues ending after its due date.
+const pastIt = (n: number) => `${n} ${n === 1 ? "ends" : "end"} after it`;
+const lateWord = (it: Item): string | null => (it.card.past_due ? "past due" : it.late !== null ? "ends after its goal" : null);
+// The title goes inside whatever the state; then its words, then whose marks, as room allows.
+const CH = 6.1;
+const textW = (it: Item, words: boolean) => (it.card.title.length + (words && lateWord(it) !== null ? lateWord(it)!.length + 3 : 0)) * CH + 22;
+const layoutOf = (it: Item, n: number) => {
+  const px = n * w.px;
+  // A bar of 140px or more holds its title, cut with an ellipsis if need be (the titles column and the
+  // bar's name say it whole); only a shorter one puts it beside.
+  const inside = textW(it, false) <= px || px >= 140;
+  const wordsIn = inside && textW(it, true) <= px;
+  // Whose marks: 16px, then 12px for a second (they overlap by 4), and the 6px gap before them.
+  const marks = Math.min(it.card.assignees.length, 2);
+  const whoIn = inside && textW(it, wordsIn) + (marks === 0 ? 0 : 6 + 16 + (marks - 1) * 12) <= px;
+  return { inside, wordsIn, whoIn };
+};
+const room = (s: number, n: number, text: number) => (w.days - (s + n)) * w.px > text * 7.4 + 40;
+
+const who = (k: Card) => k.assignees.map((a) => a.replace(/^@/, ""));
+const words = (it: Item): string => {
+  const k = it.card;
+  const sp = it.span;
+  const parts = [k.title];
+  if (sp === null) parts.push("not scheduled");
+  else if (sp.kind === "both") parts.push(`${rangeLabel(sp.s, sp.e, thisYear)}, ${lengthLabel(sp.e - sp.s + 1)}`);
+  else if (sp.kind === "due") parts.push(`due ${dayLabel(sp.e, thisYear)}, no start`);
+  else parts.push(it.open ? `started ${dayLabel(sp.s, thisYear)}, no due date` : `${dayLabel(sp.s, thisYear)}`);
+  const more: string[] = [];
+  if (k.past_due) more.push(`${today - dayOf(k.due!)} ${today - dayOf(k.due!) === 1 ? "day" : "days"} past due`);
+  if (it.late !== null) more.push(`ends after ${it.late.by} (${dayLabel(it.late.on, thisYear)})`);
+  if (!it.open) more.push("done");
+  else if (k.column !== null) more.push(titleOf(k.column));
+  if (who(k).length > 0) more.push(who(k).join(", "));
+  return `${parts.join(": ")}. ${more.join(". ")}${more.length > 0 ? "." : ""}`;
+};
+const pop = (it: Item) => `rmd-${it.i}`;
+const caption = `${rangeLabel(w.start, w.end - 1)}`;
+const todayIn = today >= w.start && today < w.end;
+const ZL: [Zoom, string][] = [["month", "Month"], ["quarter", "Quarter"], ["year", "Year"]];
+const undatedOf = (g: G) => g.items.filter((x) => x.span === null);
+const datedOf = (g: G) => g.items.filter((x) => x.span !== null);
+
+// The phone's agenda: items by the month they're in now (an item under way since an earlier month
+// sits in this one), earlier work folded, milestones and today as dividers.
+const thisMonth = firstOf(today);
+type Entry = { kind: "item"; it: Item; d: number } | { kind: "milestone"; m: (typeof milestones)[number]; d: number } | { kind: "today"; d: number };
+const allItems = groups.flatMap((g) => g.items).filter((x, i, a) => a.findIndex((y) => y.card.path === x.card.path) === i);
+const earlier = allItems.filter((x) => x.span !== null && x.span.e < thisMonth && !(x.open && x.span.kind === "start"));
+const months = new Map<string, Entry[]>();
+const put = (d: number, e: Entry) => {
+  const key = monthKey(Math.max(d, thisMonth));
+  if (!months.has(key)) months.set(key, []);
+  months.get(key)!.push(e);
+};
+for (const it of allItems) if (it.span !== null && !earlier.includes(it)) put(it.span.s, { kind: "item", it, d: Math.max(it.span.s, thisMonth) });
+for (const m of milestones) if (m.d >= thisMonth) put(m.d, { kind: "milestone", m, d: m.d });
+put(today, { kind: "today", d: today });
+const agenda = [...months.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, es]) => ({ key, ...monthSpan(key), entries: es.sort((a, b) => a.d - b.d || (a.kind === "today" ? -1 : b.kind === "today" ? 1 : a.kind === "milestone" ? 1 : -1)) }));
+const unscheduled = allItems.filter((x) => x.span === null);
+---
+<section class:list={["rm", `rm-z-${zoom}`]} aria-labelledby="rm-h" style={`--day:${w.px}px;--days:${w.days}`} data-rm data-start={isoOf(w.start)} data-at={at - w.start} data-px={w.px}>
+  <div class="rm-head">
+    <h2 id="rm-h" class="rm-caption small"><span class="sr-only">Roadmap, showing </span><span data-rm-shown>{caption}</span></h2>
+    <div class="rm-nav">
+      <a class="btn btn-sm" href={href({ at: undefined })} aria-current={Astro.props.at === undefined || at === today ? "true" : undefined}>Today</a>
+      <span class="rm-step">
+        <a class="btn btn-sm btn-icon" href={href({ at: isoOf(stepped(zoom, at, -1)) })} aria-label={`Back a ${zoom}`}><Icon name="chevron-left" /></a>
+        <a class="btn btn-sm btn-icon" href={href({ at: isoOf(stepped(zoom, at, 1)) })} aria-label={`Forward a ${zoom}`}><Icon name="chevron-right" /></a>
+      </span>
+      <nav class="subnav rm-zoom" aria-label="Zoom">
+        <ul>{ZL.map(([z, l]) => <li><a href={href({ zoom: z })} aria-current={z === zoom ? "page" : undefined}>{l}</a></li>)}</ul>
+      </nav>
+    </div>
+  </div>
+
+  <div class="rm-wrap" data-rm-wrap>
+  <div class="rm-frame" data-rm-frame>
+    <div class="rm-sheet">
+      <div class="rm-ruler" aria-hidden="true">
+        <div class="rm-corner"></div>
+        <div class="rm-scale">
+          {/* A band too narrow for its whole name (the window's first, partial month) goes unnamed rather than clipped. */}
+          {ruler.bands.map((b) => <span class="rm-band" style={`--s:${b.at};--n:${b.n}`}>{b.n * w.px >= b.label.length * 7.2 + 20 && <span>{b.label}</span>}</span>)}
+          {ruler.ticks.map((t) => <span class:list={["rm-tick", { "rm-tick-major": t.major }]} style={`--s:${t.at}`}>{t.label}</span>)}
+          {milestones.filter((m) => m.d >= w.start && m.d < w.end).map((m) => (
+            <span class:list={["rm-mile", { "rm-mile-late": m.late > 0 }]} style={`--s:${m.d - w.start}`}><span class="rm-diamond"></span><span class="rm-mile-t">{m.title}<span class="rm-mile-d"> · {dayLabel(m.d, thisYear)}{m.late > 0 && <> · {pastIt(m.late)}</>}</span></span></span>
+          ))}
+          {todayIn && <span class="rm-today-tab" style={`--s:${today - w.start}`}>Today</span>}
+        </div>
+      </div>
+
+      <div class="rm-body">
+        <div class="rm-lines" aria-hidden="true">
+          {zoom === "month" && <span class="rm-weekends"></span>}
+          {lines.map((d) => <span class="rm-mline" style={`--s:${d}`}></span>)}
+          {milestones.filter((m) => m.d >= w.start && m.d < w.end).map((m) => <span class="rm-mileline" style={`--s:${m.d - w.start}`}></span>)}
+          {todayIn && <span class="rm-today" style={`--s:${today - w.start}`}></span>}
+        </div>
+
+        {groups.map((g, gi) => {
+          const sp = spanOfGroup(g);
+          const c = sp !== null ? clip(sp.s, sp.e) : null;
+          const ms = milestones.find((m) => m.key === g.key);
+          const dated = datedOf(g);
+          const undated = undatedOf(g);
+          const label = by === "parent" && g.head !== null ? "from its issues" : "";
+          return (
+            <section class="rm-group" data-group={g.key} aria-label={by !== "none" ? g.name : undefined}>
+              {by !== "none" && (
+                <div class="rm-ghead">
+                  <span class="rm-row">
+                    <span class="rm-t rm-gt">
+                      {/* A button, not a summary: the goal's name is a link, and a link can't sit inside a summary. */}
+                      <button type="button" class="rm-foldbtn" aria-expanded="true" aria-controls={`rmg-${gi}`} data-rm-fold><Icon name="chevron-right" class="rm-fold" /><span class="sr-only">Fold {g.name}</span></button>
+                      {g.head !== null ? <a href={issueFilePath(repo, g.head.path)} class="rm-gname" title={g.name}>{g.name}</a> : <span class="rm-gname">{g.name}</span>}
+                      <span class="rm-gcount">{ms !== undefined ? `${ms.done}/${ms.total}` : g.items.length}</span>
+                    </span>
+                    <span class="rm-track">
+                      {sp !== null && c !== null && c.off === null && (() => {
+                        const text = `${rangeLabel(sp.s, sp.e, thisYear)}${label !== "" ? ` · ${label}` : ""}`;
+                        const inside = text.length * 6.4 + 24 <= c.n * w.px;
+                        return (
+                          <>
+                            <span class:list={["rm-gspan", { "rm-cut-s": c.cutStart, "rm-cut-e": c.cutEnd }]} style={`--s:${c.s};--n:${c.n}`} data-title={`${g.name}: ${rangeLabel(sp.s, sp.e, thisYear)}`}>{inside && <span class="rm-gspan-t">{rangeLabel(sp.s, sp.e, thisYear)}{label !== "" && <span class="muted"> · {label}</span>}</span>}</span>
+                            {!inside && <span class="rm-outlabel rm-goutlabel" style={`--s:${c.s + c.n + (ms !== undefined && ms.d > sp.e ? ms.d - sp.e + 1 : 0)}`}>{text}</span>}
+                          </>
+                        );
+                      })()}
+                      {ms !== undefined && ms.d >= w.start && ms.d < w.end && <span class:list={["rm-gmile", { "rm-mile-late": ms.late > 0 }]} style={`--s:${ms.d - w.start}`} aria-hidden="true"><span class="rm-diamond"></span></span>}
+                    </span>
+                  </span>
+                  <span class="sr-only">{g.items.length === 1 ? "1 issue" : `${g.items.length} issues`}{sp !== null && `, ${rangeLabel(sp.s, sp.e, thisYear)}`}{ms !== undefined && `. Due ${dayLabel(ms.d, thisYear)}${ms.late > 0 ? `, ${pastIt(ms.late)}` : ""}`}</span>
+                </div>
+              )}
+              <div class="rm-gbody" id={`rmg-${gi}`}>
+              <ol class="rm-rows">
+                {dated.map((it) => {
+                  const sp = it.span!;
+                  const c = clip(sp.s, sp.e);
+                  const k = it.card;
+                  const lay = layoutOf(it, c.n);
+                  const inside = c.off === null && lay.inside;
+                  // Words that don't fit inside follow the bar on their own.
+                  const wordsOut = inside && !lay.wordsIn && lateWord(it) !== null;
+                  const after = c.off === null && room(c.s, c.n, inside ? (lateWord(it)?.length ?? 0) + 3 : k.title.length);
+                  return (
+                    <li class="rm-row" data-path={k.path}>
+                      <span class="rm-t">
+                        <span class:list={["rm-dot", { "rm-dot-done": !it.open }]} aria-hidden="true">{!it.open && <Icon name="check" />}</span>
+                        <a href={issueFilePath(repo, k.path)} class="rm-title" title={k.title}><TitleText text={k.title} /></a>
+                      </span>
+                      <span class="rm-track">
+                        {c.off !== null ? (
+                          <a class:list={["rm-off", `rm-off-${c.off}`]} href={href({ at: isoOf(c.off === "before" ? sp.e : sp.s) })} aria-label={`${words(it)} Show ${dayLabel(c.off === "before" ? sp.e : sp.s, thisYear)}.`}>
+                            {c.off === "before" ? <><Icon name="chevron-left" />{dayLabel(sp.e, thisYear)}</> : <>{dayLabel(sp.s, thisYear)}<Icon name="chevron-right" /></>}
+                          </a>
+                        ) : (
+                          <button type="button" popovertarget={pop(it)} style={`--s:${c.s};--n:${c.n};anchor-name:--rmb-${it.i}`}
+                            class:list={["rm-bar", `rm-${sp.kind}`, { "rm-done": !it.open, "rm-late": it.late !== null || k.past_due, "rm-fade-in": sp.fadeIn && !c.cutStart, "rm-fade-out": sp.fadeOut && !c.cutEnd, "rm-cut-s": c.cutStart, "rm-cut-e": c.cutEnd, "rm-outside": !inside, "rm-landed": steer?.focus === k.path }]}
+                            aria-label={words(it)} data-bar data-path={k.path} data-start={k.start ?? ""} data-due={k.due ?? ""} data-s={sp.s - w.start} data-e={sp.e - w.start} data-title={k.title} data-edit={steer !== undefined && k.movable ? "" : undefined}>
+                            {inside && <span class="rm-bar-t"><TitleText text={k.title} />{lay.wordsIn && lateWord(it) !== null && <span class="rm-late-w"> · {lateWord(it)}</span>}</span>}
+                            {lay.whoIn && c.off === null && who(k).length > 0 && <span class="rm-who">{who(k).slice(0, 2).map((a) => <IdentityMark {...markOf(a, k.assignee_accounts?.[a])} size={16} />)}</span>}
+                            {(it.late !== null || k.past_due) && <span class="rm-cap" aria-hidden="true"></span>}
+                            <span class="rm-handle rm-handle-s" aria-hidden="true"></span><span class="rm-handle rm-handle-e" aria-hidden="true"></span>
+                          </button>
+                        )}
+                        {wordsOut && (
+                          <span class:list={["rm-outlabel", { "rm-outlabel-before": !after }]} style={after ? `--s:${c.s + c.n}` : `--e:${c.s}`} aria-hidden="true">
+                            <span class="rm-late-w">{after ? "· " : ""}{lateWord(it)}{after ? "" : " ·"}</span>
+                          </span>
+                        )}
+                        {c.off === null && !inside && (
+                          <span class:list={["rm-outlabel", { "rm-outlabel-before": !after }]} style={after ? `--s:${c.s + c.n}` : `--e:${c.s}`} aria-hidden="true">
+                            <span><TitleText text={k.title} />{lateWord(it) !== null && <span class="rm-late-w"> · {lateWord(it)}</span>}</span>{who(k).length > 0 && <span class="rm-who">{who(k).slice(0, 2).map((a) => <IdentityMark {...markOf(a, k.assignee_accounts?.[a])} size={16} />)}</span>}
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+              {undated.length > 0 && (
+                <details class="rm-undated">
+                  <summary class="rm-usum"><span class="rm-row"><span class="rm-t"><Icon name="chevron-right" class="rm-fold" />{undated.length} not scheduled</span><span class="rm-track"></span></span></summary>
+                  <ol class="rm-rows">
+                    {undated.map((it) => (
+                      <li class="rm-row" data-path={it.card.path}>
+                        <span class="rm-t"><span class="rm-dot" aria-hidden="true"></span><a href={issueFilePath(repo, it.card.path)} class="rm-title" title={it.card.title}>{it.card.title}</a></span>
+                        <span class="rm-track">
+                          <button type="button" class="btn btn-sm rm-schedule" popovertarget={pop(it)} style={`--s:${Math.max(0, Math.min(w.days - 7, (todayIn ? today : at) - w.start))};anchor-name:--rmb-${it.i}`} aria-label={`Schedule ${it.card.title}`}><Icon name="calendar" />{steer !== undefined && it.card.movable ? "Schedule" : "No dates"}</button>
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  </div>
+
+  </div>
+
+  {/* The phone's reading: an agenda by month. */}
+  <div class="rm-agenda">
+    <h2 class="sr-only">Roadmap, by month</h2>
+    {earlier.length > 0 && (
+      <details class="rm-a-earlier">
+        <summary class="small"><Icon name="chevron-right" class="rm-fold" />Earlier · {earlier.length === 1 ? "1 issue" : `${earlier.length} issues`}</summary>
+        <ol class="rm-a-list">{earlier.map((it) => <li><a href={issueFilePath(repo, it.card.path)} class="rm-title">{it.card.title}</a><span class="rm-a-d small muted">{rangeLabel(it.span!.s, it.span!.e, thisYear)}{!it.open && " · done"}</span></li>)}</ol>
+      </details>
+    )}
+    {agenda.map((m) => (
+      <section class="rm-a-month" aria-label={m.label}>
+        <h3 class="rm-a-h">{m.label}</h3>
+        <ol class="rm-a-list">
+          {m.entries.map((e) => {
+            if (e.kind === "today") return <li class="rm-a-today" aria-label={`Today, ${dayLabel(today)}`}><span>Today, {dayLabel(today)}</span></li>;
+            if (e.kind === "milestone") return <li class:list={["rm-a-mile", { "rm-mile-late": e.m.late > 0 }]}><span class="rm-diamond" aria-hidden="true"></span><a href={issueFilePath(repo, e.m.path)} class="rm-title">{e.m.title}</a><span class="rm-a-d small">{dayLabel(e.m.d, thisYear)} · {e.m.done}/{e.m.total}{e.m.late > 0 && <span class="rm-a-late"> · {pastIt(e.m.late)}</span>}</span></li>;
+            const it = e.it, sp = it.span!, k = it.card;
+            const a = Math.max(sp.s, m.first), b = Math.min(sp.e, m.last), len = m.last - m.first + 1;
+            return (
+              <li class:list={["rm-a-item", { "rm-done": !it.open }]}>
+                <a href={issueFilePath(repo, k.path)} class="rm-title"><TitleText text={k.title} /></a>
+                <span class="rm-a-d small muted">
+                  {sp.kind === "both" ? rangeLabel(sp.s, sp.e, thisYear) : sp.kind === "due" ? `Due ${dayLabel(sp.e, thisYear)}` : `Since ${dayLabel(sp.s, thisYear)}`}
+                  {(it.late !== null || k.past_due) && <span class="rm-a-late"> · {lateWord(it)}</span>}{!it.open && " · done"}
+                  {who(k).length > 0 && <> · {who(k).join(", ")}</>}
+                </span>
+                <span class="rm-a-track" aria-hidden="true"><span class:list={["rm-a-bar", { "rm-fade-in": sp.fadeIn, "rm-fade-out": sp.fadeOut, "rm-a-more": sp.e > m.last }]} style={`--a:${(a - m.first) / len};--b:${(b - m.first + 1) / len}`}></span></span>
+                <button type="button" class="btn btn-sm btn-invisible btn-icon rm-a-edit" popovertarget={pop(it)} aria-label={`Change dates: ${k.title}`} title="Change dates"><Icon name="calendar" /></button>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+    ))}
+    {unscheduled.length > 0 && (
+      <details class="rm-a-earlier">
+        <summary class="small"><Icon name="chevron-right" class="rm-fold" />Not scheduled · {unscheduled.length}</summary>
+        <ol class="rm-a-list">{unscheduled.map((it) => <li class="rm-a-item"><a href={issueFilePath(repo, it.card.path)} class="rm-title">{it.card.title}</a><button type="button" class="btn btn-sm btn-invisible btn-icon rm-a-edit" popovertarget={pop(it)} aria-label={`Set dates: ${it.card.title}`} title="Set dates"><Icon name="calendar" /></button></li>)}</ol>
+      </details>
+    )}
+  </div>
+
+  {/* Each item's dates: what drag, the keyboard and a tap all end in. A form that posts, one commit. */}
+  {groups.flatMap((g) => g.items).filter((x, i, a) => a.findIndex((y) => y.i === x.i) === i).map((it) => {
+    const k = it.card;
+    const can = steer !== undefined && k.movable;
+    const fill = it.span === null ? { start: isoOf(today), due: isoOf(today + 7) } : { start: k.start ?? "", due: k.due ?? "" };
+    return (
+      <div popover id={pop(it)} class="rm-pop" style={`position-anchor:--rmb-${it.i}`} data-path={k.path}>
+        <form method="post" action={steer?.action} class="rm-pop-in" data-dates={k.path}>
+          <input type="hidden" name="op" value="dates" />
+          <input type="hidden" name="path" value={k.path} />
+          <p class="rm-pop-h"><a href={issueFilePath(repo, k.path)}><TitleText text={k.title} /></a></p>
+          <div class="rm-pop-f">
+            <label>Start<input type="date" name="start" value={fill.start} disabled={!can} /></label>
+            <label>Due<input type="date" name="due" value={fill.due} disabled={!can} /></label>
+          </div>
+          {it.late !== null && <p class="rm-pop-note small">Ends after {it.late.by}, due {dayLabel(it.late.on, thisYear)}.</p>}
+          {can ? (
+            <div class="rm-pop-a">
+              <button class="btn btn-sm btn-primary">{it.span === null ? "Schedule" : "Save dates"}</button>
+              {it.span !== null && <button class="btn btn-sm" name="clear" value="1">Clear dates</button>}
+              <span class="rm-pop-hint small muted">One commit to {k.path.split("/").pop()}</span>
+            </div>
+          ) : <p class="small muted">{k.held !== null ? `You can't change these dates. ${k.held}` : `You can read these dates. Changing them needs write access to ${k.path}.`}</p>}
+        </form>
+      </div>
+    );
+  })}
+  <p class="sr-only" aria-live="polite" data-rm-live></p>
+  {steer !== undefined && <RoadmapDrag />}
+</section>
+
+<style>
+  .rm { --title: 22rem; --row: 36px; min-width: 0; }
+  /* At tablet widths the timeline gets most of the room; titles truncate, whole on hover. */
+  @media (max-width: 1199.98px) { .rm { --title: 14rem; } }
+  .rm-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-block-end: var(--space-2); }
+  .rm-caption { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
+  .rm-nav { display: flex; align-items: center; gap: var(--space-2); }
+  .rm-nav a[aria-current] { font-weight: var(--fw-medium); }
+  .rm-step { display: inline-flex; gap: 2px; }
+  .rm-zoom { margin: 0; }
+
+  /* One sheet: the titles stick at the left, the ruler at the top, and the timeline scrolls under both. */
+  .rm-frame { overflow: auto; max-block-size: max(28rem, calc(100dvh - 14rem)); border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overscroll-behavior-x: contain; }
+  /* More timeline past either edge: that edge fades, so a bar cut there reads as continuing. */
+  .rm-wrap { position: relative; }
+  .rm-wrap::before, .rm-wrap::after { content: ""; position: absolute; z-index: 5; inset-block: 1px; width: 40px; pointer-events: none; opacity: 0; transition: opacity .15s; }
+  .rm-wrap::after { right: 1px; border-start-end-radius: var(--radius-container); border-end-end-radius: var(--radius-container); background: linear-gradient(to left, var(--bg-canvas), transparent); }
+  .rm-wrap::before { left: calc(var(--title) + 1px); top: 65px; background: linear-gradient(to right, var(--bg-canvas), transparent); }
+  .rm-wrap[data-more~="end"]::after, .rm-wrap[data-more~="start"]::before { opacity: 1; }
+  .rm-sheet { position: relative; width: calc(var(--title) + var(--days) * var(--day)); }
+  .rm-ruler { position: sticky; top: 0; z-index: 4; display: grid; grid-template-columns: var(--title) 1fr; background: var(--bg-subtle); border-block-end: 1px solid var(--border-default); }
+  .rm-corner { position: sticky; left: 0; z-index: 2; background: var(--bg-subtle); border-inline-end: 1px solid var(--border-default); }
+  .rm-scale { position: relative; height: 64px; }
+  .rm-band { position: absolute; top: 0; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); height: 24px; border-inline-start: 1px solid var(--border-muted, var(--border-default)); font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-default); }
+  .rm-band > span { position: sticky; left: calc(var(--title) + var(--space-2)); display: inline-block; padding: 4px var(--space-2); white-space: nowrap; }
+  .rm-tick { position: absolute; top: 24px; left: calc(var(--s) * var(--day)); padding-inline-start: 4px; font-size: var(--text-xs); color: var(--fg-muted); font-variant-numeric: tabular-nums; border-inline-start: 1px solid var(--border-muted, var(--border-default)); line-height: 18px; }
+  .rm-tick-major { color: var(--fg-default); font-weight: var(--fw-medium); }
+  /* Today's tab ends at its line, so a milestone's label (which starts at its diamond) rarely meets it. */
+  .rm-today-tab { position: absolute; bottom: 2px; left: calc(var(--s) * var(--day) + var(--day) / 2 + 1px); transform: translateX(-100%); border-end-end-radius: 0; border-start-end-radius: 0; padding: 0 6px; border-radius: var(--radius-full); background: var(--bg-accent-emphasis); color: var(--fg-on-emphasis); font-size: var(--text-xs); font-weight: var(--fw-medium); line-height: 18px; }
+  .rm-mile { position: absolute; bottom: 2px; left: calc(var(--s) * var(--day) + var(--day) / 2); display: flex; align-items: center; gap: 4px; font-size: var(--text-xs); font-weight: var(--fw-medium); white-space: nowrap; line-height: 18px; color: var(--fg-default); translate: -5px 0; }
+  .rm-mile-d { color: var(--fg-muted); font-weight: var(--fw-normal, 400); }
+  .rm-mile-late .rm-mile-d { color: var(--fg-attention); }
+  .rm-diamond { display: inline-block; width: 9px; height: 9px; rotate: 45deg; background: var(--fg-default); border-radius: 1px; flex: none; }
+  .rm-mile-late .rm-diamond { background: var(--fg-attention); }
+
+  /* The lines under the rows: month starts, weeks, weekends (Month), milestones in ink, today in clay. */
+  .rm-body { position: relative; }
+  .rm-lines { position: absolute; inset: 0 0 0 var(--title); pointer-events: none; background-image: repeating-linear-gradient(to right, var(--border-muted, color-mix(in srgb, var(--border-default) 55%, transparent)) 0 1px, transparent 1px calc(7 * var(--day))); }
+  .rm-z-year .rm-lines { background-image: none; }
+  .rm-weekends { position: absolute; inset: 0; background-image: repeating-linear-gradient(to right, transparent 0 calc(5 * var(--day)), color-mix(in srgb, var(--bg-subtle) 70%, transparent) calc(5 * var(--day)) calc(7 * var(--day))); }
+  .rm-mline { position: absolute; top: 0; bottom: 0; left: calc(var(--s) * var(--day)); width: 1px; background: var(--border-default); }
+  .rm-mileline { position: absolute; top: 0; bottom: 0; left: calc(var(--s) * var(--day) + var(--day) / 2); border-inline-start: 1px dashed color-mix(in srgb, var(--fg-default) 45%, transparent); }
+  .rm-today { position: absolute; top: 0; bottom: 0; left: calc(var(--s) * var(--day) + var(--day) / 2); width: 2px; translate: -1px 0; background: var(--bg-accent-emphasis); opacity: .8; }
+
+  /* Rows: the title cell sticks at the left over the lines; the track holds the bar. */
+  .rm-rows { list-style: none; margin: 0; padding: 0; }
+  .rm-row { position: relative; display: grid; grid-template-columns: var(--title) 1fr; min-height: var(--row); }
+  .rm-t { position: sticky; left: 0; z-index: 3; display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 0 var(--space-3); background: var(--bg-canvas); border-inline-end: 1px solid var(--border-default); font-size: var(--text-sm); }
+  .rm-rows > .rm-row + .rm-row .rm-t, .rm-rows > .rm-row + .rm-row .rm-track { border-block-start: 1px solid color-mix(in srgb, var(--border-default) 50%, transparent); }
+  .rm-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; }
+  .rm-title:hover, .rm-title:focus-visible { text-decoration: underline; color: var(--fg-accent); }
+  .rm-late-w { color: var(--fg-attention); font-weight: var(--fw-medium); }
+  .rm-dot { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--fg-open); }
+  .rm-dot-done { border-color: var(--fg-done); background: var(--fg-done); color: var(--fg-on-emphasis); }
+  .rm-dot-done :global(svg) { width: 10px; height: 10px; }
+  .rm-track { position: relative; min-width: 0; }
+
+  /* Group heads: name and count, then the group's span and its milestone. */
+  /* A summary is a list item by default, whose marker line pushes the row down: a plain block here. */
+  .rm-undated > summary { display: block; list-style: none; }
+  .rm-foldbtn { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-inline-start: -4px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: inherit; cursor: pointer; }
+  .rm-foldbtn:hover { background: var(--bg-hover); }
+  .rm-foldbtn[aria-expanded="true"] :global(.rm-fold) { rotate: 90deg; }
+  .rm-gbody[hidden] { display: none; }
+  /* The site's summary chevron (components.css) would sit outside the sticky title cell: this one is inside it. */
+  .rm-undated > summary::before, .rm-a-earlier > summary::before { content: none; display: none; }
+  .rm-undated > summary::-webkit-details-marker { display: none; }
+  .rm-group + .rm-group { border-block-start: 1px solid var(--border-default); }
+  .rm-ghead .rm-row { min-height: 40px; }
+  .rm-ghead .rm-t { background: var(--bg-subtle); }
+  .rm-ghead .rm-track { background: color-mix(in srgb, var(--bg-subtle) 60%, transparent); }
+  .rm-gname { font-weight: var(--fw-semibold); color: var(--fg-default); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+  a.rm-gname:hover, a.rm-gname:focus-visible { text-decoration: underline; color: var(--fg-accent); }
+  .rm-gcount { flex: none; padding: 0 6px; border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--fg-default); }
+  :global(.rm-fold) { flex: none; color: var(--fg-muted); transition: rotate .12s; }
+  details[open] > summary :global(.rm-fold) { rotate: 90deg; }
+  .rm-gspan { position: absolute; top: 9px; height: 22px; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); border: 1px solid var(--border-control, var(--border-default)); border-radius: var(--radius-full); background: var(--bg-canvas); display: flex; align-items: center; overflow: visible; }
+  .rm-gspan-t { position: sticky; left: calc(var(--title) + var(--space-2)); padding: 0 var(--space-2); font-size: var(--text-meta); white-space: nowrap; color: var(--fg-default); }
+  .rm-gmile { position: absolute; top: 15px; left: calc(var(--s) * var(--day) + var(--day) / 2); translate: -5px 0; z-index: 1; }
+  .rm-gmile .rm-diamond { box-shadow: 0 0 0 2px var(--bg-canvas); }
+
+  /* A bar: a sheet as a card is; done recedes; late has an attention cap at its end. */
+  .rm-bar { position: absolute; top: 5px; height: 26px; left: calc(var(--s) * var(--day)); width: max(calc(var(--n) * var(--day)), 10px); display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--border-control, var(--border-default)); border-radius: var(--radius-control); background: var(--bg-canvas); box-shadow: var(--shadow-card); color: var(--fg-default); font: inherit; font-size: var(--text-meta); text-align: start; cursor: grab; overflow: clip; touch-action: pan-y; }
+  .rm-bar:hover { border-color: var(--fg-muted); }
+  .rm-bar:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 1px; }
+  /* The title stays in view when the bar starts under the titles' column (clip, not hidden, so it can stick). */
+  .rm-bar-t { position: sticky; left: calc(var(--title) + 8px); min-width: 0; max-width: var(--vis, none); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); }
+  .rm-who { margin-inline-start: auto; }
+  .rm-who { display: inline-flex; flex: none; }
+  .rm-who > :global(.mark) + :global(.mark) { margin-inline-start: -4px; }
+  .rm-done { background: var(--bg-subtle); box-shadow: none; color: var(--fg-muted); border-color: var(--border-default); }
+  .rm-late { border-color: color-mix(in srgb, var(--fg-attention) 55%, var(--border-default)); }
+  .rm-cap { position: absolute; inset-block: 0; inset-inline-end: 0; width: 4px; background: var(--bg-attention-emphasis); }
+  /* A one-date bar fades at its open end; only its fill and border do, on a layer beneath, so a title inside stays whole. */
+  .rm-bar { --bar-bg: var(--bg-canvas); --bar-bd: var(--border-control, var(--border-default)); }
+  .rm-done { --bar-bg: var(--bg-subtle); --bar-bd: var(--border-default); }
+  .rm-late { --bar-bd: color-mix(in srgb, var(--fg-attention) 55%, var(--border-default)); }
+  /* Painted first, so the positioned title, marks and cap sit over it. */
+  .rm-bar.rm-fade-in, .rm-bar.rm-fade-out, .rm-bar.rm-fade-in:hover, .rm-bar.rm-fade-out:hover { background: transparent; border-color: transparent; box-shadow: none; }
+  .rm-bar.rm-fade-in::before, .rm-bar.rm-fade-out::before { content: ""; position: absolute; inset: 0; border: 1px solid var(--bar-bd); border-radius: inherit; background: var(--bar-bg); box-shadow: var(--shadow-card); pointer-events: none; }
+  .rm-bar.rm-fade-in:hover::before, .rm-bar.rm-fade-out:hover::before { border-color: var(--fg-muted); }
+  .rm-bar.rm-fade-in { border-start-start-radius: 0; border-end-start-radius: 0; }
+  .rm-bar.rm-fade-in::before { border-inline-start-color: transparent; mask-image: linear-gradient(to right, transparent, #000 60%); }
+  .rm-bar.rm-fade-out { border-start-end-radius: 0; border-end-end-radius: 0; }
+  .rm-bar.rm-fade-out::before { border-inline-end-color: transparent; mask-image: linear-gradient(to right, #000 55%, transparent); }
+  .rm-bar .rm-who { position: relative; }
+  /* The phone's small bars fade whole. */
+  .rm-a-bar.rm-fade-in { mask-image: linear-gradient(to right, transparent, #000 60%); }
+  .rm-a-bar.rm-fade-out { mask-image: linear-gradient(to right, #000 55%, transparent); }
+  /* Running past the window: an open, fading end says it continues. */
+  .rm-cut-s { border-inline-start-color: transparent; border-start-start-radius: 0; border-end-start-radius: 0; mask-image: linear-gradient(to right, transparent, #000 48px); }
+  .rm-cut-e { border-inline-end-color: transparent; border-start-end-radius: 0; border-end-end-radius: 0; mask-image: linear-gradient(to left, transparent, #000 48px); }
+  .rm-cut-s.rm-cut-e { mask-image: linear-gradient(to right, transparent, #000 48px, #000 calc(100% - 48px), transparent); }
+  .rm-handle { position: absolute; inset-block: 0; width: 8px; cursor: ew-resize; }
+  .rm-handle-s { inset-inline-start: 0; }
+  .rm-handle-e { inset-inline-end: 0; }
+  .rm-bar:not([data-edit]) { cursor: pointer; }
+  .rm-bar:not([data-edit]) .rm-handle { display: none; }
+  .rm-landed { outline: 2px solid var(--focus-color); outline-offset: 1px; }
+  .rm-outlabel { position: absolute; top: 5px; height: 26px; display: flex; align-items: center; gap: 6px; left: calc(var(--s) * var(--day) + 6px); font-size: var(--text-meta); white-space: nowrap; color: var(--fg-muted); pointer-events: none; }
+  /* Lines (today, a milestone, weeks) pass behind an outside label's words, not through them. */
+  .rm-outlabel { z-index: 1; padding-inline: 4px; height: 20px; top: 8px; border-radius: 4px; background: var(--bg-canvas); }
+  .rm-goutlabel { top: 9px; height: 22px; font-size: var(--text-meta); color: var(--fg-default); }
+  :global(.rm-outlabel.rm-out-lifted) { visibility: hidden !important; }
+  .rm-outlabel-before { left: auto; right: calc(100% - var(--e) * var(--day) + 6px); }
+  .rm-off { position: absolute; top: 9px; display: inline-flex; align-items: center; gap: 2px; padding: 0 6px 0 2px; height: 20px; border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-xs); color: var(--fg-default); white-space: nowrap; }
+  .rm-off-before { position: sticky; left: calc(var(--title) + 4px); }
+  .rm-off-after { right: 4px; padding: 0 2px 0 6px; }
+  /* A bar out of view: a chip at that edge of the timeline (made by the script), sticky to it.
+     baseline: never shows, as the chip is alone in its track and set by its top. */
+  :global(.rm-peek) { position: sticky; top: 9px; margin-top: 9px; display: inline-block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; height: 20px; border: 0; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); font: inherit; font-size: var(--text-xs); cursor: pointer; vertical-align: top; }
+  :global(.rm-peek-before) { left: calc(var(--title) + 4px); }
+  /* At its track's far end, so sticking to the right edge brings it into view. */
+  :global(.rm-peek-after) { right: 4px; margin-inline-start: calc(100% - 16rem - 4px); width: 16rem; text-align: end; }
+  .rm-schedule { position: absolute; top: 5px; left: calc(var(--s) * var(--day)); }
+  .rm-usum { cursor: pointer; }
+  .rm-usum .rm-t { color: var(--fg-muted); font-size: var(--text-meta); border-block-start: 1px solid color-mix(in srgb, var(--border-default) 50%, transparent); }
+  .rm-usum .rm-track { border-block-start: 1px solid color-mix(in srgb, var(--border-default) 50%, transparent); }
+
+  /* While a bar moves: lifted, with its dates read out above it. */
+  /* Above its neighbors and their labels (1), under the titles column (3) it may be scrolled beneath. */
+  :global(.rm-bar.rm-lifted) { z-index: 2; cursor: grabbing; box-shadow: var(--shadow-overlay, 0 8px 24px rgba(0,0,0,.18)); outline: 2px solid var(--focus-color); outline-offset: 1px; overflow: visible; mask-image: none; }
+  :global(.rm-readout) { position: absolute; bottom: calc(100% + 6px); left: 0; padding: 2px 8px; border-radius: var(--radius-control); background: var(--fg-default); color: var(--bg-canvas); font-size: var(--text-xs); font-weight: var(--fw-medium); white-space: nowrap; pointer-events: none; }
+
+  /* The dates popover, anchored to its bar where anchor positioning is supported. */
+  .rm-pop { margin: 0; padding: 0; width: 20rem; border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-overlay); color: var(--fg-default); box-shadow: var(--shadow-overlay); position-area: bottom span-right; position-try-fallbacks: flip-block, flip-inline; margin-block-start: 6px; }
+  .rm-pop-in { display: grid; gap: var(--space-3); padding: var(--space-3); }
+  .rm-pop-h { margin: 0; font-weight: var(--fw-semibold); font-size: var(--text-sm); }
+  .rm-pop-h a { color: var(--fg-default); }
+  .rm-pop-f { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+  .rm-pop-f label { display: grid; gap: 4px; font-size: var(--text-meta); font-weight: var(--fw-medium); }
+  .rm-pop-f input { min-height: 32px; font: inherit; font-size: var(--text-sm); }
+  .rm-pop-a { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  .rm-pop-hint { flex-basis: 100%; }
+  .rm-pop-note { margin: 0; color: var(--fg-attention); }
+
+  /* The phone's agenda. */
+  .rm-agenda { display: none; }
+  @media (max-width: 719.98px) {
+    /* The agenda shows every month from this one; the window and its controls are the timeline's. */
+    .rm-frame, .rm-head { display: none; }
+    .rm-agenda { display: grid; gap: var(--space-3); }
+    /* A sheet from the bottom edge, the page dimmed behind it. */
+    .rm-pop { position: fixed; inset: auto 0 0 0; width: 100%; max-width: none; box-sizing: border-box; margin: 0; border-radius: var(--radius-container) var(--radius-container) 0 0; border-inline: 0; border-block-end: 0; padding-block-end: env(safe-area-inset-bottom); }
+    .rm-pop::backdrop { background: rgb(0 0 0 / 0.35); }
+  }
+  .rm-a-month { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: clip; }
+  .rm-a-h { margin: 0; padding: var(--space-2) var(--space-3); background: var(--bg-subtle); border-block-end: 1px solid var(--border-default); font-size: var(--text-sm); font-weight: var(--fw-semibold); }
+  .rm-a-list { list-style: none; margin: 0; padding: 0; }
+  .rm-a-list > li + li { border-block-start: 1px solid color-mix(in srgb, var(--border-default) 60%, transparent); }
+  .rm-a-item { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "t e" "d e" "k e"; column-gap: var(--space-2); padding: var(--space-2) var(--space-3); }
+  .rm-a-item .rm-title { grid-area: t; white-space: normal; }
+  .rm-a-d { grid-area: d; }
+  .rm-a-track { grid-area: k; position: relative; height: 6px; margin-block-start: 6px; border-radius: 3px; background: color-mix(in srgb, var(--border-default) 45%, transparent); }
+  .rm-a-bar { position: absolute; inset-block: 0; left: calc(var(--a) * 100%); width: max(calc((var(--b) - var(--a)) * 100%), 6px); border-radius: 3px; background: var(--fg-muted); }
+  .rm-a-item:not(.rm-done) .rm-a-bar { background: var(--fg-default); }
+  .rm-a-more { border-start-end-radius: 0; border-end-end-radius: 0; }
+  .rm-a-edit { grid-area: e; align-self: center; }
+  .rm-a-late { color: var(--fg-attention); font-weight: var(--fw-medium); }
+  .rm-a-today { display: flex; align-items: center; gap: var(--space-2); padding: 2px var(--space-3); font-size: var(--text-xs); font-weight: var(--fw-medium); color: var(--fg-accent); }
+  .rm-a-today::after { content: ""; flex: 1; height: 2px; background: var(--bg-accent-emphasis); opacity: .8; }
+  .rm-a-mile { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--space-2); padding: var(--space-2) var(--space-3); background: var(--bg-subtle); }
+  .rm-a-mile .rm-title { font-weight: var(--fw-semibold); }
+  .rm-a-mile .rm-a-d { flex-basis: 100%; padding-inline-start: 17px; color: var(--fg-muted); }
+  .rm-a-earlier > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--space-1); color: var(--fg-muted); padding: var(--space-1) 0; }
+  .rm-a-earlier > summary::-webkit-details-marker { display: none; }
+  .rm-a-earlier > .rm-a-list { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); }
+  .rm-a-earlier > .rm-a-list > li { display: grid; padding: var(--space-2) var(--space-3); }
+  .rm-a-earlier .rm-a-item { grid-template-areas: "t e"; }
+</style>
+<script>
+  // A group's fold.
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-rm-fold]")) {
+    b.addEventListener("click", () => {
+      const body = document.getElementById(b.getAttribute("aria-controls") ?? "");
+      const open = b.getAttribute("aria-expanded") !== "true";
+      b.setAttribute("aria-expanded", String(open));
+      if (body) body.hidden = !open;
+    });
+  }
+  // Open with the window's date a fifth of the way into the visible timeline.
+  for (const rm of document.querySelectorAll<HTMLElement>("[data-rm]")) {
+    const frame = rm.querySelector<HTMLElement>("[data-rm-frame]");
+    if (frame === null) continue;
+    const px = Number(rm.dataset.px), at = Number(rm.dataset.at);
+    // After layout, and again once the page has loaded: WebKit lays the sheet out late and keeps 0.
+    let moved = false;
+    frame.addEventListener("scroll", () => { moved = true; }, { once: true, passive: true });
+    const place = () => {
+      const title = rm.querySelector<HTMLElement>(".rm-corner")?.offsetWidth ?? 0;
+      frame.scrollLeft = Math.max(0, at * px - (frame.clientWidth - title) / 5);
+      moved = false;
+    };
+    requestAnimationFrame(() => {
+      place();
+      // Back from a save: the bar that moved has focus, as a card does after a move.
+      rm.querySelector<HTMLElement>(".rm-landed")?.focus({ preventScroll: true });
+    });
+    // A bar scrolled wholly out of view leaves a chip at that edge of its row, which scrolls it back.
+    const corner = rm.querySelector<HTMLElement>(".rm-corner");
+    let queued = false;
+    const wrap = rm.querySelector<HTMLElement>("[data-rm-wrap]");
+    const shown = rm.querySelector<HTMLElement>("[data-rm-shown]");
+    const start = Date.parse(`${rm.dataset.start}T00:00:00Z`);
+    const peek = () => {
+      queued = false;
+      if (wrap) wrap.dataset.more = [frame.scrollLeft > 2 ? "start" : "", frame.scrollLeft + frame.clientWidth < frame.scrollWidth - 2 ? "end" : ""].join(" ").trim();
+      const left = frame.getBoundingClientRect().left + (corner?.offsetWidth ?? 0);
+      const right = frame.getBoundingClientRect().right;
+      // A month or year mostly scrolled under the titles keeps its name only while the name fits what's left of it.
+      for (const label of rm.querySelectorAll<HTMLElement>(".rm-band > span")) {
+        const band = label.parentElement!.getBoundingClientRect();
+        label.style.visibility = band.left < left && band.right - left < label.offsetWidth ? "hidden" : "";
+      }
+      // Labels that start under the titles would show only their tail ("dpoint"); the bar's chip says it instead.
+      for (const label of rm.querySelectorAll<HTMLElement>(".rm-mile-t, .rm-outlabel, .rm-tick")) {
+        label.style.visibility = "";
+        if (label.getBoundingClientRect().left < left) label.style.visibility = "hidden";
+      }
+      // The caption names the days on screen, not the window loaded around them; quietly, as the ruler does.
+      if (shown !== null) {
+        const day = (n: number) => new Date(start + Math.floor(n) * 864e5);
+        const first = day(frame.scrollLeft / px);
+        const last = day((frame.scrollLeft + frame.clientWidth - (corner?.offsetWidth ?? 0)) / px - 0.5);
+        const fmt = (d: Date, year: boolean) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
+        const same = first.getUTCFullYear() === last.getUTCFullYear();
+        shown.textContent = `${fmt(first, !same)} – ${fmt(last, true)}`;
+      }
+      // Bars, and a goal's own span, get a chip naming them once they're out of view.
+      for (const bar of rm.querySelectorAll<HTMLElement>(".rm-bar, .rm-gspan")) {
+        const track = bar.parentElement!;
+        let chip = track.querySelector<HTMLButtonElement>(":scope > .rm-peek");
+        const r = bar.getBoundingClientRect();
+        // Partly under the titles' column: its title fits what's visible, beside what follows it in the bar
+        // (its words, whose marks), with an ellipsis only when those really leave too little room.
+        if (r.left < left && r.right > left) {
+          const t = bar.querySelector<HTMLElement>(".rm-bar-t");
+          let room = r.right - left - 8 - 9; // the title's sticky inset, and the bar's end padding and border
+          for (const c of bar.children) if (c !== t && c instanceof HTMLElement && getComputedStyle(c).position !== "absolute") room -= c.offsetWidth + 6;
+          bar.style.setProperty("--vis", `${Math.max(0, Math.floor(room))}px`);
+        } else bar.style.removeProperty("--vis");
+        // A sliver too thin to name counts as gone.
+        const side = r.right < left + 40 ? "before" : r.left > right - 4 ? "after" : null;
+        if (side === null) { chip?.remove(); continue; }
+        if (chip === null) {
+          chip = document.createElement("button");
+          chip.type = "button";
+          chip.tabIndex = -1; // the bar itself is in the tab order; this is a pointer's shortcut
+          chip.addEventListener("click", () => bar.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }));
+          track.append(chip);
+        }
+        chip.className = `rm-peek rm-peek-${side}`;
+        chip.textContent = side === "before" ? `‹ ${bar.dataset.title}` : `${bar.dataset.title} ›`;
+      }
+    };
+    frame.addEventListener("scroll", () => { if (!queued) { queued = true; requestAnimationFrame(peek); } }, { passive: true });
+    requestAnimationFrame(() => requestAnimationFrame(peek));
+    addEventListener("load", () => requestAnimationFrame(peek), { once: true });
+    addEventListener("resize", () => { if (!queued) { queued = true; requestAnimationFrame(peek); } }, { passive: true });
+    addEventListener("load", () => { if (!moved || frame.scrollLeft === 0) requestAnimationFrame(place); }, { once: true });
+  }
+</script>

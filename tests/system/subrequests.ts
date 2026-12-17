@@ -35,33 +35,48 @@ interface Route {
 
 /** What a Worker's invocations are held to. */
 interface Table {
-  /** Its routes, every Domain's and its service scope's; empty when it has no table. */
-  readonly routes: readonly Route[];
+  /** Its routes, a list for each Domain and one for its service scope; empty when it has no table. */
+  readonly routes: readonly (readonly Route[])[];
   /** An alarm's bound, when its Domains declare one. */
   readonly alarm?: number | undefined;
 }
 
 /** Each Worker's table, from its own src/routes.ts. */
 const TABLES: Readonly<Record<Role, Table>> = {
-  web: { routes: Web.WEB_ROUTES },
-  api: { routes: Api.API_ROUTES },
-  mcp: { routes: [...Mcp.MCP_ROUTES, ...Mcp.SESSION_ROUTES] },
+  web: { routes: [Web.WEB_ROUTES] },
+  api: { routes: [Api.API_ROUTES] },
+  mcp: { routes: [Mcp.MCP_ROUTES, Mcp.SESSION_ROUTES] },
   auth: {
     routes: [
-      ...Auth.ACCOUNT_ROUTES,
-      ...Auth.PUBLIC_ROUTES,
-      ...Auth.SERVICE_ROUTES,
+      Auth.ACCOUNT_ROUTES,
+      [
+        // Each sheds first, by the limiter its row names: a call beside those its bound counts.
+        ...Auth.PUBLIC_ROUTES.map((r) => ({
+          method: r.method,
+          path: r.path,
+          subrequests: r.subrequests + 1,
+        })),
+        ...Auth.SERVICE_ROUTES,
+      ],
     ],
   },
-  git: { routes: Git.ROUTES },
+  git: { routes: [Git.ROUTES] },
   repo: {
     routes: [
-      ...Object.values(Repo.OBJECT_ROUTES).flat(),
-      ...Repo.SERVICE_ROUTES,
+      ...Object.values(Repo.OBJECT_ROUTES),
+      // The beacon's own invocation has its route's path too, and the trace doesn't name the
+      // entrypoint: both are held to the larger bound, the entrypoint's on a miss.
+      Repo.SERVICE_ROUTES.map((r) => ({
+        method: r.method,
+        path: r.path,
+        subrequests: r.path.startsWith("/-/vis/")
+          ? Repo.BEACON_SUBREQUESTS
+          : r.subrequests,
+      })),
     ],
     alarm: Math.max(...Object.values(Repo.ALARM_BUDGETS)),
   },
-  engine: { routes: Engine.ENGINE_ROUTES },
+  engine: { routes: [Engine.ENGINE_ROUTES] },
   hooks: { routes: [] },
 };
 
@@ -74,8 +89,39 @@ export interface Invocation {
   /** Its request's URL, for a fetch. */
   readonly url: string | null;
   readonly subrequests: number;
-  /** The subrequests' span names, in order, for a report. */
+  /**
+   * The subrequests' span names, in order, for a report; a Durable Object call's with `@` and the
+   * start of its object's id, so two calls can be told apart (the trace doesn't name the class).
+   */
   readonly calls: readonly string[];
+  /** When it started, and ended (null while running), in the trace's ms. */
+  readonly start: number;
+  readonly end: number | null;
+}
+
+/**
+ * Routes whose count may include calls the trace mis-parents, while the attribution can't yet tell
+ * them apart, by route (`<role> <METHOD> <path>`). Within one Durable Object, workerd parents a call
+ * its running alarm makes under a request the object took meanwhile, so a request that overlaps an
+ * alarm can look over its bound with calls that aren't its own. Such a request is waived only when
+ * an alarm of its Worker ran during it; otherwise it's held to its bound as any other. Each waiver
+ * names its cause and owner, and goes once the count credits each call to the invocation that
+ * started it.
+ */
+const WAIVERS: Readonly<Record<string, { cause: string; owner: string }>> = {
+  "repo POST /pulls/:number(\\d+)/reviews": {
+    cause:
+      "the Repo's alarm delivering what opening the pull request recorded, while the review waits for its line comments' hunks; the review itself makes at most 4 calls, one after another (can(), a fork head's loan, the engine, the teams it mentions)",
+    owner: "plat-record",
+  },
+};
+
+/** A request over its bound that a waiver covers, with an alarm of its Worker running during it. */
+export interface Waived {
+  readonly invocation: Invocation;
+  readonly bound: number;
+  readonly cause: string;
+  readonly owner: string;
 }
 
 /** An invocation over its bound, or one no table covers. */
@@ -90,6 +136,8 @@ export interface Excess {
 export interface Count {
   readonly invocations: readonly Invocation[];
   readonly over: readonly Excess[];
+  /** Requests over their bound that a waiver covers (see WAIVERS), reported, not failed. */
+  readonly waived: readonly Waived[];
   /** Fetches no route of their Worker's table matched (the table is missing a route). */
   readonly unrouted: readonly Invocation[];
   /** Each Worker's routes no invocation reached, `<role> <METHOD> <path>`. */
@@ -99,34 +147,45 @@ export interface Count {
 const SQL = `
 SELECT i.span_id AS id, i.service AS worker, i.name AS name,
        json_extract(i.attributes, '$."url.full"') AS url,
-       (SELECT group_concat(c.name, ' ') FROM spans c
+       i.start_ms AS start, i.duration_ms AS duration,
+       (SELECT group_concat(c.name || coalesce('@' ||
+                 substr(json_extract(c.attributes, '$.objectId'), 1, 12), ''), ' ') FROM spans c
          WHERE c.trace_id = i.trace_id AND c.parent_id = i.span_id
            AND c.name NOT LIKE 'durable_object_storage%') AS calls
 FROM spans i
 WHERE json_extract(i.attributes, '$."faas.trigger"') IS NOT NULL
 ORDER BY i.start_ms`;
 
-/** A route's path as a pattern: `:name` (or `:name(\d+)`) a segment, a trailing `*` the rest. */
+/** A route's path as a pattern: `:name` (or `:name(\d+)`) a segment, a trailing `*` (or `*name`) the rest. */
 function pathPattern(path: string): RegExp {
   const body = path
     .replace(/\./g, "\\.")
-    .replace(/:[A-Za-z]+\(\\d\+\)/g, "\\d+")
-    .replace(/:[A-Za-z]+/g, "[^/]+")
-    .replace(/\*$/, ".*");
+    .replace(/:\w+\(\\d\+\)/g, "\\d+")
+    .replace(/:\w+/g, "[^/]+")
+    .replace(/\*\w*$/, ".*");
   return new RegExp("^" + body + "$");
 }
 
 const roleOf = (worker: string): Role | undefined =>
   WORKERS.find((w) => worker === "githost-" + w.role)?.role;
 
+/** How many of a route's segments are literal. */
+const literals = (path: string): number =>
+  path.split("/").filter((s) => s !== "" && !/^[:*]/.test(s)).length;
+
 /**
- * The routes of `table` an invocation's method and path match: the exact ones when any match, so a
- * catch-all (web's pages, `/*`) holds only what no other route takes.
+ * The routes of `table` an invocation's method and path match: in each list the one with the most
+ * literal segments, as the Workers' own matchers choose (so `/signin/out` isn't held to
+ * `/signin/:provider`'s bound), and a catch-all (web's pages, `/*`) only where no other route is.
  */
 function matching(table: Table, method: string, path: string): Route[] {
-  const all = table.routes.filter(
-    (r) => r.method === method && pathPattern(r.path).test(path),
-  );
+  const all = table.routes.flatMap((list) => {
+    const taken = list.filter(
+      (r) => r.method === method && pathPattern(r.path).test(path),
+    );
+    const most = Math.max(...taken.map((r) => literals(r.path)));
+    return taken.filter((r) => literals(r.path) === most);
+  });
   const exact = all.filter((r) => !r.path.endsWith("*"));
   return exact.length > 0 ? exact : all;
 }
@@ -152,8 +211,21 @@ export async function countSubrequests(base: string): Promise<Count> {
       url: r.url,
       subrequests: calls.length,
       calls,
+      start: r.start,
+      end: r.duration === null ? null : r.start + r.duration,
     };
   });
+  const alarms = invocations.filter((i) => i.name === "alarm");
+  /** Whether an alarm of `inv`'s Worker ran at some point while `inv` did. */
+  const alarmDuring = (inv: Invocation): boolean =>
+    alarms.some(
+      (a) =>
+        a !== inv &&
+        a.worker === inv.worker &&
+        a.start <= (inv.end ?? Infinity) &&
+        inv.start <= (a.end ?? Infinity),
+    );
+  const waived: Waived[] = [];
   const over: Excess[] = [];
   const unrouted: Invocation[] = [];
   const reached = new Set<Route>();
@@ -178,13 +250,38 @@ export async function countSubrequests(base: string): Promise<Count> {
       bound = table.alarm;
       by = `${role}'s alarm budget`;
     }
-    if (inv.subrequests > bound) over.push({ invocation: inv, bound, by });
+    if (inv.subrequests > bound) {
+      const waiver = WAIVERS[`${role} ${by}`];
+      if (waiver !== undefined && alarmDuring(inv))
+        waived.push({ invocation: inv, bound, ...waiver });
+      else over.push({ invocation: inv, bound, by });
+    }
   }
   const unreached: string[] = [];
   for (const [role, table] of Object.entries(TABLES))
-    for (const r of table.routes)
+    for (const r of table.routes.flat())
       if (!reached.has(r)) unreached.push(`${role} ${r.method} ${r.path}`);
-  return { invocations, over, unrouted, unreached };
+  return { invocations, over, waived, unrouted, unreached };
+}
+
+/**
+ * Wait until no alarm has run for half a second on the counting serve at `base`, or ten seconds. A
+ * test that writes just after a push (whose CI dispatch an alarm sends) waits first, so the trace
+ * doesn't count the alarm's calls against its request (see WAIVERS) and the bound stays strict.
+ */
+export async function alarmsQuiet(base: string): Promise<void> {
+  const end = Date.now() + 10_000;
+  while (Date.now() < end) {
+    const { invocations } = await countSubrequests(base);
+    const since = Date.now() - 500;
+    if (
+      !invocations.some(
+        (i) => i.name === "alarm" && (i.end === null || i.end > since),
+      )
+    )
+      return;
+    await new Promise((r) => setTimeout(r, 200));
+  }
 }
 
 /** Rows of the collector's answer: `{result: {columns, rows}}`. */
@@ -193,6 +290,8 @@ function rowsOf(body: unknown):
       worker: string;
       name: string;
       url: string | null;
+      start: number;
+      duration: number | null;
       calls: string | null;
     }[]
   | undefined {
@@ -211,6 +310,7 @@ function rowsOf(body: unknown):
   if (!Array.isArray(columns) || !Array.isArray(rows)) return undefined;
   const at = (name: string): number => columns.indexOf(name);
   const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+  const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
   return rows.flatMap((row: unknown) => {
     if (!Array.isArray(row)) return [];
     const worker = str(row[at("worker")]);
@@ -221,6 +321,8 @@ function rowsOf(body: unknown):
         worker,
         name,
         url: str(row[at("url")]),
+        start: num(row[at("start")]) ?? 0,
+        duration: num(row[at("duration")]),
         calls: str(row[at("calls")]),
       },
     ];
@@ -248,6 +350,10 @@ export function summarizeCount(c: Count): string[] {
   }
   return [
     ...[...most].map(([k, n]) => `${k}: ${String(n)}`),
+    ...c.waived.map(
+      (w) =>
+        `waived (${w.owner}): ${w.invocation.worker} ${w.invocation.name} ${w.invocation.url ?? ""}: ${String(w.invocation.subrequests)} (${w.invocation.calls.join(", ")}), bound ${String(w.bound)}: ${w.cause}`,
+    ),
     `${String(c.unreached.length)} routes not reached`,
   ];
 }

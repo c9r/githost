@@ -2,18 +2,27 @@
 // caller checks every aspect's routes share. A check reads who is asking from the opened claims,
 // never from a field of the request; authority (an administrator, an owner) is read from rows: this
 // Account's, or the caller's own Account's, asked by auth.
-import { MAX_CLAIMS_CHAIN, type Principal } from "@githost/lib/claims";
+import {
+  MAX_CLAIMS_CHAIN,
+  type Principal,
+  type Token as ClaimsToken,
+} from "@githost/lib/claims";
 import { reads } from "@githost/directory/d1";
 import { setSiteAdmin } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
+import type * as Audit from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as AuditActs from "../audit/audit-acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
+import { signInRequired } from "../route-guard.ts";
 import { signService } from "../sign.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as SignInD1 from "../signin/signin-d1.ts";
 import type * as Account from "./account.ts";
 import * as Agents from "../agents/agents.ts";
+import * as Budget from "../budget/budget.ts";
 import * as AccountClient from "./account-client.ts";
 import * as AccountSql from "./account-sql.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
@@ -47,7 +56,7 @@ function isId(value: unknown): value is number {
 }
 
 /** A request's JSON body, as unknown: 400 when it doesn't parse. */
-async function readJson(request: Request): Promise<unknown> {
+async function readJson(request: Request | Response): Promise<unknown> {
   try {
     return await request.json();
   } catch {
@@ -112,8 +121,7 @@ function isPersonOwner(access: Account.ContextAccess): boolean {
  * that settles nearer never pays for it.
  */
 async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
-  const { context } = access;
-  const { entity } = context;
+  const { entity } = access.context;
   const principal = principalOf(access);
   if (
     entity.type !== "Bot" ||
@@ -122,19 +130,58 @@ async function isOrgOwner(access: Account.ContextAccess): Promise<boolean> {
     principal.id === entity.ownerId
   )
     return false;
+  return (await orgStandingOf(access, entity.ownerId, principal.id)).owner;
+}
+
+/** What `id` is in the organization `orgId` now: its Tenant says (1 call). */
+async function orgStandingOf(
+  access: Account.ContextAccess,
+  orgId: number,
+  id: number,
+): Promise<{ readonly owner: boolean; readonly member: boolean }> {
+  const { context } = access;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "members",
     aud: ["repo"],
-    acting: { for: principal.id },
+    acting: { for: id },
     rid: access.rid,
   });
   const which = await TenantClient.membersWhich(
     { TenantDomain: context.env.TenantDomain, token },
-    { tenantId: entity.ownerId },
-    { ids: [principal.id] },
+    { tenantId: orgId },
+    { ids: [id] },
   );
-  return which.owners.includes(principal.id);
+  return {
+    owner: which.owners.includes(id),
+    member: which.members.includes(id),
+  };
+}
+
+/** Which of `ids` own organization `orgId`, and which are its members, in one call to its Tenant. */
+async function orgStandingsOf(
+  access: Account.ContextAccess,
+  orgId: number,
+  ids: readonly number[],
+): Promise<{
+  readonly owners: ReadonlySet<number>;
+  readonly members: ReadonlySet<number>;
+}> {
+  if (ids.length === 0) return { owners: new Set(), members: new Set() };
+  const { context } = access;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: context.entity.accountId },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: orgId },
+    { ids: [...ids] },
+  );
+  return { owners: new Set(which.owners), members: new Set(which.members) };
 }
 
 /**
@@ -149,8 +196,7 @@ async function isChainMember(
   access: Account.ContextAccess,
   chain: readonly number[],
 ): Promise<boolean> {
-  const { context } = access;
-  const { entity } = context;
+  const { entity } = access.context;
   const principal = principalOf(access);
   if (
     entity.type !== "Bot" ||
@@ -160,19 +206,7 @@ async function isChainMember(
     return false;
   if (principal.kind === "agent" || principal.id === entity.ownerId)
     return true;
-  const token = await signService({
-    keys: context.env.SERVICE_KEYS,
-    purpose: "members",
-    aud: ["repo"],
-    acting: { for: principal.id },
-    rid: access.rid,
-  });
-  const which = await TenantClient.membersWhich(
-    { TenantDomain: context.env.TenantDomain, token },
-    { tenantId: entity.ownerId },
-    { ids: [principal.id] },
-  );
-  return which.members.includes(principal.id);
+  return (await orgStandingOf(access, entity.ownerId, principal.id)).member;
 }
 
 /**
@@ -185,21 +219,52 @@ async function isSiteAdmin(access: Account.ContextAccess): Promise<boolean> {
   // An administrator's authority goes only with a full credential: a fine-grained token of theirs
   // is as narrow as it says, never an administrator's (rev-authority A1b).
   if (principal.token !== null) return false;
+  return await isSiteAdminId(access, principal.id);
+}
+
+/** Whether account `id` is a site administrator: this one's row, else one call to theirs. */
+async function isSiteAdminId(
+  access: Account.ContextAccess,
+  id: number,
+): Promise<boolean> {
   const { context } = access;
-  if (principal.id === context.entity.accountId)
-    return context.entity.siteAdmin;
+  if (id === context.entity.accountId) return context.entity.siteAdmin;
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
     purpose: "site-admin",
     aud: ["auth"],
-    acting: { for: principal.id },
+    acting: { for: id },
     rid: access.rid,
   });
   const answer = await AccountClient.getSiteAdmin(
     { AccountDomain: context.env.AccountDomain, token },
-    { accountId: principal.id },
+    { accountId: id },
   );
   return answer.siteAdmin;
+}
+
+/**
+ * Is the caller a site administrator, for a read: as isSiteAdmin, or api's S(api, instance-export)
+ * acting `for` an administrator's id: a purpose of its own, so no other S(api, admin) api mints for
+ * an id (on any credential, a fine-grained token's included) ever opens these reads (rev-auth; A1b). That claim carries no seal of theirs: api sends it for the instance's
+ * scheduled backup, which holds no credential (api's admin/instance-export.ts), and for its reads
+ * alone. The id is held to the same test as a person's (their Account's row, 1), never taken on
+ * api's word. Only GET /, /rate, /grant and /plan/usage ask this, the reads whose rows take that
+ * claim; a write asks isSiteAdmin, which never counts it.
+ */
+async function isSiteAdminReading(
+  access: Account.ContextAccess,
+): Promise<boolean> {
+  const { caller } = access;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.iss !== "api" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.purpose !== "instance-export" ||
+    caller.opened.claims.acting.kind !== "for"
+  )
+    return await isSiteAdmin(access);
+  return await isSiteAdminId(access, caller.opened.claims.acting.id);
 }
 
 /** The caller is this account itself: 403 otherwise. */
@@ -243,6 +308,46 @@ function requireFullCredential(access: Account.ContextAccess): void {
 }
 
 /**
+ * A session the person signed in to themselves: what a person's personal token is made from, so
+ * revoking a leaked token ends every credential it could have made in their name. Never a token, a
+ * session a token opened, or a connector. 403 otherwise.
+ */
+function requireSignedIn(access: Account.ContextAccess): void {
+  const principal = principalOf(access);
+  if (
+    principal === undefined ||
+    principal.kind !== "user" ||
+    principal.credential.kind !== "signed-in"
+  )
+    throw signInRequired(
+      "A personal token is made by its person, signed in: go to Settings → Tokens.",
+    );
+}
+
+/**
+ * The caller's fine-grained token for managing `orgId`'s agents (its "agents: write"), or undefined
+ * for a full credential, whose own checks follow. Any other fine-grained token is 403: no other
+ * permission manages an agent. A person's only: an agent or a connector never uses it, whatever its
+ * seal says. That the person still owns the organization is the caller's to check, live.
+ */
+function agentsTokenOf(
+  access: Account.ContextAccess,
+  orgId: number,
+): ClaimsToken | undefined {
+  const principal = principalOf(access);
+  if (principal === undefined || principal.token === null) return undefined;
+  if (principal.kind !== "user" || principal.token.agentsOrg === null)
+    requireFullCredential(access);
+  if (principal.token.agentsOrg !== orgId)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "This token manages another organization's agents",
+    });
+  return principal.token;
+}
+
+/**
  * Self, its person owner, an owner of the organization that owns it (1), or a site administrator
  * (1): 403 otherwise.
  */
@@ -271,10 +376,16 @@ function publicView(entity: Account.Val): Account.PublicView {
   };
 }
 
-/** A profile change: 422 on a field that isn't a string within its bound. */
+/**
+ * A profile change: 422 on a field that isn't a string within its bound. Each is kept trimmed: a
+ * space typed at either end isn't part of the name or the bio.
+ */
 function parseProfileChange(body: unknown): Account.ProfileChange {
   if (!isRecord(body)) throw invalid("Expected an object");
-  const { name, bio } = body;
+  const name =
+    typeof body["name"] === "string" ? body["name"].trim() : body["name"];
+  const bio =
+    typeof body["bio"] === "string" ? body["bio"].trim() : body["bio"];
   if (
     name !== undefined &&
     (typeof name !== "string" || name.length > MAX_NAME)
@@ -296,6 +407,25 @@ function parseAgentGrant(value: unknown): Agents.Grant {
   if (grant.expiresAt !== null && grant.expiresAt <= Date.now())
     throw invalid("grant.expiresAt: in the future");
   return grant;
+}
+
+/** The budget an agent starts with: none, or an amount a fund would take. */
+function parseStartingBudget(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value > 0 &&
+    value <= Budget.MAX_AMOUNT
+  )
+    return value;
+  throw invalid("budget: micro-dollars, more than 0, or null");
+}
+
+/** Whose budget an agent's maker spends from; absent: a person made it. */
+function parseBudgetId(value: unknown): number | undefined {
+  if (value === undefined || isId(value)) return value;
+  throw invalid("budgetId: the agent whose budget its maker spends from");
 }
 
 /** An agent's creator and chain: the creator first in a chain of distinct ids, within the seal's cap. */
@@ -324,7 +454,8 @@ function parseLineage(
 
 function parseCreateBody(body: unknown): Account.CreateBody {
   if (!isRecord(body)) throw invalid("Expected an object");
-  const { accountId, login, type, name, ownerId, firstOwner, grant } = body;
+  const { accountId, login, type, name, ownerId, firstOwner, grant, bio } =
+    body;
   const { creatorId, chain } = body;
   if (!isId(accountId)) throw invalid("accountId: a positive integer");
   // The directory claimed the login first (its rules); this is the shape check a forged body meets.
@@ -340,21 +471,24 @@ function parseCreateBody(body: unknown): Account.CreateBody {
     throw invalid("login");
   if (typeof name !== "string" || name.length > MAX_NAME)
     throw invalid("name: a string of at most " + MAX_NAME);
+  if (bio !== undefined && (typeof bio !== "string" || bio.length > MAX_BIO))
+    throw invalid("bio: a string of at most " + MAX_BIO);
+  if (bio !== undefined && type === "Bot") throw invalid("bio: not an agent's");
   switch (type) {
     case "User":
       if (ownerId !== undefined || firstOwner !== undefined)
         throw invalid("a person has no owner");
       if (grant !== undefined || creatorId !== undefined || chain !== undefined)
         throw invalid("grant, creatorId, chain: agents only");
-      return { accountId, login, type, name };
+      return { accountId, login, type, name, bio };
     case "Organization":
-      // The acceptance org (directory id 1) is the one organization with no owner.
-      if (!(isId(firstOwner) || (firstOwner === null && accountId === 1)))
+      // No owner: the acceptance org (directory id 1), or a site administrator's (auth checked).
+      if (!(isId(firstOwner) || firstOwner === null))
         throw invalid("firstOwner: the person creating the organization");
       if (ownerId !== undefined) throw invalid("ownerId: agents only");
       if (grant !== undefined || creatorId !== undefined || chain !== undefined)
         throw invalid("grant, creatorId, chain: agents only");
-      return { accountId, login, type, name, firstOwner };
+      return { accountId, login, type, name, bio, firstOwner };
     case "Bot":
       if (!isId(ownerId)) throw invalid("ownerId: an agent's owner, by id");
       if (firstOwner !== undefined)
@@ -367,6 +501,7 @@ function parseCreateBody(body: unknown): Account.CreateBody {
         ownerId,
         grant: grant === null ? null : parseAgentGrant(grant),
         ...parseLineage(creatorId, chain),
+        budget: parseStartingBudget(body["budget"]),
       };
     default:
       throw invalid("type: User, Organization or Bot");
@@ -409,7 +544,7 @@ async function constructExternal(
           tenantId: body.accountId,
           kind: body.type,
           firstOwner: body.type === "Organization" ? body.firstOwner : null,
-          // The built-in org (accountId 1, `acceptance`) is the only one nobody founded.
+          // Nobody founded it: the built-in org (`acceptance`), or a site administrator's.
           ...(body.type === "Organization" && body.firstOwner === null
             ? { ownerless: true }
             : {}),
@@ -435,7 +570,7 @@ function newAccount(body: Account.CreateBody, now: number): Account.Val {
     login: body.login,
     name: body.name,
     siteAdmin: false,
-    bio: "",
+    bio: body.type === "Bot" ? "" : (body.bio ?? ""),
     createdAt: now,
     revokedAt: null,
     retiredAt: null,
@@ -517,11 +652,17 @@ function endAccount(
   context: Account.Context,
   end: { readonly revokedAt: number } | { readonly retiredAt: number },
   now: number,
+  actor: Audit.Actor,
 ): Account.Val {
-  return context.storage.transactionSync(() => endAccountIn(context, end, now));
+  return AuditActs.act(context, { actor, now }, () =>
+    endAccountIn(context, end, now),
+  );
 }
 
-/** endAccount's writes, in the caller's transaction (one that also queues what the end owes). */
+/**
+ * endAccount's writes, in the caller's transaction (one that also queues what the end owes), which
+ * runs an audit act: the account's and its tokens' entries need one.
+ */
 function endAccountIn(
   context: Account.Context,
   end: { readonly revokedAt: number } | { readonly retiredAt: number },
@@ -529,11 +670,37 @@ function endAccountIn(
 ): Account.Val {
   CredentialSql.revokeAll(context.sql, context.entity.accountId, now);
   ConnectorSql.revokeAll(context.sql, now);
-  context.entity = AccountSql.update(context.sql, {
-    accountId: context.entity.accountId,
-    ...end,
-  });
+  context.entity = recordEnd(
+    context,
+    AccountSql.update(context.sql, {
+      accountId: context.entity.accountId,
+      ...end,
+    }),
+  );
   return context.entity;
+}
+
+/**
+ * The audit log's entry for an account revoked, retired or restored, under the act in force (which
+ * the change fails without): when it ended, before and after. What becomes `context.entity`.
+ */
+function recordEnd(context: Account.Context, next: Account.Val): Account.Val {
+  const was = context.entity;
+  const ends = (v: Account.Val) => ({
+    revokedAt: v.revokedAt,
+    retiredAt: v.retiredAt,
+  });
+  // An agent's end is an "agent" entry on it, with the rest of its life; a person's is the account's.
+  const id = was.accountId;
+  const agent = was.type === "Bot";
+  AuditSql.entry(context.sql, {
+    what: agent ? "agent" : "account",
+    who: { kind: "account", id },
+    on: { kind: agent ? "agent" : "account", id },
+    before: ends(was),
+    after: ends(next),
+  });
+  return next;
 }
 
 /** PUT /site-admin's body. */
@@ -604,6 +771,7 @@ async function putSiteAdmin(
 }
 
 export {
+  recordEnd,
   isChainMember,
   requireFullCredential,
   requireNotSession,
@@ -611,10 +779,14 @@ export {
   endAccount,
   endAccountIn,
   isOrgOwner,
+  orgStandingOf,
+  orgStandingsOf,
   isPersonOwner,
+  isId,
   isRecord,
   isSelf,
   isSiteAdmin,
+  isSiteAdminReading,
   json,
   newAccount,
   parseCreateBody,
@@ -624,6 +796,8 @@ export {
   readJson,
   requireProfileEditor,
   requireSelf,
+  requireSignedIn,
+  agentsTokenOf,
   requireSelfOwnerOrAdmin,
   setProfile,
   parseSiteAdminBody,

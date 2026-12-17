@@ -88,3 +88,40 @@ export function invitationShape(s: InvitationShaping, v: InvitationFacts) {
     html_url: repository.html_url + "/invitations",
   };
 }
+
+/**
+ * GitHub's organization invitation (`GET /orgs/:org/invitations`): `role` `admin` for an owner's,
+ * `direct_member` for a member's, and ours, `expires_at`. Invitations go to accounts here, never to
+ * an email address, so `email` is null and `login` the invitee's.
+ */
+export function orgInvitationShape(
+  origin: string,
+  org: { readonly id: number; readonly login: string },
+  v: InvitationFacts,
+  invitee: Account,
+  inviter: Account,
+) {
+  const id = invitationId(v.tenantId, v.inviteId);
+  const api =
+    origin +
+    "/api/v3/orgs/" +
+    encodeURIComponent(org.login) +
+    "/invitations/" +
+    String(id);
+  return {
+    id,
+    node_id: btoa("OI_" + String(id)).replace(/=+$/, ""),
+    login: invitee.login,
+    email: null,
+    role: v.role === "owner" ? "admin" : "direct_member",
+    created_at: iso(v.createdAt),
+    failed_at: null,
+    failed_reason: null,
+    inviter: simpleUser(origin, inviter),
+    team_count: 0,
+    invitation_teams_url: api + "/teams",
+    invitation_source: "member",
+    // Ours.
+    expires_at: iso(v.expiresAt),
+  };
+}

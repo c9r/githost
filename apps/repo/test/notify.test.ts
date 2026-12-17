@@ -5,9 +5,12 @@ import { describe, expect, it } from "vitest";
 import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as IssuesXref from "../src/issues/issues-xref.ts";
 import type * as Notify from "../src/notify/notify.ts";
 import * as NotifyRecipients from "../src/notify/notify-recipients.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
+import * as NotifyTeams from "../src/notify/notify-teams.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
   AGENT,
@@ -16,6 +19,7 @@ import {
   PERSON,
   T0,
   acting,
+  queued,
   withCollab,
 } from "./fixtures/collab-world.ts";
 
@@ -120,6 +124,232 @@ describe("notify at ingest: the recorder", () => {
     });
   });
 
+  it("tells who commented before of a later comment, as on GitHub", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        agent,
+        { create: { title: "Theirs" }, mentions: [] },
+        T0,
+      ).number;
+      IssuesOps.commentOn(
+        access,
+        person,
+        { number: n, body: "Change of plan.", mentions: [] },
+        T0 + 1,
+      );
+      const after = EventsSql.lastSeq(access.context.sql);
+      IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "Done.", mentions: [] },
+        T0 + 2,
+      );
+      return recordAll(access, after);
+    });
+    const c = out.find((e) => e.type === "issues.comment_created");
+    expect(told(c?.puts ?? [])).toEqual({
+      ["inbox:" + String(AGENT)]: "comment",
+      ["inbox:" + String(PERSON)]: "comment",
+      ["inbox:" + String(OWNER)]: "look",
+    });
+  });
+
+  it("tells every earlier commenter of a long thread, a page of 25 with the event and the rest queued", async () => {
+    const commenters = Array.from({ length: 30 }, (_, i) => 1001 + i);
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        agent,
+        { create: { title: "Long" }, mentions: [] },
+        T0,
+      ).number;
+      for (const id of commenters)
+        IssuesOps.commentOn(
+          access,
+          acting(id, "read"),
+          { number: n, body: "Me too.", mentions: [] },
+          T0 + 1,
+        );
+      const after = EventsSql.lastSeq(access.context.sql);
+      const pageCount = (): number =>
+        queued(access).filter((q) => q.type === "notify/participant-page")
+          .length;
+      const before = pageCount();
+      IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "Answered.", mentions: [] },
+        T0 + 2,
+      );
+      // Its ingest records it once (collab's Record.event): one page queued for the rest.
+      const pages = pageCount() - before;
+      const first = recordAll(access, after);
+      // The next page, as notify-actor runs it: after the last of the first.
+      const [event] = EventsSql.selectAfter(access.context.sql, after, 1);
+      const later: Put[] = [];
+      if (event !== undefined)
+        NotifyRecord.recordParticipantPage(
+          access.context,
+          event,
+          {
+            put: (dest, item) => {
+              if (item.type === "inbox/delivery") later.push({ dest, item });
+            },
+          },
+          1023,
+        );
+      return { first, pages, later };
+    });
+    const c = out.first.find((e) => e.type === "issues.comment_created");
+    const firstTold = told(c?.puts ?? []);
+    expect(firstTold["inbox:" + String(AGENT)]).toBe("comment");
+    // The first page is 25 subscribers by account: the owner, by their own new comment (11, the actor,
+    // never told), and the author (44) are two of them, so it ends at 1023.
+    expect(firstTold["inbox:1001"]).toBe("comment");
+    expect(firstTold["inbox:1023"]).toBe("comment");
+    expect(firstTold["inbox:1024"]).toBeUndefined();
+    expect(firstTold["inbox:" + String(OWNER)]).toBe("look");
+    expect(out.pages).toBe(1);
+    // The second page: the seven left, and nobody told already (the author, the actor).
+    expect(told(out.later)).toEqual(
+      Object.fromEntries(
+        commenters.slice(23).map((id) => ["inbox:" + String(id), "comment"]),
+      ),
+    );
+  });
+
+  it("asks each account a writer's comment mentions to look now, and none a reader's names", async () => {
+    const reaches = async (by: ReturnType<typeof acting>): Promise<unknown> => {
+      const out = await withCollab((access) => {
+        const n = IssuesOps.openIssue(
+          access,
+          person,
+          { create: { title: "Mine" }, mentions: [] },
+          T0,
+        ).number;
+        const after = EventsSql.lastSeq(access.context.sql);
+        IssuesOps.commentOn(
+          access,
+          by,
+          {
+            number: n,
+            body: "Look.",
+            mentions: [AGENT, OTHER],
+          },
+          T0 + 1,
+        );
+        return recordAll(access, after);
+      });
+      return Object.fromEntries(
+        (out[0]?.puts ?? [])
+          .filter((p) => !p.item.delivery.look)
+          .map((p) => [p.dest, p.item.delivery.reach]),
+      );
+    };
+    const author = { ["inbox:" + String(PERSON)]: null };
+    const other = { ["inbox:" + String(OTHER)]: null };
+    expect(await reaches(owner)).toEqual({
+      ...author,
+      ["inbox:" + String(OTHER)]: "now",
+      ["inbox:" + String(AGENT)]: "now",
+    });
+    expect(await reaches(person)).toEqual({
+      ...other,
+      ["inbox:" + String(AGENT)]: null,
+    });
+  });
+
+  it("tells an issue's subscribers, a status's agent too, of a reference from another, with its sentence, until it closes", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const b = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "One server runs it" }, mentions: [] },
+        T0,
+      ).number;
+      // The agent named B in a status (said-ops.ts keep), and the owner unsubscribed from it.
+      IssuesSql.subscribe(sql, b, [AGENT], "status", T0);
+      IssuesSql.watchIssue(sql, b, OTHER, true, T0);
+      IssuesSql.watchIssue(sql, b, OTHER, false, T0);
+      const a = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Billing" }, mentions: [] },
+        T0,
+      ).number;
+      const after = EventsSql.lastSeq(sql);
+      IssuesOps.commentOn(
+        access,
+        owner,
+        {
+          number: a,
+          body:
+            "Checked the cron.\nIt runs on two servers, so #" +
+            String(b) +
+            " is wrong. More later.",
+          mentions: [],
+        },
+        T0 + 1,
+      );
+      const referenced = recordAll(access, after);
+      // A private repository's reference: who reads B may not read it, so no words.
+      const before = EventsSql.lastSeq(sql);
+      IssuesXref.received(
+        access.context,
+        b,
+        { repoId: 77, number: 5, isPull: false, said: undefined },
+        T0 + 1,
+      );
+      const hidden = recordAll(access, before);
+      // Closed, its subscribers hear the close and nothing after.
+      IssuesOps.editIssue(
+        access,
+        person,
+        { number: b, patch: { state: "closed" }, mentions: [] },
+        T0 + 2,
+      );
+      const closedAt = EventsSql.lastSeq(sql);
+      IssuesOps.commentOn(
+        access,
+        owner,
+        { number: b, body: "Late word.", mentions: [] },
+        T0 + 3,
+      );
+      return { referenced, hidden, late: recordAll(access, closedAt) };
+    });
+    const x = out.referenced.find((e) => e.type === "issues.cross_referenced");
+    // B's author and the agent subscribed by its status; not the owner, who wrote it and unsubscribed.
+    expect(told(x?.puts ?? [])).toEqual({
+      ["inbox:" + String(PERSON)]: "subscribed",
+      ["inbox:" + String(AGENT)]: "subscribed",
+      ["inbox:" + String(OWNER)]: "look",
+    });
+    const toAgent = x?.puts.find((p) => p.dest === "inbox:" + String(AGENT));
+    const facet =
+      toAgent?.item.type === "inbox/delivery"
+        ? toAgent.item.delivery.state?.now["referenced"]
+        : undefined;
+    expect(JSON.parse(facet ?? "{}")).toEqual({
+      from: "here",
+      number: 2,
+      title: "Billing",
+      words:
+        "Checked the cron. It runs on two servers, so #1 is wrong. More later.",
+    });
+    const quiet = out.hidden
+      .find((e) => e.type === "issues.cross_referenced")
+      ?.puts.find((p) => p.dest === "inbox:" + String(AGENT));
+    expect(
+      quiet?.item.type === "inbox/delivery"
+        ? quiet.item.delivery.state?.now["referenced"]
+        : undefined,
+    ).toBe(JSON.stringify({ from: "private" }));
+    const late = out.late.find((e) => e.type === "issues.comment_created");
+    expect(told(late?.puts ?? [])["inbox:" + String(AGENT)]).toBeUndefined();
+  });
+
   it("tells the author of a close as a state change", async () => {
     const out = await withCollab((access) => {
       const n = IssuesOps.openIssue(
@@ -151,10 +381,65 @@ describe("notify at ingest: the rule", () => {
     authorId: PERSON,
     assignees: [OTHER],
     mentions: [],
+    participants: [],
+    unsubscribed: new Set(),
     teamMentions: [],
     told: [],
     named: AGENT,
   };
+
+  it("tells a subscriber by a status or a watch as subscribed, and one who unsubscribed only what names them", () => {
+    const thread = {
+      ...base,
+      type: "issues.comment_created" as const,
+      named: null,
+      actorId: 99,
+      participants: [
+        { accountId: AGENT, reason: "status" as const },
+        { accountId: 78, reason: "manual" as const },
+      ],
+    };
+    expect(Object.fromEntries(NotifyRecipients.recipients(thread))).toEqual({
+      [PERSON]: "comment",
+      [OTHER]: "assign",
+      [AGENT]: "subscribed",
+      78: "subscribed",
+    });
+    // The author unsubscribed: not told of a comment, but a mention still reaches them.
+    const quiet = { ...thread, unsubscribed: new Set([PERSON]) };
+    expect(NotifyRecipients.recipients(quiet).has(PERSON)).toBe(false);
+    expect(
+      NotifyRecipients.recipients({ ...quiet, mentions: [PERSON] }).get(PERSON),
+    ).toBe("mention");
+  });
+
+  it("tells who commented before of a reply and a close, not of an edit, and never the actor", () => {
+    const thread = {
+      ...base,
+      named: null,
+      actorId: AGENT,
+      participants: [77, OTHER, AGENT].map((accountId) => ({
+        accountId,
+        reason: "comment" as const,
+      })),
+    };
+    expect([
+      ...NotifyRecipients.recipients({
+        ...thread,
+        type: "issues.comment_created",
+      }),
+    ]).toEqual([
+      [PERSON, "comment"],
+      [OTHER, "assign"],
+      [77, "comment"],
+    ]);
+    expect(
+      NotifyRecipients.recipients({ ...thread, type: "pulls.merged" }).get(77),
+    ).toBe("comment");
+    expect(
+      NotifyRecipients.recipients({ ...thread, type: "issues.edited" }).has(77),
+    ).toBe(false);
+  });
 
   it("tells a mentioned team's members only where nothing else tells them, and never the actor", () => {
     expect([
@@ -196,9 +481,27 @@ describe("notify at ingest: the rule", () => {
   });
 
   it("tells no one of an event type outside the rule", () => {
-    expect(NotifyRecipients.notifies("issues.labeled")).toBe(false);
+    expect(NotifyRecipients.notifies("issues.labeled", 0)).toBe(false);
+    // Someone turning auto-merge off tells nobody; a stop that does tells the agent.
+    expect(NotifyRecipients.notifies("merge.auto_merge_disabled", 0)).toBe(
+      false,
+    );
+    expect(NotifyRecipients.notifies("merge.auto_merge_disabled", 1)).toBe(
+      true,
+    );
     expect(
       NotifyRecipients.recipients({ ...base, type: "issues.labeled" }).size,
     ).toBe(0);
+  });
+});
+
+describe("the teams an edit newly mentions", () => {
+  it("leaves out one the old text mentioned, and counts one it only had in code as new", () => {
+    const added = (before: string) =>
+      NotifyTeams.newlyMentioned(["core", "web"], before);
+    expect(added("")).toEqual(["core", "web"]);
+    expect(added("Ask @Acme/Core.")).toEqual(["web"]);
+    expect(added("Run `gh api @acme/core`.")).toEqual(["core", "web"]);
+    expect(added("```\n@acme/core\n```\n@acme/web")).toEqual(["core"]);
   });
 });

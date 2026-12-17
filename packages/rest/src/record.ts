@@ -11,7 +11,7 @@ import {
 } from "@githost/directory/read";
 import { iso } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
-import type * as Record_ from "@githost/repo/record";
+import * as Record_ from "@githost/repo/record";
 import * as RecordClient from "@githost/repo/record-client";
 import type { Deps } from "./deps.ts";
 import { notFound, signedIn } from "./names.ts";
@@ -21,6 +21,10 @@ export const BOUNDS = {
   getRecord: 3,
   getProjects: 3,
   createProject: 2,
+  changeColumns: 2,
+  getIssueSchema: 2,
+  getValueCounts: 2,
+  openConversations: 2,
 } as const;
 
 /** An id's login, else its id as text (an account the directory no longer has). */
@@ -47,7 +51,6 @@ export function authorIds(s: Record_.Summary): number[] {
   for (const b of s.branches) add(b.last);
   for (const a of s.activity) add(a);
   for (const a of s.projectActivity) add(a);
-  for (const f of s.forYou) add(f.last);
   const signed = (x: Record_.Signed | null): void => {
     if (x !== null && x.author.accountId !== null) ids.push(x.author.accountId);
   };
@@ -56,6 +59,8 @@ export function authorIds(s: Record_.Summary): number[] {
     signed(x.added);
     signed(x.decision.decided);
     signed(x.decision.feedback);
+    const pusher = x.decision.decided?.pushedBy?.accountId;
+    if (pusher !== undefined) ids.push(pusher);
   }
   return [...new Set(ids)].slice(0, MAX_LOOKUP);
 }
@@ -148,24 +153,17 @@ export function recordShape(
           },
     below: p.below,
   });
-  const forYou = s.forYou.map((f) => ({
-    path: f.path,
-    branch: f.branch,
-    project: f.project,
-    line: f.line,
-    text: f.text,
-    last: last(f.last),
-  }));
   const values = (v: string | readonly string[] | undefined) =>
     v === undefined ? [] : typeof v === "string" ? [v] : [...v];
   const first = (v: string | readonly string[] | undefined) =>
     values(v)[0] ?? null;
   const asker = (x: Record_.Signed | null) =>
     x === null ? null : { ...who(x.author), at: iso(x.at), pushed_by: null };
-  // The gateway's Decision. decided_by.pusher and asked_by/feedback's pushed_by are null until the
-  // decision's facts carry pushedBy from provenance (collab-port's change to record-ops' factsOf).
+  // Who pushed the deciding commit is kept, and the app they answered through; who pushed an ask or
+  // feedback isn't, so asked_by's and feedback's pushed_by are null.
   const decision = (x: Record_.Decision) => {
     const value = first(x.front["decided"])?.trim() ?? "";
+    const assumer = first(x.front["assumed_by"])?.replace(/^@/, "") ?? null;
     const decided = value === "" ? null : value;
     const by = x.decision.decided;
     return {
@@ -185,10 +183,17 @@ export function recordShape(
               sha: by.sha,
               at: iso(by.at),
               author: who(by.author),
-              pusher: null,
+              pusher:
+                by.pushedBy === null
+                  ? null
+                  : { login: loginOf(named, by.pushedBy.accountId) },
+              app: by.app,
             },
       known: decided === null || x.decision.known,
-      asked_by: asker(x.added),
+      // An answer to something an agent was assuming: nobody asked, whoever wrote the file answered,
+      // and the agent that assumed hears it first, as an asker would.
+      assumed_by: assumer,
+      asked_by: assumer === null ? asker(x.added) : null,
       feedback: decided === null ? asker(x.decision.feedback) : null,
     };
   };
@@ -202,26 +207,30 @@ export function recordShape(
           decided: s.decisions.decided.map(decision),
           decided_more: s.decisions.decidedMore,
         };
-  // An assigned issue: the index's facts. Not yet the gateway's card's board (column, rank, due,
-  // past_due, schema), talk (comments, last comment) or family (parent, children) fields, nor
-  // assignees_active: they come with repo-record's issue schemas and index (collab-port, plat-actors).
+  // An assigned issue: the index's facts, and where its project's schema puts it. Its parent,
+  // children and schema are the board's to give.
   const issues =
     s.issues === null
       ? null
       : {
-          for_you: s.issues.forYou.map((f) => ({
+          assigned: s.issues.assigned.map((f) => ({
             path: f.path,
             project: f.project,
             number: f.number,
             title: f.title,
             state: f.state,
+            column: f.column,
+            rank: f.rank,
+            due: f.due,
+            past_due: f.pastDue,
+            comments: f.comments,
             assignees: values(f.front["assignees"]),
             labels: values(f.front["labels"]),
             updated: iso((f.changed ?? f.added)?.at ?? null),
             branch: f.branch,
             diverged: f.diverged,
           })),
-          for_you_more: s.issues.forYouMore,
+          assigned_more: s.issues.assignedMore,
         };
   if (brief)
     return {
@@ -239,7 +248,6 @@ export function recordShape(
       plan: s.plan,
       projects: s.projects.map(slim),
       projects_total: s.projectsTotal,
-      for_you: forYou,
       issues,
       decisions,
       page,
@@ -261,6 +269,7 @@ export function recordShape(
             path: s.status.path,
             branch: s.status.branch,
             markdown: s.status.markdown,
+            html: s.status.html,
             truncated: s.status.truncated,
             too_large: s.status.tooLarge,
             last: last(s.status.last),
@@ -289,7 +298,6 @@ export function recordShape(
     branches_truncated: s.branchesTruncated,
     activity: (root ? s.activity : s.projectActivity).map(activity),
     activity_more: s.activityMore,
-    for_you: forYou,
     decisions,
     issues,
     page,
@@ -312,6 +320,43 @@ export async function getRecord(
   const summary = await RecordClient.readRecord(deps.collab, repo.id, project);
   const named = await namedByIds(deps.directory, authorIds(summary));
   return recordShape(summary, named, pageOf(deps.origin, repo, project), brief);
+}
+
+/**
+ * `GET /api/repos/:owner/:repo/issues/schema?project=`: the schema a project's issues follow, its
+ * text, and where the project's own file goes (the Repo's GET /record/schema, contents:read there).
+ * 2 calls: the repository, the schema.
+ */
+export async function getIssueSchema(
+  deps: Deps,
+  owner: string,
+  name: string,
+  project: string,
+): Promise<Readonly<Record<string, unknown>>> {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const { writeTo, ...schema } = await RecordClient.readSchema(
+    deps.collab,
+    repo.id,
+    project,
+  );
+  return { ...schema, write_to: writeTo };
+}
+
+/**
+ * `GET /api/repos/:owner/:repo/issues/counts?project=`: what a project's issues' front matter
+ * holds, counted (the Repo's GET /record/counts, contents:read there). 2 calls: the repository,
+ * the counts.
+ */
+export async function getValueCounts(
+  deps: Deps,
+  owner: string,
+  name: string,
+  project: string,
+): Promise<Record_.ValueCounts> {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return RecordClient.readCounts(deps.collab, repo.id, project);
 }
 
 /** A record page's URL: the repository's Record tab, or a project's. */
@@ -414,4 +459,145 @@ export async function createProject(
     name: project,
     parent,
   });
+}
+
+/**
+ * A board's columns changed (main's /api/repos/:repo/board/columns[/:value]): POST adds `value`
+ * (before `before`, else the closed one); PATCH …/<value> renames it (`value`, its issues moved)
+ * or sets its color, description and limit (null clears one); DELETE …/<value> deletes an empty
+ * column. One commit as the caller; the Repo object decides contents:write and checks the details.
+ * The repository's row 1, the Repo 1.
+ */
+export async function changeColumns(
+  deps: Deps,
+  owner: string,
+  name: string,
+  project: string,
+  change:
+    | { readonly op: "add"; readonly body: Readonly<Record<string, unknown>> }
+    | {
+        readonly op: "edit";
+        readonly value: string;
+        readonly body: Readonly<Record<string, unknown>>;
+      }
+    | { readonly op: "delete"; readonly value: string },
+): Promise<Record_.ColumnsWritten> {
+  signedIn(deps);
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  if (change.op === "delete")
+    return RecordClient.deleteBoardColumn(
+      deps.collab,
+      repo.id,
+      project,
+      change.value,
+    );
+  const { value, before, color, description, limit } = change.body;
+  if (change.op === "add")
+    return RecordClient.addBoardColumn(deps.collab, repo.id, project, {
+      value: typeof value === "string" ? value : "",
+      ...(typeof before === "string" ? { before } : {}),
+    });
+  return RecordClient.editBoardColumn(deps.collab, repo.id, project, {
+    from: change.value,
+    ...(value !== undefined ? { to: value } : {}),
+    ...(color !== undefined ? { color } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  });
+}
+
+/** One new issue as the gateway's POST /conversations takes it (markdown its body). */
+function newIssueOf(
+  v: unknown,
+): Pick<Record_.NewIssue, "title"> &
+  Partial<Omit<Record_.NewIssue, "project" | "title">> {
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    throw invalid("each of issues must be an object with a title");
+  const o = v as Readonly<Record<string, unknown>>;
+  const str = (k: string): string | undefined => {
+    const x = o[k];
+    if (x === undefined || x === null) return undefined;
+    if (typeof x !== "string") throw invalid(k + " must be a string");
+    return x;
+  };
+  const list = (k: string): string[] | undefined => {
+    const x = o[k];
+    if (x === undefined || x === null) return undefined;
+    if (!Array.isArray(x) || !x.every((n) => typeof n === "string"))
+      throw invalid(k + " must be a list of names");
+    return x;
+  };
+  const title = (str("title") ?? "").trim();
+  if (title === "") throw invalid("title cannot be blank");
+  const state = str("state");
+  const parent = str("parent");
+  const assignees = list("assignees");
+  const labels = list("labels");
+  return {
+    title,
+    body: str("markdown") ?? "",
+    ...(state === undefined ? {} : { state }),
+    ...(parent === undefined ? {} : { parent }),
+    ...(assignees === undefined ? {} : { assignees }),
+    ...(labels === undefined ? {} : { labels }),
+  };
+}
+
+function invalid(message: string): HttpError {
+  return new HttpError({ status: 422, type: "validation", message });
+}
+
+/**
+ * The gateway's POST /api/repos/:repo/conversations: `{project?, title, markdown, assignees?,
+ * labels?, state?, parent?}` opens one issue file, `{project?, issues: [...]}` 1 to ISSUES_BATCH
+ * in one commit, as the caller (the Repo object decides contents:write on the default branch).
+ * `similar` is a hint the gateway gave; empty here.
+ */
+export async function openConversations(
+  deps: Deps,
+  owner: string,
+  name: string,
+  body: Readonly<Record<string, unknown>>,
+): Promise<
+  | { subject: string; commit: string; similar: [] }
+  | { subjects: string[]; commit: string; similar: [][] }
+> {
+  signedIn(deps);
+  const raw = body["project"] ?? "";
+  if (typeof raw !== "string")
+    throw invalid("project must be a project's path");
+  const project = raw.replace(/^\/+|\/+$/g, "");
+  const list = body["issues"];
+  if (
+    list !== undefined &&
+    (!Array.isArray(list) ||
+      list.length === 0 ||
+      list.length > Record_.ISSUES_BATCH)
+  )
+    throw invalid(
+      `issues must be a list of 1 to ${String(Record_.ISSUES_BATCH)} issues`,
+    );
+  const issues = Array.isArray(list) ? list.map(newIssueOf) : null;
+  const one = issues === null ? newIssueOf(body) : null;
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  if (one !== null) {
+    const w = await RecordClient.openIssueFile(deps.collab, repo.id, {
+      project,
+      ...one,
+    });
+    return { subject: "file:" + w.path, commit: w.commit, similar: [] };
+  }
+  const made = await RecordClient.openIssueFiles(
+    deps.collab,
+    repo.id,
+    project,
+    issues ?? [],
+  );
+  return {
+    subjects: made.issues.map((w) => "file:" + w.path),
+    commit: made.commit,
+    similar: made.issues.map((): [] => []),
+  };
 }

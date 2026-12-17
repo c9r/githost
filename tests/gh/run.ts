@@ -2,11 +2,12 @@
 // The real GitHub CLI against githost (docs/api/gh.md, "gh"): a pinned gh release
 // (tests/gh/fetch-gh.ts) drives the host as an agent, the way it would drive GitHub.
 //
-//   node tests/gh/run.ts --serve [--system] [--only api,repo,issue,pr,run] [--record]
+//   node tests/gh/run.ts --serve [--only api,repo,issue,pr,run] [--record]
 //
-// --system serves the split system (`pnpm serve:system`, every Worker in config/workers.ts) in
-// place of the gateway (`pnpm acceptance:serve`), so the same checks measure the system before the
-// switch.
+// --serve starts the host (`pnpm serve:system`) and claims it for a person, `gwen`, through the
+// mock IdP (tests/signin/claim.ts): the acceptance interface's agents own no repository, so what
+// an account of its own makes (a repository, a fork) is made by gwen or an agent of gwen's.
+// Without --serve, PORT, ACCEPTANCE_TOKEN and OWNER_TOKEN (a person's full token) name a host.
 //
 // Transport: GH_HOST=github.localhost, with HTTP_PROXY/HTTPS_PROXY at the suite's own proxy
 // (tests/gh/egress.ts), which passes the host's names on to serve and records anything else. gh sends
@@ -20,10 +21,11 @@
 // the catalog instead (when moving the pin; review the diff). REST calls are recorded beside them,
 // and checked the same way.
 //
-// Groups (one module each, tests/gh/cmd-<group>.ts): api, repo, issue, pr, run. Node built-ins only.
+// Groups (one module each, tests/gh/cmd-<group>.ts): api, repo, issue, pr, run, auth, project. Node
+// built-ins only.
 // Exit status 0 iff every check passes.
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   createWriteStream,
   existsSync,
@@ -39,6 +41,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
+import { claimFirstAdminSession, claimIdp } from "../signin/claim.ts";
 import { startEgress } from "./egress.ts";
 import { ghPath, VERSION } from "./fetch-gh.ts";
 import type {
@@ -53,8 +56,8 @@ import type {
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../..");
 // In this order; a group whose module isn't here yet is skipped.
-const GROUPS = ["api", "repo", "issue", "pr", "run"].filter((g) =>
-  existsSync(join(here, `cmd-${g}.ts`)),
+const GROUPS = ["api", "repo", "issue", "pr", "run", "auth", "project"].filter(
+  (g) => existsSync(join(here, `cmd-${g}.ts`)),
 );
 const argOf = (k: string) => process.argv.find((a, i, all) => all[i - 1] === k);
 const onlyArg = argOf("--only") ?? "";
@@ -67,16 +70,7 @@ if (unknownGroups.length > 0) {
   process.exit(2);
 }
 const RECORD = process.argv.includes("--record");
-// What doesn't work yet, by name: these are skipped, and each skip is printed as PENDING with its
-// reason, so nothing passes silently. `--pending` runs them anyway (for whoever is making them
-// work). A group (`repo`) or a group's part (`api:graphql`). Remove an entry when it passes.
-const PENDING = new Map<string, string>();
-const RUN_PENDING = process.argv.includes("--pending");
-/** Why `key` is pending, or "" when it isn't (or --pending runs it anyway). */
-const pendingReason = (key: string): string =>
-  RUN_PENDING ? "" : (PENDING.get(key) ?? "");
 const SERVE = process.argv.includes("--serve");
-const SYSTEM = process.argv.includes("--system");
 
 // Fetch (or find) the pinned gh before starting anything: it's the only step that may need the network.
 let GH: string;
@@ -289,17 +283,40 @@ async function admin<T = unknown>(
   path: string,
   body?: unknown,
 ): Promise<T> {
+  return await callAs(TOKEN, method, path, body);
+}
+
+/**
+ * A call as the repository's administrator: `agent`, one of its admins (POST /acceptance/repos's
+ * `admins`). The acceptance token is no caller of the REST API.
+ */
+async function repoAdmin<T = unknown>(
+  agent: Agent,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  return await callAs(agent.token, method, path, body);
+}
+
+async function callAs<T>(
+  token: string,
+  method: string,
+  path: string,
+  body: unknown,
+): Promise<T> {
   const r = await fetch(BASE + path, {
     method,
     headers: {
-      authorization: `Bearer ${TOKEN}`,
+      authorization: `Bearer ${token}`,
       "content-type": "application/json",
     },
     body: body !== undefined ? JSON.stringify(body) : null,
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`${method} ${path} → ${r.status} ${text}`);
-  return JSON.parse(text) as T;
+  // A 204 has no body.
+  return (text === "" ? null : JSON.parse(text)) as T;
 }
 
 // gh's environment is built from an allowlist: nothing of ours reaches it (proxies, git config,
@@ -420,9 +437,12 @@ function ghUser(agent: Agent): GhUser {
   return { agent, home, env, gh, git };
 }
 
-async function serve() {
+// At least 32 characters, as auth asks of a claim code.
+const CLAIM = `gh-suite-claim-${randomUUID()}`;
+
+async function serve(signIn: Readonly<Record<string, string>>) {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", [SYSTEM ? "serve:system" : "acceptance:serve"], {
+  const child = spawn("pnpm", ["serve:system"], {
     cwd: root,
     // The real runner runs this suite's jobs. A runner without a working sandbox refuses jobs
     // (docs/using/ci.md, Isolation); this suite checks gh against the Actions API, not the sandbox, and
@@ -432,6 +452,8 @@ async function serve() {
       PORT: String(PORT),
       ACCEPTANCE_TOKEN: TOKEN,
       GITHOST_RUNNER_ALLOW_UNISOLATED: "1",
+      ADMIN_CLAIM: CLAIM,
+      ...signIn,
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
@@ -459,23 +481,65 @@ async function serve() {
   });
 }
 
-if (SERVE) await serve();
+const idp = SERVE ? await claimIdp(BASE, ["gwen"]) : undefined;
+if (idp !== undefined) await serve(idp.env);
 const R = `gh${Date.now().toString(36)}`;
-const mkAgent = (name: string) =>
-  admin<Agent>("POST", "/acceptance/agents", { name: `${name}-${R}` });
-subst = [[R, "{R}"]];
-let pendings = 0;
-/** check(), unless `key` is pending: then it's reported as PENDING and not run. */
-async function checkUnlessPending(
-  key: string,
-  name: string,
-  fn: () => unknown,
-) {
-  const why = pendingReason(key);
-  if (why === "") return check(name, fn);
-  pendings++;
-  console.log(`PENDING ${name}: ${why}`);
+async function mkAgent(name: string): Promise<Agent> {
+  const made: unknown = await admin("POST", "/acceptance/agents", {
+    name: `${name}-${R}`,
+  });
+  if (
+    made === null ||
+    typeof made !== "object" ||
+    !("name" in made) ||
+    typeof made.name !== "string" ||
+    !("token" in made) ||
+    typeof made.token !== "string"
+  )
+    throw new Error(`no agent ${name}: ${JSON.stringify(made)}`);
+  return {
+    name: made.name,
+    token: made.token,
+    login: await viewerOf(made.token),
+  };
 }
+/** The login `token` is for (GraphQL's viewer). */
+async function viewerOf(token: string): Promise<string> {
+  const answer = await callAs<{ data?: { viewer?: { login?: string } } }>(
+    token,
+    "POST",
+    "/api/graphql",
+    { query: "{ viewer { login } }" },
+  );
+  const login = answer.data?.viewer?.login;
+  if (login === undefined)
+    throw new Error(`no viewer: ${JSON.stringify(answer)}`);
+  return login;
+}
+const claimed = SERVE
+  ? await claimFirstAdminSession(BASE, CLAIM, "gwen")
+  : { token: envOr("OWNER_TOKEN", ""), session: envOr("OWNER_SESSION", "") };
+const ownerToken = claimed.token;
+await idp?.close();
+if (ownerToken === "")
+  throw new Error("without --serve, OWNER_TOKEN names a person's full token");
+const ownerLogin = await viewerOf(ownerToken);
+const owner: Agent = {
+  name: ownerLogin,
+  token: ownerToken,
+  login: ownerLogin,
+};
+/** An agent of the owner's (POST /user/agents): what it creates goes in the owner's account. */
+async function mkOwnedAgent(name: string): Promise<Agent> {
+  const made = await callAs<{ login: string; token: string }>(
+    owner.token,
+    "POST",
+    "/api/v3/user/agents",
+    { name: `${name}-${R}` },
+  );
+  return { name: `${name}-${R}`, token: made.token, login: made.login };
+}
+subst = [[R, "{R}"]];
 const ctx: GhCtx = {
   R,
   BASE,
@@ -483,10 +547,15 @@ const ctx: GhCtx = {
   GH_VERSION: VERSION,
   tmp,
   admin,
+  repoAdmin,
   mkAgent,
+  mkOwnedAgent,
+  owner,
+  ownerSession: claimed.session === "" ? null : claimed.session,
+  ghEnv: (home: string) => ghEnv(home, ""),
+  GH,
   ghUser,
   check,
-  checkUnlessPending,
   expect,
   eq,
   root,
@@ -521,11 +590,6 @@ await check(
   },
 );
 for (const g of GROUPS.filter((g) => only.includes(g))) {
-  if (pendingReason(g) !== "") {
-    pendings++;
-    console.log(`PENDING group ${g}: ${pendingReason(g)}`);
-    continue;
-  }
   const t = Date.now();
   const mod = (await import(join(here, `cmd-${g}.ts`))) as {
     default: (ctx: GhCtx) => Promise<void>;
@@ -561,9 +625,5 @@ if (RECORD) {
 console.log(
   `INFO operations seen: ${seen.graphql.size} GraphQL, ${seen.rest.size} REST`,
 );
-if (pendings > 0)
-  console.log(
-    `INFO ${pendings} pending (not run): see PENDING in tests/gh/run.ts`,
-  );
 console.log(failures > 0 ? `${failures} failed` : "all passed");
 process.exit(failures > 0 ? 1 : 0);

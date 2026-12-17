@@ -20,6 +20,7 @@ import type {
   Refused,
 } from "../packs/packs.ts";
 import type { PathScope } from "../repo/path-gate.ts";
+import type * as PushHooks from "../pushhooks/pushhooks.ts";
 
 /** A fetch, a clone or an upload-pack advertisement. */
 const GIT_FETCH: Accept = { iss: ["git"], purpose: "fetch" };
@@ -40,8 +41,27 @@ type StreamLine = Extract<FetchLine, { stream: unknown }>;
 type FetchPlan =
   | Refused
   | { error: string }
-  | (StreamLine & { concat: ConcatRequest | null })
-  | { engine: UploadPackHead };
+  | (StreamLine & {
+      concat: ConcatRequest | null;
+      /** The concatenated pack's length (12 + Σ(size − 32) + 20), with `concat`. */
+      bytes?: number;
+    })
+  | {
+      engine: UploadPackHead;
+      /**
+       * Which reader builds it (git/readers.ts): the fork network's id when the repository is in
+       * one, so a fork and its parent share a reader's cache, else its own storage key.
+       */
+      affinity: string;
+    };
+
+/**
+ * A full clone that waits for its cover (packs/cover-ops.ts): only to a caller that takes lines
+ * (git-routes.ts LINES). `stream` is its negotiation, sent before the wait; the job is the cover's.
+ */
+type FetchWait = {
+  wait: { jobId: string; stream: StreamLine["stream"] };
+};
 
 /** The request's claims, as requireService takes them. */
 function opened(access: Repo.ContextAccess): OpenedClaims | undefined {
@@ -66,6 +86,22 @@ interface ReceiveStart {
   readonly atomic: boolean;
   /** The client's Content-Length, or null for a chunked body: what's reserved, and the window. */
   readonly declared: number | null;
+  /** The push's last `-o githost.hooks=`, null without one: start refuses any but an admin's skip. */
+  readonly hooksOption: string | null;
+  /**
+   * Asked only by a RepoService from before the stage route (ed6b3454e, live while the next deploy
+   * changes over): start makes the pack's upload, as then, and answers its id. A RepoService since
+   * asks for it once it has read past MAX_DIRECT (stage). Remove once no deploy brings that one.
+   */
+  readonly staged: boolean;
+}
+
+/**
+ * A push's pack outgrew what RepoService holds (push-via-r2.md): the receive's upload, asked for
+ * once RepoService has seen that, whatever git declared. Answered `{uploadId}`.
+ */
+interface ReceiveStage {
+  readonly id: string;
 }
 
 /**
@@ -78,6 +114,10 @@ type ReceiveStarted =
   | {
       readonly started: {
         readonly id: string;
+        /** The payer is past 80% of its plan's storage: said with the push's report. */
+        readonly notice?: string | undefined;
+        /** The upload start made for an older RepoService that asked (`staged`); null otherwise. */
+        readonly uploadId: string | null;
         /** The engine's call: the commands can() allowed, the grant, the sizing. */
         readonly engine: EngineReceiveHead;
         /** The commands can() refused, reported as they are. */
@@ -86,10 +126,14 @@ type ReceiveStarted =
         readonly bypass: readonly string[];
         /** A path-limited writer's scopes, which commit checks the engine's answer against. */
         readonly scopes: readonly PathScope[];
-        /** The refs where this writer may not change the hooks (HOOKS_PATH): commit checks them. */
-        readonly hooksRule: readonly string[];
         /** The writer is an admin: past a rule that doesn't enforce admins, it may force-push. */
         readonly admin: boolean;
+        /** The writer may choose an empty repository's default branch (RefsOps.mayChoose). */
+        readonly choosesDefault: boolean;
+        /** The push, as can() answered its writer: what the commit records. */
+        readonly act: Acts.Def;
+        /** What RepoService judges the push's updates by (pushhooks.ts). */
+        readonly hooks: PushHooks.Start;
       };
     };
 
@@ -128,6 +172,10 @@ type ReceiveOutcome =
       readonly carriedBy: readonly number[] | null;
       /** The pack's distinct Agent-Session trailer URLs, at most 20 (the engine's), for pulls' provenance. */
       readonly sessions: readonly string[];
+      /** The pack had more distinct valid sessions than `sessions` lists. */
+      readonly sessionsTruncated: boolean;
+      /** Agent-Session trailers in the pack that aren't valid session URLs, so link nothing. */
+      readonly sessionsIgnored: number;
       /** The default branch, when the push changes its `.githost/` (the engine's hooks.githost); else null. */
       readonly githost: string | null;
     };
@@ -148,13 +196,34 @@ interface ReceiveCommit {
   /** The refs whose pull request requirement can() let this push bypass. */
   readonly bypass: readonly string[];
   readonly scopes: readonly PathScope[];
-  /** The refs where this writer may not change the hooks (start's `hooksRule`). */
-  readonly hooksRule: readonly string[];
   /** The writer is an admin (start's `admin`). */
   readonly admin: boolean;
+  /** Start's `choosesDefault`. */
+  readonly choosesDefault: boolean;
+  /** Start's `act`. */
+  readonly act: Acts.Def;
   readonly outcome: ReceiveOutcome;
+  /** The push hooks' verdict, RepoService's; null: nothing judged (an import, or no answer). */
+  readonly hooks: PushHooks.Verdict | null;
   /** The push's `-o session=`, validated and normalized by RepoService; null without one. */
   readonly session: string | null;
+  /** The push's `-o title=`, `-o description=` and `-o topic=`, for its refs/for refs. */
+  readonly propose: ProposeOptions;
+  /**
+   * The pack was written to R2 at the receive's key before the engine saw it (push-via-r2.md): it's
+   * there whatever the engine answered, so it's garbage unless this commit lists it.
+   */
+  readonly staged: boolean;
+}
+
+/**
+ * What a push's options say of the pull requests its refs/for refs open or update (main's): each
+ * the last one given, null without. An empty title is none (the commit's subject names the pull).
+ */
+interface ProposeOptions {
+  readonly title: string | null;
+  readonly description: string | null;
+  readonly topic: string | null;
 }
 
 /**
@@ -189,9 +258,12 @@ function refusalOf(error: unknown, anonymous: boolean): Refused | undefined {
 
 export type {
   FetchPlan,
+  FetchWait,
   ReceiveCommit,
   ReceiveOutcome,
   PushChanged,
+  ProposeOptions,
+  ReceiveStage,
   ReceiveStart,
   ReceiveStarted,
   RefReport,

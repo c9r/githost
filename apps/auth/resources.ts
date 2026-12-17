@@ -48,9 +48,9 @@ export const resources: ResourcesOf = (mode) => ({
   crons: [
     {
       schedule: "* * * * *",
-      subrequests: 2,
+      subrequests: 3,
       summary:
-        "The sweep of abandoned joins (src/signin/signin-sweep.ts): frees logins claimed by joins that never finished, a day on, a batch a minute.",
+        "The sweep of abandoned joins (src/signin/signin-sweep.ts): frees logins claimed by joins that never finished, a day on, a batch a minute; and a page of expired device grants (src/device/device-d1.ts, 1).",
     },
   ],
   d1: [
@@ -96,6 +96,17 @@ export const resources: ResourcesOf = (mode) => ({
         DEAD,
         perMessage("githost-member-left"),
       ),
+      // A mod's start: retried as the others are, since its answer is kept by key; a lost one is a
+      // hook run that never hears, and dead-lettered past the limit.
+      consumer(
+        mode,
+        "githost-mod-start",
+        batch("githost-mod-start"),
+        batch("githost-mod-start"),
+        10,
+        DEAD,
+        perMessage("githost-mod-start"),
+      ),
       // A payer's plan limit crossed: retried as the others are; a lost one is a warning never given.
       consumer(
         mode,
@@ -121,6 +132,7 @@ export const resources: ResourcesOf = (mode) => ({
     "STRIPE_SECRET_KEY",
     "STRIPE_WEBHOOK_SECRET",
   ],
+  required: ["PRINCIPAL_KEYS", "SERVICE_KEYS", "AUTH_SEAL_KEYS"],
   choices: [SIGN_IN],
   // Its route and consumer table's largest bound (src/routes.ts).
   subrequests: maxSubrequests(),
@@ -129,6 +141,14 @@ export const resources: ResourcesOf = (mode) => ({
   vars: {
     ...VERIFY_VARS,
     PUBLIC_ORIGIN: LOCAL_ORIGIN,
+    // What a person's Claude key is sealed to, the engine's public half (config/keys.ts).
+    CLAUDE_PUBLIC_KEYS: "",
+    // "on" runs agents in githost's containers (claude.ts): on unless the operator turns it off.
+    AGENT_CONTAINERS: "on",
+    // Where a key is checked as it's given; a test instance's stand-in takes only made-up keys.
+    CLAUDE_API: "https://api.anthropic.com",
+    // The operator's own account, when its agents run on the engine's CLAUDE_TOKEN; the engine's too.
+    CLAUDE_TOKEN_ACCOUNT: "",
     // mcp's origin: connector tokens are for exactly `<MCP_ORIGIN>/mcp`, the resource mcp serves.
     // In an instance it is mcp's host, set for auth and mcp alike (config/worker-config.ts).
     MCP_ORIGIN: LOCAL_ORIGIN,

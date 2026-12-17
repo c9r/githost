@@ -5,7 +5,7 @@ import LatestCommit from "../../../components/LatestCommit.astro";
 import Outline from "../../../components/Outline.astro";
 import Layout from "../../../layouts/Layout.astro";
 import RefBar from "../../../components/RefBar.astro";
-import { tagsPath } from "../../../lib/format";
+import { shortRef, tagsPath } from "../../../lib/format";
 import { blobPath, branchesPath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
 import { frontMatter, outline, splitTitle } from "../../../lib/doc";
 import { load } from "../../../lib/page";
@@ -67,6 +67,9 @@ const latest = hist?.commits[0] ?? null;
 const hl = !(markdown && !plain) && !blob.binary && blob.content !== null
   ? await code.highlight(name, { ref: ref || undefined, path }).catch(() => null)
   : null;
+// The file's language, as blame's header names it: the highlighter's, or for a Markdown file shown
+// as its preview (which skips highlighting) Markdown, by its extension.
+const language = hl?.language ?? (markdown ? "Markdown" : null);
 const parts = path.split("/");
 const lines = !blob.binary && blob.content !== null && blob.encoding === "utf-8" ? blob.content.replace(/\n$/, "").split("\n") : null;
 const html = hl?.lines && lines && hl.oid === blob.oid && hl.lines.length === lines.length ? hl.lines : null;
@@ -76,13 +79,13 @@ const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
 ---
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo, openPulls: found.openPulls }}>
   <div class="stack">
-    <RefBar repo={name} current={current} ref={shown} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blobPath(name, r, path)} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped} path={path} title={!titled}>
+    <RefBar repo={name} current={current} ref={shown} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => shortRef(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blobPath(name, r, path)} all={branchesPath(name)} allTags={tagsPath(name)} capped={capped} path={path} title={!titled}>
       {canWatch && <WatchButton repo={name} glob={fileGlob(path)} ref={on} base={base} watching={findWatch(watches, fileGlob(path), on, base) !== undefined} what={path} />}
     </RefBar>
     <div class="with-outline"><div class="outline-grid">
     <section class="file" aria-label={`Contents of ${path}`}>
       {latest && <LatestCommit repo={name} commit={latest} history={commitsPath(name, { ref: ref || null, path })} />}
-      <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} history={latest === null} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")} outline={outlineId} />
+      <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} history={latest === null} meta={[lines ? `${lines.length} lines` : null, language, bytes(blob.size)].filter(Boolean).join(" · ")} outline={outlineId} />
       {preview ? (
         <Document html={preview.html} facts={frontMatter(blob.encoding === "utf-8" ? blob.content : null)} truncated={preview.truncated ? `${blobPath(name, ref, path)}&plain=1` : null} />
       ) : (
@@ -104,7 +107,24 @@ const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
     </div></div>
   </div>
 </Layout>
+<script>
+  // #L10-L20 (or #L10C3-L20C5, as GitHub writes columns): mark the lines it names and go to the first.
+  // #L10 alone is a row's own id, which the browser goes to and :target marks without this.
+  const mark = (): void => {
+    for (const r of document.querySelectorAll("tr.line-named")) r.classList.remove("line-named");
+    const m = /^#L(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/.exec(location.hash);
+    if (m === null) return;
+    const a = Number(m[1]);
+    const b = m[2] === undefined ? a : Number(m[2]);
+    const rows = [...document.querySelectorAll("table.code tr[id]")].slice(Math.min(a, b) - 1, Math.max(a, b));
+    for (const r of rows) r.classList.add("line-named");
+    rows[0]?.scrollIntoView({ block: "center" });
+  };
+  mark();
+  addEventListener("hashchange", mark);
+</script>
 <style>
+  table.code tr:target td, table.code tr:global(.line-named) td { background: var(--bg-attention-subtle); }
   /* An image file, at its size up to the column, on a quiet ground (transparency reads against it). */
   .image-view { display: grid; place-items: center; padding: var(--space-5) var(--sheet-inset); background: var(--bg-inset); }
   .image-view img { max-width: 100%; height: auto; }

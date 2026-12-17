@@ -3,6 +3,7 @@
 // name it, and a repository's clone URL. Also rest's own refusals.
 
 import {
+  JOB_ID,
   MAX_LOOKUP,
   accountByLogin,
   accountsByIdsQuery,
@@ -14,8 +15,10 @@ import {
   reposByIdsQuery,
   type DirectoryAccount,
   type DirectoryRepo,
+  type WriteNames,
 } from "@githost/directory/read";
-import type { Account } from "@githost/github-shapes/users";
+import { JOB_USER, type Account } from "@githost/github-shapes/users";
+import { candidates, loginsIn } from "./bodies.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { invalid } from "./body.ts";
 import type { Deps, Viewer } from "./deps.ts";
@@ -24,21 +27,48 @@ import type { Deps, Viewer } from "./deps.ts";
 export const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
-/** The caller, or 401 `unauthenticated` for an anonymous one (GitHub's "Requires authentication"). */
+const unauthenticated = (): HttpError =>
+  new HttpError({
+    status: 401,
+    type: "unauthenticated",
+    message: "Requires authentication",
+  });
+
+/** GitHub's 403 for a workflow's GITHUB_TOKEN where an account is needed. */
+export const jobRefused = (): HttpError =>
+  new HttpError({
+    status: 403,
+    type: "forbidden",
+    message: "Resource not accessible by integration",
+  });
+
+/**
+ * The account asking, or 401 `unauthenticated` for an anonymous caller (GitHub's "Requires
+ * authentication"). 403 for a CI job's token: it's no account, so it has none of an account's own
+ * things and takes no part that needs one.
+ */
 export function signedIn(deps: Deps): Viewer {
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
-  return deps.viewer;
+  if (deps.viewer !== undefined) return deps.viewer;
+  throw signInRefusal(deps);
+}
+
+/** What signedIn refuses a caller that is no account with. */
+export const signInRefusal = (deps: Deps): HttpError =>
+  deps.job === true ? jobRefused() : unauthenticated();
+
+/**
+ * 401 for an anonymous caller, for a write to one repository, whose Repo decides who may: an
+ * account, or a CI job's token within its workflow's `permissions`.
+ */
+export function credentialed(deps: Deps): void {
+  if (deps.viewer === undefined && deps.job !== true) throw unauthenticated();
 }
 
 /**
- * A repository by `owner/name` (an old name too) that the caller reads: the directory's row, once
- * the Repo has answered, so its not-found covers one the caller can't read and rest never decides
- * visibility. 2 calls.
+ * A repository by `owner/name` (an old name too) that the caller reads, for what is the caller's own
+ * about it (its notifications, its subscription): the directory's row, once the Repo has answered,
+ * so its not-found covers one the caller can't read and rest never decides visibility. 403 where
+ * the caller's token or grant leaves it out and it's only read as a visitor's. 2 calls.
  */
 export async function readableRepo(
   deps: Deps,
@@ -47,7 +77,13 @@ export async function readableRepo(
 ): Promise<DirectoryRepo> {
   const d = await repoByName(deps.directory, owner, name);
   if (d === undefined) throw notFound();
-  await deps.repo.get({ repoId: d.id });
+  const view = await deps.repo.get({ repoId: d.id });
+  if (view.visitor === true)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "This token or grant doesn't include this repository",
+    });
   return d;
 }
 
@@ -56,6 +92,8 @@ export interface Names {
   readonly repos: ReadonlyMap<number, DirectoryRepo>;
   /** People and orgs, and owned agents as Bots named `owner/name` with their owner. */
   readonly accounts: ReadonlyMap<number, Account>;
+  /** Of the agents named, the retired ones: history still names them. */
+  readonly retired: ReadonlySet<number>;
 }
 
 /** `xs` in lists of at most MAX_LOOKUP, as each directory lookup takes them. */
@@ -72,14 +110,18 @@ function chunks<T>(xs: readonly T[]): T[][] {
  * names never cost more. An agent comes back as a Bot, `owner/name`, with its owner.
  */
 export async function namesOf(
-  deps: Deps,
+  deps: Pick<Deps, "directory">,
   repoIds: readonly number[],
   accountIds: readonly number[],
 ): Promise<Names> {
   const repoSet = [...new Set(repoIds)];
-  const accountSet = [...new Set(accountIds)];
+  const asked = new Set(accountIds);
+  const accounts = new Map<number, Account>(
+    asked.delete(JOB_ID) ? [[JOB_ID, JOB_USER]] : [],
+  );
+  const accountSet = [...asked];
   if (repoSet.length === 0 && accountSet.length === 0)
-    return { repos: new Map(), accounts: new Map() };
+    return { repos: new Map(), accounts, retired: new Set() };
   const rows = await batch(deps.directory, [
     ...chunks(repoSet).map(reposByIdsQuery),
     ...chunks(accountSet.filter((id) => !isAgentId(id))).map(
@@ -88,7 +130,7 @@ export async function namesOf(
     ...chunks(accountSet.filter(isAgentId)).map(agentsByIdsQuery),
   ]);
   const repos = new Map<number, DirectoryRepo>();
-  const accounts = new Map<number, Account>();
+  const retired = new Set<number>();
   // The kinds share one batch of chunks, so each row tells its kind by its columns: only
   // accounts have a login, and of the others only repositories their owner's login version.
   for (const r of rows.flat()) {
@@ -105,15 +147,17 @@ export async function namesOf(
         ownerLoginV: r.login_v,
         redirected: false,
       });
-    else
+    else {
       accounts.set(r.id, {
         id: r.id,
         login: r.owner + "/" + r.name,
         type: "Bot",
         owner: { login: r.owner, type: r.owner_type },
       });
+      if (r.retired_at !== null) retired.add(r.id);
+    }
   }
-  return { repos, accounts };
+  return { repos, accounts, retired };
 }
 
 /** The directory account a login names (an old login follows its rename), or 404. 1 call. */
@@ -176,14 +220,23 @@ export async function writeNames(
   owner: string,
   name: string,
   logins: readonly string[],
+  texts: readonly (string | undefined)[] = [],
 ): Promise<{
   readonly repo: DirectoryRepo;
   readonly ids: Map<string, number>;
   /** The logins, lowercased, that name an organization, for a route that takes only people. */
   readonly orgs: ReadonlySet<string>;
+  /** Who one of `texts` @mentions, as ids. */
+  readonly mentionsIn: MentionsIn;
 }> {
-  const found = await repoAndLogins(deps.directory, owner, name, logins);
+  const full = owner + "/" + name;
+  const asked = loginsIn(texts, full, MAX_LOOKUP - logins.length);
+  const found = await repoAndLogins(deps.directory, owner, name, [
+    ...logins,
+    ...asked,
+  ]);
   if (found.repo === undefined) throw notFound();
+  const mentionsIn: MentionsIn = (text) => mentionsAmong(found, text, full);
   const ids = new Map<string, number>();
   const orgs = new Set<string>();
   const unknown: string[] = [];
@@ -200,5 +253,93 @@ export async function writeNames(
     await deps.repo.get({ repoId: found.repo.id });
     throw invalid("no such account: " + first);
   }
-  return { repo: found.repo, ids, orgs };
+  return { repo: found.repo, ids, orgs, mentionsIn };
+}
+
+/**
+ * Who a text @mentions, as the `mentions` and `mentionedTeams` Repo's writes take (each left out when
+ * it mentions none; whether a team exists is Repo's to find): resolved from the write's one
+ * directory batch, so a login the batch had no room for mentions no one. How each hears it is
+ * Repo's to judge, from who wrote it (issues-reach.ts).
+ */
+export type MentionsIn = (text: string | undefined) => {
+  readonly mentions?: readonly number[];
+  readonly mentionedTeams?: readonly string[];
+};
+
+/** `MentionsIn`, from a directory batch already read (`found`: its names, `full` its repository). */
+export function mentionsAmong(
+  found: WriteNames,
+  text: string | undefined,
+  full: string,
+): ReturnType<MentionsIn> {
+  if (text === undefined || text === "") return {};
+  const owner = full.slice(0, full.indexOf("/"));
+  // `@owner/name` the directory found as the owner's agent, live or retired, names it, not a team.
+  const prefix = owner.toLowerCase() + "/";
+  const teams = candidates(text, full).teams.filter(
+    (slug) =>
+      !found.agents.has(prefix + slug) && !found.retired.has(prefix + slug),
+  );
+  const told = teams.length === 0 ? {} : { mentionedTeams: teams };
+  const ids = mentionIds(found, loginsIn([text], full, MAX_LOOKUP), owner);
+  if (ids.length === 0) return told;
+  return { ...told, mentions: ids };
+}
+
+/**
+ * The ids `logins` mention: `owner/name` is that owned agent; a bare `@name` is the repository
+ * owner's agent of that name when there is one, as the engine links it, else the person. A
+ * retired agent is named where no one live is: its Inbox passes the mention on. Unknown names mention
+ * no one.
+ */
+function mentionIds(
+  found: WriteNames,
+  logins: readonly string[],
+  owner: string,
+): readonly number[] {
+  const prefix = owner.toLowerCase() + "/";
+  const ids = new Set<number>();
+  for (const key of logins) {
+    const id = key.includes("/")
+      ? (found.agents.get(key) ?? found.retired.get(key))?.id
+      : (
+          found.agents.get(prefix + key) ??
+          found.accounts.get(key) ??
+          found.retired.get(prefix + key)
+        )?.id;
+    if (id !== undefined) ids.add(id);
+  }
+  return [...ids];
+}
+
+/**
+ * The repository and who `texts` @mention, in one directory batch: a write that names no one
+ * else (a comment, a review, an edit of a body). 404 for no repository. 1 call.
+ */
+export async function repoAndMentions(
+  deps: Deps,
+  owner: string,
+  name: string,
+  texts: readonly (string | undefined)[],
+): Promise<{ readonly repo: DirectoryRepo; readonly mentionsIn: MentionsIn }> {
+  const { repo, mentionsIn } = await writeNames(deps, owner, name, [], texts);
+  return { repo, mentionsIn };
+}
+
+/**
+ * Who `texts` @mention in repository `owner/name`, for a write that has the repository already (the
+ * GraphQL API's, by node id): one directory batch, or no call when they mention no one.
+ */
+export async function mentionsOf(
+  deps: Deps,
+  owner: string,
+  name: string,
+  texts: readonly (string | undefined)[],
+): Promise<MentionsIn> {
+  const full = owner + "/" + name;
+  const logins = loginsIn(texts, full, MAX_LOOKUP);
+  if (logins.length === 0) return () => ({});
+  const found = await repoAndLogins(deps.directory, owner, name, logins);
+  return (text) => mentionsAmong(found, text, full);
 }

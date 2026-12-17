@@ -4,15 +4,13 @@
 //
 // - `POST …` → 201 Manifest: the directory, RepoDomain. 2 subrequests.
 // - `GET …/:id`, `DELETE …/:id`, `GET …/:id/tables/:table?after=` → the directory, RepoDomain. 2.
+// - `GET …/:id/keys/:part?after=` → the directory, RepoDomain (its directory read and the keys object
+//   are the Domain's, export-keys.ts). 2.
 // - `GET …/:id/objects?prefix=i&cursor=` → ObjectsPage: the directory, RepoDomain (the manifest), one
 //   R2 list of at most OBJECTS_PAGE (B-4). 3.
 // - `GET …/:id/object?path=` → the bytes: the directory, RepoDomain (the manifest), one R2 get, a
 //   listed pack or under a listed prefix only (B-5). 3.
-import {
-  getAuthClaims,
-  importIssuerKeys,
-  requireService,
-} from "@githost/lib/claims";
+import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { repoByName } from "@githost/directory/read";
@@ -21,7 +19,7 @@ import type { Env } from "../cloudflare.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import { EXPORT_ID } from "./export-http.ts";
 import {
-  API_EXPORT,
+  requireExportClaims,
   OBJECTS_PAGE,
   fillPath,
   objectKey,
@@ -47,10 +45,7 @@ async function routeExportService(routing: Routing<Env>): Promise<Response> {
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
   );
-  requireService(
-    await getAuthClaims(request, { keys, self: "repo" }),
-    API_EXPORT,
-  );
+  requireExportClaims(await getAuthClaims(request, { keys, self: "repo" }));
   const [owner = "", afterOwner] = nextPathSegment(routing.path);
   const [name = "", rest] = nextPathSegment(afterOwner);
   if (owner === "" || name === "") return notFound();

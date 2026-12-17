@@ -12,8 +12,18 @@ import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as Notifications from "@githost/rest/notifications";
-import { issuePath, pullPath, repoPath } from "../format";
+import {
+  commitPath,
+  issuePath,
+  pullPath,
+  releasePath,
+  repoPath,
+  runPath,
+} from "../format";
 import { FEED_MARK } from "../page";
+import { filePathOf } from "./subject";
+
+export { filePathOf };
 import type { Services } from "../services/request";
 
 export type Thread = Notifications.NotificationThread;
@@ -26,6 +36,30 @@ export const numberOf = (t: Thread): string | null =>
 const handleOf = (full: string): string =>
   full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full;
 
+/**
+ * The page of what a hook's notice is about, from its URL: whatever set the hook off. Null: nothing
+ * with a page of its own (a fork, a branch deleted).
+ */
+function hookPage(repo: string, url: string): string | null {
+  const [, kind, id] =
+    /\/(pulls|issues|commits|actions\/runs|releases\/tags)\/([^?#]+)$/.exec(
+      url,
+    ) ?? [];
+  if (kind === undefined || id === undefined) return null;
+  switch (kind) {
+    case "pulls":
+      return pullPath(repo, id);
+    case "issues":
+      return issuePath(repo, id);
+    case "commits":
+      return commitPath(repo, id);
+    case "actions/runs":
+      return runPath(repo, id);
+    default:
+      return releasePath(repo, id.split("/").map(decodeURIComponent).join("/"));
+  }
+}
+
 /** The page a thread with a repository opens: its pull, its issue, or else its repository's. */
 export function pageOf(
   t: Thread & { repository: NonNullable<Thread["repository"]> },
@@ -36,6 +70,8 @@ export function pageOf(
   // An issue file with its number opens as the issue it is (its subject URL is the issue's).
   if (n !== null && (t.subject.type === "Issue" || t.subject.type === "File"))
     return issuePath(r, n);
+  if (t.subject.type === "Hook")
+    return hookPage(r, t.subject.url) ?? repoPath(r);
   // GitHub's URL for accepting or declining (design-pages builds the page).
   if (t.subject.type === "RepositoryInvitation")
     return `${repoPath(r)}/invitations`;
@@ -107,7 +143,9 @@ export async function threads(
     if (q.repo === null) {
       s.budget.spend("inbox threads");
       s.budget.spend("directory names");
-      return Notifications.listNotifications(deps, query);
+      // Every thread: the messages and account notices beside the repositories' (GitHub's list
+      // has only the repositories').
+      return Notifications.listInboxThreads(deps, query);
     }
     const { owner, name } = split(q.repo);
     s.budget.spend("directory repo by name");
@@ -174,13 +212,13 @@ export function markAllRead(s: Services, repo: string | null): Promise<void> {
 
 /** Who a message came from, as its thread names them: an agent carries its owner's login. */
 export interface Sender {
+  /** A person's login, or an agent's whole `owner/name`, as a thread's actor names it. */
   readonly login: string;
-  readonly owner?: string | undefined;
 }
 
 /**
  * Send `text` to `to` as a message to their Inbox. 404 when the directory hasn't the name (an
- * account gone, an agent retired); the Inbox refuses someone the viewer may not message.
+ * account gone); the Inbox refuses someone the viewer may not message, and passes a retired agent's on.
  */
 export async function message(
   s: Services,
@@ -189,12 +227,11 @@ export async function message(
 ): Promise<void> {
   const dir = await s.directory();
   s.budget.spend("directory account by login");
-  const accountId =
-    to.owner === undefined
-      ? (await accountByLogin(dir, to.login))?.id
-      : (await agentsByLogins(dir, [`${to.owner}/${to.login}`])).get(
-          `${to.owner}/${to.login}`.toLowerCase(),
-        )?.id;
+  const accountId = to.login.includes("/")
+    ? (await agentsByLogins(dir, [to.login], "retired-too")).get(
+        to.login.toLowerCase(),
+      )?.id
+    : (await accountByLogin(dir, to.login))?.id;
   if (accountId === undefined)
     throw new HttpError({
       status: 404,
@@ -290,43 +327,37 @@ export async function decisionsAsked(
 }
 
 /**
- * A decision's card, as the record writes it: a decision file's (kind "file"), or one the
- * Decisions aspect holds for the viewer (a review, a merge, an ask or a run approval), which names
- * its subject and its asker by id (collab-watches-port's decisions-feed).
+ * A decision's card: one the Decisions aspect holds for the viewer (a review, a merge, an ask or a
+ * run approval), which names its subject and its asker by id (collab-watches-port's
+ * decisions-feed). The Inbox may still hold a decision file's (kind "file"): it isn't shown.
  */
 export interface DecisionCard {
-  readonly kind: "file" | "review" | "merge" | "ask" | "run";
+  readonly kind: "review" | "merge" | "ask" | "run";
   readonly title: string;
   /** What's asked, beside the title (a held decision's question); null when it says none. */
   readonly question: string | null;
   readonly project: string;
   readonly options: readonly string[];
   readonly recommend: string | null;
-  /** Who asked: an account (by id; its login from the directory, or a file's login) or a name. */
+  /** Who asked: an account (by id; its login from the directory) or a name. */
   readonly askedBy: {
     readonly accountId: number | null;
     readonly login: string | null;
     readonly name: string | null;
   } | null;
-  /** Where a held decision is decided; null for a decision file. */
+  /** Where it's decided. */
   readonly subject: {
     readonly kind: "pull" | "issue" | "run";
     readonly number: number;
-  } | null;
+  };
   readonly updatedAt: number | null;
 }
 
 const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
-const KINDS: ReadonlySet<unknown> = new Set([
-  "file",
-  "review",
-  "merge",
-  "ask",
-  "run",
-]);
+const KINDS: ReadonlySet<unknown> = new Set(["review", "merge", "ask", "run"]);
 const isKind = (v: unknown): v is DecisionCard["kind"] => KINDS.has(v);
 
-function subjectOf(v: unknown): DecisionCard["subject"] {
+function subjectOf(v: unknown): DecisionCard["subject"] | null {
   if (typeof v !== "object" || v === null) return null;
   const kind: unknown = Reflect.get(v, "kind");
   const number: unknown = Reflect.get(v, "number");
@@ -344,7 +375,7 @@ function askedByOf(v: unknown): DecisionCard["askedBy"] {
   if (accountId === null && (name === null || name === "")) return null;
   return {
     accountId,
-    // A file's account is named by its login; a held decision's by id alone.
+    // A held decision names its asker by id; a name given with the id is their login.
     login: accountId !== null && name !== null && name !== "" ? name : null,
     name: name === "" ? null : name,
   };
@@ -358,8 +389,9 @@ export function cardOf(entry: DecisionEntry): DecisionCard | null {
   const title = text(c.title);
   if (title === null || title === "") return null;
   const subject = subjectOf(c.subject);
-  // A held decision is decided where its subject is: without one, there's nowhere to send you.
-  if (kind !== "file" && subject === null) return null;
+  // A held decision is decided where its subject is: without one, there's nowhere to send you. A
+  // decision file's card (kind "file") isn't one Home shows.
+  if (subject === null) return null;
   const options = Array.isArray(c.options)
     ? c.options.flatMap((o) => (typeof o === "string" && o !== "" ? [o] : []))
     : [];

@@ -9,6 +9,30 @@ export type Body = Readonly<Record<string, unknown>>;
 export const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "validation", message });
 
+/** The fields of `b` that aren't in `fields`, in words; undefined when there are none. */
+export function unknownFields(
+  b: Body,
+  fields: readonly string[],
+): string | undefined {
+  const unknown = Object.keys(b).filter((k) => !fields.includes(k));
+  if (unknown.length === 0) return undefined;
+  return (
+    "unknown field " +
+    unknown.map((k) => JSON.stringify(k.slice(0, 64))).join(", ") +
+    ": this takes " +
+    fields.join(", ")
+  );
+}
+
+/**
+ * 422 for a field not in `fields`. For every request that gives access: a limit its sender
+ * misspelled, dropped without a word, would give more than they asked.
+ */
+export function onlyFields(b: Body, fields: readonly string[]): void {
+  const why = unknownFields(b, fields);
+  if (why !== undefined) throw invalid(why);
+}
+
 /** A string field. */
 export function text(b: Body, key: string): string | undefined {
   const v = b[key];

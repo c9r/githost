@@ -5,7 +5,9 @@
 // list it names.
 
 import { HttpError } from "@githost/lib/http-error";
-import type { Token as ClaimsToken } from "@githost/lib/claims";
+import * as Audit from "@githost/lib/audit";
+import type { Principal, Token as ClaimsToken } from "@githost/lib/claims";
+import type * as Usage from "../tenant/usage/usage.ts";
 
 /** 403 unless `token` (the seal's limits; null for a full credential) may create a repository. */
 function requireCreateRepository(token: ClaimsToken | null): void {
@@ -22,4 +24,54 @@ function requireCreateRepository(token: ClaimsToken | null): void {
   });
 }
 
-export { requireCreateRepository };
+/** Who makes a repository: what the owner's Tenant checks as it reserves the slot, and who holds it after. */
+interface Making {
+  /** Who's making it and how, for the audit log. */
+  readonly cause: Audit.Cause;
+  /** Whom the Tenant lets in only where it may create (an org's owner); undefined: no one to check. */
+  readonly creator: number | undefined;
+  /** An owned agent creating under its owner, whose grant and chain the Tenant checks. */
+  readonly agent: Usage.MakingAgent | undefined;
+  /**
+   * An agent making it, then its whole chain as its seal has it (creator first, up to the person). The
+   * new repository's Tenant makes the maker its admin when it's its own agent, and records them all.
+   */
+  readonly makers: readonly number[];
+  /** The site administrator restoring a backup under its owner: who `repo.created` says made it. */
+  readonly restorer?: number | undefined;
+}
+
+/** An acceptance administrator's create, or an owner's own: nothing to check, no one to add. */
+const OWN_MAKING: Omit<Making, "cause"> = {
+  creator: undefined,
+  agent: undefined,
+  makers: [],
+};
+
+/**
+ * How `caller` makes a repository under `ownerId`. Under its own account, nothing is checked and no
+ * one added: ownership is the role. An owned agent owns no repositories and creates in its owner's
+ * account (main's rule), where ownership gives an agent nothing, so it's made the repository's
+ * admin. Only it: the agents above it don't lower its rank there (ReachSql's linkRank), and a chain
+ * answers for an agent without owning what it makes (product-head). Anyone else is the Tenant's to
+ * let in.
+ */
+function makingUnder(caller: Principal, ownerId: number): Making {
+  const cause = Audit.causeOf(caller);
+  if (caller.id === ownerId) return { ...OWN_MAKING, cause };
+  if (caller.owner === ownerId)
+    return {
+      creator: undefined,
+      agent: {
+        id: caller.id,
+        grantVersion: caller.grantVersion,
+        chain: caller.chain,
+      },
+      makers: [caller.id, ...caller.chain],
+      cause,
+    };
+  return { creator: caller.id, agent: undefined, makers: [], cause };
+}
+
+export type { Making };
+export { OWN_MAKING, makingUnder, requireCreateRepository };

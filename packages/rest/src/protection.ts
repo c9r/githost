@@ -1,6 +1,6 @@
 // Branch protection (docs/api/repositories.md "Branch protection"): GitHub's classic rule on a
-// branch or pattern, held by the Repo object, which decides who may (`settings:write`, maintain or
-// administration). rest turns GitHub's body into Repo's rule (bypass logins into account ids, in
+// branch or pattern, held by the Repo object, which decides who may (`rules:admin`: admin, or a token
+// with administration:write, as on GitHub). rest turns GitHub's body into Repo's rule (bypass logins into account ids, in
 // the same directory batch as the repository) and shapes Repo's answer.
 //
 // GitHub's `restrictions` (who may push) has no equivalent here: a non-null one is refused. Ours:
@@ -35,12 +35,19 @@ export type { Body } from "./body.ts";
 
 /** GitHub Actions' app id: a required check with it must come from githost's runner. */
 const RUNNER_APP_ID = 15368;
+/** A legacy `contexts` entry's most characters, as main's. */
+const MAX_CONTEXT = 100;
+/** A `checks[].context`'s most characters, as main's. */
+const MAX_CHECK_CONTEXT = 255;
 
-/** `required_status_checks`: `contexts`, and `checks` with an app id each. */
-function checksOf(b: Body): Protection.RequiredChecks | null {
+/** `required_status_checks`: `contexts`, and `checks` with an app id each (rulesets read it too). */
+export function checksOf(b: Body): Protection.RequiredChecks | null {
   const c = record(b, "required_status_checks");
   if (c === undefined) return null;
   const contexts = texts(c, "contexts") ?? [];
+  // main's names(): each legacy context 1 to 100 characters.
+  if (contexts.some((x) => x.length === 0 || x.length > MAX_CONTEXT))
+    throw invalid("required_status_checks.contexts must be a list of names");
   const runner: string[] = [];
   const raw: unknown = c["checks"];
   if (raw !== undefined && raw !== null && !Array.isArray(raw))
@@ -51,9 +58,14 @@ function checksOf(b: Body): Protection.RequiredChecks | null {
       throw invalid("required_status_checks.checks must be a list of objects");
     const check: Body = { ...x };
     const context = check["context"];
-    if (typeof context !== "string" || context === "")
-      throw invalid("required_status_checks.checks[].context is required");
-    const app = check["app_id"];
+    if (
+      typeof context !== "string" ||
+      context === "" ||
+      context.length > MAX_CHECK_CONTEXT
+    )
+      throw invalid("required_status_checks.checks[].context must be a string");
+    // A ruleset's `{context, integration_id}` names the same app as a classic `app_id`.
+    const app = check["app_id"] ?? check["integration_id"];
     if (app !== undefined && app !== null && typeof app !== "number")
       throw invalid("required_status_checks.checks[].app_id must be a number");
     if (
@@ -77,6 +89,11 @@ function checksOf(b: Body): Protection.RequiredChecks | null {
   };
 }
 
+/** Whether a restriction's lists (users, teams, apps) name anyone. */
+const namesAny = (lists: Body | undefined): boolean =>
+  lists !== undefined &&
+  Object.values(lists).some((x) => Array.isArray(x) && x.length > 0);
+
 /** `required_pull_request_reviews`, and the logins and team slugs that may bypass it. */
 function reviewsOf(b: Body): {
   readonly reviews: Protection.Reviews | null;
@@ -87,11 +104,7 @@ function reviewsOf(b: Body): {
   if (r === undefined) return { reviews: null, users: [], teams: [] };
   // Who may dismiss reviews isn't kept (every writer may), so naming anyone is refused rather
   // than answered 200 with the restriction gone, as main refused it.
-  const dismissal = record(r, "dismissal_restrictions");
-  if (
-    dismissal !== undefined &&
-    Object.values(dismissal).some((x) => Array.isArray(x) && x.length > 0)
-  )
+  if (namesAny(record(r, "dismissal_restrictions")))
     throw invalid("dismissal_restrictions aren't supported");
   const allow = record(r, "bypass_pull_request_allowances");
   const apps = allow === undefined ? undefined : texts(allow, "apps");
@@ -111,26 +124,35 @@ function reviewsOf(b: Body): {
   };
 }
 
-/** `merge_queue` (ours), with a ruleset's merge_queue parameter names. */
-function queueOf(b: Body): Protection.QueueConfig | null {
+/** `merge_queue` (ours), with a ruleset's merge_queue parameter names: all seven required, as a ruleset's. */
+export function queueOf(b: Body): Protection.QueueConfig | null {
   const q = record(b, "merge_queue");
   if (q === undefined) return null;
-  const n = (key: string, fallback: number): number =>
-    count(q, key, 0) ?? fallback;
+  const required = <T>(key: string, v: T | undefined): T => {
+    if (v === undefined) throw invalid("merge_queue." + key + " is required");
+    return v;
+  };
+  const n = (key: string): number => required(key, count(q, key, 0));
   return {
-    timeout: n("check_response_timeout_minutes", 60),
-    grouping:
-      oneOf(q, "grouping_strategy", ["ALLGREEN", "HEADGREEN"] as const) ??
-      "ALLGREEN",
-    maxBuild: n("max_entries_to_build", 5),
-    maxMerge: n("max_entries_to_merge", 5),
-    minMerge: n("min_entries_to_merge", 1),
-    minWait: n("min_entries_to_merge_wait_minutes", 5),
-    method:
-      oneOf(q, "merge_method", ["MERGE", "SQUASH", "REBASE"] as const) ??
-      "MERGE",
+    timeout: n("check_response_timeout_minutes"),
+    grouping: required(
+      "grouping_strategy",
+      oneOf(q, "grouping_strategy", GROUPINGS),
+    ),
+    maxBuild: n("max_entries_to_build"),
+    maxMerge: n("max_entries_to_merge"),
+    minMerge: n("min_entries_to_merge"),
+    minWait: n("min_entries_to_merge_wait_minutes"),
+    method: required("merge_method", oneOf(q, "merge_method", METHODS)),
   };
 }
+
+const GROUPINGS: readonly ["ALLGREEN", "HEADGREEN"] = ["ALLGREEN", "HEADGREEN"];
+const METHODS: readonly ["MERGE", "SQUASH", "REBASE"] = [
+  "MERGE",
+  "SQUASH",
+  "REBASE",
+];
 
 /** `enforce_admins` is a boolean in a PUT, and `{enabled}` in what GitHub answers. */
 function enforceAdminsOf(b: Body): boolean {
@@ -166,7 +188,8 @@ export async function putProtection(
   branch: string,
   b: Body,
 ) {
-  if (b["restrictions"] !== undefined && b["restrictions"] !== null)
+  // Empty lists, as GitHub's clients and Terraform send for none, restrict nobody here.
+  if (namesAny(record(b, "restrictions")))
     throw invalid(
       "restrictions aren't supported: who may push is the repository's roles",
     );

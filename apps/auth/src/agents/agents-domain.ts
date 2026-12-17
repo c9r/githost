@@ -6,12 +6,12 @@ import { HttpError } from "@githost/lib/http-error";
 import * as AgentsOps from "./agents-ops.ts";
 import * as AgentsLeftOps from "./agents-left-ops.ts";
 
-/** GET /grant: the agent itself or its owner. */
-function getGrant(access: Account.ContextAccess): Response {
-  return AccountOps.json(AgentsOps.getGrant(access));
+/** GET /grant: the agent itself, its owner, its chain or an administrator. */
+async function getGrant(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await AgentsOps.getGrant(access));
 }
 
-/** PUT /grant: its owner narrows it; delivered to the home Tenant before this answers. */
+/** PUT /grant: its owner sets it, wider or narrower; delivered to the home Tenant before this answers. */
 async function putGrant(
   access: Account.ContextAccess,
   request: Request,
@@ -22,6 +22,16 @@ async function putGrant(
     now,
   );
   return AccountOps.json(await AgentsOps.setGrant(access, body, now));
+}
+
+/** POST /tokens/replace: at an agent, one new token in place of every one it had. */
+async function postTokensReplace(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  return AccountOps.json(
+    await AgentsOps.replaceTokens(access, Date.now()),
+    201,
+  );
 }
 
 /** GET /tree: the agent's place in its tree; its grant to the near. */
@@ -42,6 +52,18 @@ async function postAgents(
   return AccountOps.json(await AgentsOps.createAgent(access, body, now), 201);
 }
 
+/** POST /agents/restore: at the owner, an agent rebuilt from a backup by a site administrator. */
+async function postAgentRestore(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = AgentsOps.parseRestoreBody(await AccountOps.readJson(request));
+  return AccountOps.json(
+    await AgentsOps.restoreOwned(access, body, Date.now()),
+    201,
+  );
+}
+
 /** POST /acceptance/agents: at the acceptance org, an agent of the acceptance interface. */
 async function postAcceptanceAgents(
   access: Account.ContextAccess,
@@ -56,12 +78,16 @@ async function postAcceptanceAgents(
   );
 }
 
-/** GET /agents: a page of the owner's agents. */
+/** GET /agents: a page of the owner's agents, or with ?tree, of a tree of them. */
 async function getAgents(
   access: Account.ContextAccess,
   url: URL,
 ): Promise<Response> {
-  return AccountOps.json(await AgentsOps.listAgents(access, url.searchParams));
+  return AccountOps.json(
+    url.searchParams.has("tree")
+      ? await AgentsOps.listTree(access, url.searchParams)
+      : await AgentsOps.listAgents(access, url.searchParams),
+  );
 }
 
 /** GET /agents/:name: the live agent with that name. */
@@ -105,6 +131,7 @@ async function postMemberLeft(
 }
 
 export {
+  postAgentRestore,
   postMemberLeft,
   getAgent,
   getAgents,
@@ -112,6 +139,7 @@ export {
   getTree,
   postAcceptanceAgents,
   postAgents,
+  postTokensReplace,
   putGrant,
   putListed,
 };

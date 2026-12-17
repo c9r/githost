@@ -1,12 +1,13 @@
 ---
-// Repository settings, one branch rule: its required checks, and who may answer each. "githost
+// Repository settings, one branch rule: how a change lands (a push, a pull request, its approvals),
+// its required checks, and who may answer each. "githost
 // runs it" (GitHub's app_id 15368) counts only githost's own run of the workflow job of that name.
 // "anyone with write can report it" (app_id null) also counts a check run or status someone posts.
 // Adding a check a workflow job makes starts it as "githost runs it", so a new rule is safe without
 // anyone knowing the field exists. On the Repo object with the viewer's seal (lib/repo/protection.ts):
 // the repository, its rules, and the default branch's checks for the job names, a fixed number of
-// calls whatever the rule holds. Saving puts the rule back as read, with only its required checks
-// changed.
+// calls whatever the rule holds. Saving puts the rule back as read, with only its required checks,
+// or how a change lands, changed.
 import { repoParam, repoSettingsPath } from "../../../../../lib/format";
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
@@ -16,9 +17,9 @@ import SettingsLayout from "../../../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../../lib/can";
 import { flash } from "../../../../../lib/page";
-import { SOURCES, defaultSource, rulePath, type RequiredRow, type Source } from "../../../../../lib/protection";
+import { LANDS, QUEUE_FIELDS, QUEUE_METHODS, SOURCES, defaultSource, landsOf, queueOf, rulePath, type RequiredRow, type Source } from "../../../../../lib/protection";
 import { repoPage } from "../../../../../lib/repo/page";
-import { requiredRows, ruleView, saveRule } from "../../../../../lib/repo/protection";
+import { landsBy, queueView, requiredRows, ruleView, saveLands, saveQueue, saveRule } from "../../../../../lib/repo/protection";
 
 const handle = repoParam(Astro.params);
 const { services } = Astro.locals;
@@ -33,7 +34,7 @@ const page = await repoPage(Astro, handle);
 if (page instanceof Response) return page;
 const repo = page.detail;
 const name = repo.name;
-if (!viewerCan(repo, "settings:write")) return Astro.rewrite("/404");
+if (!viewerCan(repo, "rules:admin")) return Astro.rewrite("/404");
 const here = rulePath(name, pattern);
 const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams(q)}`;
 
@@ -50,7 +51,25 @@ if (Astro.request.method === "POST") {
   // Every row as the form has it now, in order.
   const posted: RequiredRow[] = form.getAll("check").map(String).filter(Boolean).map((context) => ({ context, source: (form.get(`source:${context}`) === "runner" ? "runner" : "any") as Source }));
   try {
-    if (action.startsWith("remove:")) {
+    if (action === "queue") {
+      if (form.get("queue") !== "on") {
+        await saveQueue(services, page, pattern, found, null);
+        return Astro.redirect(withQ({ done: "Pull requests land without a queue." }), 303);
+      }
+      const queue = queueOf(form);
+      if (typeof queue === "string") formError = queue;
+      else {
+        await saveQueue(services, page, pattern, found, queue);
+        return Astro.redirect(withQ({ done: "Pull requests land through the merge queue." }), 303);
+      }
+    } else if (action === "lands") {
+      const lands = landsOf(String(form.get("lands") ?? ""));
+      if (lands === null) formError = "Choose how a change lands.";
+      else {
+        await saveLands(services, page, pattern, found, lands);
+        return Astro.redirect(withQ({ done: own ? "Saved." : `${pattern} is protected.` }), 303);
+      }
+    } else if (action.startsWith("remove:")) {
       const gone = action.slice(7);
       await saveRule(services, page, pattern, found, posted.filter((r) => r.context !== gone), strict);
       return Astro.redirect(withQ({ done: `${gone} is no longer required.` }), 303);
@@ -79,15 +98,37 @@ if (Astro.request.method === "POST") {
 
 const note = flash(Astro.url);
 const strict = found?.rule.checks?.strict === true;
+const lands = landsBy(found);
+const queue = queueView(found);
 const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
 ---
 <SettingsLayout title={`Branch rule ${pattern}`} repo={{ name, detail: repo, openPulls: page.openPulls }} current="branches">
-  <PageHeader title={pattern} description={own ? "What a change must meet to land on the branches this rule protects." : found ? `No rule of its own yet: ${found.pattern.replace(/^refs\/heads\//, "")}'s applies. Saving gives ${pattern} its own.` : "Not protected yet. Saving protects it: a pull request with one approval of its head, and the checks below."}>
+  <PageHeader title={pattern} description={own ? "What a change must meet to land on the branches this rule protects." : found ? `No rule of its own yet: ${found.pattern.replace(/^refs\/heads\//, "")}'s applies. Saving gives ${pattern} its own.` : "Not protected yet. Saving any part below, or adding a check, protects it, the rest as shown."}>
     <Button slot="actions" href={repoSettingsPath(name, "branches")}>All rules</Button>
   </PageHeader>
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
+
+    <section class="set-sec" aria-labelledby="lands-h">
+      <div class="set-head"><h2 id="lands-h">How a change lands</h2></div>
+      <div class="set-sheet">
+      <form method="post" action={here}>
+        <div class="set-body">
+          <div class="field">
+            <label for="lands">A change lands by</label>
+            <select id="lands" name="lands" aria-describedby="lands-hint">
+              {LANDS.map((l) => <option value={l.key} selected={l.key === String(lands)}>{l.label}</option>)}
+            </select>
+            <span class="hint" id="lands-hint">Authors can't approve their own pull requests, so if you work here alone, choose no approval needed. Required checks hold pull requests, not pushes. githost still commits questions and issue files to the folders <code>.githost/</code> names.</span>
+          </div>
+        </div>
+        <div class="set-foot">
+          <Button type="submit" variant="primary" name="action" value="lands">{own ? "Save" : "Protect " + pattern}</Button>
+        </div>
+      </form>
+      </div>
+    </section>
 
     <section class="set-sec" aria-labelledby="req-h">
       <div class="set-head">
@@ -104,20 +145,20 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
               <li class="set-row rq-row">
                 <input type="hidden" name="check" value={r.context} />
                 <label class="rq-name mono" for={`src-${r.context}`}>{r.context}</label>
-                <select id={`src-${r.context}`} name={`source:${r.context}`} class="rq-src">
+                <select id={`src-${r.context}`} name={`source:${r.context}`} class="rq-src" aria-describedby="rq-help">
                   {SOURCES.map((s) => <option value={s.key} selected={s.key === r.source}>{s.label}</option>)}
                 </select>
-                <Button size="sm" type="submit" name="action" value={`remove:${r.context}`} aria-label={`Stop requiring ${r.context}`}>Remove</Button>
+                <Button size="sm" type="submit" name="action" value={`remove:${r.context}`} ><span>Remove<span class="sr-only"> {r.context} from the required checks</span></span></Button>
               </li>
             ))}
           </ul>
         )}
         <div class="set-body rq-foot">
-          <p class="hint rq-help">githost runs it: only githost's own run of this workflow job counts. A check run or status someone posts with this name doesn't.</p>
+          {rows.length > 0 && <p class="hint rq-help" id="rq-help">“githost runs it”: only githost's own run of the workflow job counts, never a check run or status someone posts with its name. “Anyone with write can report it”: either counts.</p>}
           <label class="rq-strict"><input type="checkbox" name="strict" checked={strict} /> The branch must be up to date before it lands, so checks run on what will land</label>
         </div>
         <div class="set-foot">
-          <Button type="submit" variant="primary" name="action" value="save">{own ? "Save" : "Protect " + pattern}</Button>
+          <Button type="submit" name="action" value="save">{own ? "Save checks" : "Protect " + pattern}</Button>
         </div>
       </form>
       <!-- Its own form, so Enter in the field adds (and never presses a row's Remove); it carries the rule's checks as saved. -->
@@ -133,6 +174,41 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
             <span class="hint" id="rq-context-hint">{unused.length ? <>Workflow jobs here: {unused.map((j, i) => <>{i > 0 && ", "}<span class="mono">{j}</span></>)}. A job's check starts as “githost runs it”.</> : "A workflow job's name starts as “githost runs it”; any other name, as reported."}</span>
             <datalist id="rq-jobs">{unused.map((j) => <option value={j} />)}</datalist>
           </div>
+      </form>
+      </div>
+    </section>
+
+    <section class="set-sec" aria-labelledby="mq-h">
+      <div class="set-head">
+        <h2 id="mq-h">Merge queue</h2>
+        <p class="set-count">{queue.on ? "On" : "Off"}</p>
+      </div>
+      <div class="set-sheet">
+      <form method="post" action={here} class="mq-form">
+        <div class="set-body stack">
+          <div class="mq-toggle">
+            <label class="mq-on"><input type="checkbox" id="mq-on" name="queue" checked={queue.on} aria-describedby="mq-hint" /> Pull requests land through a merge queue</label>
+            <span class="hint" id="mq-hint">Each is tested on top of those ahead of it, and lands only when its group's required checks pass. Enter one with <strong>Merge when ready</strong>.{lands === "push" && " A push still lands directly, since this rule allows one."}</span>
+          </div>
+          <fieldset class="mq-fields">
+            <legend class="sr-only">The queue's settings</legend>
+            <div class="field">
+              <label for="q-method">Land a group by</label>
+              <select id="q-method" name="q-method">
+                {QUEUE_METHODS.map((m) => <option value={m.key} selected={m.key === queue.form.method}>{m.label}</option>)}
+              </select>
+            </div>
+            {QUEUE_FIELDS.map((q) => (
+              <div class="field">
+                <label for={`q-${q.key}`}>{q.label}</label>
+                <input id={`q-${q.key}`} name={`q-${q.key}`} type="number" inputmode="numeric" min={q.min} max={q.max} step="1" required value={queue.form[q.key]} />
+              </div>
+            ))}
+          </fieldset>
+        </div>
+        <div class="set-foot">
+          <Button type="submit" name="action" value="queue">{own ? "Save queue" : "Protect " + pattern}</Button>
+        </div>
       </form>
       </div>
     </section>
@@ -155,6 +231,27 @@ const unused = jobs.filter((j) => !rows.some((r) => r.context === j));
     gap: var(--space-2);
   }
   .rq-help { margin: 0; }
+  .mq-toggle {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .mq-on {
+    display: flex;
+    gap: var(--space-2);
+    align-items: baseline;
+  }
+  .mq-fields {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    gap: var(--space-3);
+  }
+  .mq-fields input { max-width: 8rem; }
+  /* Off, the settings would only be kept for later: they show once the queue is turned on. */
+  .mq-form:has(#mq-on:not(:checked)) .mq-fields { display: none; }
   .rq-strict {
     display: flex;
     gap: var(--space-2);

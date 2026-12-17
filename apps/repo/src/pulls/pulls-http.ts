@@ -4,6 +4,7 @@
 import * as CiSql from "../ci/ci-sql.ts";
 import * as ForksOps from "../forks/forks-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import type { Routing } from "@githost/lib/routing";
 import { listVersions } from "@githost/lib/versions";
 import type { Env } from "../cloudflare.ts";
@@ -15,12 +16,21 @@ import {
   openedOf,
   readBody,
   writer,
+  writerOrJob,
 } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
+import { MAX_MENTION_TEAMS } from "../tenant/reach/reach.ts";
+import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
-import type * as Issues from "../issues/issues.ts";
+import * as Issues from "../issues/issues.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
-import { allows, callerOf, can, sameCaller } from "../repo/can.ts";
+import {
+  allows,
+  type Answer as CanAnswer,
+  callerOf,
+  can,
+  sameCaller,
+} from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
@@ -31,6 +41,7 @@ import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import * as Path from "../merge-queue/merge-queue-path.ts";
 import * as PullsChecks from "./pulls-checks.ts";
+import { withHunks } from "./pulls-hunks.ts";
 import * as PullsOps from "./pulls-ops.ts";
 import * as PullsParse from "./pulls-parse.ts";
 import { PULLS_ROUTES } from "./pulls-routes.ts";
@@ -63,19 +74,44 @@ function settled(
     DecisionsOps.settleBy(access, acting, review.pull, s, now);
 }
 
-/** Every route of PULLS_ROUTES: the row, the caller, one op. */
+/** `?order=`: asc, the default, or desc (newest first); 400 for another. */
+function orderOf(url: URL): Pulls.PageOrder {
+  const v = url.searchParams.get("order");
+  if (v === null || v === "asc") return "asc";
+  if (v === "desc") return "desc";
+  throw new HttpError({
+    status: 400,
+    type: "contract",
+    message: "order must be asc or desc",
+  });
+}
+
+/** The teams a review mentions in its summary or any comment, the first MAX_MENTION_TEAMS. */
+function teamsOfReview(review: Pulls.ReviewCreate): readonly string[] {
+  return [
+    ...new Set(
+      [review, ...(review.comments ?? [])].flatMap(
+        (t) => t.mentionedTeams ?? [],
+      ),
+    ),
+  ].slice(0, MAX_MENTION_TEAMS);
+}
+
 /**
- * Who may give a review: `pulls:review`, and for a verdict (approve or request changes) on the
- * pull's base branch too, so a ref-scoped caller decides nothing outside its refs (main's gate,
- * pulls/routes.ts). A comment needs no ref.
+ * Who may give a review: a verdict (approve or request changes) needs `pulls:review` on the pull's
+ * base branch, so a ref-scoped caller decides nothing outside its refs (main's gate,
+ * pulls/routes.ts). A review that only comments, or one still pending, is open to whoever may
+ * comment on the pull (`pulls:write`, a reader), as GitHub's is: it decides nothing.
  */
 async function reviewer(
   access: Repo.ContextAccess,
   number: number,
   event: Pulls.ReviewVerdict | undefined,
 ): Promise<Issues.Acting> {
+  // A CI job comments, and never approves or asks for changes: its own change would pass its own gate.
+  if (event === "COMMENT") return writerOrJob(access, "pulls:write");
   if (event !== "APPROVE" && event !== "REQUEST_CHANGES")
-    return writer(access, "pulls:review");
+    return writer(access, "pulls:write");
   const ref = "refs/heads/" + PullsOps.mustPull(access, number).base.ref;
   return actingOf(access, await can(access, "pulls:review", { ref }));
 }
@@ -178,6 +214,7 @@ async function routePulls(
   const number = (): number => Parse.numberParam(params, "number");
   const reviewId = (): number => Parse.numberParam(params, "reviewId");
   const commentId = (): number => Parse.numberParam(params, "commentId");
+  const threadId = (): number => Parse.numberParam(params, "threadId");
   // A cause and what it re-arms in the merge aspect commit together (savepoints nest).
   const tx = <T>(fn: () => T): T => access.context.storage.transactionSync(fn);
 
@@ -189,6 +226,7 @@ async function routePulls(
         repoId,
         PullsParse.parsePullQuery(url, repoId),
         Parse.queryLimit(url, DEFAULT_LIMIT),
+        skipParam(url),
       );
       const queued = MergeQueueOps.listedEntries(
         access,
@@ -227,7 +265,7 @@ async function routePulls(
     }
     case "POST /pulls": {
       const parsed = PullsParse.parsePullOpen(await readBody(request));
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       // A head in another repository must be in this one's fork network, readable by the author,
       // and its branch there must exist at the oid given (main's check): the head says so (1).
       const asked = parsed.create.head;
@@ -241,7 +279,8 @@ async function routePulls(
                   access.context,
                   asked.repoId,
                   asked.ref,
-                  acting.actor,
+                  // The caller's claims go with the loan when they're the author's own.
+                  acting.act,
                   sameCaller(callerOf(access), acting.actor),
                 )
               ).tip ?? null,
@@ -298,26 +337,44 @@ async function routePulls(
         number(),
       );
       return json(
-        PullsOps.readPullPage(access, readerOf(access, answer), number(), {
-          // Checked here (400), read again by the window.
-          timelineAfter:
-            Parse.timelineCursor(url, "timeline_after") === undefined
-              ? undefined
-              : (url.searchParams.get("timeline_after") ?? undefined),
-          timelineFrom: Parse.queryInt(url, "timeline_from"),
-        }),
+        IssuesOps.withholdPage(
+          access,
+          answer.withheld,
+          PullsOps.readPullPage(access, readerOf(access, answer), number(), {
+            // Checked here (400), read again by the window.
+            timelineAfter:
+              Parse.timelineCursor(url, "timeline_after") === undefined
+                ? undefined
+                : (url.searchParams.get("timeline_after") ?? undefined),
+            timelineFrom: Parse.queryInt(url, "timeline_from"),
+          }),
+        ),
       );
     }
     case "PATCH /pulls/:number(\\d+)": {
-      const { patch, mentions } = PullsParse.parsePullPatch(
+      const { patch, mentions, teams } = PullsParse.parsePullPatch(
         await readBody(request),
       );
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        NotifyTeams.newlyMentioned(
+          patch.body === undefined ? [] : teams,
+          IssuesSql.selectRow(sql, number())?.body ?? "",
+        ),
+        acting.actor.accountId,
+      );
       const edited = tx(() => {
+        const before = PullsSql.selectRow(sql, number())?.baseRef;
         const e = PullsOps.editPull(
           access,
           acting,
-          { number: number(), patch, mentions },
+          {
+            number: number(),
+            patch,
+            mentions,
+            teamMentions,
+          },
           now,
         );
         // Closing, a draft or a new base: auto-merge and the queue follow (merge-queue-ops).
@@ -328,7 +385,7 @@ async function routePulls(
           {
             state: patch.state,
             draft: patch.draft,
-            baseChanged: patch.base !== undefined,
+            baseBy: e.base.ref === before ? undefined : acting.actor.accountId,
           },
           e.base.ref,
           now,
@@ -345,7 +402,7 @@ async function routePulls(
       const { accounts, teams } = PullsParse.parseReviewers(
         await readBody(request),
       );
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       const mode = route.method === "POST" ? "add" : "remove";
       if (mode === "add") await mustAssign(access, "reviewers", accounts);
       return json(
@@ -375,12 +432,33 @@ async function routePulls(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          orderOf(url),
+          skipParam(url),
         ),
       );
     }
     case "POST /pulls/:number(\\d+)/reviews": {
-      const review = PullsParse.parseReview(await readBody(request));
-      const acting = await reviewer(access, number(), review.event);
+      const asked = PullsParse.parseReview(await readBody(request));
+      const acting = await reviewer(access, number(), asked.event);
+      // A pending review tells nobody yet: its mentions are asked when it's submitted. Before
+      // the hunks, after which nothing may wait (withHunks).
+      const teamMentions =
+        asked.event === undefined
+          ? NotifyTeams.NONE
+          : await NotifyTeams.expand(
+              access.context,
+              teamsOfReview(asked),
+              acting.actor.accountId,
+            );
+      const review = {
+        ...asked,
+        comments: await withHunks(
+          access,
+          number(),
+          asked.comments ?? [],
+          asked.commitOid ?? null,
+        ),
+      };
       return json(
         tx(() => {
           const r = PullsOps.submitReview(
@@ -389,6 +467,8 @@ async function routePulls(
             number(),
             review,
             now,
+            [],
+            teamMentions,
           );
           settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);
@@ -405,9 +485,26 @@ async function routePulls(
       );
     }
     case "POST /pulls/:number(\\d+)/reviews/pending/comments": {
-      const comment = PullsParse.parseLineComment(await readBody(request));
-      const acting = await writer(access, "pulls:review");
-      PullsOps.addPendingComment(access, acting, number(), comment, now);
+      const asked = PullsParse.parsePendingComments(await readBody(request));
+      // A pending review decides nothing until it's submitted (reviewer).
+      const acting = await writer(access, "pulls:write");
+      const review = PullsSql.selectPendingReview(
+        sql,
+        number(),
+        acting.actor.accountId,
+      );
+      const comments =
+        review === undefined
+          ? asked.comments
+          : await withHunks(access, number(), asked.comments, review.commitOid);
+      PullsOps.addPendingComments(
+        access,
+        acting,
+        number(),
+        comments,
+        asked.reviewId,
+        now,
+      );
       return json(
         PullsOps.pendingReview(access, acting, number()) ??
           notFound("no pending review"),
@@ -420,7 +517,8 @@ async function routePulls(
         request.method === "PATCH"
           ? Parse.parseText(await readBody(request))
           : null;
-      const acting = await writer(access, "pulls:review");
+      // A pending review decides nothing until it's submitted (reviewer).
+      const acting = await writer(access, "pulls:write");
       PullsOps.changePendingComment(
         access,
         acting,
@@ -449,10 +547,14 @@ async function routePulls(
       const pull =
         PullsSql.selectRow(sql, number()) ??
         notFound("pull request " + String(number()) + " not found");
-      // Whoever may push to the head branch may apply suggestions to it.
-      const answer = await can(access, "contents:write", {
-        ref: "refs/heads/" + pull.headRef,
-      });
+      // Who may: whoever may push to the head branch; for a proposal (refs/for), which has none,
+      // its author or whoever may review into its base (main's applySuggestions).
+      const answer =
+        pull.topic === null
+          ? await can(access, "contents:write", {
+              ref: "refs/heads/" + pull.headRef,
+            })
+          : await proposalApplier(access, pull);
       return json(
         await PullsSuggest.applySuggestions(access, answer, number(), {
           ids: asked,
@@ -462,10 +564,15 @@ async function routePulls(
       );
     }
     case "POST /pulls/:number(\\d+)/reviews/pending/events": {
-      const { event, body, mentions, reach } = PullsParse.parseSubmit(
+      const { event, body, mentions, teams } = PullsParse.parseSubmit(
         await readBody(request),
       );
       const acting = await reviewer(access, number(), event);
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        teams,
+        acting.actor.accountId,
+      );
       return json(
         tx(() => {
           const r = PullsOps.submitPending(
@@ -475,7 +582,7 @@ async function routePulls(
             event,
             body,
             now,
-            { mentions, reach },
+            { mentions, teamMentions },
           );
           settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);
@@ -484,13 +591,49 @@ async function routePulls(
       );
     }
     case "DELETE /pulls/:number(\\d+)/reviews/pending": {
-      const acting = await writer(access, "pulls:review");
+      // A pending review decides nothing until it's submitted (reviewer).
+      const acting = await writer(access, "pulls:write");
       PullsOps.discardPending(access, acting, number(), now);
       return noContent();
     }
+    case "GET /pulls/:number(\\d+)/reviews/:reviewId(\\d+)": {
+      const answer = await can(access, "pulls:read");
+      return json(
+        PullsOps.review(
+          access,
+          readerOf(access, answer),
+          number(),
+          reviewId(),
+        ) ?? notFound("review not found"),
+      );
+    }
+    case "GET /pulls/:number(\\d+)/reviews/:reviewId(\\d+)/comments": {
+      const answer = await can(access, "pulls:read");
+      PullsOps.mustPull(access, number());
+      // The caller's own pending review: its drafts, at most MAX_REVIEW_COMMENTS, in one page.
+      const drafts = PullsOps.draftsOf(
+        access,
+        readerOf(access, answer),
+        number(),
+        reviewId(),
+      );
+      if (drafts !== undefined) return json({ items: drafts, next: null });
+      return json(
+        PullsSql.selectReviewCommentsOf(
+          sql,
+          repoId,
+          number(),
+          reviewId(),
+          Parse.queryAfter(url),
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
+        ),
+      );
+    }
     case "PUT /pulls/:number(\\d+)/reviews/:reviewId(\\d+)": {
       const { body } = Parse.parseText(await readBody(request));
-      const acting = await writer(access, "pulls:review");
+      // A pending review decides nothing until it's submitted (reviewer).
+      const acting = await writer(access, "pulls:write");
       return json(
         PullsOps.editReview(access, acting, number(), reviewId(), body, now),
       );
@@ -529,14 +672,33 @@ async function routePulls(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
         ),
       );
     }
     case "POST /pulls/:number(\\d+)/comments": {
-      const comment = PullsParse.parseLineComment(await readBody(request));
-      const acting = await writer(access, "pulls:write");
+      const asked = PullsParse.parseLineComment(await readBody(request));
+      const acting = await writerOrJob(access, "pulls:write");
+      const teamMentions = await NotifyTeams.expand(
+        access.context,
+        asked.mentionedTeams ?? [],
+        acting.actor.accountId,
+      );
+      const [comment = asked] = await withHunks(
+        access,
+        number(),
+        [asked],
+        null,
+      );
       return json(
-        PullsOps.commentOnLine(access, acting, number(), comment, now),
+        PullsOps.commentOnLine(
+          access,
+          acting,
+          number(),
+          comment,
+          now,
+          teamMentions,
+        ),
         201,
       );
     }
@@ -548,18 +710,46 @@ async function routePulls(
           number(),
           Parse.queryAfter(url),
           Parse.queryLimit(url, Pulls.PAGE_THREADS),
+          orderOf(url),
         ),
+      );
+    }
+    case "GET /pulls/:number(\\d+)/threads/:threadId(\\d+)": {
+      await allows(access, "pulls:read");
+      return json(
+        PullsOps.thread(access, number(), threadId()) ??
+          notFound("review thread not found"),
+      );
+    }
+    case "GET /pulls/comments": {
+      await allows(access, "pulls:read");
+      return json(
+        PullsSql.selectRepoReviewComments(
+          sql,
+          repoId,
+          Parse.queryAfter(url),
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+          skipParam(url),
+        ),
+      );
+    }
+    case "GET /pulls/comments/:commentId(\\d+)": {
+      const answer = await can(access, "pulls:read");
+      return json(
+        PullsSql.selectReviewComment(sql, repoId, commentId()) ??
+          PullsOps.draft(access, readerOf(access, answer), commentId()) ??
+          notFound("comment not found"),
       );
     }
     case "PATCH /pulls/comments/:commentId(\\d+)": {
       const { body } = Parse.parseText(await readBody(request));
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       return json(
         PullsOps.editLineComment(access, acting, commentId(), body, now),
       );
     }
     case "DELETE /pulls/comments/:commentId(\\d+)": {
-      const acting = await writer(access, "pulls:write");
+      const acting = await writerOrJob(access, "pulls:write");
       PullsOps.deleteLineComment(access, acting, commentId(), now);
       return noContent();
     }
@@ -573,6 +763,10 @@ async function routePulls(
           commentId(),
           Parse.queryLimit(url, DEFAULT_LIMIT),
           Parse.reactionsCursor(url),
+          {
+            skip: skipParam(url),
+            content: Parse.queryOneOf(url, "content", Issues.REACTIONS),
+          },
         ),
       );
     }
@@ -659,6 +853,21 @@ async function routePulls(
         message: route.method + " " + route.path + " has no handler",
       });
   }
+}
+
+/**
+ * Who may apply suggestions to a proposal: its author (as they'd push it again), or whoever may
+ * review into its base; anyone else is refused as can() refuses pulls:review there.
+ */
+async function proposalApplier(
+  access: Repo.ContextAccess,
+  pull: PullsSql.PullRow,
+): Promise<CanAnswer> {
+  const author = IssuesSql.selectRow(access.context.sql, pull.number)?.authorId;
+  const read = await can(access, "pulls:read");
+  return read.subject.accountId !== null && read.subject.accountId === author
+    ? read
+    : can(access, "pulls:review", { ref: "refs/heads/" + pull.baseRef });
 }
 
 export { routePulls };

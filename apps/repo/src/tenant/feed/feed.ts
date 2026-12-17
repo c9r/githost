@@ -6,6 +6,7 @@
 import type * as Directory from "../directory/directory.ts";
 import type * as Ingest from "../ingest/ingest.ts";
 import type * as Reviews from "../reviews/reviews.ts";
+import type * as Status from "../status/status.ts";
 
 /** An event as a feed shows it. */
 interface FeedItem {
@@ -85,6 +86,12 @@ interface PullAnswer {
    * it scanned (its `cursor` is non-null only when it stopped with more to read).
    */
   readonly head?: number | undefined;
+  /**
+   * Events and reviews: the permissions the reader's token or grant lacks, whose items aren't here
+   * (event-permissions.ts), by GitHub's names. Absent when it lacks none, or asked of one repository
+   * a visitor reads whole.
+   */
+  readonly withheld?: readonly string[] | undefined;
   /** The reader's role signature in this Tenant, as the rule computed it now; NO_SIG: never cache. */
   readonly sig: string;
   readonly epoch: number;
@@ -122,7 +129,29 @@ interface AgentStats {
   readonly lastPushAt: number | null;
   /** The repositories it holds a grant on: here, directly or through a team, and at other Tenants. */
   readonly repos: number;
+  /**
+   * Those here the reader sees, by name, at most SHARED_LISTED, each with its strongest grant
+   * (admin; writer for write or maintain; reader for read or triage). `sharedMore`: there are more.
+   */
+  readonly shared: readonly SharedRepo[];
+  readonly sharedMore: boolean;
+  /**
+   * Its newest session moment, as its Account delivered it: at work, waiting until a time, failed
+   * (with the runner's or Claude Code's words) or ended. Null when none is known.
+   */
+  readonly now: Status.AgentNow | null;
 }
+
+/** A repository an agent holds a grant on, as /agents names it. */
+interface SharedRepo {
+  readonly repoId: number;
+  /** owner/name. */
+  readonly name: string;
+  readonly role: "admin" | "writer" | "reader";
+}
+
+/** How many of an agent's repositories /feed/agents names (main's PRINCIPAL_REPOS_LISTED). */
+const SHARED_LISTED = 10;
 
 interface AgentsAnswer {
   readonly agents: readonly AgentStats[];
@@ -138,5 +167,6 @@ export type {
   EventsQuery,
   EventsAnswer,
   AgentStats,
+  SharedRepo,
 };
-export { MAX_PULL_SCAN, NO_SIG };
+export { MAX_PULL_SCAN, NO_SIG, SHARED_LISTED };

@@ -52,17 +52,21 @@ const ANA: Claims.Principal = {
   owner: null,
   chain: [],
   token: null,
+  credential: { kind: "signed-in" },
   session: null,
   grantVersion: null,
 };
 
-/** A seal auth signed for ana, to repo, expiring at `exp`. */
-async function sealFor(exp: number): Promise<string> {
+/** A seal auth signed for ana, to `aud` (repo alone unless named), expiring at `exp`. */
+async function sealFor(
+  exp: number,
+  aud: readonly Claims.IssuerName[] = ["repo"],
+): Promise<string> {
   const key = await importSigningKey(AUTH.ring, {
     iss: "auth",
     ring: "principal",
   });
-  return signClaims(key, { sub: ANA, aud: ["repo"], exp, rid: "r-seal" });
+  return signClaims(key, { sub: ANA, aud: [...aud], exp, rid: "r-seal" });
 }
 
 interface Seen {
@@ -114,6 +118,9 @@ function env(auth: DomainStreamStub, limiter?: RateLimit): GitEnv {
     CredentialLimiter: limiter ?? {
       limit: () => Promise.resolve({ success: true }),
     },
+    VerifyLimiter: limiter ?? {
+      limit: () => Promise.resolve({ success: true }),
+    },
     GitLimiter: limiter ?? {
       limit: () => Promise.resolve({ success: true }),
     },
@@ -158,7 +165,7 @@ describe("git's verify", () => {
     );
     expect(seen[0]?.body).toEqual({
       credential: "ghp_secret",
-      aud: ["repo"],
+      aud: ["repo", "auth"],
       rid: "r1",
       meter: { resource: "core", cost: 1, write: false, conditional: false },
     });
@@ -222,12 +229,103 @@ describe("git's verify", () => {
     expect(await none.verify("ghp_y", "r5")).toEqual({ refused: "credential" });
   });
 
+  it("passes on what auth says to a token of an agent that ended", async () => {
+    const message = "This agent was revoked at 2026-12-15T22:40:04Z";
+    const deps = gitDeps(
+      env(fakeAuth([], 401, { type: "agent-revoked", message })),
+      NO_PACKS,
+    );
+    expect(await deps.verify("ghp_z", "r7")).toEqual({
+      refused: "ended",
+      message,
+    });
+  });
+
   it("refuses a seal it can't read an expiry from", async () => {
     const deps = gitDeps(
       env(fakeAuth([], 200, verified("not-a-seal", null))),
       NO_PACKS,
     );
     expect(await deps.verify("ghp_z", "r6")).toEqual({ refused: "credential" });
+  });
+});
+
+describe("git's charge of a cached seal", () => {
+  it("charges at auth on a claim auth opens, on the seal verify asked for", async () => {
+    // auth as it is: verify seals to the audience git asks for, and the charge opens git's claim
+    // at auth, the seal inside it too, answering 401 as auth's guard does when it won't open.
+    const opened: Claims.OpenedClaims[] = [];
+    const auth: DomainStreamStub = {
+      async fetch(input: string, init?: RequestInit): Promise<WorkersResponse> {
+        const request = new Request(input, init);
+        const body: unknown = await request.json();
+        if (new URL(request.url).pathname === "/service/credentials/verify") {
+          const aud =
+            typeof body === "object" && body !== null && "aud" in body
+              ? body.aud
+              : undefined;
+          if (!Array.isArray(aud)) throw new Error("no aud");
+          const seal = await sealFor(
+            Date.now() + 60_000,
+            aud.filter((a): a is Claims.IssuerName => typeof a === "string"),
+          );
+          return new Response(JSON.stringify(verified(seal, null)), {
+            headers: { "content-type": "application/json" },
+          });
+        }
+        const bearer = (request.headers.get("authorization") ?? "").replace(
+          /^Bearer /,
+          "",
+        );
+        try {
+          opened.push(
+            await openClaims(bearer, {
+              keys: KEYS,
+              self: "auth",
+              now: Date.now(),
+            }),
+          );
+        } catch {
+          return new Response(
+            JSON.stringify({ type: "unauthenticated", message: "refused" }),
+            { status: 401, headers: { "content-type": "application/json" } },
+          );
+        }
+        const rate: Rate.State = {
+          core: BUCKET,
+          graphql: BUCKET,
+          web: BUCKET,
+          resource: "core",
+          refused: null,
+          retryAfter: 0,
+        };
+        return new Response(JSON.stringify(rate), {
+          headers: { "content-type": "application/json" },
+        });
+      },
+    };
+    const deps = gitDeps(env(auth), NO_PACKS);
+    const v = await deps.verify("ghp_cached", "r20");
+    if (!("seal" in v)) throw new Error("not verified");
+    expect(await deps.chargeSeal("ghp_cached", v.seal, "r21")).toEqual({
+      charged: true,
+    });
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.iss).toBe("git");
+    expect(opened[0]?.claims.kind).toBe("service");
+  });
+});
+
+describe("a charge auth refuses", () => {
+  it("tells a seal older than its agent's grant from a credential that no longer stands", async () => {
+    const seal = await sealFor(Date.now() + 60_000, ["repo", "auth"]);
+    const answer = async (type: string) =>
+      await gitDeps(
+        env(fakeAuth([], 401, { type, message: "refused" })),
+        NO_PACKS,
+      ).chargeSeal("ghp_agent", seal, "r22");
+    expect(await answer("grant-stale")).toEqual({ refused: "grant-stale" });
+    expect(await answer("bad_credentials")).toEqual({ refused: "credential" });
   });
 });
 

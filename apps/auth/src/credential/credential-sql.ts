@@ -6,7 +6,14 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/credential/0001-initial.sql";
 import migration0002 from "../../migrations/credential/0002-session-tokens.sql";
 import migration0003 from "../../migrations/credential/0003-made-by.sql";
+import migration0004 from "../../migrations/credential/0004-agents-org.sql";
+import migration0005 from "../../migrations/credential/0005-token-runner.sql";
+import migration0006 from "../../migrations/credential/0006-ending.sql";
+import migration0007 from "../../migrations/credential/0007-made-with.sql";
+import migration0008 from "../../migrations/credential/0008-audit.sql";
+import migration0009 from "../../migrations/credential/0009-browser.sql";
 import type { Migration } from "@githost/lib/migrate";
+import * as Caps from "../caps/caps.ts";
 import * as Credential from "./credential.ts";
 
 /** The credential aspect's migrations, spread into the Domain's list. Append only. */
@@ -19,18 +26,38 @@ const credentialMigrations: readonly Migration[] = [
     sql: migration0002,
   },
   { aspect: "credential", version: 3, name: "made-by", sql: migration0003 },
+  { aspect: "credential", version: 4, name: "agents-org", sql: migration0004 },
+  {
+    aspect: "credential",
+    version: 5,
+    name: "token-runner",
+    sql: migration0005,
+  },
+  { aspect: "credential", version: 6, name: "ending", sql: migration0006 },
+  {
+    aspect: "credential",
+    version: 7,
+    name: "made-with",
+    sql: migration0007,
+  },
+  // After the audit log's own tables (the Domain's list has them first).
+  { aspect: "credential", version: 8, name: "audit", sql: migration0008 },
+  { aspect: "credential", version: 9, name: "browser", sql: migration0009 },
 ];
 
 const TOKEN_COLUMNS =
   "accountId, tokenId, kind, name, hash, full, permissions, repositories, refs, paths, " +
-  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy";
+  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy, agentsOrg, madeBy, madeWith";
 
 /** When a token ended: the earlier of its revocation and its expiry (TokenEnded's expression). */
 const ENDED =
   "min(coalesce(revokedAt, expiresAt), coalesce(expiresAt, revokedAt))";
 
-/** Most personal access tokens an account holds live; the list shows this many and says if ended ones were cut. */
-const MAX_LIVE_TOKENS = 500;
+/**
+ * Most personal access tokens any account can hold live, at the highest an administrator raises its
+ * cap to (its own is CapsOps.capOf "tokens"); the list shows this many and says if ended ones were cut.
+ */
+const MAX_LIVE_TOKENS = Caps.CEILINGS.tokens;
 /** Ended personal tokens are kept this long (docs/RETENTION.md). */
 const ENDED_TOKEN_KEEP_MS = 90 * 86_400_000;
 /** Most ended tokens one retention page deletes. */
@@ -66,17 +93,16 @@ function selectToken(
   return row === undefined ? undefined : Credential.fromRow(row);
 }
 
-/** A new token; `madeBy`: who minted it (null: a session, or no principal). */
+/** A new token. */
 function insertToken(
   sql: SqlStorage,
   params: Credential.Def & Partial<Credential.Val>,
-  madeBy: number | null = null,
 ): Credential.Val {
   const row = sql
     .exec<Credential.Row>(
       "INSERT INTO Token (" +
         TOKEN_COLUMNS +
-        ", madeBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         TOKEN_COLUMNS,
       params.accountId,
       params.tokenId,
@@ -93,10 +119,28 @@ function insertToken(
       params.revokedAt ?? null,
       params.createdAt ?? Date.now(),
       params.openedBy,
-      madeBy,
+      params.agentsOrg,
+      params.madeBy,
+      params.madeWith,
     )
     .one();
   return Credential.fromRow(row);
+}
+
+/** Record a use of the web session `ref` at `now`, and move its end to `expiresAt`. */
+function slideSession(
+  sql: SqlStorage,
+  ref: Credential.Ref,
+  now: number,
+  expiresAt: number,
+): void {
+  sql.exec(
+    "UPDATE Token SET lastUsedAt = ?, expiresAt = ? WHERE accountId = ? AND tokenId = ? AND kind = 's'",
+    now,
+    expiresAt,
+    ref.accountId,
+    ref.tokenId,
+  );
 }
 
 /** Record a use of `ref` at `now`. */
@@ -224,6 +268,76 @@ function revokeAllTokens(
     )
     .toArray();
   return [...revoked, ...ended].map((r) => r.tokenId);
+}
+
+/** Record that the token made `agentId`, or issued it a token; the first time stands. */
+function insertTokenAgent(
+  sql: SqlStorage,
+  tokenId: string,
+  agentId: number,
+  at: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT INTO TokenAgent (tokenId, agentId, at) VALUES (?, ?, ?) ON CONFLICT (tokenId, agentId) DO NOTHING RETURNING agentId",
+        tokenId,
+        agentId,
+        at,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The agents the token made, issued a token for or changed the grant of, with ids past `after`, by id. */
+function pageTokenAgents(
+  sql: SqlStorage,
+  tokenId: string,
+  after: number,
+  limit: number,
+): readonly Credential.TokenAgent[] {
+  return sql
+    .exec<Credential.TokenAgent>(
+      "SELECT agentId, at FROM TokenAgent WHERE tokenId = ? AND agentId > ? ORDER BY agentId LIMIT ?",
+      tokenId,
+      after,
+      limit,
+    )
+    .toArray();
+}
+
+/** Record a runner the token registers; a repeat changes nothing. */
+function insertTokenRunner(
+  sql: SqlStorage,
+  tokenId: string,
+  { ownerId, runnerId, name }: Credential.TokenRunnerBody,
+  at: number,
+): void {
+  sql.exec(
+    "INSERT INTO TokenRunner (tokenId, ownerId, runnerId, name, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (tokenId, runnerId) DO NOTHING",
+    tokenId,
+    ownerId,
+    runnerId,
+    name,
+    at,
+  );
+}
+
+/** The runners the token registered, with ids past `after`, by id. */
+function pageTokenRunners(
+  sql: SqlStorage,
+  tokenId: string,
+  after: string,
+  limit: number,
+): readonly Credential.TokenRunner[] {
+  return sql
+    .exec<Credential.TokenRunner>(
+      "SELECT ownerId, runnerId, name, at FROM TokenRunner WHERE tokenId = ? AND runnerId > ? ORDER BY runnerId LIMIT ?",
+      tokenId,
+      after,
+      limit,
+    )
+    .toArray();
 }
 
 /** Delete the web session with this hash, if there is one. */
@@ -402,6 +516,123 @@ function selectSessionToken(
     .toArray()[0];
 }
 
+const BROWSER_COLUMNS = "accountId, hash, session, next, createdAt, expiresAt";
+
+/** Expired browser codes or sessions one insert deletes, at most. */
+const PRUNE_BROWSER = 20;
+
+/** The browser tables: a sign-in code's, or a browser session's. */
+type BrowserTable = "BrowserCode" | "BrowserSession";
+
+/** Keep a browser code's or session's hash; a few expired ones go first. */
+function insertBrowser(
+  sql: SqlStorage,
+  table: BrowserTable,
+  row: Credential.BrowserVal,
+): void {
+  sql
+    .exec(
+      "DELETE FROM " +
+        table +
+        " WHERE accountId = ? AND hash IN (SELECT hash FROM " +
+        table +
+        " WHERE accountId = ? AND expiresAt <= ? LIMIT ?)",
+      row.accountId,
+      row.accountId,
+      row.createdAt,
+      PRUNE_BROWSER,
+    )
+    .toArray();
+  sql
+    .exec(
+      "INSERT INTO " +
+        table +
+        " (" +
+        BROWSER_COLUMNS +
+        ") VALUES (?, ?, ?, ?, ?, ?)",
+      row.accountId,
+      row.hash,
+      row.session,
+      row.next,
+      row.createdAt,
+      row.expiresAt,
+    )
+    .toArray();
+}
+
+/** A browser session by its hash, expired or not; undefined when none has it. */
+function selectBrowserSession(
+  sql: SqlStorage,
+  accountId: number,
+  hash: string,
+): Credential.BrowserVal | undefined {
+  return sql
+    .exec<Credential.BrowserVal>(
+      "SELECT " +
+        BROWSER_COLUMNS +
+        " FROM BrowserSession WHERE accountId = ? AND hash = ?",
+      accountId,
+      hash,
+    )
+    .toArray()[0];
+}
+
+/**
+ * Take a sign-in code by its hash: deleted as it's read, in the one statement, so it's used once
+ * however many ask at once. Expired or not; undefined when none has it (used, or never made).
+ */
+function takeBrowserCode(
+  sql: SqlStorage,
+  accountId: number,
+  hash: string,
+): Credential.BrowserVal | undefined {
+  return sql
+    .exec<Credential.BrowserVal>(
+      "DELETE FROM BrowserCode WHERE accountId = ? AND hash = ? RETURNING " +
+        BROWSER_COLUMNS,
+      accountId,
+      hash,
+    )
+    .toArray()[0];
+}
+
+/** End a session's browser sessions and codes at once (its stop, a sign-out). How many went. */
+function deleteBrowserOf(
+  sql: SqlStorage,
+  accountId: number,
+  session: string,
+): number {
+  let n = 0;
+  for (const table of ["BrowserCode", "BrowserSession"] as const)
+    n += sql
+      .exec(
+        "DELETE FROM " +
+          table +
+          " WHERE accountId = ? AND session = ? RETURNING hash",
+        accountId,
+        session,
+      )
+      .toArray().length;
+  return n;
+}
+
+/** One browser session by its hash, ended now (a sign-out from the browser). */
+function deleteBrowserSession(
+  sql: SqlStorage,
+  accountId: number,
+  hash: string,
+): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM BrowserSession WHERE accountId = ? AND hash = ? RETURNING hash",
+        accountId,
+        hash,
+      )
+      .toArray().length > 0
+  );
+}
+
 export type { TokenPage as Page, CredentialRetentionVal as RetentionVal };
 export {
   credentialMigrations as migrations,
@@ -410,10 +641,15 @@ export {
   insertToken as insert,
   revokeTokensMadeBy,
   touchToken as touch,
+  slideSession as slide,
   countLiveTokens as countLive,
   listTokens as list,
   revokeToken as revoke,
   revokeAllTokens as revokeAll,
+  insertTokenAgent,
+  pageTokenAgents,
+  insertTokenRunner,
+  pageTokenRunners,
   deleteTokenSession as deleteSession,
   deleteSessionsOpenedBy,
   deleteExpiredTokenSessions as deleteExpiredSessions,
@@ -424,6 +660,11 @@ export {
   selectNextEndedDue as nextEndedDue,
   insertSessionToken,
   selectSessionToken,
+  insertBrowser,
+  selectBrowserSession,
+  takeBrowserCode,
+  deleteBrowserOf,
+  deleteBrowserSession,
   MAX_LIVE_TOKENS,
   ENDED_TOKEN_KEEP_MS,
   RETENTION_PAGE,

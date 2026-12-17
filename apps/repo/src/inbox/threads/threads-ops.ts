@@ -5,7 +5,7 @@
 // threads until slots/settle fires it; an account notice is its own thread at once. Every write is
 // one transaction; nothing here awaits.
 import { reads } from "@githost/directory/d1";
-import { messageRoot } from "@githost/directory/read";
+import { type MessageEnds, messageEnds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import {
   isInt,
@@ -13,14 +13,16 @@ import {
   isObject,
   isStr,
 } from "../../tenant/tenant-parse.ts";
-import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
+import { agentPage } from "../../provenance/session.ts";
 import type * as Ctx from "../inbox-context.ts";
 import { isSubjectType } from "../inbox-json.ts";
 import type * as Inbox from "../inbox.ts";
+import * as ChainSql from "../chain/chain-sql.ts";
 import * as InvolvedSql from "../involved/involved-sql.ts";
 import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
 import * as SlotsOps from "../slots/slots-ops.ts";
+import * as TimelineOps from "../timeline/timeline-ops.ts";
 import * as ThreadsSql from "./threads-sql.ts";
 
 /** The most a message may be, in UTF-8 bytes: it's delivered whole. */
@@ -51,6 +53,8 @@ function deliverIn(
   t: number,
 ): void {
   const sql = context.sql;
+  // A retired agent keeps nothing: what was addressed to it has gone on (heir-ops.ts).
+  if (context.entity.retiredAt !== null) return;
   // One push can match several of one principal's watches: each is its own delivery of the event.
   const d =
     delivery.watch === null
@@ -72,9 +76,13 @@ function deliverIn(
     d.subject.type === "Session" ||
     d.subject.type === "Message"
   ) {
-    // Muted: nothing waits, nothing is told.
-    const key = SlotsOps.subjectKey(d.repo, d.subject, d.watch);
-    if (MutesSql.isMuted(sql, key, d.repo?.repoId ?? null, t)) return;
+    // Muted: nothing waits, nothing is told, but for what they asked for by name.
+    const key = SlotsOps.keyOf(d);
+    if (
+      !SlotsOps.isAnswer(d.reason) &&
+      MutesSql.isMuted(sql, key, d.repo?.repoId ?? null, t)
+    )
+      return;
     SlotsOps.deliver(context, d, d.reason, t);
     return;
   }
@@ -125,29 +133,115 @@ function messageOf(body: Readonly<Record<string, unknown>>): Inbox.MessageBody {
   return { text: body.text, repoId: body.repoId };
 }
 
+/** The person at the top of an agent's chain (its maker's maker, up to whoever made the first). */
+const topOf = (chain: readonly number[] | undefined): number | undefined =>
+  chain?.at(-1);
+
 /**
- * A message reaches only an account under the sender's own root (main's rootOf): a person and
- * their agents, an agent and its person and fellow agents, an org's agents and the people who made
- * them. The recipient is read from the directory (1): a person's root is itself, a live agent's its
- * owner; an organization, a revoked or retired agent, or anyone under another root is 404, so a
- * stranger can't reach another owner's agent's take channel.
+ * Why a sender may message this account (`by`), and where it's homed (`home`, the directory's root:
+ * an agent's owner, a person themself), which keeps the message in its timeline when it's an agent.
+ */
+type Reachable = { readonly by: "near" | "shared"; readonly home: number };
+
+/**
+ * Who may message whom; anyone else is told there's no such account (404), so a stranger can't
+ * reach another owner's agent. The directory says where both ends stand (1):
+ * - one owner: a person and their agents, and one owner's agents among themselves;
+ * - an organization's agent and each of the organization's owners, both ways;
+ * - an organization's agent and whoever made it (the top of its chain), or that person's agents,
+ *   both ways, while they're a member: someone removed keeps nothing over the agents they made.
+ * - anyone, when each was given a role in one repository, whoever owns it (worksWith).
+ * The middle two ask the organization's Tenant (1), and only when the directory doesn't settle it.
+ * How they may: by standing `near`, or only as someone they `share` a repository with. Asked at each
+ * message, so someone removed stops at once.
  */
 async function requireMessageable(
   context: Ctx.Context,
-  sender: ClaimsPrincipal,
-): Promise<void> {
-  const root = await messageRoot(
+  sender: Inbox.Sender,
+): Promise<Reachable> {
+  const ends = await messageEnds(
     reads(context.env.directory),
     context.entity.accountId,
+    sender.owner,
   );
-  const senderRoots = [sender.id, sender.owner, sender.chain.at(-1)];
-  if (root === undefined || !senderRoots.includes(root))
-    throw new HttpError({
-      status: 404,
-      type: "not-found",
-      message: "Not Found",
-    });
+  if (ends === undefined) return noOne();
+  const home = ends.root;
+  if (await isNear(context, sender, ends)) return { by: "near", home };
+  return (await worksWith(context, sender, ends.root))
+    ? { by: "shared", home }
+    : noOne();
 }
+
+/** By whose they are: one owner, or an organization and who runs it or made the agent. */
+async function isNear(
+  context: Ctx.Context,
+  sender: Inbox.Sender,
+  ends: MessageEnds,
+): Promise<boolean> {
+  const { root } = ends;
+  if (root === sender.id || root === sender.owner) return true;
+  const org = ends.rootIsOrg
+    ? root
+    : ends.senderOwnerIsOrg
+      ? sender.owner
+      : null;
+  if (org === null) return false;
+  const senderTop = sender.kind === "agent" ? topOf(sender.chain) : sender.id;
+  const person = ends.rootIsOrg ? senderTop : root;
+  const top = ends.rootIsOrg
+    ? topOf(ChainSql.select(context.sql)?.chain)
+    : senderTop;
+  // The person themself at one end (by hand or through their connector), rather than another
+  // agent of theirs.
+  const inPerson = ends.rootIsOrg
+    ? sender.kind !== "agent"
+    : root === context.entity.accountId;
+  if (person === undefined || (!inPerson && person !== top)) return false;
+  const standing = await context.ports.tenant.standing(org, person);
+  return (
+    (standing === "owner" && inPerson) || (standing !== null && person === top)
+  );
+}
+
+/** The most Tenants both stand in that one message asks. */
+const MAX_COMMON = 3;
+
+/**
+ * Whether the sender and this account were each given a role in one repository (reach-shared-ops.ts).
+ * Their two homes first (2), which know their own repositories and where else each stands; then the
+ * Tenants they have in common (≤ MAX_COMMON), the lowest ids first, since only a repository's own
+ * Tenant says who works in it.
+ */
+async function worksWith(
+  context: Ctx.Context,
+  sender: Inbox.Sender,
+  root: number,
+): Promise<boolean> {
+  const { tenant } = context.ports;
+  const pair = [sender.id, context.entity.accountId] as const;
+  const senderHome = sender.owner ?? sender.id;
+  const [from, to] = await Promise.all([
+    tenant.together(senderHome, pair),
+    tenant.together(root, pair),
+  ]);
+  if (from.together || to.together) return true;
+  const theirs = new Set(to.elsewhere[1]);
+  const common = from.elsewhere[0]
+    .filter((id) => theirs.has(id))
+    .slice(0, MAX_COMMON);
+  const answers = await Promise.all(
+    common.map((id) => tenant.together(id, pair)),
+  );
+  return answers.some((a) => a.together);
+}
+
+const noOne = (): never => {
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: "Not Found",
+  });
+};
 
 /**
  * A message from `sender` to this Inbox's owner: one slot of its own (subject Message, keyed by its
@@ -155,8 +249,13 @@ async function requireMessageable(
  */
 function message(
   context: Ctx.Context,
-  sender: ClaimsPrincipal,
+  sender: Inbox.Sender,
   m: Inbox.MessageBody,
+  how: Reachable,
+  /** The retired agent it was sent to; null for one sent here. */
+  meantFor: number | null = null,
+  /** The id it already has, when it's passed on: the same one again changes nothing. */
+  given: string | null = null,
 ): Inbox.MessageAnswer {
   if (sender.id === context.entity.accountId)
     throw new HttpError({
@@ -164,34 +263,73 @@ function message(
       type: "self",
       message: "a message is to someone else",
     });
-  const id = [...crypto.getRandomValues(new Uint8Array(8))]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  deliver(context, {
-    event: "message:" + id,
-    repo: null,
-    subject: {
-      type: "Message",
+  const id =
+    given ??
+    [...crypto.getRandomValues(new Uint8Array(8))]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  // The message and its timeline copies are one write: what's delivered is also kept.
+  const at = context.ports.now();
+  context.storage.transactionSync(() => {
+    deliverIn(
+      context,
+      {
+        event: "message:" + id,
+        repo: null,
+        subject: {
+          type: "Message",
+          id,
+          title: messageTitle(m.text),
+          // The sender's page: who it's from is the way to answer.
+          url:
+            sender.kind === "agent"
+              ? agentPage(sender.login)
+              : "/" + sender.login,
+        },
+        reason: "message",
+        involved: null,
+        actor: {
+          accountId: sender.id,
+          kind: sender.kind === "agent" ? "Bot" : "User",
+          ownerId: sender.owner,
+          // Who answers for the sender may ask whether it was read (SlotsOps.messageState).
+          ...(sender.kind === "agent" ? { above: [...sender.chain] } : {}),
+        },
+        retiredMentionId: meantFor,
+        watch: null,
+        state: { v: 1, now: { message: m.text }, was: { message: "" } },
+        look: false,
+        admin: false,
+        wakes: how.by === "near",
+        at,
+      },
+      at,
+    );
+    TimelineOps.keep(context, {
       id,
-      title: messageTitle(m.text),
-      // The sender's page: who it's from is the way to answer.
-      url: "/" + sender.login,
-    },
-    reason: "message",
-    involved: null,
-    actor: {
-      accountId: sender.id,
-      kind: sender.kind === "agent" ? "Bot" : "User",
-      ownerId: sender.owner,
-    },
-    retiredMentionId: null,
-    watch: null,
-    state: { v: 1, now: { message: m.text }, was: { message: "" } },
-    look: false,
-    admin: false,
-    at: context.ports.now(),
+      at,
+      from: {
+        id: sender.id,
+        kind: sender.kind,
+        home: sender.owner ?? sender.id,
+      },
+      to: { id: context.entity.accountId, home: how.home },
+      text: m.text,
+      session: sender.session,
+      steering: steers(context, sender),
+    });
   });
   return { messageId: id };
+}
+
+/**
+ * Whether a message steers this Inbox's agent (its stream's notes): from a person, or from an agent
+ * above it in its chain as its credential last said it. A teammate's or a reader's doesn't.
+ */
+function steers(context: Ctx.Context, sender: Inbox.Sender): boolean {
+  if (sender.kind !== "agent") return true;
+  const chain = ChainSql.select(context.sql);
+  return chain !== undefined && chain.chain.includes(sender.id);
 }
 
 /** `POST /threads/read`'s body. */
@@ -235,7 +373,9 @@ function readKeys(
   });
 }
 
+export type { Reachable };
 export {
+  noOne,
   deliver,
   deliverIn,
   message,

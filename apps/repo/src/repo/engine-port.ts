@@ -10,10 +10,13 @@ import type {
   AdoptRequest,
   AdoptResult,
   CodeAction,
+  CodeGranted,
   Granted,
   JobAccepted,
   JobRequest,
   ListPage,
+  ReceiveAnswer,
+  ReceiveHead,
   LogRange,
   SearchCodeRequest,
   SearchCodeResult,
@@ -42,19 +45,24 @@ interface EnginePort {
    * and its own answer, `T` (as the gateway's codeJson read it: the engine's JSON, unchecked).
    */
   code<T>(
-    granted: Granted,
+    granted: CodeGranted,
     action: CodeAction,
     params: EngineParams,
   ): Promise<EngineAnswer<T>>;
   /**
-   * One page of the packs stored under `repo` (its storage key), or of its code search segments
-   * (`area` "search", keys whole), for collection: EngineService list, under a job grant that writes
-   * only that prefix. One subrequest.
+   * A push with no objects of its own, checked as git's is (EngineDomain receive-pack with an empty
+   * pack): a ref moved to a commit stored already. One subrequest.
+   */
+  receiveNothing(head: ReceiveHead): Promise<ReceiveAnswer>;
+  /**
+   * One page of the packs stored under `repo` (its storage key), of its code search segments
+   * (`area` "search", keys whole), or of its flights' parts (`area` "flights", keys whole), for
+   * collection: EngineService list, under a job grant that writes only that prefix. One subrequest.
    */
   listPacks(
     repo: string,
     cursor: string | null,
-    area?: "search",
+    area?: "search" | "flights",
   ): Promise<ListPage>;
   /**
    * Delete `keys` (≤ 1,000, each a pack under `repo`'s prefix, or a segment under
@@ -106,7 +114,13 @@ interface EnginePort {
     length: number,
   ): Promise<LogRange>;
   /**
-   * Delete expired CI logs and logs ZIPs, `keys` (1 to 1000), under a `log` grant that writes this
+   * A running job's live log parts at `keys` (1 to 6), under a `log` grant naming exactly them
+   * (ci-logs-ops.ts liveLog): EngineService /logs/parts, one R2 get each inside the engine. Each
+   * part's text in order, "" for one not stored. One subrequest.
+   */
+  logParts(granted: Granted, keys: readonly string[]): Promise<string[]>;
+  /**
+   * Delete expired CI logs, live log parts and logs ZIPs, `keys` (1 to 1000), under a `log` grant that writes this
    * repository and names exactly them (ci-retention-ops.ts): EngineService /logs/delete, one batched
    * R2 delete. A key already gone is no error. One subrequest.
    */

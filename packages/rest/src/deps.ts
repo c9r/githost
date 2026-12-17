@@ -25,7 +25,15 @@ export interface RepoPort {
  */
 export interface Viewer {
   readonly accountId: number;
+  /** An owned agent's owner; null or absent for a person. */
+  readonly ownerId?: number | null;
 }
+
+/**
+ * The account a caller's own new repositories go under: an owned agent owns none, so it creates
+ * in its owner's account (main's createUserRepo, users-and-agents-2026-12-13.md).
+ */
+export const homeOf = (v: Viewer): number => v.ownerId ?? v.accountId;
 
 export interface Deps {
   /** The public origin every URL in an answer starts with (`https://host`). */
@@ -49,5 +57,8 @@ export interface Deps {
   readonly code: () => Promise<CodeAccess>;
   /** Inbox objects (repo), with the caller's principal seal for repo: only the caller's own is called. */
   readonly inbox: InboxAccess;
+  /** The account asking; undefined for a stranger and for a CI job's token, which is no account. */
   readonly viewer: Viewer | undefined;
+  /** The caller is a running CI job's token (GITHUB_TOKEN): only its repository takes its seal. */
+  readonly job?: boolean | undefined;
 }

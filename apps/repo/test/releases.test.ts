@@ -21,12 +21,14 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { handleRepoService } from "../src/service.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
+import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { unusedForks } from "./fixtures/forks-port.ts";
 import { MAIN, RELEASES_FIXTURES } from "./fixtures/releases.ts";
-import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_JOBS } from "./fixtures/jobs-fake.ts";
+import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -46,22 +48,35 @@ interface Fakes {
 function fakes(
   roles: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map(),
   room = true,
+  paths: readonly string[] = [],
 ): Fakes {
   const calls: string[] = [];
   return {
     calls,
     ports: {
-      runner: NO_RUNNER,
+      jobs: NO_JOBS,
+      planner: NO_PLANNER,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),
         role: async (_t, q) => {
           calls.push("role " + String(q.accountId));
           return {
             role: roles.get(q.accountId) ?? null,
+            inside: (roles.get(q.accountId) ?? null) !== null,
             epoch: 1,
             refs: [],
-            paths: [],
-            hooks: false,
+            paths:
+              paths.length === 0
+                ? []
+                : [
+                    {
+                      accountId: q.accountId,
+                      login: "u" + String(q.accountId),
+                      patterns: paths,
+                    },
+                  ],
+            countsAs: null,
+            cappedBy: null,
             grantVersion: 0,
             grant: null,
             teams: [],
@@ -78,6 +93,7 @@ function fakes(
               };
         },
         chargeCi: () => Promise.resolve(),
+        places: () => Promise.reject(new Error("no places here")),
         admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, b) => {
           calls.push(
@@ -103,11 +119,16 @@ function fakes(
             warnings: [],
           }),
         teamIds: async () => [],
-        expandTeams: async () => [],
+        expandTeams: async () => ({ members: [], next: null }),
+        owns: async () => false,
+        issueTypes: async () => [],
         deliver: async (_t, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
         }),
+        removeStatus: () => Promise.resolve(),
+        markAnswered: () => Promise.resolve(),
+        audit: () => Promise.resolve(),
         unlist: async () => undefined,
         grant: () => Promise.reject(new Error("no grant reads here")),
       },
@@ -115,6 +136,8 @@ function fakes(
       forks: unusedForks,
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
+      projectFacts: NO_PROJECTS,
+      webhooks: NO_WEBHOOKS,
       inbox: {
         deliver: async (_a, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
@@ -129,6 +152,7 @@ function fakes(
         logins: async () => new Map(),
         move: async () => "moved" as const,
         ended: async () => new Set<number>(),
+        siteAdmins: () => Promise.resolve({ owner: null, ids: [] }),
         takenNames: async () => new Set<string>(),
         ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),
@@ -145,6 +169,7 @@ const user = (id: number, login = "u" + String(id)): Principal => ({
   chain: [],
   token: null,
   grantVersion: null,
+  credential: { kind: "signed-in" },
   session: null,
 });
 
@@ -159,6 +184,22 @@ const repoClaim = (sub: Sub): Promise<string> =>
 type Stub = DurableObjectStub<RepoDomain>;
 
 /** Construct `r<repoId>`, OWNER's and public, with main at A and dev at B. */
+/**
+ * The engine's `reach` (objects-own.ts reachOf): each of `reached` is a commit the repository's tips
+ * reach; any other id is a commit stored here that nothing reaches. Every call is put in `asked`.
+ */
+function reachFake(asked: unknown[], reached: readonly string[]) {
+  return async <T>(_g: unknown, action: string, params: unknown) => {
+    asked.push({ action, params });
+    const { oid } = params as { readonly oid: string };
+    const known = reached.includes(oid);
+    return {
+      ok: true as const,
+      value: { kind: "commit", known, forward: null } as T,
+    };
+  };
+}
+
 async function repo(repoId: number, f: Fakes, ownerId = OWNER): Promise<Stub> {
   const stub = env.RepoDomain.getByName("r" + String(repoId)) as Stub;
   await runInDurableObject(stub, (instance: RepoDomain) => {
@@ -204,7 +245,11 @@ async function repo(repoId: number, f: Fakes, ownerId = OWNER): Promise<Stub> {
             forced: false,
           },
         ],
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
         Date.now(),
         true,
       );
@@ -338,7 +383,7 @@ describe("releases", () => {
           .map((r) => r.reason),
       ),
     ).toEqual(["release"]);
-    const events = await call(stub, null, "GET", "/events");
+    const events = await as(stub, OWNER, "GET", "/events");
     expect(
       (events.body as { items: { type: string }[] }).items.map((e) => e.type),
     ).toEqual(
@@ -384,6 +429,183 @@ describe("releases", () => {
     expect(
       release(await as(stub, STRANGER, "GET", "/releases/latest")).tag,
     ).toBe("v3");
+  });
+
+  it("says beside an edit that it unpublished a release, or made a published prerelease a release", async () => {
+    const stub = await repo(nextRepo++, fakes());
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1", prerelease: true });
+    await as(stub, OWNER, "PATCH", "/releases/1", { prerelease: false });
+    await as(stub, OWNER, "PATCH", "/releases/1", { name: "One" });
+    await as(stub, OWNER, "PATCH", "/releases/1", { draft: true });
+    const edits = await sqlOf(stub, (sql) =>
+      sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'releases.edited' ORDER BY rowid",
+        )
+        .toArray()
+        .map((r) => {
+          const p = JSON.parse(r.payload) as Record<string, unknown>;
+          return [p["released"] ?? null, p["unpublished"] ?? null];
+        }),
+    );
+    expect(edits).toEqual([
+      [true, null],
+      [null, null],
+      [null, true],
+    ]);
+  });
+
+  it("makes the latest what make_latest asks: until a later one is published, or never", async () => {
+    const f = fakes();
+    const stub = await repo(nextRepo++, f);
+    const latest = async (): Promise<string> =>
+      release(await as(stub, STRANGER, "GET", "/releases/latest")).tag;
+    const edit = (id: number, body: unknown): Promise<Answer> =>
+      as(stub, OWNER, "PATCH", "/releases/" + String(id), body);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v2" });
+    // A fix to the old line: published later, and not the latest.
+    await as(stub, OWNER, "POST", "/releases", {
+      tag: "v1.1",
+      makeLatest: "false",
+    });
+    expect(await latest()).toBe("v2");
+    const listed = await as(stub, STRANGER, "GET", "/releases?limit=1");
+    expect(listed.body).toMatchObject({
+      items: [{ tag: "v1.1" }],
+      latest: 1,
+    });
+    await edit(2, { makeLatest: "true" });
+    expect(await latest()).toBe("v1.1");
+    // Another edit leaves it, and the next release published takes over.
+    await edit(2, { name: "Fixes" });
+    expect(await latest()).toBe("v1.1");
+    await edit(1, { makeLatest: "true" });
+    expect(await latest()).toBe("v2");
+    await edit(1, { makeLatest: "false" });
+    expect(await latest()).toBe("v1.1");
+    await edit(1, { makeLatest: "legacy" });
+    await edit(2, { makeLatest: "legacy" });
+    expect(await latest()).toBe("v1.1");
+    // A draft asked to be the latest is once it's published, as gh makes one with assets.
+    await as(stub, OWNER, "POST", "/releases", {
+      tag: "v3",
+      draft: true,
+      makeLatest: "true",
+    });
+    expect(await latest()).toBe("v1.1");
+    await edit(3, { draft: false });
+    expect(await latest()).toBe("v3");
+    expect(
+      await as(stub, OWNER, "POST", "/releases", {
+        tag: "v4",
+        prerelease: true,
+        makeLatest: "true",
+      }),
+    ).toMatchObject({ status: 422 });
+    expect((await edit(3, { makeLatest: "yes" })).status).toBe(400);
+  });
+
+  it("makes a release's tag at a tag's commit or an older commit, asking the engine only for the last", async () => {
+    const f = fakes();
+    const asked: unknown[] = [];
+    const OLD = "c".repeat(40);
+    const SOME_OLD: unknown = expect.objectContaining({ oid: OLD });
+    const ports: Repo.Ports = {
+      ...f.ports,
+      engine: { ...noEngine, code: reachFake(asked, [OLD]) },
+    };
+    const stub = await repo(nextRepo++, { ...f, ports });
+    const post = (body: unknown): Promise<Answer> =>
+      as(stub, OWNER, "POST", "/releases", body);
+    expect((await post({ tag: "v1", target: "dev" })).status).toBe(201);
+    expect((await post({ tag: "v1-again", target: "v1" })).status).toBe(201);
+    expect(await tagOid(stub, "v1-again")).toBe(B);
+    expect(
+      (await post({ tag: "v1-full", target: "refs/tags/v1" })).status,
+    ).toBe(201);
+    expect(asked).toEqual([]);
+    expect((await post({ tag: "v0", target: OLD })).status).toBe(201);
+    expect(await tagOid(stub, "v0")).toBe(OLD);
+    expect(asked).toEqual([{ action: "reach", params: SOME_OLD }]);
+    // A commit that isn't here; and one nobody asks the engine about without the right to write.
+    expect(await post({ tag: "v9", target: "d".repeat(40) })).toMatchObject({
+      status: 422,
+    });
+    expect(asked).toHaveLength(2);
+    expect(
+      (
+        await as(stub, STRANGER, "POST", "/releases", {
+          tag: "v9",
+          target: OLD,
+        })
+      ).status,
+    ).toBe(403);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("a release's target is a commit here", async () => {
+    const f = fakes();
+    const asked: unknown[] = [];
+    // Stored, as a commit a force push took back is, and reached by nothing here.
+    const STORED = "e".repeat(40);
+    const ports: Repo.Ports = {
+      ...f.ports,
+      engine: { ...noEngine, code: reachFake(asked, []) },
+    };
+    const stub = await repo(nextRepo++, { ...f, ports });
+    const post = (body: unknown): Promise<Answer> =>
+      as(stub, OWNER, "POST", "/releases", body);
+    const refused = await post({ tag: "v0", target: STORED });
+    const never = await post({ tag: "v0", target: "d".repeat(40) });
+    expect(refused).toMatchObject({ status: 422 });
+    // Answered as one never pushed, word for word but the id.
+    expect(JSON.stringify(refused.body).replaceAll(STORED, "X")).toBe(
+      JSON.stringify(never.body).replaceAll("d".repeat(40), "X"),
+    );
+    expect(await tagOid(stub, "v0")).toBeNull();
+    // Nor as a draft's target.
+    const draft = await post({ tag: "v0", target: STORED, draft: true });
+    expect(draft.status).toBe(422);
+    expect(asked.length).toBeGreaterThan(0);
+  });
+
+  it("tags only what a branch or a tag has been at, for a writer limited to some paths", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]), true, ["docs/"]);
+    const OLD = "c".repeat(40);
+    const ports: Repo.Ports = {
+      ...f.ports,
+      engine: { ...noEngine, code: reachFake([], [OLD]) },
+    };
+    const stub = await repo(nextRepo++, { ...f, ports });
+    const post = (body: unknown): Promise<Answer> =>
+      as(stub, MEMBER, "POST", "/releases", body);
+    expect((await post({ tag: "v1", target: "dev" })).status).toBe(201);
+    // Stored, as a proposal's or a job's commit is, and no branch's or tag's yet.
+    expect(await post({ tag: "v0", target: OLD })).toMatchObject({
+      status: 403,
+    });
+    expect(await tagOid(stub, "v0")).toBeNull();
+    // A draft makes no tag; publishing it does, so that's refused.
+    const draft = await post({ tag: "v0", target: OLD, draft: true });
+    expect(draft.status).toBe(201);
+    expect(
+      (
+        await as(
+          stub,
+          MEMBER,
+          "PATCH",
+          "/releases/" + String(release(draft).releaseId),
+          { draft: false },
+        )
+      ).status,
+    ).toBe(403);
+    expect(await tagOid(stub, "v0")).toBeNull();
+    // A full writer's release makes it a tag's, for everyone after.
+    expect(
+      (await as(stub, OWNER, "POST", "/releases", { tag: "v2", target: OLD }))
+        .status,
+    ).toBe(201);
+    expect((await post({ tag: "v3", target: OLD })).status).toBe(201);
   });
 
   it("shows a draft only to a caller who may write, in one Tenant call", async () => {
@@ -464,6 +686,41 @@ describe("releases", () => {
     const many = Array.from({ length: 101 }, (_, i) => "t" + String(i));
     expect((await ofTags(MEMBER, many)).status).toBe(422);
     expect((await ofTags(MEMBER, many.slice(1))).status).toBe(200);
+  });
+
+  it("lets a signed-out reader, who calls with no claims, read a public repository's releases", async () => {
+    // web calls on the viewer's own seal, so a stranger's read comes with none: the tags page and
+    // the releases page read as GitHub's do for anyone, drafts and writes still refused.
+    const f = fakes();
+    const stub = await repo(nextRepo++, f);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1", name: "One" });
+    await as(stub, OWNER, "POST", "/releases", { tag: "v2", draft: true });
+    // toMatchObject holds an array to its length: v1 alone, the draft left out.
+    expect((await call(stub, null, "GET", "/releases")).body).toMatchObject({
+      items: [{ tag: "v1" }],
+    });
+    const ofTags = await call(
+      stub,
+      null,
+      "GET",
+      "/releases/tags?tag=v1&tag=v2&tag=deployed%2Fx%2F1",
+    );
+    expect(ofTags.body).toEqual({
+      items: [{ tag: "v1", releaseId: 1, name: "One", prerelease: false }],
+    });
+    expect((await call(stub, null, "GET", "/releases/tags/v1")).status).toBe(
+      200,
+    );
+    expect((await call(stub, null, "GET", "/releases/latest")).status).toBe(
+      200,
+    );
+    expect((await call(stub, null, "GET", "/releases/1/assets")).status).toBe(
+      200,
+    );
+    expect((await call(stub, null, "GET", "/releases/2")).status).toBe(404);
+    expect(
+      (await call(stub, null, "POST", "/releases", { tag: "v3" })).status,
+    ).toBe(401);
   });
 
   it("uploads an asset through RepoService to R2, completes it, and downloads it", async () => {
@@ -592,10 +849,24 @@ describe("releases", () => {
     expect(r.key).toBe(
       "releases/" + String(repoId) + "/" + String(r.asset.assetId),
     );
-    // Uploading: not listed, and not readable by a stranger.
-    expect(release(await as(stub, OWNER, "GET", "/releases/1")).assets).toEqual(
-      [],
-    );
+    // Uploading: listed to a writer, as uploading (the release and the page), and neither listed
+    // to nor readable by a reader.
+    expect(
+      release(await as(stub, OWNER, "GET", "/releases/1")).assets.map(
+        (a) => a.state,
+      ),
+    ).toEqual(["uploading"]);
+    const page = (await as(stub, OWNER, "GET", "/releases")).body as {
+      readonly items: readonly Releases.Val[];
+    };
+    expect(page.items[0]?.assets.map((a) => a.name)).toEqual(["a.bin"]);
+    expect(
+      release(await as(stub, STRANGER, "GET", "/releases/1")).assets,
+    ).toEqual([]);
+    const strangers = (await as(stub, STRANGER, "GET", "/releases")).body as {
+      readonly items: readonly Releases.Val[];
+    };
+    expect(strangers.items[0]?.assets).toEqual([]);
     expect(
       (
         await as(
@@ -839,7 +1110,7 @@ describe("releases", () => {
     ).toBe(0);
   });
 
-  it("refuses a bad tag, a taken tag and a target that isn't a branch with 422", async () => {
+  it("refuses a bad tag, a taken tag and a target that names nothing here with 422", async () => {
     const f = fakes();
     const stub = await repo(nextRepo++, f);
     const post = (body: unknown): Promise<Answer> =>
@@ -858,13 +1129,10 @@ describe("releases", () => {
       status: 422,
       body: {
         type: "validation",
-        message: "target_commitish must be a branch or a branch's tip",
+        message: "target_commitish must be a branch, a tag or a commit here",
       },
     };
     expect(await post({ tag: "v2", target: "nowhere" })).toMatchObject(
-      badTarget,
-    );
-    expect(await post({ tag: "v2", target: "c".repeat(40) })).toMatchObject(
       badTarget,
     );
     // A draft's target is checked too, though its tag waits.

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseNodeId } from "../src/ids.ts";
+import {
+  issueTypeNodeId,
+  parseIssueTypeNodeId,
+  parseNodeId,
+} from "../src/ids.ts";
 import {
   commentShape,
   issueShape,
@@ -71,6 +75,17 @@ const issue: IssueFacts = {
   updatedAt: T0 + 500,
   closedAt: null,
   closedBy: null,
+  parent: 7,
+  subIssues: { total: 3, completed: 1 },
+  type: {
+    typeId: 2,
+    name: "Bug",
+    description: "Something isn't working",
+    color: "red",
+    isEnabled: true,
+    createdAt: T0,
+    updatedAt: T0,
+  },
 };
 const comment: CommentFacts = {
   commentId: 1,
@@ -126,6 +141,26 @@ void describe("issues", () => {
     assert.equal(j.closed_at, null);
     assert.equal(j.closed_by, null);
     assert.equal("pull_request" in j, false);
+    assert.deepEqual(j.sub_issues_summary, {
+      total: 3,
+      completed: 1,
+      percent_completed: 33,
+    });
+    assert.equal(j.parent_issue_url, `${API}/issues/7`);
+    assert.deepEqual(j.type, {
+      id: 2,
+      node_id: issueTypeNodeId("acme", 2),
+      name: "Bug",
+      description: "Something isn't working",
+      color: "red",
+      created_at: new Date(T0).toISOString().replace(".000Z", "Z"),
+      updated_at: new Date(T0).toISOString().replace(".000Z", "Z"),
+      is_enabled: true,
+    });
+    assert.deepEqual(parseIssueTypeNodeId(issueTypeNodeId("acme", 2)), {
+      owner: "acme",
+      typeId: 2,
+    });
   });
 
   void it("resolves the author and assignees through people", () => {
@@ -203,6 +238,30 @@ void describe("issues", () => {
       merged_at: "2026-12-14T12:00:03Z",
     });
     assert.equal(issueShape(s, pullIssue).pull_request?.merged_at, null);
+  });
+});
+
+void describe("issue files", () => {
+  const file = { path: "issues/wrap it.md", branch: null, truncated: false };
+
+  void it("names an issue's file, and its page is the file's", () => {
+    const j = issueShape(s, { ...issue, file });
+    assert.equal(j.url, `${API}/issues/1`);
+    assert.equal(j.html_url, `${PAGE}/issues/wrap%20it.md`);
+    assert.deepEqual(j.githost, { path: "issues/wrap it.md", branch: null });
+    assert.equal("githost" in issueShape(s, issue), false);
+  });
+
+  void it("says when a comment file's body is cut", () => {
+    const j = commentShape(s, {
+      ...comment,
+      file: { ...file, truncated: true },
+    });
+    assert.deepEqual(j.githost, {
+      path: "issues/wrap it.md",
+      branch: null,
+      truncated: true,
+    });
   });
 });
 

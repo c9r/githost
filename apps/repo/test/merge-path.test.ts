@@ -2,13 +2,24 @@
 // base, the engine's merge with its pack held as a receive, and every refusal ending that receive
 // (its pack garbage, its reservation released). The world is collab-world's: repository 1001,
 // owned by OWNER, whose pull 1 merges head B into main at A.
+import * as ActsSql from "../src/acts/acts-sql.ts";
+import type * as Acts from "../src/acts/acts.ts";
+import { actBy, actOf } from "./fixtures/acts.ts";
+import type { HooksService } from "@githost/hooks/client";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type {
   CodeAction,
   CodeActions,
   Granted,
+  HookChanges,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
+import { HttpError } from "@githost/lib/http-error";
+import { BRANCH_LOCKED } from "../src/repo/can.ts";
+import type * as Inbox from "../src/inbox/inbox.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
+import * as EventsSql from "../src/events/events-sql.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
 import { computeNow } from "../src/merge/merge-compute.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
@@ -16,7 +27,9 @@ import { MAX_CONFLICT_PATHS } from "../src/merge/merge.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergePath from "../src/merge/merge-path.ts";
 import type * as Merge from "../src/merge/merge.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
+import type { Claims } from "@githost/lib/claims";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
@@ -41,6 +54,8 @@ import {
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+const D = "d".repeat(40);
+const E = "e".repeat(40);
 const T0 = 1_765_000_000_000;
 
 type Mergeability = CodeActions["mergeability"]["answer"];
@@ -51,6 +66,12 @@ const CLEAN: Mergeability = {
   squash: { state: "clean", conflicts: [], conflictsTotal: 0 },
   rebase: { state: "clean", conflicts: [], conflictsTotal: 0 },
 };
+
+/** The pushes the repository recorded: what each moved, and who by. */
+const pushedEvents = (access: Repo.ContextAccess) =>
+  EventsSql.selectAfter(access.context.sql, 0, 1000)
+    .filter((e) => e.type === "refs.pushed")
+    .map((e) => ({ actor: e.actor, ...e.payload }));
 
 interface World {
   readonly access: Repo.ContextAccess;
@@ -66,6 +87,23 @@ interface World {
 }
 
 /** A pack grant's purpose, read from its payload (`v2.<payload>.<signature>`), unverified. */
+/** As the engine answers a merge that asked for its push hooks' inputs (api.rs merge_hooks): none matched here. */
+function withHooks(answer: unknown, params: Engine.Params): unknown {
+  if (
+    params.hooks === undefined ||
+    typeof answer !== "object" ||
+    answer === null ||
+    !("ok" in answer) ||
+    answer.ok !== true ||
+    !("value" in answer) ||
+    typeof answer.value !== "object" ||
+    answer.value === null ||
+    "hooks" in answer.value
+  )
+    return answer;
+  return { ...answer, value: { ...answer.value, hooks: {} } };
+}
+
 function purposeOf(g: Granted): unknown {
   const payload = g.grant.split(".")[1] ?? "";
   const json: unknown = JSON.parse(
@@ -86,14 +124,18 @@ function purposeOf(g: Granted): unknown {
  */
 function world(
   base: Repo.ContextAccess,
-  merge: (params: Record<string, unknown>) => Engine.Answer<EngineMerge>,
+  merge: (
+    params: Record<string, unknown>,
+  ) => Engine.Answer<EngineMerge> | Promise<Engine.Answer<EngineMerge>>,
   dry: Mergeability | Engine.Answer<Mergeability> = CLEAN,
+  /** What the default branch's `.githost/` would be, as push-hooks answers it. */
+  githost?: HookChanges["githost"],
 ): World {
   const calls: World["calls"] = [];
   const tenant: string[] = [];
   const engine: Engine.Port = {
     ...noEngine,
-    code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
+    async code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
       const p = { ...params };
       calls.push({
         action,
@@ -103,16 +145,18 @@ function world(
       });
       const answer =
         action === "merge"
-          ? merge(p)
+          ? withHooks(await merge(p), p)
           : action === "mergeability"
             ? "ok" in dry
               ? dry
               : { ok: true as const, value: dry }
-            : undefined;
+            : action === "push-hooks"
+              ? { ok: true as const, value: { refs: [], githost } }
+              : undefined;
       if (answer === undefined)
-        return Promise.reject(new Error("unexpected engine call: " + action));
+        throw new Error("unexpected engine call: " + action);
       // The fake's answers are the engine's JSON for each action, which the caller types.
-      return Promise.resolve(answer as Engine.Answer<T>);
+      return answer as Engine.Answer<T>;
     },
   };
   const { context } = base;
@@ -182,7 +226,7 @@ function openPull(
 const asOwner: MergePath.As = {
   acting: acting(OWNER, "admin"),
   bypass: false,
-  paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
+  paths: pathGate([]),
 };
 
 const merged = (pack = true): Engine.Answer<EngineMerge> => ({
@@ -222,6 +266,48 @@ const settles = (access: Repo.ContextAccess): unknown[] =>
     .map((m) => m.bytes);
 
 describe("MergePath", () => {
+  it("secret scanning: a githost credential in what the merge made is refused by where it is, never whose, and its holder's Account sent its hash to end it", async () => {
+    const HASH = "6".repeat(64);
+    const sent: unknown[] = [];
+    const spy = vi
+      .spyOn(env.CredentialLeakedQueue, "sendBatch")
+      .mockImplementation(async (messages) => {
+        sent.push(...[...messages].map((m) => m.body));
+        return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+      });
+    const leaked = await withCollab(async (base) => {
+      const w = world(base, () => ({
+        ok: false,
+        status: 422,
+        message: "this write holds githost credentials (1 found)",
+        detail: {
+          tokens: [{ account: OTHER, hash: HASH, object: C, commit: C }],
+        },
+      }));
+      const n = openPull(w.access);
+      const done = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return { done, tip: tipOf(w.access) };
+    }).finally(() => spy.mockRestore());
+    expect(leaked.done).toMatchObject({
+      ok: false,
+      status: 422,
+      type: "credentials",
+    });
+    expect(leaked.done.ok ? "" : leaked.done.message).toContain(
+      "commit " + C.slice(0, 12) + ": in its message",
+    );
+    expect(leaked.tip).toBe(A);
+    expect(sent).toEqual([
+      expect.objectContaining({
+        kind: "credential-leaked",
+        accountId: OTHER,
+        hashes: [HASH],
+      }),
+    ]);
+  });
+
   it("lands an auto-merge only while the merge decision behind it holds, checked as the base moves (A-492)", async () => {
     const out = await withCollab(async (base) => {
       let n = 0;
@@ -259,6 +345,123 @@ describe("MergePath", () => {
     expect(out.garbage).toEqual(["decision withdrawn"]);
   });
 
+  it("judges the merged tip by the push hooks as a push by the merger: a refusal is 422 hooks, nothing moves (A-473)", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => ({
+        ok: true,
+        value: {
+          ...(merged() as { ok: true; value: EngineMerge }).value,
+          hooks: {
+            refs: [
+              {
+                ref: "refs/heads/main",
+                changes: [{ path: "a.txt", status: "M" as const, m: [0] }],
+              },
+            ],
+          },
+        },
+      }));
+      PushHooksSql.writeRegistration(
+        w.access.context.sql,
+        {
+          ref: "refs/heads/main",
+          registration: {
+            tree: D,
+            bundle: E,
+            hooks: [
+              {
+                module: "register.ts",
+                name: "no-merges",
+                event: "pre-receive",
+                ref: null,
+                paths: ["**"],
+                content: false,
+                partial: false,
+                work: false,
+                catches: false,
+                from: null,
+              },
+            ],
+            builtins: { "keep-comments": null },
+          },
+          code: "export default 1;",
+        },
+        {
+          act: actOf(OWNER, null, { login: "octo" }),
+          ref: "refs/heads/main",
+          old: "0".repeat(40),
+          new: "a".repeat(40),
+          pull: null,
+        },
+        T0,
+      );
+      const asked: string[] = [];
+      const leaf: HooksService = {
+        fetch: async (url, init) => {
+          asked.push(new URL(url).pathname);
+          const body = JSON.parse(init.body) as { input: { pusher: unknown } };
+          asked.push(JSON.stringify(body.input.pusher));
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ran: true,
+              ms: 4,
+              result: [
+                {
+                  ref: "refs/heads/main",
+                  verdict: { refuse: "no merges on Fridays", by: "no-merges" },
+                  runs: [
+                    {
+                      hook: "no-merges",
+                      outcome: "refuse",
+                      message: null,
+                      ms: 1,
+                    },
+                  ],
+                  logs: [],
+                },
+              ],
+            }),
+          };
+        },
+      };
+      const access: Repo.ContextAccess = {
+        ...w.access,
+        context: {
+          ...w.access.context,
+          ports: { ...w.access.context.ports, hooks: leaf },
+        },
+      };
+      const n = openPull(access);
+      const done = await MergePath.merge(access, asOwner, n, {
+        method: "merge",
+      });
+      return {
+        done,
+        asked,
+        tip: tipOf(access),
+        garbage: garbage(access),
+        runs: PushHooksSql.selectRuns(access.context.sql, 10, null, true).map(
+          (r) => [r.hook, r.outcome, r.new],
+        ),
+        hooksParam: w.calls.find((c) => c.action === "merge")?.params["hooks"],
+      };
+    });
+    expect(out.hooksParam).toMatchObject({
+      ref: "refs/heads/main",
+      head: ["refs/heads/main", A],
+    });
+    expect(out.asked[0]).toBe("/pre-receive");
+    expect(out.done).toMatchObject({ ok: false, status: 422, type: "hooks" });
+    expect(out.done.ok === false && out.done.message).toContain(
+      "register.ts's hook no-merges refused refs/heads/main:\n  no merges on Fridays",
+    );
+    expect(out.tip).toBe(A);
+    expect(out.garbage).toEqual(["merge refused"]);
+    expect(out.runs).toEqual([["no-merges", "refuse", C]]);
+  });
+
   it("computes a stale gate, merges through the engine, and moves the base with its pack in one transaction", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
@@ -274,11 +477,12 @@ describe("MergePath", () => {
         pull: PullsSql.selectRow(w.access.context.sql, n),
         packs: packKeys(w.access),
         settles: settles(w.access),
-        reason: w.access.context.sql
-          .exec<{ reason: string }>(
-            "SELECT reason FROM ref_log ORDER BY seq DESC LIMIT 1",
+        pushed: pushedEvents(w.access),
+        log: w.access.context.sql
+          .exec<{ reason: string; login: string | null }>(
+            "SELECT l.reason, a.login FROM ref_log l JOIN acts a ON a.id = l.act ORDER BY l.seq DESC LIMIT 1",
           )
-          .one().reason,
+          .one(),
       };
     });
     expect(out.done).toEqual({
@@ -286,6 +490,7 @@ describe("MergePath", () => {
       oid: C,
       method: "merge",
       merged: true,
+      bypass: null,
     });
     // The gate had no mergeability for (B, A): computed first, then the merge.
     expect(out.calls.map((c) => [c.action, c.purpose])).toEqual([
@@ -314,7 +519,20 @@ describe("MergePath", () => {
     expect(out.pull?.mergedAt).not.toBeNull();
     expect(out.packs).toEqual([params?.["key"]]);
     expect(out.settles).toEqual([120]);
-    expect(out.reason).toBe("merge");
+    // The base's ref log names the merger, so the acceptance log does too.
+    expect(out.log).toEqual({ reason: "merge", login: "octo" });
+    // The base's move is a push to it: the `push` webhook and `on: push` workflows read this.
+    expect(out.pushed).toEqual([
+      {
+        actor: { accountId: OWNER, ownerId: null },
+        ref: "refs/heads/main",
+        old: A,
+        new: C,
+        forced: false,
+        reason: "merge",
+        session: null,
+      },
+    ]);
   });
 
   it("merges a fork's pull: the head lends its packs once, and the merge carries its objects", async () => {
@@ -424,6 +642,14 @@ describe("MergePath", () => {
         },
       }));
       const n = openPull(w.access);
+      // The pull's stored session (a push option's): the engine writes it as a trailer.
+      ProvenanceSql.addPullSessions(
+        w.access.context.sql,
+        [n],
+        ["https://claude.ai/code/session_01Stored"],
+        AGENT,
+        T0,
+      );
       await MergePath.merge(w.access, asOwner, n, {
         method: "squash",
         commitMessage: "Fixes the overlap.",
@@ -433,6 +659,27 @@ describe("MergePath", () => {
     expect(calls[1]?.params["message"]).toBe(
       "Wrap the header (#1)\n\nFixes the overlap.\n",
     );
+    expect(calls[1]?.params["sessions"]).toEqual([
+      "https://claude.ai/code/session_01Stored",
+    ]);
+  });
+
+  it("gives a merge commit no sessions: its originals keep theirs", async () => {
+    const calls = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      ProvenanceSql.addPullSessions(
+        w.access.context.sql,
+        [n],
+        ["https://claude.ai/code/session_01Stored"],
+        AGENT,
+        T0,
+      );
+      await MergePath.merge(w.access, asOwner, n, { method: "merge" });
+      return w.calls;
+    });
+    expect(calls[1]?.action).toBe("merge");
+    expect(calls[1]?.params).not.toHaveProperty("sessions");
   });
 
   it("keeps a pull's newest sessions, each URL once, and counts every one it was given", async () => {
@@ -551,6 +798,81 @@ describe("MergePath", () => {
     ]);
   });
 
+  it("deletes this repository's merged head on delete_branch_on_merge, unless it moved, is protected or the setting is off", async () => {
+    const run = (
+      on: boolean,
+      setup: (access: Repo.ContextAccess) => void = () => undefined,
+    ) =>
+      withCollab(async (base) => {
+        const w = world(base, () => merged());
+        const access: Repo.ContextAccess = {
+          ...w.access,
+          context: {
+            ...w.access.context,
+            entity: {
+              ...w.access.context.entity,
+              settings: {
+                ...w.access.context.entity.settings,
+                deleteBranchOnMerge: on,
+              },
+            },
+          },
+        };
+        const n = openPull(access);
+        access.context.sql.exec(
+          "INSERT INTO refs (name, oid) VALUES ('refs/heads/feature', ?)",
+          B,
+        );
+        setup(access);
+        const done = await MergePath.merge(access, asOwner, n, {
+          method: "merge",
+        });
+        const sql = access.context.sql;
+        return {
+          done,
+          feature: RefsSql.select(sql, "refs/heads/feature")?.oid ?? null,
+          log: sql
+            .exec<{ old: string; new: string; reason: string; login: string }>(
+              "SELECT l.old, l.new, l.reason, a.login FROM ref_log l JOIN acts a ON a.id = l.act WHERE l.ref = 'refs/heads/feature'",
+            )
+            .toArray(),
+          kept: sql
+            .exec<{ oid: string }>(
+              "SELECT oid FROM kept_tips WHERE ref = 'refs/heads/feature'",
+            )
+            .toArray(),
+        };
+      });
+    const deleted = await run(true);
+    expect(deleted.done).toMatchObject({ ok: true, merged: true });
+    expect(deleted.feature).toBeNull();
+    // The merge's own update, by the merger; the tip kept, so it can be restored.
+    expect(deleted.log).toEqual([
+      { old: B, new: "0".repeat(40), reason: "merge", login: "octo" },
+    ]);
+    expect(deleted.kept).toEqual([{ oid: B }]);
+    expect((await run(false)).feature).toBe(B);
+    // A push after the head the merge took: the branch has work the merge didn't, so it stays.
+    const moved = await run(true, (access) => {
+      access.context.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/feature'",
+        "d".repeat(40),
+      );
+    });
+    expect(moved.feature).toBe("d".repeat(40));
+    const protectedHead = await run(true, (access) => {
+      Rules.put(
+        access.context.sql,
+        "feature",
+        { ...Protection.MIGRATED, reviews: null },
+        OWNER,
+        T0,
+      );
+    });
+    expect(protectedHead.done).toMatchObject({ ok: true, merged: true });
+    expect(protectedHead.feature).toBe(B);
+  });
+
   it("refuses a stale sha, a method the repository doesn't allow, and a merged pull, before the engine", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
@@ -591,7 +913,7 @@ describe("MergePath", () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
       const n = openPull(w.access);
-      ProtectionSql.put(
+      Rules.put(
         w.access.context.sql,
         "main",
         {
@@ -614,6 +936,98 @@ describe("MergePath", () => {
     );
     expect(out.calls).toEqual(["mergeability"]);
     expect(out.tenant).toEqual([]);
+  });
+
+  it("says a merge past the rule in its answer, on the timeline's merge and in the audit log, and nothing for one the rule lets through", async () => {
+    const skips = (access: Repo.ContextAccess) =>
+      AuditSql.selectAfter(access.context.sql, 0, 50)
+        .map((e) => e.entry)
+        .filter((e) => e.what === "bypass");
+    const mergedEvents = (access: Repo.ContextAccess, n: number) =>
+      IssuesSql.selectEvents(access.context.sql, 1001, n, 0, 50)
+        .items.map((e) => e.data)
+        .filter((d) => d.event === "merged");
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      // Admins not held to it: the owner's merge skips the required check.
+      Rules.put(
+        w.access.context.sql,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          enforceAdmins: false,
+          reviews: null,
+          checks: { strict: false, contexts: ["ci/test"], runner: [] },
+        },
+        OWNER,
+        T0,
+      );
+      // can() lets an admin bypass a rule that doesn't enforce admins; the caller is who skipped it.
+      const caller: Claims = {
+        kind: "user",
+        id: OWNER,
+        login: "octo",
+        owner: null,
+        chain: [],
+        token: null,
+        grantVersion: null,
+        credential: { kind: "signed-in" },
+        session: null,
+      };
+      const done = await MergePath.merge(
+        { ...w.access, claims: caller },
+        { ...asOwner, bypass: true },
+        n,
+        { method: "merge" },
+      );
+      return {
+        done,
+        skips: skips(w.access),
+        events: mergedEvents(w.access, n),
+      };
+    });
+    const bypass = {
+      pattern: "refs/heads/main",
+      skipped: [{ rule: "required_status_checks", reason: "checks pending" }],
+      checks: [{ context: "ci/test", state: "pending" }],
+    };
+    expect(out.done).toMatchObject({ ok: true, oid: C, bypass });
+    expect(out.events).toEqual([{ event: "merged", commitOid: C, bypass }]);
+    expect(
+      out.skips.map((e) => [e.by?.id, e.who, e.on, e.before, e.after]),
+    ).toEqual([
+      [
+        OWNER,
+        null,
+        { kind: "repository", id: 1001 },
+        { ref: "refs/heads/main", oid: A },
+        {
+          ref: "refs/heads/main",
+          oid: C,
+          skipped: ["required_status_checks"],
+          pull: 1,
+          pattern: "refs/heads/main",
+          blockers: bypass.skipped,
+          checks: bypass.checks,
+        },
+      ],
+    ]);
+    const plain = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const done = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return {
+        done,
+        skips: skips(w.access),
+        events: mergedEvents(w.access, n),
+      };
+    });
+    expect(plain.done).toMatchObject({ ok: true, bypass: null });
+    expect(plain.skips).toEqual([]);
+    expect(plain.events).toEqual([{ event: "merged", commitOid: C }]);
   });
 
   it("a base moved during the engine's merge is a 409: nothing moves, the pack is garbage, the reservation released", async () => {
@@ -646,6 +1060,29 @@ describe("MergePath", () => {
     expect(out.packs).toEqual([]);
     expect(out.garbage).toEqual(["base moved"]);
     expect(out.settles).toEqual([0]);
+  });
+
+  it("a pull given another base during the engine's merge is a 409, and neither branch moves", async () => {
+    const out = await withCollab(async (base) => {
+      let w: World | undefined;
+      w = world(base, () => {
+        // dev is at main's tip, so only the pull's base tells them apart.
+        w?.access.context.sql.exec(
+          "INSERT INTO refs (name, oid) VALUES ('refs/heads/dev', ?)",
+          A,
+        );
+        w?.access.context.sql.exec("UPDATE pulls SET base_ref = 'dev'");
+        return merged();
+      });
+      const n = openPull(w.access);
+      const r = await MergePath.merge(w.access, asOwner, n, {
+        method: "merge",
+      });
+      return { r, tip: tipOf(w.access), garbage: garbage(w.access) };
+    });
+    expect(out.r).toMatchObject({ ok: false, status: 409 });
+    expect(out.tip).toBe(A);
+    expect(out.garbage).toEqual(["base changed"]);
   });
 
   it("keeps the first MAX_CONFLICT_PATHS conflicting paths of a check, and counts them all", async () => {
@@ -743,12 +1180,7 @@ describe("MergePath", () => {
         {
           acting: acting(AGENT, "write", OWNER),
           bypass: false,
-          paths: pathGate(
-            scopes,
-            "write",
-            (ref) => ref === "refs/heads/main",
-            false,
-          ),
+          paths: pathGate(scopes),
         },
         n,
         { method: "merge" },
@@ -759,8 +1191,7 @@ describe("MergePath", () => {
   });
 
   it("refuses a path-limited caller the queue for a change outside its grant, and asks nothing of a full writer", async () => {
-    const gate = (scopes: PathScope[]) =>
-      pathGate(scopes, "write", (ref) => ref === "refs/heads/main", false);
+    const gate = (scopes: PathScope[]) => pathGate(scopes);
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged(), {
         ...CLEAN,
@@ -809,10 +1240,12 @@ describe("MergePath", () => {
       });
       const limited: Reach.RoleAnswer = {
         role: "write",
+        inside: true,
         epoch: 1,
         refs: [],
         paths: [{ accountId: OTHER, login: "helper", patterns: ["docs/"] }],
-        hooks: false,
+        countsAs: null,
+        cappedBy: null,
         grantVersion: null,
         grant: null,
         teams: [],
@@ -828,7 +1261,7 @@ describe("MergePath", () => {
           },
         },
       };
-      ProtectionSql.put(
+      Rules.put(
         context.sql,
         "main",
         {
@@ -857,6 +1290,7 @@ describe("MergePath", () => {
           commitMessage: null,
           enabledBy: { accountId: OTHER, ownerId: null },
         },
+        actOf(OTHER),
         T0,
       );
       await MergeActor.receive(
@@ -872,6 +1306,145 @@ describe("MergePath", () => {
     expect(out.entry).toBeUndefined();
     expect(out.auto).toBeNull();
     expect(out.dry).toEqual(["mergeability"]);
+  });
+
+  it("a queue's landing records the base's push, as a merge does", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const ask = {
+        number: n,
+        base: "main",
+        head: B,
+        groupBase: A,
+        groupHead: C,
+        method: "merge" as const,
+        enqueuer: { accountId: OWNER, ownerId: null },
+        by: actOf(OWNER),
+      };
+      // The enqueuer by name, as an ordinary merge names its merger.
+      const { ports } = w.access.context;
+      const access = {
+        ...w.access,
+        context: {
+          ...w.access.context,
+          ports: {
+            ...ports,
+            directory: {
+              ...ports.directory,
+              logins: (ids: readonly number[]) =>
+                Promise.resolve(new Map(ids.map((id) => [id, "queuer"]))),
+            },
+          },
+        },
+      };
+      const verdict = await MergePath.queuePrepareLand(access, ask);
+      return {
+        verdict: verdict.ok,
+        landed: MergePath.queueApplyLand(access, ask),
+        tip: tipOf(w.access),
+        pushed: pushedEvents(w.access),
+        logged: w.access.context.sql
+          .exec(
+            "SELECT l.agent_id, a.login, l.reason FROM ref_log l JOIN acts a ON a.id = l.act",
+          )
+          .toArray(),
+      };
+    });
+    expect(out).toMatchObject({ verdict: true, landed: "ok", tip: C });
+    expect(out.pushed).toMatchObject([
+      { ref: "refs/heads/main", old: A, new: C, reason: "queue" },
+    ]);
+    expect(out.logged).toContainEqual({
+      agent_id: OWNER,
+      login: "queuer",
+      reason: "queue",
+    });
+  });
+
+  it("a queue's landing registers the hooks its pull brought, as its enqueuer landed them, and building the group doesn't", async () => {
+    const register = { oid: D, source: "export function register() {}" };
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged(), CLEAN, {
+        ref: "refs/heads/main",
+        tree: "e".repeat(40),
+        outside: true,
+        register,
+      });
+      const { context } = w.access;
+      const access: Repo.ContextAccess = {
+        ...w.access,
+        context: {
+          ...context,
+          ports: {
+            ...context.ports,
+            hooks: {
+              fetch: async () => ({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                  ran: true,
+                  ms: 1,
+                  result: {
+                    hooks: [
+                      {
+                        name: "landed",
+                        event: "push",
+                        ref: null,
+                        paths: null,
+                        content: false,
+                        partial: false,
+                        catches: false,
+                        from: null,
+                      },
+                    ],
+                  },
+                }),
+              }),
+            },
+          },
+        },
+      };
+      const n = openPull(access);
+      const registered = () =>
+        PushHooksSql.selectRegistration(context.sql)?.registration.bundle ??
+        null;
+      const ask = {
+        number: n,
+        base: "main",
+        head: B,
+        groupBase: A,
+        groupHead: C,
+        method: "merge" as const,
+        enqueuer: { accountId: OWNER, ownerId: null },
+        by: actOf(OWNER),
+      };
+      const verdict = await MergePath.queuePrepareLand(access, ask);
+      const before = registered();
+      const landed = MergePath.queueApplyLand(access, ask);
+      return {
+        verdict: verdict.ok,
+        before,
+        landed,
+        after: registered(),
+        landing: PushHooksSql.selectLanding(context.sql),
+        queued: queued(access)
+          .map((m) => m.type)
+          .filter((t) => t.startsWith("pushhooks/")),
+      };
+    });
+    expect(out).toMatchObject({
+      verdict: true,
+      queued: ["pushhooks/event"],
+      before: null,
+      landed: "ok",
+      after: D,
+      landing: {
+        act: { accountId: OWNER },
+        old: A,
+        new: C,
+      },
+    });
   });
 
   it("merge/auto merges as the enabler once the gate passes", async () => {
@@ -902,6 +1475,186 @@ describe("MergePath", () => {
     });
     expect(out.tip).toBe(C);
     expect(out.by).not.toBeNull();
+  });
+
+  it("turns auto-merge off for an enabler whose access went, and waits out a refusal that passes", () => {
+    const lost = (init: ConstructorParameters<typeof HttpError>[0]) =>
+      MergeActor.enablerLost(new HttpError(init));
+    expect([
+      lost({ status: 401, type: "grant-expired", message: "expired" }),
+      lost({ status: 404, message: "Not Found" }),
+      lost({ status: 403, type: "forbidden", message: "needs pulls:merge" }),
+      // A locked base (an admin unlocks it), a rate refusal.
+      lost({
+        status: 403,
+        type: "forbidden",
+        message: BRANCH_LOCKED + " (a maintainer unlocks it)",
+      }),
+      lost({ status: 429, message: "slow down" }),
+    ]).toEqual([
+      "their grant ended: expired",
+      "the enabler may no longer merge here",
+      "the enabler may no longer merge: needs pulls:merge",
+      null,
+      null,
+    ]);
+  });
+
+  it("merge/auto merges as an agent by what it may do now, and turns off once that isn't merging", async () => {
+    const attempt = (role: "write" | "read") =>
+      withCollab(async (base) => {
+        const w = world(base, () => merged());
+        const { context } = w.access;
+        const access: Repo.ContextAccess = {
+          ...w.access,
+          context: {
+            ...context,
+            ports: {
+              ...context.ports,
+              tenant: {
+                ...context.ports.tenant,
+                role: async () => ({
+                  role,
+                  inside: true,
+                  epoch: 1,
+                  refs: [],
+                  paths: [],
+                  countsAs: null,
+                  cappedBy: null,
+                  // Its grant has changed since, whatever it says now.
+                  grantVersion: 4,
+                  grant: null,
+                  teams: [],
+                }),
+              },
+            },
+          },
+        };
+        const n = openPull(access);
+        // Turned on by the agent's own request: its seal at version 3.
+        MergeOps.enableAutoMerge(
+          {
+            ...access,
+            iss: "auth",
+            claims: {
+              kind: "agent",
+              id: AGENT,
+              login: "octo/helper",
+              owner: OWNER,
+              chain: [OWNER],
+              token: null,
+              credential: { kind: "token", id: "t-agent", expiresAt: null },
+              grantVersion: 3,
+              session: null,
+            },
+          },
+          acting(AGENT, "write", OWNER),
+          n,
+          { method: "merge" },
+          T0,
+        );
+        for (const type of ["merge/compute", "merge/auto"] as const)
+          await MergeActor.receive(
+            { context: access.context },
+            { type, number: n },
+          );
+        return {
+          tip: tipOf(access),
+          auto: MergeSql.selectAutoMerge(context.sql, n),
+          off: EventsSql.selectAfter(context.sql, 0, 1000)
+            .map((e) => e.type)
+            .filter((t) => t.startsWith("merge.auto_merge_")),
+        };
+      });
+    expect((await attempt("write")).tip).toBe(C);
+    // Narrowed since (A-91): nothing lands, and auto-merge is off, disabled as GitHub says it when
+    // whoever turned it on loses write, not refused.
+    expect(await attempt("read")).toEqual({
+      tip: A,
+      auto: null,
+      off: ["merge.auto_merge_enabled", "merge.auto_merge_disabled"],
+    });
+  });
+
+  it("an agent's queue landing and auto-merge are judged with the chain it armed them with", async () => {
+    // As the Tenant answers: an organization's agent holds a role only through the person in its
+    // chain, so one judged with no chain holds nothing (reach-ops role(), unrooted).
+    const run = (armedChain: readonly number[]) =>
+      withCollab(async (base) => {
+        const w = world(base, () => merged());
+        const { context } = w.access;
+        const asked: (readonly number[])[] = [];
+        const access: Repo.ContextAccess = {
+          ...w.access,
+          context: {
+            ...context,
+            ports: {
+              ...context.ports,
+              tenant: {
+                ...context.ports.tenant,
+                role: async (
+                  _tenant: number,
+                  q: { chain: readonly number[] },
+                ) => {
+                  asked.push(q.chain);
+                  const rooted = q.chain.includes(OWNER);
+                  return {
+                    role: rooted ? "write" : null,
+                    inside: rooted,
+                    epoch: 1,
+                    refs: [],
+                    paths: [],
+                    countsAs: null,
+                    cappedBy: null,
+                    grantVersion: 3,
+                    grant: null,
+                    teams: [],
+                  };
+                },
+              },
+            },
+          },
+        };
+        const n = openPull(access);
+        const ask = {
+          number: n,
+          base: "main",
+          head: B,
+          groupBase: A,
+          groupHead: C,
+          method: "merge" as const,
+          enqueuer: { accountId: AGENT, ownerId: OWNER },
+          by: actOf(AGENT, OWNER, { chain: armedChain }),
+        };
+        const verdict = await MergePath.queuePrepareLand(access, ask);
+        return { verdict, asked };
+      });
+    const rooted = await run([OWNER]);
+    expect(rooted.verdict.ok).toBe(true);
+    expect(rooted.asked).toContainEqual([OWNER]);
+    // What every landing was judged with before: no chain, and so no role.
+    const bare = await run([]);
+    expect(bare.verdict).toMatchObject({ ok: false, refused: "merge" });
+  });
+
+  it("auto-merge keeps the act that turned it on", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const by = acting(AGENT, "write", OWNER);
+      MergeOps.enableAutoMerge(w.access, by, n, { method: "merge" }, T0);
+      const { sql } = w.access.context;
+      const act = sql
+        .exec<{ act: number }>("SELECT act FROM auto_merge WHERE number = ?", n)
+        .one().act;
+      return ActsSql.select(sql, act);
+    });
+    expect(out).toMatchObject({
+      accountId: AGENT,
+      ownerId: OWNER,
+      chain: [OWNER],
+      role: "write",
+    });
   });
 });
 

@@ -144,6 +144,7 @@ function applyOutcome(
     switch (out.kind) {
       case "sent":
         PushSql.touchDevice(sql, deviceId, now);
+        PushSql.count(sql, "pushes", 1, now);
         PushSql.count(sql, "pushed", lines, now);
         PushSql.deletePushes(sql, deviceId, key, now);
         return;

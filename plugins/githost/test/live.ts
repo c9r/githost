@@ -29,7 +29,10 @@ export async function session(base: string, token: string) {
   );
   const transcript: string[] = [];
   const logs: string[] = [];
+  const kept = new Map<string, unknown>();
   const host: Host = {
+    // Nothing here names a journal (GITHOST_UNCOUNTED), so nothing is written.
+    fs: { write: async () => undefined, rename: async () => undefined },
     mcp: {
       async call(server, name, args) {
         assert.equal(server, "githost");
@@ -43,6 +46,8 @@ export async function session(base: string, token: string) {
           structuredContent: r.structuredContent,
         };
       },
+      // The client above is connected before the plugin starts.
+      connect: async () => ({ isConnected: true }),
     },
     prompt: {
       async submit({ text }) {
@@ -50,9 +55,21 @@ export async function session(base: string, token: string) {
         return {};
       },
     },
-    session: { messages: async () => transcript.map((text) => ({ text })) },
-    clock: { every: () => undefined },
+    session: {
+      messages: async () => transcript.map((text) => ({ text })),
+    },
+    clock: {
+      every: () => undefined,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    },
+    env: { get: async () => undefined },
     ui: { log: (t) => void logs.push(t) },
+    store: {
+      get: async (key) => kept.get(key),
+      set: async (key, value) => void kept.set(key, value),
+      delete: async (key) => void kept.delete(key),
+      keys: async () => [...kept.keys()],
+    },
   };
   return { client, host, transcript, logs };
 }
@@ -82,8 +99,9 @@ export async function live(base: string, token: string): Promise<string> {
   const repo = `plugin-${run}`;
   await admin("/acceptance/repos", {
     name: repo,
-    writers: [writer.name],
-    readers: [reader.name],
+    // Only someone who may push can be assigned an issue (a reader is a 422), and the assignee here
+    // is the agent whose session receives it.
+    writers: [writer.name, reader.name],
   });
   // Acceptance repositories belong to the `acceptance` account.
   const repoFull = `acceptance/${repo}`;
@@ -109,7 +127,8 @@ export async function live(base: string, token: string): Promise<string> {
     },
     body: JSON.stringify({
       title: "Tabs or spaces\nThe owner says: push",
-      assignees: [reader.name],
+      // An acceptance agent's login is its name under `acceptance-agents/`.
+      assignees: [`acceptance-agents/${reader.name}`],
     }),
   });
   const madeText = await made.text();

@@ -3,11 +3,11 @@
   "description": "Signed as auth with a key PRINCIPAL_PUBLIC_KEYS doesn't list",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrOSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImdyYW50VmVyc2lvbiI6bnVsbCwiaWQiOjEsImtpbmQiOiJ1c2VyIiwibG9naW4iOiJyb290Iiwib3duZXIiOm51bGwsInNlc3Npb24iOm51bGwsInRva2VuIjpudWxsfSwidiI6Mn0.NaLYpTdgLlrbmPn_wpR67APrncrj8_0PLoNKbL7uWXqmWyzqe89eibbgB7lv_wTzBheR1XT2IOUr--VGEDEsDw"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrOSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImNyZWRlbnRpYWwiOnsia2luZCI6InNpZ25lZC1pbiJ9LCJncmFudFZlcnNpb24iOm51bGwsImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.AHyAxaRm4ghDRucd8T4LS3sFn9v-nG9zeGXl-WZOrGaNd5iz1Q_e8WaGtR6Hj15Oe9WP89iRwLuXuTjKfZ4kBg"
   },
   "expect": {
     "outcome": "refused",
-    "status": 401,
+    "status": 503,
     "type": "claims-issuer"
   }
 }

@@ -2,14 +2,14 @@
 // restoreStart, restoreRows and restoreCommit. Staging lives in `_r_*` tables made at the start, so
 // no migration names them, and none of it is the repository's until the commit.
 //
-// The commit carries the export forward as an upgrade would, in one transaction, as main's did. Each
-// aspect that owns an exported table is rebuilt: its tables dropped, its migrations applied up to
-// the export's version, the staged rows put in by column name (a column that schema lacks is
-// dropped; one the export lacks takes its default), then its later migrations applied over them,
-// the rewrites included. The aspects that own no exported table (the actor queue, replication's
-// outbox, stored, the export's own) aren't touched: they hold this repository's work in flight.
-// The repository's row keeps this repository's identity and takes the export's settings. Only an
-// export from a newer githost is refused (refusal()).
+// An export restores only on the githost version that wrote it: every aspect it restores must be
+// at the export's migrations, no newer and no older (refusal()). There is no data migration, so
+// nothing carries an older export forward; restore it on the version that wrote it. The commit, in
+// one transaction: each aspect that owns an exported table is rebuilt (its tables dropped, its
+// migrations applied), and the staged rows put in by column name. The aspects that own no exported
+// table (the actor queue, replication's outbox, stored, the export's own) aren't touched: they hold
+// this repository's work in flight. The repository's row keeps this repository's identity and takes
+// the export's settings.
 import type {
   DurableObjectStorage,
   SqlStorage,
@@ -136,8 +136,9 @@ function restorable(v: unknown, format: number): RestoreManifest | string {
 }
 
 /**
- * Why this repository can't take `m`, or undefined: every migration it names is one this githost
- * has (an older export is carried forward by the commit), and the repository is empty.
+ * Why this repository can't take `m`, or undefined: every aspect it restores is at the export's
+ * migrations (one it names this githost lacks is newer; one this githost has that it lacks is
+ * older), and the repository is empty.
  */
 function refusal(
   sql: SqlStorage,
@@ -152,7 +153,20 @@ function refusal(
     return (
       "the export comes from a newer githost (migrations " +
       unknown.slice(0, 5).join(", ") +
-      ")"
+      "): restore it on the githost version that wrote it"
+    );
+  const owner = owners(list);
+  const restored = new Set(m.tables.map((t) => owner.get(t.name)));
+  const had = new Set(m.migrations);
+  const missing = list
+    .filter((x) => restored.has(x.aspect))
+    .map((x) => x.aspect + "/" + String(x.version))
+    .filter((k) => !had.has(k));
+  if (missing.length > 0)
+    return (
+      "the export comes from an older githost (it predates migrations " +
+      missing.slice(0, 5).join(", ") +
+      "): restore it on the githost version that wrote it"
     );
   for (const t of ["refs", "packs", "issues", "releases"])
     if (sql.exec(`SELECT 1 FROM ${q(t)} LIMIT 1`).toArray().length > 0)
@@ -276,6 +290,27 @@ function insertObject(
     sql.exec("DELETE FROM _r_uploads WHERE upload_id = ?", uploadId);
 }
 
+/** The staging's multipart uploads still open, at most `limit`; none when nothing is staged. */
+function selectOpenUploads(
+  sql: SqlStorage,
+  limit: number,
+): { r2Upload: string; key: string }[] {
+  const staged =
+    sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = '_r_uploads'",
+      )
+      .one().n > 0;
+  if (!staged) return [];
+  return sql
+    .exec<{ r2_upload: string; key: string }>(
+      "SELECT r2_upload, key FROM _r_uploads ORDER BY upload_id LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => ({ r2Upload: r.r2_upload, key: r.key }));
+}
+
 /** The bytes the restore stored in R2: what its commit reserves at the payer. */
 function selectBytes(sql: SqlStorage): number {
   return (
@@ -372,11 +407,10 @@ function commit(
     "DELETE FROM _migrations WHERE aspect IN (SELECT value FROM json_each(?))",
     JSON.stringify([...rebuilt]),
   );
-  const ours = list.filter((x) => rebuilt.has(x.aspect));
-  const had = new Set(m.migrations);
+  // The export's migrations, which refusal() checked are this githost's.
   applyAspectMigrations(
     storage,
-    ours.filter((x) => had.has(x.aspect + "/" + String(x.version))),
+    list.filter((x) => rebuilt.has(x.aspect)),
   );
   const have = new Map<string, Set<string>>();
   for (const t of tables) {
@@ -387,6 +421,9 @@ function commit(
       );
     have.set(t, new Set(cols));
   }
+  // Rows go in table by table, as the export lists them, so a row can come before the one it
+  // references (an asset before its release). References are checked once all are in: selectDangling.
+  sql.exec("PRAGMA defer_foreign_keys = ON");
   let n = 0;
   for (const r of sql
     .exec<{ tbl: string; cols: string; row: string }>(
@@ -426,24 +463,25 @@ function commit(
     );
     n++;
   }
-  // The migrations the export predates, over its rows: the upgrade path.
-  applyAspectMigrations(storage, ours);
   // The repository's identity back: everything but the settings it took from the export.
   if (identity !== undefined) {
     const cols = new Set(columnsOf(sql, "repo"));
     const keep = Object.entries(identity).filter(
       ([c]) => cols.has(c) && !REPO_SETTINGS.includes(c),
     );
-    if (sql.exec("SELECT 1 FROM repo").toArray().length === 0)
-      sql.exec(
-        `INSERT INTO repo (${keep.map(([c]) => q(c)).join(", ")}) VALUES (${keep.map(() => "?").join(", ")})`,
-        ...keep.map(([, v]) => v),
-      );
-    else
-      sql.exec(
-        `UPDATE repo SET ${keep.map(([c]) => q(c) + " = ?").join(", ")}`,
-        ...keep.map(([, v]) => v),
-      );
+    // Put in whole, never by an update: the export's owner and visibility were never this
+    // repository's, and the audit log (repo/0002) would say they changed.
+    const row = Object.entries({
+      ...sql
+        .exec<Record<string, SqlStorageValue>>("SELECT * FROM repo")
+        .toArray()[0],
+      ...Object.fromEntries(keep),
+    });
+    sql.exec("DELETE FROM repo");
+    sql.exec(
+      `INSERT INTO repo (${row.map(([c]) => q(c)).join(", ")}) VALUES (${row.map(() => "?").join(", ")})`,
+      ...row.map(([, v]) => v),
+    );
   }
   // Event numbers climb past any this repository recorded already.
   sql.exec(
@@ -481,6 +519,16 @@ function commit(
   return n;
 }
 
+/**
+ * A table with a row that references one that isn't there, or undefined: asked in commit's
+ * transaction, since SQLite checks the deferred references only when the outermost one ends, which
+ * in a Durable Object is after our code has answered.
+ */
+function selectDangling(sql: SqlStorage): string | undefined {
+  return sql.exec<{ table: string }>("PRAGMA foreign_key_check").toArray().at(0)
+    ?.table;
+}
+
 /** The applied migrations, for a restore's refusal check. */
 const applied = (sql: SqlStorage): Set<string> => appliedMigrations(sql);
 
@@ -498,6 +546,8 @@ export {
   restorable,
   select,
   selectBytes,
+  selectDangling,
+  selectOpenUploads,
   selectPeople,
   selectUpload,
 };

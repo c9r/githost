@@ -35,6 +35,11 @@ interface PacksIndexMessage {
   readonly type: "packs/index";
 }
 
+/** One step of commit search's walk (search/commits-ops.ts). */
+interface PacksCommitsMessage {
+  readonly type: "packs/commits";
+}
+
 /**
  * packs/swap: a job's report recorded (enqueued with it), or its deadline (scheduled at start).
  * Must not be lost: it ends the job, and only it puts the output in or makes it garbage.
@@ -45,6 +50,7 @@ interface PacksSwapMessage {
 }
 
 export type {
+  PacksCommitsMessage as CommitsMessage,
   PacksIndexMessage as IndexMessage,
   PacksReclaimMessage as ReclaimMessage,
   PacksRepackMessage as RepackMessage,

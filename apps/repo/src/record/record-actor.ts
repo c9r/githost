@@ -11,6 +11,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { canStill } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RecordEvents from "./record-events.ts";
 import * as RecordFeed from "./record-feed.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordWrites from "./record-writes.ts";
@@ -27,7 +28,8 @@ interface RecordFeedMessage {
 /** Issue files a push or a merge closes, at most CLOSE_BATCH, as whoever pushed or merged. */
 interface RecordCloseMessage extends Record_.CloseFiles {
   readonly type: "record/close";
-  readonly by: Repo.Actor;
+  /** The push or the merge (acts). */
+  readonly act: Acts.Id;
   /** Failed attempts so far: the job retries itself, backing off, CLOSE_TRIES in all. */
   readonly tries: number;
 }
@@ -35,6 +37,7 @@ interface RecordCloseMessage extends Record_.CloseFiles {
 type RecordMessage =
   | RecordComputeMessage
   | RecordFeedMessage
+  | RecordEvents.Message
   | RecordCloseMessage;
 
 /** Attempts a close job makes before it's dropped, logged; the first retry a minute on, doubling. */
@@ -44,8 +47,8 @@ const CLOSE_RETRY_MS = 60_000;
 /**
  * record/close: the closer judged as they stand now (canStill: role, grant, the default branch's
  * protection and path grants), then one commit. Never throws: a refusal (the closer may not write
- * there) is logged and dropped, as the gateway's was; a failure that may pass (the engine, the
- * branch moving twice) is tried again later by a copy of itself, CLOSE_TRIES in all.
+ * there) is logged and dropped, as the gateway's was; a failure that may pass (the engine, a
+ * file or the branch moving meanwhile) is tried again later by a copy of itself, CLOSE_TRIES in all.
  */
 async function receiveClose(
   access: Repo.ContextAccess,
@@ -54,8 +57,9 @@ async function receiveClose(
   const { context } = access;
   try {
     const answer = await canStill(
+      access,
       ActsSql.select(context.sql, message.act),
-      [],
+      "contents:write",
     );
     await RecordWrites.closeFiles(access, answer, message, Date.now());
   } catch (error) {
@@ -96,6 +100,8 @@ function receiveRecordMessage(
       return RecordOps.compute(access, Date.now());
     case "record/feed":
       return RecordFeed.step(access, Date.now());
+    case "record/events":
+      return RecordEvents.receive(receive.context, message);
     case "record/close":
       return receiveClose(access, message);
   }
@@ -112,10 +118,16 @@ const recordPolicies: Queue.Policies<RecordMessage> = {
     why: "The marks it reads stay until a step tells them: a lost step leaves them for the next pass that marks a decision to arm again (a mark older than a minute is taken as lost and replaced). One directory batch for the `for:` names of at most FEED_PATHS decisions 1, and for the owner's agents of bare names 1; the Inbox deliveries go through the outbox.",
     cost: 2,
   },
+  "record/events": {
+    kind: "must-not-be-lost",
+    why: "What a push did to issue files, as issues' events, queued by the pass that found it and recorded off it, a bounded number a message. Lost, webhooks and hooks would never hear of those issues. Local SQL in one transaction: it records all of them or none.",
+    cost: 0,
+  },
   "record/close": {
     kind: "must-not-be-lost",
-    why: "\"Closes #n\" for issue files, queued by the closing pass (issues/closes) in its transaction: a commit as the closer, which can't be made there. Lost, the issue files would stay open. The receiver never throws: a refusal is logged and dropped, a failure that may pass is retried by a copy of itself, backing off, CLOSE_TRIES in all. can() 1, the directory's login 1, the engine's read 1 (2 with the one re-read after a 409), the commit's tenant reserve and engine write 2.",
-    cost: 6,
+    why: '"Closes #n" for issue files, queued by the closing pass (issues/closes) in its transaction: a commit as the closer, which can\'t be made there. Lost, the issue files would stay open. The receiver never throws: a refusal is logged and dropped, a failure that may pass is retried by a copy of itself, backing off, CLOSE_TRIES in all.',
+    // canStill's role, then the login, the files' read and their commit.
+    cost: 1 + RecordWrites.CLOSE_CALLS,
   },
 };
 

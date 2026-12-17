@@ -20,6 +20,10 @@ const CODE_READ = { iss: ["api", "mcp", "web"], purpose: "code" } as const;
 
 /** The JSON actions /code serves (CodeActions less what only the Domain asks: merges). */
 const READ_ACTIONS = [
+  "blobs",
+  "contents",
+  "gitTree",
+  "gitTag",
   "tree",
   "treeCommits",
   "log",
@@ -34,6 +38,8 @@ const READ_ACTIONS = [
   "branches",
   "tags",
   "search",
+  "searchCommits",
+  "searchIndex",
 ] as const satisfies readonly (keyof CodeActions)[];
 type ReadAction = (typeof READ_ACTIONS)[number];
 

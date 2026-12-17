@@ -1,6 +1,9 @@
 // The issues aspect's tables (migrations/issues). Only this module writes them. Every cursor is
 // read (`.one()` / `.toArray()`), so no RETURNING is left unread to break the next transaction.
 // Tables hold no repo_id: the Domain is the repository, so reads fill `repoId` from the caller.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import { errorText } from "@githost/lib/http-error";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/issues/0001-issues.sql";
@@ -11,6 +14,13 @@ import migration0005 from "../../migrations/issues/0005-reach.sql";
 import migration0006 from "../../migrations/issues/0006-closing.sql";
 import migration0007 from "../../migrations/issues/0007-open-pulls.sql";
 import migration0008 from "../../migrations/issues/0008-cross-references.sql";
+import migration0009 from "../../migrations/issues/0009-commit-references.sql";
+import migration0010 from "../../migrations/issues/0010-decision-notes.sql";
+import migration0011 from "../../migrations/issues/0011-board.sql";
+import migration0012 from "../../migrations/issues/0012-assigned-by.sql";
+import migration0013 from "../../migrations/issues/0013-sub-issues.sql";
+import migration0014 from "../../migrations/issues/0014-subscriptions.sql";
+import migration0015 from "../../migrations/issues/0015-issue-types.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -39,6 +49,23 @@ const issuesMigrations: readonly Migration[] = [
     name: "cross-references",
     sql: migration0008,
   },
+  {
+    aspect: "issues",
+    version: 9,
+    name: "commit-references",
+    sql: migration0009,
+  },
+  {
+    aspect: "issues",
+    version: 10,
+    name: "decision-notes",
+    sql: migration0010,
+  },
+  { aspect: "issues", version: 11, name: "board", sql: migration0011 },
+  { aspect: "issues", version: 12, name: "assigned-by", sql: migration0012 },
+  { aspect: "issues", version: 13, name: "sub-issues", sql: migration0013 },
+  { aspect: "issues", version: 14, name: "subscriptions", sql: migration0014 },
+  { aspect: "issues", version: 15, name: "issue-types", sql: migration0015 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -67,6 +94,16 @@ type IssueRow = {
   readonly mergedAt: number | null;
   readonly version: number;
   readonly comments: number;
+  /** Its column on the repository's board, where it was moved (migration 11); null for none. */
+  readonly boardState: string | null;
+  readonly boardRank: string | null;
+  /** Its parent's number (migration 13); null for none. */
+  readonly parent: number | null;
+  /** Its sub-issues, and those of them closed. */
+  readonly subTotal: number;
+  readonly subClosed: number;
+  /** Its type's id (migration 15); null for none. */
+  readonly typeId: number | null;
 };
 
 const ISSUE_COLUMNS =
@@ -75,8 +112,11 @@ const ISSUE_COLUMNS =
   "i.state_reason AS stateReason, i.locked, i.lock_reason AS lockReason, i.milestone, " +
   "i.created_at AS createdAt, i.updated_at AS updatedAt, i.closed_at AS closedAt, " +
   "i.closed_by_id AS closedById, i.closed_by_owner_id AS closedByOwnerId, " +
-  "i.merged_at AS mergedAt, i.version, " +
-  "(SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL) AS comments";
+  "i.merged_at AS mergedAt, i.version, i.board_state AS boardState, i.board_rank AS boardRank, " +
+  "(SELECT COUNT(*) FROM issue_comments c WHERE c.number = i.number AND c.deleted_at IS NULL) AS comments, " +
+  "i.parent, (SELECT COUNT(*) FROM issues s WHERE s.parent = i.number) AS subTotal, " +
+  "(SELECT COUNT(*) FROM issues s WHERE s.parent = i.number AND s.state = 'closed') AS subClosed, " +
+  "i.type_id AS typeId";
 
 type LabelRow = {
   readonly labelId: number;
@@ -303,6 +343,7 @@ function selectSource(
       state: null,
       draft: null,
       mergedAt: null,
+      sentence: data.sourceSentence ?? null,
     };
   const [row] = sql
     .exec<{
@@ -323,6 +364,7 @@ function selectSource(
     state: row === undefined ? null : oneOf(STATES, row.state, "open"),
     draft: null,
     mergedAt: row?.mergedAt ?? null,
+    sentence: data.sourceSentence ?? null,
   };
 }
 
@@ -365,6 +407,31 @@ function selectFileNumber(sql: SqlStorage, path: string): number | undefined {
       path,
     )
     .toArray()[0]?.number;
+}
+
+/** The issue file that holds `number`, if one does. */
+function selectFilePath(sql: SqlStorage, number: number): string | undefined {
+  return (
+    sql
+      .exec<{ path: string | null }>(
+        "SELECT path FROM issue_numbers WHERE kind = 'file' AND number = ?",
+        number,
+      )
+      .toArray()[0]?.path ?? undefined
+  );
+}
+
+/** The issue files holding any of `numbers`, on whichever branch each is. One read. */
+function selectFilePaths(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): { readonly number: number; readonly path: string }[] {
+  return sql
+    .exec<{ number: number; path: string }>(
+      "SELECT number, path FROM issue_numbers WHERE kind = 'file' AND path IS NOT NULL AND number IN (SELECT value FROM json_each(?)) ORDER BY number",
+      JSON.stringify(numbers),
+    )
+    .toArray();
 }
 
 /** Which of `numbers` an issue file holds (issue_numbers' kind 'file' with a path). One read. */
@@ -425,6 +492,13 @@ function insertIssue(sql: SqlStorage, issue: IssueInsert): void {
       issue.createdAt,
     )
     .toArray();
+  subscribe(
+    sql,
+    issue.number,
+    [issue.author.accountId],
+    "author",
+    issue.createdAt,
+  );
 }
 
 /** The issue row's key within this Domain's tables (the Domain is the repository). */
@@ -442,6 +516,10 @@ type IssueUpdate = IssueRowKey & {
   readonly closedAt?: Repo.Millis | null | undefined;
   readonly closedBy?: Repo.Actor | null | undefined;
   readonly mergedAt?: Repo.Millis | null | undefined;
+  /** Its column on the repository's board (null: none, where its state puts it); a close or reopen without one clears it. */
+  readonly boardState?: string | null | undefined;
+  /** Its order in that column. */
+  readonly boardRank?: string | null | undefined;
   readonly updatedAt: Repo.Millis;
 };
 
@@ -456,6 +534,19 @@ function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
   if (update.body !== undefined) {
     columns.push("body = ?");
     values.push(update.body);
+  }
+  if (update.boardState !== undefined) {
+    columns.push("board_state = ?");
+    values.push(update.boardState);
+  } else if (update.state !== undefined) {
+    // A close or reopen takes the card out of the column it was moved to: it stands where its state
+    // puts it (an UPDATE reads the row as it was, so `state` here is the old one).
+    columns.push("board_state = CASE WHEN state = ? THEN board_state END");
+    values.push(update.state);
+  }
+  if (update.boardRank !== undefined) {
+    columns.push("board_rank = ?");
+    values.push(update.boardRank);
   }
   if (update.state !== undefined) {
     columns.push("state = ?");
@@ -494,15 +585,24 @@ function updateIssue(sql: SqlStorage, update: IssueUpdate): void {
   }
   columns.push("updated_at = MAX(updated_at, ?)", "version = version + 1");
   values.push(update.updatedAt);
-  sql
-    .exec(
-      "UPDATE issues SET " +
-        columns.join(", ") +
-        " WHERE number = ? RETURNING number",
-      ...values,
-      update.number,
-    )
-    .toArray();
+  try {
+    sql
+      .exec(
+        "UPDATE issues SET " +
+          columns.join(", ") +
+          " WHERE number = ? RETURNING number",
+        ...values,
+        update.number,
+      )
+      .toArray();
+  } catch (error) {
+    // Said with the row and what was set: #349 on r24 (2026-12-16) threw here with no message, and
+    // nothing said which write or why.
+    throw new Error(
+      `issue #${String(update.number)}: its update (${columns.join(", ")}) failed: ${errorText(error)}`,
+      { cause: error },
+    );
+  }
 }
 
 /** The issue row alone (no labels, assignees or reactions): what ops decide from. */
@@ -538,6 +638,28 @@ function selectHeadlines(
         { title: r.title, author: actorOf(r.authorId, r.authorOwnerId) },
       ]),
   );
+}
+
+/** Each of `numbers`' title and whether it's open, in one read. An issue file's number has no row here. */
+function selectTitles(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): {
+  readonly number: number;
+  readonly title: string;
+  readonly open: boolean;
+}[] {
+  return sql
+    .exec<{ number: number; title: string; state: string }>(
+      "SELECT number, title, state FROM issues WHERE number IN (SELECT value FROM json_each(?))",
+      JSON.stringify(numbers),
+    )
+    .toArray()
+    .map((r) => ({
+      number: r.number,
+      title: r.title,
+      open: r.state === "open",
+    }));
 }
 
 /** The whole issue: its row, labels, assignees, milestone and reactions. */
@@ -584,8 +706,265 @@ function fromIssueRow(
         ? null
         : actorOf(row.closedById, row.closedByOwnerId),
     mergedAt: row.mergedAt,
+    parent: row.parent,
+    subIssues: { total: row.subTotal, completed: row.subClosed },
+    // A type no longer held (deleted from the organization) names nothing.
+    type:
+      row.typeId === null ? null : (selectHeldType(sql, row.typeId) ?? null),
     version: String(row.version),
   };
+}
+
+// ---- issue types ----
+
+type HeldTypeRow = {
+  readonly typeId: number;
+  readonly name: string;
+  readonly description: string | null;
+  readonly color: string | null;
+  readonly isEnabled: number;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+};
+
+const HELD_TYPE_COLUMNS =
+  "type_id AS typeId, name, description, color, is_enabled AS isEnabled, created_at AS createdAt, updated_at AS updatedAt";
+
+const fromHeldType = (r: HeldTypeRow): Issues.TypeVal => ({
+  ...r,
+  isEnabled: r.isEnabled !== 0,
+});
+
+/** When the owner's issue types were last read here; undefined for never. */
+function selectTypesReadAt(sql: SqlStorage): number | undefined {
+  return sql
+    .exec<{ at: number }>("SELECT at FROM issue_types_read WHERE only = 1")
+    .toArray()[0]?.at;
+}
+
+/** Whether any issue here carries a type: whether the held list names anything. */
+function anyTyped(sql: SqlStorage): boolean {
+  return (
+    sql.exec("SELECT 1 FROM issues WHERE type_id IS NOT NULL LIMIT 1").toArray()
+      .length > 0
+  );
+}
+
+/** The owner's issue types as just read (at most 25): held in place of what was. */
+function holdTypes(
+  sql: SqlStorage,
+  types: readonly Issues.TypeVal[],
+  now: number,
+): void {
+  sql.exec("DELETE FROM issue_types_held");
+  for (const t of types)
+    sql.exec(
+      "INSERT INTO issue_types_held (type_id, name, description, color, is_enabled, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+      t.typeId,
+      t.name,
+      t.description,
+      t.color,
+      t.isEnabled ? 1 : 0,
+      t.createdAt,
+      t.updatedAt,
+    );
+  sql.exec(
+    "INSERT INTO issue_types_read (only, at) VALUES (1, ?) ON CONFLICT (only) DO UPDATE SET at = excluded.at",
+    now,
+  );
+}
+
+/** The held type `which` names: its id, or its name in any case. */
+function selectHeldType(
+  sql: SqlStorage,
+  which: number | string,
+): Issues.TypeVal | undefined {
+  const r = sql
+    .exec<HeldTypeRow>(
+      "SELECT " +
+        HELD_TYPE_COLUMNS +
+        " FROM issue_types_held WHERE " +
+        (typeof which === "number" ? "type_id = ?" : "name = ? COLLATE NOCASE"),
+      which,
+    )
+    .toArray()[0];
+  return r === undefined ? undefined : fromHeldType(r);
+}
+
+/** The held types that can be set (enabled), oldest first: the issue page's picker. */
+function selectHeldTypes(sql: SqlStorage): Issues.TypeVal[] {
+  return sql
+    .exec<HeldTypeRow>(
+      "SELECT " +
+        HELD_TYPE_COLUMNS +
+        " FROM issue_types_held WHERE is_enabled = 1 ORDER BY type_id",
+    )
+    .toArray()
+    .map(fromHeldType);
+}
+
+/** Set an issue's type (null: none). Leaves version and updated_at to the caller's update. */
+function setType(sql: SqlStorage, number: number, typeId: number | null): void {
+  sql
+    .exec(
+      "UPDATE issues SET type_id = ? WHERE number = ? RETURNING number",
+      typeId,
+      number,
+    )
+    .toArray();
+}
+
+// ---- sub-issues ----
+
+/** `parent`'s sub-issues in their order, `skip` past the first and at most `limit` of them. */
+function selectSubIssues(
+  sql: SqlStorage,
+  repoId: number,
+  parent: number,
+  limit: number,
+  skip: number,
+): Issues.Val[] {
+  return sql
+    .exec<IssueRow>(
+      "SELECT " +
+        ISSUE_COLUMNS +
+        " FROM issues i WHERE i.parent = ? ORDER BY i.sub_position, i.number LIMIT ? OFFSET ?",
+      parent,
+      limit,
+      skip,
+    )
+    .toArray()
+    .map((row) => fromIssueRow(sql, repoId, row));
+}
+
+/** `number`'s parent and sub-issues (at most MAX_SUB_ISSUES), as links show them: one read. */
+function selectFamily(sql: SqlStorage, number: number): Issues.Family {
+  const rows = sql
+    .exec<{
+      readonly number: number;
+      readonly title: string;
+      readonly state: string;
+      readonly stateReason: string | null;
+      readonly isParent: number;
+    }>(
+      "SELECT p.number, p.title, p.state, p.state_reason AS stateReason, 1 AS isParent " +
+        "FROM issues c JOIN issues p ON p.number = c.parent WHERE c.number = ? UNION ALL " +
+        "SELECT * FROM (SELECT number, title, state, state_reason AS stateReason, 0 AS isParent " +
+        "FROM issues WHERE parent = ? ORDER BY sub_position, number)",
+      number,
+      number,
+    )
+    .toArray();
+  const head = (r: (typeof rows)[number]): Issues.Head => ({
+    number: r.number,
+    title: r.title,
+    state: oneOf(STATES, r.state, "open"),
+    stateReason: orNull(STATE_REASONS, r.stateReason),
+  });
+  const parent = rows.find((r) => r.isParent === 1);
+  return {
+    parent: parent === undefined ? null : head(parent),
+    subIssues: rows.filter((r) => r.isParent === 0).map(head),
+  };
+}
+
+/** `parent`'s sub-issues' numbers in their order: at most Issues.MAX_SUB_ISSUES. */
+function selectSubIssueNumbers(sql: SqlStorage, parent: number): number[] {
+  return sql
+    .exec<{ readonly number: number }>(
+      "SELECT number FROM issues WHERE parent = ? ORDER BY sub_position, number",
+      parent,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+/**
+ * `number` and its parents up the chain, nearest first, at most `limit` of them: whether a parent
+ * would make a loop, and how deep it sits.
+ */
+function selectAncestry(
+  sql: SqlStorage,
+  number: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ readonly number: number }>(
+      "WITH RECURSIVE up(number, depth) AS (SELECT ?, 0 UNION ALL " +
+        "SELECT i.parent, up.depth + 1 FROM issues i JOIN up ON i.number = up.number " +
+        "WHERE i.parent IS NOT NULL AND up.depth + 1 < ?) SELECT number FROM up ORDER BY depth",
+      number,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+/**
+ * How many levels hang from `number`, itself included (1 for an issue with no sub-issues), counted
+ * no further than `limit`: what it would add below a new parent.
+ */
+function selectSubDepth(
+  sql: SqlStorage,
+  number: number,
+  limit: number,
+): number {
+  return (
+    sql
+      .exec<{ readonly depth: number | null }>(
+        "WITH RECURSIVE down(number, depth) AS (SELECT ?, 1 UNION " +
+          "SELECT i.number, down.depth + 1 FROM issues i JOIN down ON i.parent = down.number " +
+          "WHERE down.depth < ?) SELECT MAX(depth) AS depth FROM down",
+        number,
+        limit,
+      )
+      .toArray()[0]?.depth ?? 1
+  );
+}
+
+/** Set `number`'s parent (null: none), at `position` among its new siblings. Leaves version and updated_at. */
+function setParent(
+  sql: SqlStorage,
+  number: number,
+  parent: number | null,
+  position: number | null,
+): void {
+  sql
+    .exec(
+      "UPDATE issues SET parent = ?, sub_position = ? WHERE number = ? RETURNING number",
+      parent,
+      position,
+      number,
+    )
+    .toArray();
+}
+
+/** Number `parent`'s sub-issues 1, 2, … in the order given (every one of them, at most MAX_SUB_ISSUES). */
+function orderSubIssues(
+  sql: SqlStorage,
+  parent: number,
+  numbers: readonly number[],
+): void {
+  sql
+    .exec(
+      "UPDATE issues SET sub_position = (SELECT CAST(j.key AS INTEGER) + 1 FROM json_each(?) j " +
+        "WHERE j.value = issues.number) WHERE parent = ? RETURNING number",
+      JSON.stringify(numbers),
+      parent,
+    )
+    .toArray();
+}
+
+/** Bump an issue's version and updated_at, as a change to its sub-issues or parent does. */
+function touchIssue(sql: SqlStorage, number: number, now: Repo.Millis): void {
+  sql
+    .exec(
+      "UPDATE issues SET updated_at = MAX(updated_at, ?), version = version + 1 WHERE number = ? RETURNING number",
+      now,
+      number,
+    )
+    .toArray();
 }
 
 /** A cursor: the sort key and number of the last item of the page before. */
@@ -602,17 +981,17 @@ function decodeCursor(cursor: string): ListCursor | undefined {
   return { key: Number(m[1]), number: Number(m[2]) };
 }
 
-/**
- * One page of issues matching `query`, at most `limit`. Keyset paging on (sort key, number), so a
- * page costs the same whatever page it is. A malformed cursor reads as the first page: the route
- * validates cursors before calling.
- */
-function selectIssues(
-  sql: SqlStorage,
-  repoId: number,
-  query: Issues.Query,
-  limit: number,
-): Issues.List<Issues.Val> {
+/** What a list query matches, in its order: the same rows whether they're read whole or by key. */
+interface IssueMatch {
+  /** The column (or count) it's ordered by, `sortKey` in what's selected. */
+  readonly key: string;
+  /** From `FROM` on, ending in `LIMIT ? OFFSET ?`. */
+  readonly rest: string;
+  readonly values: readonly (string | number)[];
+  readonly counts: Issues.Counts;
+}
+
+function matchIssues(sql: SqlStorage, query: Issues.Query): IssueMatch {
   const where: string[] = [];
   const values: (string | number)[] = [];
   if (query.pulls !== true) where.push("i.is_pull = 0");
@@ -651,6 +1030,19 @@ function selectIssues(
   else if (query.milestone !== undefined) {
     where.push("i.milestone = ?");
     values.push(query.milestone);
+  }
+  // A type no longer held (deleted by its organization) is no type.
+  if (query.type === "none")
+    where.push(
+      "(i.type_id IS NULL OR i.type_id NOT IN (SELECT type_id FROM issue_types_held))",
+    );
+  else if (query.type === "*")
+    where.push("i.type_id IN (SELECT type_id FROM issue_types_held)");
+  else if (query.type !== undefined) {
+    where.push(
+      "i.type_id IN (SELECT type_id FROM issue_types_held WHERE name = ? COLLATE NOCASE)",
+    );
+    values.push(query.type);
   }
   for (const name of query.labels ?? []) {
     where.push(
@@ -693,21 +1085,61 @@ function selectIssues(
     values.push(cursor.key, cursor.key, cursor.number);
   }
   const order = desc ? " DESC" : " ASC";
+  return {
+    key,
+    rest:
+      " FROM issues i" +
+      (where.length > 0 ? " WHERE " + where.join(" AND ") : "") +
+      " ORDER BY sortKey" +
+      order +
+      ", i.number" +
+      order +
+      " LIMIT ? OFFSET ?",
+    values,
+    counts,
+  };
+}
+
+/** The first `limit` places in the list `query` asks: what a merge with another list counts by. */
+function selectIssuePlaces(
+  sql: SqlStorage,
+  query: Issues.Query,
+  limit: number,
+): ListCursor[] {
+  const { key, rest, values } = matchIssues(sql, query);
+  return sql
+    .exec<{ readonly key: number; readonly number: number }>(
+      "SELECT s.sortKey AS key, s.number AS number FROM (SELECT i.number, " +
+        key +
+        " AS sortKey" +
+        rest +
+        ") s",
+      ...values,
+      limit,
+      0,
+    )
+    .toArray();
+}
+
+/**
+ * One page of issues matching `query`, at most `limit`. Keyset paging on (sort key, number), so a
+ * page costs the same whatever page it is. A malformed cursor reads as the first page: the route
+ * validates cursors before calling.
+ */
+function selectIssues(
+  sql: SqlStorage,
+  repoId: number,
+  query: Issues.Query,
+  limit: number,
+  skip = 0,
+): Issues.List<Issues.Val> {
+  const { key, rest, values, counts } = matchIssues(sql, query);
   const rows = sql
     .exec<IssueRow & { readonly sortKey: number }>(
-      "SELECT " +
-        ISSUE_COLUMNS +
-        ", " +
-        key +
-        " AS sortKey FROM issues i" +
-        (where.length > 0 ? " WHERE " + where.join(" AND ") : "") +
-        " ORDER BY sortKey" +
-        order +
-        ", i.number" +
-        order +
-        " LIMIT ?",
+      "SELECT " + ISSUE_COLUMNS + ", " + key + " AS sortKey" + rest,
       ...values,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -755,7 +1187,10 @@ function selectLinkFacts(
   return {
     issues: sql
       .exec<{ number: number; isPull: number }>(
-        "SELECT number, is_pull AS isPull FROM issues WHERE number IN (SELECT value FROM json_each(?)) ORDER BY number",
+        "SELECT number, is_pull AS isPull FROM issues WHERE number IN (SELECT value FROM json_each(?1)) " +
+          // An issue file's number links too: its page goes on to the file.
+          "UNION ALL SELECT number, 0 FROM issue_numbers WHERE kind = 'file' AND path IS NOT NULL AND number IN (SELECT value FROM json_each(?1)) " +
+          "ORDER BY number",
         JSON.stringify(wanted),
       )
       .toArray()
@@ -811,14 +1246,16 @@ function selectLabels(
   repoId: number,
   after: string | undefined,
   limit: number,
+  skip = 0,
 ): Repo.Page<Issues.LabelVal> {
   const rows = sql
     .exec<LabelRow>(
       "SELECT " +
         LABEL_COLUMNS +
-        " FROM labels l WHERE l.deleted_at IS NULL AND l.name > ? ORDER BY l.name LIMIT ?",
+        " FROM labels l WHERE l.deleted_at IS NULL AND l.name > ? ORDER BY l.name LIMIT ? OFFSET ?",
       after ?? "",
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1044,17 +1481,19 @@ function selectMilestones(
   state: Issues.State | "all",
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Issues.MilestoneVal> {
   const rows = sql
     .exec<MilestoneRow>(
       "SELECT " +
         MILESTONE_COLUMNS +
         " FROM milestones m WHERE m.deleted_at IS NULL AND (? = 'all' OR m.state = ?) AND m.number > ? " +
-        "ORDER BY m.number LIMIT ?",
+        "ORDER BY m.number LIMIT ? OFFSET ?",
       state,
       state,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1175,16 +1614,39 @@ function selectAssignees(sql: SqlStorage, number: number): Repo.AccountId[] {
     .map((r) => r.accountId);
 }
 
+/**
+ * Assign `accountId`, keeping the act that did it (Acts.NOBODY: githost itself, and no one's to start
+ * an agent with).
+ */
 function insertAssignee(
   sql: SqlStorage,
   number: number,
   accountId: Repo.AccountId,
+  act: Acts.Id,
 ): void {
   sql
     .exec(
-      "INSERT OR IGNORE INTO issue_assignees (number, account_id) VALUES (?, ?) RETURNING number",
+      "INSERT OR IGNORE INTO issue_assignees (number, account_id, act) VALUES (?, ?, ?) RETURNING number",
       number,
       accountId,
+      act,
+    )
+    .toArray();
+  subscribe(sql, number, [accountId], "assign", Date.now());
+}
+
+/** An issue's or pull request's assignee, and the act that assigned them. */
+interface Assigned {
+  readonly accountId: Repo.AccountId;
+  readonly act: Acts.Id;
+}
+
+/** Issue `number`'s assignees, with who assigned each (at most MAX_ASSIGNEES: one range of the key). */
+function selectAssigned(sql: SqlStorage, number: number): Assigned[] {
+  return sql
+    .exec<{ accountId: number; act: number }>(
+      "SELECT account_id AS accountId, act FROM issue_assignees WHERE number = ? ORDER BY account_id",
+      number,
     )
     .toArray();
 }
@@ -1203,20 +1665,65 @@ function deleteAssignee(
     .toArray();
 }
 
-/** Remember that an issue mentioned these accounts (the `mentioned` filter). */
+/** Open issues and pull requests `accountId` is assigned, by number, at most `limit`. */
+function selectOpenAssignedTo(
+  sql: SqlStorage,
+  accountId: Repo.AccountId,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT a.number FROM issue_assignees a JOIN issues i ON i.number = a.number " +
+        "WHERE a.account_id = ? AND i.state = 'open' ORDER BY a.number LIMIT ?",
+      accountId,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+/**
+ * Open pull requests `authorId` wrote that don't have `assignee` yet and have room for one, by
+ * number, at most `limit`.
+ */
+function selectOpenPullsWithout(
+  sql: SqlStorage,
+  authorId: Repo.AccountId,
+  assignee: Repo.AccountId,
+  room: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT i.number FROM issues i WHERE i.author_id = ? AND i.is_pull = 1 AND i.state = 'open' " +
+        "AND NOT EXISTS (SELECT 1 FROM issue_assignees a WHERE a.number = i.number AND a.account_id = ?) " +
+        "AND (SELECT count(*) FROM issue_assignees a WHERE a.number = i.number) < ? " +
+        "ORDER BY i.number LIMIT ?",
+      authorId,
+      assignee,
+      room,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+/** Remember that an issue mentioned these accounts (the `mentioned` filter); those it hadn't before. */
 function insertMentions(
   sql: SqlStorage,
   number: number,
   accounts: readonly Repo.AccountId[],
-): void {
-  if (accounts.length === 0) return;
-  sql
-    .exec(
-      "INSERT OR IGNORE INTO issue_mentions (number, account_id) SELECT ?, value FROM json_each(?) RETURNING number",
+): Repo.AccountId[] {
+  if (accounts.length === 0) return [];
+  subscribe(sql, number, accounts, "mention", Date.now());
+  return sql
+    .exec<{ accountId: number }>(
+      "INSERT OR IGNORE INTO issue_mentions (number, account_id) SELECT ?, value FROM json_each(?) RETURNING account_id AS accountId",
       number,
       JSON.stringify(accounts),
     )
-    .toArray();
+    .toArray()
+    .map((r) => r.accountId);
 }
 
 // ---- comments ----
@@ -1264,6 +1771,13 @@ function insertComment(
       IssuesReach.storedReach(comment.reach ?? new Map()),
     )
     .one();
+  subscribe(
+    sql,
+    comment.issue,
+    [comment.author.accountId],
+    "comment",
+    comment.createdAt,
+  );
   return fromCommentRow(repoId, row, noReactions());
 }
 
@@ -1289,6 +1803,18 @@ function selectComment(
   const row = selectCommentRow(sql, commentId);
   return row === undefined || row.deletedAt !== null
     ? undefined
+    : selectKeptComment(sql, repoId, commentId);
+}
+
+/** A comment, live or deleted and still kept: a webhook for its deletion says what it was. */
+function selectKeptComment(
+  sql: SqlStorage,
+  repoId: number,
+  commentId: number,
+): Issues.CommentVal | undefined {
+  const row = selectCommentRow(sql, commentId);
+  return row === undefined
+    ? undefined
     : fromCommentRow(
         repoId,
         row,
@@ -1303,16 +1829,18 @@ function selectComments(
   number: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Issues.CommentVal> {
   const rows = sql
     .exec<CommentRow>(
       "SELECT " +
         COMMENT_COLUMNS +
         " FROM issue_comments WHERE number = ? AND deleted_at IS NULL AND comment_id > ? " +
-        "ORDER BY comment_id LIMIT ?",
+        "ORDER BY comment_id LIMIT ? OFFSET ?",
       number,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1329,6 +1857,61 @@ function selectComments(
         ? String(page[page.length - 1]?.commentId ?? 0)
         : null,
   };
+}
+
+const REPO_COMMENTS =
+  " FROM issue_comments WHERE deleted_at IS NULL AND comment_id > ? AND COALESCE(updated_at, created_at) >= ?";
+
+/**
+ * One page of the repository's live comments, on every issue and pull request, oldest first, after
+ * comment `after` and changed at or after `since` (GitHub's `GET /repos/:o/:r/issues/comments`): the
+ * comment id's own order. Issue files' comments are the record's (RecordNumbers.repoComments).
+ */
+function selectRepoComments(
+  sql: SqlStorage,
+  repoId: number,
+  after: number,
+  limit: number,
+  skip = 0,
+  since = 0,
+): Repo.Page<Issues.CommentVal> {
+  const rows = sql
+    .exec<CommentRow>(
+      "SELECT " +
+        COMMENT_COLUMNS +
+        REPO_COMMENTS +
+        " ORDER BY comment_id LIMIT ? OFFSET ?",
+      after,
+      since,
+      limit + 1,
+      skip,
+    )
+    .toArray();
+  const page = rows.slice(0, limit);
+  return {
+    items: page.map((row) =>
+      fromCommentRow(
+        repoId,
+        row,
+        selectReactionCounts(sql, "issue-comment", row.commentId),
+      ),
+    ),
+    next:
+      rows.length > limit
+        ? String(page[page.length - 1]?.commentId ?? 0)
+        : null,
+  };
+}
+
+/** How many comments selectRepoComments would pass over with no limit: what a skip spends there. */
+function countRepoComments(
+  sql: SqlStorage,
+  after: number,
+  since: number,
+): number {
+  return sql
+    .exec<{ n: number }>("SELECT COUNT(*) AS n" + REPO_COMMENTS, after, since)
+    .one().n;
 }
 
 /** An issue's last `last` live comments, oldest first: the newest read backwards, then turned. */
@@ -1470,6 +2053,162 @@ function selectCommenters(
     .map((r) => r.accountId);
 }
 
+// ---- subscriptions ----
+
+/**
+ * Subscribe each account to the issue for `reason`, unless it already is, or unsubscribed itself:
+ * the first reason stays, and only the account's own watch undoes its unwatch (watchIssue).
+ */
+function subscribe(
+  sql: SqlStorage,
+  number: number,
+  accounts: readonly number[],
+  reason: Issues.SubscribedBy,
+  at: number,
+): void {
+  if (accounts.length === 0) return;
+  sql.exec(
+    "INSERT OR IGNORE INTO issue_subscriptions (number, account_id, subscribed, reason, at) " +
+      "SELECT ?, value, 1, ?, ? FROM json_each(?)",
+    number,
+    reason,
+    at,
+    JSON.stringify(accounts),
+  );
+}
+
+/** The account's own watch (`manual`) or unwatch of the issue, over whatever subscribed it before. */
+function watchIssue(
+  sql: SqlStorage,
+  number: number,
+  accountId: number,
+  on: boolean,
+  at: number,
+): void {
+  sql.exec(
+    "INSERT INTO issue_subscriptions (number, account_id, subscribed, reason, at) VALUES (?, ?, ?, 'manual', ?) " +
+      "ON CONFLICT (number, account_id) DO UPDATE SET subscribed = excluded.subscribed, reason = excluded.reason, at = excluded.at",
+    number,
+    accountId,
+    on ? 1 : 0,
+    at,
+  );
+}
+
+/** An account's subscription to the issue: subscribed or not, why and since when; undefined: none. */
+function selectSubscription(
+  sql: SqlStorage,
+  number: number,
+  accountId: number,
+): Issues.Subscription | undefined {
+  const row = sql
+    .exec<{ subscribed: number; reason: string; at: number }>(
+      "SELECT subscribed, reason, at FROM issue_subscriptions WHERE number = ? AND account_id = ?",
+      number,
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : subscriptionOf(number, row);
+}
+
+/** A row's subscription; a reason no migration wrote reads as `manual`. */
+function subscriptionOf(
+  number: number,
+  row: { subscribed: number; reason: string; at: number },
+): Issues.Subscription {
+  return {
+    number,
+    subscribed: row.subscribed === 1,
+    reason: Issues.SUBSCRIBED_BY.find((r) => r === row.reason) ?? "manual",
+    at: row.at,
+  };
+}
+
+/** The issues an account is subscribed to here, by number after `after`, at most `limit`. */
+function selectSubscribedBy(
+  sql: SqlStorage,
+  accountId: number,
+  after: number,
+  limit: number,
+): Issues.Subscription[] {
+  return sql
+    .exec<{ number: number; subscribed: number; reason: string; at: number }>(
+      "SELECT number, subscribed, reason, at FROM issue_subscriptions INDEXED BY issue_subscriptions_account " +
+        "WHERE account_id = ? AND subscribed = 1 AND number > ? ORDER BY number LIMIT ?",
+      accountId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => subscriptionOf(r.number, r));
+}
+
+/** Of `accounts`, those who unsubscribed themselves from the issue. */
+function selectUnsubscribed(
+  sql: SqlStorage,
+  number: number,
+  accounts: readonly number[],
+): Set<number> {
+  if (accounts.length === 0) return new Set();
+  return new Set(
+    sql
+      .exec<{ accountId: number }>(
+        "SELECT account_id AS accountId FROM issue_subscriptions WHERE number = ? AND subscribed = 0 " +
+          "AND account_id IN (SELECT value FROM json_each(?))",
+        number,
+        JSON.stringify(accounts),
+      )
+      .toArray()
+      .map((r) => r.accountId),
+  );
+}
+
+/** An issue's subscribers, by account after `after`, at most `limit`: a page of whom it tells. */
+function selectSubscribers(
+  sql: SqlStorage,
+  number: number,
+  after: number,
+  limit: number,
+): { readonly accountId: number; readonly reason: Issues.SubscribedBy }[] {
+  return sql
+    .exec<{
+      accountId: number;
+      subscribed: number;
+      reason: string;
+      at: number;
+    }>(
+      "SELECT account_id AS accountId, subscribed, reason, at FROM issue_subscriptions WHERE number = ? AND subscribed = 1 " +
+        "AND account_id > ? ORDER BY account_id LIMIT ?",
+      number,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => ({
+      accountId: r.accountId,
+      reason: subscriptionOf(number, r).reason,
+    }));
+}
+
+/** Who has commented on an issue, by account after `after`, at most `limit`: a page of participants. */
+function selectParticipants(
+  sql: SqlStorage,
+  number: number,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ accountId: number }>(
+      "SELECT DISTINCT author_id AS accountId FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
+        "AND author_id > ? ORDER BY author_id LIMIT ?",
+      number,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
 /** What an account has authored here: pull requests, and how many of them merged (author_association). */
 type AuthorHistory = { readonly pulls: number; readonly mergedPulls: number };
 
@@ -1523,18 +2262,25 @@ function selectReactions(
   subjectId: number,
   limit: number,
   after?: Issues.ReactionCursor,
+  q: {
+    readonly skip?: number | undefined;
+    readonly content?: Issues.Reaction | undefined;
+  } = {},
 ): ReactionPage {
   const a = after ?? { at: -1, account: -1, content: "" };
   const rows = sql
     .exec<{ account: number; content: string; at: number }>(
-      "SELECT account_id AS account, content, at FROM reactions WHERE subject_kind = ? AND subject_id = ? " +
-        "AND (at, account_id, content) > (?, ?, ?) ORDER BY at, account_id, content LIMIT ?",
+      "SELECT account_id AS account, content, at FROM reactions WHERE subject_kind = ?1 AND subject_id = ?2 " +
+        "AND (at, account_id, content) > (?3, ?4, ?5) AND (?6 IS NULL OR content = ?6) " +
+        "ORDER BY at, account_id, content LIMIT ?7 OFFSET ?8",
       subject,
       subjectId,
       a.at,
       a.account,
       a.content,
+      q.content ?? null,
       limit + 1,
+      q.skip ?? 0,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -1665,15 +2411,17 @@ function selectEvents(
   number: number,
   after: number,
   limit: number,
+  skip = 0,
 ): Repo.Page<Issues.EventVal> {
   const rows = sql
     .exec<EventRow>(
       "SELECT " +
         EVENT_COLUMNS +
-        " FROM issue_events WHERE number = ? AND event_id > ? ORDER BY event_id LIMIT ?",
+        " FROM issue_events WHERE number = ? AND event_id > ? ORDER BY event_id LIMIT ? OFFSET ?",
       number,
       after,
       limit + 1,
+      skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
@@ -2073,6 +2821,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type {
+  Assigned,
   SliceFrom,
   ClosingRow,
   IssueRow,
@@ -2089,6 +2838,8 @@ type ClosingRow = {
   readonly id: number;
   readonly actorId: number | null;
   readonly actorOwnerId: number | null;
+  /** The act that moved the branch (acts). */
+  readonly act: number;
   readonly old: string;
   readonly new: string;
   readonly started: number;
@@ -2099,40 +2850,39 @@ type ClosingRow = {
 };
 
 const CLOSING_COLUMNS =
-  "id, actor_id AS actorId, actor_owner_id AS actorOwnerId, old, new, started, start, done, " +
+  "id, actor_id AS actorId, actor_owner_id AS actorOwnerId, " +
+  "act, old, new, started, start, done, " +
   "attempts, failing_since AS failingSince";
 
 /**
- * A range for `by` (null: no one) moving the branch from `old` to `new`. When the newest range is
- * this pusher's and no step has begun reading it, it's widened to `new` (its id returned, nothing
- * to enqueue): widening one being read would lose what it gained, and widening past another
- * pusher's would credit their commits to this one. Else a new range (`created`).
+ * A range for `act`, which moved the branch from `old` to `new`. When the newest range is that act's
+ * and no step has begun reading it, it's widened to `new` (its id returned, nothing to enqueue):
+ * widening one being read would lose what it gained, and widening past another pusher's would credit
+ * their commits to this one. Else a new range (`created`).
  */
 function putClosing(
   sql: SqlStorage,
-  by: Repo.Actor | null,
+  act: Acts.Def,
   old: string,
   next: string,
 ): { readonly id: number; readonly created: boolean } {
+  const actId = ActsSql.put(sql, act);
   const newest = sql
-    .exec<{ id: number; actorId: number | null; started: number }>(
-      "SELECT id, actor_id AS actorId, started FROM issue_closing ORDER BY id DESC LIMIT 1",
+    .exec<{ id: number; act: number; started: number }>(
+      "SELECT id, act, started FROM issue_closing ORDER BY id DESC LIMIT 1",
     )
     .toArray()[0];
-  if (
-    newest !== undefined &&
-    newest.started === 0 &&
-    newest.actorId === (by?.accountId ?? null)
-  ) {
+  if (newest !== undefined && newest.started === 0 && newest.act === actId) {
     sql.exec("UPDATE issue_closing SET new = ? WHERE id = ?", next, newest.id);
     return { id: newest.id, created: false };
   }
   const by = Acts.actorOf(act);
   const id = sql
     .exec<{ id: number }>(
-      "INSERT INTO issue_closing (actor_id, actor_owner_id, old, new) VALUES (?, ?, ?, ?) RETURNING id",
+      "INSERT INTO issue_closing (actor_id, actor_owner_id, act, old, new) VALUES (?, ?, ?, ?, ?) RETURNING id",
       by?.accountId ?? null,
       by?.ownerId ?? null,
+      actId,
       old,
       next,
     )
@@ -2205,12 +2955,33 @@ function closedByCommit(
   );
 }
 
+/** Whether issue `number` already says `commit` mentioned it (a page read again adds nothing). */
+function referencedByCommit(
+  sql: SqlStorage,
+  number: number,
+  commit: string,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM issue_events WHERE number = ? AND event = 'referenced' AND json_extract(data, '$.commitOid') = ? LIMIT 1",
+        number,
+        commit,
+      )
+      .toArray().length > 0
+  );
+}
+
 function deleteClosing(sql: SqlStorage, id: number): void {
   sql.exec("DELETE FROM issue_closing WHERE id = ?", id);
 }
 
 export {
+  selectFilePaths,
+  selectRepoComments,
+  countRepoComments,
   selectHeadlines,
+  selectTitles,
   putClosing,
   selectClosing,
   startClosing,
@@ -2219,22 +2990,43 @@ export {
   failClosing,
   deleteClosing,
   closedByCommit,
+  referencedByCommit,
   issuesMigrations as migrations,
   armSweep,
   setSweepDue,
   selectNextSweepDue,
   VERSIONS_TABLE,
   decodeCursor,
+  encodeCursor,
+  noReactions,
   allocateNumber,
   selectFileNumber,
+  selectFilePath,
   selectFileNumbers,
   moveFileNumber,
   insertIssue as insert,
   updateIssue as update,
   selectCommentBodies,
   selectIssueRow as selectRow,
+  selectSubIssues,
+  selectSubIssueNumbers,
+  selectFamily,
+  selectTypesReadAt,
+  anyTyped,
+  holdTypes,
+  selectHeldType,
+  selectHeldTypes,
+  setType,
+  selectAncestry,
+  selectSubDepth,
+  setParent,
+  orderSubIssues,
+  touchIssue,
+  selectOpenAssignedTo,
+  selectOpenPullsWithout,
   selectIssue as select,
   selectIssues as list,
+  selectIssuePlaces as listPlaces,
   selectLabelByName,
   selectLabelRow,
   selectLabels,
@@ -2256,11 +3048,19 @@ export {
   purgeMilestones,
   selectAssignees,
   insertAssignee,
+  selectSubscribedBy,
+  selectSubscribers,
+  selectSubscription,
+  selectUnsubscribed,
+  subscribe,
+  watchIssue,
+  selectAssigned,
   deleteAssignee,
   insertMentions,
   insertComment,
   selectCommentRow,
   selectComment,
+  selectKeptComment,
   selectComments,
   selectLastComments,
   updateCommentBody,
@@ -2269,6 +3069,7 @@ export {
   selectLastCommentAt,
   selectAuthorHistory,
   selectCommenters,
+  selectParticipants,
   selectReactionCounts,
   selectReactions,
   insertReaction,

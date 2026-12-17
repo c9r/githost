@@ -27,6 +27,7 @@ type EntryRow = {
   state: MergeQueue.EntryState;
   enqueuerId: number;
   enqueuerOwnerId: number | null;
+  act: number;
   jump: number;
   enqueuedAt: number;
   gen: number;
@@ -40,10 +41,10 @@ type EntryRow = {
 
 const COLUMNS =
   "number, base, seq, head, state, enqueuer_id AS enqueuerId, enqueuer_owner_id AS enqueuerOwnerId, " +
-  "jump, enqueued_at AS enqueuedAt, gen, attempts, group_base AS groupBase, group_head AS groupHead, " +
+  "act, jump, enqueued_at AS enqueuedAt, gen, attempts, group_base AS groupBase, group_head AS groupHead, " +
   "group_ref AS groupRef, checks_at AS checksAt, step_at AS stepAt";
 
-function entryOf(r: EntryRow): MergeQueue.Entry {
+function entryOf(r: EntryRow, by: Acts.Val): MergeQueue.Entry {
   return {
     number: r.number,
     base: r.base,
@@ -51,6 +52,7 @@ function entryOf(r: EntryRow): MergeQueue.Entry {
     head: r.head,
     state: r.state,
     enqueuer: { accountId: r.enqueuerId, ownerId: r.enqueuerOwnerId },
+    by,
     jump: r.jump !== 0,
     enqueuedAt: r.enqueuedAt,
     gen: r.gen,
@@ -90,6 +92,17 @@ function selectEntry(
   return row === undefined
     ? undefined
     : entryOf(row, ActsSql.select(sql, row.act));
+}
+
+/** The pulls `accountId`, an agent, entered. At most MAX_ENTRIES rows a queue. */
+function selectEnteredBy(sql: SqlStorage, accountId: number): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM merge_queue_entries WHERE enqueuer_id = ?",
+      accountId,
+    )
+    .toArray()
+    .map((r) => r.number);
 }
 
 /** A base's entries in order: at most MAX_ENTRIES, so every step over them is bounded. */
@@ -188,20 +201,22 @@ interface Insert {
   readonly seq: number;
   readonly head: Repo.Oid;
   readonly enqueuer: Repo.Actor;
+  readonly act: Acts.Def;
   readonly jump: boolean;
   readonly at: Repo.Millis;
 }
 
 function insertEntry(sql: SqlStorage, e: Insert): void {
   sql.exec(
-    "INSERT INTO merge_queue_entries (number, base, seq, head, state, enqueuer_id, enqueuer_owner_id, jump, enqueued_at) " +
-      "VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)",
+    "INSERT INTO merge_queue_entries (number, base, seq, head, state, enqueuer_id, enqueuer_owner_id, act, jump, enqueued_at) " +
+      "VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
     e.number,
     e.base,
     e.seq,
     e.head,
     e.enqueuer.accountId,
     e.enqueuer.ownerId,
+    ActsSql.put(sql, e.act),
     e.jump ? 1 : 0,
     e.at,
   );
@@ -228,6 +243,15 @@ function markBuilding(
       number,
       gen,
     ).rowsWritten > 0
+  );
+}
+
+/** The entry merges this head from now on; its group, if any, is the caller's to rebuild. */
+function setHead(sql: SqlStorage, number: number, head: Repo.Oid): void {
+  sql.exec(
+    "UPDATE merge_queue_entries SET head = ? WHERE number = ?",
+    head,
+    number,
   );
 }
 
@@ -383,9 +407,9 @@ export type { Insert, EntryRow as Row };
  * `oid` that reclaim runs inside its own SQL.
  */
 const ROOTS: readonly string[] = [
-  "SELECT head AS oid FROM merge_queue_entries",
-  "SELECT group_base AS oid FROM merge_queue_entries WHERE group_base IS NOT NULL",
-  "SELECT group_head AS oid FROM merge_queue_entries WHERE group_head IS NOT NULL",
+  "SELECT rowid AS k, head AS oid FROM merge_queue_entries",
+  "SELECT rowid AS k, group_base AS oid FROM merge_queue_entries WHERE group_base IS NOT NULL",
+  "SELECT rowid AS k, group_head AS oid FROM merge_queue_entries WHERE group_head IS NOT NULL",
 ];
 
 export {
@@ -393,6 +417,7 @@ export {
   mergeQueueMigrations as migrations,
   MAX_ENTRIES,
   selectEntry,
+  selectEnteredBy,
   selectBase,
   selectPositions,
   selectBasesAfter,
@@ -403,6 +428,7 @@ export {
   deleteEntry,
   markBuilding,
   markBuilt,
+  setHead,
   markBuildFailed,
   setState,
   retryStep,

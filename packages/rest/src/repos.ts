@@ -3,6 +3,7 @@
 // object answers the repository and the caller's permission, and its not-found covers one the
 // caller may not read, so rest never decides visibility.
 
+import * as CommitsClient from "@githost/repo/commits-client";
 import {
   repoByName,
   reposByIds,
@@ -10,25 +11,35 @@ import {
 } from "@githost/directory/read";
 import type { Edit as RepoEdit, View as RepoView } from "@githost/repo/repo";
 import * as RepoClient from "@githost/repo/repo-client";
+import { HttpError } from "@githost/lib/http-error";
 import { flag, invalid, oneOf, text, type Body } from "./body.ts";
 import { repoShape } from "@githost/github-shapes/repos";
-import type { Deps } from "./deps.ts";
+import { homeOf, type Deps } from "./deps.ts";
 import { cloneUrl, notFound, orgNamed, signedIn } from "./names.ts";
+
+/** What a fork's `parent` and `source` cost (withNetwork): their directory rows (1), each Repo (2). */
+export const NETWORK_CALLS = 3;
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  getRepo: 2,
-  getRepoById: 2,
-  createUserRepo: 3,
-  createOrgRepo: 4,
-  editRepo: 4,
+  getRepo: 2 + NETWORK_CALLS,
+  getRepoById: 2 + NETWORK_CALLS,
+  createUserRepo: 4,
+  createOrgRepo: 5,
+  editRepo: 4 + NETWORK_CALLS,
   deleteRepo: 2,
 } as const;
+
+type RepoShape = ReturnType<typeof repoShape>;
 
 /** The repository, and the version api derives its ETag from. */
 export interface RepoFound {
   readonly redirected: false;
-  readonly repository: ReturnType<typeof repoShape>;
+  /** GitHub's repository; a fork's has `parent` and `source`, each where the caller reads it. */
+  readonly repository: RepoShape & {
+    readonly parent?: RepoShape;
+    readonly source?: RepoShape;
+  };
   readonly version: string;
 }
 
@@ -48,7 +59,7 @@ export interface RepoMoved {
  * `GET /repos/:owner/:repo`. A name that redirects answers RepoMoved, but only once the Repo has
  * answered too, so an old name never reveals the new one to a caller who can't read it. An empty
  * repository's default branch is null, as GitHub's; its protected ref patterns are ours.
- * Calls: directory repoByName, then the Repo's GET / (2).
+ * Calls: directory repoByName, then the Repo's GET / (2); a fork's parent and source (NETWORK_CALLS).
  */
 export async function getRepo(
   deps: Deps,
@@ -65,7 +76,7 @@ export async function getRepo(
       fullName: d.owner + "/" + d.name,
       url: deps.origin + "/api/v3/repositories/" + String(d.id),
     };
-  return found(deps, d, view);
+  return await withNetwork(deps, d, view);
 }
 
 /** The repository as GitHub shapes it, from its directory row and the Repo's answer. */
@@ -87,13 +98,73 @@ export function found(deps: Deps, d: DirectoryRepo, view: RepoView): RepoFound {
 }
 
 /**
+ * `found`, with a fork's `parent` and `source` as GitHub's full repositories, each shaped for the
+ * caller and left out where the caller can't read it. `source` is the repository the network grew
+ * from, the parent itself for a fork of an original. Calls: none for a repository that isn't a
+ * fork; else the directory rows (1) and each one's Repo (1 or 2): NETWORK_CALLS.
+ */
+export async function withNetwork(
+  deps: Deps,
+  d: DirectoryRepo,
+  view: RepoView,
+): Promise<RepoFound> {
+  const own = found(deps, d, view);
+  const parentId = view.repo.parentId;
+  if (parentId === null) return own;
+  const sourceId = view.sourceId ?? parentId;
+  const ids = [...new Set([parentId, sourceId])];
+  const [rows, views] = await Promise.all([
+    reposByIds(deps.directory, ids),
+    Promise.all(ids.map((id) => readable(deps, id))),
+  ]);
+  const shaped = (id: number): RepoShape | undefined => {
+    const row = rows.get(id);
+    const v = views[ids.indexOf(id)];
+    return row === undefined || v === undefined
+      ? undefined
+      : found(deps, row, v).repository;
+  };
+  return related(own, shaped(parentId), shaped(sourceId));
+}
+
+/** The Repo's view of `id` for the caller, or undefined where the caller can't read it. 1 call. */
+export async function readable(
+  deps: Deps,
+  id: number,
+): Promise<RepoView | undefined> {
+  try {
+    return await deps.repo.get({ repoId: id });
+  } catch (error) {
+    // One the caller can't read is left out, as GitHub leaves out what it doesn't show.
+    if (error instanceof HttpError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+
+/** `own` with a fork's `parent` and `source`, each where there is one. */
+export function related(
+  own: RepoFound,
+  parent: RepoShape | undefined,
+  source: RepoShape | undefined,
+): RepoFound {
+  return {
+    ...own,
+    repository: {
+      ...own.repository,
+      ...(parent === undefined ? {} : { parent }),
+      ...(source === undefined ? {} : { source }),
+    },
+  };
+}
+
+/**
  * `GET /repositories/:id`, where a moved repository's 301 points. Calls: directory reposByIds,
  * then the Repo's GET / (2); its not-found covers one the caller can't read.
  */
 export async function getRepoById(deps: Deps, id: number): Promise<RepoFound> {
   const d = (await reposByIds(deps.directory, [id])).get(id);
   if (d === undefined) throw notFound();
-  return found(deps, d, await deps.repo.get({ repoId: d.id }));
+  return await withNetwork(deps, d, await deps.repo.get({ repoId: d.id }));
 }
 
 /**
@@ -106,14 +177,20 @@ export type RepoCreate = (body: {
   readonly name: string;
   readonly visibility: "public" | "private";
   readonly description: string | undefined;
+  readonly homepage?: string | undefined;
+  /** What GitHub's settings fields ask for, by the Repo's names; absent: the defaults. */
+  readonly settings?: RepoEdit["settings"];
 }) => Promise<{ readonly repoId: number }>;
 
 /**
- * `POST /user/repos {name, private?, visibility?, description?}`: a repository under the caller's
+ * `POST /user/repos {name, private?, visibility?, description?, homepage?, and GitHub's settings:
+ * has_issues?, allow_auto_merge?, delete_branch_on_merge?, …}`: a repository under the caller's
  * own account. repo's service makes it on the front's S(create) claim on the caller's seal
- * (`create`), and answers 422 for a name taken. GitHub's other
- * options (auto_init, templates, merge settings) aren't taken yet, so a body with them is refused.
- * Calls: repo's POST /repos (1), the new row in the directory (1), the Repo's GET / (1).
+ * (`create`), and answers 422 for a name taken. `auto_init: true` gives it a first commit on its
+ * default branch with a README.md, as GitHub's does. GitHub's other options (templates, commit
+ * titles) aren't taken, so a body that asks for one is refused.
+ * Calls: repo's POST /repos (1), the first commit with auto_init (1), the new row in the directory
+ * (1), the Repo's GET / (1).
  */
 export async function createUserRepo(
   deps: Deps,
@@ -121,14 +198,14 @@ export async function createUserRepo(
   b: Body,
 ): Promise<RepoFound> {
   const viewer = signedIn(deps);
-  return await createUnder(deps, create, viewer.accountId, b);
+  return await createUnder(deps, create, homeOf(viewer), b);
 }
 
 /**
- * `POST /orgs/:org/repos {name, private?, visibility?, description?}`: a repository in the org. The
- * org's Tenant decides whether the caller may create there (an owner or a member, or the org's own
- * agent) as repo's service reserves the slot, so a refusal is its 403 and no call of rest's.
- * Calls: directory accountByLogin (1), then as POST /user/repos (3).
+ * `POST /orgs/:org/repos`, with POST /user/repos' body: a repository in the org. The
+ * org's Tenant decides whether the caller may create there (an owner only, main's rule) as repo's
+ * service reserves the slot, so a refusal is its 403 and no call of rest's.
+ * Calls: directory accountByLogin (1), then as POST /user/repos (4).
  */
 export async function createOrgRepo(
   deps: Deps,
@@ -170,20 +247,55 @@ async function createUnder(
 ): Promise<RepoFound> {
   const name = text(b, "name");
   if (name === undefined || name === "") throw invalid("name is required");
-  for (const k of [
-    "auto_init",
-    "gitignore_template",
-    "license_template",
-    "team_id",
-  ])
-    if (b[k] !== undefined) throw invalid(k + " isn't supported yet");
+  // Never dropped: whoever asked would think those people had access.
+  for (const k of ["admins", "writers", "readers", "collaborators"])
+    if (b[k] !== undefined)
+      throw invalid(
+        k +
+          " isn't taken here: once it's made, add each with PUT /repos/{owner}/{repo}/collaborators/{username}",
+      );
+  // A field asking for nothing (auto_init: false, as clients send their defaults) is no ask.
+  const unknown = Object.keys(b).filter(
+    (k) =>
+      !(CREATABLE as readonly string[]).includes(k) &&
+      b[k] !== false &&
+      b[k] !== null &&
+      b[k] !== "",
+  );
+  if (unknown.length > 0)
+    throw invalid("unsupported fields: " + unknown.join(", "));
+  const homepage = text(b, "homepage");
+  const settings = settingsOf(b);
   const visibility = visibilityOf(b);
+  const autoInit = flag(b, "auto_init") === true;
+  const description = text(b, "description");
   const created = await create({
     owner: { id: ownerId },
     name,
     visibility,
-    description: text(b, "description"),
+    description,
+    ...(homepage === undefined || homepage === "" ? {} : { homepage }),
+    ...(settings === undefined ? {} : { settings }),
   });
+  // GitHub's README: the name as its title, and the description under it when there is one. The
+  // caller makes the commit, on their own seal, as anything they commit through the API.
+  if (autoInit)
+    await CommitsClient.commitFiles(deps.collab, created.repoId, {
+      message: "Initial commit",
+      edits: [
+        {
+          path: "README.md",
+          content:
+            "# " +
+            name +
+            "\n" +
+            (description === undefined || description === ""
+              ? ""
+              : "\n" + description + "\n"),
+          base: null,
+        },
+      ],
+    });
   const d = (await reposByIds(deps.directory, [created.repoId])).get(
     created.repoId,
   );
@@ -192,6 +304,19 @@ async function createUnder(
 }
 
 /** The fields `PATCH /repos/:owner/:repo` takes; any other is refused, as main refused it. */
+/** GitHub's repository settings, each a boolean, and the Repo's name for it. */
+const SETTING_FIELDS = [
+  ["has_issues", "hasIssues"],
+  ["has_projects", "hasProjects"],
+  ["has_wiki", "hasWiki"],
+  ["archived", "archived"],
+  ["allow_merge_commit", "allowMergeCommit"],
+  ["allow_squash_merge", "allowSquashMerge"],
+  ["allow_rebase_merge", "allowRebaseMerge"],
+  ["allow_auto_merge", "allowAutoMerge"],
+  ["delete_branch_on_merge", "deleteBranchOnMerge"],
+] as const;
+
 const EDITABLE = [
   "name",
   "description",
@@ -199,7 +324,28 @@ const EDITABLE = [
   "private",
   "visibility",
   "default_branch",
+  ...SETTING_FIELDS.map(([field]) => field),
 ] as const;
+
+/**
+ * The fields a create takes: an edit's, but for what a new repository can't have yet, and
+ * `auto_init`.
+ */
+const CREATABLE = [
+  ...EDITABLE.filter((k) => k !== "default_branch" && k !== "archived"),
+  "auto_init",
+] as const;
+
+/** GitHub's settings fields in `b`, by the Repo's names; undefined without any. */
+function settingsOf(b: Body): RepoEdit["settings"] {
+  const settings: Partial<Record<(typeof SETTING_FIELDS)[number][1], boolean>> =
+    {};
+  for (const [field, key] of SETTING_FIELDS) {
+    const v = flag(b, field);
+    if (v !== undefined) settings[key] = v;
+  }
+  return Object.keys(settings).length === 0 ? undefined : settings;
+}
 
 /** A description: at most 350 characters, as main held it; null or "" clears it. */
 const MAX_DESCRIPTION = 350;
@@ -232,7 +378,9 @@ function editOf(b: Body): RepoEdit {
   const defaultBranch = text(b, "default_branch");
   if (defaultBranch === "" || defaultBranch?.startsWith("refs/") === true)
     throw invalid("default_branch must be a branch name");
+  const settings = settingsOf(b);
   return {
+    ...(settings === undefined ? {} : { settings }),
     ...(name === undefined ? {} : { name }),
     ...(description === undefined
       ? {}
@@ -247,9 +395,9 @@ function editOf(b: Body): RepoEdit {
 
 /**
  * `PATCH /repos/:owner/:repo {name?, description?, homepage?, private?, visibility?,
- * default_branch?}`: the Repo edits it on the caller's seal, holding members:admin, an existing
+ * default_branch?, and GitHub's settings: has_issues?, allow_auto_merge?, delete_branch_on_merge?, …}`: the Repo edits it on the caller's seal, holding members:admin, an existing
  * default branch, a fork's visibility and the acceptance org's privacy; the repository answered as
- * GitHub's. Calls: directory repoByName (1), the Repo's PATCH / (2), its GET / (1).
+ * GitHub's. Calls: directory repoByName (1), the Repo's PATCH / (1), its GET / (1).
  */
 export async function editRepo(
   deps: Deps,
@@ -263,7 +411,11 @@ export async function editRepo(
   if (d === undefined) throw notFound();
   const after = await RepoClient.edit(deps.collab, d.id, edit);
   const view = await deps.repo.get({ repoId: d.id });
-  return found(deps, { ...d, name: after.name, redirected: false }, view);
+  return await withNetwork(
+    deps,
+    { ...d, name: after.name, redirected: false },
+    view,
+  );
 }
 
 /**

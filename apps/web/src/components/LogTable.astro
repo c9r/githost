@@ -5,7 +5,8 @@
  * differs stays; a creation reads "created at <oid>", not a row of zeros.
  *
  * A row whose update kept its old tip (a force push or deletion; docs/api/archived-refs.md) says
- * until when it's kept, links that tip, and, where `restore` gives a link, offers Restore…. The Kept
+ * until when it's kept, links that tip, and, where `restore` and `remove` give links, offers
+ * Restore… and Remove tip…. The Kept
  * column shows only when a row on the page has a kept tip. A ref links to its own history
  * (`refHref`), except a pull request's head, which links to the pull request.
  *
@@ -29,10 +30,12 @@ interface Props {
   refHref?: ((ref: string) => string | undefined) | undefined;
   /** The Restore… link for a kept tip, or undefined where the viewer can't restore it. */
   restore?: ((archive: string) => string | undefined) | undefined;
+  /** The Remove… link for a kept tip, or undefined where the viewer can't remove it for good. */
+  remove?: ((archive: string) => string | undefined) | undefined;
   /** One ref's history: the page names the ref, so no column repeats it, and the caption is heard only. */
   oneRef?: boolean;
 }
-const { repo, entries, caption, refHref, restore, oneRef = false } = Astro.props;
+const { repo, entries, caption, refHref, restore, remove, oneRef = false } = Astro.props;
 const now = Date.now();
 const keptOf = (l: LogEntry) => {
   const k = l.archived ? keptTip(l.archived) : null;
@@ -48,17 +51,23 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
       const kept = keptOf(l);
       // The replaced tip links to its commit while it's reachable: kept, or (within the window, where
       // a non-fast-forward would have been kept) left in the new tip's history by a fast-forward.
-      const oldHref = kept || (what === "updated" && l.at > now - RESTORE_WINDOW_DAYS * 86_400_000) ? commitPath(repo, l.old) : undefined;
+      // A tag's id is an annotated tag's own object as often as a commit, which the log can't tell
+      // apart: unlinked, rather than a link to a commit page that isn't there. The ref links the tag.
+      const tag = l.ref.startsWith("refs/tags/");
+      const idHref = (oid: string | null) => (tag || oid === null ? undefined : commitPath(repo, oid));
+      const oldHref = kept || (what === "updated" && l.at > now - RESTORE_WINDOW_DAYS * 86_400_000) ? idHref(l.old) : undefined;
       const again = kept && restore ? restore(kept.name) : undefined;
+      const off = kept && remove ? remove(kept.name) : undefined;
       return (
         <tr>
           <td class="num muted">{l.seq}</td>
           <td class="clip"><Who name={l.agent} kind={l.kind} saidFor={l.on_behalf_of?.login} /></td>
           {!oneRef && <td class="refcell"><Ref name={l.ref} href={l.pull_request ? pullPath(repo, l.pull_request) : refHref?.(l.ref)} /></td>}
           <td class="nowrap ink-links">
-            {what === "created" && <>created at <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
-            {what === "deleted" && <>deleted, was <Oid oid={l.old} href={oldHref} /></>}
-            {what === "updated" && <><Oid oid={l.old} href={oldHref} /> → <Oid oid={l.new} href={commitPath(repo, l.new)} /></>}
+            {/* An id that was taken back, for a viewer who can't write, is left out: the change still reads. */}
+            {what === "created" && <>created{l.new !== null && <> at <Oid oid={l.new} href={idHref(l.new)} /></>}</>}
+            {what === "deleted" && <>deleted{l.old !== null && <>, was <Oid oid={l.old} href={oldHref} /></>}</>}
+            {what === "updated" && (l.new === null ? "updated" : <>{l.old === null ? "replaced" : <Oid oid={l.old} href={oldHref} />} → <Oid oid={l.new} href={idHref(l.new)} /></>)}
           </td>
           <td><Label size="sm">{kept && what === "updated" && l.reason === "push" ? "force push" : reasonLabel(l.reason)}</Label></td>
           <td class="nowrap muted"><Time at={l.at} /></td>
@@ -67,7 +76,8 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
               {kept ? (
                 <span class="kept-in">
                   <span class="muted"><time datetime={new Date(kept.until).toISOString()}>{longDate(kept.until)}</time></span>
-                  {again && <Button size="sm" href={again} aria-label={`Restore ${refName(l.ref)} to ${l.old.slice(0, 8)}`}>Restore…</Button>}
+                  {again && <Button size="sm" href={again}><span>Restore…<span class="sr-only"> {refName(l.ref)} to {l.old?.slice(0, 8) ?? ""}</span></span></Button>}
+                  {off && <Button size="sm" href={off}><span>Remove tip…<span class="sr-only"> {l.old?.slice(0, 8) ?? ""}, once {refName(l.ref)}, for good</span></span></Button>}
                 </span>
               ) : <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">nothing kept</span></span>}
             </td>

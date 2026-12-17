@@ -33,6 +33,10 @@ export const BUILDER_ID = 2 ** 40 + 1;
 export const AGENT_SEAL = "v2.seal.builder-1";
 /** A session as ada's agent builder-1, for what an agent viewer sees. */
 export const AGENT_SESSION = mint("s", BUILDER_ID);
+/** A session past its rate limit (a104's Account verifies it with no seal): every page is 429. */
+export const LIMITED_SESSION = mint("s", 104);
+/** ada's session too, but one a token opened: it makes no token and links no sign-in method. */
+export const TOKEN_SESSION = mint("s", 101);
 /** ada's personal token: the stand-in opens SESSION for it at POST /sessions. */
 export const TOKEN = mint("p", 101);
 
@@ -50,7 +54,7 @@ function verified(): Credential.Verified {
     ...f.answer,
     seal: "v2.seal",
     principal: { ...f.answer.principal, login: "ada" },
-    viewer: { siteAdmin: true },
+    viewer: { siteAdmin: true, signedIn: true },
   };
 }
 
@@ -68,7 +72,7 @@ function verifiedAgent(): Credential.Verified {
       type: "Bot",
       ownerId: 101,
     },
-    viewer: { siteAdmin: false },
+    viewer: { siteAdmin: false, signedIn: true },
   };
 }
 
@@ -135,6 +139,17 @@ function tokens(): {
             // In its last two weeks: its row warns.
             expiresAt: Date.now() + 6 * 86_400_000,
           },
+          // Manages the acceptance org's agents (a1), and never ends.
+          {
+            ...made.view,
+            accountId: 101,
+            tokenId: "t3",
+            name: "enroll",
+            agentsOrg: 1,
+            repositories: [7],
+            createdAt: at,
+            expiresAt: null,
+          },
           {
             ...full,
             accountId: 101,
@@ -191,6 +206,20 @@ function tokens(): {
       },
       // old-bot's: revoked, so none live; ada may still read the list.
       [`a${String(AGENT + 3)}`]: { tokens: [], more: false },
+      // x-sync's one token ended yesterday: it's paused.
+      [`a${String(AGENT + 9)}`]: {
+        tokens: [
+          {
+            ...made.view,
+            accountId: AGENT + 9,
+            tokenId: "t9x",
+            name: "x-sync-host",
+            createdAt: at,
+            expiresAt: Date.now() - 86_400_000,
+          },
+        ],
+        more: false,
+      },
     },
     created: made,
   };
@@ -220,6 +249,24 @@ function sessions(): Record<
     endedWhy: "renewed",
     endedBy: 101,
     renewedBy: { id: "s2", startedAt: at - 3_600_000, startedBy: 101 },
+    kept: [
+      {
+        repo: ".",
+        repository: "acceptance/atlas",
+        ref: "ended/ada/builder-1/20261209T090000Z",
+        sha: "0123456789abcdef0123456789abcdef01234567",
+        result: null,
+        notes: [],
+      },
+      {
+        repo: "docs",
+        repository: null,
+        ref: null,
+        sha: null,
+        result: "failed",
+        notes: ["githost refused the push"],
+      },
+    ],
   };
   const s2: Session.Detail = {
     ...base,
@@ -242,8 +289,6 @@ function sessions(): Record<
           uncached: 50_000,
           cached: 120_000,
           output: 3_100,
-          cacheCreation: 8_000,
-          cacheRead: 120_000,
         },
       ],
     },
@@ -290,6 +335,8 @@ function agents(): {
   readonly owners: Record<string, Agents.Page>;
   /** By creator's id: the agents builder-1 made, which its Revoke confirm names. */
   readonly made: Record<string, Agents.Page>;
+  /** By owner, as GET /agents?tree=1 answers: builder-1 started two (and one the page doesn't hold). */
+  readonly trees: Record<string, Agents.TreePage>;
   readonly created: Agents.Created;
 } {
   const row = AGENTS_FIXTURES.list.answer.agents[0];
@@ -334,6 +381,87 @@ function agents(): {
         ].map((a) => ({ ...a, creatorId: AGENT + 1 })),
       ),
     },
+    // builder-1 on atlas#3, which ada reads; helper on a file in a repository she doesn't, which
+    // the page leaves out, and below it one with a long name on an issue file in atlas; ledger-bot
+    // started two below the depth read.
+    trees: {
+      a101: {
+        agents: [
+          {
+            ...listed(AGENT + 1, 101, "ada/builder-1", false, "Builder"),
+            session: {
+              state: "running",
+              since: Date.UTC(2026, 11, 16, 8),
+              session: "s1",
+            },
+            depth: 0,
+            children: 3,
+            mayStart: true,
+            goal: "acceptance/atlas#3",
+          },
+          {
+            ...listed(AGENT + 4, 101, "ada/helper", false, "helper"),
+            creatorId: AGENT + 1,
+            depth: 1,
+            children: 1,
+            mayStart: true,
+            goal: "secret/vault:projects/x/issues/hidden.md",
+          },
+          {
+            ...listed(
+              AGENT + 6,
+              101,
+              "ada/fold-diacritics-in-lookups",
+              false,
+              "fold",
+            ),
+            creatorId: AGENT + 4,
+            depth: 2,
+            children: 0,
+            mayStart: true,
+            goal: "acceptance/atlas:projects/search/issues/reload.md",
+          },
+          {
+            ...listed(AGENT + 5, 101, "ada/ledger-bot", false, "ledger-bot"),
+            creatorId: AGENT + 1,
+            depth: 1,
+            children: 2,
+            mayStart: true,
+            goal: null,
+          },
+          {
+            ...listed(AGENT + 3, 101, "ada/old-bot", true, "old-bot"),
+            depth: 0,
+            children: 0,
+            mayStart: true,
+            goal: null,
+          },
+        ],
+        next: null,
+      },
+      // Below ledger-bot (?under=): the two it started.
+      [`a101:${String(AGENT + 5)}`]: {
+        agents: [
+          {
+            ...listed(AGENT + 7, 101, "ada/csv-reader", false, "csv-reader"),
+            creatorId: AGENT + 5,
+            depth: 2,
+            children: 0,
+            mayStart: true,
+            goal: "acceptance/atlas#3",
+          },
+          {
+            ...listed(AGENT + 8, 101, "ada/csv-writer", false, "csv-writer"),
+            creatorId: AGENT + 5,
+            depth: 2,
+            children: 0,
+            mayStart: true,
+            goal: null,
+          },
+        ],
+        next: null,
+      },
+    },
     created: AGENTS_FIXTURES.create.answer,
   };
 }
@@ -346,6 +474,18 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
       compatibilityDate: "2026-12-01",
       env: {
         VERIFIED: { type: "text", value: JSON.stringify(verified()) },
+        VERIFIED_LIMITED: {
+          type: "text",
+          value: JSON.stringify({ ...verified(), seal: null, rate: null }),
+        },
+        TOKEN_SESSION: { type: "text", value: TOKEN_SESSION },
+        VERIFIED_BY_TOKEN: {
+          type: "text",
+          value: JSON.stringify({
+            ...verified(),
+            viewer: { siteAdmin: true, signedIn: false },
+          }),
+        },
         VERIFIED_AGENT: {
           type: "text",
           value: JSON.stringify(verifiedAgent()),
@@ -355,6 +495,7 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
         ACCOUNT: { type: "text", value: JSON.stringify(account()) },
         RUNNER: { type: "text", value: JSON.stringify(runner()) },
         AGENTS: { type: "text", value: JSON.stringify(agents()) },
+        SESSION: { type: "text", value: SESSION },
         TOKENS: { type: "text", value: JSON.stringify(tokens()) },
         SESSIONS: { type: "text", value: JSON.stringify(sessions()) },
         OPENED: {

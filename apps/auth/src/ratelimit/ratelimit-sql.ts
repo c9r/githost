@@ -4,12 +4,14 @@
 
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/ratelimit/0001-initial.sql";
+import migration0002 from "../../migrations/ratelimit/0002-owner-lease.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as RateLimit from "@githost/lib/ratelimit";
 
 /** The ratelimit aspect's migrations, spread into the Domain's list. Append only. */
 const rateLimitMigrations: readonly Migration[] = [
   { aspect: "ratelimit", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "ratelimit", version: 2, name: "owner-lease", sql: migration0002 },
 ];
 
 const BUCKET_COLUMNS = "accountId, bucket, reset, used";
@@ -141,6 +143,60 @@ function deleteRateCap(
     .toArray()[0];
 }
 
+/** An agent's lease on its owner's shared bucket, as stored. */
+type RateLeaseVal = {
+  readonly accountId: number;
+  readonly resource: string;
+  readonly reset: number;
+  readonly granted: number;
+  readonly used: number;
+  readonly ownerLimit: number;
+  readonly ownerUsed: number;
+  readonly askedAt: number;
+};
+
+const LEASE_COLUMNS =
+  "accountId, resource, reset, granted, used, ownerLimit, ownerUsed, askedAt";
+
+function selectRateLease(
+  sql: SqlStorage,
+  accountId: number,
+  resource: string,
+): RateLeaseVal | undefined {
+  return sql
+    .exec<RateLeaseVal>(
+      "SELECT " +
+        LEASE_COLUMNS +
+        " FROM RateLease WHERE accountId = ? AND resource = ?",
+      accountId,
+      resource,
+    )
+    .toArray()[0];
+}
+
+function upsertRateLease(sql: SqlStorage, lease: RateLeaseVal): RateLeaseVal {
+  return sql
+    .exec<RateLeaseVal>(
+      "INSERT INTO RateLease (" +
+        LEASE_COLUMNS +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (accountId, resource) DO UPDATE SET " +
+        "reset = excluded.reset, granted = excluded.granted, used = excluded.used, " +
+        "ownerLimit = excluded.ownerLimit, ownerUsed = excluded.ownerUsed, askedAt = excluded.askedAt " +
+        "RETURNING " +
+        LEASE_COLUMNS,
+      lease.accountId,
+      lease.resource,
+      lease.reset,
+      lease.granted,
+      lease.used,
+      lease.ownerLimit,
+      lease.ownerUsed,
+      lease.askedAt,
+    )
+    .one();
+}
+
+export type { RateLeaseVal as LeaseVal };
 export {
   rateLimitMigrations as migrations,
   selectRateBucket as selectBucket,
@@ -151,4 +207,6 @@ export {
   selectRateCap as selectCap,
   upsertRateCap as upsertCap,
   deleteRateCap as deleteCap,
+  selectRateLease as selectLease,
+  upsertRateLease as upsertLease,
 };

@@ -9,6 +9,14 @@ import type { Role } from "../repo/actions.ts";
 
 type DecisionKind = "review" | "merge" | "run_approval" | "ask";
 type DecisionAct = "approve" | "feedback" | "delegate" | "take_back";
+/** What a held run's approval is about (ci's changeOf): `author`, whose change it is, can't give it. */
+interface RunChange {
+  readonly ref: string | null;
+  readonly askedBy: Repo.Actor;
+  /** The act that set the run going. */
+  readonly act: Acts.Def;
+  readonly author: Repo.Actor | null;
+}
 type DecisionState = "open" | "approved" | "feedback" | "taken_back";
 
 /**
@@ -123,6 +131,10 @@ interface DecisionActInput {
   /** delegate: an account, or "asker" to hand it back to whoever asked. */
   readonly to?: Repo.AccountId | "asker" | undefined;
   readonly note?: string | null | undefined;
+  /** Whom the note mentions: told by the review it becomes. */
+  readonly mentions?: readonly Repo.AccountId[] | undefined;
+  /** The owner's teams the note mentions, as slugs: the route expands them (NotifyTeams). */
+  readonly mentionedTeams?: readonly string[] | undefined;
 }
 
 /** GET /decisions's filters. */
@@ -151,6 +163,7 @@ const QUESTION_CHARS = 2000;
 const PAGE_MAX = 100;
 
 export type {
+  RunChange,
   DecisionKind as Kind,
   DecisionAct as Act,
   DecisionState as State,

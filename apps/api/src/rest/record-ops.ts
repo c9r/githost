@@ -64,4 +64,110 @@ async function postProject(
   );
 }
 
-export { getProjects, getRecord, postProject };
+/**
+ * @route POST /api/repos/:owner/:repo/board/columns
+ * @route PATCH /api/repos/:owner/:repo/board/columns/:value
+ * @route DELETE /api/repos/:owner/:repo/board/columns/:value
+ */
+async function columns(
+  call: RestCall,
+  owner: string,
+  name: string,
+  value: string | undefined,
+): Promise<Response> {
+  const method = call.request.method;
+  const project = (call.url.searchParams.get("project") ?? "").replace(
+    /^\/+|\/+$/g,
+    "",
+  );
+  const deps = await depsOf(call, WRITE_METER);
+  if (method === "POST" && value === undefined)
+    return json(
+      await Record_.changeColumns(deps, owner, name, project, {
+        op: "add",
+        body: await bodyOf(call.request),
+      }),
+      201,
+    );
+  if (method === "PATCH" && value !== undefined)
+    return json(
+      await Record_.changeColumns(deps, owner, name, project, {
+        op: "edit",
+        value,
+        body: await bodyOf(call.request),
+      }),
+    );
+  if (method === "DELETE" && value !== undefined)
+    return json(
+      await Record_.changeColumns(deps, owner, name, project, {
+        op: "delete",
+        value,
+      }),
+    );
+  return json({ message: "Method Not Allowed" }, 405);
+}
+
+/** `?project=`: a project's path, the root's when empty; slashes around it are ignored. */
+function projectOf(call: RestCall): string {
+  return (call.url.searchParams.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+}
+
+/** @route GET /api/repos/:owner/:repo/issues/schema */
+async function getIssueSchema(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  return json(
+    await Record_.getIssueSchema(
+      await depsOf(call, READ_METER),
+      owner,
+      name,
+      projectOf(call),
+    ),
+  );
+}
+
+/** @route GET /api/repos/:owner/:repo/issues/counts */
+async function getValueCounts(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  return json(
+    await Record_.getValueCounts(
+      await depsOf(call, READ_METER),
+      owner,
+      name,
+      projectOf(call),
+    ),
+  );
+}
+
+/** @route POST /api/repos/:owner/:repo/conversations */
+async function postConversations(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  return json(
+    await Record_.openConversations(
+      deps,
+      owner,
+      name,
+      await bodyOf(call.request),
+    ),
+    201,
+  );
+}
+
+export {
+  columns,
+  getIssueSchema,
+  getProjects,
+  getRecord,
+  getValueCounts,
+  postConversations,
+  postProject,
+};

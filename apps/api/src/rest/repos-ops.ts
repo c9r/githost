@@ -12,6 +12,7 @@ import { createRepo } from "@githost/repo/repo-service-client";
 import * as Activity from "@githost/rest/activity";
 import * as Archived from "@githost/rest/archived";
 import * as Collaborators from "@githost/rest/collaborators";
+import * as Events from "@githost/rest/events";
 import * as Forks from "@githost/rest/forks";
 import * as Invitations from "@githost/rest/invitations";
 import type { Deps } from "@githost/rest/deps";
@@ -201,17 +202,20 @@ async function putCollaborator(
 ): Promise<Response> {
   const deps = await writer(call);
   const body = await bodyOf(call.request);
-  const invitation = await Collaborators.putCollaborator(
+  const put = await Collaborators.putCollaborator(
     deps,
     owner,
     name,
     username,
     body,
   );
-  // GitHub: 201 with the invitation, 204 when the account was added at once.
-  return invitation === undefined
+  // GitHub: 201 with the invitation, 204 when the account was added at once. Ours: 200 with the
+  // limits its writes are held to, when it has any, since a 204 couldn't say so.
+  if ("invited" in put) return json(put.invited, 201);
+  const { role, refs, paths } = put.granted;
+  return refs === null && paths === null
     ? new Response(null, { status: 204 })
-    : json(invitation, 201);
+    : json({ role_name: role, ref_patterns: refs, paths });
 }
 
 /** @route DELETE /api/v3/repos/:owner/:repo/collaborators/:username */
@@ -234,7 +238,8 @@ async function patchRepo(
 ): Promise<Response> {
   const deps = await writer(call);
   const body = await bodyOf(call.request);
-  return json((await Repos.editRepo(deps, owner, name, body)).repository);
+  const edited = await Repos.editRepo(deps, owner, name, body);
+  return json(edited.repository);
 }
 
 /** @route DELETE /api/v3/repos/:owner/:repo */
@@ -266,6 +271,56 @@ async function putSiteAdmin(
   const deps = await writer(call);
   await Users.putSiteAdmin(deps, username, on);
   return new Response(null, { status: 204 });
+}
+
+/**
+ * @route GET /api/events
+ *
+ * The feed (docs/api/events.md). 410 carries the cursor to start again from.
+ */
+async function getFeed(call: RestCall): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const p = call.url.searchParams;
+  // An empty parameter reads as absent.
+  const text = (name: string): string | undefined => {
+    const v = p.get(name) ?? "";
+    return v === "" ? undefined : v;
+  };
+  const limit = text("limit");
+  const result = await Events.feed(deps, {
+    repo: text("repo"),
+    actor: text("actor"),
+    after: text("after"),
+    before: text("before"),
+    wait: Number(text("wait") ?? "0"),
+    limit: limit === undefined ? undefined : Number(limit),
+  });
+  return result.kind === "page"
+    ? json(result.answer)
+    : json(
+        {
+          type: "cursor-gone",
+          message: result.message,
+          cursor: result.cursor,
+        },
+        410,
+      );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/events */
+async function getEvents(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Events.listRepoEvents(
+    deps,
+    owner,
+    name,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/activity */
@@ -334,6 +389,74 @@ async function getArchivedRefs(
   return pageResponse(deps.origin, call.url, page);
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/archived-refs/removed */
+async function getArchivedRemovals(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Archived.archivedRemovals(
+    deps,
+    owner,
+    name,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route DELETE /api/v3/repos/:owner/:repo/archived-refs */
+async function deleteArchivedRefs(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  const p = call.url.searchParams;
+  return json(
+    await Archived.removeArchived(deps, owner, name, {
+      archive: p.get("archive") ?? undefined,
+      all: p.get("all") === "1",
+    }),
+    202,
+  );
+}
+
+/** @route POST /api/v3/repos/:owner/:repo/archived-refs/removals */
+async function postRemoval(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  return json(
+    await Archived.askRemoval(deps, owner, name, await bodyOf(call.request)),
+    202,
+  );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/archived-refs/removals/:id */
+async function getRemoval(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Archived.removalOf(deps, owner, name, id));
+}
+
+/** @route POST /api/v3/repos/:owner/:repo/archived-refs/removals/:id/confirm */
+async function postRemovalConfirm(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  return json(await Archived.confirmRemoval(deps, owner, name, id), 202);
+}
+
 /** @route POST /api/v3/repos/:owner/:repo/archived-refs/restore */
 async function postRestoreArchived(
   call: RestCall,
@@ -351,10 +474,32 @@ async function postRestoreArchived(
   );
 }
 
+/**
+ * @route DELETE /api/v3/repos/:owner/:repo/git/refs/*
+ */
+async function deleteGitRef(
+  call: RestCall,
+  owner: string,
+  name: string,
+  ref: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  await Archived.deleteGitRef(deps, owner, name, ref);
+  return new Response(null, { status: 204 });
+}
+
 export {
   answerInvitation,
+  deleteGitRef,
   getActivity,
+  getEvents,
+  getFeed,
+  deleteArchivedRefs,
   getArchivedRefs,
+  getArchivedRemovals,
+  postRemoval,
+  getRemoval,
+  postRemovalConfirm,
   getCollaborators,
   getForks,
   getReceivedInvitations,

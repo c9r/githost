@@ -15,6 +15,7 @@ import {
   agentShown,
   commitPath,
   describeUpdate,
+  isZero,
   issuePath,
   middleRef,
   moment,
@@ -92,18 +93,23 @@ const Chip = ({ name, full }: { name: string; full: string }) => (
   </span>
 );
 
-/** An oid change: "at <new>", "was <old>", or "<old> → <new>". */
+/**
+ * An oid change: "at <new>", "was <old>", or "<old> → <new>". An id is null where the repository
+ * took the commit back and the reader can't write there: the change says what's left of it, which
+ * may be nothing.
+ */
 function Change({
   repo,
   old,
   now,
 }: {
   repo: string;
-  old: string;
-  now: string;
+  old: string | null;
+  now: string | null;
 }) {
   const how = describeUpdate(old, now);
-  if (how === "created")
+  if (now === null || (old === null && isZero(now))) return null;
+  if (old === null || how === "created")
     return (
       <span>
         at <Oid repo={repo} oid={now} />
@@ -235,16 +241,30 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
           {inRepo}
         </>
       );
-      if (run !== undefined && /^0+$/.test(oldest.old) && /^0+$/.test(e.new)) {
+      if (
+        run !== undefined &&
+        oldest.old !== null &&
+        e.new !== null &&
+        isZero(oldest.old) &&
+        isZero(e.new)
+      ) {
         // Made and gone again within the run (a merge queue's temporary branch): say both.
         meta.push(
           <span key="c">
-            created at <Oid repo={e.repo} oid={oldest.new} />, then deleted
+            {oldest.new === null ? (
+              "created"
+            ) : (
+              <>
+                created at <Oid repo={e.repo} oid={oldest.new} />
+              </>
+            )}
+            , then deleted
           </span>,
         );
       } else if (
-        refWords(e.ref).kind !== "pull" ||
-        describeUpdate(e.old, e.new) !== "deleted"
+        e.new !== null &&
+        !(oldest.old === null && isZero(e.new)) &&
+        (refWords(e.ref).kind !== "pull" || !isZero(e.new))
       )
         meta.push(
           <Change key="c" repo={e.repo} old={oldest.old} now={e.new} />,
@@ -461,6 +481,32 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
 const MAX = 200;
 /** Failed polls in a row before the feed pauses (with backoff, about five minutes of trying). */
 const MAX_FAILURES = 12;
+/**
+ * The least time between one answer and the next ask. Each ask is a page view on the viewer's
+ * `web` limit (2,000 an hour, docs/api/rate-limits.md), and a busy program answers a long poll at
+ * once, so asking again at once would spend the limit in minutes on one open page. At this gap an
+ * open, visible feed costs at most 360 an hour, and its events still arrive within ten seconds.
+ */
+const MIN_GAP_MS = 10_000;
+
+/** Wait `ms`, then until the page is visible: a feed in a background tab doesn't ask. */
+async function gap(ms: number, signal: AbortSignal): Promise<void> {
+  await new Promise<void>((r) => {
+    const t = setTimeout(r, ms);
+    signal.addEventListener("abort", () => (clearTimeout(t), r()), {
+      once: true,
+    });
+  });
+  while (document.hidden && !signal.aborted)
+    await new Promise<void>((r) => {
+      const go = () => {
+        document.removeEventListener("visibilitychange", go);
+        r();
+      };
+      document.addEventListener("visibilitychange", go);
+      signal.addEventListener("abort", go, { once: true });
+    });
+}
 // Event ids are per repository; the feed merges repositories.
 const key = (e: GitEvent) => `${e.repo}:${e.id}`;
 
@@ -564,6 +610,7 @@ export default function ActivityFeed({
               `${added.length} new ${added.length === 1 ? "event" : "events"}`,
             );
           }
+          await gap(MIN_GAP_MS, ctl.signal);
         } catch {
           if (stopped()) return;
           failures++;

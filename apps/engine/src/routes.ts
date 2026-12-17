@@ -43,6 +43,24 @@ const FORWARD = 2 * SEND;
 
 const SERVICE_ROUTES: readonly Route[] = [
   {
+    aspect: "plan",
+    method: "POST",
+    path: "/plan/start",
+    accepts: [service(["repo"], "ci.plan")],
+    subrequests: 0,
+    summary:
+      "Which of a commit's workflows an event starts, each with its jobs: {files, event, commit?, only?, changedRead?, changed?} (plan.ts). Pure: no secret's value comes in. {ok} or {error}, which is final.",
+  },
+  {
+    aspect: "plan",
+    method: "POST",
+    path: "/plan/step",
+    accepts: [service(["repo"], "ci.plan")],
+    subrequests: 0,
+    summary:
+      "What a run does next, from its workflow file and its jobs as they stand: {path, source, github, inputs, vars, cancelled, jobs} (plan.ts). {ok} or {error}, which is final.",
+  },
+  {
     aspect: "packs",
     method: "POST",
     path: "/packs/concat",
@@ -56,8 +74,9 @@ const SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/packs/delete",
     accepts: [packs],
-    subrequests: 1,
-    summary: "One batched R2 delete of at most MAX_DELETE keys.",
+    subrequests: 2,
+    summary:
+      "At most MAX_DELETE keys, each pack's index with it: one batched R2 delete, or two past R2's 1,000 keys a call.",
   },
   {
     aspect: "packs",
@@ -82,7 +101,7 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [packs],
     subrequests: 1,
     summary:
-      "One R2 put of a framed CI job log of at most MAX_LOG bytes, at the one key its log grant names.",
+      "One R2 put of a framed CI job log of at most MAX_LOG bytes (a live part, `…/parts/<seq>`, at most MAX_LOG_PART), at the one key its log grant names.",
   },
   {
     aspect: "logs",
@@ -105,11 +124,20 @@ const SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "logs",
     method: "POST",
+    path: "/logs/parts",
+    accepts: [packs],
+    subrequests: 6,
+    summary:
+      'A running job\'s live log parts, one R2 get each: 1 to LIVE_PAGE (6) part keys (`ci/<repo>/logs/<job>/parts/<seq>`), exactly those its log grant names. {texts}, "" for a part not stored.',
+  },
+  {
+    aspect: "logs",
+    method: "POST",
     path: "/logs/delete",
     accepts: [packs],
     subrequests: 1,
     summary:
-      "One batched R2 delete of at most MAX_LOG_DELETE (1000) expired CI logs and logs ZIPs, exactly the keys its log grant names (repo's ci/prune).",
+      "One batched R2 delete of at most MAX_LOG_DELETE (1000) CI logs, live log parts and logs ZIPs, exactly the keys its log grant names (repo's ci/prune).",
   },
 ];
 
@@ -163,30 +191,88 @@ const DOMAIN_ROUTES: readonly Route[] = [
 ];
 
 /**
- * RunnerDomain (one per CI dispatch, named by its id): repo's dispatch and cancel. Each starts the
- * runner's Container if it isn't running and makes one call to it (SEND). Until the Runner is
- * ported, RunnerDomain answers 503 and makes none, which the bound holds too.
+ * JobDomain (one per CI job, named by its repository and its id; job-domain.ts): repo's job, whose
+ * start goes on after the answer, its cancel, and its end.
  */
-const RUNNER_ROUTES: readonly Route[] = [
+const JOB_ROUTES: readonly Route[] = [
   {
-    aspect: "runner",
+    aspect: "job",
     method: "POST",
-    path: "/dispatch",
-    accepts: [service(["repo"], "runner.dispatch")],
+    path: "/job",
+    accepts: [service(["repo"], "runner.job")],
     subrequests: SEND,
     summary:
-      "A dispatch from repo: the runner's Container started if need be, and the dispatch handed to it (SEND).",
+      "A job from repo, 202: after the answer, its own Container started and the job handed to its runner (SEND). 409 once it's over, 422 when its runner refused it for good.",
   },
   {
-    aspect: "runner",
+    aspect: "job",
     method: "POST",
     path: "/cancel",
-    accepts: [service(["repo"], "runner.dispatch")],
-    subrequests: SEND,
+    accepts: [service(["repo"], "runner.job")],
+    subrequests: 1,
     summary:
-      "A dispatch cancelled: one call to its Container, started if need be (SEND).",
+      "The job cancelled: its runner told, if it has it (1). Nothing is started for it.",
+  },
+  {
+    aspect: "job",
+    method: "POST",
+    path: "/stop",
+    accepts: [service(["repo"], "runner.job")],
+    subrequests: 1,
+    summary:
+      "The job is over: its Container destroyed (1), and never started again.",
   },
 ];
+
+/** ContainerDomain (container-domain.ts): an agent's Container. */
+const CONTAINER_ROUTES: readonly Route[] = [
+  {
+    aspect: "container",
+    method: "POST",
+    path: "/boot",
+    accepts: [service(["repo"], "container.boot")],
+    subrequests: 6,
+    summary:
+      "Have an agent's Container up: the last one's end told to githost if it wasn't (1), whether the agent may call Claude (1), and the start's control calls (4). Its alarm makes 2 at most: whether there's still work, or an end told, and the Container's signal or end.",
+  },
+  {
+    aspect: "container",
+    method: "POST",
+    path: "/forget",
+    accepts: [service(["repo"], "container.forget")],
+    subrequests: 0,
+    summary:
+      "A retired agent's Container ended for good and its saved folder deleted, by the alarm: each makes 2 at most, one R2 list and one delete of up to 1,000 objects, or the Container's end.",
+  },
+];
+
+/** ContainerEgress (agent-egress.ts): an agent's Container's calls to gateway.internal. */
+const CONTAINER_EGRESS_PATHS: readonly (readonly [
+  Method,
+  string,
+  number,
+  string,
+])[] = [
+  ["GET", "/api/runner", 1, "The runner's view, as this Container's runner."],
+  ["POST", "/api/runner/*", 1, "githostd's jobs, reports and session tokens."],
+  ["PUT", "/api/runner/*", 1, "githostd's transcript appends."],
+  ["POST", "/claude/*", 2, "May the agent spend (1), then Claude's API (1)."],
+  ["GET", "/claude/*", 2, "May the agent spend (1), then Claude's models (1)."],
+  ["GET", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
+  ["PUT", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
+  ["DELETE", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
+];
+const CONTAINER_EGRESS_ROUTES: readonly Route[] = CONTAINER_EGRESS_PATHS.map(
+  ([method, path, subrequests, summary]): Route => ({
+    aspect: "container-egress",
+    method,
+    path,
+    // Only the Container it's bound to reaches it, and whose that is comes from its props.
+    accepts: [],
+    subrequests,
+    summary,
+  }),
+);
 
 /** EngineEgress: the Container's calls out, each its own invocation and one R2 call. */
 /**
@@ -217,16 +303,56 @@ const EGRESS_ROUTES: readonly Route[] = EGRESS_PATHS.map(
   }),
 );
 
+/** JobEgress (runner-egress.ts): a job's Container's calls to githost: each is sent to the public origin (1), and JobDomain is told of those about the job itself that were accepted (1). */
+const RUNNER_EGRESS_PATHS: readonly (readonly [Method, string])[] = [
+  ["POST", "/api/runner/ci/jobs/:repoId/:jobId"],
+  ["GET", "/api/runner/ci/jobs/:repoId/:jobId/*"],
+  ["POST", "/api/runner/ci/jobs/:repoId/:jobId/*"],
+  ["PUT", "/api/runner/ci/jobs/:repoId/:jobId/*"],
+  ["POST", "/:owner/:repo/git-upload-pack"],
+];
+const RUNNER_EGRESS_ROUTES: readonly Route[] = RUNNER_EGRESS_PATHS.map(
+  ([method, path]): Route => ({
+    aspect: "runner-egress",
+    method,
+    path,
+    // Decided where it's sent: only the job's own address passes here, under a bearer JobEgress makes,
+    // and a checkout, under the token the job was given.
+    accepts: [],
+    subrequests: 2,
+    summary:
+      "Passed on to the public origin: the job's own reports, and its checkout. JobDomain is told, so a working job isn't taken for idle.",
+  }),
+);
+
+/** EngineReader (engine-reader.ts): a reader's one route. */
+const READER_ROUTES: readonly Route[] = [
+  {
+    aspect: "reader",
+    method: "POST",
+    path: "/upload-pack",
+    accepts: [packs],
+    subrequests: FORWARD,
+    summary:
+      "Admitted by its estimated memory, then forwarded to the reader's Container (FORWARD); a 503 reader-busy before the client's request is read when there's no room.",
+  },
+];
+
 const ENGINE_ROUTES: readonly Route[] = [
   ...SERVICE_ROUTES,
   ...DOMAIN_ROUTES,
-  ...RUNNER_ROUTES,
+  ...JOB_ROUTES,
+  ...CONTAINER_ROUTES,
+  ...CONTAINER_EGRESS_ROUTES,
   ...EGRESS_ROUTES,
+  ...RUNNER_EGRESS_ROUTES,
 ];
 
 /** The engine's `limits.subrequests`: its worst route. */
 function engineMaxSubrequests(): number {
-  return maxSubrequests(ENGINE_ROUTES, []);
+  // A reader's route is another object's path of the same shape as EngineDomain's: counted here, kept
+  // out of ENGINE_ROUTES, whose shapes are one object's.
+  return maxSubrequests([...ENGINE_ROUTES, ...READER_ROUTES], []);
 }
 
 export {
@@ -234,9 +360,10 @@ export {
   EGRESS_ROUTES,
   ENGINE_ROUTES,
   HEALTH_TRIES,
+  READER_ROUTES,
   HEALTH_WAITS_MS,
+  JOB_ROUTES,
   MAX_CONCAT,
-  RUNNER_ROUTES,
   SERVICE_ROUTES,
   engineMaxSubrequests,
 };

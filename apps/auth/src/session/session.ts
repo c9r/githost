@@ -2,7 +2,10 @@
 // runners, what they used, and what they said. A session's job queue is its runner's RunnerQueue,
 // in repo; its record is here, at the agent.
 
+import type { AgentImage } from "@githost/lib/agent-image";
+import type { AgentSize } from "@githost/lib/agent-size";
 import type * as Account from "../account/account.ts";
+import type * as Stop from "../stop/stop.ts";
 import type * as Budget from "../budget/budget.ts";
 import type * as Inbound from "@githost/lib/inbound";
 
@@ -15,6 +18,8 @@ const LIST_PAGE = 30;
 const MAX_LIST_PAGE = 100;
 /** Most a starter's first words (or a goal's message) may be, in characters. */
 const MAX_MESSAGE = 10_000;
+/** Most a goal's words may be, in characters: a sentence or a short paragraph, not a brief. */
+const MAX_GOAL_TEXT = 2_000;
 /** A session token lives an hour; its runner asks again. */
 const SESSION_TOKEN_MS = 3_600_000;
 /** A failed session/listed push is tried again after this, doubling with each failure up to the cap. */
@@ -34,13 +39,60 @@ const MAX_MODELS = 8;
 /** The goals GET /usage/goals lists when none is asked, and the most it lists. */
 const GOALS_TOP = 10;
 const MAX_GOALS_TOP = 50;
+/** The days GET /usage/days gives when none is asked, and the most it gives. */
+const DAYS = 30;
+const MAX_DAYS = 92;
 
 type SessionState = Inbound.SessionState;
 
-/** A goal: an issue (a number in a repository) or an issue file (a path in one). */
+/**
+ * A goal: an issue (a number in a repository), an issue file (a path in one), or words alone, and an
+ * issue's or file's can carry words too. A person handing work on often has a sentence, not an issue,
+ * and filing one first is a step GitHub wouldn't ask; when there is an issue it's the better goal,
+ * since its comments and subscribers carry corrections (product-head, 2026-12-16).
+ */
 type SessionGoal =
-  | { readonly repo: string; readonly number: number }
-  | { readonly repo: string; readonly path: string };
+  | {
+      readonly repo: string;
+      readonly number: number;
+      readonly text?: string | undefined;
+    }
+  | {
+      readonly repo: string;
+      readonly path: string;
+      readonly text?: string | undefined;
+    }
+  | { readonly text: string };
+
+/**
+ * What started a session when no one asked by hand: a mod, a repository's register.ts hook that called
+ * `$.start`, as its run and what set it off. Its words are the session's message.
+ */
+interface SessionCause {
+  readonly kind: "mod";
+  /** The repository the hook ran in, `name` as owner/name. */
+  readonly repo: { readonly repoId: number; readonly name: string };
+  /** The hook's run there (its push-hooks runs). */
+  readonly run: number;
+  readonly hook: string;
+  /** What set it off: GitHub's event name, its subject, and whose act it was. */
+  readonly event: string;
+  readonly subject: { readonly type: string; readonly id: string };
+  readonly by: { readonly accountId: number; readonly login: string };
+  /** It came by git, whose author lines can name anyone. */
+  readonly brought: boolean;
+  /** It was about a pull request from a fork. Absent: it wasn't. */
+  readonly fork?: boolean;
+  /** Who chose the agent, when the event named it (start: {assignee} or {reviewer}). */
+  readonly picker?: { readonly accountId: number; readonly login: string };
+}
+
+/** What a mod's start was answered, kept by its key: the session started, or why not. */
+interface SessionModStart {
+  readonly key: string;
+  readonly session: string | null;
+  readonly why: string | null;
+}
 
 /** A role's guide, read from a program repository at a commit. */
 interface SessionGuide {
@@ -60,6 +112,15 @@ interface SessionGuide {
    */
   readonly setAt: number;
   readonly setBy: number;
+}
+
+/** PUT /stop's answer: the stop that stands, and the session it's ending, if the agent has one. */
+interface SessionStopped {
+  readonly stopped: Stop.Said;
+  readonly session: {
+    readonly id: string;
+    readonly state: SessionState;
+  } | null;
 }
 
 /** A session as the agent's record keeps it. */
@@ -87,15 +148,79 @@ interface SessionView {
   readonly endedWhy: string | null;
   /** Running, but nothing takes its deliveries (since when). */
   readonly unheardAt: number | null;
+  /** Why its runner last refused to wake it, while it's asleep. */
+  readonly wakeRefused: string | null;
+  /**
+   * Asleep on its owner's Claude limit until then (ms): nothing wakes it before, and githost wakes it
+   * then to carry on. Null otherwise.
+   */
+  readonly waitsUntil: number | null;
+  /**
+   * What it can't get past by itself, while that lasts: its last turn failed for good (`turn`), its
+   * runner refused to wake it (`wake-refused`), or it never got going (`start`), with the runner's own
+   * words and when. Null otherwise.
+   */
+  readonly failed: SessionFailed | null;
   readonly goalSetAt: number;
   readonly goalSetBy: number;
   readonly goalVersion: number;
   readonly endedBy: number | null;
+  /** A mod's start: which, and what set it off. Null for a start by hand. */
+  readonly cause: SessionCause | null;
   /** Who last woke it, and when ("Woken by …"); null until something does. */
   readonly wokenBy: number | null;
   readonly wokenAt: number | null;
   readonly kept: readonly Inbound.KeptWork[] | null;
   readonly guide: SessionGuide | null;
+}
+
+/** Why a session can't go on by itself, as its supervisors read it (the home's session moments). */
+type SessionFailedWhy = "turn" | "wake-refused" | "start";
+
+interface SessionFailed {
+  readonly why: SessionFailedWhy;
+  /** The runner's own words, at most MAX_FAILED_DETAIL characters; null when none. */
+  readonly detail: string | null;
+  readonly at: number;
+}
+
+const MAX_FAILED_DETAIL = 200;
+
+/** The runner's own words, cut to MAX_FAILED_DETAIL; null when there are none. */
+const wordsOf = (text: string): string | null =>
+  text === "" ? null : text.slice(0, MAX_FAILED_DETAIL);
+
+/**
+ * A refused wake's why (RunnerQueue's "failed: …") as its supervisors read it: its last turn, which
+ * githostd says as "its last turn failed: …", or its runner's refusal.
+ */
+function refusalOf(why: string): Omit<SessionFailed, "at"> {
+  const text = why.replace(/^failed: /, "");
+  const turn = /^its last turn failed: ?/;
+  return turn.test(text)
+    ? { why: "turn", detail: wordsOf(text.replace(turn, "")) }
+    : { why: "wake-refused", detail: wordsOf(text) };
+}
+
+/** What a session can't get past by itself, while that lasts (SessionView.failed). */
+function failedOf(
+  session: Pick<
+    SessionView,
+    "state" | "wakeRefused" | "since" | "endedWhy" | "endedAt"
+  >,
+): SessionFailed | null {
+  if (session.state === "asleep" && session.wakeRefused !== null)
+    return { ...refusalOf(session.wakeRefused), at: session.since };
+  if (
+    session.state === "ended" &&
+    session.endedWhy?.startsWith("failed: ") === true
+  )
+    return {
+      why: "start",
+      detail: wordsOf(session.endedWhy.slice("failed: ".length)),
+      at: session.endedAt ?? session.since,
+    };
+  return null;
 }
 
 /** What lists show of an agent's session. */
@@ -113,10 +238,22 @@ interface SessionStartBody {
   readonly message: string | null;
   /** The role to read from `program`; null: none. */
   readonly role: { readonly program: string; readonly role: string } | null;
+  /** The repositories the runner clones, `owner/name` each (parseRepos); left out: the goal's. */
+  readonly repos?: readonly string[] | undefined;
   /** End a live session and start a new one in its folder. */
   readonly fresh: boolean;
   /** Resume the last stopped session's conversation, if it can. */
   readonly resume: boolean;
+  /**
+   * In githost's own container: its size from this start on (lib's agent-size.ts). Left out, it keeps
+   * the size it has, the smallest for a new one. Refused for a start on a computer.
+   */
+  readonly size?: AgentSize | undefined;
+  /**
+   * In githost's own container: what it runs from this start on (lib's agent-image.ts). Left out, it
+   * keeps the image it has, the standard one for a new one. Refused for a start on a computer.
+   */
+  readonly image?: AgentImage | undefined;
 }
 
 /** PUT /session/goal. */
@@ -140,6 +277,13 @@ interface SessionReach {
   readonly creatorId: number | null;
   /** Its chain, creator first. */
   readonly chain: readonly number[];
+  /** What its grant keeps its work to, whatever its role somewhere; null: no grant limits it. */
+  readonly grant: {
+    /** Repository ids, or every one it reaches. */
+    readonly repos: readonly number[] | "all";
+    readonly refs: readonly string[] | null;
+    readonly paths: readonly string[] | null;
+  } | null;
   /** Its live session's state and goal; null when none is live. */
   readonly session: {
     readonly state: SessionState;
@@ -216,12 +360,23 @@ interface SessionDetail extends SessionView {
 interface SessionList {
   readonly sessions: readonly SessionDetail[];
   readonly next: number | null;
+  /** Retention let sessions started at or before this go (KEEP_SESSIONS); null while none has. */
+  readonly prunedBefore: number | null;
 }
 
 /** GET /session/token's answer, to the session's runner. */
 type SessionToken =
   | { readonly token: string; readonly expiresAt: number }
   | { readonly refused: "no-session" | "ended" };
+
+/** GET /session/ends's answer, to its owner's runner: since when the agent shouldn't be running, each null if it may. */
+interface SessionEnds {
+  readonly revokedAt: number | null;
+  readonly retiredAt: number | null;
+  readonly stoppedAt: number | null;
+  /** Its budget ran out, and hasn't been added to since. */
+  readonly spentAt: number | null;
+}
 
 /** POST /session/moved: the queue message, as the consumer passes it on. */
 type SessionMovedBody = Inbound.SessionMovedMessage;
@@ -247,11 +402,12 @@ interface SessionWakeCheckBody {
   readonly asked: SessionWakeAsked | null;
 }
 
-/** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name and git identity. */
+/** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name, git identity, and whether it has a budget. */
 interface SessionJobAgent {
   readonly login: string;
   readonly name: string;
   readonly email: string;
+  readonly budget: boolean;
 }
 
 /** POST /session/wake-check's answer. */
@@ -272,8 +428,16 @@ type SessionWakeCheck =
     }
   | {
       readonly wake: false;
-      /** `running`: nothing takes its deliveries, so it's marked unheard; never woken twice. */
-      readonly why: "no-session" | "not-trusted" | "budget" | "running";
+      /**
+       * `running`: nothing takes its deliveries, so it's marked unheard; never woken twice.
+       * `waiting`: asleep on its owner's Claude limit, until githost wakes it when that resets.
+       */
+      readonly why:
+        | "no-session"
+        | "not-trusted"
+        | "budget"
+        | "running"
+        | "waiting";
     };
 
 /** POST /session/heard. */
@@ -295,13 +459,16 @@ interface SessionListedBody {
   readonly usage: UsageListed | null;
   /** Its budget, spend and allotments; null until it has a budget or spends. */
   readonly budget: Budget.State | null;
+  /** What its live session is on (goalKey); null with no goal or no live session. */
+  readonly goal: string | null;
 }
 
-/** An agent as its owner's list keeps it (SessionListed): its compact state, usage and budget. */
+/** An agent as its owner's list keeps it (SessionListed): its compact state, usage, budget and goal. */
 interface SessionOwnerListed {
   readonly session: SessionCompact;
   readonly usage: UsageListed | null;
   readonly budget: Budget.State | null;
+  readonly goal: string | null;
 }
 
 type UsageActivity = "working" | "idle";
@@ -317,13 +484,24 @@ interface UsageModelTokens extends UsageTokens {
   readonly model: string;
 }
 
+/** One model's use in a turn or a call, in the Messages API's terms. */
+interface UsageTurnTokens {
+  readonly model: string;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheCreation: number;
+  readonly cacheRead: number;
+  /** The part of `cacheCreation` written to the one-hour cache, which costs more. */
+  readonly cacheCreation1h: number;
+}
+
 /** One turn as the plugin reports it. */
 interface UsageTurn {
   /** The plugin's id for the turn: a retry reuses it. */
   readonly turn: string;
   readonly state: UsageActivity;
   readonly at: number;
-  readonly usage: readonly UsageModelTokens[];
+  readonly usage: readonly UsageTurnTokens[];
 }
 
 /** POST /session/usage. */
@@ -338,6 +516,31 @@ interface UsageRecorded {
   readonly budget: Budget.State;
   /** Who last lowered it, and when; null when nobody has. */
   readonly lowered: Budget.Lowered | null;
+}
+
+/** What an agent spent on one goal (goalKey), in micro-dollars: each turn credited when reported. */
+interface UsageGoalSpend {
+  /** `owner/name#12` or `owner/name:path`. */
+  readonly goal: string;
+  readonly microUsd: number;
+  readonly firstAt: number;
+  readonly lastAt: number;
+}
+
+/**
+ * GET /usage/goals?limit=: the agent's spend by what its sessions were set on, the top `limit`, and the
+ * rest summed. A turn counts for the goal its session had when it was reported: one changed mid-turn
+ * counts for the new one. What it spent with no goal is `notSaid`: nobody said what it was for.
+ */
+interface UsageGoals {
+  /** The goals it spent most on, most first. */
+  readonly goals: readonly UsageGoalSpend[];
+  /** What it spent on every goal after those. */
+  readonly others: number;
+  /** What it spent with no goal set. */
+  readonly notSaid: number;
+  /** All it spent, as its turns were priced. */
+  readonly total: number;
 }
 
 /** What an agent used and spent on a day (UTC, `YYYY-MM-DD`). */
@@ -403,6 +606,10 @@ interface SessionDef extends SessionRef {
   readonly message: string | null;
   readonly renews: string | null;
   readonly resumes: string | null;
+  /** A mod's start; left out, by hand. */
+  readonly cause?: SessionCause | null | undefined;
+  /** githost's own door counts its calls to Claude. */
+  readonly metered: boolean;
 }
 
 /** The SQL row (migrations/session/0001-initial.sql), its guide's columns joined, `g`-prefixed. */
@@ -435,6 +642,9 @@ type SessionRow = {
   readonly wokenAt: number | null;
   readonly kept: string | null;
   readonly lastMoveSeq: number;
+  readonly wakeRefused: string | null;
+  readonly cause: string | null;
+  readonly waitsUntil: number | null;
   readonly gRole: string | null;
   readonly gProgram: string | null;
   readonly gCommit: string | null;
@@ -473,6 +683,37 @@ const STATES: readonly SessionState[] = [
 const isSessionState = (value: unknown): value is SessionState =>
   STATES.some((s) => s === value);
 
+/** Most repositories a start names. */
+const MAX_REPOS = 10;
+const REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
+
+/**
+ * A start's `repos`: undefined when left out, or the message why it isn't a list to clone. The runner
+ * clones each into a folder of the repository's own name and skips one that's there, so two of one
+ * name would leave the second out without a word: they're refused here.
+ */
+function parseRepos(v: unknown): readonly string[] | string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (
+    !Array.isArray(v) ||
+    v.length > MAX_REPOS ||
+    !v.every(
+      (r): r is string =>
+        typeof r === "string" && REPO.test(r) && !r.includes(".."),
+    )
+  )
+    return `repos is a list of at most ${String(MAX_REPOS)} repositories, each "owner/name"`;
+  const folders = new Map<string, string>();
+  for (const repo of v) {
+    const folder = repo.slice(repo.indexOf("/") + 1).toLowerCase();
+    const other = folders.get(folder);
+    if (other !== undefined && other.toLowerCase() !== repo.toLowerCase())
+      return `repos: ${other} and ${repo} would be cloned into one folder, so name one of them`;
+    folders.set(folder, other ?? repo);
+  }
+  return [...folders.values()];
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -481,7 +722,17 @@ const OWNER_NAME = /^[^/\s]+\/[^/\s]+$/;
 /** A goal as a body or a row gives it, or undefined when it isn't one. */
 function readGoal(value: unknown): SessionGoal | undefined {
   if (!isRecord(value)) return undefined;
-  const { repo, number, path } = value;
+  const { repo, number, path, text } = value;
+  if (
+    text !== undefined &&
+    (typeof text !== "string" ||
+      text.trim() === "" ||
+      text.length > MAX_GOAL_TEXT)
+  )
+    return undefined;
+  const words = text === undefined ? {} : { text };
+  if (repo === undefined && number === undefined && path === undefined)
+    return text === undefined ? undefined : { text };
   if (typeof repo !== "string" || !OWNER_NAME.test(repo)) return undefined;
   if (
     typeof number === "number" &&
@@ -489,16 +740,20 @@ function readGoal(value: unknown): SessionGoal | undefined {
     number >= 1 &&
     path === undefined
   )
-    return { repo, number };
+    return { repo, number, ...words };
   if (
     typeof path === "string" &&
     path !== "" &&
     path.length <= 500 &&
     number === undefined
   )
-    return { repo, path };
+    return { repo, path, ...words };
   return undefined;
 }
+
+/** The repository a goal names; undefined for words alone. */
+const goalRepo = (goal: SessionGoal): string | undefined =>
+  "repo" in goal ? goal.repo : undefined;
 
 const isNullableString = (value: unknown): value is string | null =>
   value === null || typeof value === "string";
@@ -506,9 +761,10 @@ const isNullableString = (value: unknown): value is string | null =>
 /** One kept repository's work, as lib's Inbound says it. */
 function readKept(value: unknown): Inbound.KeptWork | undefined {
   if (!isRecord(value)) return undefined;
-  const { repo, ref, sha, result, notes } = value;
+  const { repo, repository, ref, sha, result, notes } = value;
   if (
     typeof repo !== "string" ||
+    !(repository === undefined || isNullableString(repository)) ||
     !isNullableString(ref) ||
     !isNullableString(sha) ||
     !(
@@ -522,7 +778,14 @@ function readKept(value: unknown): Inbound.KeptWork | undefined {
     return undefined;
   const lines = notes.filter((n): n is string => typeof n === "string");
   if (lines.length !== notes.length) return undefined;
-  return { repo, ref, sha, result, notes: lines };
+  return {
+    repo,
+    repository: repository ?? null,
+    ref,
+    sha,
+    result,
+    notes: lines,
+  };
 }
 
 function decodeKept(text: string): Inbound.KeptWork[] {
@@ -596,6 +859,8 @@ function fromSessionRow(row: SessionRow): SessionVal {
     endedAt: row.endedAt,
     endedWhy: row.endedWhy,
     unheardAt: row.unheardAt,
+    wakeRefused: row.wakeRefused,
+    waitsUntil: row.waitsUntil,
     goalSetAt: row.goalSetAt,
     goalSetBy: row.goalSetBy,
     goalVersion: row.goalVersion,
@@ -605,6 +870,19 @@ function fromSessionRow(row: SessionRow): SessionVal {
     kept: row.kept === null ? null : decodeKept(row.kept),
     guide: guideOfRow(row),
     lastMoveSeq: row.lastMoveSeq,
+    doing:
+      (row.activity === "working" || row.activity === "idle") &&
+      row.activitySince !== null &&
+      row.activityAt !== null
+        ? {
+            activity: row.activity,
+            activitySince: row.activitySince,
+            activityAt: row.activityAt,
+          }
+        : null,
+    metered: row.metered === 1,
+    cause: row.cause === null ? null : (JSON.parse(row.cause) as SessionCause),
+    failed: failedOf({ ...row, state: row.state }),
   };
 }
 
@@ -630,6 +908,9 @@ function viewOfSession(session: SessionVal): SessionView {
     endedAt: session.endedAt,
     endedWhy: session.endedWhy,
     unheardAt: session.unheardAt,
+    wakeRefused: session.wakeRefused,
+    waitsUntil: session.waitsUntil,
+    failed: session.failed,
     goalSetAt: session.goalSetAt,
     goalSetBy: session.goalSetBy,
     goalVersion: session.goalVersion,
@@ -638,6 +919,7 @@ function viewOfSession(session: SessionVal): SessionView {
     wokenAt: session.wokenAt,
     kept: session.kept,
     guide: session.guide,
+    cause: session.cause,
   };
 }
 
@@ -700,6 +982,28 @@ function mayHoldToken(
   return agent.revokedAt === null;
 }
 
+/**
+ * May `session` of `agent` sign a browser in, or a browser it signed in see a page, at `now`? Only
+ * while it runs: starting, running or asleep between turns. Not once it's stopping (unlike a token,
+ * which pushes the work home then), ended, or its agent revoked or retired (docs/api/runners.md).
+ */
+function mayBrowse(
+  agent: Account.Val,
+  session: SessionVal | undefined,
+  now: number,
+): boolean {
+  return (
+    agent.type === "Bot" &&
+    session !== undefined &&
+    (session.state === "starting" ||
+      session.state === "running" ||
+      session.state === "asleep") &&
+    agent.retiredAt === null &&
+    agent.revokedAt === null &&
+    mayHoldToken(agent, session, now)
+  );
+}
+
 /** The wait before a session/listed push's next try, after `attempt` failures before this one. */
 function listedRetryMs(attempt: number): number {
   return Math.min(
@@ -708,13 +1012,25 @@ function listedRetryMs(attempt: number): number {
   );
 }
 
-/** A goal as one comparable string: `owner/name#12`, `owner/name:path`, or "" for none (goalKey). */
+/**
+ * A goal as one comparable string: `owner/name#12`, `owner/name:path`, its words alone on one line in
+ * double quotes (at most GOAL_KEY_TEXT inside them; no login starts with a quote, so a reader tells
+ * words from a repository's key by it), or "" for none (goalKey). An issue's words don't change what
+ * it's on.
+ */
 const goalKey = (goal: SessionGoal | null): string =>
   goal === null
     ? ""
     : "number" in goal
       ? goal.repo + "#" + String(goal.number)
-      : goal.repo + ":" + goal.path;
+      : "path" in goal
+        ? goal.repo + ":" + goal.path
+        : '"' +
+          goal.text.replace(/\s+/g, " ").trim().slice(0, GOAL_KEY_TEXT) +
+          '"';
+
+/** Most of a goal's words its key keeps: what a list of agents says it's on. */
+const GOAL_KEY_TEXT = 200;
 
 const NO_SESSION: SessionCompact = {
   state: "none",
@@ -731,7 +1047,10 @@ export type {
   SessionCompactRow as CompactRow,
   SessionState as State,
   SessionGoal as Goal,
+  SessionCause as Cause,
+  SessionModStart as ModStart,
   SessionGuide as Guide,
+  SessionStopped as Stopped,
   SessionView as View,
   SessionCompact as Compact,
   SessionStartBody as StartBody,
@@ -746,6 +1065,7 @@ export type {
   SessionUsage,
   SessionDoing as Doing,
   SessionToken as Token,
+  SessionEnds as Ends,
   SessionMovedBody as MovedBody,
   SessionWakeCheckBody as WakeCheckBody,
   SessionWakeCheck as WakeCheck,
@@ -757,9 +1077,14 @@ export type {
   UsageActivity as Activity,
   UsageTokens as Tokens,
   UsageModelTokens as ModelTokens,
+  UsageTurnTokens as TurnTokens,
+  UsageDay as Day,
+  UsageDays as Days,
   UsageTurn as Turn,
   UsageBody,
   UsageRecorded,
+  UsageGoalSpend as GoalSpend,
+  UsageGoals as Goals,
   UsageListed as Listed,
   TranscriptCheckBody,
   TranscriptRefusal,
@@ -767,14 +1092,20 @@ export type {
   TranscriptAppended,
   TranscriptPage,
 };
+
+export type { SessionFailed as Failed, SessionFailedWhy as FailedWhy };
+export { MAX_FAILED_DETAIL, failedOf, refusalOf, wordsOf };
 export {
   NO_SESSION,
   compactOfRow,
   fromSessionRow as fromRow,
   goalKey,
+  goalRepo,
   isCompactState,
   isLive,
   isRecord,
+  parseRepos,
+  mayBrowse,
   mayHoldToken,
   isSessionState as isState,
   listedRetryMs,
@@ -787,9 +1118,12 @@ export {
   LIST_PAGE,
   MAX_LIST_PAGE,
   MAX_MESSAGE,
+  MAX_GOAL_TEXT,
   PRUNE_SESSIONS,
   SESSION_TOKEN_MS,
   MAX_GOALS_TOP,
+  DAYS,
+  MAX_DAYS,
   MAX_MODELS,
   MAX_TURNS,
 };

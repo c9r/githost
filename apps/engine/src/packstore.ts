@@ -9,20 +9,37 @@ import type { R2Bucket } from "@cloudflare/workers-types";
 export const PART = 64 << 20;
 
 /**
- * The R2 key of a pack. Temporary fetch packs (`<repo>/fetch-<id>.pack`, written by the engine
- * for one response) live under `tmp/`, where an R2 lifecycle rule expires any a failed
- * response left behind (docs/selfhost/deploy.md).
+ * The R2 key of a pack: `packs/<key>`. An archive the engine builds lives under `tmp/`, a cache
+ * an R2 lifecycle rule expires (docs/selfhost/deploy.md).
  */
 export const packKey = (key: string) =>
-  /\/(fetch|archive)-[^/]*$/.test(key) ? `tmp/${key}` : `packs/${key}`;
+  /\/archive-[^/]*$/.test(key) ? `tmp/${key}` : `packs/${key}`;
 
 /**
- * Pack keys are `<repo>/<id>.pack`. Archives the engine builds (src/code/archive.ts) share the
- * same door: `<repo>/archive-<tree>-<prefix hash>.(tar.gz|zip)`, kept under `tmp/` too.
+ * Pack keys are `<repo>/<id>.pack`. Archives the engine builds (crates/engine/src/code.rs) share
+ * the same door: `<repo>/archive-<tree>-<prefix hash>.(tar.gz|zip)`. A fetch's pack is never
+ * stored: the engine streams it as it writes it, so `<repo>/fetch-….pack` is refused, and no
+ * fetch can leave one behind.
  */
 export const validPackKey = (key: string) =>
-  /^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key) ||
+  (/^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key) && !/\/fetch-/.test(key)) ||
   /^[^/]+\/archive-[0-9a-f]{40}-[0-9a-f]{16}\.(tar\.gz|zip)$/.test(key);
+
+/**
+ * A pack's index, `<repo>/<id>.idx`, stored beside its pack by the Container: what a receive reads
+ * of a pack its cache lacks (crates/engine/src/ranged.rs). It's the engine's alone: it goes with its
+ * pack (indexKey), and a listing names it by its pack (packOfIndex), so repo never sees one.
+ */
+export const validIndexKey = (key: string): boolean =>
+  /^[^/]+\/[A-Za-z0-9-]+\.idx$/.test(key);
+
+/** The index key of the pack under `key`; undefined for what has none (an archive, roots). */
+export const indexKey = (key: string): string | undefined =>
+  key.endsWith(".pack") ? `${key.slice(0, -".pack".length)}.idx` : undefined;
+
+/** The pack key an index belongs to; undefined when `key` isn't an index's. */
+export const packOfIndex = (key: string): string | undefined =>
+  key.endsWith(".idx") ? `${key.slice(0, -".idx".length)}.pack` : undefined;
 
 /**
  * A reclaim job's roots (engine.ts Job): `<repo>/<id>.roots`, stored beside the packs (`packs/<key>`)
@@ -31,6 +48,14 @@ export const validPackKey = (key: string) =>
  */
 export const validRootsKey = (key: string) =>
   /^[^/]+\/[A-Za-z0-9-]+\.roots$/.test(key);
+
+/**
+ * A scan's reachable set (crates/engine/src/readable.rs): `<repo>/<id>.reach`, the sorted 20-byte
+ * ids of everything the scan's roots reached, beside the packs for the same reason as roots. The
+ * engine writes it through the egress once per scan, and reads it to check a read by id.
+ */
+export const validReachKey = (key: string) =>
+  /^[^/]+\/[A-Za-z0-9-]+\.reach$/.test(key);
 
 /** One root in a roots object: 40 hex digits and "\n". */
 export const ROOT_LINE = 41;
@@ -136,12 +161,4 @@ export function sliced(
     },
     { highWaterMark: 0 },
   );
-}
-
-/** Delete packs in one batched call (R2 takes up to 1000 keys). */
-export async function deletePacks(
-  packs: R2Bucket,
-  keys: string[],
-): Promise<void> {
-  if (keys.length > 0) await packs.delete(keys.map(packKey));
 }

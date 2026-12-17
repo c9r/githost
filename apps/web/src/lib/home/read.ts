@@ -14,14 +14,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Merge from "@githost/repo/merge";
 import * as MergeClient from "@githost/repo/merge-client";
 import * as ReadsClient from "@githost/repo/reads";
-import type {
-  AskedDecisions,
-  GitEvent,
-  Kind,
-  Mergeable,
-  Review,
-  ReviewState,
-} from "../api";
+import type { AskedDecisions, GitEvent, Kind } from "../api";
 import { listOwned } from "../account/agents";
 import {
   eventIds,
@@ -31,6 +24,7 @@ import {
   type EventsAsk,
 } from "../events/read";
 import { HOME_EVENTS, feedSince } from "./feed";
+import { homeRow, type HomeRow } from "./row";
 import {
   cardOf,
   decisionsAsked,
@@ -39,7 +33,6 @@ import {
   type DecisionEntry,
 } from "../inbox/read";
 import { issuePath, pullPath, runPath } from "../format";
-import { decisionPath } from "../record";
 import { onRepo, people, type People } from "../repo/collab";
 import {
   readReviews,
@@ -49,7 +42,6 @@ import {
   type Named,
   type RepoNames,
   reviewRows,
-  type ReviewRow,
 } from "../reviews/read";
 import type { Services } from "../services/request";
 
@@ -61,37 +53,6 @@ const FEED_SPARE = 1;
 export const CONFLICTS_LISTED = 5;
 /** The repositories a first-run check reads: one page. */
 const FIRST_RUN_REPOS = 100;
-
-/** An open pull request as Home's sections draw it. */
-export interface HomeRow {
-  readonly repo: string;
-  readonly repoId: number;
-  readonly id: number;
-  readonly title: string;
-  /** Its author's full login, and an agent's owner. */
-  readonly author: string;
-  readonly authorKind: Kind;
-  readonly authorOwner: string | undefined;
-  /** The branch it merges into. */
-  readonly target: string;
-  readonly state: ReviewState;
-  readonly mergeable: Mergeable;
-  /** The first conflicting paths, for the first CONFLICTS_LISTED that conflict; null unread. */
-  readonly conflicts: readonly string[] | null;
-  /** How many paths conflict, past `conflicts`. */
-  readonly conflictCount: number;
-  readonly revision: number;
-  /** The viewer's verdict at the current head, if any. */
-  readonly myVerdict: "approve" | "reject" | undefined;
-  readonly size: { files: number; adds: number; dels: number };
-  readonly checks: Review["checks"];
-  readonly waitingOn: Review["waitingOn"];
-  readonly draft: boolean;
-  readonly updatedAt: number;
-  readonly commentCount: number;
-  /** The viewer may review it: write, maintain or admin where it lives. */
-  readonly canReview: boolean;
-}
 
 export interface Home {
   readonly rows: readonly HomeRow[];
@@ -108,77 +69,6 @@ export interface Home {
   readonly omitted: number;
   /** The decisions asked of the viewer, oldest asked first, and how many are open. */
   readonly asked: AskedDecisions;
-}
-
-const STATE: Record<
-  "none" | "commented" | "approved" | "changes_requested",
-  ReviewState
-> = {
-  none: "open",
-  commented: "open",
-  approved: "approved",
-  changes_requested: "rejected",
-};
-const MERGEABLE: Record<"clean" | "conflicting" | "unknown", Mergeable> = {
-  clean: "clean",
-  conflicting: "conflict",
-  unknown: "unknown",
-};
-
-function homeRow(r: ReviewRow): HomeRow | null {
-  const { entry } = r;
-  const pull = entry.pull;
-  if (pull === null) return null;
-  return {
-    repo: r.repo,
-    repoId: entry.repoId,
-    id: entry.number,
-    title: entry.title,
-    author: r.author.name,
-    authorKind: r.author.kind,
-    authorOwner: r.author.forWhom,
-    target: pull.baseRef,
-    state: STATE[pull.reviewState],
-    mergeable: MERGEABLE[pull.mergeable],
-    conflicts: null,
-    conflictCount: 0,
-    revision: pull.revision,
-    // Only a verdict at the current head counts: a push since asks for the viewer's review again.
-    myVerdict:
-      pull.myVerdict === null || !pull.myVerdict.current
-        ? undefined
-        : pull.myVerdict.state === "approved"
-          ? "approve"
-          : pull.myVerdict.state === "changes_requested"
-            ? "reject"
-            : undefined,
-    size: {
-      files: pull.changedFiles,
-      adds: pull.additions,
-      dels: pull.deletions,
-    },
-    // The head's failing required checks, kept on the review entry by repo: they put it on its
-    // author. A head with none shows no state (the overall roll-up isn't on the entry).
-    checks:
-      pull.failingRequired.length === 0
-        ? null
-        : {
-            state: "failing",
-            failing: pull.failingRequired.map((name) => ({
-              name,
-              required: true,
-              url: null,
-            })),
-          },
-    waitingOn: r.waitingOn,
-    draft: pull.draft,
-    updatedAt: entry.updatedAt,
-    commentCount: entry.comments,
-    canReview:
-      entry.role === "write" ||
-      entry.role === "maintain" ||
-      entry.role === "admin",
-  };
 }
 
 /** Home's pull requests, feed and marker: 5 calls, and a merge box per listed conflict. */
@@ -210,7 +100,12 @@ export async function readHome(s: Services): Promise<Home> {
     (e) =>
       e.pull !== null && !e.pull.draft && e.pull.mergeable === "conflicting",
   ).length;
-  const askedIn = [...new Set(decisions.decisions.map((d) => d.repoId))];
+  // The cards Home shows: a decision file's isn't one (cardOf).
+  const held = decisions.decisions.flatMap((entry) => {
+    const card = cardOf(entry);
+    return card === null ? [] : [{ entry, card }];
+  });
+  const askedIn = [...new Set(held.map(({ entry }) => entry.repoId))];
   const after =
     2 +
     (askedIn.length > 0 ? 1 : 0) +
@@ -224,18 +119,14 @@ export async function readHome(s: Services): Promise<Home> {
   const kept = shownEvents(feed, ask);
   // Which of the decisions' repositories the viewer reads now: the Inbox keeps a card after its
   // reader loses the repository (or it's deleted), and the card must not say what's asked there.
-  const reading = readableIds(s, askedIn);
-  const held = decisions.decisions.map((entry) => ({
-    entry,
-    card: cardOf(entry),
-  }));
+  const reading = readableRepos(s, askedIn);
   const [who, repo, readable] = await Promise.all([
     people(s, [
       ...reviewIds(reviews.reviews),
       ...eventIds(kept),
       // A held decision names its asker by id alone.
       ...held.flatMap(({ card }) => {
-        const by = card === null ? null : card.askedBy;
+        const by = card.askedBy;
         return by !== null && by.accountId !== null && by.login === null
           ? [by.accountId]
           : [];
@@ -244,7 +135,7 @@ export async function readHome(s: Services): Promise<Home> {
     repoNames(s, [
       ...reviews.reviews.map((e) => e.repoId),
       ...kept.map((e) => e.repoId),
-      ...decisions.decisions.map((d) => d.repoId),
+      ...askedIn,
     ]),
     reading,
   ]);
@@ -266,25 +157,33 @@ export async function readHome(s: Services): Promise<Home> {
       shownHeld,
       who,
       repo,
-      decisions.total - (held.length - shownHeld.length),
+      decisions.total - (decisions.decisions.length - shownHeld.length),
     ),
     events: eventRows(kept, who, repo),
     seen,
   };
 }
 
-/** Of `ids` (at most DECISIONS_LISTED), the repositories the viewer reads now: one readable read, none for none. */
-async function readableIds(
+/** Of `ids` (the first MAX_READABLE), the repositories the viewer reads now, each by its `owner/name`: one readable read, none for none. */
+export async function readableRepos(
   s: Services,
   ids: readonly number[],
-): Promise<ReadonlySet<number>> {
-  if (ids.length === 0) return new Set();
+): Promise<ReadonlyMap<number, string>> {
+  if (ids.length === 0) return new Map();
   const found = await s.withSeal(async (on) => {
     s.budget.spend("repo reads readable");
     const { reads } = await s.rest(on);
-    return ReadsClient.readable(reads, { names: [], ids });
+    return ReadsClient.readable(reads, {
+      names: [],
+      ids: ids.slice(0, ReadsClient.MAX_READABLE),
+    });
   });
-  return new Set(found.found.map((f) => f.repo.repoId));
+  return new Map(
+    found.found.map((f) => [
+      f.repo.repoId,
+      `${f.repo.ownerLogin}/${f.repo.name}`,
+    ]),
+  );
 }
 
 /** The first CONFLICTS_LISTED conflicting rows with their paths, from each one's merge box. */
@@ -346,13 +245,11 @@ export async function firstRunOf(
   );
 }
 
-/** Where a decision is decided: a file's page, or the pull request, issue or run it's about. */
-function decisionHref(
+/** Where a decision is decided: the pull request, issue or run it's about. */
+export function decisionHref(
   repo: string,
-  path: string,
   subject: DecisionCard["subject"],
 ): string {
-  if (subject === null) return decisionPath(repo, path);
   if (subject.kind === "pull") return pullPath(repo, subject.number);
   if (subject.kind === "issue") return issuePath(repo, subject.number);
   return runPath(repo, subject.number);
@@ -360,14 +257,14 @@ function decisionHref(
 
 /** The decisions asked of the viewer as Home's cards; those it can't show aren't counted. */
 function askedOf(
-  held: readonly { entry: DecisionEntry; card: DecisionCard | null }[],
+  held: readonly { entry: DecisionEntry; card: DecisionCard }[],
   who: People,
   repo: RepoNames,
   total: number,
 ): AskedDecisions {
   const items = held.flatMap(({ entry, card }) => {
     const where = repo(entry.repoId);
-    if (card === null || where === undefined) return [];
+    if (where === undefined) return [];
     const by = card.askedBy;
     const named =
       by === null
@@ -382,7 +279,7 @@ function askedOf(
       {
         repo: where,
         path: entry.path,
-        page: decisionHref(where, entry.path, card.subject),
+        page: decisionHref(where, card.subject),
         project: card.project,
         title: card.title,
         for: [],

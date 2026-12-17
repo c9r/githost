@@ -52,8 +52,10 @@ import {
   type Viewer,
   type WaitingOn,
 } from "../collab";
+import type { Account, Named } from "../board-order";
 import type { CheckRun, CommitStatus, Decision, DiffFile } from "../api";
-import { pullPath, sessionPath } from "../format";
+import { pullPath, repoPath, runPath, sessionPath } from "../format";
+import { webUrl } from "../web-url.ts";
 import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
 import type { Subject } from "../conversations-model";
 import type { Services } from "../services/request";
@@ -89,33 +91,100 @@ export async function people(
   s: Services,
   ids: readonly number[],
 ): Promise<People> {
+  return (await peopleAndNames(s, ids, [], "")).who;
+}
+
+/**
+ * The people `ids` name, and the account each of `names` (as an issue's `assignees:` writes them)
+ * is, from the same one directory batch. A name with a "/" is an agent's login. A bare one is read
+ * as the record reads it, `owner`'s agent of that name first, then the person's login; then, to
+ * draw it, the one agent of that name among `ids` (who has worked here). Undefined where none is,
+ * or where two owners' agents share the name: a page never guesses whose it is.
+ */
+export async function peopleAndNames(
+  s: Services,
+  ids: readonly number[],
+  names: readonly string[],
+  owner: string,
+): Promise<{
+  who: People;
+  named: Named;
+  /** Whether an id is an agent whose credentials are revoked: it can do nothing until it's restored. */
+  revoked: (id: number) => boolean;
+}> {
   const unique = [...new Set(ids)].slice(0, PEOPLE_NAMED);
-  if (unique.length === 0)
-    return (id) => userOf({ accounts: new Map(), agents: new Map() }, id);
-  const chunks = (xs: number[]): number[][] =>
+  const key = (n: string) => n.replace(/^@/, "").toLowerCase();
+  const bare = [...new Set(names.map(key))]
+    .filter((n) => n !== "" && !n.includes("/"))
+    .slice(0, PEOPLE_NAMED);
+  const accountsNamed = new Map<string, Account>();
+  const named: Named = (n) =>
+    n.includes("/")
+      ? { login: n.replace(/^@/, ""), kind: "agent" }
+      : accountsNamed.get(key(n));
+  if (unique.length === 0 && bare.length === 0)
+    return {
+      who: (id) => userOf({ accounts: new Map(), agents: new Map() }, id),
+      named,
+      revoked: () => false,
+    };
+  const chunks = <T>(xs: T[]): T[][] =>
     Array.from({ length: Math.ceil(xs.length / MAX_LOOKUP) }, (_, i) =>
       xs.slice(i * MAX_LOOKUP, (i + 1) * MAX_LOOKUP),
     );
   const accountChunks = chunks(unique.filter((id) => !isAgentId(id)));
   const agentChunks = chunks(unique.filter(isAgentId));
+  const nameChunks = chunks(bare);
   s.budget.spend("directory people by id");
-  const rows = await batch(await s.directory(), [
+  const all = await batch(await s.directory(), [
     ...accountChunks.map((c) => accountsByIdsQuery(c)),
     ...agentChunks.map((c) => agentsByIdsQuery(c)),
+    ...nameChunks.map((c) => accountsByLoginsQuery(c)),
+    ...nameChunks.map((c) =>
+      agentsByLoginsQuery(c.map((n) => `${owner}/${n}`)),
+    ),
   ]);
+  const rows = all.slice(0, accountChunks.length + agentChunks.length);
+  // The people first, then the owner's agents over them.
+  for (const x of all.slice(rows.length).flat())
+    if ("asked" in x && typeof x.asked === "string") {
+      if ("owner_id" in x)
+        accountsNamed.set(x.asked.slice(x.asked.indexOf("/") + 1), {
+          login: `${x.owner}/${x.name}`,
+          kind: "agent",
+        });
+      else if (x.type === "User")
+        accountsNamed.set(x.asked, { login: x.login, kind: "user" });
+    }
   const accounts = new Map<number, NamedAccount>();
   const agents = new Map<number, NamedAgent>();
+  const revoked = new Set<number>();
   // An agents query's rows carry their owner; an accounts query's don't.
   for (const x of rows.flat())
-    if ("owner_id" in x)
+    if ("owner_id" in x) {
       agents.set(x.id, {
         login: `${x.owner}/${x.name}`,
         owner: x.owner,
         ownerType: x.owner_type,
       });
-    else accounts.set(x.id, { login: x.login, type: x.type });
-  const named: Names = { accounts, agents };
-  return (id) => userOf(named, id);
+      if (x.revoked === 1) revoked.add(x.id);
+    } else accounts.set(x.id, { login: x.login, type: x.type });
+  for (const n of bare.filter((b) => !accountsNamed.has(b))) {
+    const here = new Set(
+      [...agents.values()]
+        .map((a) => a.login)
+        .filter((l) => l.slice(l.indexOf("/") + 1).toLowerCase() === n),
+    );
+    const [login] = here;
+    if (login !== undefined && here.size === 1)
+      accountsNamed.set(n, { login, kind: "agent" });
+  }
+  const known: Names = { accounts, agents };
+  return {
+    who: (id) => userOf(known, id),
+    named,
+    revoked: (id) => revoked.has(id),
+  };
 }
 
 interface NamedAccount {
@@ -153,6 +222,11 @@ export function userOf(named: Names, id: number): User {
 const iso = (ms: number): string => new Date(ms).toISOString();
 const isoOrNull = (ms: number | null): string | null =>
   ms === null ? null : iso(ms);
+/**
+ * When an issue or comment was written, or null where nobody knows yet: an issue file whose adding
+ * commit the record hasn't found (its time is 0), shown as nothing rather than as 1970.
+ */
+const writtenAt = (ms: number): string | null => (ms === 0 ? null : iso(ms));
 
 export function labelOf(l: Issues.LabelVal): Label {
   return {
@@ -214,10 +288,11 @@ function mergeableStateOf(p: Pulls.Stored): Pull["mergeable_state"] {
 /**
  * A listed pull's checks as its row draws them: rolled up, and the failing ones, required first;
  * null for a pull read alone (its page reads its head's checks itself) or a caller without
- * checks:read.
+ * checks:read. Each failing one links its run, its check run in `repo`, or the URL its status gave.
  */
 function listedChecksOf(
   p: Pulls.Stored | Pulls.Listed,
+  repo: string | null,
 ): NonNullable<Pull["checks"]> | null {
   if (!("checks" in p) || p.checks === null || p.checks.state === null)
     return null;
@@ -232,7 +307,12 @@ function listedChecksOf(
     failing: failing.map((f) => ({
       name: f.context,
       required: f.required,
-      url: null,
+      url:
+        repo !== null && f.runId !== null
+          ? runPath(repo, f.runId)
+          : repo !== null && f.checkId !== null
+            ? `${repoPath(repo)}/runs/${String(f.checkId)}`
+            : webUrl(f.url),
     })),
   };
 }
@@ -297,8 +377,12 @@ function groupCheckOf(c: Merge.RequiredCheck): GroupCheck {
   };
 }
 
-/** A pull as the pages draw it (lib/collab.ts Pull). */
-export function pullOf(p: Pulls.Stored | Pulls.Listed, who: People): Pull {
+/** A pull as the pages draw it (lib/collab.ts Pull). `repo`: its repository, for a list's links. */
+export function pullOf(
+  p: Pulls.Stored | Pulls.Listed,
+  who: People,
+  repo: string | null = null,
+): Pull {
   const i = p.issue;
   return {
     number: p.number,
@@ -310,13 +394,17 @@ export function pullOf(p: Pulls.Stored | Pulls.Listed, who: People): Pull {
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
     assignees: i.assignees.map(who),
     requested_reviewers: p.requestedReviewers.map(who),
-    head: { ref: p.head.ref.replace(/^refs\/heads\//, ""), sha: p.head.oid },
+    head: {
+      ref: p.head.ref.replace(/^refs\/heads\//, ""),
+      sha: p.head.oid,
+      fork: p.head.repoId !== p.repoId,
+    },
     base: { ref: p.base.ref.replace(/^refs\/heads\//, ""), sha: p.base.oid },
     draft: p.draft,
     merged: p.merged !== null,
     mergeable: p.mergeable === "unknown" ? null : p.mergeable === "clean",
     mergeable_state: mergeableStateOf(p),
-    checks: listedChecksOf(p),
+    checks: listedChecksOf(p, repo),
     merged_at: p.merged === null ? null : iso(p.merged.at),
     merged_by: p.merged === null ? null : who(p.merged.by.accountId),
     merge_commit_sha: p.merged?.oid ?? null,
@@ -362,8 +450,8 @@ export function subjectOf(i: Issues.Val, who: People): Subject {
       kind: author.type === "Bot" ? "agent" : "user",
       pushed_by: null,
     },
-    created: iso(i.createdAt),
-    updated: iso(i.updatedAt),
+    created: writtenAt(i.createdAt),
+    updated: writtenAt(i.updatedAt),
     comments: i.comments,
     due: null,
     past_due: false,
@@ -440,6 +528,7 @@ export function timelineIds(w: Issues.TimelineWindow): number[] {
       ...("assignee" in d ? [d.assignee] : []),
       ...("reviewer" in d && d.reviewer !== null ? [d.reviewer] : []),
       ...("handedFrom" in d ? [d.handedFrom.accountId] : []),
+      ...("stopped" in d ? [d.stopped.accountId] : []),
     ];
   });
 }
@@ -463,19 +552,47 @@ export function sourceRepoIds(
   return [...ids].slice(0, ReadsClient.MAX_READABLE);
 }
 
+/** Of `repos` (owner/name, at most MAX_READABLE), those the viewer reads, lowercase: one call, none for none. */
+export async function readsNamed(
+  s: Services,
+  repos: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (repos.length === 0) return new Set();
+  const answer = await s.withSeal(async (on) => {
+    s.budget.spend("repo reads readable");
+    const { reads } = await s.rest(on);
+    return ReadsClient.readable(reads, {
+      names: repos.map((r) => ({
+        owner: r.slice(0, r.indexOf("/")),
+        name: r.slice(r.indexOf("/") + 1),
+      })),
+    });
+  });
+  return new Set(answer.found.map((f) => f.asked.toLowerCase()));
+}
+
 /**
- * Which of `ids` the viewer reads now, each by its current `owner/name`: one readable read, none
+ * Which of `ids`, and of `names` (`owner/name`), the viewer reads now, each by its current `owner/name`: one readable read, none
  * for none. A repository they can't read is absent exactly as one that's gone (cross-repo-titles).
  */
 export async function readableNames(
   s: Services,
   ids: readonly number[],
+  names: readonly string[] = [],
 ): Promise<ReadonlyMap<number, string>> {
-  if (ids.length === 0) return new Map();
+  if (ids.length === 0 && names.length === 0) return new Map();
   return s.withSeal(async (on) => {
     s.budget.spend("repo reads readable");
     const { reads } = await s.rest(on);
-    const { found } = await ReadsClient.readable(reads, { names: [], ids });
+    const { found } = await ReadsClient.readable(reads, {
+      names: names.flatMap((full) => {
+        const [owner, name] = full.split("/");
+        return owner === undefined || name === undefined
+          ? []
+          : [{ owner, name }];
+      }),
+      ids: ids.slice(0, ReadsClient.MAX_READABLE - names.length),
+    });
     return new Map(
       found.map((f) => [f.repo.repoId, f.repo.ownerLogin + "/" + f.repo.name]),
     );
@@ -514,8 +631,8 @@ export function commentOf(
     ...(html === undefined ? {} : { body_html: html }),
     user,
     actor: user,
-    created_at: iso(c.createdAt),
-    updated_at: iso(c.updatedAt ?? c.createdAt),
+    created_at: writtenAt(c.createdAt),
+    updated_at: writtenAt(c.updatedAt ?? c.createdAt),
     reactions: reactionsOf(c.reactions),
     event: "commented",
   };
@@ -573,6 +690,8 @@ export function eventOf(
   };
   const from = (h: { readonly accountId: number } | undefined) =>
     h === undefined ? {} : { handed_from: who(h.accountId) };
+  const stopped = (s: Issues.StoppedAgent | undefined) =>
+    s === undefined ? {} : { stopped: { agent: who(s.accountId), by: s.by } };
   switch (d.event) {
     case "decision":
     case "reviewed":
@@ -603,7 +722,24 @@ export function eventOf(
       return { ...base, milestone: d.milestone };
     case "renamed":
       return { ...base, rename: { from: d.from, to: d.to } };
+    case "sub_issue_added":
+    case "sub_issue_removed":
+    case "parent_issue_added":
+    case "parent_issue_removed":
+      return { ...base, related: { number: d.issue } };
+    case "issue_type_added":
+    case "issue_type_changed":
+    case "issue_type_removed":
+      return { ...base, issue_type: { name: d.typeName, from: d.fromName } };
+    case "moved_columns_in_project":
+      // A numbered issue moved on the board: drawn as an issue file's move is (EventRow's "moved").
+      return { ...base, event: "moved", from: d.from, to: d.column };
     case "referenced":
+      return {
+        ...base,
+        commit_id: d.commitOid,
+        ...(d.heldOpen === undefined ? {} : { held_open: d.heldOpen }),
+      };
     case "merged":
       return { ...base, commit_id: d.commitOid };
     case "cross-referenced": {
@@ -621,12 +757,22 @@ export function eventOf(
         ...from(d.handedFrom),
       };
     case "auto_merge_disabled":
-      return { ...base, reason: d.reason, ...from(d.handedFrom) };
+      return {
+        ...base,
+        reason: d.reason,
+        ...from(d.handedFrom),
+        ...stopped(d.stopped),
+      };
     case "auto_merge_enabled":
     case "auto_merge_refused":
       return { ...base, reason: d.reason };
     case "removed_from_merge_queue":
-      return { ...base, reason: d.code, detail: d.detail };
+      return {
+        ...base,
+        reason: d.code,
+        detail: d.detail,
+        ...stopped(d.stopped),
+      };
     default:
       return base;
   }
@@ -688,10 +834,12 @@ export function viewerOf(v: Issues.Viewer): Viewer {
   for (const [k, a] of map) {
     const c = v.can[a];
     out[k] = c.allowed;
+    // Labels, assignees and milestone: the Repo's triage refusal is about every triage action
+    // (its hint, "ask a maintainer", would win in abilities()); the role rule names what's withheld.
     if (!c.allowed)
       reasons[k] = {
         reason: c.reason ?? "",
-        ...(c.hint === null ? {} : { hint: c.hint }),
+        ...(c.hint === null || k === "can_label" ? {} : { hint: c.hint }),
       };
   }
   return out;
@@ -715,11 +863,22 @@ export function issueOf(
     labels: i.labels.map(labelOf),
     assignees: i.assignees.map(who),
     milestone: i.milestone === null ? null : milestoneOf(i.milestone),
+    ...(i.parent === null ? {} : { parent: i.parent }),
+    ...(i.subIssues.total === 0 ? {} : { sub_issues: i.subIssues }),
+    ...(i.type === null
+      ? {}
+      : {
+          type: {
+            name: i.type.name,
+            description: i.type.description,
+            color: i.type.color,
+          },
+        }),
     locked: i.locked,
     comments: i.comments,
     ...(i.isPull ? { pull_request: { merged_at: isoOrNull(i.mergedAt) } } : {}),
     closed_at: isoOrNull(i.closedAt),
-    created_at: iso(i.createdAt),
+    created_at: writtenAt(i.createdAt),
     updated_at: iso(i.updatedAt),
     closed_by: i.closedBy === null ? null : who(i.closedBy.accountId),
     reactions: reactionsOf(i.reactions),
@@ -835,11 +994,15 @@ export function pullCommitOf(c: {
   };
 }
 
-/** A pull's viewer as abilities() reads it: the issue part's, and whether they may review. */
+/**
+ * A pull's viewer as abilities() reads it: the issue part's, and whether they may give a verdict
+ * (the Repo's `approve`: pulls:review's write, never on their own pull request). Commenting is the
+ * issue part's can_comment.
+ */
 export function pullViewerOf(v: Pulls.Viewer, p: Pulls.Stored): Viewer {
   const out = viewerOf(v);
   const reasons = out.reasons ?? {};
-  const review = v.pull.review;
+  const review = v.pull.approve;
   out.can_review = review.allowed;
   if (!review.allowed)
     reasons.can_review = {
@@ -974,10 +1137,14 @@ export function pullFileOf(f: DiffFile): PullFile {
   return {
     filename: f.path,
     status: f.status === "deleted" ? "removed" : f.status,
-    additions: f.additions,
-    deletions: f.deletions,
-    changes: f.additions + f.deletions,
+    // Unread under the diff budget (a side past 4 MiB): 0, as main's v3 answered it.
+    additions: f.additions ?? 0,
+    deletions: f.deletions ?? 0,
+    changes: (f.additions ?? 0) + (f.deletions ?? 0),
     ...(f.patch === null ? {} : { patch: f.patch }),
+    ...(f.omitted === undefined || f.omitted === null
+      ? {}
+      : { omitted: f.omitted }),
     ...(f.oldPath === null || f.oldPath === f.path
       ? {}
       : { previous_filename: f.oldPath }),
@@ -1026,11 +1193,26 @@ export function withMergeBox(
   const viewer = pull.viewer ?? {};
   const reasons = viewer.reasons ?? {};
   const mine = g.blockers.find((b) => b.scope === "you") ?? g.blockers[0];
-  if (!box.canMerge && mine !== undefined)
+  // Write comes first, as main's: a reader is told that, not what blocks the merge for writers.
+  if (
+    !box.canMerge &&
+    !q.mayMerge &&
+    pull.state === "open" &&
+    pull.merged !== true
+  )
+    reasons.can_merge = {
+      reason: `Only people with write access to ${pull.base.ref} can merge.`,
+    };
+  else if (!box.canMerge && mine !== undefined)
     reasons.can_merge = { reason: mine.reason, hint: mine.hint };
   const open = pull.state === "open" && pull.merged !== true;
   const conflict = conflicted !== undefined;
   const waiting = box.autoMerge !== null;
+  // Nothing the pull request itself still needs (reviews, its checks, behind its base: a queue builds
+  // on the base as it is), so it can join the queue now (MergeBox's `ready`).
+  const queueReady = !g.blockers.some(
+    (b) => b.scope === "pull" && b.rule !== "strict",
+  );
   const enqueue =
     !q.required || !open
       ? { reason: "not queued", hint: "its base doesn't merge through a queue" }
@@ -1050,7 +1232,15 @@ export function withMergeBox(
                     reason: "conflict",
                     hint: `it conflicts with ${pull.base.ref}; rebase it first`,
                   }
-                : null;
+                : !box.canAutoMerge && !queueReady
+                  ? {
+                      // Not ready yet, it joins later only by auto-merge (Merge when ready), which the
+                      // repository's settings turn on (Repo: canAutoMerge = writer && allowAutoMerge).
+                      // Ready now, it's added at once (enqueue), which needs no auto-merge.
+                      reason: "auto-merge off",
+                      hint: "Merge when ready needs auto-merge, which is off for this repository. Its admins turn it on in Settings › General, under Pull requests",
+                    }
+                  : null;
   if (enqueue !== null) reasons.can_enqueue = enqueue;
   // Who queued it: the queue entry's enqueuer, else who turned on auto-merge (main's viewer.ts).
   const by =

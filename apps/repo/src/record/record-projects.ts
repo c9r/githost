@@ -42,6 +42,8 @@ async function createProject(
   access: Repo.ContextAccess,
   answer: CanAnswer,
   req: Record_.NewProject,
+  /** A new branch to start it on instead, from the default branch's tip (proposalBranch's). */
+  onto: string | null = null,
 ): Promise<Record_.ProjectMade> {
   const { sql, entity } = access.context;
   const slug = projectSlug(req.name);
@@ -75,10 +77,17 @@ async function createProject(
     );
   const dir = req.parent === "" ? slug : req.parent + "/" + slug;
   const path = dir + "/" + status;
+  const taken = (): never =>
+    refuse(
+      409,
+      "conflict",
+      dir + " already holds a status file (" + path + ")",
+    );
   try {
     const made = await CommitsOps.commitFiles(access, answer, {
-      branch,
-      expect: tip,
+      ...(onto === null
+        ? { branch, expect: tip }
+        : { branch: onto, expect: null, from: tip }),
       message: "Project: " + req.name + "\n",
       edits: [
         {
@@ -91,7 +100,10 @@ async function createProject(
         },
       ],
     });
-    return { path, commit: made.commit };
+    // commitFiles answers a commit whose files are all already as asked with the tip (a retry of
+    // one it made): here that is a project started before with the same name, not a new one.
+    if (made.already === true) taken();
+    return { path, commit: made.commit, branch: onto, pull: null };
   } catch (e) {
     if (
       e instanceof HttpError &&
@@ -99,13 +111,32 @@ async function createProject(
       e.message.startsWith("changed since you read it:") &&
       e.message.includes(path)
     )
-      refuse(
-        409,
-        "conflict",
-        dir + " already holds a status file (" + path + ")",
-      );
+      taken();
     throw e;
   }
 }
 
-export { createProject, projectSlug };
+/** A project's title: its status heading, when its folder is named for it (start writes both). */
+function titleOf(name: string, heading: string | null): string | null {
+  return heading !== null && heading !== name && projectSlug(heading) === name
+    ? heading
+    : null;
+}
+
+/**
+ * The branch a project is proposed on where the default branch takes only pull requests: the
+ * config's `branch:` pattern for it (`project/{name}`), else `project/<slug>`.
+ */
+function proposalBranch(access: Repo.ContextAccess, name: string): string {
+  const row = RecordSql.selectSummary(access.context.sql);
+  const pattern =
+    row === undefined || row.githost === 0
+      ? null
+      : (JSON.parse(row.body) as Record_.Stored).config.branch;
+  const slug = projectSlug(name);
+  return pattern !== null && pattern.includes("{name}")
+    ? pattern.replace("{name}", slug)
+    : "project/" + slug;
+}
+
+export { createProject, projectSlug, proposalBranch, titleOf };

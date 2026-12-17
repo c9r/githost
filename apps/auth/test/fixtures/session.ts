@@ -3,6 +3,7 @@
 import type * as Budget from "../../src/budget/budget.ts";
 import type * as Ledger from "../../src/budget/ledger.ts";
 import type * as Plan from "../../src/plan/plan.ts";
+import type * as Inbound from "@githost/lib/inbound";
 import type * as Session from "../../src/session/session.ts";
 import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
@@ -42,10 +43,14 @@ const start = {
     endedAt: null,
     endedWhy: null,
     unheardAt: null,
+    wakeRefused: null,
+    waitsUntil: null,
+    failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
     goalVersion: 0,
     endedBy: null,
+    cause: null,
     wokenBy: null,
     wokenAt: null,
     kept: null,
@@ -53,6 +58,48 @@ const start = {
   },
   match: ["state", "startedBy", "goal"],
 } satisfies Fixture<Session.StartBody, Session.View>;
+
+const stop = {
+  name: "an agent's person owner stops it, with no session to end",
+  method: "PUT",
+  route: "/stop",
+  path: "/stop",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { why: "It's pushing to the wrong branch" },
+  status: 200,
+  answer: {
+    stopped: { at: 0, by: "mona", why: "It's pushing to the wrong branch" },
+    session: null,
+  },
+  match: ["session"],
+} satisfies Fixture<{ readonly why: string | null }, Session.Stopped>;
+
+const stopStranger = {
+  name: "someone with nothing to do with an agent can't stop it, or learn it's there",
+  method: "PUT",
+  route: "/stop",
+  path: "/stop",
+  account: "agent",
+  caller: { kind: "seal", as: "stranger", token: "session" },
+  body: { why: null },
+  status: 404,
+  answer: { message: "Not Found" },
+  match: ["message"],
+} satisfies Fixture<{ readonly why: string | null }, Session.Stopped>;
+
+const liftStop = {
+  name: "an agent's person owner lifts its stop without starting a session",
+  method: "DELETE",
+  route: "/stop",
+  path: "/stop",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<null, null>;
 
 const sessionById = {
   name: "an agent's person owner reads one of its sessions",
@@ -83,10 +130,14 @@ const sessionById = {
     endedAt: null,
     endedWhy: null,
     unheardAt: null,
+    wakeRefused: null,
+    waitsUntil: null,
+    failed: null,
     goalSetAt: 0,
     goalSetBy: ACCOUNTS.person,
     goalVersion: 0,
     endedBy: null,
+    cause: null,
     wokenBy: null,
     wokenAt: null,
     kept: null,
@@ -165,9 +216,44 @@ const wakeCheck = {
   match: ["wake", "why"],
 } satisfies Fixture<Session.WakeCheckBody, Session.WakeCheck>;
 
+/** A repository's mod asks to start the agent, which has no budget: refused, in a sentence. */
+const mod = {
+  name: "a mod's start of an agent with no budget is refused, saying why",
+  method: "POST",
+  route: "/session/mod",
+  path: "/session/mod",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "mod-start", for: "agent" },
+  body: {
+    kind: "mod-start",
+    key: "r977.5",
+    agentId: ACCOUNTS.agent,
+    repo: { repoId: 977, tenantId: ACCOUNTS.person, name: "mona/site" },
+    run: 5,
+    hook: "triage",
+    lander: { id: ACCOUNTS.person, kind: "user", login: "mona" },
+    goal: 7,
+    message: "Look at #7.",
+    cause: {
+      event: "issues.labeled",
+      subject: { type: "issue", id: "7" },
+      by: { accountId: ACCOUNTS.person, login: "mona" },
+      brought: false,
+    },
+    at: 0,
+  },
+  status: 200,
+  answer: {
+    key: "r977.5",
+    session: null,
+    why: "mona/scout has no budget, and a mod starts only an agent with one",
+  },
+  match: ["key", "session", "why"],
+} satisfies Fixture<Inbound.ModStartMessage, Session.ModStart>;
+
 /** The agent tells its person owner it's asleep on r1 (fixtures.test.ts places r1 first). */
 const listed = {
-  name: "an agent tells its owner its compact state, usage and budget",
+  name: "an agent tells its owner its compact state, usage, budget and goal",
   method: "PUT",
   route: "/session/listed",
   path: "/session/listed",
@@ -178,6 +264,7 @@ const listed = {
     generation: 1,
     compact: { state: "asleep", since: 0, session: "s1" },
     runner: "r1",
+    goal: "acme/web#12",
     usage: {
       tokens: { uncached: 100, cached: 50, output: 20 },
       activity: "idle",
@@ -209,6 +296,19 @@ const sessionToken = {
   match: ["refused"],
 } satisfies Fixture<null, Session.Token>;
 
+const ends = {
+  name: "its owner's runner reads since when the agent shouldn't be running",
+  method: "GET",
+  route: "/session/ends",
+  path: "/session/ends",
+  account: "agent",
+  caller: { kind: "runner", runner: "r1", owner: "person" },
+  body: null,
+  status: 200,
+  answer: { revokedAt: null, retiredAt: null, stoppedAt: null, spentAt: null },
+  match: ["revokedAt", "retiredAt", "stoppedAt", "spentAt"],
+} satisfies Fixture<null, Session.Ends>;
+
 const usage = {
   name: "an agent reports a turn's usage",
   method: "POST",
@@ -230,6 +330,7 @@ const usage = {
             output: 20,
             cacheCreation: 0,
             cacheRead: 0,
+            cacheCreation1h: 0,
           },
         ],
       },
@@ -249,6 +350,57 @@ const usage = {
   },
   match: ["budget", "lowered"],
 } satisfies Fixture<Session.UsageBody, Session.UsageRecorded>;
+
+const usageGoals = {
+  name: "an agent's person owner reads its spend by goal",
+  method: "GET",
+  route: "/usage/goals",
+  path: "/usage/goals?limit=1",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: {
+    goals: [
+      {
+        goal: "mona/notes#7",
+        microUsd: 625,
+        firstAt: 0,
+        lastAt: 0,
+      },
+    ],
+    others: 200,
+    notSaid: 100,
+    total: 925,
+  },
+  match: ["goals", "others", "notSaid", "total"],
+} satisfies Fixture<null, Session.Goals>;
+
+const usageGoalsStranger = {
+  name: "a stranger can't read an agent's spend by goal",
+  method: "GET",
+  route: "/usage/goals",
+  path: "/usage/goals",
+  account: "agent",
+  caller: { kind: "seal", as: "stranger", token: "session" },
+  body: null,
+  status: 403,
+  answer: { message: "Not allowed" },
+  match: ["message"],
+} satisfies Fixture<null, Session.Goals>;
+
+const usageDays = {
+  name: "an agent's person owner reads its use by day",
+  method: "GET",
+  route: "/usage/days",
+  path: "/usage/days?days=7",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: { days: [] },
+  match: [],
+} satisfies Fixture<null, Session.Days>;
 
 const transcriptCheck = {
   name: "a runner asks where a transcript part starts",
@@ -295,6 +447,8 @@ const budgetView = {
   status: 200,
   answer: {
     state: budgetState,
+    pace: { perHour: 0, lastDay: 0 },
+    lowAt: null,
     ledger: [
       {
         id: "fund:1",
@@ -310,12 +464,28 @@ const budgetView = {
         budget: 5_000_000,
         spent: 0,
         allotted: 0,
+        before: null,
       },
     ],
     next: null,
+    funded: [{ by: null, part: 5_000_000 }],
+    spendsFrom: ACCOUNTS.agent,
   },
-  match: ["state", "ledger", "next"],
+  match: ["state", "pace", "lowAt", "next", "funded", "spendsFrom"],
 } satisfies Fixture<null, Budget.View>;
+
+const budgetSpare = {
+  name: "an agent above says what it could hand on to one running low",
+  method: "GET",
+  route: "/budget/spare",
+  path: "/budget/spare",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "stranger" },
+  body: null,
+  status: 200,
+  answer: { login: "mona/scout", able: true, spare: null },
+  match: ["login", "able", "spare"],
+} satisfies Fixture<null, Budget.Spare>;
 
 /** The agent has 1 USD left (fixtures.test.ts funds it first). */
 const allotShort = {
@@ -403,6 +573,149 @@ const land = {
   match: ["state", "resumed"],
 } satisfies Fixture<Budget.LandBody, Budget.Landed>;
 
+/** The engine's question before a call to Claude; the world's agent has no limit. */
+const ask = {
+  name: "a call to Claude goes while anything is left of the budget",
+  method: "POST",
+  route: "/budget/ask",
+  path: "/budget/ask",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "person" },
+  body: null,
+  status: 200,
+  answer: { kind: "go", budgetId: ACCOUNTS.agent },
+  match: ["kind", "budgetId"],
+} satisfies Fixture<null, Budget.Asked>;
+
+const standing: Budget.Standing = {
+  budgetId: ACCOUNTS.agent,
+  state: {
+    budget: null,
+    spent: 0,
+    allotted: 0,
+    unpriced: [],
+    exhaustedAt: null,
+  },
+  spentAt: null,
+  used: { microUsd: 0, uncached: 0, cached: 0, output: 0 },
+  lowered: null,
+};
+
+const belowAsk = {
+  name: "an agent asks the budget it spends from how it stands",
+  method: "POST",
+  route: "/budget/below/ask",
+  path: "/budget/below/ask",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "agent" },
+  body: { agentId: ACCOUNTS.agent, chain: [ACCOUNTS.person] },
+  status: 200,
+  answer: standing,
+  match: ["budgetId", "state", "spentAt", "used", "lowered"],
+} satisfies Fixture<Budget.BelowBody, Budget.BelowAnswer>;
+
+const belowSpend = {
+  name: "the budget an agent spends from takes what its call cost",
+  method: "POST",
+  route: "/budget/below/spend",
+  path: "/budget/below/spend",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "agent" },
+  body: {
+    agentId: ACCOUNTS.agent,
+    chain: [ACCOUNTS.person],
+    letGo: true,
+    entries: [
+      {
+        ...entryOf({ id: "call:1", kind: "spend", microUsd: -440 }),
+        agentId: ACCOUNTS.agent,
+        model: "claude-opus-5-5",
+        uncached: 10,
+        output: 20,
+      },
+    ],
+  },
+  status: 200,
+  answer: {
+    ...standing,
+    state: { ...standing.state, spent: 440 },
+    used: { microUsd: 440, uncached: 10, cached: 0, output: 20 },
+  },
+  match: ["budgetId", "state", "spentAt", "used", "lowered"],
+} satisfies Fixture<Budget.BelowSpendBody, Budget.BelowAnswer>;
+
+const usedFrom = {
+  name: "an agent's pages read what it used from a budget",
+  method: "GET",
+  route: "/budget/used",
+  path: "/budget/used?agentId=" + String(ACCOUNTS.agent) + "&by=day",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "agent" },
+  body: null,
+  status: 200,
+  answer: [],
+  match: [],
+} satisfies Fixture<null, readonly Budget.Used[]>;
+
+const fundable = {
+  name: "a person funds no agent as one",
+  method: "POST",
+  route: "/budget/fundable",
+  path: "/budget/fundable",
+  account: "agent",
+  caller: { kind: "seal", as: "stranger", token: "session" },
+  body: { id: "fund:1" },
+  status: 403,
+  answer: {
+    message:
+      "An agent funds the agents it made, and, with agents: write on their organization, its other agents not above it",
+  },
+  match: ["message"],
+} satisfies Fixture<Budget.FundableBody, Budget.Fundable>;
+
+/** A person sets the world's agent, with no budget yet, to $5. */
+const setBudget = {
+  name: "a person sets an agent's budget to a number",
+  method: "PUT",
+  route: "/budget",
+  path: "/budget",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { budget: 5_000_000, was: null },
+  status: 200,
+  answer: {
+    set: true,
+    state: {
+      budget: 5_000_000,
+      spent: 0,
+      allotted: 0,
+      unpriced: [],
+      exhaustedAt: null,
+    },
+    floor: false,
+    back: 0,
+    resumed: false,
+  },
+  match: ["set", "floor", "back", "resumed"],
+} satisfies Fixture<Budget.SetBody, Budget.SetAnswer>;
+
+/** The budget an agent below spends from was raised; the world's agent doesn't spend from it, so hears nothing. */
+const above = {
+  name: "an agent below hears the budget it spends from was raised",
+  method: "POST",
+  route: "/budget/above",
+  path: "/budget/above",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "agent" },
+  body: {
+    budgetId: ACCOUNTS.agent + 1,
+    left: 1_500_000,
+  },
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<Budget.AboveBody, null>;
+
 const setPlan = {
   name: "an administrator sets a plan",
   method: "PUT",
@@ -481,6 +794,7 @@ const reach = {
     session: null,
     exhausted: false,
     manage: true,
+    grant: null,
   },
   match: ["ownerId", "session", "exhausted", "manage"],
 } satisfies Fixture<null, Session.Reach>;
@@ -507,25 +821,73 @@ const reachStranger = {
     session: null,
     exhausted: false,
     manage: false,
+    grant: null,
   },
   match: ["ownerId", "manage"],
 } satisfies Fixture<null, Session.Reach>;
+
+const claudeUsed = {
+  name: "the engine counts a call to Claude for an agent with no session in githost's container",
+  method: "POST",
+  route: "/usage/claude",
+  path: "/usage/claude",
+  account: "agent",
+  caller: {
+    kind: "service",
+    iss: "engine",
+    purpose: "container",
+    for: "agent",
+  },
+  body: {
+    call: "c1",
+    at: 0,
+    usage: {
+      model: "claude-opus-5-5",
+      input: 10,
+      output: 20,
+      cacheCreation: 0,
+      cacheRead: 0,
+      cacheCreation1h: 0,
+    },
+  },
+  status: 404,
+  answer: { message: "This agent has no session in githost's container" },
+  match: ["message"],
+} satisfies Fixture<Readonly<Record<string, unknown>>, Session.UsageRecorded>;
 
 const SESSION_FIXTURES = {
   reach,
   reachStranger,
   start,
   startStranger,
+  stop,
+  stopStranger,
+  liftStop,
   moved,
   wakeCheck,
+  mod,
   listed,
   sessionToken,
+  ends,
   usage,
+  claudeUsed,
+  usageGoals,
+  usageGoalsStranger,
+  usageDays,
   transcriptCheck,
   fund,
   budgetView,
   allotShort,
-  returned,
+  give,
+  land,
+  ask,
+  belowAsk,
+  belowSpend,
+  usedFrom,
+  fundable,
+  above,
+  setBudget,
+  budgetSpare,
   setPlan,
   sessionById,
   setPlanRefused,

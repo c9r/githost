@@ -2,7 +2,12 @@
 // lib/restore.ts reads the first two from it as it always has.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keptName, keptTip, RESTORE_WINDOW_DAYS, seqOf } from "../src/lib/restore.ts";
+import {
+  keptName,
+  keptTip,
+  RESTORE_WINDOW_DAYS,
+  seqOf,
+} from "../src/lib/restore.ts";
 
 const at = Date.UTC(2026, 11, 15, 4, 5, 6);
 const kept = {

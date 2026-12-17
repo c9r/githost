@@ -13,6 +13,15 @@
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["scripts", "tests", "plugins", "brand", "config", "apps/*/resources.ts"],
+  "include": [
+    "scripts",
+    "tests",
+    "plugins",
+    "brand",
+    "config",
+    "apps/*/resources.ts",
+    "crates/githostd/tests",
+    "crates/githostd/browsers"
+  ],
   "exclude": ["tests/ui"]
 }

@@ -12,6 +12,9 @@
 
 interface Env {
   readonly VERIFIED: string;
+  /** ada's session a token opened, and what it verifies as. */
+  readonly TOKEN_SESSION: string;
+  readonly VERIFIED_BY_TOKEN: string;
   readonly SIGN_IN: string;
   readonly TOKEN: string;
   readonly OPENED: string;
@@ -19,10 +22,16 @@ interface Env {
   readonly RUNNER: string;
   readonly AGENTS: string;
   readonly VERIFIED_AGENT: string;
+  /** a104's: past its limit, no seal. */
+  readonly VERIFIED_LIMITED: string;
   readonly TOKENS: string;
+  /** Ada's web session's text: what makes her a full-access token. */
+  readonly SESSION: string;
   readonly SESSIONS: string;
 }
 
+/** ada/old-scribe, retired (test/mock/repo-worker.ts has its directory row). */
+const OLD_SCRIBE = 2 ** 40 + 40;
 const json = (body: string): Response =>
   new Response(body, { headers: { "content-type": "application/json" } });
 
@@ -44,7 +53,12 @@ export class AccountDomain {
       return json(
         this.name === `a${2 ** 40 + 1}`
           ? this.env.VERIFIED_AGENT
-          : this.env.VERIFIED,
+          : this.name === "a104"
+            ? this.env.VERIFIED_LIMITED
+            : request.headers.get("authorization") ===
+                `Bearer ${this.env.TOKEN_SESSION}`
+              ? this.env.VERIFIED_BY_TOKEN
+              : this.env.VERIFIED,
       );
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
@@ -215,6 +229,10 @@ async function runnerRoutes(
     ...record(JSON.parse(at.env.RUNNER)),
     ...(at.name === "a1" ? { id: "r2", name: "rack" } : {}),
   };
+  // Where agents run asks for the Claude key beside the runners: none given yet, and this
+  // instance runs containers, so the page offers to take one.
+  if (method === "GET" && path === "/claude-key")
+    return json(JSON.stringify({ key: null, containers: true, tokens: false }));
   if (method === "GET" && path === "/runners")
     return json(JSON.stringify({ runners: [mine] }));
   if (method === "POST" && path === "/runners") {
@@ -259,6 +277,21 @@ async function tokenRoutes(
   request: Request,
 ): Promise<Response | undefined> {
   if (path !== "/tokens" && !path.startsWith("/tokens/")) return undefined;
+  // Her agents whose tokens end soon, and carrying on the ones she picks; or one, at its own Account.
+  if (path === "/tokens/ending" && at.name === "a101") {
+    if (method === "GET")
+      return json(
+        JSON.stringify({ agents: endingAt(Date.now()), more: false }),
+      );
+    const b = record(await request.json());
+    return Array.isArray(b.agents) &&
+      b.agents.length > 0 &&
+      Number(b.expiresAt) > Date.now()
+      ? new Response(null, { status: 202 })
+      : refused(422, "invalid", "Expected agents and a later end");
+  }
+  if (method === "PUT" && path === "/tokens/end")
+    return json(JSON.stringify(await request.json()));
   const fixture = record(JSON.parse(at.env.TOKENS));
   const list = record(record(fixture.lists)[at.name]);
   if (Object.keys(list).length === 0)
@@ -275,6 +308,37 @@ async function tokenRoutes(
       { status: 201, headers: { "content-type": "application/json" } },
     );
   }
+  // A person's full-access token: only on their session's own text, never a seal or a token.
+  if (method === "POST" && path === "/tokens/full") {
+    if (request.headers.get("authorization") !== `Bearer ${at.env.SESSION}`)
+      return refused(403, "forbidden", "Not a signed-in session");
+    const b = record(await request.json());
+    return new Response(
+      JSON.stringify({
+        token: "ghp_fullonce",
+        view: {
+          ...record(record(fixture.created).view),
+          name: b.name,
+          full: true,
+          tokenId: "t10",
+        },
+      }),
+      { status: 201, headers: { "content-type": "application/json" } },
+    );
+  }
+  // The agents "enroll" made: scout (the org's), and old-bot, revoked since. The others', none.
+  if (method === "GET" && /^\/tokens\/[^/]+\/agents$/.test(path))
+    return json(
+      JSON.stringify({
+        agents: path.startsWith("/tokens/t3/")
+          ? [2, 3].map((n) => ({
+              agentId: 2 ** 40 + n,
+              at: Date.UTC(2026, 11, 2),
+            }))
+          : [],
+        next: null,
+      }),
+    );
   if (method === "DELETE" && path.startsWith("/tokens/"))
     return new Response(null, { status: 204 });
   return undefined;
@@ -319,8 +383,22 @@ async function agentRoutes(
     // ada's own (the Account itself), or the acceptance org's, which she owns.
     if (path === "/agents" || path.startsWith("/agents/"))
       if (at.name !== "a101" && at.name !== "a1") return forbidden();
+    // The tree (?tree=1), or below one agent (?under=): a cursor it didn't give is 400.
+    const asked = new URL(request.url).searchParams;
+    if (method === "GET" && path === "/agents" && asked.has("tree"))
+      return asked.get("after") !== null
+        ? refused(400, "invalid", "after: not a cursor")
+        : json(
+            JSON.stringify(
+              record(fixture.trees)[
+                asked.has("under")
+                  ? `${at.name}:${asked.get("under") ?? ""}`
+                  : at.name
+              ] ?? { agents: [], next: null },
+            ),
+          );
     // The agents one of them made (?creator=), for its Revoke confirm.
-    const creator = new URL(request.url).searchParams.get("creator");
+    const creator = asked.get("creator");
     if (method === "GET" && path === "/agents" && creator !== null)
       return json(
         JSON.stringify(
@@ -424,6 +502,55 @@ const PUBLIC: Record<string, ReturnType<typeof view>> = {
       revokedAt: Date.UTC(2026, 10, 20),
     },
   ),
+  [`a${String(2 ** 40 + 9)}`]: view(
+    2 ** 40 + 9,
+    "ada/x-sync",
+    "Bot",
+    "x-sync",
+    {
+      ownerId: 101,
+    },
+  ),
+  // Retired: auth still answers its reads (its tree says who retired it).
+  [`a${String(OLD_SCRIBE)}`]: view(
+    OLD_SCRIBE,
+    "ada/old-scribe",
+    "Bot",
+    "old-scribe",
+    {
+      ownerId: 101,
+    },
+  ),
+};
+
+/**
+ * ada's agents whose tokens end soon, as auth's GET /tokens/ending lists them: one that ended
+ * yesterday; then, in three days, one made with a token since revoked, one never used, two that start
+ * ticked, and one whose organization she doesn't own. Made at each call: a Worker has no clock before.
+ */
+const endingAt = (now: number) => {
+  const one = (agentId: number, login: string) => ({
+    agentId,
+    login,
+    endsAt: now + 3 * 86_400_000,
+    madeAt: Date.UTC(2026, 11, 1),
+    usedAt: now - 3_600_000,
+    until: null,
+    refused: null,
+    madeWith: null,
+  });
+  return [
+    { ...one(2 ** 40 + 9, "ada/x-sync"), endsAt: now - 86_400_000 },
+    { ...one(2 ** 40 + 11, "ada/y-sync"), madeWith: "revoked" },
+    { ...one(2 ** 40 + 12, "ada/z-sync"), usedAt: null },
+    one(2 ** 40 + 2, "acceptance/scout"),
+    one(2 ** 40 + 1, "ada/builder-1"),
+    one(2 ** 40 + 13, "elsewhere/bot"),
+    // More that start ticked than show before the rest fold away.
+    ...[1, 2, 3, 4, 5].map((n) =>
+      one(2 ** 40 + 20 + n, "ada/worker-" + String(n)),
+    ),
+  ];
 };
 
 /** The acceptance org's profile, as anyone reads it (auth's public view). */
@@ -504,6 +631,24 @@ export default {
       return json(JSON.stringify(IDENTITIES));
     if (request.method === "GET" && path === "/service/signin/settings")
       return json(JSON.stringify(SETTINGS));
+    // An administrator's one-time sign-in link: grace's is made; nobody else is there.
+    if (request.method === "POST" && path === "/service/signin/links") {
+      const { login, hours } = (await request.json()) as {
+        login: string;
+        hours: number;
+      };
+      if (login !== "grace") return refused(404, "not-found", "No such person");
+      return new Response(
+        JSON.stringify({
+          login,
+          url: "https://githost.example/signin/link?code=onceonly",
+          expiresAt: new Date(Date.now() + hours * 3_600_000).toISOString(),
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (request.method === "DELETE" && path === "/service/signin/links/grace")
+      return new Response(null, { status: 204 });
     if (request.method === "PUT" && path === "/service/signin/instance")
       return json(await request.text());
     // A new organization (/organizations/new): lab is made (120), taken is taken, settings reserved.
@@ -516,7 +661,7 @@ export default {
         return refused(
           422,
           "invalid",
-          "login: letters, digits, '.', '_' and '-', at most 39, starting with a letter or digit: \"settings\" is reserved",
+          'login: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit: "settings" is reserved',
         );
       return new Response(
         JSON.stringify({ accountId: 120, login: body.login }),
@@ -539,6 +684,9 @@ export default {
   },
 };
 
+/** Agents someone stopped (PUT /stop), by account id, with when: until DELETE /stop lifts it. */
+const stops = new Map<number, number>();
+
 /** An agent's sessions, transcripts and budget (SESSIONS, by its Account): builder-1's and scout's. */
 function sessionRoutes(
   at: AccountDomain,
@@ -553,17 +701,38 @@ function sessionRoutes(
   ) {
     const accountId = Number(at.name.slice(1));
     const ownerId = accountId === 2 ** 40 + 2 ? 1 : 101;
+    // ada's old-scribe, which builder-1 made: ada retired it, and $3.25 went back to builder-1.
+    const scribe = accountId === OLD_SCRIBE;
     return json(
       JSON.stringify({
         accountId,
-        creatorId: 101,
-        chain: [101],
+        creatorId: scribe ? 2 ** 40 + 1 : 101,
+        chain: scribe ? [2 ** 40 + 1, 101] : [101],
         ownerId,
-        retiredAt: null,
+        retired: scribe
+          ? { at: Date.now() - 30 * 3_600_000, by: "ada", returned: 3_250_000 }
+          : null,
         cascade: null,
-        stopped: null,
+        stopped: stops.has(accountId)
+          ? { reason: "stopped", at: stops.get(accountId), by: "ada" }
+          : null,
       }),
     );
+  }
+  // Stop it, and lift its stop: ada may, for her agents.
+  if (Number(at.name.slice(1)) >= 2 ** 40 && path === "/stop") {
+    const accountId = Number(at.name.slice(1));
+    if (method === "PUT") {
+      const when = stops.get(accountId) ?? Date.now();
+      stops.set(accountId, when);
+      return json(
+        JSON.stringify({ stopped: { at: when, by: "ada" }, session: null }),
+      );
+    }
+    if (method === "DELETE") {
+      stops.delete(accountId);
+      return new Response(null, { status: 204 });
+    }
   }
   const fixture = record(record(JSON.parse(at.env.SESSIONS))[at.name]);
   if (Object.keys(fixture).length === 0) return undefined;
@@ -577,6 +746,7 @@ function sessionRoutes(
           (a, b) => Number(record(b).startedAt) - Number(record(a).startedAt),
         ),
         next: null,
+        prunedBefore: null,
       }),
     );
   if (method === "GET" && path.startsWith("/session/")) {
@@ -602,5 +772,21 @@ function sessionRoutes(
   }
   if (method === "GET" && path === "/budget")
     return json(JSON.stringify(fixture.budget));
+  if (method === "GET" && path === "/usage/goals")
+    return json(
+      JSON.stringify({
+        goals: [
+          {
+            goal: "acceptance/atlas#3",
+            microUsd: 1_250_000,
+            firstAt: 1_765_000_000_000,
+            lastAt: 1_765_000_600_000,
+          },
+        ],
+        others: 0,
+        notSaid: 300_000,
+        total: 1_550_000,
+      }),
+    );
   return undefined;
 }

@@ -372,6 +372,22 @@ function markMerge(sql: SqlStorage, accountId: number, now: number): boolean {
   );
 }
 
+/** A new session's days, before its first append: 0 for none (nothing is taken), null never kept as a row. */
+function insertKept(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  keepDays: number,
+): void {
+  sql.exec(
+    "INSERT INTO Transcript (" +
+      COLUMNS +
+      ") VALUES (?, ?, 0, 0, 0, NULL, ?, 0)",
+    ref.accountId,
+    ref.session,
+    keepDays,
+  );
+}
+
 /** The transcript/merge message runs: its mark clears first. */
 function clearMerge(sql: SqlStorage, accountId: number): void {
   sql
@@ -382,8 +398,12 @@ function clearMerge(sql: SqlStorage, accountId: number): void {
     .toArray();
 }
 
+/**
+ * When a transcript's days pass. One that keeps none (0) holds no bytes, and its row is what refuses
+ * a late append (taken for a day after the end): it stays the default's days, as any other.
+ */
 const EXPIRES =
-  "s.endedAt + coalesce(t.keepDays, " +
+  "s.endedAt + coalesce(nullif(t.keepDays, 0), " +
   String(Transcript.TRANSCRIPT_DAYS) +
   ") * " +
   String(Transcript.DAY_MS);
@@ -507,6 +527,7 @@ function deleteRetention(sql: SqlStorage, accountId: number): void {
 export {
   transcriptMigrations as migrations,
   appendPart,
+  insertKept,
   clearMerge,
   markMerge,
   selectMergeDue,

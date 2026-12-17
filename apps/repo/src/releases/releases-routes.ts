@@ -6,6 +6,8 @@
 // Bounds: each object route makes at most can()'s one Tenant call. The upload is 3 calls (the
 // object's reserve, R2's put, the object's complete); the download 2 (the object, R2's get).
 import {
+  anonymous,
+  job,
   FRONTS,
   principal,
   service,
@@ -18,41 +20,48 @@ const COLLAB = service(FRONTS, "collab");
 /** RepoService calling its own object on the caller's behalf: S(repo, "assets"). */
 const ASSETS = service(["repo"], "assets");
 
-const callers = [principal, COLLAB];
+const callers = [principal, job, COLLAB];
+
+/**
+ * Who may ask a read: anyone, signed out too (as issues' reads), since web calls on the viewer's own
+ * seal and a stranger has none. can() still decides: a private repository's reads 404 to them, and
+ * drafts show only to writers.
+ */
+const readers = [anonymous, principal, job, COLLAB];
 
 const RELEASES_ROUTES: readonly Route[] = [
   {
     aspect: "releases",
     method: "GET",
     path: "/releases",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
-      "`?before=<releaseId>&limit=<1..100>` (30 when absent): releases newest first by id, {items: Release.Val[], next}, `next` the last id when the page is full. Drafts only to a caller with contents:write (contents:read).",
+      "`?before=<releaseId>&limit=<1..100>` (30 when absent): releases newest first by id, {items: Release.Val[], next, latest}, `next` the last id when the page is full, `latest` the latest release's id, on this page or not. Drafts only to a caller with contents:write (contents:read).",
   },
   {
     aspect: "releases",
     method: "POST",
     path: "/releases",
     accepts: callers,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Release.Create → 201 Release.Val (contents:write). The tag is created at `target` (a branch, or a branch's 40-hex tip; the default branch when absent) when it doesn't exist and the release isn't a draft. 422 a bad tag or target, or `already_exists` for a tag with a release.",
+      "Release.Create → 201 Release.Val (contents:write). The tag is created at `target` (a branch, a tag or a commit's 40-hex id, one the engine's read more when no branch is at it; the default branch when absent) when it doesn't exist and the release isn't a draft. 422 a bad tag or target, or `already_exists` for a tag with a release.",
   },
   {
     aspect: "releases",
     method: "GET",
     path: "/releases/latest",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
-      "The newest published release that isn't a draft or a prerelease (contents:read). 404 when there's none.",
+      "The latest release: the newest published that isn't a draft or a prerelease, or as `makeLatest` said (contents:read). 404 when there's none.",
   },
   {
     aspect: "releases",
     method: "GET",
     path: "/releases/tags",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "The published releases of up to 100 tags, ?tag= repeated (contents:read): {items: OfTag[]}, drafts never. 422 past 100.",
@@ -61,7 +70,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     aspect: "releases",
     method: "GET",
     path: "/releases/tags/:tag",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "The release of a tag, the tag one encoded segment (contents:read). 404 when there's none, or it's a draft and the caller may not write.",
@@ -70,7 +79,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     aspect: "releases",
     method: "GET",
     path: "/releases/:releaseId(\\d+)",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "A release (contents:read). 404 when there's none, or it's a draft and the caller may not write.",
@@ -80,7 +89,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/releases/:releaseId(\\d+)",
     accepts: callers,
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "Release.Patch → Release.Val (contents:write). Publishing a draft sets publishedAt and creates its tag if it must; a new tag too. 422 as for POST.",
   },
@@ -97,7 +106,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     aspect: "releases",
     method: "GET",
     path: "/releases/:releaseId(\\d+)/assets",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "The release's uploaded assets, by id, at most 100: AssetVal[] (contents:read; a draft's, contents:write).",
@@ -115,7 +124,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     aspect: "releases",
     method: "GET",
     path: "/releases/assets/:assetId(\\d+)",
-    accepts: callers,
+    accepts: readers,
     subrequests: 1,
     summary:
       "An asset (contents:read; an uploading one or a draft's, contents:write).",

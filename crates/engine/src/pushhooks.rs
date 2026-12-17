@@ -209,13 +209,18 @@ pub fn wants(commands: &[(String, String, String)], head: Option<(&str, ObjectId
 
 /// The change lists for `wants`, under `spec`'s matchers.
 pub fn changes(db: impl Db, spec: &Spec, wants: Vec<Want>) -> Vec<RefChanges> {
+    walk(db, spec, wants).0
+}
+
+/// [`changes`], and the trees it read.
+fn walk(db: impl Db, spec: &Spec, wants: Vec<Want>) -> (Vec<RefChanges>, usize) {
     // Slot 0: register.ts's matchers, shared; slot 1 + i: built-in i's own.
     let globs = (0..=spec.m.len()).map(|_| Budget::new(GLOB_STEPS)).collect();
     let mut st = State { budget: BUDGET, glob: globs, paths: 0, text: 0 };
     let all: Vec<u16> = (0..spec.m.len() as u16).collect();
     let mut out = Vec::new();
     for w in wants {
-        let mut walk = Walk { db, spec, st: &mut st, out: Vec::new(), added: HashMap::new(), cut: Vec::new() };
+        let mut walk = Walk { db, spec, st: &mut st, out: Vec::new(), added: HashMap::new(), gone: 0, cut: Vec::new() };
         let ok = (|| -> Option<()> {
             let new = walk.root(w.new)?;
             let old = match w.old {
@@ -238,7 +243,7 @@ pub fn changes(db: impl Db, spec: &Spec, wants: Vec<Want>) -> Vec<RefChanges> {
             out.push(RefChanges { name: w.name, changes: list, cut });
         }
     }
-    out
+    (out, BUDGET - st.budget)
 }
 
 struct State {
@@ -261,6 +266,8 @@ struct Walk<'a, D> {
     /// Every file this ref adds, matched or not (blob → path): a deletion of the same blob is a
     /// rename. At most PATHS * 4 remembered.
     added: HashMap<ObjectId, String>,
+    /// Deletions no matcher covers, kept aside for renames: at most PATHS * 4, as `added`.
+    gone: usize,
     cut: Vec<u16>,
 }
 
@@ -281,14 +288,29 @@ impl<D: Db> Walk<'_, D> {
         Some(t.entries.iter().map(|e| (e.filename.to_owned(), e.mode, e.oid.to_owned())).collect())
     }
 
-    /// Whether any matcher could cover a path under directory `dir` (its literal prefix agrees).
+    /// Whether matcher `i` can still learn anything from the walk: every one before the cap, and
+    /// past it only one not yet cut (the walk past the cap only finds which matchers lost paths).
+    fn live(&self, i: usize) -> bool {
+        self.st.paths < PATHS || !self.cut.contains(&(i as u16))
+    }
+
+    /// Past the cap with every matcher cut: nothing left to find, so the walk stops. Past its own
+    /// cap a walk is otherwise work that grows with the push (2,985 deletions took 32 s).
+    fn done(&self) -> bool {
+        self.st.paths >= PATHS && (0..self.spec.m.len()).all(|i| !self.live(i))
+    }
+
+    /// Whether a live matcher could cover a path under directory `dir` (its literal prefix agrees).
     fn could_match(&self, dir: &str) -> bool {
-        self.spec.m.iter().any(|m| m.p.is_empty() || m.p.iter().any(|g| prefix_agrees(g, dir)))
+        self.spec.m.iter().enumerate().any(|(i, m)| self.live(i) && (m.p.is_empty() || m.p.iter().any(|g| prefix_agrees(g, dir))))
     }
 
     fn matchers(&mut self, path: &str) -> Vec<u16> {
         let mut out = Vec::new();
         for (i, m) in self.spec.m.iter().enumerate() {
+            if !self.live(i) {
+                continue;
+            }
             let b = &mut self.st.glob[slot(self.spec, i)];
             if m.p.is_empty() || m.p.iter().any(|g| glob(g.trim_start_matches('/'), path, b)) {
                 out.push(i as u16);
@@ -299,14 +321,19 @@ impl<D: Db> Walk<'_, D> {
 
     fn file(&mut self, path: &BString, status: &'static str, old: Option<ObjectId>, new: Option<ObjectId>) {
         let p = path.to_str_lossy().into_owned();
-        if let (Some(n), None) = (new, old) {
-            if self.added.len() < PATHS * 4 {
+        if let (Some(n), None) = (new, old)
+            && self.added.len() < PATHS * 4 {
                 self.added.insert(n, p.clone());
             }
-        }
         let m = self.matchers(&p);
         if m.is_empty() && status != "D" {
             return;
+        }
+        if m.is_empty() {
+            if self.gone >= PATHS * 4 {
+                return;
+            }
+            self.gone += 1;
         }
         if !m.is_empty() && self.st.paths >= PATHS {
             self.cut.extend(m);
@@ -335,6 +362,9 @@ impl<D: Db> Walk<'_, D> {
         names.dedup();
         let find = |t: &[Entry], name: &BString| t.iter().find(|e| &e.0 == name).map(|e| (e.1, e.2));
         for name in names {
+            if self.done() {
+                return Some(());
+            }
             let (oe, ne) = (find(&o, name), find(&n, name));
             if oe == ne {
                 continue;
@@ -379,11 +409,10 @@ fn prefix_agrees(g: &str, dir: &str) -> bool {
 fn renames(list: Vec<Change>, added: &HashMap<ObjectId, String>) -> Vec<Change> {
     let mut gone: HashMap<String, Change> = HashMap::new();
     for c in &list {
-        if c.status == "D" {
-            if let Some(id) = &c.old_oid {
+        if c.status == "D"
+            && let Some(id) = &c.old_oid {
                 gone.entry(id.clone()).or_insert_with(|| c.clone());
             }
-        }
     }
     let mut taken = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -435,10 +464,12 @@ fn gone_to_matched(out: &[Change], id: &str) -> bool {
     out.iter().any(|c| c.status == "R" && c.old_oid.as_deref() == Some(id))
 }
 
-/// Fill in the old and new text of the changes a content matcher covers, deletions and
-/// modifications first, in path order, within SIDE and the push's TOTAL.
+/// Fill in the old and new text of the changes a content matcher covers, modifications first, in
+/// path order, within SIDE and the push's TOTAL. A deletion's text is never read: what a hook
+/// judges is what the push leaves, and a push deleting thousands of files would otherwise read
+/// every one of them up to TOTAL.
 fn content(db: impl Db, spec: &Spec, list: &mut [Change], st: &mut State) {
-    let wants = |c: &Change| c.m.iter().any(|&i| spec.m.get(i as usize).is_some_and(|m| m.c));
+    let wants = |c: &Change| c.status != "D" && c.m.iter().any(|&i| spec.m.get(i as usize).is_some_and(|m| m.c));
     let mut order: Vec<usize> = (0..list.len()).filter(|&i| wants(&list[i])).collect();
     order.sort_by_key(|&i| (list[i].status == "A", list[i].path.clone()));
     for i in order {
@@ -624,6 +655,43 @@ mod tests {
         assert_eq!(got[0].changes.len(), PATHS);
         assert_eq!(got[0].changes[0].path, "a");
         assert_eq!(got[0].cut, [0, 3], "d/** and x lost paths (walked after the cap); a was reported; e/** had none");
+    }
+
+    #[test]
+    fn a_push_past_the_cap_stops_walking_and_reads_no_deleted_text() {
+        // githost/program's noHomePaths (`**`, content, partial) against a push deleting 2,985
+        // files walked every directory past the 1,000-path cap and read each deletion's text.
+        const DIRS: usize = 100;
+        let r = Repo::new("pushhooks-deletions");
+        for d in 0..DIRS {
+            for f in 0..20 {
+                r.write(&format!("d{d:03}/f{f:02}"), &format!("{d} {f}\n"));
+            }
+        }
+        let base = r.commit("keep", "0", "base");
+        r.git(&["rm", "-rq", "."]);
+        let gone = r.commit("keep", "1", "delete");
+        let live = gix::odb::at(r.dir.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
+        let reads = |s: &Spec| {
+            let want = vec![Want { name: "refs/heads/main".into(), old: Some(base), new: gone }];
+            walk(Both { live: &live, new: None }, s, want)
+        };
+        // Past the cap every matcher is cut: the walk stops at the next directory, not the last.
+        let (got, n) = reads(&spec(&[(&["**"], true)]));
+        assert_eq!(got[0].changes.len(), PATHS);
+        assert_eq!(got[0].cut, [0]);
+        assert!(got[0].changes.iter().all(|c| c.status == "D" && c.old.is_none() && c.omitted.is_none()), "no deletion's text is read");
+        // The two commits' root trees, then one tree per directory until the cap: 1,000 paths
+        // are 50 directories of 20, and the 51st holds the first path past it.
+        assert_eq!(n, 2 + PATHS / 20 + 1, "trees read");
+        // A matcher still uncut past the cap walks only where it could match: none of the d*.
+        let (got, n) = reads(&spec(&[(&["**"], false), (&["zz/**"], false)]));
+        assert_eq!(got[0].cut, [0], "zz/** saw nothing to lose");
+        assert_eq!(n, 2 + PATHS / 20 + 1, "trees read with a narrow matcher live");
+        // Deletions no matcher covers, kept for renames, are bounded as additions are.
+        let (got, n) = reads(&spec(&[(&["**/*.md"], false)]));
+        assert!(got.is_empty());
+        assert_eq!(n, 2 + DIRS, "a matcher with no literal prefix looks everywhere, within BUDGET");
     }
 
     #[test]

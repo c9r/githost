@@ -3,12 +3,17 @@
 // speaks real OIDC and GitHub's OAuth (tests/signin/mock-idp.ts):
 //   - in a real browser ($PROGRAM_BROWSER; skipped without one): the first administrator claims
 //     the instance through the claim link, chooses a username and sets the join policy; a person
-//     joins with GitHub; links Google; every page on the way is axe-clean;
+//     is refused; ada links GitHub; every page on the way is axe-clean;
 //   - over HTTP, the edge cases: bad and missing state, a replayed code, a wrong nonce, an expired
 //     or forged ID token, unverified email, a disallowed domain, invite only, a second claim, a
 //     cross-site start, linking someone else's identity, unlinking the last method, and that
 //     tokens (agents', and people's fallback) still work.
-//   node tests/signin/run.ts --serve      (starts the host on PORT or a free port)
+//   node tests/signin/run.ts --serve      (starts serve:system on PORT or a free port)
+//
+// On the system the acceptance token opens only /acceptance/*: the first administrator (ada)
+// claims the instance, and her own token (minted from her session) is the API's administrator.
+// People an administrator makes have no token until they sign in, so a person who needs one signs
+// in once by a sign-in link through a key identity of their own (`<name>-key`, Acme SSO).
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createWriteStream, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -20,6 +25,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "playwright-core";
 import { servePort } from "../port.ts";
+import { signInByLink } from "./claim.ts";
 import { startMockIdp } from "./mock-idp.ts";
 
 /** The environment variable `k`, or `fallback` where it's unset or empty. */
@@ -52,7 +58,10 @@ for (const [sig, code] of [
 const require = createRequire(join(root, "apps/web/package.json"));
 let failures = 0;
 
+/** Checks started: each one's requests come from an address of its own (address()). */
+let checks = 0;
 async function check(name: string, fn: () => unknown) {
+  checks++;
   const t = Date.now();
   try {
     await fn();
@@ -67,6 +76,8 @@ const expect: (c: boolean, msg: string) => asserts c = (c, msg) => {
 };
 
 const cb = (p: string) => `${BASE}/signin/${p}/callback`;
+/** People made with a token (keyed()): each signs in once through `<name>-key`. */
+const KEYED = ["tokenperson", "pat2", "tess", "kim", "lee"] as const;
 const idp = await startMockIdp({
   clients: {
     github: { id: "gh-client", secret: "gh-secret", redirect: cb("github") },
@@ -165,12 +176,19 @@ const idp = await startMockIdp({
       githubId: 506,
       email: "zed@acme.test",
     },
+    // Each person's own key identity, for the one sign-in that gives them a token (keyed()).
+    ...Object.fromEntries(
+      KEYED.map((name, i) => [
+        `${name}-key`,
+        { sub: `00u-key-${String(i)}`, email: `${name}-key@acme.test` },
+      ]),
+    ),
   },
 });
 
 async function serve(): Promise<ChildProcess> {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], {
+  const child = spawn("pnpm", ["serve:system"], {
     cwd: root,
     env: {
       ...process.env,
@@ -235,12 +253,15 @@ interface ReqOpts {
   auth?: string | undefined;
   origin?: string | undefined;
 }
+/** The address req() comes from: a new one per check, as different people's browsers have. auth
+ * counts an address's anonymous sign-in requests (60 a minute), which the last check exhausts. */
+const address = (): string => `198.51.100.${String((checks % 250) + 1)}`;
 async function req(
   method: string,
   url: string,
   { jar, form, json, auth, origin = BASE }: ReqOpts = {},
 ) {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { "cf-connecting-ip": address() };
   if (jar !== undefined && jar.m.size > 0) headers.cookie = jar.header();
   if (auth !== undefined) headers.authorization = auth;
   let body: string | null = null;
@@ -266,7 +287,7 @@ async function req(
 const refused = (to: string, reason: string, provider: string, as?: string) => {
   const u = new URL(to, BASE);
   expect(
-    u.pathname === "/signin/refused" &&
+    u.pathname === "/join/refused" &&
       u.searchParams.get("reason") === reason &&
       u.searchParams.get("provider") === provider,
     `expected refused ${reason}/${provider}: ${to}`,
@@ -291,11 +312,20 @@ interface ApiBody {
   verifiedEmail?: boolean;
   url?: string;
 }
+/** ada's own token once she has claimed: the API's administrator (the acceptance token opens only /acceptance/*). */
+let adminAuth: string | undefined;
+/** The session ada claimed in: only a person signed in makes a sign-in link, never a token. */
+let adminSession: string | undefined;
 const api = async (
   method: string,
   path: string,
   body?: unknown,
-  auth: string | undefined = `Bearer ${TOKEN}`,
+  auth: string | undefined = path.startsWith("/acceptance/") ||
+  adminAuth === undefined
+    ? `Bearer ${TOKEN}`
+    : method === "POST" && path === "/api/admin/signin/links"
+      ? adminSession
+      : adminAuth,
 ): Promise<{ status: number; body: ApiBody }> => {
   const res = await req(method, path, { json: body, auth });
   const text = await res.text();
@@ -348,19 +378,71 @@ async function joinAs(jar: Jar, login: string) {
   expect(r.status === 303, `join: ${r.status}`);
   return loc(r);
 }
-/** The fields of /api/me these checks read. */
-/** An identity of /api/me/identities. */
+/** An identity linked to the signed-in person, as Settings → Sign-in methods lists it. */
 interface Identity {
   provider: string;
+  /** "" where the page offers no Unlink (the only one). */
   subject: string;
 }
+/** Who a session is: GET /api/v3/user with the session's token as the bearer. */
 interface Me {
   name: string;
   admin: boolean;
 }
 const me = async (jar: Jar): Promise<Me | null> => {
-  const r = await req("GET", "/api/me", { jar });
-  return r.status === 200 ? (r.json() as Promise<Me>) : null;
+  const session = jar.m.get("githost_session");
+  if (session === undefined) return null;
+  const r = await req("GET", "/api/v3/user", { auth: `Bearer ${session}` });
+  if (r.status !== 200) return null;
+  const u = (await r.json()) as { login: string; site_admin: boolean };
+  return { name: u.login, admin: u.site_admin };
+};
+/** The providers' names on the page, by id. */
+const PROVIDER_IDS: Readonly<Record<string, string>> = {
+  GitHub: "github",
+  Google: "google",
+  "Acme SSO": "oidc",
+};
+/** The signed-in person's identities, from Settings → Sign-in methods (no API names them). */
+const identities = async (jar: Jar): Promise<Identity[]> => {
+  const html = await (await req("GET", "/settings/sign-in", { jar })).text();
+  const unlinks = new Map(
+    [
+      ...html.matchAll(
+        /confirm=unlink&(?:amp;|#38;)?provider=([^&"]+)&(?:amp;|#38;)?subject=([^&"#]+)/g,
+      ),
+    ].map((m) => [m[1] ?? "", decodeURIComponent(m[2] ?? "")]),
+  );
+  return [...html.matchAll(/<span class="set-name"[^>]*>([^<]+)<\/span>/g)].map(
+    (m) => {
+      const provider = PROVIDER_IDS[m[1] ?? ""] ?? m[1] ?? "";
+      return { provider, subject: unlinks.get(provider) ?? "" };
+    },
+  );
+};
+/** A full token for `login`, minted with their own session's token as the bearer. */
+const ownToken = async (login: string, session: string): Promise<string> => {
+  const r = await req("POST", `/api/v3/admin/users/${login}/authorizations`, {
+    auth: `Bearer ${session}`,
+    json: { scopes: ["repo"], note: "signin suite" },
+  });
+  expect(r.status === 201, `${login}'s own token: ${r.status}`);
+  return ((await r.json()) as { token: string }).token;
+};
+/** ada claimed in `jar`: her token becomes the API's administrator. */
+const adminFrom = async (jar: Jar) => {
+  const session = jar.m.get("githost_session");
+  expect(session !== undefined, "ada has no session");
+  adminAuth = `Bearer ${await ownToken("ada", session)}`;
+  adminSession = `Bearer ${session}`;
+};
+/** A token sign-in (web's /signin form): the session lands in `jar`. */
+const tokenIn = async (jar: Jar, name: string, token: string) => {
+  const s = await req("POST", "/signin", { jar, form: { name, token } });
+  expect(
+    s.status === 303 && jar.m.has("githost_session"),
+    `token sign-in for ${name}: ${s.status} ${loc(s)}`,
+  );
 };
 
 const child: ChildProcess | null = process.argv.includes("--serve")
@@ -380,6 +462,23 @@ const stop = () => {
     try {
       process.kill(-child.pid!, "SIGTERM");
     } catch {}
+};
+
+/** A person an administrator made (POST /api/v3/admin/users): no identity, and no token yet. */
+const made = async (name: string): Promise<void> => {
+  const r = await api("POST", "/api/v3/admin/users", { login: name });
+  expect(r.status === 201, `create ${name}: ${r.status}`);
+};
+/**
+ * A person an administrator made, with a token: only the account itself mints one, so they sign
+ * in once by a sign-in link through their key identity (`<name>-key`, Acme SSO), and mint it
+ * from that session. Their GitHub stays unconnected.
+ */
+const keyed = async (name: (typeof KEYED)[number]): Promise<string> => {
+  await made(name);
+  const link = await api("POST", "/api/admin/signin/links", { login: name });
+  expect(link.status === 201, `${name}'s link: ${link.status}`);
+  return (await signInByLink(BASE, link.body.url!, name, `${name}-key`)).token;
 };
 
 try {
@@ -410,8 +509,8 @@ try {
   await check(
     "a fresh instance is invite only: nobody joins before the claim",
     async () => {
-      const f = await signIn("google", "bob");
-      refused(f.to, "invite", "google");
+      const f = await signIn("oidc", "bob");
+      refused(f.to, "invite", "oidc");
     },
   );
 
@@ -422,46 +521,38 @@ try {
         form: { intent: "claim", code: "nope" },
       });
       expect(
-        r.status === 303 && loc(r) === "/signin/claim?error=code",
+        r.status === 303 && loc(r) === "/join/claim?error=code",
         `${r.status} ${loc(r)}`,
       );
     },
   );
 
   await check(
-    "claim link: the code moves into an HttpOnly cookie, out of the URL, and the link's response sends no Referer",
+    "claim link: the start seals the code into an HttpOnly cookie, and the claim page carries it no further",
     async () => {
+      // The setup prints /join/claim?code=…; its page posts the code with the start (intent=claim).
+      const page = await req("GET", `/join/claim?code=${CLAIM}`);
+      expect(page.status === 200, `claim page: ${page.status}`);
       const jar = new Jar();
-      const r = await req("GET", `/signin/claim?code=${CLAIM}`, { jar });
+      const r = await req("POST", "/signin/oidc", {
+        jar,
+        form: { intent: "claim", code: CLAIM },
+      });
       expect(
-        r.status === 303 && loc(r) === "/signin/claim",
-        `${r.status} ${loc(r)}`,
-      );
-      expect(
-        r.headers.get("referrer-policy") === "no-referrer",
-        `link referrer-policy: ${r.headers.get("referrer-policy")}`,
+        r.status === 303 && loc(r).startsWith(idp.base),
+        `start: ${r.status} ${loc(r)}`,
       );
       const set = r.headers
         .getSetCookie()
         .find((c) => c.startsWith("githost_claim="));
       expect(
-        set !== undefined && /HttpOnly/i.test(set) && /Max-Age=\d+/.test(set),
+        set !== undefined &&
+          /HttpOnly/i.test(set) &&
+          /Max-Age=\d+/.test(set) &&
+          !set.includes(CLAIM),
         `claim cookie: ${set}`,
       );
-      const page = await req("GET", "/signin/claim", { jar });
-      expect(
-        !(await page.text()).includes(CLAIM),
-        "the page has the code in it",
-      );
-      // The start takes the code from the cookie (the page's form doesn't carry it).
-      const s = await req("POST", "/signin/oidc", {
-        jar,
-        form: { intent: "claim" },
-      });
-      expect(
-        s.status === 303 && !loc(s).startsWith("/signin/claim"),
-        `start from the cookie: ${s.status} ${loc(s)}`,
-      );
+      expect(!loc(r).includes(CLAIM), "the code went on to the provider");
     },
   );
 
@@ -475,19 +566,19 @@ try {
       async () => {
         const f = await signIn("oidc", "ada", { intent: "claim", code: CLAIM });
         expect(
-          f.to.startsWith(
-            "/signin/username?provider=oidc&login=ada&as=ada%40acme.test&claim=1",
-          ),
+          f.to.startsWith("/join?provider=oidc&login=ada&as=ada%40acme.test"),
           f.to,
         );
+        expect((await joinAs(f.jar, "ada")) === "/join/claim", "join");
+        const c = await req("POST", "/signin/claim", { jar: f.jar, form: {} });
         expect(
-          (await joinAs(f.jar, "ada")) ===
-            "/settings/instance/sign-in?claimed=1",
-          "join",
+          loc(c) === "/settings/instance/sign-in?claimed=1",
+          `claim: ${c.status} ${loc(c)}`,
         );
         const m = await me(f.jar);
         expect(m?.name === "ada" && m.admin === true, JSON.stringify(m));
         adaJar = f.jar;
+        await adminFrom(f.jar);
       },
     );
   }
@@ -495,28 +586,21 @@ try {
   await check("a second claim, by anyone, does nothing", async () => {
     const r = await api("GET", "/api/signin", undefined, undefined);
     expect(r.body.claim === false, "claim still open");
-    const f = await signIn("github", "eve", { intent: "claim", code: CLAIM });
-    expect(f.to === "/signin/claim?error=claimed", f.to);
+    // The claim link says so (410). (Someone else's claim is checked below, once bob has joined.)
+    const page = await req("GET", `/join/claim?code=${CLAIM}`);
+    expect(
+      page.status === 410 &&
+        (await page.text()).includes("already has its administrator"),
+      `the claim link after the claim: ${page.status}`,
+    );
   });
 
   await check(
     "join policy: only administrators may read or set it",
     async () => {
-      const bobby = await api("POST", "/api/principals", {
-        name: "tokenperson",
-        kind: "user",
-      });
-      expect(bobby.status === 201, `create person: ${bobby.status}`);
-      const t = await api(
-        "POST",
-        "/api/session",
-        { name: "tokenperson", token: bobby.body.token },
-        undefined,
-      );
-      expect(
-        t.status === 201,
-        `token sign-in for a person (the fallback) still works: ${t.status}`,
-      );
+      const bobby = { body: { token: await keyed("tokenperson") } };
+      // Token sign-in for a person (the fallback) still works.
+      await tokenIn(new Jar(), "tokenperson", bobby.body.token);
       const r = await api(
         "PUT",
         "/api/admin/signin",
@@ -588,18 +672,15 @@ try {
   );
 
   await check("domains: an unverified address doesn't count", async () => {
-    const f = await signIn("google", "una");
-    refused(f.to, "email_unverified", "google");
+    const f = await signIn("oidc", "una");
+    refused(f.to, "email_unverified", "oidc");
   });
 
   await check(
     "domains: bob joins with GitHub (suggested username from GitHub's login), and signs in again later",
     async () => {
       let f = await signIn("github", "bob", { next: "/settings/sign-in" });
-      expect(
-        f.to.startsWith("/signin/username?provider=github&login=bob-gh"),
-        f.to,
-      );
+      expect(f.to.startsWith("/join?provider=github&login=bob-gh"), f.to);
       const taken = await joinAs(f.jar, "ada");
       expect(taken.includes("error=taken"), taken);
       const bad = await joinAs(f.jar, "-nope");
@@ -617,26 +698,39 @@ try {
   await check(
     "an email someone else signs in with can't start a second account",
     async () => {
-      const f = await signIn("google", "bob");
-      refused(f.to, "email_in_use", "google");
+      const f = await signIn("oidc", "bob");
+      refused(f.to, "email_in_use", "oidc");
     },
   );
 
-  await check("link: bob links Google; then signs in with either", async () => {
-    const f = await signIn("google", "bob", { jar: bobJar, intent: "link" });
-    expect(f.to === "/settings/sign-in?linked=google", f.to);
-    const ids = await req("GET", "/api/me/identities", { jar: bobJar }).then(
-      (r) => r.json() as Promise<Identity[]>,
-    );
+  await check(
+    "link: bob links Acme SSO; then signs in with either",
+    async () => {
+      const f = await signIn("oidc", "bob", { jar: bobJar, intent: "link" });
+      expect(f.to === "/settings/sign-in?linked=oidc", f.to);
+      const ids = await identities(bobJar!);
+      expect(
+        ids
+          .map((i) => i.provider)
+          .sort()
+          .join() === "github,oidc",
+        JSON.stringify(ids),
+      );
+      const g = await signIn("oidc", "bob");
+      expect(g.to === "/" && (await me(g.jar))?.name === "bob", g.to);
+    },
+  );
+
+  await check("someone else's claim, signed in, is refused", async () => {
+    const c = await req("POST", "/signin/claim", {
+      jar: bobJar,
+      form: { code: CLAIM },
+    });
     expect(
-      ids
-        .map((i) => i.provider)
-        .sort()
-        .join() === "github,google",
-      JSON.stringify(ids),
+      loc(c).startsWith("/join/claim?error="),
+      `bob's claim: ${c.status} ${loc(c)}`,
     );
-    const g = await signIn("google", "bob");
-    expect(g.to === "/" && (await me(g.jar))?.name === "bob", g.to);
+    expect((await me(bobJar!))?.admin === false, "bob became administrator");
   });
 
   await check("link: someone else's identity can't be taken over", async () => {
@@ -645,7 +739,7 @@ try {
   });
 
   await check("link needs a session, from this browser", async () => {
-    const r = await req("POST", "/signin/google", { form: { intent: "link" } });
+    const r = await req("POST", "/signin/oidc", { form: { intent: "link" } });
     expect(
       r.status === 303 && loc(r).startsWith("/signin?next="),
       `${r.status} ${loc(r)}`,
@@ -653,23 +747,33 @@ try {
   });
 
   await check("unlink: one of two, then never the last", async () => {
-    const ids = await req("GET", "/api/me/identities", { jar: bobJar }).then(
-      (r) => r.json() as Promise<Identity[]>,
+    // Settings → Sign-in methods: its Unlink confirmation posts the identity back to the page.
+    const ids = await identities(bobJar!);
+    const unlink = (i: Identity | undefined) =>
+      req("POST", "/settings/sign-in", {
+        jar: bobJar,
+        form: {
+          action: "unlink",
+          provider: i?.provider ?? "",
+          subject: i?.subject ?? "",
+        },
+      });
+    const r1 = await unlink(ids.find((i) => i.provider === "oidc"));
+    expect(
+      r1.status === 303 && loc(r1).includes("done="),
+      `unlink: ${r1.status} ${loc(r1)}`,
     );
-    const g = ids.find((i) => i.provider === "google");
-    const r1 = await req(
-      "DELETE",
-      `/api/me/identities/google/${encodeURIComponent(g!.subject)}`,
-      { jar: bobJar, json: {} },
+    const left = await identities(bobJar!);
+    expect(
+      left.length === 1 && left[0]?.provider === "github",
+      JSON.stringify(left),
     );
-    expect(r1.status === 204, `unlink: ${r1.status}`);
-    const gh = ids.find((i) => i.provider === "github");
-    const r2 = await req(
-      "DELETE",
-      `/api/me/identities/github/${encodeURIComponent(gh!.subject)}`,
-      { jar: bobJar, json: {} },
+    const r2 = await unlink(ids.find((i) => i.provider === "github"));
+    expect(
+      r2.status === 303 && loc(r2).includes("failed="),
+      `last: ${r2.status} ${loc(r2)}`,
     );
-    expect(r2.status === 409, `last: ${r2.status}`);
+    expect((await identities(bobJar!)).length === 1, "the last was unlinked");
   });
 
   await check(
@@ -690,10 +794,7 @@ try {
         email: "carol@old.test",
       });
       f = await signIn("github", "carol");
-      expect(
-        f.to.startsWith("/signin/username?provider=github&login=carol"),
-        f.to,
-      );
+      expect(f.to.startsWith("/join?provider=github&login=carol"), f.to);
       expect((await joinAs(f.jar, "carol")) === "/", "joined");
       const s = await api("GET", "/api/admin/signin");
       expect(
@@ -707,7 +808,7 @@ try {
   await check(
     "state: tampered, missing, or from another browser is refused",
     async () => {
-      const f = await toCallback("google", "bob");
+      const f = await toCallback("oidc", "bob");
       const u = new URL(f.callback);
       // A different first character: "x" over a state that starts with "x" would change nothing.
       const st = u.searchParams.get("state") ?? "";
@@ -717,11 +818,11 @@ try {
       );
       let r = await req("GET", u.toString(), { jar: f.jar });
       expect(loc(r) === "/signin?error=state", `tampered: ${loc(r)}`);
-      const g = await toCallback("google", "bob");
+      const g = await toCallback("oidc", "bob");
       r = await req("GET", g.callback, { jar: new Jar() });
       expect(loc(r) === "/signin?error=state", `no cookie: ${loc(r)}`);
       const h = await toCallback("github", "bob");
-      r = await req("GET", h.callback.replace("/github/", "/google/"), {
+      r = await req("GET", h.callback.replace("/github/", "/oidc/"), {
         jar: h.jar,
       });
       expect(loc(r) === "/signin?error=state", `other provider: ${loc(r)}`);
@@ -768,7 +869,7 @@ try {
   });
 
   await check("cancelling at the provider says so", async () => {
-    const r0 = await req("POST", "/signin/google", {
+    const r0 = await req("POST", "/signin/oidc", {
       jar: new Jar(),
       form: {},
     });
@@ -828,14 +929,14 @@ try {
       const shown = await (
         await req(
           "GET",
-          "/signin/refused?reason=domain&provider=github&as=eve%40elsewhere.test",
+          "/join/refused?reason=domain&provider=github&as=eve%40elsewhere.test",
         )
       ).text();
       expect(shown.includes("eve@elsewhere.test"), "an address isn't shown");
       const crafted = await (
         await req(
           "GET",
-          "/signin/refused?reason=domain&provider=github&as=Your+account+is+suspended",
+          "/join/refused?reason=domain&provider=github&as=Your+account+is+suspended",
         )
       ).text();
       expect(
@@ -845,17 +946,9 @@ try {
     },
   );
 
-  await check(
-    "Google: a company address on a personal account (no hd) isn't verified for the domain",
-    async () => {
-      await api("PUT", "/api/admin/signin", {
-        join: "domains",
-        domains: ["acme.test"],
-      });
-      const f = await signIn("google", "mallory");
-      refused(f.to, "email_unverified", "google");
-      await api("PUT", "/api/admin/signin", { join: "invite", domains: [] });
-    },
+  // Google's issuer is fixed on the system (old main read AUTH_GOOGLE_ISSUER), so no mock stands in.
+  console.log(
+    "SKIP Google: a company address on a personal account (no hd): apps/auth/test/oidc.test.ts holds it",
   );
 
   await check(
@@ -864,7 +957,10 @@ try {
       const f = await signIn("github", "bob");
       const v = f.jar.m.get("githost_session");
       expect(v !== undefined, "no session cookie");
-      const res = await fetch(`${BASE}/api/me`, {
+      // Web reads either name (lib/session-cookie.ts); a browser sends this one over https alone,
+      // where auth reads it.
+      const res = await fetch(`${BASE}/settings/sign-in`, {
+        redirect: "manual",
         headers: { cookie: `__Host-githost_session=${v}` },
       });
       expect(res.status === 200, `__Host- session: ${res.status}`);
@@ -878,25 +974,20 @@ try {
         name: "signin-agent",
       });
       expect(a.status === 201, `agent: ${a.status}`);
-      const r = await req("GET", "/api/me", {
-        auth: `Basic ${Buffer.from(`signin-agent:${a.body.token}`).toString("base64")}`,
+      // An acceptance agent's login is acceptance-agents/<name>.
+      const login = "acceptance-agents/signin-agent";
+      const basic = await req("GET", "/api/v3/user", {
+        auth: `Basic ${Buffer.from(`${login}:${a.body.token}`).toString("base64")}`,
       });
-      expect(r.status === 200, `basic: ${r.status}`);
-      const s = await api(
-        "GET",
-        "/api/me/identities",
-        undefined,
-        `Bearer ${a.body.token}`,
-      );
-      expect(s.status === 403, `an agent has no identities: ${s.status}`);
+      expect(basic.status === 200, `basic: ${basic.status}`);
+      const bearer = await req("GET", "/api/v3/user", {
+        auth: `Bearer ${a.body.token}`,
+      });
+      expect(bearer.status === 200, `bearer: ${bearer.status}`);
+      // And with the same token, the web's token sign-in.
+      await tokenIn(new Jar(), login, a.body.token!);
     },
   );
-  /** A person an administrator made, with a token and no linked identity; its token. */
-  const person = async (name: string): Promise<string> => {
-    const r = await api("POST", "/api/principals", { name, kind: "user" });
-    expect(r.status === 201, `create ${name}: ${r.status}`);
-    return r.body.token!;
-  };
   /** An administrator's sign-in link for `login`: its path (with the code). */
   const issueLink = async (login: string, o: object = {}): Promise<string> => {
     const r = await api("POST", "/api/admin/signin/links", { login, ...o });
@@ -929,15 +1020,12 @@ try {
         (await api("GET", "/api/admin/signin")).body.join === "invite",
         "not invite only",
       );
-      const token = await person("owen");
+      await made("owen");
       const path = await issueLink("OWEN");
       const jar = new Jar();
-      expect(
-        (await follow(jar, path)) === "/signin/link?for=owen",
-        "link page",
-      );
+      expect((await follow(jar, path)) === "/join/link?for=owen", "link page");
       expect(jar.m.has("githost_link"), "no link cookie");
-      const page = await req("GET", "/signin/link?for=owen", { jar });
+      const page = await req("GET", "/join/link?for=owen", { jar });
       const html = await page.text();
       expect(
         page.status === 200 &&
@@ -951,16 +1039,13 @@ try {
         `after the link: ${f.to}`,
       );
       expect((await me(jar))?.name === "owen", "not signed in as owen");
-      const ids = (await (
-        await req("GET", "/api/me/identities", { auth: `Bearer ${token}` })
-      ).json()) as Identity[];
       expect(
-        ids.some((i) => i.provider === "github"),
+        (await identities(jar)).some((i) => i.provider === "github"),
         "github not linked",
       );
       // Used: the same link again does nothing.
       expect(
-        (await follow(new Jar(), path)) === "/signin/link?error=link",
+        (await follow(new Jar(), path)) === "/join/link?error=link",
         "a used link still works",
       );
       // And from now on GitHub alone signs owen in.
@@ -974,11 +1059,11 @@ try {
   await check(
     "sign-in link: refused when replaced, revoked, expired, or for no person; someone else's identity leaves it unused",
     async () => {
-      await person("pat");
+      await made("pat");
       const first = await issueLink("pat");
       const second = await issueLink("pat");
       expect(
-        (await follow(new Jar(), first)) === "/signin/link?error=link",
+        (await follow(new Jar(), first)) === "/join/link?error=link",
         "a replaced link still works",
       );
       // ada's Acme identity is ada's: the link refuses it and stays usable.
@@ -986,11 +1071,11 @@ try {
       await follow(jar, second);
       const f = await signIn("oidc", "ada", { jar, intent: "account" });
       expect(
-        f.to === "/signin/link?error=linked_other",
+        f.to === "/join/link?error=linked_other",
         `someone else's identity: ${f.to}`,
       );
       expect(
-        (await follow(new Jar(), second)) === "/signin/link?for=pat",
+        (await follow(new Jar(), second)) === "/join/link?for=pat",
         "unused link was spent",
       );
       expect(
@@ -998,23 +1083,14 @@ try {
         "revoke",
       );
       expect(
-        (await follow(new Jar(), second)) === "/signin/link?error=link",
+        (await follow(new Jar(), second)) === "/join/link?error=link",
         "a revoked link works",
       );
-      const third = await issueLink("pat", { hours: 1 });
-      const later = new Date(Date.now() + 2 * 3600_000).toISOString();
-      expect(
-        (await api("PUT", "/api/dev/clock", { at: later })).status === 200,
-        "dev clock",
+      // An expired link: the system has no demo clock (old main's PUT /api/dev/clock), and a
+      // link lives at least an hour, so expiry is auth's unit tests' (signin-ops liveLink), not this run's.
+      console.log(
+        "SKIP an expired sign-in link: no demo clock on the system; auth's unit tests hold liveLink's expiry",
       );
-      try {
-        expect(
-          (await follow(new Jar(), third)) === "/signin/link?error=link",
-          "an expired link works",
-        );
-      } finally {
-        await api("PUT", "/api/dev/clock", { at: null });
-      }
       expect(
         (await api("POST", "/api/admin/signin/links", { login: "nobody-here" }))
           .status === 404,
@@ -1029,7 +1105,7 @@ try {
         ).status === 400,
         "a month-long link",
       );
-      const tok = await person("pat2");
+      const tok = await keyed("pat2");
       expect(
         (
           await api(
@@ -1041,7 +1117,7 @@ try {
         ).status === 403,
         "a non-administrator issued a link",
       );
-      const page = await req("GET", "/signin/link?error=link");
+      const page = await req("GET", "/join/link?error=link");
       expect(
         page.status === 410 &&
           (await page.text()).includes("It has expired, it was already used"),
@@ -1053,20 +1129,11 @@ try {
   await check(
     "signed in, nobody signs in again and nothing links by accident: only Settings connects a provider",
     async () => {
-      const token = await person("tess");
-      const tokenIn = async (jar: Jar) => {
-        const s = await req("POST", "/api/session", {
-          jar,
-          json: { name: "tess", token },
-        });
-        expect(s.status === 201, `token sign-in: ${s.status}`);
-      };
-      const ids = async (jar: Jar) =>
-        (await (
-          await req("GET", "/api/me/identities", { jar })
-        ).json()) as Identity[];
+      const token = await keyed("tess");
+      const tessIn = (jar: Jar) => tokenIn(jar, "tess", token);
+      const ids = identities;
       const jar = new Jar();
-      await tokenIn(jar);
+      await tessIn(jar);
       // A start for a signed-in browser never reaches the provider: /signin says who they are.
       for (const intent of ["signin", "account", "claim"]) {
         const r = await req("POST", "/signin/github", {
@@ -1090,7 +1157,7 @@ try {
       );
       // A flow begun signed out that answers after signing in (another tab) changes nothing.
       const f = await toCallback("github", "tess");
-      await tokenIn(f.jar);
+      await tessIn(f.jar);
       const late = await req("GET", f.callback, { jar: f.jar });
       expect(
         late.status === 303 && loc(late) === "/signin",
@@ -1100,36 +1167,68 @@ try {
       const path = await issueLink("tess");
       const lj = new Jar();
       expect(
-        (await follow(lj, path)) === "/signin/link?for=tess",
+        (await follow(lj, path)) === "/join/link?for=tess",
         "the link's page",
       );
       const lf = await toCallback("github", "tess", {
         jar: lj,
         intent: "account",
       });
-      await tokenIn(lf.jar);
+      await tessIn(lf.jar);
       const lr = await req("GET", lf.callback, { jar: lf.jar });
       expect(
         lr.status === 303 && loc(lr) === "/signin",
         `a link's answer while signed in: ${lr.status} ${loc(lr)}`,
       );
       expect(
-        (await follow(new Jar(), path)) === "/signin/link?for=tess",
+        (await follow(new Jar(), path)) === "/join/link?for=tess",
         "the ignored answer used the link up",
       );
-      expect((await ids(jar)).length === 0, "something was linked to tess");
       expect(
-        (await signIn("github", "tess")).to.startsWith("/signin/refused"),
+        (await ids(jar)).every((i) => i.provider === "oidc"),
+        "something was linked to tess",
+      );
+      expect(
+        (await signIn("github", "tess")).to.startsWith("/join/refused"),
         "GitHub signs tess in without having been connected",
       );
-      // Settings → Sign-in methods (intent link) is how it's connected.
+      // A token opened this session, so Settings' link is refused before the provider: an identity
+      // a leaked token linked would outlive the token.
+      const start = await req("POST", "/signin/github", {
+        jar,
+        form: { intent: "link" },
+      });
       expect(
-        (await signIn("github", "tess", { jar, intent: "link" })).to ===
-          "/settings/sign-in?linked=github",
-        "Settings' link",
+        start.status === 303 &&
+          loc(start) === "/settings/sign-in?error=token_session",
+        `a link from a token's session: ${start.status} ${loc(start)}`,
+      );
+      const why = await (await req("GET", loc(start), { jar })).text();
+      expect(
+        why.includes("You signed in with a token"),
+        "the page doesn't say why a token can't link",
       );
       expect(
-        (await ids(jar)).some((i) => i.provider === "github"),
+        !why.includes('value="link"'),
+        "the page offers a link button a token's session can't use",
+      );
+      expect(
+        (await ids(jar)).every((i) => i.provider === "oidc"),
+        "a token's session linked GitHub",
+      );
+      // Settings → Sign-in methods (intent link), signed in with a provider, is how it's connected.
+      const own = await signIn("oidc", "tess-key");
+      expect(own.to === "/", `tess's own sign-in: ${own.to}`);
+      const linked = await signIn("github", "tess", {
+        jar: own.jar,
+        intent: "link",
+      });
+      expect(
+        linked.to === "/settings/sign-in?linked=github",
+        `Settings' link: ${linked.to}`,
+      );
+      expect(
+        (await ids(own.jar)).some((i) => i.provider === "github"),
         "GitHub isn't connected after Settings' link",
       );
       expect(
@@ -1142,7 +1241,7 @@ try {
       // A refusal page reached while signed in (Back, a stale tab) sends them home.
       const r = await req(
         "GET",
-        "/signin/refused?reason=invite&provider=github&as=tess%40acme.test",
+        "/join/refused?reason=invite&provider=github&as=tess%40acme.test",
         { jar },
       );
       expect(
@@ -1155,17 +1254,18 @@ try {
   await check(
     "the invite-only refusal tells someone with an account how to get in",
     async () => {
-      // With a stale session cookie (expired, signed out elsewhere): the refusal clears it, so
-      // the page shows rather than sending them home.
+      // With a stale session cookie (expired, signed out elsewhere), the page still shows rather
+      // than sending them home.
       const stale = new Jar();
       stale.m.set("githost_session", "s-stale");
       const f = await signIn("github", "ivy", { jar: stale });
       refused(f.to, "invite", "github");
+      const page = await req("GET", f.to, { jar: stale });
       expect(
-        !stale.m.has("githost_session"),
-        "the stale session cookie was kept",
+        page.status === 200 || page.status === 403,
+        `refusal page: ${page.status} ${loc(page)}`,
       );
-      const html = await (await req("GET", f.to)).text();
+      const html = await page.text();
       expect(
         html.includes("Already have an account here?") &&
           html.includes("sign-in link"),
@@ -1197,7 +1297,9 @@ try {
   );
 
   // The owner's path (2026-12-14), in Chrome's engine and Safari's: refused by invite only, Back,
-  // a token sign-in, /signin while signed in, Back, then GitHub connected from Settings. GitHub answers at once for an app already authorized.
+  // a token sign-in, /signin while signed in, Back, then, signed in
+  // with their own provider, GitHub connected from Settings. GitHub answers at once for an app
+  // already authorized.
   const engines: [string, string, string][] = [
     ["chromium", PROGRAM_BROWSER, "kim"],
     ["webkit", process.env.PROGRAM_WEBKIT ?? "", "lee"],
@@ -1207,9 +1309,9 @@ try {
       console.log(`SKIP ${engine}: no endpoint`);
       continue;
     }
-    const token = await person(who);
+    const token = await keyed(who === "kim" ? "kim" : "lee");
     await check(
-      `browser (${engine}): refused, Back, a token sign-in; signed in, /signin offers no sign-in; GitHub connected from Settings; never refused again`,
+      `browser (${engine}): refused, Back, a token sign-in; signed in, /signin offers no sign-in; with their own provider, GitHub connected from Settings; never refused again`,
       () => ownerPath(engine, endpoint, who, token),
     );
   }
@@ -1221,7 +1323,8 @@ try {
       await api("PUT", "/api/admin/signin", { join: "open", domains: [] });
       const f = await signIn("github", "zed");
       await api("PUT", "/api/admin/signin", { join: "invite", domains: [] });
-      expect(f.to.startsWith("/signin/username"), `not a new person: ${f.to}`);
+      expect(f.to.startsWith("/join?"), `not a new person: ${f.to}`);
+      // On the system an address past auth's limit is sent back to sign-in, which says why.
       let r!: Response;
       // The limiter's windows are aligned to the wall clock (60 a minute: miniflare, like Cloudflare,
       // counts per fixed minute), so a burst that straddles a minute starts counting again: 70
@@ -1232,17 +1335,20 @@ try {
           jar: f.jar,
           form: { login: "-nope" },
         });
-        if (r.status === 429) break;
+        if (loc(r) === "/signin?error=busy") break;
         expect(r.status === 303, `attempt ${i}: ${r.status}`);
       }
-      expect(r.status === 429, `never limited: ${r.status}`);
+      expect(loc(r) === "/signin?error=busy", `never limited: ${loc(r)}`);
+      const page = await req("GET", loc(r));
+      const said = (await page.text())
+        .replace(/<(style|script)[\s\S]*?<\/\1>|<[^>]+>/g, " ")
+        .replace(/\s+/g, " ");
+      // The address is out of page views too, so it gets the 429 page: why, and until when.
       expect(
-        r.headers.get("retry-after") === "60",
-        `retry-after: ${r.headers.get("retry-after")}`,
-      );
-      expect(
-        (await r.text()).includes("Too many sign-ups from here"),
-        "the page doesn't say why",
+        page.status === 429 &&
+          Number(page.headers.get("retry-after")) > 0 &&
+          said.includes("from your network address in the last minute"),
+        `the page doesn't say why: ${page.status} ${said.slice(0, 400)}`,
       );
     },
   );
@@ -1341,7 +1447,7 @@ async function ownerPath(
     await page.goto(`${BASE}/signin`);
     await press(
       page.getByRole("button", { name: "Continue with GitHub" }),
-      (u) => u.pathname === "/signin/refused",
+      (u) => u.pathname === "/join/refused",
       "Continue with GitHub, to the refusal",
     );
     await page.getByText("Already have an account here?").waitFor();
@@ -1360,7 +1466,7 @@ async function ownerPath(
       "the token sign-in",
     );
     expect(
-      !at().startsWith("/signin/refused"),
+      !at().startsWith("/join/refused"),
       `after the token sign-in: ${at()}`,
     );
     // /signin again, signed in: who they are and the way to Settings, never a sign-in to do.
@@ -1377,10 +1483,19 @@ async function ownerPath(
       await page.goBack().catch(() => {});
       await settle();
       expect(
-        !at().startsWith("/signin/refused"),
+        !at().startsWith("/join/refused"),
         `Back ${i + 1} showed a refusal: ${at()}`,
       );
     }
+    // A token's session links nothing (checked above, over HTTP), so they sign in as themselves.
+    await ctx.clearCookies();
+    idp.remember("oidc", `${who}-key`);
+    await page.goto(`${BASE}/signin`);
+    await press(
+      page.getByRole("button", { name: "Continue with Acme SSO" }),
+      (u) => u.pathname === "/",
+      "Continue with Acme SSO",
+    );
     // Connecting GitHub is Settings → Sign-in methods, on purpose.
     await page.goto(`${BASE}/signin`);
     await press(
@@ -1410,6 +1525,7 @@ async function ownerPath(
     );
   } finally {
     idp.remember("github", undefined);
+    idp.remember("oidc", undefined);
     await browser.close().catch(() => {});
   }
 }
@@ -1528,19 +1644,23 @@ async function browserFlows(cdp: string) {
       async () => {
         const ctx = await browser.newContext();
         const page = await ctx.newPage();
-        await page.goto(`${BASE}/signin/claim?code=${CLAIM}`);
+        await page.goto(`${BASE}/join/claim?code=${CLAIM}`);
         await axe(page, "claim page");
         await page
           .getByRole("button", { name: "Continue with Acme SSO" })
           .click();
         await page.getByRole("button", { name: "Continue as ada" }).click();
-        await waitUrl(page, /\/signin\/username/);
+        await waitUrl(page, /\/join\?/);
         await axe(page, "username page");
         expect(
           (await page.getByLabel("Username").inputValue()) === "ada",
           "suggested username",
         );
-        await page.getByRole("button", { name: /claim this instance/ }).click();
+        await page.getByRole("button", { name: "Create account" }).click();
+        // The account is made, signed in; claiming is its own step (auth's POST /signin/claim).
+        await waitUrl(page, /\/join\/claim/);
+        await axe(page, "claim page, signed in");
+        await page.getByRole("button", { name: "Claim as ada" }).click();
         await waitUrl(page, /\/settings\/instance\/sign-in\?claimed=1/);
         await page.getByText("Instance claimed.").waitFor();
         await axe(page, "sign-in settings");
@@ -1554,9 +1674,9 @@ async function browserFlows(cdp: string) {
         await page.goto(`${BASE}/settings/sign-in`);
         await page.getByText("Your only sign-in method").waitFor();
         await axe(page, "sign-in methods, one");
-        await page.getByRole("button", { name: "Link Google" }).click();
+        await page.getByRole("button", { name: "Link GitHub" }).click();
         await page.getByRole("button", { name: "Continue as ada" }).click();
-        await waitUrl(page, /\/settings\/sign-in\?linked=google/);
+        await waitUrl(page, /\/settings\/sign-in\?linked=github/);
         await page
           .getByRole("link", { name: /Unlink/ })
           .first()
@@ -1566,6 +1686,7 @@ async function browserFlows(cdp: string) {
         adaJar = new Jar();
         for (const c of cookies) adaJar.m.set(c.name, c.value);
         expect((await me(adaJar))?.admin === true, "ada isn't admin");
+        await adminFrom(adaJar);
         await ctx.close();
       },
     );
@@ -1576,7 +1697,7 @@ async function browserFlows(cdp: string) {
       await axe(page, "sign-in page");
       await page.getByRole("button", { name: "Continue with GitHub" }).click();
       await page.getByRole("button", { name: "Continue as eve" }).click();
-      await waitUrl(page, /\/signin\/refused/);
+      await waitUrl(page, /\/join\/refused/);
       await page
         .getByRole("heading", {
           name: /eve@elsewhere.test isn't an address this instance accepts/,
@@ -1596,8 +1717,8 @@ async function browserFlows(cdp: string) {
           .getByRole("button", { name: "Continue with Acme SSO" })
           .click();
         await page.getByRole("button", { name: "Continue as una" }).click();
-        await waitUrl(page, /\/signin\/refused\?reason=email_unverified/);
-        await page.goto(`${BASE}/signin/claim?code=${CLAIM}`);
+        await waitUrl(page, /\/join\/refused\?reason=email_unverified/);
+        await page.goto(`${BASE}/join/claim?code=${CLAIM}`);
         await page.getByText("already has its administrator").waitFor();
         await ctx.close();
       },

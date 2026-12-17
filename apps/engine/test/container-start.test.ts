@@ -1,7 +1,12 @@
 import type { ContainerStartupOptions } from "@cloudflare/workers-types";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import {
+  NOT_STARTED_RETRY_S,
+  readyOrRefused,
+  resumeContainer,
   StartOnce,
   type StartPlan,
   type Startable,
@@ -17,6 +22,7 @@ class FakeContainer implements Startable<string> {
   #asked = 0;
   starts = 0;
   intercepts = 0;
+  options: ContainerStartupOptions | undefined;
   readonly lag: number;
   constructor(lag = 0) {
     this.lag = lag;
@@ -30,7 +36,8 @@ class FakeContainer implements Startable<string> {
     this.intercepts++;
     await tick();
   }
-  start(_options?: ContainerStartupOptions): void {
+  start(options?: ContainerStartupOptions): void {
+    this.options = options;
     if (this.#running || this.starts > 0)
       throw new Error(
         "start() cannot be called on a container that is already running",
@@ -52,12 +59,12 @@ const tick = () => new Promise((r) => setTimeout(r, 1));
 function plan(c: FakeContainer, healthy = true): StartPlan<string> {
   return {
     name: "Engine",
-    host: "egress.internal",
-    egress: () => "egress",
+    out: { host: "egress.internal", egress: () => "egress" },
+    internet: false,
     // Deriving the keys yields, as engineInbound's crypto does.
     options: async () => {
       await tick();
-      return { enableInternet: false };
+      return { instance: "basic" };
     },
     idleMs: 1000,
     healthy: async () => healthy && c.running,
@@ -65,7 +72,97 @@ function plan(c: FakeContainer, healthy = true): StartPlan<string> {
   };
 }
 
+/** A Container running `image` since before its object, which then asks this of it. */
+function outlived(image: string | null, fails = false) {
+  const asked: number[] = [];
+  return {
+    asked,
+    running: image !== null,
+    setInactivityTimeout: async (ms: number) => {
+      if (fails) throw new Error("gone");
+      asked.push(ms);
+      await tick();
+    },
+    inspect: async () => {
+      await tick();
+      return image === null ? null : { image };
+    },
+  };
+}
+
+void describe("a Container taken up again (resumeContainer)", () => {
+  void it("has its timeout set again, which a restarted object doesn't have", async () => {
+    const c = outlived("engine@1");
+    assert.deepEqual(await resumeContainer(c, 1000), { stale: false });
+    assert.deepEqual(c.asked, [1000]);
+  });
+
+  void it("is stale only when it runs another image than this deploy's", async () => {
+    const stale = async (runs: string): Promise<boolean> =>
+      (await resumeContainer(outlived(runs), 1000, "engine@2")).stale;
+    assert.equal(await stale("engine@1"), true);
+    assert.equal(await stale("engine@2"), false);
+    assert.equal(await stale(""), false, "still starting");
+  });
+
+  void it("leaves the object serving when there's none, or it can't be asked", async () => {
+    const none = outlived(null);
+    assert.deepEqual(await resumeContainer(none, 1000, "engine@2"), {
+      stale: false,
+    });
+    assert.deepEqual(none.asked, []);
+    assert.deepEqual(await resumeContainer(undefined, 1000), { stale: false });
+    assert.deepEqual(
+      await resumeContainer(outlived("engine@1", true), 1000, "engine@2"),
+      { stale: false },
+    );
+  });
+
+  void it("leaves the object serving when the Container never answers", async () => {
+    const hangs = {
+      ...outlived("engine@1"),
+      inspect: () => new Promise<never>(() => undefined),
+    };
+    assert.deepEqual(await resumeContainer(hangs, 1000, "engine@2", 10), {
+      stale: false,
+    });
+  });
+});
+
 void describe("a Container's start (container-start.ts)", () => {
+  void it("starts with the internet only when its plan says so, its calls out intercepted either way", async () => {
+    for (const internet of [false, true]) {
+      const c = new FakeContainer();
+      await readyOrRefused(new StartOnce(), c, { ...plan(c), internet });
+      assert.deepEqual(c.options, {
+        instance: "basic",
+        enableInternet: internet,
+      });
+      assert.equal(c.intercepts, 1);
+    }
+  });
+
+  void it("answers a start that never becomes healthy with 503 and Retry-After, not a bare 500", async () => {
+    const c = new FakeContainer();
+    let thrown: unknown;
+    try {
+      await readyOrRefused(new StartOnce(), c, plan(c, false));
+    } catch (e) {
+      thrown = e;
+    }
+    assert.ok(thrown instanceof HttpError);
+    const res = toHttpErrorResponse(thrown);
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get("retry-after"), String(NOT_STARTED_RETRY_S));
+    assert.match(await res.text(), /couldn't start/);
+    // A healthy one answers nothing: the call goes on.
+    const up = new FakeContainer();
+    assert.equal(
+      await readyOrRefused(new StartOnce(), up, plan(up)),
+      undefined,
+    );
+  });
+
   void it("starts once when a receive races the prewarm that is starting it", async () => {
     const c = new FakeContainer();
     const starts = new StartOnce();

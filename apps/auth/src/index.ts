@@ -3,9 +3,11 @@
 // PUBLIC_ROUTES: sign-in, OAuth, billing). Its cron runs the sweep of abandoned joins; its queue
 // handler takes what repo tells Account (lib's Inbound), each queue to its consumer.
 import * as Inbound from "@githost/lib/inbound";
+import { queueNamed } from "@githost/lib/queue-name";
 import type { MessageBatch } from "@cloudflare/workers-types";
 import { consumeMemberLeft } from "./agents/agents-queue.ts";
 import { consumeUsageNotice } from "./notice/notice-queue.ts";
+import { consumeModStarts } from "./session/mod-start-queue.ts";
 import { consumeSessionMoves, consumeWakes } from "./session/session-queue.ts";
 import { AccountDomain } from "./account/account-domain.ts";
 import type { ExportedHandler } from "@cloudflare/workers-types";
@@ -13,8 +15,20 @@ import type { Env } from "./cloudflare.ts";
 import { fetchPublic } from "./public.ts";
 import { fetchService } from "./service.ts";
 import { sweepJoins } from "./signin/signin-sweep.ts";
+import { reads, write } from "@githost/directory/d1";
+import * as DeviceD1 from "./device/device-d1.ts";
+import * as SignInD1 from "./signin/signin-d1.ts";
 
 export { AccountDomain };
+
+/** The queues auth consumes, as the code names them; an instance's carry its prefix (queueNamed). */
+const CONSUMED = [
+  Inbound.WAKE_QUEUE,
+  Inbound.SESSION_MOVED_QUEUE,
+  Inbound.MEMBER_LEFT_QUEUE,
+  Inbound.USAGE_NOTICE_QUEUE,
+  Inbound.MOD_START_QUEUE,
+] as const;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -24,7 +38,7 @@ export default {
   },
   // resources.ts `queues.consumers`: each batch to its queue's consumer.
   async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
-    switch (batch.queue) {
+    switch (queueNamed(batch.queue, CONSUMED)) {
       case Inbound.WAKE_QUEUE:
         return await consumeWakes(env, batch);
       case Inbound.SESSION_MOVED_QUEUE:
@@ -33,6 +47,8 @@ export default {
         return await consumeMemberLeft(env, batch);
       case Inbound.USAGE_NOTICE_QUEUE:
         return await consumeUsageNotice(env, batch);
+      case Inbound.MOD_START_QUEUE:
+        return await consumeModStarts(env, batch);
       default:
         // A queue auth doesn't consume: retried, so nothing is lost, and dead-lettered past the limit.
         console.error(
@@ -41,10 +57,12 @@ export default {
         batch.retryAll();
     }
   },
-  // resources.ts `crons`: the sweep of abandoned joins.
+  // resources.ts `crons`: the sweep of abandoned joins, and a page of expired device grants.
   async scheduled(_controller, env): Promise<void> {
-    const freed = await sweepJoins(env, Date.now());
+    const now = Date.now();
+    const freed = await sweepJoins(env, now);
     if (freed.length > 0)
       console.log("sweep: freed " + String(freed.length) + " abandoned joins");
+    await write(SignInD1.writer(reads(env.signin)), [DeviceD1.sweepQuery(now)]);
   },
 } satisfies ExportedHandler<Env>;

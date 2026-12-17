@@ -61,6 +61,14 @@ export function issueFilePeople(c: Record_.Conversation): number[] {
   ];
 }
 
+/** The names its files assign: its own and its children's. */
+export function issueFileNames(c: Record_.Conversation): string[] {
+  return [
+    ...strings(c.file.front["assignees"]),
+    ...(c.children?.items ?? []).flatMap((k) => [...k.assignees]),
+  ];
+}
+
 function whoOf(w: Record_.Who, who: People): ConversationWho {
   if (w.accountId === null)
     return { login: null, name: w.name, kind: null, pushed_by: null };
@@ -215,6 +223,7 @@ export function issueFileOf(
   return {
     subject: {
       id: `file:${f.path}`,
+      number: f.number,
       title: f.title,
       state,
       column: stateValue,

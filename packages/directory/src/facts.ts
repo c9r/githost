@@ -12,6 +12,20 @@
 import { write, type Query, type Writer } from "./d1.ts";
 import { tokenCount } from "./tokens.ts";
 
+/** What a search result shows of a public repository beyond its text: the Tenant's own entry. */
+export interface PublicEntry {
+  readonly ownerId: number;
+  readonly parentId: number | null;
+  readonly updatedAt: number;
+  /** The latest push to a ref that isn't a review ref, and who pushed it; null before the first. */
+  readonly lastPush: {
+    readonly accountId: number | null;
+    readonly ref: string;
+  } | null;
+  readonly refs: number;
+  readonly openPulls: number;
+}
+
 /** A repository's facts as its Tenant knows them, with the versions they're from. */
 export interface RepoFacts {
   readonly id: number;
@@ -28,6 +42,8 @@ export interface RepoFacts {
   readonly description?: string | undefined;
   readonly defaultBranch?: string | undefined;
   readonly pushedAt?: number | undefined;
+  /** Sent only while public, like the description. */
+  readonly entry?: PublicEntry | undefined;
 }
 
 /** Accounts a Tenant sends to setReach at once. */
@@ -74,8 +90,8 @@ function merge(xs: readonly RepoFacts[]): RepoFacts[] {
 }
 
 // json_each's entries: [id, tenant, owner_lc, name, full_name, created_at, state_v, vis_seq,
-// public, description, default_branch, pushed_at, name_tokens, description_tokens], read as
-// c.value->>0 .. ->>13. The token counts are the index's own (src/tokens.ts), for fts_stats.
+// public, description, default_branch, pushed_at, name_tokens, description_tokens, entry], read
+// as c.value->>0 .. ->>14. The token counts are the index's own (src/tokens.ts), for fts_stats.
 const row = (f: RepoFacts): unknown[] => [
   f.id,
   f.tenant,
@@ -91,6 +107,7 @@ const row = (f: RepoFacts): unknown[] => [
   f.pushedAt ?? null,
   tokenCount(f.name),
   tokenCount(f.description),
+  f.entry === undefined ? null : JSON.stringify(f.entry),
 ];
 
 /**
@@ -118,6 +135,11 @@ function visibilityQuery(json: string): Query<{ id: number }[]> {
       " THEN c.value->>13 WHEN " +
       pub +
       " THEN repo_facts.description_tokens ELSE 0 END, " +
+      "entry = CASE WHEN " +
+      fill +
+      " THEN c.value->>14 WHEN " +
+      pub +
+      " THEN repo_facts.entry END, " +
       "pushed_at = CASE WHEN " +
       pub +
       " THEN coalesce(c.value->>11, repo_facts.pushed_at) END " +
@@ -135,7 +157,8 @@ function stateQuery(json: string): Query<{ id: number }[]> {
       "full_name = c.value->>4, state_v = c.value->>6, name_tokens = c.value->>12, " +
       "description = CASE WHEN repo_facts.public = 1 THEN c.value->>9 END, " +
       "default_branch = CASE WHEN repo_facts.public = 1 THEN c.value->>10 END, " +
-      "description_tokens = CASE WHEN repo_facts.public = 1 THEN c.value->>13 ELSE 0 END " +
+      "description_tokens = CASE WHEN repo_facts.public = 1 THEN c.value->>13 ELSE 0 END, " +
+      "entry = CASE WHEN repo_facts.public = 1 THEN c.value->>14 END " +
       "FROM json_each(?) c WHERE repo_facts.id = c.value->>0 AND repo_facts.state_v < c.value->>6 " +
       "RETURNING repo_facts.id",
     params: [json],
@@ -159,9 +182,9 @@ function insertQuery(json: string): Query<{ id: number }[]> {
   return {
     sql:
       "INSERT INTO repo_facts (id, tenant, owner_lc, name, full_name, created_at, state_v, " +
-      "vis_seq, public, description, default_branch, pushed_at, name_tokens, description_tokens) " +
+      "vis_seq, public, description, default_branch, pushed_at, name_tokens, description_tokens, entry) " +
       "SELECT c.value->>0, c.value->>1, c.value->>2, c.value->>3, c.value->>4, c.value->>5, " +
-      "c.value->>6, c.value->>7, 1, c.value->>9, c.value->>10, c.value->>11, c.value->>12, c.value->>13 " +
+      "c.value->>6, c.value->>7, 1, c.value->>9, c.value->>10, c.value->>11, c.value->>12, c.value->>13, c.value->>14 " +
       "FROM json_each(?) c WHERE c.value->>8 = 1 ON CONFLICT (id) DO NOTHING RETURNING id",
     params: [json],
   };

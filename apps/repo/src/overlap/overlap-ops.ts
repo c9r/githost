@@ -5,11 +5,13 @@
 // - The index holds active work only: branches here other than the default (the merge queue's
 //   groups aside) and refs/pull/<n>/head. A ref update (RefsOps.apply, inside its transaction)
 //   writes one pending row and arms overlap/fold: O(1), whatever it is. A deleted branch, a closed
-//   pull request and a stale branch are forgotten by the fold, a page at a time; a rewrite (a
-//   force-push, a reset) is measured again by it, against the default branch, so a dropped
-//   commit's paths leave.
-// - overlap/fold folds ≤ STEP_ROWS pushes: their paths join the ref's rows (≤ REF_PATHS), the ones
-//   set back to the default branch leave, and each other ref that now shares paths it didn't when
+//   pull request and a stale branch are forgotten by the fold, a page at a time; a branch's push is
+//   measured by it, merge base..tip against the default branch (one engine read), so its rows are
+//   what it changes: never what the default branch changed since it started or since it merged the
+//   default branch in, and never a dropped commit's.
+// - overlap/fold folds ≤ STEP_ROWS pushes: a measured one's paths replace the ref's rows; a pull
+//   ref's push, or a measure the engine can't answer, joins them (≤ REF_PATHS), the ones set back to
+//   the default branch leaving; and each other ref that now shares paths it didn't when
 //   last told is told of, once: the agents on both sides get a notice on the outbox (people see it
 //   on the pull request page). Two refs that are one line of work (one is the other's pull
 //   request's base) are never an overlap.
@@ -18,6 +20,8 @@
 //   push of the measured commit folded later adds nothing the measure left out.
 // - A pull request closed or merged forgets its head's rows (IssuesOps.setState), its branch's only
 //   when no other open pull request has that head; a branch with no push for STALE_MS is swept.
+import * as Acts from "../acts/acts.ts";
+import * as ActorRef from "../inbox/actor-ref.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -28,7 +32,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import * as Notify from "../notify/notify.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
-import { ZERO_OID } from "../refs/refs.ts";
+import { isEnded, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -76,16 +80,19 @@ function fullRef(r: string): string {
 /** Active work the index takes: a branch here other than the default and the queue's, or a pull's head ref. */
 function indexed(context: Context, ref: string): boolean {
   if (PULL_REF.test(ref)) return true;
+  // A stopped agent's saved work (ended/<login>/<time>) is a copy kept, not work going on: it's
+  // neither told nor told of. Its stop already says where it was kept (product-head, 2026-12-16).
   return (
     ref.startsWith(HEADS) &&
     ref !== HEADS + context.entity.defaultBranch &&
-    !ref.startsWith(QUEUE_REFS)
+    !ref.startsWith(QUEUE_REFS) &&
+    !isEnded(ref)
   );
 }
 
 /** A pull request's own ref: its branch when its head is here, else refs/pull/<n>/head. */
 function ownRefOf(context: Context, row: PullsSql.PullRow): string {
-  return row.headRepoId === context.entity.repoId
+  return row.headRepoId === context.entity.repoId && row.topic === null
     ? HEADS + row.headRef
     : "refs/pull/" + String(row.number) + "/head";
 }
@@ -105,6 +112,21 @@ function prOf(context: Context, ref: string): number | null {
     10,
   );
   return open.at(-1) ?? null;
+}
+
+/** Whether `ref`, last pushed at `pushedAt`, is open work at `now` (Overlap.OPEN_MS); saved work (ended/) never is. ≤ 1 indexed read. */
+function openWork(
+  context: Context,
+  ref: string,
+  pushedAt: number,
+  now: number,
+): boolean {
+  // Saved work indexed before it was left out (indexed): never open, however recent.
+  if (isEnded(ref)) return false;
+  if (pushedAt >= now - Overlap.OPEN_MS) return true;
+  // A pull's own ref counts while its pull request is open (prOf names any refs/pull/<n>/head's).
+  const n = pullOfRef(ref);
+  return n !== undefined ? isOpen(context, n) : prOf(context, ref) !== null;
 }
 
 /** The base refs of `ref`'s open pull requests here. At most two indexed reads. */
@@ -196,7 +218,7 @@ function queueForget(context: Context, ref: string, at: number): void {
 
 /**
  * A ref moved (RefsOps.apply, inside its transaction): one pending row, O(1). A deleted ref is
- * forgotten; a rewrite (not a known fast-forward) is measured again; a fast-forward's paths join.
+ * forgotten; a branch's push is measured; a pull ref's paths join.
  */
 function refMoved(
   access: Repo.ContextAccess,
@@ -216,9 +238,14 @@ function refMoved(
   }
   const changed = command.changed ?? null;
   const reverted = new Set(changed?.reverted ?? []);
-  const rewrite = command.old !== ZERO_OID && command.forced !== false;
+  // A branch's push is measured: merge base..tip against the default branch, as its pull request
+  // would be. The engine's paths compare the tip with the old tip and the default branch's tip as
+  // the push found it, so a branch started from an older commit, or one that merged the default
+  // branch while it kept moving, would hold what the default branch changed. A pull's own ref is
+  // measured by its merge/compute; its push joins.
+  const measure = command.name.startsWith(HEADS);
   queueFold(context, {
-    kind: rewrite ? "measure" : "push",
+    kind: measure ? "measure" : "push",
     ref: command.name,
     oid: command.new,
     paths:
@@ -235,8 +262,8 @@ function refMoved(
 
 /**
  * The default branch moved: if it changed a file every agent works by (Overlap.WATCHED), one
- * pending row tells each agent with open work here, a page per step. O(1). Unknown paths (a merge,
- * a queue landing) tell no one, as on the gateway.
+ * pending row tells each agent with open work here, a page per step. O(1). A merge's write doesn't
+ * say what it changed: pullMerged tells of those.
  */
 function watchedMoved(
   context: Context,
@@ -250,15 +277,60 @@ function watchedMoved(
   const watched = changed.paths.filter(
     (p) => Overlap.WATCHED.includes(p) && !reverted.has(p),
   );
+  queueWatched(
+    context,
+    command.name,
+    command.new,
+    watched,
+    Acts.actorOf(write.act),
+    now,
+  );
+}
+
+/** The default branch `ref` is at `oid` by `actor`, `watched` changed: its row for the fold, if any. */
+function queueWatched(
+  context: Context,
+  ref: string,
+  oid: Repo.Oid,
+  watched: readonly string[],
+  actor: Repo.Actor | null,
+  now: number,
+): void {
   if (watched.length === 0) return;
   queueFold(context, {
     kind: "watched",
-    ref: command.name,
-    oid: command.new,
+    ref,
+    oid,
     paths: watched,
-    actor: write.by,
+    actor,
     at: now,
   });
+}
+
+/**
+ * Pull request `row` merged (PullsOps.recordMerged, in its transaction, directly or by the queue):
+ * into the default branch, the watched files among its head's indexed paths changed there, and the
+ * agents are told as for a push. The index keeps a head's rows until the fold forgets them
+ * (pullClosed), after this. Four seeks.
+ */
+function pullMerged(
+  access: Repo.ContextAccess,
+  row: PullsSql.PullRow,
+  merged: {
+    readonly by: Repo.Actor;
+    readonly oid: Repo.Oid;
+    readonly at: number;
+  },
+): void {
+  const { context } = access;
+  const base = fullRef(row.baseRef);
+  if (base !== HEADS + context.entity.defaultBranch) return;
+  const watched = OverlapSql.selectKnown(
+    context.sql,
+    ownRefOf(context, row),
+    Overlap.WATCHED,
+  );
+  queueWatched(context, base, merged.oid, [...watched], merged.by, merged.at);
 }
 
 /**
@@ -271,17 +343,15 @@ function watchedPage(
   now: number,
 ): boolean {
   const { sql, entity } = context;
-  const agents = OverlapSql.selectAgentsAfter(sql, row.cursor, Overlap.WATCH_PAGE);
+  const agents = OverlapSql.selectAgentsAfter(
+    sql,
+    row.cursor,
+    Overlap.WATCH_PAGE,
+  );
   const paths = OverlapSql.strings(row.paths);
   const box = ReplicationOps.inboxOutbox(context, entity, now);
   const actor: Inbox.ActorRef | null =
-    row.actor === null
-      ? null
-      : {
-          accountId: row.actor,
-          kind: row.actorOwner === null ? "User" : "Bot",
-          ownerId: row.actorOwner,
-        };
+    row.actor === null ? null : ActorRef.actorRef(row.actor, row.actorOwner);
   for (const agentId of agents) {
     if (agentId === row.actor) continue;
     const delivery: Inbox.Delivery = {
@@ -377,6 +447,51 @@ function whereOf(ref: string, pr: number | null): string {
   );
 }
 
+/** How long ago `at` was, as a line says it: "just now", "5 min ago", "3 h ago", "2 days ago". */
+function agoOf(at: number, now: number): string {
+  const min = Math.floor((now - at) / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return String(min) + " min ago";
+  const h = Math.floor(min / 60);
+  if (h < 48) return String(h) + " h ago";
+  return String(Math.floor(h / 24)) + " days ago";
+}
+
+/**
+ * Who last pushed `other`'s work on these paths and how long ago, for a push's line: ", by
+ * owner/agent, pushed 5 min ago". An owned agent's login names its owner. The login is the one its
+ * push kept (one indexed read); a push that kept none says only when.
+ */
+function whoAndWhen(
+  context: Context,
+  other: string,
+  rows: readonly OverlapSql.PathRow[],
+  now: number,
+): { readonly who: string; readonly when: string } {
+  const last = rows.reduce((a, b) => (b.pushedAt > a.pushedAt ? b : a));
+  const login =
+    last.agentId === null
+      ? null
+      : RefsSql.selectPusherLogin(context.sql, other, last.agentId);
+  return {
+    who: login === null ? "" : ", by " + login,
+    when: ", pushed " + agoOf(last.pushedAt, now),
+  };
+}
+
+/**
+ * A line within LINE_CHARS that never cuts a name: who and when whole when they fit, else who
+ * alone, else neither (the line itself cut, as before).
+ */
+function fitted(
+  line: string,
+  tail: { readonly who: string; readonly when: string },
+): string {
+  for (const t of [tail.who + tail.when, tail.who])
+    if (line.length + t.length <= LINE_CHARS) return line + t;
+  return cut(line);
+}
+
 /** Where a notice points: the API's overlaps for the told side's own ref (its thread, too). */
 const overlapsUrl = (repoId: number, ref: string): string =>
   "/repos/" +
@@ -397,14 +512,13 @@ function announce(
 ): void {
   const { sql, entity } = context;
   const sameLine = lineOf(context, row.ref);
-  const others = [
-    ...new Set(
-      OverlapSql.selectOthersOn(sql, row.ref, paths, LOOKUP_ROWS).map(
-        (r) => r.ref,
-      ),
-    ),
-  ]
-    .filter((o) => !sameLine(o))
+  // Each other ref's last push (its rows share it: touchRef).
+  const pushed = new Map<string, number>();
+  for (const r of OverlapSql.selectOthersOn(sql, row.ref, paths, LOOKUP_ROWS))
+    pushed.set(r.ref, Math.max(pushed.get(r.ref) ?? 0, r.pushedAt));
+  const others = [...pushed]
+    .filter(([o, at]) => !sameLine(o) && openWork(context, o, at, now))
+    .map(([o]) => o)
     .slice(0, Overlap.NOTICE_REFS);
   if (others.length === 0) return;
   const box = ReplicationOps.inboxOutbox(context, entity, now);
@@ -418,13 +532,7 @@ function announce(
     agentId: number | null,
     ownerId: number | null,
   ): Inbox.ActorRef | null =>
-    agentId === null
-      ? null
-      : {
-          accountId: agentId,
-          kind: ownerId === null ? "User" : "Bot",
-          ownerId,
-        };
+    agentId === null ? null : ActorRef.actorRef(agentId, ownerId);
   const tell = (
     accountId: number,
     title: string,
@@ -536,7 +644,9 @@ function announce(
 type PathsAnswer = CodeActions["mergeability"]["answer"];
 
 /**
- * A rewrite's measure (one engine read): the branch's paths against the default branch now. In
+ * A branch push's measure (one engine read, none when its pull request measured that commit): the
+ * branch's paths against its open pull request's base, else the default branch, now (merge
+ * base..tip). In
  * its own transaction after: answered, the row replaces the ref's rows; refused, or failed
  * MAX_ATTEMPTS times, it folds as the push it was; failed, the step waits ENGINE_RETRY_MS.
  * Returns whether the step must wait.
@@ -547,10 +657,18 @@ async function measure(
   now: number,
 ): Promise<boolean> {
   const { sql } = context;
-  const ours =
-    RefsSql.select(sql, HEADS + context.entity.defaultBranch)?.oid ?? null;
+  // Against its open pull request's base when it has one (a stacked branch holds none of its
+  // parent's paths), as merge/compute measures it; else the default branch.
+  const pull = prOf(context, row.ref);
+  const base =
+    (pull === null ? undefined : PullsSql.selectRow(sql, pull)?.baseRef) ??
+    context.entity.defaultBranch;
+  const ours = RefsSql.select(sql, HEADS + base)?.oid ?? null;
   let answer: { paths: readonly string[] } | "refused" | null = null;
-  if (ours === null) answer = "refused";
+  // Its pull request's pass already measured this commit against its base: fold as the push,
+  // which keeps to those paths (foldRow), with no engine read.
+  if (ours === null || OverlapSql.selectMeasured(sql, row.ref) === row.oid)
+    answer = "refused";
   else
     try {
       const a = await context.ports.engine.code<PathsAnswer>(
@@ -571,9 +689,20 @@ async function measure(
     }
   return context.storage.transactionSync(() => {
     if (answer === "refused") OverlapSql.setPendingPush(sql, row.seq);
-    else if (answer !== null)
+    else if (answer !== null) {
+      // The paths this push changed are its pusher's work now, as a fast-forward's are (upsertPaths):
+      // a replace keeps a row's pusher, so without this a branch's first pusher (who set it up, say)
+      // would be told of every overlap on it for good. Rows ahead of this one have folded.
+      if (row.paths !== null)
+        OverlapSql.setPushers(
+          sql,
+          row.ref,
+          OverlapSql.strings(row.paths),
+          { agentId: row.actor, ownerId: row.actorOwner },
+          row.at,
+        );
       OverlapSql.setPendingReplace(sql, row.seq, answer.paths);
-    else if (OverlapSql.countPendingAttempt(sql, row.seq) >= MAX_ATTEMPTS)
+    } else if (OverlapSql.countPendingAttempt(sql, row.seq) >= MAX_ATTEMPTS)
       OverlapSql.setPendingPush(sql, row.seq);
     else {
       enqueue(context, "overlap/fold", now + ENGINE_RETRY_MS);
@@ -621,7 +750,7 @@ function foldRow(
 
 /**
  * overlap/fold: ≤ STEP_ROWS pending rows in seq order, each in its own transaction, with at most
- * one engine read (a rewrite's measure, which waits after a failure). A forget with pages left
+ * one engine read (a measure, which waits after a failure). A forget with pages left
  * ends the step: rows after it wait for it, so its pages never delete what a later push wrote. A row that throws is dropped, logged,
  * so it can't hold up the rest. Then the next step queued while any wait, else the mark clears;
  * the stale sweep is armed by the index's oldest push. Returns whether more is left.
@@ -674,8 +803,8 @@ async function foldStep(
 /**
  * Pull request `number`'s paths as merge/compute measured them at `head` (merge base..head, ≤
  * REF_PATHS, sorted): they replace its own ref's rows, so the branch is measured against the base
- * its pull request states. Kept rows keep their pusher; new ones take the ref's last pusher, else
- * the pull's author. A truncated measure leaves the next push of `head` free to add. Only for an open pull request still at `head`. In the caller's transaction.
+ * its pull request states. Kept rows keep their pusher; new ones take the branch's last pusher (its
+ * log), else its rows', else the pull's author (a fork's head). A truncated measure leaves the next push of `head` free to add. Only for an open pull request still at `head`. In the caller's transaction.
  */
 function measured(
   access: Repo.ContextAccess,
@@ -696,10 +825,20 @@ function measured(
   )
     return;
   const ref = ownRefOf(context, row);
-  const like = OverlapSql.selectRefPusher(context.sql, ref) ?? {
-    agentId: issue.authorId,
-    ownerId: issue.authorOwnerId,
-    pushedAt: now,
+  // New rows are the branch's pusher's, as its log says: the pull request's author may be someone
+  // else (a lead opening it for its agent), who'd then hear of every overlap on work that isn't
+  // theirs. A fork's head has no pusher here, so its pull's author stands in.
+  const rows = OverlapSql.selectRefPusher(context.sql, ref);
+  const mover = Acts.actorOf(RefsSql.lastMover(context.sql, ref));
+  const like = {
+    agentId: mover?.accountId ?? rows?.agentId ?? issue.authorId,
+    ownerId:
+      mover !== null
+        ? mover.ownerId
+        : rows !== undefined
+          ? rows.ownerId
+          : issue.authorOwnerId,
+    pushedAt: rows?.pushedAt ?? now,
   };
   OverlapSql.replaceRef(
     context.sql,
@@ -726,7 +865,12 @@ function pullClosed(
   const { context } = access;
   queueForget(context, "refs/pull/" + String(number) + "/head", now);
   const row = PullsSql.selectRow(context.sql, number);
-  if (row === undefined || row.headRepoId !== context.entity.repoId) return;
+  if (
+    row === undefined ||
+    row.headRepoId !== context.entity.repoId ||
+    row.topic !== null
+  )
+    return;
   const others = PullsSql.selectOpenPullsWithHead(
     context.sql,
     context.entity.repoId,
@@ -778,7 +922,8 @@ const cut = (s: string): string =>
  * What a push tells its pusher at once (git-receive's report, band 2): for its updated branches,
  * the other open work already changing the paths it changed, one line per other ref, then a link
  * to the newest of them as a person reads it (its pull request's files, else the branch compared
- * with the default), which git completes with the repository's own URL. Not the pusher's own other
+ * with the default), which git completes with the repository's own URL. Each line names who last
+ * pushed there and how long ago (one indexed read of ref_log per line). Not the pusher's own other
  * branches, nor one line of work. ≤ PUSH_LINES lines of ≤ LINE_CHARS with the link; local SQL
  * only, ≤ LOOKUP_ROWS rows and the newest ≤ PUSH_REFS other refs per updated ref (≤ PUSH_LINES of them).
  */
@@ -786,6 +931,7 @@ function pushLines(
   context: Context,
   commands: readonly Refs.Command[],
   actor: Repo.Actor | null,
+  now: number,
 ): {
   readonly lines: string[];
   readonly link: { readonly text: string; readonly path: string } | null;
@@ -820,7 +966,12 @@ function pushLines(
       )
       .slice(0, PUSH_REFS);
     for (const { other, rows, at } of newestFirst) {
-      if (sameLine(other) || !live(context, other)) continue;
+      if (
+        sameLine(other) ||
+        !live(context, other) ||
+        !openWork(context, other, at, now)
+      )
+        continue;
       if (actor !== null && rows.every((r) => r.agentId === actor.accountId))
         continue;
       others.add(other);
@@ -828,7 +979,7 @@ function pushLines(
       if (lines.length >= PUSH_LINES - 1) continue;
       const names = [...new Set(rows.map((r) => r.path))].toSorted();
       lines.push(
-        cut(
+        fitted(
           "overlap: " +
             (names[0] ?? "") +
             (names.length > 1
@@ -836,6 +987,7 @@ function pushLines(
               : "") +
             " also changing on " +
             whereOf(other, prOf(context, other)),
+          whoAndWhen(context, other, rows, now),
         ),
       );
     }
@@ -849,7 +1001,10 @@ function pushLines(
       : [
           branch + " compared with " + entity.defaultBranch,
           "/compare?" +
-            new URLSearchParams({ base: entity.defaultBranch, head: branch }).toString(),
+            new URLSearchParams({
+              base: entity.defaultBranch,
+              head: branch,
+            }).toString(),
         ];
   const text =
     others.size > 1
@@ -954,13 +1109,97 @@ function forPull(access: Repo.ContextAccess, number: number): Overlap.Groups {
   };
 }
 
+/** Other refs workOn examines at most: twice what a push hook is shown, for the ones left out. */
+const WORK_REFS = 2 * PUSH_REFS;
+
+/**
+ * The other active work changing any of `paths`, which a push to `ref` by `actor` changed (a `push`
+ * hook's `e.work`, pushhooks-events.ts): one group per other ref, newest push first, ≤ `refs` of
+ * them, each with the shared paths read. Left out, as pushLines leaves them out: refs that aren't
+ * live or open work at `now` (openWork: no push in OPEN_MS and no open pull request), refs whose rows on these paths are all `actor`'s own (land.ts lands from the lander's own
+ * branch, which overlaps the landing whole), and, for a push to anything but the default branch,
+ * its own line of work. A pull request into the default branch is exactly who should hear the
+ * default branch moved under it, so there it counts. `more`: there was work past what was read
+ * (more than LOOKUP_ROWS rows or LOOKUP_ROWS paths, or more than `refs` refs kept, or more than
+ * WORK_REFS refs to examine).
+ * Local SQL only: ≤ LOOKUP_ROWS rows, then a few indexed reads for each of ≤ WORK_REFS refs.
+ */
+function workOn(
+  context: Context,
+  ref: string,
+  paths: readonly string[],
+  actor: Repo.Actor | null,
+  refs: number,
+  now: number,
+): { readonly groups: Overlap.Group[]; readonly more: boolean } {
+  const { sql } = context;
+  const asked = [...new Set(paths)];
+  const rows = OverlapSql.selectOthersOn(
+    sql,
+    ref,
+    asked.slice(0, LOOKUP_ROWS),
+    LOOKUP_ROWS,
+  );
+  let more = asked.length > LOOKUP_ROWS || rows.length >= LOOKUP_ROWS;
+  const byOther = new Map<string, OverlapSql.PathRow[]>();
+  for (const r of rows) byOther.set(r.ref, [...(byOther.get(r.ref) ?? []), r]);
+  const sameLine =
+    ref === HEADS + context.entity.defaultBranch
+      ? (): boolean => false
+      : lineOf(context, ref);
+  const newestFirst = [...byOther]
+    .map(([other, mine]) => ({
+      other,
+      mine,
+      at: Math.max(...mine.map((r) => r.pushedAt)),
+    }))
+    .toSorted((a, b) =>
+      a.at !== b.at ? b.at - a.at : a.other < b.other ? -1 : 1,
+    );
+  // Refs past what's kept are examined only to tell whether one would have been kept, up to
+  // WORK_REFS in all; past that, there may be more.
+  if (newestFirst.length > WORK_REFS) more = true;
+  const groups: Overlap.Group[] = [];
+  for (const { other, mine, at } of newestFirst.slice(0, WORK_REFS)) {
+    if (
+      sameLine(other) ||
+      !live(context, other) ||
+      !openWork(context, other, at, now)
+    )
+      continue;
+    if (actor !== null && mine.every((r) => r.agentId === actor.accountId))
+      continue;
+    if (groups.length >= refs) {
+      more = true;
+      break;
+    }
+    // Whoever last pushed the ref, which may be past the rows read here.
+    const last = OverlapSql.selectRefPusher(sql, other);
+    const newest = mine.reduce((a, b) => (b.pushedAt > a.pushedAt ? b : a));
+    const pusher = last ?? newest;
+    groups.push({
+      ref: other,
+      branch: other.startsWith(HEADS) ? other.slice(HEADS.length) : null,
+      pull: prOf(context, other),
+      agentId: pusher.agentId,
+      ownerId: pusher.ownerId,
+      pushedAt: pusher.pushedAt,
+      paths: [...new Set(mine.map((r) => r.path))].toSorted(),
+    });
+  }
+  return { groups, more };
+}
+
 export {
+  workOn,
   pushLines,
+  fitted,
   indexed,
   refMoved,
   foldStep,
   measured,
   pullClosed,
+  pullMerged,
   sweep,
   byRef,
   byPath,

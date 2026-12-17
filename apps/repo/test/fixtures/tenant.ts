@@ -3,7 +3,7 @@
 // org's Tenants constructed, person owns org (its first owner), member is its member (invited and
 // accepted), personRepo is public in person's Tenant and orgRepo private in org's, the org's base
 // role is read, person's plan is delivered, person's agent is at grant version 3 with AGENT_GRANT, org's
-// agent is unrestricted at version 0, and stranger holds invitation 1 to org. test/tenant-domain.test.ts builds it through the routes.
+// agent holds ORG_AGENT_GRANT at version 0, and stranger holds invitation 1 to org. test/tenant-domain.test.ts builds it through the routes.
 
 import type * as Directory from "../../src/tenant/directory/directory.ts";
 import type * as Feed from "../../src/tenant/feed/feed.ts";
@@ -11,8 +11,10 @@ import type * as Ingest from "../../src/tenant/ingest/ingest.ts";
 import type * as Reach from "../../src/tenant/reach/reach.ts";
 import type * as Reviews from "../../src/tenant/reviews/reviews.ts";
 import type * as Tenant from "../../src/tenant/tenant.ts";
+import type * as Places from "../../src/tenant/places/places.ts";
 import type * as Usage from "../../src/tenant/usage/usage.ts";
 import type * as Views from "../../src/tenant/views/views.ts";
+import { GRANT_PERMISSIONS } from "@githost/lib/claims";
 import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
 
 const tenant = (as: keyof typeof ACCOUNTS) => ({
@@ -41,6 +43,9 @@ const personRepoEntry: Directory.RepoEntry = {
 const limits: Usage.Limits = {
   unlimited: false,
   plan: "free",
+  label: "Free",
+  account: "mona",
+  page: "https://githost.test/settings/billing",
   grace: 1.1,
   storageBytes: 1_000_000_000,
   repoCount: 100,
@@ -48,12 +53,26 @@ const limits: Usage.Limits = {
 };
 
 /** Person's agent's grant in the world: what its owner let it do. */
+/**
+ * org's agent: every permission a grant may name, at write, on every repository: what an org's
+ * owner gives an agent meant to do all its organization may (a null grant reads, and no more).
+ */
+const ORG_AGENT_GRANT: Reach.AgentGrant = {
+  scopes: Object.fromEntries(GRANT_PERMISSIONS.map((p) => [p, "write"])),
+  repos: "all",
+  refs: null,
+  paths: null,
+  expiresAt: null,
+  makesRepos: true,
+};
+
 const AGENT_GRANT: Reach.AgentGrant = {
   scopes: { contents: "write", issues: "read" },
   repos: "all",
   refs: ["refs/heads/agent/*"],
   paths: null,
   expiresAt: null,
+  makesRepos: false,
 };
 
 const TENANT_FIXTURES = {
@@ -341,11 +360,21 @@ const TENANT_FIXTURES = {
           paths: null,
           limitedBy: null,
         },
+        // The org's agent, unrestricted: its grant is its role, all the org may.
+        {
+          accountId: ACCOUNTS.orgAgent,
+          role: "admin",
+          sources: [{ kind: "grant", role: "admin" }],
+          refs: null,
+          paths: null,
+          limitedBy: null,
+        },
       ],
+      shutOut: [],
       next: null,
       trimmed: false,
     },
-    match: ["people", "next", "trimmed"],
+    match: ["people", "shutOut", "next", "trimmed"],
   } satisfies Fixture<null, Reach.PeopleAnswer>,
   theOwnerListsTheOrgsUsers: {
     name: "the org's owner lists its Users, by login (members' unfilled logins first; the org's agent by its own copy): each with where they stand, and any repositories a grant gives more on",
@@ -449,6 +478,9 @@ const TENANT_FIXTURES = {
           lastAt: null,
           lastPushAt: null,
           repos: 0,
+          shared: [],
+          sharedMore: false,
+          now: null,
         },
       ],
     },
@@ -479,7 +511,7 @@ const TENANT_FIXTURES = {
     match: ["teams"],
   } satisfies Fixture<Reach.TeamsWhichBody, Reach.TeamsWhichAnswer>,
   notifyExpandsMentionedTeams: {
-    name: "notify expands an event's team mentions in one call, leaving out what the org hasn't",
+    name: "notify expands an event's team mentions a page at a time, leaving out what the org hasn't",
     method: "POST",
     route: "/reach/teams/expand",
     path: "/reach/teams/expand",
@@ -487,8 +519,8 @@ const TENANT_FIXTURES = {
     caller: { kind: "service", iss: "repo", purpose: "teams", for: null },
     body: { slugs: ["no-such-team"], actorId: ACCOUNTS.member },
     status: 200,
-    answer: { teams: [] },
-    match: ["teams"],
+    answer: { members: [], next: null },
+    match: ["members", "next"],
   } satisfies Fixture<Reach.TeamsExpandBody, Reach.TeamsExpandAnswer>,
   repoAsksAMembersRoleOn: {
     name: "Repo asks a member's role on the org's private repository",
@@ -511,10 +543,12 @@ const TENANT_FIXTURES = {
     status: 200,
     answer: {
       role: "read",
+      inside: true,
       epoch: 1,
       refs: [],
       paths: [],
-      hooks: false,
+      countsAs: null,
+      cappedBy: null,
       grantVersion: null,
       grant: null,
       teams: [],
@@ -537,10 +571,12 @@ const TENANT_FIXTURES = {
     status: 200,
     answer: {
       role: "read",
+      inside: true,
       epoch: 1,
       refs: [],
       paths: [],
-      hooks: false,
+      countsAs: null,
+      cappedBy: null,
       grantVersion: null,
       grant: null,
       teams: [],
@@ -588,10 +624,12 @@ const TENANT_FIXTURES = {
     status: 200,
     answer: {
       role: null,
+      inside: false,
       epoch: 1,
       refs: [],
       paths: [],
-      hooks: false,
+      countsAs: null,
+      cappedBy: null,
       grantVersion: null,
       grant: null,
       teams: [],
@@ -622,16 +660,30 @@ const TENANT_FIXTURES = {
     status: 200,
     answer: {
       role: null,
+      inside: false,
       epoch: 1,
       refs: [],
       paths: [],
-      hooks: false,
+      countsAs: null,
+      cappedBy: null,
       grantVersion: 3,
       grant: { ...AGENT_GRANT, version: 3 },
       teams: [],
     },
     match: ["role", "grantVersion", "grant"],
   } satisfies Fixture<null, Reach.RoleAnswer>,
+  aWorkingAgentLeftNothing: {
+    name: "its owner asks what a stopped agent had going, and it isn't stopped",
+    method: "GET",
+    route: "/stops/:accountId",
+    path: "/stops/" + String(ACCOUNTS.agent),
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 404,
+    answer: { type: "not-found", message: "This agent isn't stopped" },
+    match: ["type", "message"],
+  } satisfies Fixture<null, unknown>,
   repoReadsAnAgentsGrant: {
     name: "Repo reads an agent's grant at its home",
     method: "GET",
@@ -646,8 +698,24 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { accountId: ACCOUNTS.agent, version: 3, grant: AGENT_GRANT },
-    match: ["accountId", "version", "grant"],
+    answer: {
+      accountId: ACCOUNTS.agent,
+      version: 3,
+      grant: AGENT_GRANT,
+      stopped: null,
+      stoppedBy: null,
+      resumedAt: null,
+      retiredAt: null,
+    },
+    match: [
+      "accountId",
+      "version",
+      "grant",
+      "stopped",
+      "stoppedBy",
+      "resumedAt",
+      "retiredAt",
+    ],
   } satisfies Fixture<null, Reach.GrantAnswer>,
   accountAsksWhichAccountsAreThe: {
     name: "Account asks which accounts are the org's members",
@@ -720,18 +788,19 @@ const TENANT_FIXTURES = {
     },
     match: ["type"],
   } satisfies Fixture<null, null>,
-  anAgentCantBeAMember: {
-    name: "an agent can't be a member",
+  anAgentCantOwnAnOrg: {
+    name: "an agent can't own an organization",
     method: "PUT",
     route: "/reach/members/:accountId",
     path: "/reach/members/" + String(ACCOUNTS.orgAgent),
     object: tenant("org"),
     caller: { kind: "seal", as: "person" },
-    body: { role: "member" },
+    body: { role: "owner" },
     status: 422,
     answer: {
       type: "not-a-user",
-      message: "Only people are members of an organization.",
+      message:
+        "Only a person can own an organization: add the agent as a member",
     },
     match: ["type"],
   } satisfies Fixture<Reach.MemberPut, Reach.Member>,
@@ -760,7 +829,11 @@ const TENANT_FIXTURES = {
     caller: { kind: "seal", as: "person" },
     body: null,
     status: 200,
-    answer: { sources: [], total: 0 },
+    // The org the person founded: its Tenant told their home as it was constructed.
+    answer: {
+      sources: [{ sourceId: ACCOUNTS.org, role: "owner", sig: null, epoch: 0 }],
+      total: 1,
+    },
     match: ["sources", "total"],
   } satisfies Fixture<null, Views.SourcesAnswer>,
   aPersonListsTheirAgentsRepositories: {
@@ -794,7 +867,8 @@ const TENANT_FIXTURES = {
     name: "the merge can't sign a source the reader doesn't read",
     method: "PUT",
     route: "/views/sources/:sourceId",
-    path: "/views/sources/" + String(ACCOUNTS.org),
+    // newOrg isn't constructed: the person's home holds nothing from it.
+    path: "/views/sources/" + String(ACCOUNTS.newOrg),
     object: tenant("person"),
     caller: { kind: "seal", as: "person" },
     body: { sig: "s1", epoch: 1 },
@@ -955,6 +1029,53 @@ const TENANT_FIXTURES = {
     answer: null,
     match: [],
   } satisfies Fixture<Usage.SettleBody, null>,
+  repoTakesPlacesForItsJobs: {
+    name: "Repo asks for places for its jobs",
+    method: "POST",
+    route: "/places",
+    path: "/places",
+    object: tenant("person"),
+    caller: { kind: "service", iss: "repo", purpose: "places", for: null },
+    body: {
+      kind: "job",
+      holder: String(REPOS.personRepo),
+      holds: [],
+      wants: ["1", "2"],
+    },
+    status: 200,
+    answer: { granted: ["1", "2"], places: 20, taken: 2, until: 0 },
+    match: ["granted", "places", "taken"],
+  } satisfies Fixture<Places.Ask, Places.Answer>,
+  apiRaisesAPayersJobs: {
+    name: "api raises a payer's jobs at once, for the operator",
+    method: "PUT",
+    route: "/places",
+    path: "/places",
+    object: tenant("person"),
+    caller: { kind: "service", iss: "api", purpose: "places", for: null },
+    body: { kind: "job", places: 40 },
+    status: 200,
+    answer: {
+      job: { places: 40, taken: 0, waiting: 0 },
+      session: { places: 20, taken: 0, waiting: 0 },
+    },
+    match: ["job", "session"],
+  } satisfies Fixture<Places.Set, Places.State>,
+  aFrontReadsWhatWaits: {
+    name: "a front reads how many run at once, to say why one waits",
+    method: "GET",
+    route: "/places",
+    path: "/places",
+    object: tenant("person"),
+    caller: { kind: "service", iss: "repo", purpose: "places", for: null },
+    body: null,
+    status: 200,
+    answer: {
+      job: { places: 20, taken: 0, waiting: 0 },
+      session: { places: 20, taken: 0, waiting: 0 },
+    },
+    match: ["job", "session"],
+  } satisfies Fixture<null, Places.State>,
   accountReadsUsageForBilling: {
     name: "Account reads usage for billing",
     method: "GET",
@@ -980,4 +1101,4 @@ const TENANT_FIXTURES = {
   } satisfies Fixture<null, Usage.UsageAnswer>,
 };
 
-export { AGENT_GRANT, TENANT_FIXTURES };
+export { AGENT_GRANT, ORG_AGENT_GRANT, TENANT_FIXTURES };

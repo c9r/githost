@@ -19,10 +19,12 @@ import { postPitr, postPitrRestart } from "@githost/lib/pitr";
 import { HttpError } from "@githost/lib/http-error";
 import * as Inbound from "@githost/lib/inbound";
 import { errorResponse } from "../error-response.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { Env } from "../cloudflare.ts";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as AgentsDomain from "../agents/agents-domain.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
@@ -30,14 +32,19 @@ import * as BillingOps from "../billing/billing-ops.ts";
 import * as BillingSql from "../billing/billing-sql.ts";
 import * as BudgetDomain from "../budget/budget-domain.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
+import * as ClaudeDomain from "../claude/claude-domain.ts";
+import * as ClaudeSql from "../claude/claude-sql.ts";
 import * as ConnectorDomain from "../connector/connector-domain.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
+import * as DeviceDomain from "../device/device-domain.ts";
 import * as CredentialDomain from "../credential/credential-domain.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import * as NoticeOps from "../notice/notice-ops.ts";
 import * as NoticeSql from "../notice/notice-sql.ts";
 import * as PlanOps from "../plan/plan-ops.ts";
 import * as PlanSql from "../plan/plan-sql.ts";
+import * as CapsDomain from "../caps/caps-domain.ts";
+import * as CapsSql from "../caps/caps-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
 import * as RunnerDomain from "../runner/runner-domain.ts";
@@ -45,6 +52,7 @@ import * as RunnerSql from "../runner/runner-sql.ts";
 import * as SessionDomain from "../session/session-domain.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
+import * as StopSql from "../stop/stop-sql.ts";
 import * as TranscriptDomain from "../transcript/transcript-domain.ts";
 import * as TranscriptSql from "../transcript/transcript-sql.ts";
 import * as TreeDomain from "../tree/tree-domain.ts";
@@ -64,6 +72,8 @@ import * as AccountSql from "./account-sql.ts";
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
   ...QueueSql.migrations,
+  // Before any aspect whose triggers write to it.
+  ...AuditSql.migrations,
   ...AccountSql.migrations,
   ...CredentialSql.migrations,
   ...RateLimitSql.migrations,
@@ -73,11 +83,14 @@ const MIGRATIONS: readonly Migration[] = [
   ...RunnerSql.migrations,
   ...ConnectorSql.migrations,
   ...SessionSql.migrations,
+  ...StopSql.migrations,
   ...TranscriptSql.migrations,
   ...TreeSql.migrations,
   ...PlanSql.migrations,
   ...BillingSql.migrations,
   ...NoticeSql.migrations,
+  ...ClaudeSql.migrations,
+  ...CapsSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -205,6 +218,10 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.postSessions(access);
       case "POST /sessions/oidc":
         return await CredentialDomain.postSessionsOidc(access);
+      case "POST /browser/code":
+        return await CredentialDomain.postBrowserCode(access, request);
+      case "POST /browser/sessions":
+        return await CredentialDomain.postBrowserSessions(access, request);
       case "DELETE /sessions/current":
         return await CredentialDomain.deleteSessionCurrent(access);
       case "DELETE /credentials":
@@ -213,15 +230,65 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.getTokens(access);
       case "POST /tokens":
         return await CredentialDomain.postTokens(access, request);
+      case "POST /tokens/full":
+        return await CredentialDomain.postTokensFull(access, request);
+      case "POST /device/look":
+        return await DeviceDomain.postLook(access, request);
+      case "POST /device/approve":
+        return await DeviceDomain.postApprove(access, request);
+      case "POST /device/deny":
+        return await DeviceDomain.postDeny(access, request);
       case "DELETE /tokens/:tokenId":
         return await CredentialDomain.deleteToken(
           access,
           params["tokenId"] ?? "",
         );
+      case "GET /tokens/:tokenId/agents":
+        return CredentialDomain.getTokenAgents(
+          access,
+          params["tokenId"] ?? "",
+          url.searchParams,
+        );
+      case "POST /tokens/:tokenId/agents":
+        return await CredentialDomain.postTokenAgent(
+          access,
+          params["tokenId"] ?? "",
+          request,
+        );
+      case "GET /tokens/:tokenId/runners":
+        return CredentialDomain.getTokenRunners(
+          access,
+          params["tokenId"] ?? "",
+          url.searchParams,
+        );
+      case "POST /tokens/:tokenId/runners":
+        return await CredentialDomain.postTokenRunner(
+          access,
+          params["tokenId"] ?? "",
+          request,
+        );
+      case "POST /tokens/replace":
+        return await AgentsDomain.postTokensReplace(access);
+      case "PUT /tokens/end":
+        return await CredentialDomain.putTokensEnd(access, request);
+      case "GET /tokens/ending":
+        return CredentialDomain.getTokensEnding(access);
+      case "DELETE /tokens/ending/:id":
+        return CredentialDomain.deleteTokensEnding(access, params["id"] ?? "");
+      case "PUT /tokens/ending":
+        return await CredentialDomain.putTokensEnding(access, request);
+      case "POST /tokens/ending":
+        return await CredentialDomain.postTokensEnding(access, request);
       case "POST /tokens/made-by":
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":
         return await AgentsDomain.postMemberLeft(access, request);
+      case "POST /tokens/:tokenId/exported":
+        return CredentialDomain.postTokenExported(
+          access,
+          params["tokenId"] ?? "",
+          await AccountOps.readJson(request),
+        );
       case "POST /tokens/:tokenId/rotate":
         return await CredentialDomain.postTokenRotate(
           access,
@@ -231,12 +298,20 @@ class AccountDomain extends DurableObject<Env> {
         return await RateLimitDomain.postCharge(access, request);
       case "POST /rate/late":
         return await RateLimitDomain.postLate(access, request);
+      case "POST /rate/lease":
+        return await RateLimitDomain.postLease(access, request);
       case "GET /rate":
         return await RateLimitDomain.getRate(access);
       case "PUT /rate":
         return await RateLimitDomain.putRate(access, request);
+      case "GET /caps":
+        return await CapsDomain.getCaps(access);
+      case "PUT /caps":
+        return await CapsDomain.putCaps(access, request);
       case "POST /agents":
         return await AgentsDomain.postAgents(access, request);
+      case "POST /agents/restore":
+        return await AgentsDomain.postAgentRestore(access, request);
       case "POST /acceptance/agents":
         return await AgentsDomain.postAcceptanceAgents(access, request);
       case "GET /agents":
@@ -257,12 +332,24 @@ class AccountDomain extends DurableObject<Env> {
         return await TreeDomain.postRechain(access, request);
       case "POST /tree/children":
         return await TreeDomain.postChild(access, request);
+      case "POST /tree/children/:id/reassign":
+        return await TreeDomain.postReassign(
+          access,
+          params["id"] ?? "",
+          request,
+        );
       case "DELETE /tree/children/:id":
         return TreeDomain.deleteChild(access, params["id"] ?? "");
+      case "POST /tree/narrow":
+        return await TreeDomain.postNarrow(access, request);
+      case "POST /tree/making":
+        return await TreeDomain.postMaking(access, request);
+      case "DELETE /tree/making/:id":
+        return TreeDomain.deleteMaking(access, params["id"] ?? "");
       case "PUT /agents/listed":
         return await AgentsDomain.putListed(access, request);
       case "GET /grant":
-        return AgentsDomain.getGrant(access);
+        return await AgentsDomain.getGrant(access);
       case "PUT /grant":
         return await AgentsDomain.putGrant(access, request);
       case "POST /runners":
@@ -279,14 +366,44 @@ class AccountDomain extends DurableObject<Env> {
         );
       case "DELETE /runners/:id":
         return await RunnerDomain.deleteRunner(access, params["id"] ?? "");
+      case "GET /runners/:id/allowed":
+        return await RunnerDomain.getAllowed(access, params["id"] ?? "");
+      case "PUT /runners/:id/allowed/:accountId":
+        return await RunnerDomain.changeAllowed(
+          access,
+          params["id"] ?? "",
+          params["accountId"] ?? "",
+          "added",
+        );
+      case "DELETE /runners/:id/allowed/:accountId":
+        return await RunnerDomain.changeAllowed(
+          access,
+          params["id"] ?? "",
+          params["accountId"] ?? "",
+          "removed",
+        );
       case "POST /runner/verify":
         return await RunnerDomain.postVerify(access);
+      case "POST /runner/container":
+        return await RunnerDomain.postContainer(access);
+      case "PUT /claude-key":
+        return await ClaudeDomain.putKey(access, request);
+      case "GET /claude-key":
+        return await ClaudeDomain.getKey(access);
+      case "DELETE /claude-key":
+        return await ClaudeDomain.deleteKey(access);
+      case "POST /claude/spend":
+        return await ClaudeDomain.postSpend(access, request);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
       case "POST /session":
         return await SessionDomain.postSession(access, request);
       case "DELETE /session":
         return await SessionDomain.deleteSession(access);
+      case "PUT /stop":
+        return await SessionDomain.putStop(access, request);
+      case "DELETE /stop":
+        return await SessionDomain.deleteStop(access);
       case "PUT /session/goal":
         return await SessionDomain.putGoal(access, request);
       case "PUT /session/role":
@@ -305,6 +422,10 @@ class AccountDomain extends DurableObject<Env> {
         return SessionDomain.getList(access, url);
       case "GET /session/token":
         return await SessionDomain.getToken(access, url);
+      case "POST /session/mod":
+        return await SessionDomain.postMod(access, request);
+      case "GET /session/ends":
+        return SessionDomain.getEnds(access);
       case "POST /session/moved":
         return await SessionDomain.postMoved(access, request);
       case "POST /session/wake-check":
@@ -334,12 +455,38 @@ class AccountDomain extends DurableObject<Env> {
         );
       case "POST /session/usage":
         return await UsageDomain.postUsage(access, request);
+      case "POST /usage/claude":
+        return await UsageDomain.postClaude(access, request);
+      case "GET /usage/goals":
+        return UsageDomain.getGoals(access, url);
+      case "GET /usage/days":
+        return UsageDomain.getDays(access, url);
       case "GET /budget":
         return BudgetDomain.getBudget(access, url);
+      case "GET /budget/spare":
+        return await BudgetDomain.getSpare(access);
+      case "GET /budget/used":
+        return BudgetDomain.getUsed(access, url);
+      case "POST /budget/ask":
+        return await BudgetDomain.postAsk(access);
+      case "POST /budget/below/ask":
+        return await BudgetDomain.postBelowAsk(access, request);
+      case "POST /budget/below/spend":
+        return await BudgetDomain.postBelowSpend(access, request);
+      case "POST /budget/fundable":
+        return await BudgetDomain.postFundable(access, request);
+      case "POST /budget/give":
+        return await BudgetDomain.postGive(access, request);
+      case "POST /budget/land":
+        return await BudgetDomain.postLand(access, request);
       case "PUT /budget/children/:id":
         return await BudgetDomain.putChild(access, params["id"] ?? "", request);
       case "POST /budget/fund":
         return await BudgetDomain.postFund(access, request);
+      case "POST /budget/above":
+        return await BudgetDomain.postAbove(access, request);
+      case "PUT /budget":
+        return await BudgetDomain.putBudget(access, request);
       case "POST /connector/codes":
         return await ConnectorDomain.postCodes(access, request);
       case "POST /connector/token":
@@ -463,11 +610,50 @@ class AccountDomain extends DurableObject<Env> {
     // A payer's limits follow, so its Tenant admits against them from the first push.
     PlanOps.recordLimits(context, now);
     if (body.type === "Bot") {
-      AgentsOps.constructGrant(context, body.grant, now);
+      // Made, with its first grant, in its audit log as its creator's (known here by id: their
+      // object's call, the creator's own act).
+      const creator = body.creatorId;
+      AuditActs.act(
+        context,
+        {
+          actor: {
+            by: { kind: "account", id: creator, owner: null, chain: [] },
+            through: null,
+            login: null,
+          },
+          now,
+        },
+        () => {
+          const agent = entity.accountId;
+          AuditSql.entry(context.sql, {
+            what: "agent",
+            who: { kind: "account", id: agent },
+            on: { kind: "agent", id: agent },
+            before: null,
+            after: {
+              owner: entity.ownerId,
+              creator,
+              chain: body.chain,
+              revokedAt: null,
+              retiredAt: null,
+            },
+          });
+          AgentsOps.constructGrant(context, body.grant, now);
+        },
+      );
       AgentsSql.insertTree(context.sql, entity.accountId, {
         creatorId: body.creatorId,
         chain: body.chain,
       });
+      BudgetMoneyOps.construct(
+        context,
+        {
+          amount: body.budget ?? null,
+          by: body.creatorId,
+          budgetId: body.budgetId ?? null,
+        },
+        now,
+      );
       // Its home keeps its chain: who may read its pages there is auth's tree, not a caller's word.
       StreamOps.record(
         context,
@@ -485,12 +671,15 @@ class AccountDomain extends DurableObject<Env> {
     return AccountOps.json(entity, 201);
   }
 
-  /** Everything to itself, its person owner and an administrator; the public view to anyone else. */
+  /**
+   * Everything to itself, its person owner and an administrator (S(api, instance-export) for one too:
+   * isSiteAdminReading); the public view to anyone else.
+   */
   async getAccount(access: Account.ContextAccess): Promise<Response> {
     const full =
       AccountOps.isSelf(access) ||
       AccountOps.isPersonOwner(access) ||
-      (await AccountOps.isSiteAdmin(access));
+      (await AccountOps.isSiteAdminReading(access));
     const context = this.initContext();
     if (context === undefined) throw notFound();
     return AccountOps.json(
@@ -524,6 +713,11 @@ class AccountDomain extends DurableObject<Env> {
       budget:
         context.entity.type === "Bot"
           ? await BudgetOps.askShownState(context, access.rid)
+          : null,
+      grant:
+        context.entity.type === "Bot"
+          ? (AgentsSql.selectGrant(context.sql, context.entity.accountId) ??
+            null)
           : null,
     };
     return AccountOps.json(answer);

@@ -2,10 +2,16 @@ import { defineMiddleware } from "astro:middleware";
 import { count as countUnread } from "@githost/repo/inbox";
 import { BUDGET, Budget } from "./lib/budget";
 import { api } from "./lib/api";
-import { addressKey, chargeAddress, identify } from "./lib/services/identity";
+import {
+  addressKey,
+  chargeAddress,
+  identify,
+  tokenOf,
+} from "./lib/services/identity";
 import { services } from "./lib/services/request";
 import { pendingPage } from "./lib/pending-pages";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
+import { FLASH_COOKIE, cookieFor, stamped, without } from "./lib/flash";
 import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
 import { imageProxy } from "./lib/image-proxy/serve";
@@ -38,7 +44,15 @@ const SIGN_IN_PAGES = [
   "/join/claim",
   "/join/link",
 ];
-const PUBLIC = new Set(["/404", "/429", "/500", ...SIGN_IN_PAGES]);
+// /pricing and /features are the same for everyone and ask nobody who's there: their header is the docs' server island.
+const PUBLIC = new Set([
+  "/404",
+  "/429",
+  "/500",
+  "/pricing",
+  "/features",
+  ...SIGN_IN_PAGES,
+]);
 // Public pages that still ask who's there: signed in, the sign-in pages say so (and the claim is
 // made signed in), and a 404 keeps its header. Not /429 or /500: asking could fail the same way.
 const ASKS_WHO = new Set(["/404", ...SIGN_IN_PAGES]);
@@ -143,6 +157,19 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }
+  // A form's outcome shows in the banner only when githost's own redirect put it there
+  // (lib/flash.ts): a link that writes its own `done=` or `failed=` opens the page without it.
+  if (
+    (ctx.request.method === "GET" || ctx.request.method === "HEAD") &&
+    !(await stamped(ctx.url, ctx.cookies.get(FLASH_COOKIE)?.value))
+  ) {
+    const res = new Response(null, {
+      status: 303,
+      headers: { location: without(ctx.url), "cache-control": "no-store" },
+    });
+    res.headers.set("x-githost-web-subrequests", "0");
+    return res;
+  }
   const session =
     ctx.cookies.get(HOST_SESSION_COOKIE)?.value ??
     ctx.cookies.get(SESSION_COOKIE)?.value ??
@@ -185,7 +212,15 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   const readerHeader = path === "/_server-islands/DocsHeader";
   // A repository's downloads (raw files, archives): bytes only, so the answer never sets, refreshes
   // or drops a cookie, whatever the session did (plat-d1).
-  const download = /^\/[^/]+\/[^/]+\/(?:raw$|archive\/)/.test(path);
+  const download =
+    /^\/[^/]+\/[^/]+\/(?:raw$|archive\/|releases\/download\/)/.test(path);
+  // A download takes any credential the API takes, as main's did: with no session cookie, the
+  // token in Authorization (curl, an agent, a CI job's script), verified on `core`.
+  const bearer =
+    download && session === null
+      ? tokenOf(ctx.request.headers.get("authorization"))
+      : null;
+  const credential = session ?? bearer;
   const isPublic =
     docs ||
     changelog ||
@@ -201,10 +236,51 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // public pages, only ASKS_WHO's ask.
   let seal: string | null = null;
   let viewerId: number | null = null;
-  if (session !== null && (!isPublic || ASKS_WHO.has(path))) {
+  // The request's services (locals.services), for whoever it turned out to be: set before any
+  // page renders, the 429 page included.
+  const setServices = (): void => {
+    ctx.locals.services = services({
+      env: boundEnv,
+      seal,
+      viewerId,
+      rid,
+      budget,
+      address: { key: addressKey(ip), over },
+      bookmark: bookmarks.header(),
+      // A fresh seal for the same cookie, when a grant refusal asks for one (lib/grant.ts).
+      reverify: async () => {
+        if (credential === null) return null;
+        const env = await boundEnv();
+        const again = await identify(
+          {
+            cookie: credential,
+            ip,
+            method: ctx.request.method,
+            rid,
+            token: bearer !== null,
+          },
+          {
+            AccountDomain: env.AccountDomain,
+            AnonLimiter: env.AnonLimiter,
+            spend: () => undefined,
+            now: Date.now(),
+            over,
+          },
+        );
+        return again.kind === "viewer" ? again.seal : null;
+      },
+    });
+  };
+  if (credential !== null && (!isPublic || ASKS_WHO.has(path))) {
     const env = await boundEnv();
     const id = await identify(
-      { cookie: session, ip, method: ctx.request.method, rid },
+      {
+        cookie: credential,
+        ip,
+        method: ctx.request.method,
+        rid,
+        token: bearer !== null,
+      },
       {
         AccountDomain: env.AccountDomain,
         AnonLimiter: env.AnonLimiter,
@@ -214,10 +290,21 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       },
     );
     if (id.kind === "limited") {
+      // The 429 page renders the header, which reads services: they exist, with no viewer.
+      setServices();
       ctx.locals.retryAfter = id.retryAfter;
+      ctx.locals.limitedBy = id.by;
       ctx.locals.retryPath = path + ctx.url.search;
       return status("/429");
     }
+    if (id.kind === "refused")
+      return new Response(`${id.message}\n`, {
+        status: 401,
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "x-githost-web-subrequests": String(budget.used),
+        },
+      });
     if (id.kind === "anonymous") {
       if (id.dropCookie && !download) deleteSessionCookie(ctx.cookies, https);
     } else {
@@ -227,6 +314,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
         name: id.viewer.name,
         kind: id.viewer.kind,
         admin: id.viewer.admin,
+        signedIn: id.viewer.signedIn,
       };
       // Their unread count for the header's dot. A missing or failing count only means no dot.
       budget.spend("inbox unread");
@@ -239,31 +327,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       );
     }
   }
-  ctx.locals.services = services({
-    env: boundEnv,
-    seal,
-    viewerId,
-    rid,
-    budget,
-    address: { key: addressKey(ip), over },
-    bookmark: bookmarks.header(),
-    // A fresh seal for the same cookie, when a grant refusal asks for one (lib/grant.ts).
-    reverify: async () => {
-      if (session === null) return null;
-      const env = await boundEnv();
-      const again = await identify(
-        { cookie: session, ip, method: ctx.request.method, rid },
-        {
-          AccountDomain: env.AccountDomain,
-          AnonLimiter: env.AnonLimiter,
-          spend: () => undefined,
-          now: Date.now(),
-          over,
-        },
-      );
-      return again.kind === "viewer" ? again.seal : null;
-    },
-  });
+  setServices();
   // A page still written against the gateway's API isn't served yet (lib/pending-pages.ts). A
   // stranger at / gets the front page (below), which is its own route.
   const strangerAtRoot =
@@ -302,14 +366,22 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // A repository's page goes to Workers Caching (lib/stranger-pages.ts); a profile to the named cache.
   const repoPage = repositoryRead(ctx.request.method, path);
   if (charged && !rendering) {
-    const ok = await chargeAddress(addressKey(ip), {
-      AnonLimiter: (await boundEnv()).AnonLimiter,
-      spend: (what) => budget.spend(what),
-      now: Date.now(),
-      over,
-    });
+    // A raw file is what a page embeds (a README's images): charged on its own, more generous
+    // limit (RawLimiter), under its own key, so a stranger's images don't spend their page views.
+    const raw = download && /\/raw$/.test(path);
+    const limiters = await boundEnv();
+    const ok = await chargeAddress(
+      raw ? `raw:${addressKey(ip)}` : addressKey(ip),
+      {
+        AnonLimiter: raw ? limiters.RawLimiter : limiters.AnonLimiter,
+        spend: (what) => budget.spend(what),
+        now: Date.now(),
+        over,
+      },
+    );
     if (!ok) {
       ctx.locals.retryAfter = 60;
+      ctx.locals.limitedBy = "address";
       ctx.locals.retryPath = path + ctx.url.search;
       return status("/429");
     }
@@ -430,6 +502,12 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     ctx.isPrerendered || rendering ? rendered : await signImages(rendered);
   const set = download ? null : bookmarks.cookie(ctx.url.protocol === "https:");
   if (set !== null) res.headers.append("set-cookie", set);
+  // A redirect carrying a form's outcome stamps it, so the page after may show it (lib/flash.ts).
+  const flashed =
+    res.status >= 300 && res.status < 400
+      ? await cookieFor(res.headers.get("location"), ctx.url, https)
+      : null;
+  if (flashed !== null) res.headers.append("set-cookie", flashed);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
   res.headers.set("x-content-type-options", "nosniff");
   res.headers.set("referrer-policy", "same-origin");

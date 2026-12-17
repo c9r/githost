@@ -9,10 +9,13 @@
 
 import type { Fetcher, ReadableStream } from "@cloudflare/workers-types";
 import type { DomainStreamStub } from "@githost/lib/domain-fetch-stream";
+import type { RefusalCode } from "@githost/lib/http-error";
 import type {
   CodeActions,
   CodeResult,
   CodeStreams,
+  CheckResult,
+  Job,
 } from "@githost/engine/contract";
 
 /**
@@ -132,7 +135,11 @@ export type FetchLine =
   /** The engine's own protocol lines follow: `bytes` of them, then `{pack}` or the end. */
   | { engine: { bytes: number; sideband: 0 | 1 | 2 } }
   | { progress: string }
-  | { pack: true };
+  /**
+   * The pack follows. `bytes`, when repo knows it (a concat of stored packs), is its whole length:
+   * git counts what it relays, and a stream that ends short of it is cut short, never a clean end.
+   */
+  | { pack: true; bytes?: number | undefined };
 
 // --- RepoService POST /git/receive ---
 
@@ -175,7 +182,11 @@ export type ReceiveLine =
       report: {
         /** "ok", or why unpacking failed. */
         unpack: string;
-        refs: ({ ref: string; ok: true } | { ref: string; error: string })[];
+        refs: (
+          | { ref: string; ok: true }
+          /** `code`: which refusal, for the pusher's program (RefusalCode); git gets it as a line. */
+          | { ref: string; error: string; code?: RefusalCode | undefined }
+        )[];
         /**
          * What the push should tell the pusher (other work on the paths it changed): ≤ 4 lines of
          * ≤ 200 characters, then the link's line, written on band 2 (`remote:`) before
@@ -187,6 +198,11 @@ export type ReceiveLine =
          * `<text>: <origin>/<owner>/<name><path>`, the name as the client pushed to it).
          */
         link?: { text: string; path: string };
+        /**
+         * The pull requests a push to refs/for opened or updated, one line each after the messages
+         * and before the link, written as `link` is (≤ MAX_PROPOSALS of them).
+         */
+        links?: { text: string; path: string }[];
       };
     };
 
@@ -309,3 +325,63 @@ export interface CodeClient {
     req: CodeStreamRequest<A>,
   ): Promise<CodeStreamed | CodeFailed | Refused>;
 }
+
+// --- RepoDomain GET /packs/reclaim: reclaim's state, for an administrator (api) ---
+
+/** A listed pack, with what the last scan found in it (null: not scanned since it was listed). */
+export interface ReclaimPack {
+  key: string;
+  bytes: number;
+  /** Entries an older pack holds too. */
+  duplicates: number;
+  /** Bytes reachable that no older pack holds. */
+  live: number | null;
+  /** Bytes nothing reaches. */
+  unreachable: number | null;
+  /** Listed hidden: what only kept tips, drafts, decisions and the queue reach. */
+  hidden: boolean;
+  /** Never streamed whole until reclaim looks: it may hold what a clone mayn't be given. */
+  marked: boolean;
+}
+
+/**
+ * What the repository stores against what it holds, and what reclaim does next, or why it does
+ * nothing: for measurements and operators (the gateway's reclaimState).
+ */
+export interface ReclaimState {
+  /** The first RECLAIM_STATE_LIST listed packs, oldest first. */
+  packs: ReclaimPack[];
+  packs_total: number;
+  bytes_total: number;
+  /** The scanned packs' live bytes; null when nothing is scanned. */
+  live_total: number | null;
+  /** The last scan's end (ISO 8601), or null for never. */
+  scanned_at: string | null;
+  /** When reclaim's next step is due (ISO 8601), or null when nothing marks it. */
+  due_at: string | null;
+  /** The pack job running now (one at a time), or null. */
+  job: Job["kind"] | null;
+  /** The rewrite collected again on its next start (a root moved, or its start or report was lost). */
+  collect: { pick: string; key: string } | null;
+  /** The merge cap, over half of which a pack is frozen. */
+  cap: number;
+  /** Why the last reclaim step was refused, while no step has swapped since; else null. */
+  error: string | null;
+  why: string;
+}
+
+// --- RepoDomain POST /packs/check and GET /packs/check/:id: the connectivity check (api) ---
+
+/** A check asked for: its id, running; or, for a repository that stores nothing yet, nothing to check. */
+export type CheckStarted =
+  | { id: string; running: true }
+  | { id: null; empty: true };
+
+/**
+ * A check's state: running until its report swaps, then the engine's answer (every object the roots
+ * reach that no listed pack holds, the first CHECK_MISSING named with its root), or why it failed.
+ */
+export type CheckState =
+  | { id: string; running: true }
+  | { id: string; error: string }
+  | ({ id: string } & CheckResult);

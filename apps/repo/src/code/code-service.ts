@@ -20,6 +20,7 @@ import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { repoByName } from "@githost/directory/read";
 import { reads } from "@githost/directory/d1";
+import { whileStopped } from "../while-stopped.ts";
 import type { Env } from "../cloudflare.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type { EnginePort } from "../packs/engine-port.ts";
@@ -38,6 +39,7 @@ import {
   type BlobFacts,
 } from "./code-cache.ts";
 import { parseCodeBody } from "./code-messages.ts";
+import { absent, namedAbsent } from "./code-missing.ts";
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -87,15 +89,21 @@ async function routeCodeService(
     return bytesAnswer(
       kept.bytes,
       kept.facts,
-      kept.bytes.byteLength,
+      kept.facts.size ?? kept.bytes.byteLength,
       planned.ref,
     );
   const out = await engine.domain.code(
     { EngineDomain: env.EngineDomain },
     planned.plan,
   );
-  if (out.kind === "json") return json(engineFailure(out.status, out.value));
-  const facts = { status: out.status, type: out.type, oid: out.oid };
+  if (out.kind === "json")
+    return json(engineFailure(out.status, out.value, body.params));
+  const facts = {
+    status: out.status,
+    type: out.type,
+    oid: out.oid,
+    size: out.size,
+  };
   // A small blob is read whole and kept; a larger one (or one of unknown size) streams through.
   if (key !== null && out.size !== null && out.size <= MAX_VALUE) {
     const bytes = await new Response(out.body).arrayBuffer();
@@ -123,10 +131,14 @@ function bytesAnswer(
 
 /**
  * The engine's JSON where bytes were asked for: its refusal (a 4xx, `{error, …}`: "file not
- * found", or a pull's text past its caps with the counts it saw), passed on whole; anything else
- * is the engine's fault, 502.
+ * found", or a pull's text past its caps with the counts it saw), passed on whole; an object the
+ * caller's params named that isn't here, 404; anything else is the engine's fault, 502.
  */
-function engineFailure(status: number, value: unknown): CodeFailed {
+function engineFailure(
+  status: number,
+  value: unknown,
+  params: Readonly<Record<string, unknown>>,
+): CodeFailed {
   const error =
     typeof value === "object" &&
     value !== null &&
@@ -143,6 +155,9 @@ function engineFailure(status: number, value: unknown): CodeFailed {
         error,
       },
     };
+  const id = namedAbsent(error, params);
+  if (id !== undefined)
+    return { ok: false, status: 404, value: { message: absent(id) } };
   throw new HttpError({
     status: 502,
     type: "engine",
@@ -159,7 +174,11 @@ async function surfaceClaim(env: Env, request: Request): Promise<boolean> {
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
   );
-  const opened = await getAuthClaims(request, { keys, self: "repo" });
+  const opened = await getAuthClaims(request, {
+    keys,
+    self: "repo",
+    whileStopped,
+  });
   const claims = requireService(opened, CODE_READ);
   return claims.acting.kind === "anonymous";
 }

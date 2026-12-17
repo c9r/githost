@@ -1,8 +1,10 @@
 // The releases and release_assets tables. A release's value carries its uploaded assets (at most
-// LISTED_ASSETS each), read for a whole page in one query. Every write to a release or its assets
+// LISTED_ASSETS each), and to a caller who may write its uploading ones too, read for a whole page
+// in one query. Every write to a release or its assets
 // bumps the release's version.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/releases/0001-releases.sql";
+import migration0002 from "../../migrations/releases/0002-latest.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Repo from "../repo/repo.ts";
 import type * as Releases from "./releases.ts";
@@ -10,6 +12,7 @@ import { LISTED_ASSETS } from "./releases.ts";
 
 const releasesMigrations: readonly Migration[] = [
   { aspect: "releases", version: 1, name: "releases", sql: migration0001 },
+  { aspect: "releases", version: 2, name: "latest", sql: migration0002 },
 ];
 
 type ReleaseRow = {
@@ -92,10 +95,14 @@ function fromReleaseRow(
   };
 }
 
-/** The uploaded assets of `releaseIds`, at most LISTED_ASSETS each, by id. */
-function listUploaded(
+/**
+ * The assets of `releaseIds`, at most LISTED_ASSETS each, by id: the uploaded ones, and the
+ * uploading ones too when `uploading` (the caller may write).
+ */
+function listAssetsOf(
   sql: SqlStorage,
   releaseIds: readonly number[],
+  uploading: boolean,
 ): Releases.AssetVal[] {
   if (releaseIds.length === 0) return [];
   return sql
@@ -105,9 +112,10 @@ function listUploaded(
         " FROM (SELECT asset_id, repo_id, release_id, name, label, content_type, bytes, state, " +
         "uploader_id, uploader_owner_id, downloads, created_at, updated_at, " +
         "ROW_NUMBER() OVER (PARTITION BY release_id ORDER BY asset_id) AS n " +
-        "FROM release_assets WHERE state = 'uploaded' AND release_id IN (" +
+        "FROM release_assets WHERE (state = 'uploaded' OR ? = 1) AND release_id IN (" +
         releaseIds.map(() => "?").join(", ") +
         ")) WHERE n <= ? ORDER BY release_id, asset_id",
+      uploading ? 1 : 0,
       ...releaseIds,
       LISTED_ASSETS,
     )
@@ -115,14 +123,16 @@ function listUploaded(
     .map(fromAssetRow);
 }
 
-/** Each row as its value, with its uploaded assets (one query for them all). */
+/** Each row as its value, with its assets (one query for them all; uploading ones when `uploading`). */
 function withAssets(
   sql: SqlStorage,
   rows: readonly ReleaseRow[],
+  uploading: boolean,
 ): Releases.Val[] {
-  const assets = listUploaded(
+  const assets = listAssetsOf(
     sql,
     rows.map((r) => r.releaseId),
+    uploading,
   );
   return rows.map((r) =>
     fromReleaseRow(
@@ -176,22 +186,29 @@ function selectOfTags(
     .map((r) => ({ ...r, prerelease: r.prerelease !== 0 }));
 }
 
-/** The newest published release that isn't a draft or a prerelease. */
+/**
+ * The latest release: of those published that aren't a draft, a prerelease or kept from it, the one
+ * most recently published or made the latest.
+ */
 function selectLatestRow(sql: SqlStorage): ReleaseRow | undefined {
   return sql
     .exec<ReleaseRow>(
       "SELECT " +
         RELEASE_COLUMNS +
-        " FROM releases WHERE draft = 0 AND prerelease = 0 AND published_at IS NOT NULL " +
-        "ORDER BY published_at DESC, release_id DESC LIMIT 1",
+        " FROM releases WHERE draft = 0 AND prerelease = 0 AND latest_at IS NOT -1 " +
+        "ORDER BY MAX(published_at, COALESCE(latest_at, 0)) DESC, release_id DESC LIMIT 1",
     )
     .toArray()[0];
 }
 
-/** A release by `which`, with its assets; undefined when there's none. Drafts included. */
+/**
+ * A release by `which`, with its assets (uploading ones when `uploading`); undefined when there's
+ * none. Drafts included.
+ */
 function selectRelease(
   sql: SqlStorage,
   which: Releases.Which,
+  uploading: boolean,
 ): Releases.Val | undefined {
   const row =
     which.kind === "id"
@@ -199,13 +216,14 @@ function selectRelease(
       : which.kind === "tag"
         ? selectReleaseRowByTag(sql, which.tag)
         : selectLatestRow(sql);
-  return row === undefined ? undefined : withAssets(sql, [row])[0];
+  return row === undefined ? undefined : withAssets(sql, [row], uploading)[0];
 }
 
 interface ReleasePageQuery {
   readonly before: number | undefined;
   readonly limit: number;
-  /** Whether drafts are listed (the caller may write). */
+  readonly skip: number;
+  /** Whether drafts and uploading assets are listed (the caller may write). */
   readonly drafts: boolean;
 }
 
@@ -216,13 +234,14 @@ function listReleases(sql: SqlStorage, q: ReleasePageQuery): Releases.Val[] {
       "SELECT " +
         RELEASE_COLUMNS +
         " FROM releases WHERE release_id < ? AND (? = 1 OR draft = 0) " +
-        "ORDER BY release_id DESC LIMIT ?",
+        "ORDER BY release_id DESC LIMIT ? OFFSET ?",
       q.before ?? Number.MAX_SAFE_INTEGER,
       q.drafts ? 1 : 0,
       q.limit,
+      q.skip,
     )
     .toArray();
-  return withAssets(sql, rows);
+  return withAssets(sql, rows, q.drafts);
 }
 
 interface ReleaseInsert {
@@ -236,13 +255,16 @@ interface ReleaseInsert {
   readonly author: Repo.Actor;
   readonly createdAt: number;
   readonly publishedAt: number | null;
+  /** latest_at (0002-latest.sql). */
+  readonly latestAt: number | null;
 }
 
 function insertRelease(sql: SqlStorage, r: ReleaseInsert): Releases.Val {
   const row = sql
     .exec<ReleaseRow>(
       "INSERT INTO releases (repo_id, tag, target, name, body, draft, prerelease, author_id, " +
-        "author_owner_id, created_at, published_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "author_owner_id, created_at, published_at, latest_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "RETURNING " +
         RELEASE_COLUMNS,
       r.repoId,
@@ -256,6 +278,7 @@ function insertRelease(sql: SqlStorage, r: ReleaseInsert): Releases.Val {
       r.author.ownerId,
       r.createdAt,
       r.publishedAt,
+      r.latestAt,
     )
     .one();
   return fromReleaseRow(row, []);
@@ -270,6 +293,8 @@ interface ReleaseUpdate {
   readonly draft?: boolean | undefined;
   readonly prerelease?: boolean | undefined;
   readonly publishedAt?: number | null | undefined;
+  /** latest_at (0002-latest.sql). */
+  readonly latestAt?: number | null | undefined;
 }
 
 /** Update a release (bumping its version, even with nothing else); undefined when it's gone. */
@@ -308,6 +333,10 @@ function updateRelease(
     columns.push("published_at = ?");
     values.push(u.publishedAt);
   }
+  if (u.latestAt !== undefined) {
+    columns.push("latest_at = ?");
+    values.push(u.latestAt);
+  }
   const row = sql
     .exec<ReleaseRow>(
       "UPDATE releases SET " +
@@ -318,7 +347,8 @@ function updateRelease(
       releaseId,
     )
     .toArray()[0];
-  return row === undefined ? undefined : withAssets(sql, [row])[0];
+  // Only a writer updates, so its answer has the uploading assets too.
+  return row === undefined ? undefined : withAssets(sql, [row], true)[0];
 }
 
 /**
@@ -517,7 +547,7 @@ function branchAt(sql: SqlStorage, oid: Repo.Oid): string | undefined {
  * reclaim runs inside its own SQL.
  */
 const ROOTS: readonly string[] = [
-  "SELECT target AS oid FROM releases WHERE draft = 1",
+  "SELECT rowid AS k, target AS oid FROM releases WHERE draft = 1",
 ];
 
 export type {
@@ -537,6 +567,7 @@ export {
   selectReleaseRowByTag as selectRowByTag,
   selectOfTags as ofTags,
   listReleases as list,
+  selectLatestRow,
   insertRelease as insert,
   updateRelease as update,
   deleteRelease as remove,
@@ -548,5 +579,5 @@ export {
   deleteAsset,
   bumpRelease as bump,
   branchAt,
-  listUploaded,
+  listAssetsOf,
 };

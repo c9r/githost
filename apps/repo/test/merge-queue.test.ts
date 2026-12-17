@@ -6,7 +6,10 @@ import * as ActsSql from "../src/acts/acts-sql.ts";
 import type * as Acts from "../src/acts/acts.ts";
 import { actOf } from "./fixtures/acts.ts";
 import { describe, expect, it } from "vitest";
+import * as AgentWorkOps from "../src/agent-work/agent-work-ops.ts";
 import * as CiOps from "../src/ci/ci-ops.ts";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as MergeQueueActor from "../src/merge-queue/merge-queue-actor.ts";
 import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
@@ -14,11 +17,12 @@ import type * as Path from "../src/merge-queue/merge-queue-path.ts";
 import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
 import { parseEvent } from "../src/tenant/ingest/ingest-ops.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import {
@@ -28,6 +32,8 @@ import {
   acting,
   eventTypes,
   queued,
+  OTHER,
+  PERSON,
   thrown,
   withAct,
   withCollab,
@@ -53,7 +59,7 @@ function protect(
   contexts: readonly string[] = [],
   more: Partial<Protection.Rule> = {},
 ): void {
-  ProtectionSql.put(
+  Rules.put(
     access.context.sql,
     "main",
     {
@@ -122,10 +128,12 @@ function world(access: Repo.ContextAccess): void {
 const owner: MergeQueueOps.Enterer = {
   acting: acting(OWNER, "admin"),
   bypass: false,
+  version: null,
 };
 const bypasser: MergeQueueOps.Enterer = {
   acting: acting(OWNER, "admin"),
   bypass: true,
+  version: null,
 };
 /** MergePath's prepare letting the owner land, as can() answered them. */
 const LANDS: Path.LandVerdict = {
@@ -323,6 +331,33 @@ describe("merge queue: entering", () => {
     expect(out.timeline).toEqual(["merge_queue.added", "merge_queue.added"]);
   });
 
+  it("keeps the act that entered it with its entry, and builds its group as it", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40) }],
+        LANDS,
+        calls,
+      );
+      const agent: MergeQueueOps.Enterer = {
+        acting: acting(AGENT, "write", OWNER),
+        bypass: false,
+        version: 3,
+      };
+      MergeQueueOps.enqueue(access, path, agent, a, {}, T0);
+      await drain(access, path, 1);
+      return {
+        entry: entryAct(access, a)?.chain,
+        group: calls.groups.map((g) => g.by.chain),
+      };
+    });
+    expect(out.entry).toEqual([OWNER]);
+    expect(out.group).toEqual([[OWNER]]);
+  });
+
   it("lists each pull's place in its base's queue, in one read, and its revision", async () => {
     const out = await withCollab((access) => {
       world(access);
@@ -383,7 +418,11 @@ describe("merge queue: entering", () => {
       const a = open(access, "a", G1);
       const b = open(access, "b", G2);
       const calls: FakeCalls = { groups: [], lands: [], refs: [] };
-      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40) }],
+        LANDS,
+        calls,
+      );
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       // a's group builds; a waits on checks it doesn't need, so it lands... stop before that:
       // b jumps while a's group exists.
@@ -402,6 +441,311 @@ describe("merge queue: entering", () => {
     expect(out.order[0]).toEqual([out.b, "building"]);
     expect(out.order[1]?.[0]).toBe(out.a);
     expect(out.dropped).toHaveLength(1);
+  });
+});
+
+describe("a retired agent's work handed back (POST /hand-back)", () => {
+  /** The timeline's last item of `event` on `number`: who did it, and its facts. */
+  const said = (
+    access: Repo.ContextAccess,
+    number: number,
+    event: string,
+  ): unknown => {
+    const row = access.context.sql
+      .exec<{ actor: number | null; data: string }>(
+        "SELECT actor_id AS actor, data FROM issue_events WHERE number = ? AND event = ? ORDER BY event_id DESC LIMIT 1",
+        number,
+        event,
+      )
+      .toArray()[0];
+    return row === undefined
+      ? undefined
+      : [row.actor, JSON.parse(row.data) as unknown];
+  };
+  /** Asked or assigned by OTHER, who can write. */
+  const ASKED = actOf(OTHER);
+
+  /** `access`, its Tenant giving `roles` to whoever's asked about, and keeping what it was asked. */
+  const withRoles = (
+    access: Repo.ContextAccess,
+    roles: Reach.RolesAnswer["roles"],
+    asked: Reach.RolesBody[],
+  ): Repo.ContextAccess => ({
+    ...access,
+    context: {
+      ...access.context,
+      ports: {
+        ...access.context.ports,
+        tenant: {
+          ...access.context.ports.tenant,
+          roles: (_tenantId, body) => {
+            asked.push(body);
+            return Promise.resolve({ roles });
+          },
+        },
+      },
+    },
+  });
+
+  it("retired (POST /hand-back), hands its creator its assignments, review requests and pull requests, each naming it, once", async () => {
+    await withCollab(async (base) => {
+      const asked: Reach.RolesBody[] = [];
+      const access = withRoles(
+        base,
+        [
+          {
+            repoId: base.context.entity.repoId,
+            accountId: PERSON,
+            role: "write",
+          },
+        ],
+        asked,
+      );
+      world(access);
+      const { sql } = access.context;
+      const issue = IssuesOps.openIssue(
+        access,
+        acting(OTHER, "write", OWNER),
+        { create: { title: "Add a results page" }, mentions: [] },
+        T0,
+      ).number;
+      IssuesSql.insertAssignee(sql, issue, AGENT, ActsSql.put(sql, ASKED));
+      IssuesSql.insertAssignee(sql, issue, OTHER, ActsSql.put(sql, ASKED));
+      const mine = open(access, "a", "1".repeat(40));
+      const theirs = PullsOps.openPull(
+        access,
+        acting(OTHER, "write", OWNER),
+        {
+          create: {
+            title: "Change b",
+            head: { ref: "b", oid: "2".repeat(40), repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      PullsSql.insertReviewer(sql, theirs, "account", AGENT, ASKED, T0);
+      const handedFrom = { accountId: AGENT, ownerId: OWNER };
+      const body = {
+        agentId: AGENT,
+        ownerId: OWNER,
+        to: { accountId: PERSON, ownerId: null, chain: [] },
+      };
+      expect(await AgentWorkOps.handBack(access, body, T0 + 1)).toEqual({
+        handed: 3,
+        unreached: 0,
+        more: false,
+      });
+      // The creator's role here is the Tenant's to say, asked once.
+      expect(asked).toEqual([
+        {
+          repos: [access.context.entity.repoId],
+          accounts: [PERSON],
+          assignable: true,
+          chains: [],
+        },
+      ]);
+      expect(IssuesSql.selectAssignees(sql, issue)).toEqual([PERSON, OTHER]);
+      expect(IssuesSql.selectAssignees(sql, mine)).toEqual([PERSON]);
+      expect(PullsSql.selectReviewers(sql, theirs)).toEqual({
+        accounts: [PERSON],
+        teams: [],
+      });
+      expect(said(access, issue, "unassigned")).toEqual([
+        PERSON,
+        { event: "unassigned", assignee: AGENT, handedFrom },
+      ]);
+      expect(said(access, issue, "assigned")).toEqual([
+        PERSON,
+        { event: "assigned", assignee: PERSON, handedFrom },
+      ]);
+      expect(said(access, mine, "assigned")).toEqual([
+        PERSON,
+        { event: "assigned", assignee: PERSON, handedFrom },
+      ]);
+      expect(said(access, theirs, "review_requested")).toEqual([
+        PERSON,
+        { event: "review_requested", reviewer: PERSON, team: null, handedFrom },
+      ]);
+      // Asked again, as when the answer was lost, there's nothing left to hand.
+      expect(await AgentWorkOps.handBack(access, body, T0 + 2)).toEqual({
+        handed: 0,
+        unreached: 0,
+        more: false,
+      });
+    });
+  });
+
+  it("asked of its creator's own pull request, the agent's request only ends", async () => {
+    await withCollab(async (base) => {
+      const access = withRoles(
+        base,
+        [
+          {
+            repoId: base.context.entity.repoId,
+            accountId: PERSON,
+            role: "write",
+          },
+        ],
+        [],
+      );
+      world(access);
+      const { sql } = access.context;
+      const n = PullsOps.openPull(
+        access,
+        acting(PERSON, "write", null),
+        {
+          create: {
+            title: "Change c",
+            head: { ref: "c", oid: "3".repeat(40), repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      PullsSql.insertReviewer(sql, n, "account", AGENT, actOf(PERSON), T0);
+      const body = {
+        agentId: AGENT,
+        ownerId: OWNER,
+        to: { accountId: PERSON, ownerId: null, chain: [] },
+      };
+      expect(await AgentWorkOps.handBack(access, body, T0 + 1)).toEqual({
+        handed: 1,
+        unreached: 0,
+        more: false,
+      });
+      expect(PullsSql.selectReviewers(sql, n)).toEqual({
+        accounts: [],
+        teams: [],
+      });
+      expect(said(access, n, "review_requested")).toBeUndefined();
+    });
+  });
+
+  it("hand-back acts with the creator's own role: where the creator may not be assigned, the agent is only taken off", async () => {
+    await withCollab(async (base) => {
+      // The creator holds no role here: never had one (the agent's own pull request needs none), or
+      // no longer does (removed after the agent was assigned and asked).
+      const asked: Reach.RolesBody[] = [];
+      const access = withRoles(base, [], asked);
+      world(access);
+      const { sql } = access.context;
+      const issue = IssuesOps.openIssue(
+        access,
+        acting(OTHER, "write", OWNER),
+        { create: { title: "Add a results page" }, mentions: [] },
+        T0,
+      ).number;
+      IssuesSql.insertAssignee(sql, issue, AGENT, ActsSql.put(sql, ASKED));
+      const mine = open(access, "a", "1".repeat(40));
+      const theirs = PullsOps.openPull(
+        access,
+        acting(OTHER, "write", OWNER),
+        {
+          create: {
+            title: "Change b",
+            head: { ref: "b", oid: "2".repeat(40), repoId: 1001 },
+            base: { ref: "main", oid: A, repoId: 1001 },
+          },
+          mentions: [],
+        },
+        T0,
+      ).number;
+      PullsSql.insertReviewer(sql, theirs, "account", AGENT, ASKED, T0);
+      const handedFrom = { accountId: AGENT, ownerId: OWNER };
+      // An agent creator: its own chain goes with it, as the Tenant judges an agent.
+      const body = {
+        agentId: AGENT,
+        ownerId: OWNER,
+        to: { accountId: PERSON, ownerId: OWNER, chain: [OWNER] },
+      };
+      expect(await AgentWorkOps.handBack(access, body, T0 + 1)).toEqual({
+        handed: 2,
+        unreached: 2,
+        more: false,
+      });
+      expect(asked.map((a) => a.chains)).toEqual([
+        [{ accountId: PERSON, chain: [OWNER] }],
+      ]);
+      // Taken off by githost itself, naming the agent; nobody put on.
+      expect(IssuesSql.selectAssignees(sql, issue)).toEqual([]);
+      expect(said(access, issue, "unassigned")).toEqual([
+        null,
+        { event: "unassigned", assignee: AGENT, handedFrom },
+      ]);
+      expect(said(access, issue, "assigned")).toBeUndefined();
+      expect(PullsSql.selectReviewers(sql, theirs)).toEqual({
+        accounts: [],
+        teams: [],
+      });
+      expect(said(access, theirs, "review_request_removed")).toEqual([
+        null,
+        {
+          event: "review_request_removed",
+          reviewer: AGENT,
+          team: null,
+          handedFrom,
+        },
+      ]);
+      expect(said(access, theirs, "review_requested")).toBeUndefined();
+      // Its own pull request is left as it was: nothing of the agent's to undo there.
+      expect(IssuesSql.selectAssignees(sql, mine)).toEqual([]);
+      expect(said(access, mine, "assigned")).toBeUndefined();
+      // Again: nothing left of the agent's to take off.
+      expect(await AgentWorkOps.handBack(access, body, T0 + 2)).toEqual({
+        handed: 0,
+        unreached: 0,
+        more: false,
+      });
+    });
+  });
+  it("hand-back passes over an item it can't write, taking only the agent off it, and hands the rest", async () => {
+    await withCollab(async (base) => {
+      const access = withRoles(base, [], []);
+      world(access);
+      const { sql } = access.context;
+      const open1 = (title: string): number =>
+        IssuesOps.openIssue(
+          access,
+          acting(OTHER, "write", OWNER),
+          { create: { title }, mentions: [] },
+          T0,
+        ).number;
+      const bad = open1("Refuses every write");
+      const good = open1("Takes the hand-back");
+      IssuesSql.insertAssignee(sql, bad, AGENT, ActsSql.put(sql, ASKED));
+      IssuesSql.insertAssignee(sql, good, AGENT, ActsSql.put(sql, ASKED));
+      // Whatever refuses the write (seen live: updateIssue under setAssignees threw on one issue,
+      // and every retry of the retirement failed the same way, about once a second).
+      sql.exec(
+        "CREATE TRIGGER refuse_bad BEFORE UPDATE ON issues WHEN old.number = " +
+          String(bad) +
+          " BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      );
+      const body = {
+        agentId: AGENT,
+        ownerId: OWNER,
+        to: { accountId: PERSON, ownerId: OWNER, chain: [OWNER] },
+      };
+      expect(await AgentWorkOps.handBack(access, body, T0 + 1)).toEqual({
+        handed: 1,
+        unreached: 2,
+        more: false,
+      });
+      // The good one went as ever; the bad one's savepoint rolled back whole (no event), and the
+      // agent was only taken off it, so a repeat doesn't find it again.
+      expect(IssuesSql.selectAssignees(sql, good)).toEqual([]);
+      expect(said(access, good, "unassigned")).toBeDefined();
+      expect(IssuesSql.selectAssignees(sql, bad)).toEqual([]);
+      expect(said(access, bad, "unassigned")).toBeUndefined();
+      expect(await AgentWorkOps.handBack(access, body, T0 + 2)).toEqual({
+        handed: 0,
+        unreached: 0,
+        more: false,
+      });
+    });
   });
 });
 
@@ -479,12 +823,18 @@ describe("merge queue: building and landing", () => {
             ask.groupHead,
             "refs/heads/" + ask.base,
           );
-          PullsOps.recordMerged(on, acting(OWNER, "admin"), ask.number, {
-            at: T0,
-            by: ask.enqueuer,
-            oid: ask.groupHead,
-            method: ask.method,
-          });
+          PullsOps.recordMerged(
+            on,
+            acting(OWNER, "admin"),
+            ask.number,
+            {
+              at: T0,
+              by: ask.enqueuer,
+              oid: ask.groupHead,
+              method: ask.method,
+            },
+            null,
+          );
           return "ok";
         },
       };
@@ -510,6 +860,127 @@ describe("merge queue: building and landing", () => {
       { queue: null, mergedAt: T0 },
       { queue: null, mergedAt: T0 },
     ]);
+  });
+
+  it("starts CI on each group it builds, as its enqueuer and with no push event, and cancels it when the group goes", async () => {
+    const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+    const out = await withCollab(async (access) => {
+      const { sql } = access.context;
+      const dispatches = () =>
+        sql
+          .exec<{ state: string; actorId: number; body: string }>(
+            "SELECT state, actor_id AS actorId, body FROM ci_dispatches WHERE group_ref IS NOT NULL ORDER BY rowid",
+          )
+          .toArray()
+          .map((r) => {
+            const body: unknown = JSON.parse(r.body);
+            return { state: r.state, actorId: r.actorId, body };
+          });
+      world(access);
+      protect(access, config, ["ci/test"]);
+      passing(access, G1, G2);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const path = fakePath(
+        ["3", "4", "5"].map((c) => ({
+          ok: true,
+          oid: c.repeat(40),
+        })),
+        LANDS,
+        calls,
+      );
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      await drain(access, path);
+      const built = dispatches();
+      MergeQueueOps.remove(
+        access,
+        path,
+        a,
+        { code: "MANUAL", detail: null, by: acting(OWNER, "admin") },
+        T0,
+      );
+      const dropped = dispatches().map((d) => d.state);
+      await drain(access, path);
+      const rebuilt = dispatches();
+      // Its check passes: it lands, and what else its group started ends with it.
+      passing(access, "5".repeat(40));
+      MergeQueueOps.checksChanged(access, path, "5".repeat(40), T0);
+      await drain(access, path);
+      return {
+        a,
+        b,
+        built,
+        dropped,
+        rebuilt,
+        landed: dispatches().map((d) => d.state),
+        merged: PullsSql.selectRow(sql, b)?.mergedAt,
+        events: eventTypes(access),
+      };
+    });
+    const refA = MergeQueueOps.groupRefOf("main", out.a, G1);
+    const refB = MergeQueueOps.groupRefOf("main", out.b, G2);
+    const started = (ref: string, sha: string, baseSha: string) => [
+      {
+        state: "pending",
+        actorId: OWNER,
+        body: { event: "push", sha, ref },
+      },
+      {
+        state: "pending",
+        actorId: OWNER,
+        body: {
+          event: "merge_group",
+          sha,
+          ref,
+          mergeGroup: { baseRef: "refs/heads/main", baseSha },
+        },
+      },
+    ];
+    expect(out.built).toEqual([
+      ...started(refA, "3".repeat(40), A),
+      ...started(refB, "4".repeat(40), "3".repeat(40)),
+    ]);
+    // The one behind was built on the one that left, so both groups go and it's built again.
+    expect(out.dropped).toEqual(Array<string>(4).fill("cancelled"));
+    expect(out.rebuilt.slice(4)).toEqual(started(refB, "5".repeat(40), A));
+    expect(out.merged).toBe(T0);
+    expect(out.landed).toEqual(Array<string>(6).fill("cancelled"));
+    expect(out.events).not.toContain("refs.pushed");
+  });
+
+  it("clears the Tenant's entry when a pull leaves the queue without merging, and leaves the one behind queued", async () => {
+    const out = await withCollab((access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath(
+        [],
+        { ok: true, acting: owner.acting, bypass: false },
+        calls,
+      );
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      const queued = [lastSent(access, a).queue, lastSent(access, b).queue];
+      MergeQueueOps.remove(
+        access,
+        path,
+        a,
+        { by: owner.acting, code: "MANUAL", detail: null },
+        T0 + 1,
+      );
+      return {
+        queued: queued.map((q) => q !== null),
+        left: lastSent(access, a),
+        behind: lastSent(access, b).queue,
+      };
+    });
+    expect(out.queued).toEqual([true, true]);
+    expect(out.left.queue).toBeNull();
+    expect(out.left.state).toBe("open");
+    expect(out.behind).not.toBeNull();
   });
 
   it("re-judges the enqueuer at landing: a refusal removes it with BRANCH_PROTECTIONS and turns auto-merge off", async () => {
@@ -604,7 +1075,11 @@ describe("merge queue: building and landing", () => {
       protect(access, config, ["ci/test"]);
       const a = open(access, "a", G1);
       const calls: FakeCalls = { groups: [], lands: [], refs: [] };
-      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40) }],
+        LANDS,
+        calls,
+      );
       // The pull's own required checks keep it out until they pass at its head, as main kept it.
       const entry = () =>
         thrown(() => MergeQueueOps.enqueue(access, path, owner, a, {}, T0));
@@ -724,6 +1199,65 @@ describe("merge queue: what moves under it", () => {
     });
   });
 
+  it("a comment on a queued pull's branch keeps its place: its group and those behind are built again", async () => {
+    const out = await withCollab(async (access) => {
+      world(access);
+      protect(access, config, ["ci/test"]);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      passing(access, G1, G2);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath(
+        ["6", "7", "8", "9"].map((c) => ({
+          ok: true,
+          oid: c.repeat(40),
+        })),
+        LANDS,
+        calls,
+      );
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      await drain(access, path);
+      const said = "5".repeat(40);
+      MergeQueueOps.pushedHead(
+        access,
+        path,
+        acting(PERSON, "read"),
+        {
+          branch: "a",
+          before: G1,
+          after: said,
+          forced: false,
+          quiet: true,
+          act: actOf(PERSON, null, { role: "read" }),
+        },
+        T0 + 1,
+      );
+      await drain(access, path);
+      return {
+        a,
+        b,
+        said,
+        entries: MergeQueueSql.selectBase(access.context.sql, "main").map(
+          (e) => [e.number, e.head, e.state],
+        ),
+        groups: calls.groups.map((g) => [g.number, g.head]),
+        lands: calls.lands.length,
+      };
+    });
+    expect(out.entries).toEqual([
+      [out.a, out.said, "awaiting_checks"],
+      [out.b, G2, "awaiting_checks"],
+    ]);
+    expect(out.groups).toEqual([
+      [out.a, G1],
+      [out.b, G2],
+      [out.a, out.said],
+      [out.b, G2],
+    ]);
+    expect(out.lands).toBe(0);
+  });
+
   it("only the tick due now runs: a superseded one is a no-op", async () => {
     const out = await withCollab((access) => {
       world(access);
@@ -813,7 +1347,11 @@ describe("merge queue: judged as things stand", () => {
       protect(access, config, ["ci/test"]);
       const a = open(access, "a", G1);
       passing(access, G1);
-      const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      const path = fakePath(
+        [{ ok: true, oid: "3".repeat(40) }],
+        LANDS,
+        calls,
+      );
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       await drain(access, path, 1);
       // Passed once (as a check's success would settle it), then the check reran: none now.
@@ -976,6 +1514,7 @@ describe("merge queue: judged as things stand", () => {
           commitMessage: null,
           enabledBy: { accountId: OWNER, ownerId: null },
         },
+        actOf(OWNER),
         T0,
       );
       await MergeActor.receive(

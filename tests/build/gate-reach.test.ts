@@ -8,7 +8,7 @@ const sorted = (s: Iterable<string>): string[] => [...s].sort();
 void test("a stylesheet reaches the web UI's suites, not git, the API or cargo", () => {
   const r = reached(["apps/web/src/styles/global.css"]);
   assert.deepEqual(sorted(r), ["signin", "ui", "unit", "web"]);
-  for (const s of ["api", "battery", "cargo", "upgrade", "gh"] as const)
+  for (const s of ["api", "battery", "cargo", "backup", "gh"] as const)
     assert.equal(r.has(s), false, s);
 });
 
@@ -30,14 +30,8 @@ void test("the engine reaches cargo and everything served, not the plugin", () =
   assert.equal(r.has("plugin"), false);
 });
 
-void test("the gateway reaches everything served, but not cargo", () => {
-  const r = reached(["apps/gateway/src/index.ts"]);
-  assert.equal(r.has("api"), true);
-  assert.equal(r.has("cargo"), false);
-});
-
 void test("shared machinery and unknown files reach every suite", () => {
-  assert.deepEqual(sorted(reached(["scripts/serve.ts"])), sorted(EVERY));
+  assert.deepEqual(sorted(reached(["scripts/serve-system.ts"])), sorted(EVERY));
   assert.deepEqual(sorted(reached(["pnpm-lock.yaml"])), sorted(EVERY));
   assert.deepEqual(sorted(reachOf("somewhere/new.ts")), sorted(EVERY));
 });
@@ -45,7 +39,7 @@ void test("shared machinery and unknown files reach every suite", () => {
 void test("a suite's own tests reach only it", () => {
   assert.deepEqual(sorted(reached(["tests/battery/run.ts"])), ["battery"]);
   assert.deepEqual(
-    sorted(reached(["tests/selfhost/run.ts", "scripts/selfhost/preflight.ts"])),
+    sorted(reached(["tests/selfhost/run.ts", "scripts/selfhost/dry-api.ts"])),
     ["selfhost"],
   );
 });

@@ -110,6 +110,26 @@ function deleteMute(sql: SqlStorage, kind: Inbox.MuteKind, key: string): void {
     .toArray();
 }
 
+/** One mute in force at `now`, by its kind and key; undefined when there's none. */
+function getMute(
+  sql: SqlStorage,
+  kind: Inbox.MuteKind,
+  key: string,
+  now: number,
+): Inbox.Mute | undefined {
+  const row = sql
+    .exec<MuteRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM mutes WHERE kind = ? AND key = ? AND (until IS NULL OR until > ?)",
+      kind,
+      key,
+      now,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : muteOf(row);
+}
+
 /** A page, newest first, at `offset`; mutes past their end are gone first. */
 function listMutes(
   sql: SqlStorage,
@@ -138,6 +158,7 @@ function listMutes(
 export {
   countOthers,
   deleteMute as delete,
+  getMute as get,
   isMuted,
   listMutes as list,
   mutesMigrations as migrations,

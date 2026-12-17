@@ -3,12 +3,15 @@
 // (S(mcp, profile)), with the people it names in one directory batch and a goal issue's title from
 // its Repo. report_usage: the plugin's per-turn usage, onto the Account's POST /session/usage
 // (S(mcp, session)). `session` follows when the Account serves GET /session (runner-server's
-// port); the goal's project status line comes back with the record.
+// port); the goal's project status line comes back with the record. An agent's whoami also says what
+// it and those around it are on (around-kit.ts).
 import * as AccountClient from "@githost/auth/account-client";
 import type * as Account from "@githost/auth/account";
+import type * as Agents from "@githost/auth/agents";
 import type * as Budget from "@githost/auth/budget";
 import type * as Session from "@githost/auth/session";
-import { namedByIds, type Named } from "@githost/directory/read";
+import { namedByIds, reposByIds, type Named } from "@githost/directory/read";
+import { permissionsOfToken, type Principal } from "@githost/lib/claims";
 import * as IssuesClient from "@githost/repo/issues-client";
 import { HttpError } from "@githost/lib/http-error";
 import {
@@ -21,6 +24,7 @@ import {
   resolve,
 } from "./collab-kit.ts";
 import * as SessionClient from "@githost/auth/session-client";
+import { AROUND_PURPOSES, around, aroundView } from "./around-kit.ts";
 import {
   READ,
   badArguments,
@@ -30,6 +34,7 @@ import {
   type ToolContext,
   type ToolResult,
 } from "./tool.ts";
+import { gitIdentity } from "@githost/lib/git-identity";
 
 /** Micro-dollars as USD. */
 const usd = (micro: number): number => micro / 1_000_000;
@@ -46,24 +51,6 @@ function budgetView(b: Budget.State): Record<string, unknown> {
         : usd(Math.max(0, b.budget - b.spent - b.allotted)),
     exhausted: b.exhaustedAt !== null,
     ...(b.unpriced.length > 0 ? { unpriced_models: b.unpriced } : {}),
-  };
-}
-
-/** The commit identity githost writes for an account (`<id>+<login>@noreply.<host>`, `/` as `.`). */
-function gitIdentity(
-  login: string,
-  id: number,
-  origin: string,
-): { readonly name: string; readonly email: string } {
-  let host = "localhost";
-  try {
-    host = new URL(origin).hostname.toLowerCase();
-  } catch {
-    // A malformed origin leaves the local host, as the gateway did.
-  }
-  return {
-    name: login,
-    email: String(id) + "+" + login.replace(/\//g, ".") + "@noreply." + host,
   };
 }
 
@@ -103,7 +90,7 @@ function sessionView(s: Session.View, named: Named): Record<string, unknown> {
 async function goalIssue(
   ctx: ToolContext,
   goal: { readonly repo: string; readonly number: number },
-  purpose?: string,
+  purpose: string,
 ): Promise<Record<string, unknown> | undefined> {
   const slash = goal.repo.indexOf("/");
   if (slash <= 0) return undefined;
@@ -132,30 +119,106 @@ async function goalIssue(
   }
 }
 
+/**
+ * What the credential this call came on may do: `full` for a session or a full-access token, which
+ * reach what the account does (an agent's within its grant, which whoami doesn't read); a
+ * fine-grained token's permissions (metadata read always), repositories by name ("all", or those it
+ * names that still exist), refs and paths (null: any), and when it ends. Over REST the same
+ * permissions come back on every answer, as `X-Githost-Token-Permissions` (docs/api/auth.md).
+ */
+async function credentialView(
+  ctx: ToolContext,
+  principal: Principal,
+  grant: Agents.GrantView | null,
+): Promise<Record<string, unknown>> {
+  const token = principal.token;
+  const limits = grant?.grant ?? null;
+  // The token's and the grant's repositories, named in one directory read.
+  const ids = [
+    ...(token === null || token.repos === "all" ? [] : token.repos),
+    ...(limits === null || limits.repos === "all" ? [] : limits.repos),
+  ];
+  const named = await reposByIds(ctx.directory, ids);
+  const reposOf = (repos: readonly number[] | "all"): unknown =>
+    repos === "all"
+      ? "all"
+      : repos.flatMap((id) => {
+          const r = named.get(id);
+          return r === undefined ? [] : [r.owner + "/" + r.name];
+        });
+  const own: Record<string, unknown> =
+    token === null
+      ? { kind: "full" }
+      : {
+          kind: "fine-grained",
+          permissions: Object.fromEntries(permissionsOfToken(token)),
+          repositories: reposOf(token.repos),
+          refs: token.refs,
+          paths: token.paths,
+          expires_at: token.expiresAt === null ? null : iso(token.expiresAt),
+        };
+  if (grant === null) return own;
+  // An agent: its grant bounds whatever credential it uses; null is its whole reach.
+  return {
+    ...own,
+    grant:
+      limits === null
+        ? null
+        : {
+            permissions: limits.scopes,
+            repositories: reposOf(limits.repos),
+            refs: limits.refs,
+            paths: limits.paths,
+            expires_at:
+              limits.expiresAt === null ? null : iso(limits.expiresAt),
+          },
+  };
+}
+
+/**
+ * Which commit this githost runs, and since when: its upload's tag and time. Null where no deploy
+ * tagged it. Every Worker of an instance is deployed from one commit, so mcp's is the instance's.
+ */
+function instanceView(
+  version: { readonly tag: string; readonly timestamp: string } | undefined,
+): { commit: string | null; deployed_at: string | null } {
+  const tag = version?.tag ?? "";
+  const at = version === undefined ? NaN : Date.parse(version.timestamp);
+  return {
+    commit: tag === "" ? null : tag,
+    deployed_at: Number.isNaN(at) ? null : new Date(at).toISOString(),
+  };
+}
+
 const whoami: Tool = {
   name: "whoami",
   title: "Who you are",
   description:
-    "Who you are and what you're for: your login, git identity, owner, and chain (who made you, and who made them); and, in a session a runner started, who started it, their first words to you (your brief), your goal with its title and state, and your budget. Read from the record each time, so it's current after a goal changes.",
+    "Who you are and what you're for: your login, git identity, owner, and chain (who made you, and who made them); what the credential you're using may do (full, or a fine-grained token's permissions, repositories, refs, paths and end); and, in a session a runner started, who started it, their first words to you (your brief), your goal with its title and state, and your budget; and which commit this githost runs (`githost`: its `commit`, and `deployed_at`, since when every Worker serves it), so you needn't guess whether a change is live. An agent also gets what it last said it was on (`status`) and the agents around it, each with what it last said: who it answers to, those beside it (made by the same account), and those it made. `send` reaches any of them. Read from the record each time, so it's current after a goal changes or a compaction.",
   inputSchema: object({}, []),
   annotations: { title: "Who you are", ...READ },
   purpose: "profile",
-  // The Account's whoami, the names, and a goal issue's repository and issue.
-  bound: 4,
+  otherPurposes: [COLLAB_PURPOSE, ...AROUND_PURPOSES],
+  // The Account's whoami, what those around it said and which of it the agent reads, the names, a
+  // fine-grained token's repositories, and a goal issue's repository and issue.
+  bound: 7,
   write: false,
   async handler(_a, ctx) {
-    const me = await ctx.call("auth", (token) =>
-      AccountClient.whoAmI(
-        { AccountDomain: ctx.bindings.AccountDomain, token },
-        { accountId: ctx.principal.id },
+    const [me, near] = await Promise.all([
+      ctx.call("auth", (token) =>
+        AccountClient.whoAmI(
+          { AccountDomain: ctx.bindings.AccountDomain, token },
+          { accountId: ctx.principal.id },
+        ),
       ),
-    );
+      around(ctx),
+    ]);
     const { account, session, budget } = me;
     const chain = ctx.principal.chain;
-    const named = await namedByIds(
-      ctx.directory,
-      namedIds(account, chain, session),
-    );
+    const named = await namedByIds(ctx.directory, [
+      ...namedIds(account, chain, session),
+      ...(near === null ? [] : near.ids),
+    ]);
     const who: Record<string, unknown> = {
       login: account.login,
       name: account.name,
@@ -167,13 +230,16 @@ const whoami: Tool = {
             chain: chain.map((id) => loginOf(named, id)),
           }
         : {}),
+      credential: await credentialView(ctx, ctx.principal, me.grant),
       ...(budget === null ? {} : { budget: budgetView(budget) }),
+      ...(account.type === "Bot" ? aroundView(near, named) : {}),
+      githost: instanceView(ctx.bindings.VERSION),
     };
     if (session === null) return toolResult(false, { ...who, session: null });
     const view = sessionView(session, named);
     const goal = session.goal;
     if (goal !== null && "number" in goal) {
-      const read = await goalIssue(ctx, goal);
+      const read = await goalIssue(ctx, goal, COLLAB_PURPOSE);
       if (read !== undefined) view.goal = { ...goal, ...read };
     }
     return toolResult(false, { ...who, session: view });
@@ -293,7 +359,7 @@ function isRecord(v: unknown): v is Readonly<Record<string, unknown>> {
 }
 
 /** One model's tokens, in the Messages API's names as the plugin reports them. */
-function modelOf(v: unknown): Session.ModelTokens | string {
+function modelOf(v: unknown): Session.TurnTokens | string {
   if (!isRecord(v)) return "each usage is an object";
   const model = v.model;
   if (typeof model !== "string" || model === "" || model.length > 100)
@@ -302,11 +368,20 @@ function modelOf(v: unknown): Session.ModelTokens | string {
   const output = count(v, "output_tokens");
   const cacheCreation = count(v, "cache_creation_input_tokens");
   const cacheRead = count(v, "cache_read_input_tokens");
+  const cacheCreation1h = count(v, "ephemeral_1h_input_tokens");
   if (typeof input === "string") return input;
   if (typeof output === "string") return output;
   if (typeof cacheCreation === "string") return cacheCreation;
   if (typeof cacheRead === "string") return cacheRead;
-  return { model, requests, input, output, cacheCreation, cacheRead };
+  if (typeof cacheCreation1h === "string") return cacheCreation1h;
+  return {
+    model,
+    input,
+    output,
+    cacheCreation,
+    cacheRead,
+    cacheCreation1h,
+  };
 }
 
 /** One turn of a report, checked as the gateway checked it. */
@@ -321,9 +396,10 @@ function turnOf(v: unknown): Session.Turn | string {
   const at = typeof v.at === "string" ? Date.parse(v.at) : Number.NaN;
   if (Number.isNaN(at)) return "at is when the turn ended, ISO 8601";
   const raw = v.usage ?? [];
-  if (!Array.isArray(raw) || raw.length > MAX_MODELS)
+  // A model may come twice: for the main conversation and for its helpers.
+  if (!Array.isArray(raw) || raw.length > MAX_MODELS * 2)
     return "usage is a list of at most " + String(MAX_MODELS) + " models";
-  const usage: Session.ModelTokens[] = [];
+  const usage: Session.TurnTokens[] = [];
   for (const u of raw) {
     const m = modelOf(u);
     if (typeof m === "string") return m;
@@ -354,7 +430,7 @@ const reportUsage: Tool = {
             at: { type: "string" },
             usage: {
               type: "array",
-              maxItems: MAX_MODELS,
+              maxItems: MAX_MODELS * 2,
               items: { type: "object" },
             },
           },
@@ -396,16 +472,26 @@ const reportUsage: Tool = {
         { session, turns },
       ),
     );
-    const budget =
-      recorded.budget === null ? null : budgetView(recorded.budget);
-    const exhausted =
-      recorded.budget !== null && recorded.budget.exhaustedAt !== null;
-    const data = { reports: recorded.reports, exhausted, budget };
+    const { lowered } = recorded;
+    const budget = {
+      ...budgetView(recorded.budget),
+      ...(lowered === null
+        ? {}
+        : {
+            lowered_by: loginOf(
+              await namedByIds(ctx.directory, [lowered.by]),
+              lowered.by,
+            ),
+            lowered_at: new Date(lowered.at).toISOString(),
+          }),
+    };
+    const exhausted = recorded.budget.exhaustedAt !== null;
+    const data = { exhausted, budget };
     return exhausted
       ? toolResult(
           false,
           data,
-          "Your budget is spent, so you're stopped at your next step. Your supervisor has been told. When it funds you, you go on from here, with your memory.",
+          "Your budget is used up, so githost's plugin sends nothing more to the model. Your supervisor has been told. When it funds you, you go on from here, with your memory.",
         )
       : toolResult(false, data);
   },

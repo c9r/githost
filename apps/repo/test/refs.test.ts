@@ -10,14 +10,19 @@ import type {
 import { describe, expect, it } from "vitest";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import { MIGRATED } from "../src/protection/protection.ts";
-import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as Rules from "./fixtures/rules.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Refs from "../src/refs/refs.ts";
-import { ZERO_OID } from "../src/refs/refs.ts";
+import { keptName, ZERO_OID } from "../src/refs/refs.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import type { HooksService } from "@githost/hooks/client";
+import * as PacksSql from "../src/packs/packs-sql.ts";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
+import { engineHooks, type EngineCall } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { placeRepo } from "./directory.ts";
 
 type LogPage = Repo.Page<Repo.RefUpdate>;
 type RefPage = Repo.Page<Refs.Val>;
@@ -25,17 +30,104 @@ type KeptPage = Repo.Page<Refs.KeptVal>;
 
 /** The owner (11) signed in: admin of every repository `fresh` makes, with no Tenant call. */
 async function owner(): Promise<Record<string, string>> {
+  return await signedIn(11);
+}
+
+/**
+ * Owner 11's Tenant holds repository `repoId` (named `name`), and person `writer` has the write role
+ * there, invited and accepted: someone who can see and push to it, but doesn't administer it.
+ */
+async function withWriter(
+  repoId: number,
+  name: string,
+  writer: number,
+): Promise<void> {
+  const owner = 11;
+  const by = async (
+    iss: "auth" | "repo",
+    purpose: string,
+  ): Promise<Record<string, string>> => ({
+    authorization:
+      "Bearer " +
+      (await testSeal({
+        iss,
+        key: iss === "auth" ? TEST_KEYS.authPrivate : TEST_KEYS.repoPrivate,
+        sub: { kind: "service", purpose, anonymous: true },
+      })),
+  });
+  const tenant = async (
+    method: string,
+    path: string,
+    headers: Record<string, string>,
+    body: unknown,
+  ): Promise<unknown> => {
+    const res = await env.TenantDomain.getByName("t" + String(owner)).fetch(
+      "https://tenant.local" + path,
+      {
+        method,
+        headers: { ...headers, "Content-Type": "application/json" },
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
+      },
+    );
+    const text = await res.text();
+    if (res.status >= 300) throw new Error(path + ": " + text);
+    return text === "" ? null : JSON.parse(text);
+  };
+  await tenant("POST", "/", await by("auth", "construct"), {
+    tenantId: owner,
+    kind: "User",
+    firstOwner: null,
+  });
+  await placeRepo(env.directory, repoId, owner);
+  await tenant(
+    "POST",
+    "/replication/deliver",
+    await by("repo", "replication"),
+    {
+      stream: { kind: "repo", id: repoId },
+      events: [
+        {
+          type: "repo/created",
+          seq: 1,
+          at: 0,
+          repoId,
+          name,
+          ownerId: owner,
+          visibility: "public",
+        },
+      ],
+    },
+  );
+  const invited = await tenant(
+    "POST",
+    "/reach/invitations",
+    await signedIn(owner),
+    { kind: "repo", repoId, inviteeId: writer, role: "write" },
+  );
+  await tenant(
+    "POST",
+    "/reach/invitations/" +
+      String(Reflect.get(Object(invited), "inviteId")) +
+      "/accept",
+    await signedIn(writer),
+    null,
+  );
+}
+
+/** Headers for person `id`, signed in: 11 owns the test repositories, anyone else is a stranger. */
+async function signedIn(id: number): Promise<Record<string, string>> {
   const seal = await testSeal({
     iss: "auth",
     key: TEST_KEYS.authPrivate,
     sub: {
       kind: "user",
-      id: 11,
-      login: "u11",
+      id,
+      login: "u" + String(id),
       owner: null,
       chain: [],
       token: null,
       grantVersion: null,
+      credential: { kind: "signed-in" },
       session: null,
     },
   });
@@ -48,6 +140,8 @@ async function owner(): Promise<Record<string, string>> {
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+const D = "d".repeat(40);
+const E = "e".repeat(40);
 
 /** A push's provenance, as the receive path records it. */
 const pushBy = (
@@ -58,7 +152,6 @@ const pushBy = (
   act: actOf(accountId, ownerId, { login }),
   reason: "push",
   session: null,
-  chain: ownerId === null ? [] : [ownerId],
 });
 
 async function fresh(
@@ -332,14 +425,14 @@ describe("refs", () => {
         );
         RefsSql.apply(
           sql,
-          [{ name: "refs/heads/main", old: A, new: B }],
+          [{ name: "refs/heads/main", old: A, new: B, forced: false }],
           pushBy(7, 11),
           2,
           true,
         );
         RefsSql.apply(
           sql,
-          [{ name: "refs/heads/main", old: B, new: C }],
+          [{ name: "refs/heads/main", old: B, new: C, forced: false }],
           pushBy(7, 11),
           3,
           true,
@@ -461,6 +554,46 @@ describe("refs", () => {
     expect((await open.fetch("https://repo/refs/nope")).status).toBe(404);
   });
 
+  it("says which branches and tags a path starts with, whole segments only", async () => {
+    const open = await fresh("refs-leads", "public");
+    await runInDurableObject(
+      open,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [
+            { name: "refs/heads/docs/folding", old: ZERO_OID, new: A },
+            { name: "refs/heads/docs/fold", old: ZERO_OID, new: B },
+            { name: "refs/tags/docs", old: ZERO_OID, new: C },
+          ],
+          pushBy(7, 11),
+          1,
+          true,
+        );
+      },
+    );
+    const leads = async (path: string): Promise<string[]> =>
+      (
+        await (
+          await open.fetch(
+            "https://repo/refs?leads=" + encodeURIComponent(path),
+          )
+        ).json<RefPage>()
+      ).items.map((r) => r.name);
+    expect(await leads("docs/folding/src/a.ts")).toEqual([
+      "refs/heads/docs/folding",
+      "refs/tags/docs",
+    ]);
+    expect(await leads("refs/heads/docs/fold/a.ts")).toEqual([
+      "refs/heads/docs/fold",
+    ]);
+    expect(await leads("main/a.ts")).toEqual([]);
+    // Longer than any ref may be: no more names than that are looked for.
+    expect(await leads("docs/" + "x/".repeat(4000))).toEqual([
+      "refs/tags/docs",
+    ]);
+  });
+
   it("keeps what a deletion or a force push replaced, never a fast-forward or the queue's refs, and arms one expiry", async () => {
     const stub = await fresh("refs-kept", "public");
     await runInDurableObject(
@@ -528,8 +661,14 @@ describe("refs", () => {
         expect(queued).toEqual({ n: 1, scheduled: 3 + RESTORE_WINDOW_MS });
       },
     );
+    // What was taken back is listed only for who can write, on a public repository too.
+    expect((await stub.fetch("https://repo/refs/kept")).status).toBe(401);
+    expect((await stub.fetch("https://repo/refs/kept?deleted=1")).status).toBe(
+      401,
+    );
+    const headers = await owner();
     const all = await (
-      await stub.fetch("https://repo/refs/kept")
+      await stub.fetch("https://repo/refs/kept", { headers })
     ).json<KeptPage>();
     expect(all.items.map((k) => [k.ref, k.oid, k.reason])).toEqual([
       ["refs/tags/v1", C, "deletion"],
@@ -537,21 +676,229 @@ describe("refs", () => {
     ]);
     expect(all.items[0]?.expiresAt).toBe(4 + RESTORE_WINDOW_MS);
     const main = await (
-      await stub.fetch("https://repo/refs/kept?ref=refs/heads/main")
+      await stub.fetch("https://repo/refs/kept?ref=refs/heads/main", {
+        headers,
+      })
     ).json<KeptPage>();
     expect(main.items.map((k) => k.oid)).toEqual([B]);
     const deleted = await (
-      await stub.fetch("https://repo/refs/kept?deleted=1")
+      await stub.fetch("https://repo/refs/kept?deleted=1", { headers })
     ).json<KeptPage>();
     expect(deleted.items.map((k) => k.ref)).toEqual(["refs/tags/v1"]);
     const log = await (
-      await stub.fetch("https://repo/log?ref=refs/heads/main")
+      await stub.fetch("https://repo/log?ref=refs/heads/main", {
+        headers: await owner(),
+      })
     ).json<LogPage>();
     expect(log.items.map((u) => [u.new, u.kept])).toEqual([
       [C, true],
       [B, false],
       [A, false],
     ]);
+  });
+
+  it("leaves what was taken back out of the log for who can't write, removed or not, and nothing that's still shown", async () => {
+    const stub = await fresh("refs-log-withheld", "public");
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        const by = pushBy(7, 11);
+        const move = (
+          name: string,
+          old: string,
+          to: string,
+          at: number,
+          forced: boolean,
+        ): void => {
+          RefsSql.apply(sql, [{ name, old, new: to, forced }], by, at, true);
+        };
+        // A secret pushed (B), built on (C), then both forced away: A stays shown, as v's target.
+        move("refs/heads/main", ZERO_OID, A, 1, false);
+        move("refs/heads/main", A, B, 2, false);
+        move("refs/heads/main", B, C, 3, false);
+        move("refs/heads/main", C, D, 4, true);
+        move("refs/heads/v", ZERO_OID, A, 5, false);
+        move("refs/heads/gone", ZERO_OID, E, 6, false);
+        move("refs/heads/gone", E, ZERO_OID, 7, true);
+      },
+    );
+    const headers = await owner();
+    const log = async (
+      init: RequestInit,
+    ): Promise<readonly (readonly [string | null, string | null, boolean])[]> =>
+      (
+        await (
+          await stub.fetch("https://repo/log?after=0", init)
+        ).json<LogPage>()
+      ).items.map((u) => [u.old, u.new, u.kept]);
+    const whole = [
+      [ZERO_OID, A, false],
+      [A, B, false],
+      [B, C, false],
+      [C, D, true],
+      [ZERO_OID, A, false],
+      [ZERO_OID, E, false],
+      [E, ZERO_OID, true],
+    ];
+    const without = [
+      [ZERO_OID, A, false],
+      [A, null, false],
+      [null, null, false],
+      [null, D, false],
+      [ZERO_OID, A, false],
+      [ZERO_OID, null, false],
+      [null, ZERO_OID, false],
+    ];
+    expect(await log({ headers })).toEqual(whole);
+    expect(await log({})).toEqual(without);
+    // Removed for good: still left out, though nothing is kept to tell by.
+    await stub.fetch("https://repo/refs/kept", { method: "DELETE", headers });
+    await runInDurableObject(stub, (instance: RepoDomain) => instance.alarm());
+    expect(await log({})).toEqual(without);
+    expect(await log({ headers })).toEqual(
+      whole.map(([old, to]) => [old, to, false]),
+    );
+  });
+
+  it("removes a kept tip for good, named whole, or every one, by the repository's administrator, a root until what only it reached is listed", async () => {
+    const stub = await fresh("refs-kept-remove", "public");
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        const by = pushBy(7, 11);
+        const main = "refs/heads/main";
+        const move = (old: string, to: string, at: number): void => {
+          RefsSql.apply(sql, [{ name: main, old, new: to }], by, at, true);
+        };
+        move(ZERO_OID, A, 1);
+        move(A, B, 2);
+        move(B, C, 3);
+        move(C, D, 4);
+      },
+    );
+    const headers = await owner();
+    const list = async (): Promise<readonly Refs.KeptVal[]> =>
+      (
+        await (
+          await stub.fetch("https://repo/refs/kept", { headers })
+        ).json<KeptPage>()
+      ).items;
+    const remove = (
+      path: string,
+      by: Record<string, string> = headers,
+    ): Promise<Response> =>
+      stub.fetch("https://repo/refs/kept" + path, {
+        method: "DELETE",
+        headers: by,
+      });
+    const reclaim = (): Promise<{ due: number | undefined; kept: string[] }> =>
+      runInDurableObject(
+        stub,
+        (_instance: RepoDomain, state: DurableObjectState) => ({
+          due: PacksSql.selectWork(state.storage.sql, "reclaim"),
+          kept: state.storage.sql
+            .exec<{ oid: string }>("SELECT oid FROM kept_tips ORDER BY seq")
+            .toArray()
+            .map((k) => k.oid),
+        }),
+      );
+    const [ofC, ofB, ofA] = await list();
+    if (ofA === undefined || ofB === undefined || ofC === undefined)
+      throw new Error("three kept tips");
+    expect([ofA.oid, ofB.oid, ofC.oid]).toEqual([A, B, C]);
+    const named = (k: Refs.KeptVal): string =>
+      `/${String(k.seq)}?name=${encodeURIComponent(keptName(k))}`;
+
+    expect((await remove(named(ofB), {})).status).toBe(401);
+    expect((await remove("", {})).status).toBe(401);
+    // Someone who can't write here isn't told kept tips exist (404); a writer who doesn't administer
+    // the repository is refused (403). Nothing is removed either way (the list is checked below).
+    const stranger = await signedIn(12);
+    expect((await remove(named(ofB), stranger)).status).toBe(404);
+    expect((await remove("", stranger)).status).toBe(404);
+    await withWriter(1, "refs-kept-remove", 13);
+    const writer = await signedIn(13);
+    expect((await remove(named(ofB), writer)).status).toBe(403);
+    expect((await remove("", writer)).status).toBe(403);
+    // Another tip's name on this seq: nothing is removed on a mix-up.
+    expect(
+      (
+        await remove(
+          `/${String(ofB.seq)}?name=${encodeURIComponent(keptName(ofA))}`,
+        )
+      ).status,
+    ).toBe(404);
+    expect((await remove("/999")).status).toBe(404);
+    expect((await reclaim()).kept).toEqual([A, B, C]);
+
+    const asked = Date.now();
+    const gone = await remove(named(ofB));
+    expect([gone.status, await gone.json()]).toEqual([202, { removed: 1 }]);
+    const after = await reclaim();
+    expect(after.kept).toEqual([A, C]);
+    expect(after.due).toBeGreaterThanOrEqual(asked);
+    expect(after.due).toBeLessThanOrEqual(Date.now());
+    expect((await list()).map((k) => k.oid)).toEqual([C, A]);
+    expect((await remove(named(ofB))).status, "gone already").toBe(404);
+    const back = await stub.fetch(
+      `https://repo/refs/kept/${String(ofB.seq)}/restore`,
+      { method: "POST", headers, body: "{}" },
+    );
+    expect(back.status, "and not restored").toBe(404);
+
+    const all = await remove("");
+    expect([all.status, await all.json()]).toEqual([202, { removed: 2 }]);
+    await runInDurableObject(stub, (instance: RepoDomain) => instance.alarm());
+    expect((await reclaim()).kept).toEqual([]);
+    expect((await remove("")).status, "nothing left to take").toBe(202);
+
+    // Who did it, when and to which ref stays, for who can write; what the tips were doesn't.
+    const removed = "https://repo/refs/kept/removed";
+    expect((await stub.fetch(removed)).status).toBe(401);
+    const trail = await (await stub.fetch(removed, { headers })).text();
+    const { items } = JSON.parse(trail) as Repo.Page<Refs.KeptRemoval>;
+    const by = { accountId: 11, ownerId: null };
+    expect(items).toEqual([
+      { id: 2, ref: null, replacedAt: null, removed: 2, by, at: items[0]?.at },
+      {
+        id: 1,
+        ref: "refs/heads/main",
+        replacedAt: ofB.at,
+        removed: 1,
+        by,
+        at: items[1]?.at,
+      },
+    ]);
+    expect(items[1]?.at).toBeGreaterThanOrEqual(asked);
+    for (const oid of [A, B, C]) expect(trail).not.toContain(oid);
+  });
+
+  it("takes every kept tip when asked for all, more than a pass's page", async () => {
+    const stub = await fresh("refs-kept-remove-many", "public");
+    await runInDurableObject(stub, (instance: RepoDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      const { sql } = context;
+      const at = Date.now() - 1000;
+      sql.exec(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1201) " +
+          "INSERT INTO kept_tips (seq, ref, oid, peeled, at) SELECT i, 'refs/heads/b' || i, ?, NULL, ? FROM n",
+        A,
+        at,
+      );
+      const left = (): number =>
+        sql.exec<{ n: number }>("SELECT count(*) AS n FROM kept_tips").one().n;
+      expect(RefsSql.askExpireKept(sql, Date.now(), null, Date.now())).toBe(
+        1201,
+      );
+      const passes: number[] = [];
+      for (let i = 0; i < 4 && left() > 0; i++) {
+        passes.push(RefsSql.expireKept(sql, Date.now()).expired);
+      }
+      expect([left(), passes]).toEqual([0, [500, 500, 201]]);
+    });
   });
 
   it("forgets kept tips past the window, a page at a time, and disarms when none are left", async () => {
@@ -621,9 +968,17 @@ describe("refs", () => {
 
   it("restores a kept tip as a push of it would: to its ref, or a new one, keeping what it replaces", async () => {
     const stub = await fresh("refs-restore", "public");
+    const engineCalls: EngineCall[] = [];
     await runInDurableObject(
       stub,
-      (_instance: RepoDomain, state: DurableObjectState) => {
+      (instance: RepoDomain, state: DurableObjectState) => {
+        // The default branch's restore is judged by the push hooks: the engine reads its changes.
+        instance.ports = {
+          ...instance.portsOf(),
+          engine: engineHooks(engineCalls),
+        };
+        // Construction built the context with the Worker's ports: the next call builds it anew.
+        instance.context = undefined;
         const sql = state.storage.sql;
         const by = pushBy(7, 11);
         RefsSql.apply(
@@ -657,7 +1012,7 @@ describe("refs", () => {
       },
     );
     const kept = await (
-      await stub.fetch("https://repo/refs/kept")
+      await stub.fetch("https://repo/refs/kept", { headers: await owner() })
     ).json<KeptPage>();
     const [force, deletion] = kept.items;
     expect(force?.reason).toBe("force_push");
@@ -672,7 +1027,7 @@ describe("refs", () => {
         headers,
         body: JSON.stringify(body),
       });
-    // Anonymous readers may list, never restore.
+    // Anonymous readers never restore.
     expect((await restore(deletion?.seq, {}, {})).status).toBe(401);
     const back = await restore(deletion?.seq, {}, await owner());
     expect(back.status).toBe(200);
@@ -699,7 +1054,9 @@ describe("refs", () => {
     const undo = await restore(force?.seq, {}, await owner());
     expect(await undo.json()).toEqual({ ref: "refs/heads/main", oid: A });
     const log = await (
-      await stub.fetch("https://repo/log?ref=refs/heads/main&limit=1")
+      await stub.fetch("https://repo/log?ref=refs/heads/main&limit=1", {
+        headers: await owner(),
+      })
     ).json<LogPage>();
     expect(log.items[0]).toMatchObject({
       old: C,
@@ -710,7 +1067,9 @@ describe("refs", () => {
       kept: true,
     });
     const again = await (
-      await stub.fetch("https://repo/refs/kept?ref=refs/heads/main&limit=1")
+      await stub.fetch("https://repo/refs/kept?ref=refs/heads/main&limit=1", {
+        headers: await owner(),
+      })
     ).json<KeptPage>();
     expect(again.items[0]).toMatchObject({ oid: C, reason: "restore" });
     // Each restore is a push of the tip as far as the feed, webhooks and CI are concerned.
@@ -757,6 +1116,233 @@ describe("refs", () => {
     ]);
   });
 
+  it("deletes a ref as a push of its deletion would: kept, attributed, refused on the default branch, a missing ref and protection", async () => {
+    const stub = await fresh("refs-delete", "public");
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        const by = pushBy(7, 11);
+        for (const [name, oid] of [
+          ["refs/heads/main", A],
+          ["refs/heads/topic", B],
+          ["refs/heads/guarded", C],
+        ] as const)
+          RefsSql.apply(sql, [{ name, old: ZERO_OID, new: oid }], by, 1, true);
+        Rules.put(sql, "guarded", { ...MIGRATED, reviews: null }, 11, 1);
+      },
+    );
+    const remove = async (
+      ref: string,
+      headers: Record<string, string>,
+    ): Promise<Response> =>
+      stub.fetch(`https://repo/refs?ref=${encodeURIComponent(ref)}`, {
+        method: "DELETE",
+        headers,
+      });
+    // Anonymous readers never delete.
+    expect((await remove("refs/heads/topic", {})).status).toBe(401);
+    const gone = await remove("refs/heads/topic", await owner());
+    expect(gone.status).toBe(200);
+    const answer = await gone.json<{
+      ref: string;
+      oid: string;
+      kept: number;
+    }>();
+    expect(answer).toMatchObject({ ref: "refs/heads/topic", oid: B });
+    const missing = await remove("refs/heads/topic", await owner());
+    expect(missing.status).toBe(422);
+    expect(await missing.json()).toMatchObject({
+      message: "Reference does not exist",
+    });
+    expect((await remove("refs/heads/a..b", await owner())).status).toBe(422);
+    expect((await remove("refs/heads/main", await owner())).status).toBe(422);
+    // Protection's allow_deletions off: refused as the push would be, in GitHub's words.
+    const guarded = await remove("refs/heads/guarded", await owner());
+    expect(guarded.status).toBe(422);
+    expect((await guarded.json<{ message: string }>()).message).toMatch(
+      /^Cannot delete this protected branch: /,
+    );
+    // Only a branch or a tag: another ref doesn't exist to this route.
+    expect((await remove("refs/notes/commits", await owner())).status).toBe(
+      422,
+    );
+    const log = await (
+      await stub.fetch("https://repo/log?ref=refs/heads/topic&limit=1", {
+        headers: await owner(),
+      })
+    ).json<LogPage>();
+    expect(log.items[0]).toMatchObject({
+      old: B,
+      new: ZERO_OID,
+      reason: "push",
+      by: { accountId: 11, ownerId: null },
+      kept: true,
+    });
+    // Its seq under another ref's name isn't it: 404, as main answered.
+    const misnamed = await stub.fetch(
+      `https://repo/refs/kept/${String(answer.kept)}/restore`,
+      {
+        method: "POST",
+        headers: await owner(),
+        body: JSON.stringify({
+          name:
+            "refs/archive/heads/other/20990101T000000Z-" + String(answer.kept),
+        }),
+      },
+    );
+    expect(misnamed.status).toBe(404);
+    // Kept, so a restore undoes it.
+    const back = await stub.fetch(
+      `https://repo/refs/kept/${String(answer.kept)}/restore`,
+      { method: "POST", headers: await owner(), body: "{}" },
+    );
+    expect(await back.json()).toEqual({ ref: "refs/heads/topic", oid: B });
+  });
+
+  it("judges a deletion and a restore by the push hooks, as git's push of them", async () => {
+    const stub = await fresh("refs-hooks", "public");
+    const engineCalls: EngineCall[] = [];
+    const asked: string[] = [];
+    // A hook on every ref that refuses whatever it's asked.
+    const leaf: HooksService = {
+      fetch: async (url) => {
+        asked.push(new URL(url).pathname);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ran: true,
+            ms: 1,
+            result: ["refs/heads/topic", "refs/heads/old"].map((ref) => ({
+              ref,
+              verdict: { refuse: "frozen", by: "freeze" },
+              runs: [
+                { hook: "freeze", outcome: "refuse", message: null, ms: 1 },
+              ],
+              logs: [],
+            })),
+          }),
+        };
+      },
+    };
+    await runInDurableObject(
+      stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        instance.ports = {
+          ...instance.portsOf(),
+          engine: engineHooks(engineCalls),
+          hooks: leaf,
+        };
+        // Construction built the context with the Worker's ports: the next call builds it anew.
+        instance.context = undefined;
+        const sql = state.storage.sql;
+        const by = pushBy(7, 11);
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/main", old: ZERO_OID, new: A }],
+          by,
+          1,
+          true,
+        );
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/topic", old: ZERO_OID, new: B }],
+          by,
+          1,
+          true,
+        );
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/old", old: ZERO_OID, new: C }],
+          by,
+          1,
+          true,
+        );
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/old", old: C, new: ZERO_OID }],
+          by,
+          2,
+          true,
+        );
+        PushHooksSql.writeRegistration(
+          sql,
+          {
+            ref: "refs/heads/main",
+            registration: {
+              tree: D,
+              bundle: E,
+              hooks: [
+                {
+                  module: "register.ts",
+                  name: "freeze",
+                  event: "pre-receive",
+                  ref: null,
+                  // No path filter: every update to any ref, a deletion's too.
+                  paths: null,
+                  content: false,
+                  partial: false,
+                  work: false,
+                  catches: false,
+                  from: null,
+                },
+              ],
+              builtins: { "keep-comments": null },
+            },
+            code: "export default 1;",
+          },
+          {
+            act: actOf(11, null, { login: "octo" }),
+            ref: "refs/heads/main",
+            old: ZERO_OID,
+            new: A,
+            pull: null,
+          },
+          1,
+        );
+      },
+    );
+    const deleted = await stub.fetch(
+      "https://repo/refs?ref=" + encodeURIComponent("refs/heads/topic"),
+      { method: "DELETE", headers: await owner() },
+    );
+    expect(deleted.status).toBe(422);
+    expect((await deleted.json<{ message: string }>()).message).toContain(
+      "frozen",
+    );
+    const kept = await (
+      await stub.fetch("https://repo/refs/kept?deleted=1", {
+        headers: await owner(),
+      })
+    ).json<KeptPage>();
+    const restored = await stub.fetch(
+      `https://repo/refs/kept/${String(kept.items[0]?.seq)}/restore`,
+      { method: "POST", headers: await owner(), body: "{}" },
+    );
+    expect(restored.status).toBe(422);
+    expect((await restored.json<{ message: string }>()).message).toContain(
+      "frozen",
+    );
+    // Nothing moved, and each refusal's run is recorded.
+    const state = await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, s: DurableObjectState) => ({
+        topic: RefsSql.select(s.storage.sql, "refs/heads/topic")?.oid,
+        old: RefsSql.select(s.storage.sql, "refs/heads/old")?.oid,
+        runs: PushHooksSql.selectRuns(s.storage.sql, 10, null, true).map(
+          (r) => r.outcome,
+        ),
+      }),
+    );
+    expect(state).toEqual({
+      topic: B,
+      old: undefined,
+      runs: ["refuse", "refuse"],
+    });
+    expect(asked).toEqual(["/pre-receive", "/pre-receive"]);
+  });
+
   it("refuses a restore over a protected branch that doesn't allow force pushes", async () => {
     const stub = await fresh("refs-restore-protected");
     await runInDurableObject(
@@ -764,7 +1350,7 @@ describe("refs", () => {
       (_instance: RepoDomain, state: DurableObjectState) => {
         const sql = state.storage.sql;
         const by = pushBy(7, 11);
-        ProtectionSql.put(sql, "main", { ...MIGRATED, reviews: null }, 11, 1);
+        Rules.put(sql, "main", { ...MIGRATED, reviews: null }, 11, 1);
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: ZERO_OID, new: A }],
@@ -791,6 +1377,27 @@ describe("refs", () => {
     expect(refused.status).toBe(403);
     const body = await refused.json<{ message: string }>();
     expect(body.message).toContain("force pushes are not allowed");
+    // The branch list says main is protected, and filters by it.
+    const list = async (q: string): Promise<unknown> =>
+      (
+        await stub.fetch("https://repo/refs/branches" + q, {
+          headers: await owner(),
+        })
+      ).json();
+    expect(await list("?protected=true")).toEqual({
+      items: [{ name: "main", oid: B, protected: true }],
+      total: 1,
+    });
+    expect(await list("?protected=false")).toEqual({ items: [], total: 0 });
+    expect(await list("?name=main")).toEqual({
+      name: "main",
+      oid: B,
+      protected: true,
+    });
+    const none = await stub.fetch("https://repo/refs/branches?name=gone", {
+      headers: await owner(),
+    });
+    expect(none.status).toBe(404);
   });
 
   it("takes a front's collab claim on the caller's seal, deciding as that caller", async () => {

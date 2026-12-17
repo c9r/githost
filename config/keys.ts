@@ -1,7 +1,8 @@
 // The key material each Worker's secrets hold, made fresh (program design/secrets.md, "Formats"):
-// what acceptance:serve makes at each start, and what `pnpm selfhost` can make once per instance.
+// what serve:system makes for its state directory, and what `pnpm selfhost` can make once per instance.
 // Node's own crypto, synchronous, so a caller needs no await to fill a map.
 import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { ISSUER_NAMES, type IssuerName } from "../packages/lib/src/claims.ts";
 import { vapidKeysSync } from "../scripts/vapid-keys.ts";
 import type { Role } from "./workers.ts";
@@ -43,6 +44,33 @@ export function ed25519Ring(kid = "k1"): Ed25519Ring {
   };
 }
 
+/** An X25519 ring of one key, `k1`, for sealed boxes (packages/lib/src/sealed-box.ts). */
+export interface X25519Ring {
+  readonly ring: readonly {
+    readonly kid: string;
+    readonly privateJwk: X25519PublicJwk & { readonly d: string };
+  }[];
+  readonly public: Readonly<Record<string, X25519PublicJwk>>;
+}
+
+interface X25519PublicJwk {
+  readonly kty: "OKP";
+  readonly crv: "X25519";
+  readonly x: string;
+}
+
+export function x25519Ring(kid = "k1"): X25519Ring {
+  const { privateKey } = generateKeyPairSync("x25519");
+  const jwk = privateKey.export({ format: "jwk" });
+  if (jwk.d === undefined || jwk.x === undefined)
+    throw new Error("X25519: no key exported");
+  const pub: X25519PublicJwk = { kty: "OKP", crv: "X25519", x: jwk.x };
+  return {
+    ring: [{ kid, privateJwk: { ...pub, d: jwk.d } }],
+    public: { [kid]: pub },
+  };
+}
+
 /** A symmetric ring of one key, `k1`: 32 random bytes, standard base64 (HMAC and AEAD rings alike). */
 export function symmetricRing(kid = "k1"): string {
   return JSON.stringify([{ kid, key: randomBytes(32).toString("base64") }]);
@@ -72,6 +100,8 @@ export function makeKeys(): KeySet {
   }
   const principal = ed25519Ring();
   const vapid = vapidKeysSync();
+  const claude = x25519Ring();
+  const saved = x25519Ring();
   return {
     service,
     servicePublic: JSON.stringify(servicePublic),
@@ -83,10 +113,42 @@ export function makeKeys(): KeySet {
       // c1, c2…: the kids CI_SECRETS_KEYS stored envelopes name, which a migrating instance copies
       // in verbatim, so every instance's data ring counts one way (design/secrets.md, "Formats").
       DATA_KEYS: symmetricRing("c1"),
+      // The CI runner's door: engine sends it, and its Container checks it (at least 32 characters).
+      RUNNER_SECRET: randomBytes(32).toString("hex"),
+      // What opens the Claude keys people give githost, the engine's alone; auth seals to the public
+      // half (CLAUDE_PUBLIC_KEYS) and can't read what it keeps.
+      CLAUDE_KEYS: JSON.stringify(claude.ring),
+      CLAUDE_PUBLIC_KEYS: JSON.stringify(claude.public),
+      // What opens the keys people save for their programs, the engine's alone; repo seals to the public
+      // half and can't read what it keeps (apps/repo/src/keys).
+      KEYS_PRIVATE_KEYS: JSON.stringify(saved.ring),
+      KEYS_PUBLIC_KEYS: JSON.stringify(saved.public),
       VAPID_KEYS: JSON.stringify(vapid),
       VAPID_PUBLIC_KEY: vapid.publicKey,
     },
   };
+}
+
+/**
+ * The keys kept in `file`, made there the first time (readable by its owner alone). Refuses a file
+ * from before a key was added: what it's missing can't be told from what was lost.
+ */
+export function keysIn(file: string): KeySet {
+  const fresh = makeKeys();
+  if (!existsSync(file)) {
+    writeFileSync(file, JSON.stringify(fresh), { mode: 0o600 });
+    return fresh;
+  }
+  const kept = JSON.parse(readFileSync(file, "utf8")) as KeySet;
+  const missing = [
+    ...Object.keys(fresh.service).filter((k) => !(k in kept.service)),
+    ...Object.keys(fresh.shared).filter((k) => !(k in kept.shared)),
+  ];
+  if (missing.length > 0)
+    throw new Error(
+      `${file} has no ${missing.join(", ")}: this state is from an older githost. Start with an empty state directory.`,
+    );
+  return kept;
 }
 
 /**

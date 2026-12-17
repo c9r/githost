@@ -2,6 +2,7 @@
 // Every route is the repository's admins' (members:admin, B-1) on api's S(api, export). Each call
 // is one SQL transaction and at most one directory read: the owner's login at the start, or a
 // page of `people`'s logins.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -10,12 +11,13 @@ import { appliedMigrations } from "@githost/lib/migrate";
 import { opened } from "../git/git.ts";
 import * as CollectOps from "../packs/collect-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
-import { can } from "../repo/can.ts";
+import { can, subjectOf, type Subject } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as ExportActor from "./export-actor.ts";
 import * as ExportSql from "./export-sql.ts";
 import { NOT_EXPORTED } from "./export-tables.ts";
 import {
+  API_ADMIN,
   API_EXPORT,
   EXPORT_FORMAT,
   KEEP_MS,
@@ -37,10 +39,26 @@ const noSuchExport = (): never => {
   });
 };
 
-/** api's claim, and the repository's admin. */
-async function admin(access: Repo.ContextAccess): Promise<void> {
-  requireService(opened(access), API_EXPORT);
-  await can(access, "members:admin");
+/**
+ * Who exports or restores: the repository's admin (members:admin) on api's S(api, export), or a
+ * site administrator on S(api, admin), whom api has asked auth about (the operator's backup, as
+ * main's siteAdmin was every repository's admin; here for export and restore only). The subject
+ * a restore records as its actor.
+ */
+async function admin(access: Repo.ContextAccess): Promise<Subject> {
+  const o = opened(access);
+  if (o?.claims.kind === "service" && o.claims.purpose === API_ADMIN.purpose) {
+    const c = requireService(o, API_ADMIN);
+    if (c.acting.kind !== "for")
+      throw new HttpError({
+        status: 403,
+        type: "service-refused",
+        message: "An administrator's export acts for the administrator",
+      });
+    return subjectOf(access);
+  }
+  requireService(o, API_EXPORT);
+  return (await can(access, "members:admin")).subject;
 }
 
 /** A pack's R2 key under packs/ with its storage key as `{key}`: a fork's lie under its network's. */
@@ -163,4 +181,4 @@ function expire(context: Repo.Context, id: string): void {
   });
 }
 
-export { drop, expire, manifest, page, start };
+export { admin, drop, expire, manifest, page, start };

@@ -35,7 +35,8 @@ const { action, before, open } = Astro.props;
      Rendered open after a refused add, it stands under its button over the board. */
   :global(.board-add) { margin-inline-start: auto; }
   :global(.board-add:has(> .pop-panel:not([popover]))) { z-index: 4; }
-  :global(.board-add-b) { color: var(--fg-muted); }
+  /* An invisible button: its label, not its padding, meets the board's trailing edge. */
+  :global(.board-add-b) { color: var(--fg-muted); margin-inline-end: calc(-1 * var(--space-2)); }
   :global(.board-add:has(> .pop-panel:is(:popover-open, :not([popover])))) > :global(.board-add-b) { color: var(--fg-default); }
   .board-add-form { width: min(18rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
   /* The stack spaces the form's parts; a paragraph adds none of its own below. */

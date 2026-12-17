@@ -5,6 +5,8 @@
 // The world: the Account a fixture calls exists, and so does every account its caller is or acts
 // for (an administrator's check reads the caller's own Account), unless the fixture constructs it
 // (201) or shows it was never made (404); and `admin` exists as a site administrator.
+import { NOBODY } from "@githost/lib/audit";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type { Principal } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import {
@@ -43,7 +45,10 @@ declare module "vitest" {
       mcp: string;
       git: string;
       repo: string;
+      engine: string;
     };
+    /** The engine's private half of what auth seals a Claude key to. */
+    claudeKeys: string;
     /** The directory's migrations (vitest.config.ts). */
     directoryMigrations: D1Migration[];
     /** auth's signin migrations (vitest.config.ts). */
@@ -94,6 +99,7 @@ const WORLD: Readonly<Record<FixtureAccount, Account.CreateBody>> = {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     },
     creatorId: ACCOUNTS.person,
     chain: [ACCOUNTS.person],
@@ -118,7 +124,7 @@ function stubOf(account: FixtureAccount) {
 
 /** A service claim from `iss`, signed with this run's key for it. */
 async function serviceSeal(
-  iss: "auth" | "api" | "web" | "mcp" | "git" | "repo",
+  iss: "auth" | "api" | "web" | "mcp" | "git" | "repo" | "engine",
   purpose: string,
   acting:
     | { readonly for: number }
@@ -146,6 +152,10 @@ async function principalSeal(
   connector = false,
   // The agent's session the seal is bound to (a runner-held `a` token's), or none.
   session: string | null = null,
+  // When and by whom the agent was stopped, as verify states it of a stopped agent's seal.
+  stopped: { readonly at: number; readonly by: string } | null = null,
+  // A token its person made signed in (auth's madeBy and madeWith): what Repo's keys take.
+  madeSignedIn = false,
 ): Promise<string> {
   const def = WORLD[as];
   const sub: Principal = {
@@ -163,9 +173,24 @@ async function principalSeal(
             repos: "all",
             refs: null,
             paths: null,
+            expiresAt: null,
+            agentsOrg: null,
           }
         : null,
+    credential: connector
+      ? { kind: "connector", app: "Example (client.example)" }
+      : session !== null
+        ? { kind: "session" }
+        : token === "session"
+          ? { kind: "signed-in" }
+          : {
+              kind: "token",
+              id: token === "full" ? "t-full" : "t-fine",
+              expiresAt: null,
+              ...(madeSignedIn ? { madeSignedIn: true as const } : {}),
+            },
     session,
+    ...(stopped === null ? {} : { stopped }),
   };
   const key = await importSigningKey(inject("rings").principal, {
     iss: "auth",
@@ -214,27 +239,33 @@ async function storeToken(
   const hash = await Credential.hash(text);
   await runInDurableObject(stubOf(account), (_instance, state) => {
     const now = Date.now();
-    CredentialSql.insert(state.storage.sql, {
-      accountId,
-      tokenId: shape.tokenId,
-      kind,
-      name: kind === "s" ? "" : "laptop",
-      hash,
-      full: shape.full,
-      permissions: shape.full ? {} : { contents: "read" },
-      repositories: "all",
-      refs: null,
-      paths: null,
-      expiresAt: kind === "s" ? now + Credential.SESSION_MS : null,
-      openedBy: null,
-      createdAt: now,
+    // A token is made under an audit act, or its trigger refuses it.
+    AuditSql.act(state.storage, { actor: NOBODY, now }, () => {
+      CredentialSql.insert(state.storage.sql, {
+        accountId,
+        tokenId: shape.tokenId,
+        kind,
+        name: kind === "s" ? "" : "laptop",
+        hash,
+        full: shape.full,
+        permissions: shape.full ? {} : { contents: "read" },
+        repositories: "all",
+        refs: null,
+        paths: null,
+        agentsOrg: null,
+        expiresAt: kind === "s" ? now + Credential.SESSION_MS : null,
+        openedBy: null,
+        madeBy: null,
+        madeWith: null,
+        createdAt: now,
+      });
+      if (shape.revoked)
+        CredentialSql.revoke(
+          state.storage.sql,
+          { accountId, tokenId: shape.tokenId },
+          now,
+        );
     });
-    if (shape.revoked)
-      CredentialSql.revoke(
-        state.storage.sql,
-        { accountId, tokenId: shape.tokenId },
-        now,
-      );
   });
   return text;
 }
@@ -259,6 +290,7 @@ async function storeRunner(
       kind: "local",
       capacity: 4,
       hash,
+      agentId: null,
       createdBy: ACCOUNTS.person,
       createdAt: now,
       revokedAt: revoked ? now : null,
@@ -329,7 +361,7 @@ async function authorizationOf(
       return (
         "Bearer " +
         (await serviceSeal(
-          caller.iss === "engine" ? "repo" : caller.iss,
+          caller.iss,
           caller.purpose,
           caller.on !== undefined
             ? { on: await principalSeal(caller.on, "session") }
@@ -373,8 +405,8 @@ async function seedDirectory(): Promise<void> {
   await applyD1Migrations(env.signin, inject("signinMigrations"));
   // The pool keeps D1 across tests: each world starts with signin empty.
   await env.signin.batch(
-    ["identities", "settings", "invites", "admins"].map((table) =>
-      env.signin.prepare("DELETE FROM " + table + " RETURNING 1"),
+    ["identities", "settings", "invites", "admins", "device_grants"].map(
+      (table) => env.signin.prepare("DELETE FROM " + table + " RETURNING 1"),
     ),
   );
   await applyD1Migrations(env.directory, inject("directoryMigrations"));
@@ -572,6 +604,8 @@ const TIMES = new Set([
   "createdAt",
   "exhaustedAt",
   "expiresAt",
+  "firstAt",
+  "lastAt",
   "lastUsedAt",
   "revokedAt",
   "retiredAt",

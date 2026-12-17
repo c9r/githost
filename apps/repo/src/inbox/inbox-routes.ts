@@ -17,6 +17,13 @@ import {
   type Route,
 } from "@githost/lib/route-table";
 
+/**
+ * The purpose of api's seal for a site administrator reading another's counters
+ * (GET /api/v3/admin/users/:login/notification-stats): api asks auth whether its caller is one
+ * first, and the seal opens `GET /stats` and nothing else.
+ */
+const STATS_PURPOSE = "notification-stats";
+
 const INBOX_ROUTES: readonly Route[] = [
   {
     aspect: "inbox",
@@ -48,27 +55,45 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/deliver",
     accepts: [service(["repo", "auth"], "deliver")],
+    subrequests: 2,
+    summary:
+      "A notification arriving (the notify-deliver consumer, invitations, messages; auth's account notices). Idempotent by event; sets marks, and settling runs on the queue. A retired agent's goes on to who stands in for it: the directory and their Inbox.",
+  },
+  {
+    aspect: "inbox",
+    method: "PUT",
+    path: "/retired",
+    accepts: [service(["auth"], "retire")],
     subrequests: 0,
     summary:
-      "A notification arriving (the notify-deliver consumer, invitations, messages; auth's account notices). Idempotent by event; sets marks, and settling runs on the queue.",
+      "The agent is retired (its Account's tree/step). Idempotent. From then on this Inbox passes on what's addressed to it, and keeps nothing; what it hadn't heard goes the same way, a page at a time on its queue.",
+  },
+  {
+    aspect: "heir",
+    method: "POST",
+    path: "/forwarded/deliveries",
+    accepts: [service(["repo"], "forward")],
+    subrequests: 2,
+    summary:
+      "From a retired agent's Inbox: what was addressed to it, for its nearest active ancestor. Idempotent by event. Retired itself since, this one passes it on.",
+  },
+  {
+    aspect: "heir",
+    method: "POST",
+    path: "/forwarded/message",
+    accepts: [service(["repo"], "forward")],
+    subrequests: 9,
+    summary:
+      "From a retired agent's Inbox: a message to it. Whether its sender may message this account is asked as of one sent here (the directory, and an organization's Tenant).",
   },
   {
     aspect: "stream",
     method: "POST",
     path: "/replication/deliver",
     accepts: [service(["repo"], "replication")],
-    subrequests: 0,
+    subrequests: 2,
     summary:
-      "A Repo's notifications for this principal, in seq order through its outbox (notify at ingest): applied in one transaction and acked, a resend acked again, a gap answered resendFrom.",
-  },
-  {
-    aspect: "chain",
-    method: "PUT",
-    path: "/chain",
-    accepts: [service(["auth"], "chain")],
-    subrequests: 0,
-    summary:
-      "An agent's upward chain, as its Account says it when it changes (who's asking): the newest version wins. Answers the chain held.",
+      "A Repo's notifications for this principal, in seq order through its outbox (notify at ingest): applied in one transaction and acked, a resend acked again, a gap answered resendFrom. A retired agent's goes on to who stands in for it, before the ack: the directory and their Inbox.",
   },
   {
     aspect: "decisions",
@@ -85,7 +110,7 @@ const INBOX_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "inbox")],
     subrequests: 1,
     summary:
-      "The thread list (?all=&participating=&since=&before=&repoId=&cursor=&limit=).",
+      "The thread list (?all=&participating=&since=&before=&repoId=&place=&reason=&cursor=&limit=).",
   },
   {
     aspect: "threads",
@@ -140,9 +165,18 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/messages",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
+    subrequests: 9,
     summary:
-      "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply.",
+      "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply. The directory says where both stand (1), and an organization's Tenant who's in it when that settles it (1); otherwise whether each was given a role in one repository, by their homes (2) and the Tenants they have in common (≤3). To a retired agent, it goes to who stands in for it (the directory, their Inbox), and the answer says who.",
+  },
+  {
+    aspect: "threads",
+    method: "GET",
+    path: "/messages/:messageId",
+    accepts: [principal, service(FRONTS, "inbox")],
+    subrequests: 0,
+    summary:
+      "A message to this Inbox's owner, for its sender or the owner: when it was sent and when it was read (an agent's session took it in, or a person read it), null until then. Anyone else, and a message that isn't here, 404.",
   },
   {
     aspect: "channel",
@@ -249,6 +283,15 @@ const INBOX_ROUTES: readonly Route[] = [
   },
   {
     aspect: "mutes",
+    method: "GET",
+    path: "/mutes/:kind/:key",
+    accepts: [principal, service(FRONTS, "inbox")],
+    subrequests: 0,
+    summary:
+      "One mute in force (a repository's subscription, GET /repos/:o/:r/subscription); 404 when there's none, or when it's outside a narrowed token's repositories.",
+  },
+  {
+    aspect: "mutes",
     method: "PUT",
     path: "/mutes/:kind/:key",
     accepts: [principal, service(FRONTS, "inbox")],
@@ -318,10 +361,15 @@ const INBOX_ROUTES: readonly Route[] = [
     aspect: "push",
     method: "GET",
     path: "/stats",
-    accepts: [principal, service(FRONTS, "inbox")],
+    accepts: [
+      principal,
+      service(FRONTS, "inbox"),
+      service(["api"], STATS_PURPOSE),
+    ],
     subrequests: 1,
-    summary: "Hourly counters.",
+    summary:
+      "?hours= (1 to 168, the default): the hours that counted anything, oldest first. The owner's, or a site administrator's through api's `notification-stats` seal for them (api asks auth first).",
   },
 ];
 
-export { INBOX_ROUTES };
+export { INBOX_ROUTES, STATS_PURPOSE };

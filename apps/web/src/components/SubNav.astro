@@ -20,7 +20,7 @@ const { label, items, class: cls } = Astro.props;
 <nav class:list={["subnav", cls]} aria-label={label}>
   <ul>
     {items.map((t) => (
-      <li><a href={t.href} aria-current={t.current ? "page" : undefined}>{t.icon && <Icon name={t.icon} />}{t.label}{t.count != null && <Counter n={t.count} />}</a></li>
+      <li><a href={t.href} aria-current={t.current ? "page" : undefined}>{t.icon && <Icon name={t.icon} />}<span class="subnav-label">{t.label}</span>{t.count != null && <Counter n={t.count} />}</a></li>
     ))}
   </ul>
 </nav>

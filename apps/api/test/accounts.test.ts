@@ -4,8 +4,23 @@
 import { describe, expect, it } from "vitest";
 import { claimAt, fakeWorld } from "./fakes.ts";
 import { call } from "./http.ts";
+import { HttpError } from "@githost/lib/http-error";
+import { planLimitResponse } from "../src/rest/rest-http.ts";
 
 describe("REST v3 repository and account writes", () => {
+  it("refuses people named on a create, which it can't add, rather than dropping them", async () => {
+    for (const key of ["writers", "readers", "admins", "collaborators"]) {
+      const w = fakeWorld();
+      const r = await call(w, "POST", "/api/v3/user/repos", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { name: "x", [key]: ["mona"] },
+      });
+      expect(r.status, key).toBe(422);
+      expect(JSON.stringify(r.body)).toContain("/collaborators/");
+      expect(w.sent.some((c) => c.path === "/repos")).toBe(false);
+    }
+  });
+
   it("makes a repository with S(api, create) on the caller's seal, 201 with Location", async () => {
     const w = fakeWorld();
     const r = await call(w, "POST", "/api/v3/user/repos", {
@@ -135,7 +150,18 @@ describe("REST v3 repository and account writes", () => {
       "/api/v3/repos/acceptance/pin/collaborators/mona",
       { auth, body: { permission: "pull" } },
     );
-    expect([demoted.status, demoted.body]).toEqual([204, null]);
+    // The limits in force, which a change of role keeps: neither was sent as null.
+    expect([demoted.status, demoted.body]).toEqual([
+      200,
+      { role_name: "read", ref_patterns: ["refs/heads/bot/**"], paths: null },
+    ]);
+    const lifted = await call(
+      w,
+      "PUT",
+      "/api/v3/repos/acceptance/pin/collaborators/mona",
+      { auth, body: { permission: "pull", refs: null } },
+    );
+    expect([lifted.status, lifted.body]).toEqual([204, null]);
     const removed = await call(
       w,
       "DELETE",
@@ -146,9 +172,77 @@ describe("REST v3 repository and account writes", () => {
     const tenant = w.sent.filter((s) => s.to === "tenant");
     expect(tenant.map((s) => s.method + " " + s.path)).toEqual([
       "PUT /reach/access/501/101",
+      "PUT /reach/access/501/101",
       "DELETE /reach/access/501/101",
     ]);
-    expect(tenant[0]?.body).toMatchObject({ role: "read" });
+    expect(tenant[0]?.body).toEqual({ role: "read" });
+    expect(tenant[1]?.body).toEqual({ role: "read", refs: null });
+  });
+
+  it("answers the caller as GitHub's authenticated user: a person, an agent with its owner; 401 signed out", async () => {
+    const w = fakeWorld();
+    const me = await call(w, "GET", "/api/v3/user", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(me.status).toBe(200);
+    expect(me.body).toMatchObject({
+      login: "mona",
+      id: 101,
+      type: "User",
+      name: "Mona",
+      bio: "octo",
+      site_admin: true,
+    });
+    expect(
+      w.sent
+        .filter((s) => s.to === "account")
+        .map((s) => s.method + " " + s.path),
+    ).toEqual(["GET /"]);
+
+    const agent = await call(w, "GET", "/api/v3/user", {
+      auth: "Bearer " + w.accounts.agent.token,
+    });
+    expect(agent.status).toBe(200);
+    expect(agent.body).toMatchObject({
+      login: "mona/scout",
+      type: "Bot",
+      agent_owner: { login: "mona", type: "User" },
+    });
+
+    const before = w.sent.length;
+    expect((await call(w, "GET", "/api/v3/user")).status).toBe(401);
+    expect(w.sent.slice(before).filter((s) => s.to === "account")).toEqual([]);
+  });
+
+  it("answers the caller's plan and usage in main's shape, named by its payer; 401 signed out", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/v3/user/plan", {
+      auth: "Bearer " + w.accounts.agent.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      account: "mona",
+      plan: { name: "team", label: "Team", description: null, price: null },
+      period: {
+        name: "2026-12",
+        start: "2026-12-01T00:00:00.000Z",
+        end: "2027-01-01T00:00:00.000Z",
+      },
+      ci_minutes: { used: 12, included: 3000, refused_at: null },
+      storage: {
+        used_bytes: 1024,
+        included_bytes: null,
+        refused_at_bytes: null,
+      },
+      agents: { count: 1, included: 10 },
+      warnings: [],
+    });
+    expect(
+      w.sent
+        .filter((s) => s.to === "account")
+        .map((s) => s.method + " " + s.path),
+    ).toEqual(["GET /plan/usage"]);
+    expect((await call(w, "GET", "/api/v3/user/plan")).status).toBe(401);
   });
 
   it("changes the caller's profile and promotes a site administrator; refuses strangers 401", async () => {
@@ -211,11 +305,59 @@ describe("REST v3 repository and account writes", () => {
       200,
       { ref: "refs/heads/topic", sha: "c".repeat(40) },
     ]);
+    const gone = await call(
+      w,
+      "DELETE",
+      "/api/v3/repos/acceptance/pin/archived-refs?archive=refs/archive/heads/topic/19700101T000000Z-41",
+      { auth },
+    );
+    expect([gone.status, gone.body]).toEqual([202, { removed: 1 }]);
     expect(
       w.sent.filter((s) => s.to === "repo").map((s) => s.method + " " + s.path),
     ).toEqual([
       "GET /refs/kept?ref=refs%2Fheads%2Ftopic&limit=30",
       "POST /refs/kept/41/restore",
+      "DELETE /refs/kept/41?name=refs%2Farchive%2Fheads%2Ftopic%2F19700101T000000Z-41",
+    ]);
+  });
+});
+
+describe("a ref deleted as GitHub's git refs API does", () => {
+  it("deletes a branch by its heads/ name (gh pr merge --delete-branch), 422 for one that doesn't exist", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const gone = await call(
+      w,
+      "DELETE",
+      "/api/v3/repos/acceptance/pin/git/refs/heads/topic",
+      { auth },
+    );
+    expect(gone.status).toBe(204);
+    const missing = await call(
+      w,
+      "DELETE",
+      "/api/v3/repos/acceptance/pin/git/refs/heads/nope",
+      { auth },
+    );
+    expect([missing.status, missing.body]).toMatchObject([
+      422,
+      { message: "Reference does not exist" },
+    ]);
+    expect(
+      (
+        await call(
+          w,
+          "DELETE",
+          "/api/v3/repos/acceptance/pin/git/refs/heads/topic",
+          {},
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      w.sent.filter((s) => s.to === "repo").map((s) => s.method + " " + s.path),
+    ).toEqual([
+      "DELETE /refs?ref=refs%2Fheads%2Ftopic",
+      "DELETE /refs?ref=refs%2Fheads%2Fnope",
     ]);
   });
 });
@@ -363,5 +505,46 @@ describe("REST v3 repository activity", () => {
       (s) => s.to === "repo" && s.path.startsWith("/log"),
     );
     expect(log?.path).toBe("/log?after=0&limit=100");
+  });
+});
+
+describe("a plan's refusal", () => {
+  it("says the sentence, where to raise the plan, and the numbers in the API's names", async () => {
+    const page = "https://githost.test/settings/billing";
+    const limit = {
+      code: "storage_limit",
+      account: "mona",
+      plan: "free",
+      used: 900,
+      included: 1000,
+      refusedAt: 1100,
+      page,
+    } as const;
+    const r = planLimitResponse(
+      new HttpError({
+        status: 403,
+        type: "over-limit",
+        message: "no room",
+        planLimit: limit,
+      }),
+      limit,
+      "https://githost.test",
+    );
+    expect(r.status).toBe(403);
+    expect(await r.json()).toEqual({
+      message: "no room",
+      type: "over-limit",
+      code: "storage_limit",
+      hint: page,
+      plan_limit: {
+        code: "storage_limit",
+        account: "mona",
+        plan: "free",
+        used: 900,
+        included: 1000,
+        refused_at: 1100,
+      },
+      documentation_url: "https://githost.test/docs/api/billing",
+    });
   });
 });

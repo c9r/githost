@@ -10,11 +10,12 @@
 //
 // 1. Build once (scripts/build.ts, under the checkout's build lock): native engine and runner,
 //    wire.wasm, the web UI.
-// 2. Copy the engine and runner into the run's own bin/ and run every suite at once, each in its
-//    own process group with its own TMPDIR (so its own serve state dirs and scratch) and no PORT
-//    (so each runner picks a free port, tests/port.ts). Serves started by test:api, test:web and
-//    the battery get GITHOST_PREBUILT=<run>/bin and build nothing (scripts/serve.ts): they don't
-//    queue on the build lock, and nothing rebuilds the web Build Output they read.
+// 2. Copy the engine, the runner and every Worker's Build Output into the run's own bin/
+//    (scripts/prebuild.ts) and run every suite at once, each in its own process group with its own
+//    TMPDIR (so its own serve state dirs and scratch) and no PORT (so each runner picks a free
+//    port, tests/port.ts). The serves those suites start get GITHOST_PREBUILT=<run>/bin and build
+//    nothing (scripts/serve-system.ts, and scripts/serve.ts while a suite still starts it): they
+//    don't queue on the build lock, and nothing rebuilds the Build Output they read.
 //    test:serve (tests/serve/run.ts, when the checkout has it) deletes the engine binary in the
 //    target dir and builds it again through serve: it alone runs without GITHOST_PREBUILT, which
 //    is why the other serves run from copies.
@@ -177,10 +178,16 @@ const SUITES: Suite[] = [
       ACCEPTANCE_TOKEN: randomBytes(16).toString("hex"),
     }),
   },
-  // The upgrade test (tests/upgrade/run.ts): state an older pinned githost wrote, served by this code, and
-  // back. Its first run in a checkout builds and seeds the baseline (minutes; cached under <target>/upgrade,
-  // or GITHOST_UPGRADE_CACHE); after that it takes about 20 s.
-  { name: "upgrade", cmd: [node, "tests/upgrade/run.ts"], prebuilt: true },
+  // The backup test (tests/backup/run.ts): scripts/backup.ts's export and restore end to end, on a
+  // seeded instance and onto a second, empty one. Same version only: there is no data migration.
+  { name: "backup", cmd: [node, "tests/backup/run.ts"], prebuilt: true },
+  // The scheduled backup (tests/backup/scheduled.ts): backup-scheduled.ts as its Container runs it, with
+  // no credential, through BackupEgress's own code and api's instance-export reads, to a locked bucket.
+  {
+    name: "backup-scheduled",
+    cmd: [node, "tests/backup/scheduled.ts"],
+    prebuilt: true,
+  },
   // Sign-in with GitHub, Google and OIDC against a local mock IdP (tests/signin/): the flows, the
   // join policy, the claim and the refusals; real-browser flows only when the change touches pages.
   {
@@ -224,13 +231,13 @@ const SUITES: Suite[] = [
     after: "unit",
     env: () => ({ GITHOST_BIN_CACHE: "off" }),
   },
-  // `pnpm selfhost --dry-run` (tests/selfhost/run.ts): provisioning against a recording stand-in
-  // for wrangler, and `wrangler deploy --dry-run` on the configs it generates. It deploys the web UI
-  // from apps/web's Build Output, which unit's astro build rewrites: after unit.
+  // `pnpm selfhost` short of an account (tests/selfhost/run.ts): its refusals before the first `cf`
+  // call, its modules' unit tests, and the images' tags. It needs nothing built, so it starts
+  // beside the build rather than after unit, as the old dry run (which built the web UI) had to.
   {
     name: "selfhost",
     cmd: [node, "tests/selfhost/run.ts", "--no-build"],
-    after: "unit",
+    build: false,
   },
 ];
 
@@ -514,12 +521,40 @@ mkdirSync(bin);
 if (chosen.some((s) => s.prebuilt === true)) {
   for (const n of ["githost-engine", "githost-runner"])
     copyFileSync(join(targetDir, "release", n), join(bin, n));
-  // The web UI's Build Output, which serve reads as <bin>/web/.cloudflare/output (scripts/serve.ts).
+  // The web UI's Build Output, which serve reads as <bin>/web/.cloudflare/output (scripts/serve-system.ts).
   cpSync(
     join(root, "apps/web/.cloudflare/output"),
     join(bin, "web/.cloudflare/output"),
     { recursive: true },
   );
+  // The split system beside them, for serve:system. After that copy: both build apps/web. In a
+  // process of its own, since its Worker builds block the one they run in.
+  const tb = performance.now();
+  const log = join(run, "prebuild.log");
+  say(`prebuild: the split system (log ${log})`);
+  const ok = await new Promise<boolean>((resolve) => {
+    const out = createWriteStream(log);
+    const c = spawn(node, ["scripts/prebuild.ts", bin], {
+      cwd: root,
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: true,
+    });
+    live.add(c);
+    c.stdout.pipe(out, { end: false });
+    c.stderr.pipe(out, { end: false });
+    c.on("error", (e) => out.write(`${e.message}\n`));
+    c.on("close", (code) => {
+      live.delete(c);
+      out.end();
+      resolve(code === 0);
+    });
+  });
+  results.push({ name: "prebuild", ok, secs: secs(tb), log });
+  say(`prebuild ${ok ? "done" : "FAILED"} in ${secs(tb)}s`);
+  if (!ok) {
+    results.push(...(await Promise.all(early)));
+    finish();
+  }
 }
 
 // 2. The suites, all at once, or GATE_JOBS at a time (function declarations: the early ones start before the build).

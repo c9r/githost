@@ -9,6 +9,8 @@ import type * as ProtectionActor from "../src/protection/protection-actor.ts";
 import { parseRuleWrite } from "../src/protection/protection-http.ts";
 import * as ProtectionOps from "../src/protection/protection-ops.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
+import * as AuditSql from "@githost/lib/audit-sql";
+import * as Rules from "./fixtures/rules.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
   OWNER,
@@ -45,7 +47,11 @@ const write: Protection.RuleWrite = {
 /** `access` with a Tenant that knows the owner org's teams `teams`. */
 function withTeams(
   access: Repo.ContextAccess,
-  teams: readonly { readonly slug: string; readonly teamId: number }[],
+  teams: readonly {
+    readonly slug: string;
+    readonly teamId: number;
+    readonly name: string;
+  }[],
   calls: string[],
 ): Repo.ContextAccess {
   const { ports } = access.context;
@@ -147,7 +153,7 @@ describe("a protection rule's writes", () => {
   it("holds at most 100 patterns, and still edits one at the cap", () =>
     withCollab(async (access) => {
       for (let i = 0; i < Protection.MAX_RULES; i++)
-        ProtectionSql.put(access.context.sql, "b" + String(i), null, null, T0);
+        Rules.put(access.context.sql, "b" + String(i), null, null, T0);
       await expect(
         ProtectionOps.putRule(access, admin, "one-more", write, T0),
       ).rejects.toMatchObject({ status: 422, type: "validation" });
@@ -164,7 +170,11 @@ describe("a protection rule's writes", () => {
   it("names bypass teams by the owner org's id, and refuses a team it doesn't have", () =>
     withCollab(async (plain) => {
       const calls: string[] = [];
-      const access = withTeams(plain, [{ slug: "core", teamId: 7 }], calls);
+      const access = withTeams(
+        plain,
+        [{ slug: "core", teamId: 7, name: "Core" }],
+        calls,
+      );
       const made = await ProtectionOps.putRule(
         access,
         admin,
@@ -189,6 +199,32 @@ describe("a protection rule's writes", () => {
       expect(
         ProtectionSql.select(access.context.sql, "main")?.rule.bypassTeams,
       ).toEqual([{ id: 7, slug: "core" }]);
+    }));
+
+  it("writes the whole rule in the audit log, before and after, its teams by id alone", () =>
+    withCollab(async (plain) => {
+      const teams = [{ slug: "core", teamId: 7, name: "Core" }];
+      const access = withTeams(plain, teams, []);
+      const put = (w: Protection.RuleWrite): Promise<Protection.Val> =>
+        ProtectionOps.putRule(access, admin, "main", w, T0);
+      await put({ ...write, bypassTeams: ["core"] });
+      await put({ ...write, bypassTeams: ["core"] });
+      await put({ ...write, lock: true });
+      ProtectionOps.removeRule(access, admin, "main", T0);
+      const rule = { ...write, bypassTeams: [7] };
+      const state = (r: object): object => ({
+        pattern: "refs/heads/main",
+        rule: r,
+      });
+      const locked = { ...write, lock: true };
+      const entries = AuditSql.selectAfter(access.context.sql, 0, 10);
+      expect(
+        entries.map(({ entry: e }) => [e.what, e.before, e.after]),
+      ).toEqual([
+        ["rule", null, state(rule)],
+        ["rule", state(rule), state(locked)],
+        ["rule", state(locked), null],
+      ]);
     }));
 
   it("asks the Tenant nothing for a rule without teams", () =>

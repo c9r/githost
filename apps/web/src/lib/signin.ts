@@ -25,11 +25,15 @@ export const SIGNIN_ERRORS: Record<string, string> = {
   linked:
     "That identity is already linked to an account. Sign in with it again.",
   session: "Your session changed while linking. Sign in and try again.",
+  token_session:
+    "You signed in with a token, and a token can't add a sign-in method. Sign out, then sign in with a method you've already linked, or ask an administrator for a sign-in link.",
   linked_other:
     "That identity is already linked to another account here. Sign in with it to use that account, or unlink it there first.",
   linked_full:
     "You've linked as many sign-in methods as an account may have. Unlink one first.",
   busy: "Too many attempts from here. Wait a minute, then try again.",
+  agent_code:
+    "That agent's sign-in link was used already, has expired, or its session has stopped. Ask for a new one.",
 };
 
 export const errorText = (code: string | null): string | null =>
@@ -83,6 +87,14 @@ interface CookieJar {
  */
 export const claimInProgress = (cookies: CookieJar): boolean =>
   cookies.has("githost_claim") || cookies.has("__Host-githost_claim");
+
+/**
+ * Whether a provider's answer waits for a username in this browser: auth's join cookie, set when
+ * someone new signed in, is there. Only its presence is read; its value is auth's, which still
+ * decides when the form is posted.
+ */
+export const joinPending = (cookies: CookieJar): boolean =>
+  cookies.has("githost_join") || cookies.has("__Host-githost_join");
 
 /**
  * Who the provider said this was, from the page's `as` parameter: shown only when it's shaped like

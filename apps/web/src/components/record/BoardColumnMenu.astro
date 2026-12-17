@@ -1,0 +1,146 @@
+---
+/**
+ * A board column's menu, the "…" at the end of its head: Set limit, Edit details (name, color,
+ * description) and Delete for someone who may write the schema file, each a form that commits it,
+ * and Hide column for anyone (a link: hiding is the view's, kept in its URL). Each form opens in
+ * place inside the menu, one at a time, with no JavaScript; a refused one comes back open with
+ * what was typed and why.
+ *
+ * @example <BoardColumnMenu id="col-root-1" value="doing" count={6} details={…} edit={{ action, rename }} hide="?hide=doing" />
+ */
+import Icon from "../Icon.astro";
+import Popover from "../Popover.astro";
+import { plural } from "../../lib/format";
+import { titleOf } from "../../lib/board-order";
+import { COLUMN_COLORS, type ColumnDetails } from "../../lib/record";
+import type { ColumnForm } from "../../lib/board-page";
+
+interface Props {
+  /** The column's heading id: the forms' fields are named from it. */
+  id: string;
+  value: string;
+  /** The front-matter key its issues set it with (`state`, unless the schema names another). */
+  stateKey: string;
+  /** Issues in the column, unfiltered. */
+  count: number;
+  details: ColumnDetails;
+  /** For someone who may write the schema file: where the forms post, whether it can be renamed here (and why not), whether it can be deleted (and why not), and a refused form to show again. */
+  edit?:
+    | {
+        action: string;
+        rename: { can: boolean; said: string };
+        remove: { can: true } | { can: false; said: string };
+        open: ColumnForm | undefined;
+      }
+    | undefined;
+  /** The board without this column (Hide column). */
+  hide?: string | undefined;
+}
+const { id, value, stateKey, count, details, edit, hide } = Astro.props;
+const name = titleOf(value);
+const open = edit?.open !== undefined && edit.open.from === value && (edit.open.op === "limit" || edit.open.op === "details" || edit.open.op === "delete") ? edit.open : undefined;
+const group = `${id}-menu`;
+const limitNow = open?.op === "limit" ? (open.limit ?? "") : details.limit !== null ? String(details.limit) : "";
+const nameNow = open?.op === "details" ? open.value : value;
+const colorNow = open?.op === "details" ? (open.color ?? "") : (details.color ?? "");
+const descNow = open?.op === "details" ? (open.description ?? "") : (details.description ?? "");
+const err = (op: ColumnForm["op"]) => (open?.op === op ? open.error : undefined);
+const invalid = (op: ColumnForm["op"]) => (open?.op === op ? { "aria-invalid": "true" as const, "aria-errormessage": `${id}-${op}-err`, "data-focus-on-load": "" } : {});
+---
+<Popover class="col-edit col-menu" label={`${name} column options`} buttonClass="btn btn-sm btn-invisible col-edit-b" align="end" open={open !== undefined} panelClass="menu-panel col-menu-panel">
+  <Icon slot="button" name="kebab-horizontal" />
+  <div class="col-menu-body">
+    {edit !== undefined && (
+      <details class="col-menu-sec" name={group} open={open?.op === "limit"}>
+        <summary class="menu-item"><Icon name="list-unordered" />Set limit<span class="col-menu-now">{details.limit !== null ? details.limit : "None"}</span></summary>
+        <form method="post" action={edit.action} class="col-menu-form stack-sm">
+          <input type="hidden" name="op" value="limit" />
+          <input type="hidden" name="from" value={value} />
+          <label for={`${id}-limit`}>Most issues in {name}</label>
+          <input type="number" id={`${id}-limit`} name="limit" value={limitNow} min="1" max="10000" step="1" inputmode="numeric" placeholder="None" class="col-menu-num" aria-describedby={`${id}-limit-note`} {...invalid("limit")} />
+          {err("limit") !== undefined && <p class="col-edit-err small" id={`${id}-limit-err`}>{err("limit")}</p>}
+          <p class="small muted" id={`${id}-limit-note`}>The head shows when it holds more. It never stops anyone adding to it. Empty for none.</p>
+          <p class="col-edit-acts"><button type="submit" class="btn btn-sm btn-primary">Save limit</button></p>
+        </form>
+      </details>
+    )}
+    {edit !== undefined && (
+      <details class="col-menu-sec" name={group} open={open?.op === "details"}>
+        <summary class="menu-item"><Icon name="pencil" />Edit details</summary>
+        <form method="post" action={edit.action} class="col-menu-form stack-sm">
+          <input type="hidden" name="op" value="details" />
+          <input type="hidden" name="from" value={value} />
+          <label for={`${id}-name`}>Name</label>
+          {edit.rename.can ? (
+            <input type="text" id={`${id}-name`} name="value" value={nameNow} required maxlength={64} autocomplete="off" aria-describedby={`${id}-name-note`} {...invalid("details")} />
+          ) : (
+            <>
+              <input type="hidden" name="value" value={value} />
+              <input type="text" id={`${id}-name`} value={value} readonly aria-describedby={`${id}-name-note`} />
+            </>
+          )}
+          {err("details") !== undefined && <p class="col-edit-err small" id={`${id}-details-err`}>{err("details")}</p>}
+          {/* The field holds the value the files hold; the board capitalizes it. Say so, so "todo" doesn't read as another name. */}
+          <p class="small muted" id={`${id}-name-note`}>As its issues write it (<code>{stateKey}: {value}</code>); the board shows it as {name}.{edit.rename.can ? (count > 0 ? ` A new name moves its ${plural(count, "issue")} with it, in the same commit.` : "") : ` ${edit.rename.said}`}</p>
+          <fieldset class="col-colors">
+            <legend>Color</legend>
+            <div class="col-swatches">
+              <label class="col-color"><input type="radio" name="color" value="" checked={colorNow === ""} /><span class="col-dot col-dot-none" aria-hidden="true"></span>None</label>
+              {COLUMN_COLORS.map((c) => (
+                <label class="col-color"><input type="radio" name="color" value={c} checked={colorNow === c} /><span class:list={["col-dot", `col-${c}`]} aria-hidden="true"></span>{titleOf(c)}</label>
+              ))}
+            </div>
+          </fieldset>
+          <label for={`${id}-desc`}>Description</label>
+          <textarea id={`${id}-desc`} name="description" rows="2" maxlength={200} placeholder={`What ${name} holds`}>{descNow}</textarea>
+          <p class="col-edit-acts"><button type="submit" class="btn btn-sm btn-primary">Save</button></p>
+        </form>
+      </details>
+    )}
+    {hide !== undefined && <a class="menu-item" href={hide}><Icon name="eye-closed" />Hide column</a>}
+    {edit !== undefined && (
+      <details class="col-menu-sec col-menu-del" name={group} open={open?.op === "delete"}>
+        <summary class="menu-item"><Icon name="trash" />Delete column</summary>
+        {edit.remove.can ? (
+          <form method="post" action={edit.action} class="col-menu-form stack-sm">
+            <input type="hidden" name="op" value="delete" />
+            <input type="hidden" name="from" value={value} />
+            {err("delete") !== undefined && <p class="col-edit-err small" id={`${id}-delete-err`}>{err("delete")}</p>}
+            <p class="small">{name} goes from the board and the schema, with its details, in a commit by you.</p>
+            <p class="col-edit-acts"><button type="submit" class="btn btn-sm btn-danger" {...(open?.op === "delete" ? { "data-focus-on-load": "" } : {})}>Delete {name}</button></p>
+          </form>
+        ) : (
+          <p class="col-menu-form small muted">{edit.remove.said}</p>
+        )}
+      </details>
+    )}
+  </div>
+</Popover>
+<style>
+  .col-menu-body { display: grid; padding: 0 var(--space-2); }
+  /* An item that opens its form below it: a menu item, without the disclosure chevron (components.css), so its icon lines up with Hide column's. */
+  .col-menu-sec[open] > summary { font-weight: var(--fw-medium); }
+  .col-menu-now { margin-inline-start: auto; padding-inline-start: var(--space-3); color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+  .col-menu-del { margin-top: var(--space-1); padding-top: var(--space-1); border-top: 1px solid var(--border-muted); }
+  .col-menu-del > summary, .col-menu-del > summary :global(.octicon) { color: var(--fg-danger); }
+  .col-menu-form { display: grid; gap: var(--space-2); width: min(18rem, calc(100vw - 4 * var(--space-4))); padding: var(--space-1) var(--space-2) var(--space-3); }
+  .col-menu-form > label:not(:first-of-type), .col-colors { margin-top: var(--space-1); }
+  .col-menu-form > input + p.small { margin-top: calc(-1 * var(--space-1)); }
+  .col-menu-form p { margin: 0; }
+  .col-menu-form > label, .col-colors legend { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
+  .col-menu-form textarea { resize: vertical; min-height: 3.5rem; }
+  .col-menu-num { width: 8rem; }
+  .col-colors { margin: 0; padding: 0; border: 0; min-width: 0; }
+  .col-colors legend { padding: 0; margin-bottom: var(--space-1); }
+  /* Each color a chip: its dot and name, the chosen one outlined; the radio itself is there for
+     keyboards and screen readers, drawn as the chip. */
+  .col-swatches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1); }
+  .col-color { position: relative; display: flex; align-items: center; gap: var(--space-2); min-height: 32px; padding-inline: var(--space-2); border: 1px solid transparent; border-radius: var(--radius-control); font-size: var(--text-sm); cursor: pointer; }
+  .col-color:hover { background: var(--bg-hover); }
+  .col-color input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+  .col-color:has(input:checked) { border-color: var(--border-current); background: var(--bg-selected); font-weight: var(--fw-medium); }
+  .col-color:has(input:focus-visible) { outline: var(--focus-width) solid var(--focus-color); outline-offset: 1px; }
+  .col-dot-none { background: transparent; box-shadow: inset 0 0 0 1.5px var(--border-control); }
+  .col-edit-err { color: var(--fg-danger); }
+  .col-edit-acts { display: flex; justify-content: flex-end; }
+</style>

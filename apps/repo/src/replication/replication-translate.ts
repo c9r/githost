@@ -1,12 +1,15 @@
 // What a Repo event means to the payer's Tenant (program event-path.md, piece A): Repo's own event,
 // translated in the transaction that records it, into the Tenant's shapes (tenant/ingest/ingest.ts).
 // It reads only this repository's rows (the repository, an issue or pull request), never a call.
+import * as AuditSql from "@githost/lib/audit-sql";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsChecks from "../pulls/pulls-checks.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
+import * as RecordSql from "../record/record-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Events from "../events/events.ts";
+import * as Words from "../events/words.ts";
 import type * as Repo from "../repo/repo.ts";
 import { SEARCH_TEXT } from "../tenant/ingest/ingest.ts";
 import { MAX_VERDICTS } from "../tenant/reviews/reviews.ts";
@@ -78,10 +81,24 @@ function pullOf(
     deletions: p.deletions,
     changedFiles: p.changedFiles,
     ...verdictsOf(sql, number),
-    failingRequired: PullsChecks.failingRequired(sql, {
-      baseRef: p.base.ref,
-      headOid: p.head.oid,
-    }),
+    ...failingOf(sql, p.base.ref, p.head.oid),
+  };
+}
+
+/** The head's failing required checks and where each says to look, and all its checks rolled up. */
+function failingOf(
+  sql: SqlStorage,
+  baseRef: string,
+  headOid: string,
+): Pick<Reviews.Pull, "failingRequired" | "failingUrls" | "checks"> {
+  const failingRequired = PullsChecks.failingRequired(sql, {
+    baseRef,
+    headOid,
+  });
+  return {
+    failingRequired,
+    failingUrls: PullsChecks.failingRequiredUrls(sql, headOid, failingRequired),
+    checks: PullsChecks.rolledUp(sql, headOid),
   };
 }
 
@@ -179,6 +196,8 @@ function review(
     labelIds: IssuesSql.selectIssueLabels(sql, repoId, number).map(
       (l) => l.labelId,
     ),
+    parent: row.parent,
+    typeId: row.typeId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     closedAt: row.closedAt,
@@ -217,10 +236,16 @@ function label(sql: SqlStorage, repoId: number, labelId: number): Outgoing[] {
       ];
 }
 
-/** A feed payload, without its fields when they'd outgrow a feed row. */
+/**
+ * A feed payload, without its fields when they'd outgrow a feed row. `tell` and `own` are for notify,
+ * which reads them from the event itself: whom it tells, and what each hears.
+ */
 function feedPayload(
-  payload: Events.Def["payload"],
+  event: Events.Def["payload"],
 ): Readonly<Record<string, unknown>> {
+  const payload = Object.fromEntries(
+    Object.entries(event).filter(([k]) => k !== "tell" && k !== "own"),
+  );
   return JSON.stringify(payload).length > MAX_FEED_PAYLOAD
     ? { truncated: true }
     : payload;
@@ -265,7 +290,14 @@ function translate(
     case "repo.restored":
       return [created(repo), facts(sql, repo)];
     case "repo.purged":
-      return [{ type: "repo/removed", repoId }];
+      return [
+        {
+          type: "repo/removed",
+          repoId,
+          why: "repository-purged",
+          cause: AuditSql.currentCause(sql),
+        },
+      ];
     case "repo.transferred":
       return [];
     default:
@@ -286,6 +318,16 @@ function translate(
       event.subject.kind === "issue-comment") &&
     Number.isSafeInteger(number) &&
     number > 0;
+  // A comment's or review's opening words go on the one row that posted it; an edit, a delete or a
+  // restore sends that row its words as they stand now, ahead of its own.
+  const wrote = Words.wrote(event);
+  const words = wrote === null ? undefined : Words.written(sql, event);
+  // An issue that's a file: its title is its file's, and the Tenant keeps no entry of it.
+  const file = about ? IssuesSql.selectFilePath(sql, number) : undefined;
+  const titled =
+    file === undefined
+      ? IssuesSql.selectRow(sql, number)
+      : RecordSql.selectFileRow(sql, "record_files", file);
   const feed: Outgoing = {
     type: "feed/event",
     repoId,
@@ -293,11 +335,15 @@ function translate(
     // An agent's home is its owner's Tenant: its activity is copied there.
     actorHome: event.actor?.ownerId ?? null,
     kind: event.type,
-    payload: feedPayload(event.payload),
+    payload: feedPayload(
+      wrote === "posted" && words !== undefined
+        ? { ...event.payload, excerpt: { ...words.excerpt } }
+        : event.payload,
+    ),
     involved: event.mentions ?? [],
     subject: { kind: event.subject.kind, id: event.subject.id },
     // The title as it stands at the event, so every row names what it's about.
-    title: about ? (IssuesSql.selectRow(sql, number)?.title ?? null) : null,
+    title: about ? (titled?.title ?? null) : null,
   };
   // What this event adds to the entry's people: its mentions, and a new comment's author.
   const added: Reviews.PeopleAdded = {
@@ -309,13 +355,24 @@ function translate(
   };
   const labelId = Number(event.subject.id);
   const out: Outgoing[] = about
-    ? [feed, review(sql, repoId, number, added)]
+    ? file === undefined
+      ? [feed, review(sql, repoId, number, added)]
+      : [feed]
     : event.subject.kind === "label" &&
         Number.isSafeInteger(labelId) &&
         labelId > 0
       ? [feed, ...label(sql, repoId, labelId)]
       : [feed];
   if (OPEN_PULL_EVENTS.has(event.type)) out.push(facts(sql, repo));
+  if (wrote === "changed" && words !== undefined)
+    out.unshift({
+      type: "feed/reworded",
+      repoId,
+      subject: { kind: event.subject.kind, id: event.subject.id },
+      authorId: words.author.accountId,
+      authorHome: words.author.ownerId,
+      excerpt: words.excerpt,
+    });
   return out;
 }
 

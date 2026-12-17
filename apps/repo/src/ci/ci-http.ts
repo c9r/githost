@@ -1,24 +1,33 @@
 // The ci aspect's handlers: every route of CI_ROUTES, matched within its own table (as the pulls and
 // merge handlers). can() once at the route; CiOps or CiSql does the rest over the aspect's rows.
-import { requireDispatchFor } from "@githost/lib/claims";
+import { requireReportFor } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { skipParam } from "@githost/lib/page-skip";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { json, openedOf, writer } from "../issues/issues-http.ts";
+import { json, openedOf, writerOrJob } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
+import { actingOf } from "../repo/acting.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Ci from "./ci.ts";
+import * as CiArtifactsOps from "./ci-artifacts-ops.ts";
 import * as CiControlOps from "./ci-control-ops.ts";
-import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiJobRateOps from "./ci-job-rate-ops.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
+import * as CiPlansSql from "./ci-plans-sql.ts";
 import * as CiRetentionOps from "./ci-retention-ops.ts";
+import * as CiTargetOps from "./ci-target-ops.ts";
 import { CI_ROUTES } from "./ci-routes.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
+import * as CiSecretsOps from "./ci-secrets-ops.ts";
+import * as CiStopOps from "./ci-stop-ops.ts";
+import * as CiCachesOps from "./ci-caches-ops.ts";
 import * as CiSql from "./ci-sql.ts";
 
 const STATUSES: readonly Ci.Status[] = [
@@ -108,7 +117,72 @@ async function readBody(request: Request): Promise<unknown> {
   }
 }
 
+/** A 422 for a body GitHub's validation refuses. */
+function invalid(message: string): HttpError {
+  return new HttpError({ status: 422, type: "validation", message });
+}
+
+/**
+ * Who reads Actions variables: anyone with a role here, as GitHub has it (collaborator access), or
+ * the owner's agent (can()'s `inside`). Sight of a public repository isn't enough, nor is a token or
+ * an agent's grant that lacks variables:read or leaves this repository out.
+ */
+async function readsVariables(access: Repo.ContextAccess): Promise<void> {
+  const { inside } = await can(access, "variables:read");
+  if (!inside)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "reading Actions variables needs a role here, or being the owner's agent, and variables:read on a fine-grained token",
+    });
+}
+
+/** PUT /ci/workflows/enabled's body. */
+function parseWorkflowEnable(body: unknown): Ci.WorkflowEnable {
+  const b = Parse.record(body);
+  const workflow = Parse.str(b.workflow, "workflow");
+  const { enabled } = b;
+  if (typeof enabled !== "boolean")
+    return Parse.contract("enabled must be a boolean");
+  return { workflow, enabled };
+}
+
+/** POST /ci/workflows/dispatches' body: a workflow, a ref, and inputs of strings, numbers or booleans. */
+function parseWorkflowDispatch(body: unknown): Ci.WorkflowDispatchAsk {
+  const b = Parse.record(body);
+  const workflow = Parse.str(b.workflow, "workflow");
+  if (workflow === "") Parse.contract("workflow is required");
+  const ref = typeof b.ref === "string" ? b.ref : "";
+  if (ref === "") throw invalid("ref is required");
+  const raw: unknown = b.inputs ?? {};
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw invalid("inputs must be an object");
+  const inputs: { [key: string]: string | number | boolean } = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (
+      typeof v !== "string" &&
+      typeof v !== "number" &&
+      typeof v !== "boolean"
+    )
+      throw invalid("input " + k + " must be a string, a number or a boolean");
+    inputs[k] = v;
+  }
+  return { workflow, ref, inputs };
+}
+
 /** POST /ci/checks' and PATCH /ci/checks/:id's body. Unknown fields are ignored. */
+/** A live part's number: 0, 1, 2, … as written (no leading zero), else 400. */
+function partSeq(raw: string): number {
+  if (!/^(?:0|[1-9]\d{0,5})$/.test(raw))
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "seq must be a part number: 0 or more",
+    });
+  return Number(raw);
+}
+
 function parseCheckWrite(body: unknown): Ci.CheckWrite {
   const b = Parse.record(body);
   const o = b["output"];
@@ -146,6 +220,8 @@ function parseStatusCreate(body: unknown): Ci.StatusCreate {
 }
 
 const ORDERS: readonly ("name" | "state")[] = ["name", "state"];
+/** GitHub's `filter` on a suite's check runs: the newest per name (its default), or all. */
+const FILTERS: readonly ("latest" | "all")[] = ["latest", "all"];
 
 /** A state-ordered page's cursor, `rank:name` as pageOf wrote it. */
 function stateCursor(cursor: string): { rank: number; name: string } {
@@ -226,43 +302,64 @@ function pageOf<T>(
   };
 }
 
-async function writesHere(
-  access: Repo.ContextAccess,
-): Promise<boolean> {
-  try {
-    return true;
-  } catch (e) {
-    if (e instanceof HttpError && e.status < 500) return false;
-    throw e;
-  }
-}
-
-/** How long a dispatch's claims work after its last run completed (main's SCOPE_GRACE_MS). */
-const DISPATCH_GRACE_MS = 15 * 60 * 1000;
-
 /**
- * The dispatch `:id` this request acts for: its claims name it, and it is live, as main's
- * dispatchScope required. One that has ended (each run it registered completed more than
- * DISPATCH_GRACE_MS ago: the runner's last log uploads) is 403, so its claims stop working with its
- * work rather than at their exp hours later. One indexed read.
+ * The running job `:jobId` this request is from, its own report claims and its being live checked:
+ * started and not over, of its run's latest attempt. Its last report ends its claims with it, so its
+ * log and what it keeps go first. Else 403.
  */
-function liveDispatch(
+function runningJob(
   access: Repo.ContextAccess,
   params: Readonly<Record<string, string>>,
   now: number,
-): string {
-  const id = Parse.param(params, "id");
-  requireDispatchFor(openedOf(access), access.context.entity.repoId, id);
-  const endedAt = CiDispatchSql.selectEndedAt(access.context.sql, {
-    dispatchId: id,
-  });
-  if (endedAt !== null && endedAt < now - DISPATCH_GRACE_MS)
+): number {
+  const { sql, entity } = access.context;
+  const jobId = Parse.numberParam(params, "jobId");
+  requireReportFor(openedOf(access), entity.repoId, jobId);
+  if (
+    CiDispatchSql.dispatchOfRunning(sql, jobId) === undefined ||
+    !CiPlansSql.heard(sql, jobId, now)
+  )
     throw new HttpError({
       status: 403,
       type: "forbidden",
-      message: "dispatch " + id + " has ended",
+      message: "job " + String(jobId) + " isn't running",
     });
-  return id;
+  return jobId;
+}
+
+/** The `:name` parameter, as the route matched it. */
+function nameParam(params: Readonly<Record<string, string>>): string {
+  const name = params.name;
+  if (name === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  return name;
+}
+
+/** An artifact upload call's body: {uploadId, size?}, else 400. */
+function uploadBody(body: unknown): {
+  uploadId: string;
+  size: number | undefined;
+} {
+  const uploadId: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "uploadId")
+      : undefined;
+  const size: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "size")
+      : undefined;
+  if (typeof uploadId !== "string" || uploadId === "")
+    return Parse.contract("uploadId is required");
+  if (
+    size !== undefined &&
+    (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0)
+  )
+    return Parse.contract("size must be a byte count");
+  return { uploadId, size };
 }
 
 async function routeCi(
@@ -276,64 +373,182 @@ async function routeCi(
   const { sql, entity } = access.context;
   const repoId = entity.repoId;
   switch (route.method + " " + route.path) {
-    case "GET /ci/dispatches/:id/workflows": {
-      const id = liveDispatch(access, params, now);
+    case "POST /ci/places/free":
+      // A place is free: the pump asks for it, if a job here still wants one.
+      CiPlansSql.armPump(sql, now);
+      return new Response(null, { status: 204 });
+    case "POST /ci/running/:jobId(\\d+)": {
+      const jobId = runningJob(access, params, now);
+      const report = CiJobsOps.parseJobReport(await readBody(request));
+      const answer = CiJobsOps.reportJob(access, jobId, report, now);
+      // Its own report stands; then one whose agent was stopped ends here.
+      if (report.status !== "completed" && !answer.cancel)
+        return json({
+          cancel: await CiStopOps.endIfCutOff(access, jobId, now),
+        } satisfies Ci.JobAnswer);
+      return json(answer);
+    }
+    case "POST /ci/running/:jobId(\\d+)/log": {
+      const jobId = runningJob(access, params, now);
+      return json(await CiLogsOps.logUpload(access, jobId));
+    }
+    case "POST /ci/running/:jobId(\\d+)/log/parts/:seq(\\d+)": {
+      const jobId = runningJob(access, params, now);
       return json(
-        await CiDispatchOps.workflows(access.context, { dispatchId: id }),
+        await CiLogsOps.logPartUpload(
+          access,
+          jobId,
+          partSeq(Parse.param(params, "seq")),
+        ),
       );
     }
-    case "POST /ci/dispatches/:id/runs": {
-      const id = liveDispatch(access, params, now);
-      const reg = CiDispatchOps.parseRegister(await readBody(request));
-      // A fork's pull: its runs wait for approval unless its author writes here (one Tenant call).
-      const author = CiDispatchOps.forkAuthorOf(sql, repoId, {
-        dispatchId: id,
-      });
-      const hold = author !== null && !(await writesHere(access, author));
-      const { made, registered } = CiDispatchOps.registerRun(
+    case "POST /ci/running/:jobId(\\d+)/log/stored": {
+      const jobId = runningJob(access, params, now);
+      const stored = CiLogsOps.parseLogStored(await readBody(request));
+      return json(CiLogsOps.logStored(access, jobId, stored, now));
+    }
+    case "POST /ci/running/:jobId(\\d+)/artifacts": {
+      const jobId = runningJob(access, params, now);
+      const start = CiArtifactsOps.parseArtifactStart(await readBody(request));
+      return json(
+        await CiArtifactsOps.startArtifact(access, jobId, start, now),
+        201,
+      );
+    }
+    case "POST /ci/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/upload": {
+      const jobId = runningJob(access, params, now);
+      const { uploadId } = uploadBody(await readBody(request));
+      return json(
+        CiArtifactsOps.uploadStarted(
+          access,
+          jobId,
+          Parse.numberParam(params, "artifactId"),
+          uploadId,
+          now,
+        ),
+      );
+    }
+    case "GET /ci/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/upload": {
+      const jobId = runningJob(access, params, now);
+      return json(
+        CiArtifactsOps.openUpload(
+          access,
+          jobId,
+          Parse.numberParam(params, "artifactId"),
+          url.searchParams.get("uploadId") ?? "",
+        ),
+      );
+    }
+    case "POST /ci/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/complete": {
+      const jobId = runningJob(access, params, now);
+      const done = uploadBody(await readBody(request));
+      return json(
+        CiArtifactsOps.completeArtifact(
+          access,
+          jobId,
+          Parse.numberParam(params, "artifactId"),
+          {
+            uploadId: done.uploadId,
+            size: done.size ?? Parse.contract("size is required"),
+          },
+          now,
+        ),
+      );
+    }
+    case "POST /ci/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/abort": {
+      const jobId = runningJob(access, params, now);
+      const { uploadId } = uploadBody(await readBody(request));
+      CiArtifactsOps.abortArtifact(
         access,
-        { dispatchId: id },
-        reg,
-        hold,
+        jobId,
+        Parse.numberParam(params, "artifactId"),
+        uploadId,
         now,
       );
-      return json(registered, made ? 201 : 200);
+      return new Response(null, { status: 204 });
     }
-    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)": {
-      const id = liveDispatch(access, params, now);
-      const jobId = Parse.numberParam(params, "jobId");
-      const report = CiJobsOps.parseJobReport(await readBody(request));
+    case "POST /ci/running/:jobId(\\d+)/summary": {
+      const jobId = runningJob(access, params, now);
+      const body = await readBody(request);
+      const bytes: unknown =
+        typeof body === "object" && body !== null
+          ? Reflect.get(body, "bytes")
+          : undefined;
       return json(
-        await CiJobsOps.reportJob(
+        CiArtifactsOps.summaryPut(
           access,
-          { dispatchId: id },
           jobId,
-          report,
+          typeof bytes === "number" ? bytes : -1,
           now,
         ),
       );
     }
-    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/log": {
-      const id = liveDispatch(access, params, now);
+    case "GET /ci/running/:jobId(\\d+)/runs/:runId(\\d+)/artifacts": {
+      const jobId = runningJob(access, params, now);
       return json(
-        await CiLogsOps.logUpload(
+        CiArtifactsOps.runnerArtifacts(
           access,
-          { dispatchId: id },
-          Parse.numberParam(params, "jobId"),
+          jobId,
+          Parse.numberParam(params, "runId"),
         ),
       );
     }
-    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/log/stored": {
-      const id = liveDispatch(access, params, now);
-      const stored = CiLogsOps.parseLogStored(await readBody(request));
+    case "GET /ci/running/:jobId(\\d+)/artifacts/:artifactId(\\d+)/zip": {
+      const jobId = runningJob(access, params, now);
       return json(
-        CiLogsOps.logStored(
+        CiArtifactsOps.runnerZip(
           access,
-          { dispatchId: id },
-          Parse.numberParam(params, "jobId"),
-          stored,
-          now,
+          jobId,
+          Parse.numberParam(params, "artifactId"),
         ),
+      );
+    }
+    case "GET /ci/artifacts": {
+      await allows(access, "actions:read");
+      const run = Parse.queryInt(url, "run");
+      const name = url.searchParams.get("name");
+      const perPage = Math.min(
+        Math.max(Parse.queryInt(url, "per_page") ?? 30, 1),
+        100,
+      );
+      const page = Math.max(Parse.queryInt(url, "page") ?? 1, 1);
+      return json(
+        CiArtifactsOps.listArtifacts(
+          access,
+          {
+            runId: run ?? undefined,
+            name: name === null || name === "" ? undefined : name,
+          },
+          perPage,
+          page,
+        ),
+      );
+    }
+    case "GET /ci/artifacts/:id(\\d+)": {
+      await allows(access, "actions:read");
+      return json(
+        CiArtifactsOps.getArtifact(access, Parse.numberParam(params, "id")),
+      );
+    }
+    case "GET /ci/artifacts/:id(\\d+)/zip": {
+      await allows(access, "actions:read");
+      return json(
+        CiArtifactsOps.artifactZip(access, Parse.numberParam(params, "id")),
+      );
+    }
+    case "DELETE /ci/artifacts/:id(\\d+)": {
+      await can(access, "actions:write");
+      CiArtifactsOps.deleteArtifact(
+        access,
+        Parse.numberParam(params, "id"),
+        now,
+      );
+      return new Response(null, { status: 204 });
+    }
+    case "GET /ci/jobs/:id(\\d+)/summary": {
+      await allows(access, "actions:read");
+      return json(
+        CiArtifactsOps.summaryPlan(access, Parse.numberParam(params, "id")),
       );
     }
     case "GET /ci/jobs/:id(\\d+)/log/plan": {
@@ -343,6 +558,16 @@ async function routeCi(
           access,
           Parse.numberParam(params, "id"),
           now,
+        ),
+      );
+    }
+    case "GET /ci/jobs/:id(\\d+)/log/live": {
+      await allows(access, "actions:read");
+      return json(
+        await CiLogsOps.liveLog(
+          access,
+          Parse.numberParam(params, "id"),
+          Parse.queryInt(url, "after") ?? 0,
         ),
       );
     }
@@ -401,6 +626,169 @@ async function routeCi(
       );
       return new Response(null, { status: 204 });
     }
+    case "POST /ci/running/:jobId(\\d+)/caches/lookup": {
+      const jobId = runningJob(access, params, now);
+      return json(
+        CiCachesOps.lookup(access.context, jobId, await readBody(request), now),
+      );
+    }
+    case "POST /ci/running/:jobId(\\d+)/caches": {
+      const jobId = runningJob(access, params, now);
+      return json(
+        await CiCachesOps.reserve(
+          access.context,
+          jobId,
+          await readBody(request),
+          now,
+        ),
+        201,
+      );
+    }
+    case "GET /ci/running/:jobId(\\d+)/caches/:cacheId(\\d+)": {
+      const jobId = runningJob(access, params, now);
+      return json(
+        CiCachesOps.download(
+          access.context,
+          jobId,
+          Parse.numberParam(params, "cacheId"),
+        ),
+      );
+    }
+    case "POST /ci/running/:jobId(\\d+)/caches/:cacheId(\\d+)/upload":
+    case "POST /ci/running/:jobId(\\d+)/caches/:cacheId(\\d+)/part":
+    case "POST /ci/running/:jobId(\\d+)/caches/:cacheId(\\d+)/complete":
+    case "POST /ci/running/:jobId(\\d+)/caches/:cacheId(\\d+)/abort": {
+      const jobId = runningJob(access, params, now);
+      const cacheId = Parse.numberParam(params, "cacheId");
+      const body = await readBody(request);
+      const step = route.path.slice(route.path.lastIndexOf("/") + 1);
+      if (step === "upload")
+        return json(CiCachesOps.started(access.context, jobId, cacheId, body));
+      if (step === "part")
+        return json(CiCachesOps.part(access.context, jobId, cacheId, body));
+      if (step === "complete")
+        return json(
+          CiCachesOps.complete(access.context, jobId, cacheId, body, now),
+        );
+      return json(CiCachesOps.abort(access.context, jobId, cacheId, now));
+    }
+    case "GET /ci/caches": {
+      await allows(access, "actions:read");
+      return json(
+        CiCachesOps.list(
+          access.context,
+          url,
+          Parse.queryLimit(url, MAX_PAGE),
+          Parse.queryInt(url, "offset") ?? 0,
+        ),
+      );
+    }
+    case "DELETE /ci/caches": {
+      await can(access, "actions:write");
+      return json(
+        CiCachesOps.remove(
+          access.context,
+          {
+            key: url.searchParams.get("key") ?? "",
+            ref: url.searchParams.get("ref") ?? "",
+          },
+          now,
+        ),
+      );
+    }
+    case "DELETE /ci/caches/:cacheId(\\d+)": {
+      await can(access, "actions:write");
+      return json(
+        CiCachesOps.remove(
+          access.context,
+          { id: Parse.numberParam(params, "cacheId") },
+          now,
+        ),
+      );
+    }
+    case "GET /ci/caches/usage": {
+      await allows(access, "actions:read");
+      return json(CiCachesOps.usage(access.context, now));
+    }
+    case "GET /ci/caches/policy": {
+      await allows(access, "actions:read");
+      return json(CiCachesOps.policy(access.context, undefined));
+    }
+    case "PUT /ci/caches/policy": {
+      await can(access, "settings:write");
+      return json(CiCachesOps.policy(access.context, await readBody(request)));
+    }
+    case "GET /ci/secrets/public-key": {
+      await can(access, "secrets:write");
+      return json(await CiSecretsOps.publicKey(access.context));
+    }
+    case "GET /ci/secrets": {
+      await can(access, "secrets:write");
+      return json(
+        CiSecretsOps.listSecrets(
+          access.context,
+          Parse.queryLimit(url, MAX_PAGE),
+          Parse.queryInt(url, "offset") ?? 0,
+        ),
+      );
+    }
+    case "GET /ci/secrets/:name": {
+      await can(access, "secrets:write");
+      return json(CiSecretsOps.getSecret(access.context, nameParam(params)));
+    }
+    case "PUT /ci/secrets/:name": {
+      await can(access, "secrets:write");
+      const put = CiSecretsOps.parseSecretPut(await readBody(request));
+      const { created } = await CiSecretsOps.putSecret(
+        access.context,
+        nameParam(params),
+        put,
+        now,
+      );
+      return created ? json({}, 201) : new Response(null, { status: 204 });
+    }
+    case "DELETE /ci/secrets/:name": {
+      await can(access, "secrets:write");
+      CiSecretsOps.deleteSecret(access.context, nameParam(params));
+      return new Response(null, { status: 204 });
+    }
+    case "GET /ci/variables": {
+      await readsVariables(access);
+      return json(
+        CiSecretsOps.listVariables(
+          access.context,
+          Parse.queryLimit(url, MAX_PAGE),
+          Parse.queryInt(url, "offset") ?? 0,
+        ),
+      );
+    }
+    case "POST /ci/variables": {
+      await can(access, "variables:write");
+      const write = CiSecretsOps.parseVariableWrite(
+        await readBody(request),
+        true,
+      );
+      CiSecretsOps.putVariable(access.context, undefined, write, now);
+      return json({}, 201);
+    }
+    case "GET /ci/variables/:name": {
+      await readsVariables(access);
+      return json(CiSecretsOps.getVariable(access.context, nameParam(params)));
+    }
+    case "PATCH /ci/variables/:name": {
+      await can(access, "variables:write");
+      const write = CiSecretsOps.parseVariableWrite(
+        await readBody(request),
+        false,
+      );
+      CiSecretsOps.putVariable(access.context, nameParam(params), write, now);
+      return new Response(null, { status: 204 });
+    }
+    case "DELETE /ci/variables/:name": {
+      await can(access, "variables:write");
+      CiSecretsOps.deleteVariable(access.context, nameParam(params));
+      return new Response(null, { status: 204 });
+    }
     case "GET /ci/retention": {
       await can(access, "members:admin");
       return json(CiRetentionOps.retention(access.context));
@@ -410,10 +798,59 @@ async function routeCi(
       const set = CiRetentionOps.parseRetentionSet(await readBody(request));
       return json(CiRetentionOps.setRetention(access.context, set, now));
     }
+    case "GET /ci/pull-target": {
+      await can(access, "members:admin");
+      return json(CiTargetOps.pullTarget(access.context));
+    }
+    case "PUT /ci/pull-target": {
+      await can(access, "members:admin");
+      const set = CiTargetOps.parsePullTargetSet(await readBody(request));
+      return json(CiTargetOps.setPullTarget(access.context, set));
+    }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       return json(CiOps.createCheck(access, acting, write, now), 201);
+    }
+    case "GET /ci/suites/:id(\\d+)": {
+      await allows(access, "checks:read");
+      const id = Parse.numberParam(params, "id");
+      const found = CiSql.selectSuite(sql, repoId, id);
+      if (found === undefined)
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "check suite " + String(id) + " not found",
+        });
+      return json(found);
+    }
+    case "GET /ci/suites/:id(\\d+)/checks": {
+      await allows(access, "checks:read");
+      const id = Parse.numberParam(params, "id");
+      const suite =
+        CiSql.selectSuite(sql, repoId, id) ?? notFoundAs("check suite", id);
+      const latest = Parse.queryOneOf(url, "filter", FILTERS) !== "all";
+      const limit = Parse.queryLimit(url, CiSql.MAX_SUITE_CHECKS_PAGE);
+      const items = CiSql.selectSuiteChecks(
+        sql,
+        repoId,
+        id,
+        latest,
+        Parse.queryAfter(url),
+        limit,
+        skipParam(url),
+      );
+      // The newest per name are the suite's own count; every check run, its count up to the cap.
+      const page: Ci.SuiteChecks = {
+        ...pageOf(items, limit, (c) => String(c.checkId)),
+        total: latest ? suite.checks : CiSql.countSuiteChecks(sql, id),
+      };
+      return json(page);
+    }
+    case "GET /ci/commits/:oid/suites": {
+      await allows(access, "checks:read");
+      const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
+      return json(CiSql.selectCommitSuites(sql, repoId, oid));
     }
     case "GET /ci/checks/:id(\\d+)": {
       await allows(access, "checks:read");
@@ -429,7 +866,7 @@ async function routeCi(
     }
     case "PATCH /ci/checks/:id(\\d+)": {
       const write = parseCheckWrite(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       const id = Parse.numberParam(params, "id");
       return json(CiOps.updateCheck(access, acting, id, write, now));
     }
@@ -438,6 +875,12 @@ async function routeCi(
       const id = Parse.numberParam(params, "id");
       const check =
         CiSql.selectCheck(sql, repoId, id) ?? notFoundAs("check run", id);
+      if (check.annotationsExpiredAt !== null)
+        throw new HttpError({
+          status: 410,
+          type: "expired",
+          message: "check run " + String(id) + "'s annotations have expired",
+        });
       const limit = Parse.queryLimit(url, MAX_PAGE);
       const items = CiSql.selectAnnotations(
         sql,
@@ -445,6 +888,7 @@ async function routeCi(
         id,
         Parse.queryAfter(url),
         limit,
+        skipParam(url),
       );
       const page: Ci.CheckAnnotations = {
         ...pageOf(items, limit, (a) => String(a.annotationId)),
@@ -481,17 +925,29 @@ async function routeCi(
           cursor === null ? null : stateCursor(cursor),
           limit,
         );
-        return json(
-          pageOf(
+        return json({
+          ...pageOf(
             items,
             limit,
             (c) =>
               String(CiSql.checkRank(c.status, c.conclusion)) + ":" + c.name,
           ),
-        );
+          total: CiSql.countChecksAt(sql, oid),
+        });
       }
-      const items = CiSql.selectChecksAt(sql, repoId, oid, cursor ?? "", limit);
-      return json(pageOf(items, limit, (c) => c.name));
+      const items = CiSql.selectChecksAt(
+        sql,
+        repoId,
+        oid,
+        cursor ?? "",
+        limit,
+        skipParam(url),
+      );
+      // The commit's count with the page, as GitHub's `total_count` answers it.
+      return json({
+        ...pageOf(items, limit, (c) => c.name),
+        total: CiSql.countChecksAt(sql, oid),
+      });
     }
     case "GET /ci/states": {
       await allows(access, "checks:read");
@@ -499,7 +955,7 @@ async function routeCi(
     }
     case "POST /ci/statuses/:oid": {
       const create = parseStatusCreate(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       return json(
         CiOps.createStatus(
           access,
@@ -515,14 +971,15 @@ async function routeCi(
       await allows(access, "checks:read");
       const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
       const limit = Parse.queryLimit(url, MAX_PAGE);
-      const items = CiSql.selectStatusesAt(
+      const items = CiSql.selectStatusHistory(
         sql,
         repoId,
         oid,
-        url.searchParams.get("cursor") ?? "",
+        Parse.queryAfter(url),
         limit,
+        skipParam(url),
       );
-      return json(pageOf(items, limit, (s) => s.context));
+      return json(pageOf(items, limit, (s) => String(s.statusId)));
     }
     case "GET /ci/commits/:oid/rollup": {
       await allows(access, "checks:read");
@@ -551,8 +1008,13 @@ async function routeCi(
         repoId,
         Parse.queryAfter(url),
         limit,
+        skipParam(url),
       );
-      return json(pageOf(items, limit, (w) => String(w.workflowId)));
+      const page: Ci.WorkflowsPage = {
+        ...pageOf(items, limit, (w) => String(w.workflowId)),
+        total: CiRunsSql.countWorkflows(sql),
+      };
+      return json(page);
     }
     case "GET /ci/workflows/:id(\\d+)": {
       await allows(access, "actions:read");
@@ -579,6 +1041,7 @@ async function routeCi(
           filter,
           runCursor(url),
           Parse.queryLimit(url, MAX_PAGE),
+          skipParam(url),
         ),
         total: CiRunsSql.runTotal(sql, filter),
       };
@@ -610,6 +1073,7 @@ async function routeCi(
         attempt,
         Parse.queryAfter(url),
         limit,
+        skipParam(url),
       );
       const page: Ci.JobsPage = {
         ...pageOf(items, limit, (j) => String(j.checkId)),
@@ -623,6 +1087,16 @@ async function routeCi(
       return json(
         CiRunsSql.selectJob(sql, repoId, id) ?? notFoundAs("job", id),
       );
+    }
+    case "POST /ci/workflows/dispatches": {
+      const ask = parseWorkflowDispatch(await readBody(request));
+      const answer = await can(access, "actions:write");
+      return json(CiControlOps.workflowDispatch(access, answer, ask, now), 201);
+    }
+    case "PUT /ci/workflows/enabled": {
+      const ask = parseWorkflowEnable(await readBody(request));
+      await can(access, "actions:write");
+      return json(CiControlOps.enableWorkflow(access, ask, now));
     }
     case "POST /ci/runs/:id(\\d+)/rerun":
     case "POST /ci/runs/:id(\\d+)/rerun-failed-jobs": {
@@ -638,6 +1112,10 @@ async function routeCi(
         201,
       );
     }
+    case "POST /ci/job/rate": {
+      const ask = CiJobRateOps.parse(await readBody(request));
+      return json(CiJobRateOps.charge(access, access.claims, ask, now));
+    }
     case "POST /ci/jobs/:id(\\d+)/rerun": {
       const answer = await can(access, "actions:write");
       const jobId = Parse.numberParam(params, "id");
@@ -650,7 +1128,18 @@ async function routeCi(
       );
     }
     case "POST /ci/runs/:id(\\d+)/approve": {
-      const acting = await writer(access, "actions:write");
+      const answer = await can(access, "actions:write");
+      // Approving runs a stranger's code, at any path.
+      if (answer.paths.limited)
+        throw new HttpError({
+          status: 403,
+          type: "forbidden",
+          message:
+            answer.subject.kind === "job"
+              ? "a workflow's GITHUB_TOKEN can't approve a run: someone who can write the whole repository does"
+              : "your writes are limited to some paths, so someone who can write the whole repository approves this run",
+        });
+      const acting = actingOf(access, answer);
       return json(
         CiControlOps.approve(
           access,

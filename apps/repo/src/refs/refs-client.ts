@@ -8,7 +8,7 @@ import type {
 } from "@cloudflare/workers-types";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
-import { queryString as query } from "../client-url.ts";
+import { queryString as query, skipOf } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -29,9 +29,25 @@ async function listRefs(
           prefix: q.prefix,
           after: q.after === "" ? null : q.after,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Repo.Page<Refs.Val>>();
+}
+
+/**
+ * `GET /refs?leads=`: the branches and tags whose name `path` starts with, whole segments only: how
+ * `docs/folding/README.md` is told to be README.md on docs/folding. One call, however many refs.
+ */
+async function refsLeading(
+  access: CollabAccess,
+  repoId: number,
+  path: string,
+): Promise<readonly Refs.Val[]> {
+  const page = await (
+    await callRepo(access, repoId, "GET", "/refs" + query({ leads: path }))
+  ).json<Repo.Page<Refs.Val>>();
+  return page.items;
 }
 
 /**
@@ -49,6 +65,38 @@ async function expireKept(
   ).json<Refs.KeptExpired>();
 }
 
+/** `GET /refs/branches?page=&per_page=&protected=`: a page of GitHub's branch list, with the total. */
+async function listBranches(
+  access: CollabAccess,
+  repoId: number,
+  q: Refs.BranchQuery,
+): Promise<Refs.BranchPage> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/refs/branches" +
+        query({
+          page: q.page,
+          per_page: q.perPage,
+          protected: q.protected === null ? null : String(q.protected),
+        }),
+    )
+  ).json<Refs.BranchPage>();
+}
+
+/** `GET /refs/branches?name=`: one branch; 404 "Branch not found" when there's none. */
+async function getBranch(
+  access: CollabAccess,
+  repoId: number,
+  name: string,
+): Promise<Refs.Branch> {
+  return (
+    await callRepo(access, repoId, "GET", "/refs/branches" + query({ name }))
+  ).json<Refs.Branch>();
+}
+
 /** `GET /refs/counts`: how many branches and tags the repository has (contents:read). */
 async function refCounts(
   access: CollabAccess,
@@ -63,11 +111,19 @@ async function refCounts(
 async function logAfter(
   access: CollabAccess,
   repoId: number,
-  after: number,
-  limit: number,
+  q: {
+    readonly after: number;
+    readonly limit: number;
+    readonly skip?: number | undefined;
+  },
 ): Promise<Repo.Page<Repo.RefUpdate>> {
   return (
-    await callRepo(access, repoId, "GET", "/log" + query({ after, limit }))
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/log" + query({ after: q.after, limit: q.limit, skip: skipOf(q) }),
+    )
   ).json<Repo.Page<Repo.RefUpdate>>();
 }
 
@@ -86,7 +142,12 @@ async function logBefore(
       repoId,
       "GET",
       "/log" +
-        query({ before: q.before ?? null, limit: q.limit, ref: q.ref ?? null }),
+        query({
+          before: q.before ?? null,
+          limit: q.limit,
+          skip: skipOf(q),
+          ref: q.ref ?? null,
+        }),
     )
   ).json<Repo.Page<Repo.RefUpdate>>();
 }
@@ -107,9 +168,31 @@ async function listKept(
       repoId,
       "GET",
       "/refs/kept" +
-        query({ ref: q.ref ?? null, before: q.before ?? null, limit: q.limit }),
+        query({
+          ref: q.ref ?? null,
+          before: q.before ?? null,
+          limit: q.limit,
+          skip: skipOf(q),
+        }),
     )
   ).json<Repo.Page<Refs.KeptVal>>();
+}
+
+/** `GET /refs/kept/removed`: who removed kept tips before they expired, newest first (writers). */
+async function listKeptRemovals(
+  access: CollabAccess,
+  repoId: number,
+  q: DeletedParams,
+): Promise<Repo.Page<Refs.KeptRemoval>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/refs/kept/removed" +
+        query({ before: q.before ?? null, limit: q.limit }),
+    )
+  ).json<Repo.Page<Refs.KeptRemoval>>();
 }
 
 /**
@@ -127,7 +210,12 @@ async function listDeleted(
       repoId,
       "GET",
       "/refs/kept" +
-        query({ deleted: 1, before: q.before ?? null, limit: q.limit }),
+        query({
+          deleted: 1,
+          before: q.before ?? null,
+          limit: q.limit,
+          skip: skipOf(q),
+        }),
     )
   ).json<Repo.Page<Refs.KeptVal>>();
 }
@@ -155,23 +243,63 @@ async function restoreKept(
   ).json<Refs.KeptRestored>();
 }
 
+/**
+ * `DELETE /refs?ref=`: delete `ref` (a full name), checked as a push of its deletion. Its tip is
+ * kept, so restoreKept undoes it. 403 for a caller who may not, 422 for the default branch or a ref
+ * that doesn't exist, 409 when it moved meanwhile.
+ */
+async function deleteRef(
+  access: CollabAccess,
+  repoId: number,
+  ref: string,
+): Promise<Refs.Deleted> {
+  return (
+    await callRepo(access, repoId, "DELETE", "/refs" + query({ ref }))
+  ).json<Refs.Deleted>();
+}
+
+/**
+ * `DELETE /refs/kept/:seq?name=`, or `DELETE /refs/kept` for every one: kept tips removed for good, by
+ * an administrator of the repository (403 otherwise); 404 for one that isn't kept, or whose whole
+ * name isn't `name`. Their bytes go when reclaim next rewrites the packs, which is due at once.
+ */
+async function removeKept(
+  access: CollabAccess,
+  repoId: number,
+  which: { readonly seq: number; readonly name: string } | "all",
+): Promise<Refs.KeptRemoved> {
+  return await (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      which === "all"
+        ? "/refs/kept"
+        : "/refs/kept/" + String(which.seq) + query({ name: which.name }),
+    )
+  ).json<Refs.KeptRemoved>();
+}
+
 /** listKept's page: one ref's (`ref`), below seq `before` (a previous page's `next`), its size. */
 interface KeptParams {
   readonly ref?: string | undefined;
   readonly before?: number | undefined;
   readonly limit: number;
+  readonly skip?: number | undefined;
 }
 
 /** listDeleted's page: below seq `before` (a previous page's `next`), its size. */
 interface DeletedParams {
   readonly before?: number | undefined;
   readonly limit: number;
+  readonly skip?: number | undefined;
 }
 
 /** logBefore's page: a seq to continue below (a previous page's `next`), its size, one ref's only. */
 interface LogBeforeParams {
   readonly before?: number | undefined;
   readonly limit: number;
+  readonly skip?: number | undefined;
   readonly ref?: string | undefined;
 }
 
@@ -226,14 +354,20 @@ async function branchTip(
 
 export type { DeletedParams, KeptParams, LogBeforeParams, StreamAccess };
 export {
+  getBranch,
+  listBranches,
   acceptanceLog,
   branchTip,
+  deleteRef,
   expireKept,
   listDeleted,
   listKept,
+  listKeptRemovals,
   listRefs as list,
+  refsLeading as leading,
   logAfter,
   logBefore,
   refCounts as counts,
+  removeKept,
   restoreKept,
 };

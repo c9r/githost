@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { CommitFacts } from "../src/push.ts";
 import type { Shaping } from "../src/people.ts";
 import { describe, it } from "node:test";
 import {
@@ -105,6 +106,8 @@ const job = (
   headOid: OID_B,
   headBranch: "wrap-header",
   name,
+  key: name,
+  needs: name === "test" ? ["lint"] : [],
   status: "completed",
   conclusion,
   steps: [
@@ -138,6 +141,8 @@ const job = (
     annotationsDropped: 0,
   },
   log: "stored",
+  logParts: 3,
+  annotationsExpiredAt: null,
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,
@@ -150,6 +155,8 @@ const workflow: WorkflowFacts = {
   path: ".githost/workflows/ci.yml",
   name: "CI",
   state: "active",
+  canStart: true,
+  unsupportedEvents: [],
   createdAt: T0,
   updatedAt: T0,
 };
@@ -275,19 +282,65 @@ void describe("jobs", () => {
       started_at: "2026-12-14T12:00:02Z",
       completed_at: "2026-12-14T12:00:50Z",
     });
-    assert.equal(test.log.complete, true);
+    assert.deepEqual(test.log, {
+      complete: true,
+      parts: 3,
+      live_url: API + "/actions/jobs/2/logs/live",
+      expired_at: null,
+    });
     assert.equal(test.summary_url, null);
     assert.equal(test.runner_name, null);
+    // The job's key in its workflow and the keys it waits for, as the workflow named them.
+    assert.equal(test.key, "test");
+    assert.deepEqual(test.needs, ["lint"]);
   });
 
   void it("wraps a job in its webhook payload", () => {
     const p = workflowJobPayload(s, job(2, "test", "failure"));
     assert.equal(p.workflow_job.id, 2);
-    const r = workflowRunPayload(s, run, workflow);
+    const r = workflowRunPayload(s, run, workflow, {
+      commit: COMMIT,
+      pulls: [
+        {
+          number: 3,
+          head: { ref: "topic", oid: OID_B },
+          base: { ref: "main", oid: OID_B },
+        },
+      ],
+    });
     assert.equal(r.workflow_run.id, 1);
-    assert.equal(r.workflow.path, ".githost/workflows/ci.yml");
+    assert.equal(r.workflow?.path, ".githost/workflows/ci.yml");
+    assert.deepEqual(r.workflow_run.head_commit, {
+      id: OID_B,
+      tree_id: "d".repeat(40),
+      message: "Fix the parser",
+      timestamp: "2026-12-14T12:00:00Z",
+      author: { name: "Rita", email: "rita@example.com" },
+      committer: { name: "Rita", email: "rita@example.com" },
+    });
+    const [pull] = r.workflow_run.pull_requests;
+    assert.equal(pull?.number, 3);
+    assert.equal(pull.head.ref, "topic");
+    assert.equal(pull.url, API + "/pulls/3");
   });
 });
+
+const COMMIT: CommitFacts = {
+  oid: OID_B,
+  tree: "d".repeat(40),
+  parents: [],
+  author: {
+    name: "Rita",
+    email: "rita@example.com",
+    at: Date.UTC(2026, 11, 14, 12),
+  },
+  committer: {
+    name: "Rita",
+    email: "rita@example.com",
+    at: Date.UTC(2026, 11, 14, 12),
+  },
+  message: "Fix the parser\n",
+};
 
 void describe("check runs and suites", () => {
   void it("shapes a job's check run as GitHub Actions'", () => {
@@ -317,7 +370,9 @@ void describe("check runs and suites", () => {
     assert.equal(c.html_url, HTML + "/runs/3");
     assert.equal(c.app.slug, "rita/fixer");
     assert.equal("workflow_name" in c, false);
-    assert.equal(checkRunPayload(s, job(2, "test", "failure")).check_run.id, 2);
+    const p = checkRunPayload(s, job(2, "test", "failure"), null, []);
+    assert.equal(p.check_run.id, 2);
+    assert.deepEqual(p.check_run.check_suite, { id: 1 });
   });
 
   void it("lists check runs and suites with total_count", () => {
@@ -391,7 +446,17 @@ void describe("commit statuses", () => {
   });
 
   void it("puts the status at the top of its webhook payload", () => {
-    const p = statusPayload(s, status);
+    const p = statusPayload(s, status, COMMIT, [
+      { name: "refs/heads/main", protected: true },
+    ]);
+    assert.equal(p.commit?.commit.message, "Fix the parser");
+    assert.deepEqual(p.branches, [
+      {
+        name: "main",
+        commit: { sha: OID_B, url: API + "/commits/" + OID_B },
+        protected: true,
+      },
+    ]);
     assert.equal(p.sha, OID_B);
     assert.equal(p.context, "deploy/preview");
     assert.equal(p.name, "rita/web");

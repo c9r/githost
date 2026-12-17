@@ -1,7 +1,10 @@
 // The repo aspect's typed client (backend-client): the repository object `r<repoId>` itself. The
 // caller passes the seal it acts with, or none for an anonymous read; whether the caller may read
 // the repository is the object's to decide (not-found for one who can't).
+import type { CodeVersion } from "@githost/lib/code-version";
+import { HttpError } from "@githost/lib/http-error";
 import type { PitrAnswer, PitrTarget } from "@githost/lib/pitr";
+import type * as AgentWork from "../agent-work/agent-work.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "./repo.ts";
 
@@ -11,6 +14,24 @@ async function getRepo(
   repoId: number,
 ): Promise<Repo.View> {
   return (await callRepo(access, repoId, "GET", "/")).json<Repo.View>();
+}
+
+/**
+ * `GET /version` (anyone): which upload of the repo Worker the object runs. Undefined where it
+ * answers 404: its code is older than the route, so not this deploy's. One subrequest.
+ */
+async function getRepoVersion(
+  access: CollabAccess,
+  repoId: number,
+): Promise<CodeVersion | undefined> {
+  try {
+    return await (
+      await callRepo(access, repoId, "GET", "/version")
+    ).json<CodeVersion>();
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return undefined;
+    throw error;
+  }
 }
 
 /**
@@ -45,6 +66,26 @@ async function restoreRepo(
 }
 
 /**
+ * `POST /purge`: a deleted repository gone for good before its window ends. Its owner or an owner of
+ * its organization only, signed in: 403 `sign-in-required` for an agent or a token. 409 for one that
+ * isn't deleted, and for one not named `name` when that's given (what its caller confirmed). 202; its
+ * name and its storage are freed when the purge's parts finish.
+ */
+async function purgeRepo(
+  access: CollabAccess,
+  repoId: number,
+  name?: string,
+): Promise<void> {
+  await callRepo(
+    access,
+    repoId,
+    "POST",
+    "/purge",
+    name === undefined ? undefined : { name },
+  );
+}
+
+/**
  * `POST /transfer`: a new owner (a front's admin transfer, or auth's `retire` hand-back to an agent's
  * owner). Applied only while the owner is still `from` and `generation` is newer, so a repeat is a
  * no-op answered with the row as it stands. One subrequest.
@@ -57,6 +98,20 @@ async function transferRepo(
   return (
     await callRepo(access, repoId, "POST", "/transfer", transfer)
   ).json<Repo.Val>();
+}
+
+/**
+ * `POST /hand-back` (S(auth, retire)): a retired agent's work in this repository goes to its creator,
+ * a bounded visit; again while `more`. One subrequest.
+ */
+async function handBackRepo(
+  access: CollabAccess,
+  repoId: number,
+  body: AgentWork.HandBackBody,
+): Promise<AgentWork.HandBackAnswer> {
+  return (
+    await callRepo(access, repoId, "POST", "/hand-back", body)
+  ).json<AgentWork.HandBackAnswer>();
 }
 
 /**
@@ -81,12 +136,36 @@ async function restartRepo(
   await callRepo(access, repoId, "POST", "/pitr/restart");
 }
 
+/** `POST /roles/forget` (S(repo, roles)): the owner's Tenant's answers it holds go. No subrequest. */
+async function forgetRoles(
+  access: CollabAccess,
+  repoId: number,
+): Promise<void> {
+  await callRepo(access, repoId, "POST", "/roles/forget");
+}
+
+/** `GET /agent-work/:agentId` (S(repo, agent-work)): the merges it set to happen by themselves there, and its unfinished runs. */
+async function agentWorkOf(
+  access: CollabAccess,
+  repoId: number,
+  agentId: number,
+): Promise<AgentWork.Answer> {
+  return (
+    await callRepo(access, repoId, "GET", "/agent-work/" + String(agentId))
+  ).json<AgentWork.Answer>();
+}
+
 export {
+  agentWorkOf as agentWork,
+  forgetRoles,
   getRepo as get,
+  getRepoVersion as version,
   pitrRepo as pitr,
   restartRepo as restart,
   transferRepo as transfer,
+  handBackRepo as handBack,
   editRepo as edit,
   deleteRepo as remove,
   restoreRepo as restore,
+  purgeRepo as purge,
 };

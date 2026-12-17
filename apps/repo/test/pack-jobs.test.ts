@@ -16,6 +16,7 @@ import { processBatch } from "../src/packs/jobs-queue.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -84,7 +85,7 @@ async function repository(
   await inRepo(repoId, (context) => {
     context.storage.transactionSync(() => {
       for (const key of keys) {
-        PacksSql.insert(
+        listPack(
           context.sql,
           {
             key,
@@ -95,7 +96,6 @@ async function repository(
             cut: null,
             merged: null,
           },
-          null,
           1,
         );
         JobsOps.noteInsert(context.sql, 1);
@@ -186,6 +186,50 @@ async function post(
 }
 
 describe("pack jobs", () => {
+  it("reads what holds a commit as the engine gives it, and refuses one that's short", () => {
+    const id = "a".repeat(40);
+    const value = {
+      commit: id,
+      kind: "commit",
+      stored: true,
+      roots: 3,
+      holding: [id],
+      holding_total: 1,
+      broken: [],
+      broken_total: 0,
+      files_total: 2,
+      files_checked: 2,
+      files_unread: 0,
+      copies_unread: 0,
+      copies_total: 1,
+      copies: [{ id, path: "config/prod.env", root: id }],
+    };
+    const report = { ok: true, kind: "reaches", value };
+    expect(JobsOps.parseResult(report)).toEqual(report);
+    for (const short of [
+      { ...value, stored: undefined },
+      { ...value, kind: undefined },
+      { ...value, copies_unread: undefined },
+      { ...value, holding: [1] },
+      { ...value, copies: [{ id, root: id }] },
+    ])
+      expect(() =>
+        JobsOps.parseResult({ ok: true, kind: "reaches", value: short }),
+      ).toThrow();
+    const tag = {
+      ok: true,
+      kind: "reaches",
+      value: { commit: id, kind: "tag", stored: true, names: id },
+    };
+    expect(JobsOps.parseResult(tag)).toEqual(tag);
+    // Gone for good: the engine has nothing by that id.
+    const gone = {
+      ...report,
+      value: { ...value, kind: null, stored: false, holding: [] },
+    };
+    expect(JobsOps.parseResult(gone)).toEqual(gone);
+  });
+
   it("marks a repack once, starts it under a job grant, and swaps the report in", async () => {
     const started: JobRequest[] = [];
     const keys = await repository(9101, 9, started);
@@ -199,6 +243,14 @@ describe("pack jobs", () => {
     expect(merge.length).toBeGreaterThanOrEqual(2);
     expect(merge.every((k) => keys.includes(k))).toBe(true);
     expect(key.startsWith("r9101/")).toBe(true);
+    // Two of them hold refused refs' commits, which the merge copies along.
+    const [a, b] = merge;
+    if (a === undefined || b === undefined) throw new Error("two packs");
+    const tips = ["a".repeat(40), "b".repeat(40)];
+    await inRepo(9101, (c) => {
+      c.sql.exec("UPDATE packs SET stray = ? WHERE key = ?", tips[0], a);
+      c.sql.exec("UPDATE packs SET stray = ? WHERE key = ?", tips[1], b);
+    });
     expect(req.scope.keys).toEqual(keys);
     expect(req.objects).toBe(90);
     expect(req.bytes).toBe(9000);
@@ -248,6 +300,7 @@ describe("pack jobs", () => {
         bytes: 6000,
         duplicates: 0,
         merged: merge,
+        stray: tips,
       });
       const garbage = c.sql
         .exec<{ key: string }>("SELECT key FROM pack_garbage ORDER BY key")
@@ -316,50 +369,32 @@ describe("pack jobs", () => {
     expect(await late.json()).toEqual({ job_id: id3, state: "refused" });
   });
 
-  it("holds a repack for a rewrite's whole life, and marks it again when a job ends", async () => {
+  it("repacks beside a rewrite under way, leaving its pack and the older ones alone", async () => {
     const started: JobRequest[] = [];
     const keys = await repository(9106, 9, started);
-    /** A reclaim job of `kind`, past its deadline: its swap refuses it, as a lost report's would. */
-    const ended = (c: Repo.Context, jobId: string): void => {
-      PacksSql.insertJob(c.sql, {
-        jobId,
-        kind: "scan",
-        inputs: [],
-        outputKey: null,
-        startedAt: 1,
-        deadline: 0,
-      });
-      JobsOps.swap(c, { type: "packs/swap", jobId });
-    };
+    const [first, second, pick] = keys;
+    if (first === undefined || second === undefined || pick === undefined)
+      throw new Error("packs");
     await inRepo(9106, async (c) => {
-      // A rewrite between its starts (a root moved, or its engine failed): no job runs, but its
-      // collect record stands, and a merge would make what it stored stale.
-      PacksSql.setCollect(c.sql, {
-        pick: keys[0] ?? "",
+      // A rewrite between its starts (a root moved, its engine failed, its deadline passed): no
+      // job runs, and its collect record stands until its swap or its drop.
+      const collect = {
+        pick,
         key: "r9106/1700000000999-out.pack",
         extras: [],
-        older: [],
-      });
+        older: [first, second],
+      };
+      PacksSql.setCollect(c.sql, collect);
+      PacksSql.markWork(c.sql, "repack", 1);
       await JobsOps.repack(c);
-      expect(started).toHaveLength(0);
-      expect(PacksSql.selectWork(c.sql, "repack")).toBeUndefined();
+      expect(started).toHaveLength(1);
+      const { merge } = repackOf(started[0]);
+      expect(merge.length).toBeGreaterThan(1);
+      expect(merge.every((k) => keys.slice(3).includes(k))).toBe(true);
 
-      // A reclaim job ends while the rewrite still stands: marked, and held again.
-      ended(c, "scan-1");
-      expect(PacksSql.selectWork(c.sql, "repack")).toBeDefined();
-      await JobsOps.repack(c);
-      expect(started).toHaveLength(0);
-
-      // The rewrite swapped or dropped, the next job's end marks it, and it starts.
-      PacksSql.setCollect(c.sql, undefined);
-      ended(c, "scan-2");
-      expect(PacksSql.selectWork(c.sql, "repack")).toBeDefined();
-      await JobsOps.repack(c);
+      // The record stands: what it stored is still good (ReclaimOps staleOf).
+      expect(PacksSql.selectCollect(c.sql)).toEqual(collect);
     });
-    expect(started).toHaveLength(1);
-    expect(repackOf(started[0]).merge.every((k) => keys.includes(k))).toBe(
-      true,
-    );
   });
 
   it("takes reports only under repo's pack-jobs claim, for jobs it started", async () => {
@@ -395,7 +430,7 @@ describe("pack jobs", () => {
     await inRepo(9105, async (c) => {
       c.storage.transactionSync(() => {
         for (let i = 0; i < 9; i++) {
-          PacksSql.insert(
+          listPack(
             c.sql,
             {
               key: `r9100/${String(1700000000000 + i)}-lent${String(i)}.pack`,
@@ -406,7 +441,6 @@ describe("pack jobs", () => {
               cut: null,
               merged: null,
             },
-            null,
             1,
           );
           JobsOps.noteInsert(c.sql, 1);

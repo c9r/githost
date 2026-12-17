@@ -1,10 +1,11 @@
 // An owner's deleted repositories, as Settings › Repositories (a person's own) and an org's
 // Settings › Repositories (its owners') list and restore them. The directory holds them in their
 // restore window, newest deletion first; these names are hidden everywhere else, so the pages show
-// them only to the owner or an org's owners. Restoring is the repository's own (RepoClient.restore,
-// with the viewer's seal), which checks again who may.
+// them only to the owner or an org's owners. Restoring, and deleting for good, are the repository's
+// own (RepoClient.restore and purge, with the viewer's seal), which check again who may.
 //
-// Bounds, in subrequests: deletedOf 1 (the directory); restoreRepository 1 (the Repo object).
+// Bounds, in subrequests: deletedOf 1 (the directory); restoreRepository 1 and purgeRepository 1
+// (the Repo object).
 
 import { deletedRepos, type DeletedCursor } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -82,6 +83,42 @@ export async function restoreRepository(
 }
 
 /**
+ * Deletes the deleted repository `repoId` for good. The Repo object decides who may: its owner, or
+ * an owner of its organization, signed in (403 `sign-in-required` for a session a token opened,
+ * `forbidden` for an administrator who isn't an owner), 409 once it's been restored, 404 once it's gone.
+ */
+export async function purgeRepository(
+  s: Services,
+  repoId: number,
+  /** The name confirmed: the Repo object refuses it (409) when `repoId` is named otherwise. */
+  name: string,
+): Promise<void> {
+  const e = await s.env();
+  await s.withSeal((on) => {
+    s.budget.spend("repo purge");
+    return RepoClient.purge(
+      { RepoDomain: e.RepoDomain, token: on ?? undefined },
+      repoId,
+      name,
+    );
+  });
+}
+
+/** Why a delete for good was refused, in words. */
+function purgeRefused(e: HttpError, owner: string): string {
+  // The Repo object answers 404 both for one that's gone and for a caller it gives no reach.
+  if (e.status === 404)
+    return "githost couldn't find it to delete: it may be gone for good already. If it's still listed, nothing was deleted.";
+  if (e.status === 409)
+    return "It wasn't deleted: it was restored meanwhile, or this page was out of date. Look at the list again.";
+  if (e.status === 403 && e.type === "sign-in-required")
+    return "Only someone signed in to githost can delete a repository for good, not a token or an agent.";
+  if (e.status === 403)
+    return `Only ${owner}'s owners can delete its repositories for good.`;
+  return `That didn't work: ${e.message}.`;
+}
+
+/**
  * A Restore… post on `here` (a deleted list): where to send the browser. Restored, the list again,
  * its flash linking to the repository (`restored`, its `owner/name`); refused, the reason in words.
  */
@@ -94,8 +131,29 @@ export async function restorePost(
   const id = Number(form.get("id") ?? "");
   const to = (q: Record<string, string>): string =>
     `${here}?${new URLSearchParams(q)}`;
-  if (form.get("action") !== "restore" || !Number.isSafeInteger(id) || id <= 0)
-    return here;
+  if (!Number.isSafeInteger(id) || id <= 0) return here;
+  if (form.get("action") === "purge") {
+    const field = (key: string): string => {
+      const v = form.get(key);
+      return typeof v === "string" ? v : "";
+    };
+    const name = field("name");
+    const full = `${owner}/${name}`;
+    // As a delete is: the name typed, for what nothing brings back.
+    const typed = field("verify").trim();
+    // Kept in the address, so the field shows what was typed beside what's wrong with it. It's a
+    // repository's name, mistyped, and only this owner reaches the page.
+    if (name === "" || typed !== full)
+      return `${to({ confirm: "purge", id: String(id), typed: typed.slice(0, 200) })}#purge`;
+    try {
+      await purgeRepository(s, id, name);
+      return to({ purged: full });
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      return to({ failed: purgeRefused(e, owner) });
+    }
+  }
+  if (form.get("action") !== "restore") return here;
   try {
     const name = await restoreRepository(s, id);
     return to({ restored: `${owner}/${name}` });
@@ -107,7 +165,7 @@ export async function restorePost(
     if (e.status === 409) return to({ settling: "1" });
     const why =
       e.status === 404
-        ? "It can't be restored: its 90 days are over, and it's gone for good."
+        ? "githost couldn't find it to restore: its 90 days may be over. If it's still listed, nothing changed."
         : `That didn't work: ${e.message}.`;
     return to({ failed: why });
   }

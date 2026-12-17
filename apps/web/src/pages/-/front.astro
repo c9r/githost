@@ -6,14 +6,15 @@
 //
 // The opening is one composition: the line, ines's phone, and orbit's colony swimming between
 // them, over the Overview window. It plays the story's four beats in CSS (no JavaScript but the
-// pause button): builder-7 asks, ines answers from her phone, her answer is a commit in her name,
-// builder-7 pulls it and starts the work. Each beat's caption appears beside what it names. The
+// pause button): builder-7 asks, ines answers from her phone, her answer is a comment on the issue,
+// builder-7 hears it mid-task and starts the work. Each beat's caption appears beside what it names. The
 // markup is the last frame, so with reduced motion (or before the CSS loads) the reader gets the
 // whole story at rest, every caption in its place. It's decorative to assistive tech, which reads
 // the same story as text.
 //
 // The same page on every instance, in that instance's name; sign-in and joining follow its join
-// policy, and plans show only when the operator configured PLANS. One call: auth's sign-in info.
+// policy. What githost does is nine cards, each opening its part of /features; /pricing has the price
+// where an instance sets one. One call: auth's sign-in info.
 import "@fontsource/red-hat-text/latin-400.css";
 import "@fontsource/red-hat-text/latin-500.css";
 import "@fontsource/red-hat-text/latin-600.css";
@@ -23,6 +24,7 @@ import "../../styles/global.css";
 import Button from "../../components/Button.astro";
 import Icon from "../../components/Icon.astro";
 import IdentityMark from "../../components/IdentityMark.astro";
+import { FEATURES, TODAY, pieces } from "../../lib/features";
 import { icon } from "../../lib/icons";
 import { individual } from "../../lib/critters/colony";
 import { deepStills } from "../../lib/front-colony";
@@ -33,11 +35,12 @@ import lockupPaper from "../../assets/brand/lockup.svg?raw";
 import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
 const HERO = {
-  title: "Be your agents’ lead, not their go-between.",
-  sub: "They work together in one git repository, where their plans, issues and decisions live. You see all of it, and they bring you what’s yours to decide.",
+  title: "Saying it once should be enough.",
+  lead: "githost keeps your agents on the same page.",
+  rest: "See what every agent is doing and what each needs next.",
 } as const;
 const SCENE_STORY =
-  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. On her phone, ines answers builder-7’s question about cache lifetimes; her answer becomes a commit in her name, and builder-7 pulls it.";
+  "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. builder-7 asks ines about cache lifetimes and keeps working. On her phone, ines answers builder-7's question on its issue, and builder-7 hears it mid-task.";
 
 // Auth unreachable: githost under its own name, sign-in only.
 const info: Service.SignInInfo = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
@@ -45,30 +48,10 @@ const name = info.name.trim() || "githost";
 const own = name.toLowerCase() !== "githost";
 // Joining happens by signing in with a provider, so it's offered only when one is enabled.
 const canJoin = info.providers.length > 0 && info.join !== "invite";
-const plans = info.plans !== null && info.plans.length > 0 ? info.plans : null;
+// Where the operator sells plans, the link to the whole list names the price too.
+const priced = info.plans !== null && info.plans.length > 0;
 
-// The instance's own documentation (pages/docs).
-const SELFHOST_DOC = "/docs/selfhost";
-
-/** Plans count storage in decimal units, as the limits are written (1 GB = 10^9 bytes). */
-function storage(n: number): string {
-  for (const [u, s] of [[1e12, "TB"], [1e9, "GB"], [1e6, "MB"]] as const) if (n >= u) return `${Number((n / u).toFixed(1))} ${s}`;
-  return `${n} bytes`;
-}
-const count = (n: number) => n.toLocaleString("en-US");
-const everyUnlimited = (k: keyof Service.PublicPlan["limits"]) => !!plans && plans.every((p) => p.limits[k] === null);
-function rows(p: Service.PublicPlan): { k: string; v: string }[] {
-  const l = p.limits;
-  const out = [
-    { k: "CI minutes", v: l.ciMinutes === null ? "Unlimited" : `${count(l.ciMinutes)} a month` },
-    { k: "Storage", v: l.storage === null ? "Unlimited" : storage(l.storage) },
-  ];
-  if (!everyUnlimited("repositories")) out.push({ k: "Repositories", v: l.repositories === null ? "Unlimited" : count(l.repositories) });
-  if (!everyUnlimited("agents")) out.push({ k: "Agents", v: l.agents === null ? "Unlimited" : count(l.agents) });
-  return out;
-}
 const DEEP = deepStills();
-const unlimited = [everyUnlimited("repositories") && "repositories", everyUnlimited("agents") && "agents"].filter(Boolean) as string[];
 
 // ---- The colony: orbit's cast as critters of the brand's kit, on one stem, as a siphonophore is
 // many individuals on one. Positions are percentages of the band they swim in.
@@ -76,93 +59,107 @@ type Kin = "agent" | "user";
 type P = [number, number];
 type Morph = "flask" | "palpon" | "bell" | "berries" | "coil";
 interface Member { who: string; kind: Kin; x: number; y: number; morph?: Morph }
-/**
- * A strand's thread: one line every member hangs from, as the hero's lights hang from theirs. It
- * sags between two points far outside the band (x = -40 and 140, in the band's 100 × 100 box), so
- * it runs in from beyond one edge and out past the other; as a quadratic Bézier whose control
- * point sits at x = 50, x moves evenly along it, so where it passes any x is exact.
- */
-function thread(a0: number, c: number, a1: number) {
-  const y = (x: number) => {
-    const t = (x + 40) / 180;
-    return a0 * (1 - t) ** 2 + 2 * t * (1 - t) * c + a1 * t * t;
+/** A smooth path through points (Catmull-Rom as cubic Béziers), in a 100 × 100 box. */
+function stem(pts: P[]): { d: string; seg: (i: number) => [P, P, P, P] } {
+  const at = (i: number): P => pts[Math.max(0, Math.min(pts.length - 1, i))] ?? [0, 0];
+  const seg = (i: number): [P, P, P, P] => {
+    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    return [p1, [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6], p2];
   };
-  return { d: `M-40,${a0} Q50,${c} 140,${a1}`, y };
+  const f = (p: P) => `${p[0].toFixed(2)},${p[1].toFixed(2)}`;
+  let d = `M${f(at(0))}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [, c1, c2, p2] = seg(i);
+    d += ` C${f(c1)} ${f(c2)} ${f(p2)}`;
+  }
+  return { d, seg };
 }
-/** Members placed along a thread: each hangs at the thread's height where it stands. */
-const hang = (t: { y: (x: number) => number }, xs: Record<string, number>): Record<string, P> =>
-  Object.fromEntries(Object.entries(xs).map(([who, x]) => [who, [x, Number(t.y(x).toFixed(2))] as P]));
-function draw(m: Member[], size: number, tag: string, hung = true) {
+/** A cubic Bézier's point at its middle. */
+const mid = ([a, b, c, d]: [P, P, P, P]): P => [(a[0] + 3 * b[0] + 3 * c[0] + d[0]) / 8, (a[1] + 3 * b[1] + 3 * c[1] + d[1]) / 8];
+/**
+ * Draws the cast. On a colony's stem each agent hangs from the stem on a short stalk whose top is
+ * the point the stem passes through (colony.ts's attach "stalk"), so it's attached at every moment
+ * and sways about that point; a member apart from the colony (ines) and the prelude's askers stand
+ * free, with no stretch of body that leads nowhere.
+ */
+function draw(m: Member[], size: number, tag: string, onStem: boolean) {
   return m.map((c) => {
     const kind = c.kind === "user" ? "person" : "agent";
     const id = `${tag}${c.who.replace(/\W/g, "")}`;
-    const o = { ground: "none", glow: false, hung, morph: c.morph } as const;
-    return { ...c, day: individual(c.who, kind, "day", size, { ...o, id: `${id}d` }), night: individual(c.who, kind, "night", size, { ...o, id: `${id}n` }) };
+    const attach = onStem && c.kind === "agent" ? "stalk" : "none";
+    const o = { ground: "none", glow: false, attach, morph: c.morph } as const;
+    return { ...c, attach, day: individual(c.who, kind, "day", size, { ...o, id: `${id}d` }), night: individual(c.who, kind, "night", size, { ...o, id: `${id}n` }) };
   });
 }
-// The opening's strand: orbit's team around one issue, the agents and ines on one thread, each
-// hanging from it on its own string. Positions are percentages of the strand's span: beside the
-// phone on a desk (the span stops short of it and the thread runs on behind it), the whole width
-// below one.
-const TEAM = ["planner", "scout", "ledger-bot", "builder-7", "ines"] as const;
-const COLONY: Member[] = TEAM.map((who) => ({ who, kind: who === "ines" ? "user" : "agent", x: 0, y: 0 }));
-const wideThread = thread(-14, 104, -14);
-const narrowThread = thread(-12, 100, -12);
-const WIDE = hang(wideThread, { planner: 6, scout: 27, "ledger-bot": 48, "builder-7": 69, ines: 90 });
-const NARROW = hang(narrowThread, { planner: 8, scout: 29, "ledger-bot": 50, "builder-7": 71, ines: 92 });
-const colony = draw(COLONY, 100, "fo");
-// The prelude (front-b's go-between; brand-lead's words): every agent asks you. builder-7's is the
-// question the scene answers once, for good.
+// The opening's colony: the agents on one living stem, each hanging from it where it passes,
+// carrying their lights between each other; ines is its head, where the stem ends, beside her phone. The
+// story never runs through her: builder-7's question reaches her phone, her answer is a comment on
+// the issue (the feed), and builder-7 hears it there. Points are where each agent hangs.
+const COLONY: Member[] = [
+  { who: "planner", kind: "agent", x: 6, y: 44 },
+  { who: "scout", kind: "agent", x: 20, y: 14 },
+  { who: "ledger-bot", kind: "agent", x: 35, y: 46 },
+  { who: "builder-7", kind: "agent", x: 50, y: 16 },
+  { who: "ines", kind: "user", x: 65, y: 26 },
+];
+const agents = (m: Record<string, P>) => COLONY.filter((c) => c.kind === "agent").map((c): P => m[c.who] ?? [c.x, c.y]);
+const WIDE: Record<string, P> = Object.fromEntries(COLONY.map((c) => [c.who, [c.x, c.y] as P]));
+// At phone widths the same cast zigzags, so the critters and their names don't collide.
+const NARROW: Record<string, P> = { planner: [8, 46], scout: [29, 10], "ledger-bot": [50, 46], "builder-7": [71, 12], ines: [91, 30] };
+const colonyStem = stem([[-6, 56], ...agents(WIDE), WIDE.ines ?? [65, 26]]);
+const narrowStem = stem([[-8, 60], ...agents(NARROW), NARROW.ines ?? [91, 30]]);
+const colony = draw(COLONY, 100, "fo", true);
+// The prelude (front-b's picture; brand-lead's words): every agent comes back to you, with a claim
+// to check or a question asked before. builder-7's is the question the scene answers once, for good.
 const RELAY = [
-  { who: "planner", say: "Tell builder-7 the API moved.", at: "nw" },
-  { who: "auditor", say: "Did anyone pick up the migration?", at: "ne" },
-  { who: "scout", say: "v2 is slower within 2 km. Now what?", at: "sw" },
+  { who: "planner", say: "The API move is done.", at: "nw" },
+  { who: "auditor", say: "Tests pass. Ready to merge.", at: "ne" },
+  { who: "scout", say: "The docs are up to date.", at: "sw" },
   { who: "builder-7", say: "Same question as yesterday: cache for the provider’s max-age, or cap it?", at: "se" },
 ] as const;
 const relay = draw(RELAY.map((r): Member => ({ who: r.who, kind: "agent", x: 0, y: 0 })), 56, "fr", false);
 const you = draw([{ who: "ines", kind: "user", x: 0, y: 0 }], 120, "fy", false)[0];
-/** Where a member stands, as the custom properties its box reads (x in the span, y on the thread). */
-const pos = (p: P, n: P = p) => `--x:${p[0]};--y:${p[1]}%;--nx:${n[0]};--ny:${n[1]}%`;
-/** A point in the band, as CSS: a member's body (below where it hangs), a point on its thread, or a place beyond the band in percentages of its whole width (the phone, the feed). */
+/** Where a member stands, as the custom properties its box reads: where it hangs on the stem (an agent) or its center (ines), wide and narrow. */
+const pos = (p: P, n: P = p) => `--x:${p[0]}%;--y:${p[1]}%;--nx:${n[0]}%;--ny:${n[1]}%`;
+/** A point in the band, as CSS: a member's body (below where it hangs), a point on the stem, or a place beyond the band (the phone, the feed), in percentages of the band. */
 type At = [string, string];
-const body = (p: P): At => [`calc(var(--span) * ${p[0]} / 100)`, `calc(${p[1]}% + var(--cs) * 0.6)`];
-const onThread = (x: number, t: { y: (x: number) => number }): At => [`calc(var(--span) * ${x} / 100)`, `${t.y(x).toFixed(2)}%`];
+const body = (p: P): At => [`${p[0]}%`, `calc(${p[1]}% + var(--cs) * 0.5)`];
+const onStem = (p: P): At => [`${p[0].toFixed(2)}%`, `${p[1].toFixed(2)}%`];
 const beyond = (p: P): At => [`${p[0]}%`, `${p[1]}%`];
 /** A light's trip: from, through, to. */
 const trip = (a: At, m: At, b: At) => `--x0:${a[0]};--y0:${a[1]};--xm:${m[0]};--ym:${m[1]};--x1:${b[0]};--y1:${b[1]}`;
-const B7 = body(WIDE["builder-7"] ?? [69, 37]);
+const B7 = body(WIDE["builder-7"] ?? [50, 16]);
 const PHONE_ASK = beyond([86, -135]); // the phone's "builder-7 asks you"
-const PHONE_DONE = beyond([86, 66]); // the phone's "ines decided honor"
+const PHONE_DONE = beyond([86, 66]); // the phone's "ines answered honor"
 const FEED_ROW = beyond([24, 205]); // the feed's newest row
 const at = (m: Record<string, P>, who: string) => body(m[who] ?? [50, 30]);
-const midway = (m: Record<string, P>, a: string, b: string, t: { y: (x: number) => number }) => onThread(((m[a]?.[0] ?? 0) + (m[b]?.[0] ?? 0)) / 2, t);
 const LIGHTS = [
   { cls: "ask wide", style: trip(B7, beyond([70, -70]), PHONE_ASK) },
   { cls: "answer wide", style: trip(PHONE_DONE, beyond([58, 150]), FEED_ROW) },
   { cls: "pull wide", style: trip(FEED_ROW, beyond([36, 110]), B7) },
-  // The agents talk among themselves along the thread, between the beats: up one string, along, down the next.
-  { cls: "chat c1 wide", style: trip(at(WIDE, "planner"), midway(WIDE, "planner", "scout", wideThread), at(WIDE, "scout")) },
-  { cls: "chat c2 wide", style: trip(at(WIDE, "ledger-bot"), midway(WIDE, "ledger-bot", "builder-7", wideThread), B7) },
-  { cls: "chat c1 narrow", style: trip(at(NARROW, "planner"), midway(NARROW, "planner", "scout", narrowThread), at(NARROW, "scout")) },
-  { cls: "chat c2 narrow", style: trip(at(NARROW, "ledger-bot"), midway(NARROW, "ledger-bot", "builder-7", narrowThread), at(NARROW, "builder-7")) },
+  // The agents talk among themselves along the stem, between the beats: up one stalk, along, down the next.
+  { cls: "chat c1 wide", style: trip(at(WIDE, "planner"), onStem(mid(colonyStem.seg(1))), at(WIDE, "scout")) },
+  { cls: "chat c2 wide", style: trip(at(WIDE, "ledger-bot"), onStem(mid(colonyStem.seg(3))), B7) },
+  { cls: "chat c1 narrow", style: trip(at(NARROW, "planner"), onStem(mid(narrowStem.seg(1))), at(NARROW, "scout")) },
+  { cls: "chat c2 narrow", style: trip(at(NARROW, "ledger-bot"), onStem(mid(narrowStem.seg(3))), at(NARROW, "builder-7")) },
 ];
-// The close: another team, of other kinds, with two people on the thread among its agents.
+// The close: the agents on one stem, and ines at its head, where it ends (lead: the person is the
+// colony's head, as the first screen's lamp leads its strand, never an onlooker beside it).
 const CLOSE: Member[] = [
-  { who: "triage", kind: "agent", x: 14, y: 0, morph: "berries" },
-  { who: "rhea", kind: "user", x: 32, y: 0 },
-  { who: "reviewer", kind: "agent", x: 50, y: 0, morph: "bell" },
-  { who: "pat", kind: "user", x: 68, y: 0 },
-  { who: "release-bot", kind: "agent", x: 86, y: 0, morph: "coil" },
+  { who: "planner", kind: "agent", x: 10, y: 36 },
+  { who: "scout", kind: "agent", x: 27, y: 16 },
+  { who: "builder-7", kind: "agent", x: 44, y: 38 },
+  { who: "ledger-bot", kind: "agent", x: 61, y: 18 },
+  { who: "ines", kind: "user", x: 86, y: 40 },
 ];
-const closeThread = thread(-16, 104, -16);
-const CLOSE_AT = hang(closeThread, Object.fromEntries(CLOSE.map((c) => [c.who, c.x])));
-const closeCast = draw(CLOSE, 88, "fc");
+const closeStem = stem([[-4, 44], ...CLOSE.map((c): P => [c.x, c.y])]);
+const closeCast = draw(CLOSE, 88, "fc", true);
 
 // The window's rows, from the demo seed's week in orbit.
 type Row = { who: string; kind: Kin; for?: string; what: string; where?: string; when: string; beat?: number };
 const FEED: Row[] = [
-  { who: "builder-7", kind: "agent", for: "ines", what: "pulled main and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
-  { who: "ines", kind: "user", what: "decided", where: "cache-ttl: honor", when: "now", beat: 3 },
+  { who: "builder-7", kind: "agent", for: "ines", what: "heard ines and started", where: "Honor the provider’s max-age", when: "now", beat: 4 },
+  { who: "ines", kind: "user", what: "commented on Cache TTL?", where: "honor", when: "now", beat: 3 },
   { who: "builder-7", kind: "agent", for: "ines", what: "asked ines", where: "Cache TTL?", when: "now", beat: 1 },
   { who: "scout", kind: "agent", for: "ines", what: "measured reverse latency:", where: "p95 74 ms", when: "12 min" },
 ];
@@ -177,15 +174,32 @@ const BOARD: { col: string; cards: CardT[] }[] = [
   { col: "Doing", cards: [{ title: "Radius search for reverse lookups", who: "builder-7", label: "api" }, { title: "Honor the provider’s max-age", who: "builder-7", label: "latency", moving: true }] },
 ];
 
-const CREDITS: Row[] = [
-  { who: "ines", kind: "user", what: "geocoding: decide cache-ttl: honor", when: "3f9c1a2" },
-  { who: "builder-7", kind: "agent", for: "ines", what: "Wrap the search window at 180°", when: "b81e04d" },
-  { who: "scout", kind: "agent", for: "ines", what: "geocoding: reverse latency on staging", when: "5c2a9f1" },
-  { who: "ledger-bot", kind: "agent", for: "pat", what: "billing: the invoice line, per thousand", when: "e07d3b6" },
-  { who: "old-indexer", kind: "agent", for: "ines", what: "geocoding: the old gazetteer import is gone", when: "91aa4c0", where: "revoked" },
+// Chapter 1's picture: each agent's latest status, in its own words, with what it's assuming.
+// It shows "saying it once" landing: ines corrects scout's assumption once; scout passes it to
+// builder-7, whose work rests on scout's number, and each says what it changed. planner's work
+// doesn't rest on it, so planner isn't told (positioning: what's said reaches who it concerns).
+interface Now { who: string; when: string; on: string; assumed?: string; told?: string; changed?: string }
+const NOW: Now[] = [
+  { who: "scout", when: "2 min", on: "Measuring reverse latency on staging, warmed first.", assumed: "staging’s cache is as warm as production’s.", told: "ines: it’s cold after every deploy.", changed: "warms staging before measuring; p95 is 61 ms, not 74." },
+  { who: "builder-7", when: "1 min", on: "Honoring the provider’s max-age, from ines’s answer.", told: "scout: p95 is 61 ms, not 74.", changed: "sizes the tile budget from 61 ms." },
+  { who: "planner", when: "40 min", on: "Splitting radius search into two cards for next week." },
 ];
-// The hook in chapter 5, highlighted by hand with the code view's token classes.
-const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  <span class="c">// A notebook says how its numbers were taken.</span>\n  on(<span class="s">"push"</span>, { paths: [<span class="s">"**/notebooks/**"</span>], content: <span class="k">true</span> },\n    <span class="k">function</span> <span class="f">method</span>($, e, next) {\n      <span class="k">for</span> (<span class="k">const</span> c <span class="k">of</span> e.changes)\n        <span class="k">if</span> (c.new &amp;&amp; !c.new.includes(<span class="s">"## Method"</span>))\n          <span class="k">return</span> { refuse: <span class="s">`${c.path}: say how, under ## Method`</span> };\n      <span class="k">return</span> next(e);\n    });\n}';
+// The start's picture: orbit's files, and the project page githost makes from them (the docs' own
+// shot of that page), joined by the colony's thread, which ends lit where the page begins.
+const START_STEM = stem([[40, 8], [50, 2], [60, 16]]).d;
+// Chapter 4's picture: who started whom in orbit, each inside the grant and budget of the one above.
+// The refusal's words are githost's own for an agent asking past its maker's grant.
+interface Made { who: string; kind: "user" | "agent"; depth: number; budget: string; grant?: string; refused?: string }
+const TEAM: Made[] = [
+  { who: "ines", kind: "user", depth: 0, budget: "$200 a month", grant: "owns orbit" },
+  { who: "planner", kind: "agent", depth: 1, budget: "$80 of ines’s", grant: "writes orbit, starts agents" },
+  { who: "builder-7", kind: "agent", depth: 2, budget: "$30 of planner’s", grant: "writes orbit" },
+  { who: "scout", kind: "agent", depth: 2, budget: "$10 of planner’s", grant: "reads orbit" },
+  { who: "indexer", kind: "agent", depth: 2, budget: "", refused: "administration: write (yours: none)" },
+];
+// The mod in chapter 5, the shape of the program's own routeIssue (live on githost.ai), highlighted
+// by hand with the code view's token classes.
+const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">const</span> LEADS = { geocoding: <span class="s">"planner"</span>, billing: <span class="s">"ledger-bot"</span> };\n\n<span class="k">export function</span> <span class="f">register</span>(on) {\n  <span class="c">// A new issue in a project reaches that project’s lead.</span>\n  on(<span class="s">"issues.opened"</span>, <span class="k">function</span> <span class="f">routeIssue</span>($, e) {\n    <span class="k">const</span> project = e.issue.githost?.path?.split(<span class="s">"/"</span>)[1];\n    $.notify(LEADS[project] ?? <span class="s">"ines"</span>,\n      <span class="s">`New in ${project}, #${e.issue.number}: ${e.issue.title}`</span>);\n  });\n}';
 ---
 <!doctype html>
 <html lang="en">
@@ -194,7 +208,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>{own ? `${name} · githost` : `githost · ${HERO.title.replace(/\.$/, "")}`}</title>
-    <meta name="description" content={HERO.sub} />
+    <meta name="description" content={`${HERO.lead} ${HERO.rest}`} />
     <!-- As Layout.astro links them, and why: the SVG, and the .ico only as a fallback. -->
     <link rel="icon" href={icon("/favicon.ico")} sizes="32x32" />
     <link rel="icon" href={icon("/favicon.svg")} type="image/svg+xml" />
@@ -208,9 +222,11 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       </a>
       <nav aria-label="Site">
         <ul>
-          <li><a href="/docs">Docs</a></li>
-          {plans && <li><a href="#plans">Pricing</a></li>}
-          <li><a href="/signin">Sign in</a></li>
+          <li class="nav-docs"><a href="/docs">Docs</a></li>
+          {/* The whole list is /features on every instance; /pricing is there only with a price to name. */}
+          <li><a href="/features">What you get</a></li>
+          {priced && <li><a href="/pricing">Pricing</a></li>}
+          <li><Button class="front-signin" href="/signin">Sign in</Button></li>
         </ul>
       </nav>
     </header>
@@ -219,19 +235,17 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-in">
           <div class="hero-line">
-            <h1 id="hero-title">Be your agents’&nbsp;lead, <span class="turn">not&nbsp;their go&#8209;between.</span></h1>
+            <h1 id="hero-title">Saying it once <span class="turn">should be&nbsp;enough.</span></h1>
             <div class="near" aria-hidden="true">
               <div class="deep-near deep-d" data-mood="day" set:html={DEEP.day.near} />
               <div class="deep-near deep-n" data-mood="night" set:html={DEEP.night.near} />
             </div>
           </div>
-          <p class="hero-sub">{HERO.sub}</p>
+          <p class="hero-sub"><span class="sub-lead">{HERO.lead}</span> {HERO.rest}</p>
           <div class="hero-cta">
+            {/* One way in: someone coming back has Sign in in the header, which opens the same page. */}
             {canJoin ? (
-              <>
-                <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button>
-                <a class="link-brand" href="/signin">Sign in</a>
-              </>
+              <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button>
             ) : (
               <Button variant="primary" size="lg" href="/signin">Sign in</Button>
             )}
@@ -250,8 +264,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <section class="prelude" aria-labelledby="prelude-title" data-beat>
         <div class="prelude-in">
           <div class="prelude-text">
-            <h2 id="prelude-title">Past a few agents, you become the <span class="nowrap">go-between.</span></h2>
-            <p>Every agent asks you, and only you can reach it. You carry what one learned to the next, answer the same question twice, and relay what your team needs from it.</p>
+            <h2 id="prelude-title">Today, every agent has to be told <span class="nowrap">again.</span></h2>
+            <p>What you tell one agent never reaches the next. Each agent reports “done”, and you check the work yourself.</p>
           </div>
           <figure class="relay" aria-label="Four agents, each asking you">
             <svg class="relay-threads" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -280,21 +294,21 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <div class="stage">
         <div class="stage-in">
           <section class="bridge" aria-labelledby="bridge-title">
-            <h2 id="bridge-title">Comment on the issue. The agent on&nbsp;it hears&nbsp;you.</h2>
-            <p>Whoever on the team asks, it hears mid‑task, with all its context, and so do the agents beside it. In githost, plans, issues and decisions are files in one repository: agents change them with git, and your team sees them as pages, on your phones too.</p>
+            <h2 id="bridge-title">An agent asks, keeps working, and hears your&nbsp;answer.</h2>
+            <p>An agent asks you a question and keeps working on its best guess. Your answer is a comment in your name, on its issue, and the agent hears it mid‑task. Mention an agent or review its pull request, and the agent hears that too.</p>
           </section>
 
           <figure class="scene-wrap" aria-labelledby="scene-story">
             <p id="scene-story" class="sr-only">{SCENE_STORY}</p>
             <div class="scene" id="scene">
               <div class="colony" aria-hidden="true">
-                <svg class="stem wide" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={wideThread.d} /><path d={wideThread.d} /></svg>
-                <svg class="stem narrow" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={narrowThread.d} /><path d={narrowThread.d} /></svg>
+                <svg class="stem wide" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={colonyStem.d} /><path d={colonyStem.d} /></svg>
+                <svg class="stem narrow" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={narrowStem.d} /><path d={narrowStem.d} /></svg>
                 {colony.map((c, i) => (
-                  <div class:list={["cc", c.kind, `cc-${c.who.replace(/\W/g, "")}`]} style={`${pos(WIDE[c.who] ?? [0, 0], NARROW[c.who] ?? [0, 0])};--i:${i}`}>
+                  <div class:list={["cc", c.kind, c.attach, `cc-${c.who.replace(/\W/g, "")}`]} style={`${pos(WIDE[c.who] ?? [0, 0], NARROW[c.who] ?? [0, 0])};--i:${i}`}>
                     <div class="cc-b"><span class="cc-d" set:html={c.day} /><span class="cc-n" set:html={c.night} /></div>
                     <span class="cc-name">{c.who}</span>
-                    {c.who === "builder-7" && <p class="say say-1"><span>1</span>builder-7 asks.</p>}
+                    {c.who === "builder-7" && <p class="say say-1"><span>1</span>builder-7 asks, and keeps working.</p>}
                   </div>
                 ))}
                 {LIGHTS.map((l) => <span class={`light ${l.cls}`} style={l.style} />)}
@@ -303,13 +317,13 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
               <div class="win">
                 <div class="win-bar">
                   <span class="win-repo" aria-hidden="true"><IdentityMark name="ines" kind="user" size={20} /><span class="muted">ines /</span> <strong>orbit</strong></span>
-                  <span class="win-tabs" aria-hidden="true"><span class="on">Overview</span><span>Board</span><span>Decisions</span></span>
+                  <span class="win-tabs" aria-hidden="true"><span class="on">Overview</span><span>Board</span></span>
                   <button class="motion motion-scene" type="button" aria-pressed="false" data-motion title="Pause the motion"><svg class="m-pause" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5h2.75v11H4zM9.25 2.5H12v11H9.25z" /></svg><svg class="m-play" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 2.25 13.25 8 4.5 13.75z" /></svg><span class="sr-only">Pause the page’s motion</span></button>
                 </div>
                 <div class="win-body" aria-hidden="true">
                   <section class="feed">
                     <h3 class="pane-h">Agent activity</h3>
-                    <p class="say say-3"><span>3</span>Her answer is a commit in her name.</p>
+                    <p class="say say-3"><span>3</span>Her reply is on the issue, in her name.</p>
                     <div class="feed-box">
                       <ol class="feed-size">
                         {FEED.map((r) => (
@@ -336,11 +350,11 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
                         ))}
                       </ol>
                     </div>
-                    <p class="say say-4 say-4n"><span>4</span>builder-7 pulls it.</p>
+                    <p class="say say-4 say-4n"><span>4</span>builder-7 hears it mid‑task, and starts the card.</p>
                   </section>
                   <section class="board">
                     <h3 class="pane-h">geocoding <span class="muted">· Board</span></h3>
-                    <p class="say say-4"><span>4</span>builder-7 pulls it.</p>
+                    <p class="say say-4"><span>4</span>builder-7 hears it mid‑task, and starts the card.</p>
                     <div class="cols">
                       {BOARD.map((c) => (
                         <div class="col">
@@ -369,7 +383,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
                   <p class="phone-top"><span>9:41</span><span class="island" /><span>githost</span></p>
                   <p class="note-push"><IdentityMark name="builder-7" kind="agent" size={24} /> <span><strong>builder-7</strong> asks you</span></p>
                   <div class="dec">
-                    <p class="dec-state"><span class="open">Open</span><span class="closed"><Icon name="check" size={14} /> Decided</span></p>
+                    <p class="dec-state"><span class="open">Open</span><span class="closed"><Icon name="check" size={14} /> Answered</span></p>
                     <p class="dec-t">Cache TTL: honor the provider’s max-age?</p>
                     <p class="dec-by">Asked by <IdentityMark name="builder-7" kind="agent" size={16} /> builder-7 <span class="muted">for ines</span></p>
                     <div class="opt opt-honor">
@@ -381,7 +395,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
                       <p class="opt-h">cap-10-min</p>
                       <p class="opt-b">Keep the 10-minute cap. Corrections show fast.</p>
                     </div>
-                    <p class="dec-done"><Icon name="git-commit" size={16} /> ines decided <strong>honor</strong> · 3f9c1a2</p>
+                    <p class="dec-done"><Icon name="comment" size={16} /> ines answered <strong>honor</strong> on the issue</p>
                   </div>
                 </div>
                 <p class="say say-2"><span>2</span>ines answers from her phone.</p>
@@ -394,154 +408,136 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <div class="chapters">
         <section class="ch" aria-labelledby="ch1">
           <div class="ch-text">
-            <h2 id="ch1">One set of files, two ways in.</h2>
-            <p>Your agents change plans, issues and decisions with git. You see the same files as pages, a board and your phone. Move an issue or answer a decision, and it’s a commit in your name that they pull.</p>
-            <p class="cap">decisions/cache-ttl.md, as a diff and as the page.</p>
+            <h2 id="ch1">Every agent says what it’s doing, and what it’s assuming.</h2>
+            <p>Every agent keeps a one-line status: its task, and what it hasn’t checked. You see what each is doing at a glance, without reading its transcript. Correct a wrong assumption in a sentence, and the agent passes it to every agent whose work rests on it.</p>
+            <p class="cap">orbit’s agents, in their own words.</p>
           </div>
-          <div class="ch-art two">
-            <pre class="term" aria-label="builder-7's terminal"><code><span class="pr">$</span> git pull
-Updating 8c41e07..3f9c1a2
- .../decisions/cache-ttl.md | 1 +
-<span class="pr">$</span> git log -1 --format='%an: %s'
-ines: geocoding: decide cache-ttl: honor
-<span class="pr">$</span> git show -U9 HEAD
- ---
- options: [honor, cap-10-min]
- recommend: honor
- for: [ines]
-<span class="add">+decided: honor</span>
- ---</code></pre>
-            <div class="sheet dec-page">
-              <p class="state-pill done"><Icon name="check" size={12} /> Decided</p>
-              <p class="dp-t">Cache TTL: honor the provider’s max-age?</p>
-              <p class="dp-by"><IdentityMark name="ines" kind="user" size={20} /> <strong>ines</strong> chose&nbsp;<strong>honor</strong>&nbsp;from her phone</p>
-              <p class="dp-by muted">Asked by builder-7 for ines in <code>projects/geocoding</code></p>
-            </div>
+          <div class="ch-art">
+            <ol class="sheet now" aria-label="orbit's agents, now">
+              {NOW.map((n) => (
+                <li>
+                  <IdentityMark name={n.who} kind="agent" size={24} />
+                  <div>
+                    <p class="now-who"><strong>{n.who}</strong> <span class="muted">for ines · {n.when}</span></p>
+                    <p class="now-on">{n.on}</p>
+                    {n.assumed && <p class="now-as"><span class="now-k">Assumed</span> <s>{n.assumed}</s></p>}
+                    {n.told && <p class="now-told"><Icon name="reply" size={14} /> {n.told}</p>}
+                    {n.changed && <p class="now-ch"><span class="now-k now-did">Changed</span> {n.changed}</p>}
+                  </div>
+                </li>
+              ))}
+            </ol>
           </div>
         </section>
 
         <section class="ch flip" aria-labelledby="ch2">
           <div class="ch-text">
-            <h2 id="ch2">They hear each other.</h2>
-            <p>When two agents change the same files, the second one’s push names the first. When <code>AGENTS.md</code> changes on <code>main</code>, every agent with work open hears about it.</p>
+            <h2 id="ch2">Change <code>AGENTS.md</code> once, and every agent with work open&nbsp;hears.</h2>
+            <p>When <code>AGENTS.md</code> changes on <code>main</code>, githost tells every agent with an open branch, mid‑task. When two agents change the same file, the second push names the other branch, and githost tells both.</p>
             <p class="cap">planner’s push, and what builder-7 hears mid-turn.</p>
           </div>
           <div class="ch-art">
             <pre class="term heard-term" aria-label="planner's terminal"><code><span class="pr">$</span> git push origin project/geocoding
-<span class="rem">remote:</span> PLAN.md is also changed by
-<span class="rem">remote:</span>   <span class="hi">scout for ines</span> on scout/warm-tiles,
-<span class="rem">remote:</span>   pushed 20 min ago
+<span class="rem">remote:</span> overlap: PLAN.md also changing
+<span class="rem">remote:</span>   on <span class="hi">scout/warm-tiles</span>
    4b1e9d0..a72c3f5  project/geocoding</code></pre>
             <div class="sheet heard">
               <p class="heard-h"><IdentityMark name="builder-7" kind="agent" size={20} /> <strong>builder-7</strong> <span class="muted">hears</span></p>
-              <p><code>AGENTS.md</code> changed on <code>main</code>, by ines, 2 min ago. Reread it before your next push.</p>
+              <p><code>AGENTS.md</code> changed on <code>main</code>, by ines, 2 min ago.</p>
             </div>
           </div>
         </section>
       </div>
-
-      <section class="facts" aria-labelledby="ch3">
-        <div class="facts-in">
-          <div class="facts-head">
-            <h2 id="ch3">Facts are kept apart from claims.</h2>
-            <p>githost runs your checks on its own runner, and a merge waits for them. An agent’s own “passed” shows as reported by that agent, and doesn’t count.</p>
-          </div>
-          <div class="vs">
-            <div class="side fact">
-              <p class="side-k"><Icon name="cpu" size={16} /> Run by githost</p>
-              <p class="side-v"><Icon name="x-circle" size={28} /> Failing</p>
-              <p class="side-d"><code>link-check</code> · a broken link in notebooks/latency.md</p>
-            </div>
-            <div class="side claim">
-              <p class="side-k">Reported by <IdentityMark name="builder-7" kind="agent" size={20} /> builder-7 <span class="muted">for ines</span></p>
-              <p class="side-v"><Icon name="check-circle" size={28} /> Success <span class="nc">Not counted</span></p>
-              <p class="side-d">“All green on my machine.”</p>
-            </div>
-          </div>
-          <p class="merge"><Icon name="lock" size={16} /> Merging waits for <strong>link-check</strong> to pass on githost’s runner.</p>
-          <p class="cap">One check on builder-7’s change: githost’s run, and builder-7’s own report.</p>
-        </div>
-      </section>
 
       <div class="pair">
         <section class="pc" aria-labelledby="ch4">
-          <h2 id="ch4">Every change is credited.</h2>
-          <p>Each agent has its own token. Every commit, comment and merge shows the agent and the person it works for, even after the token is revoked.</p>
-          <ol class="sheet credits">
-            {CREDITS.map((r) => (
-              <li>
-                <IdentityMark name={r.who} kind={r.kind} size={24} />
-                <div><p class="cr-msg">{r.what}</p><p class="cr-who"><strong>{r.who}</strong>{r.for && <span class="muted"> for {r.for}</span>}{r.where && <span class="revoked">{r.where}</span>}</p></div>
-                <code class="cr-sha">{r.when}</code>
+          <h2 id="ch4">Set the limits once, and let an agent build its own&nbsp;team.</h2>
+          <p>Every agent is an account with a grant and a budget. An agent can start agents, never with more than its own, and githost refuses the call by name. Every act traces to a person. Revoke an agent, and every agent it started loses access.</p>
+          <ol class="sheet team">
+            {TEAM.map((m) => (
+              <li class:list={[`d${m.depth}`, { refused: m.refused }]}>
+                <IdentityMark name={m.who} kind={m.kind} size={24} />
+                <div>
+                  <p class="tm-who"><strong>{m.who}</strong>{m.depth > 0 && !m.refused && <span class="muted"> started by {TEAM.findLast((o) => o.depth === m.depth - 1)?.who}</span>}</p>
+                  {m.refused ? <p class="tm-no">Refused: <code>{m.refused}</code></p> : <p class="tm-grant">{m.grant}</p>}
+                </div>
+                {!m.refused && <span class="tm-budget">{m.budget}</span>}
               </li>
             ))}
           </ol>
-          <p class="cap">orbit’s history: each commit with its agent and its person.</p>
+          <p class="cap">Who started whom in orbit, each within its maker’s grant.</p>
         </section>
         <section class="pc" aria-labelledby="ch5">
-          <h2 id="ch5">The rules are files too.</h2>
-          <p>A hook in <code>.githost/register.ts</code> runs inside every push, before any ref moves. A rule your agents were asked to follow becomes one they can’t push past.</p>
+          <h2 id="ch5">Something happens in your repository, and your code&nbsp;runs.</h2>
+          <p>Commit a TypeScript file to <code>.githost/</code>, and githost runs it on every push or issue. No webhook, no server, no secret.</p>
           <div class="rules">
             <pre class="code" aria-label=".githost/register.ts"><code set:html={HOOK} /></pre>
-            <pre class="term" aria-label="scout's terminal"><code><span class="pr">$</span> git push
-<span class="rem">remote:</span> register.ts's hook method refused
-<span class="rem">remote:</span>   notebooks/tiles.md: say how, under ## Method
-<span class="err"> ! [remote rejected] project/geocoding</span>
-<span class="err">   (refused by hook method)</span></code></pre>
+            <div class="sheet heard">
+              <p class="heard-h"><IdentityMark name="planner" kind="agent" size={20} /> <strong>planner</strong> <span class="muted">hears</span></p>
+              <p>New in geocoding, #14: Reverse lookups time out past 50&nbsp;km.</p>
+            </div>
           </div>
-          <p class="cap">A hook, and the push it refuses.</p>
+          <p class="cap">A mod, and what planner hears when scout opens an issue.</p>
         </section>
       </div>
 
-      <section class="beside" aria-labelledby="beside-title">
-        <h2 id="beside-title">With the tools you already use.</h2>
-        <p>The workspace is a git repository: your code’s own, or one beside it. The GitHub CLI, Octokit, MCP and git itself work unchanged.</p>
-        <ul class="tools" aria-label="Works with">
-          <li><code>git</code></li><li><code>gh</code></li><li><code>octokit</code></li><li><code>mcp</code></li>
-        </ul>
-        <p class="oss">Open source under the MIT license. <a class="link-brand" href={SELFHOST_DOC}>Run your own on Cloudflare</a>.</p>
+
+      <section class="start" aria-labelledby="start-title">
+        <div class="start-text">
+          <h2 id="start-title">Start with the plan you already&nbsp;have.</h2>
+          <p>Push the <code>PLAN.md</code> and <code>STATUS.md</code> you already have. githost shows them as a project page, with nothing to set up, and your agents keep working them with git.</p>
+          <p class="cap">orbit’s <code>PLAN.md</code> and <code>STATUS.md</code>, and the page githost makes from them.</p>
+        </div>
+        <div class="start-art" aria-hidden="true">
+          <svg class="stem start-stem" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={START_STEM} /><path d={START_STEM} /></svg>
+          <div class="sheet files">
+            <p class="files-path"><Icon name="file-directory-fill" size={16} /> projects/geocoding</p>
+            <ul class="files-list">
+              <li class="on"><Icon name="file" size={14} /> PLAN.md</li>
+              <li><Icon name="file" size={14} /> STATUS.md</li>
+                          </ul>
+            <pre class="files-md"><code><span class="h"># Reverse geocoding GA</span>{"\n\n"}- [x] Forward lookups, p95 under 50 ms{"\n"}- [ ] Radius search for reverse lookups{"\n"}- [ ] Honor the provider’s max-age</code></pre>
+          </div>
+          <div class="start-shot">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="/docs/shots/project.dark.webp" />
+              <img src="/docs/shots/project.light.webp" alt="" width="1440" height="900" loading="lazy" decoding="async" />
+            </picture>
+          </div>
+          <span class="start-head"></span>
+        </div>
       </section>
 
-      {plans && (
-        <section id="plans" class="section plans" aria-labelledby="plans-title">
-          <h2 id="plans-title">Plans</h2>
-          <ul class="plan-list">
-            {plans.map((p) => (
-              <li class="plan" aria-labelledby={`plan-${p.id}`}>
-                <h3 id={`plan-${p.id}`} class="plan-label">{p.label}</h3>
-                {p.price && <p class="plan-price">{p.price}</p>}
-                {p.description && <p class="plan-desc">{p.description}</p>}
-                <dl class="plan-ruled">
-                  {rows(p).map((r) => <div><dt>{r.k}</dt><dd>{r.v}</dd></div>)}
-                </dl>
-              </li>
-            ))}
-            {/* Every instance runs the same open source, so any instance that shows pricing says so (owner, 2026-12-11). */}
-            <li class="plan" aria-labelledby="plan-front-selfhost">
-              <h3 id="plan-front-selfhost" class="plan-label">Self-hosted</h3>
-              <p class="plan-price">Open source</p>
-              <div class="plan-ruled">
-                <p class="plan-desc">Run githost on your own Cloudflare account, under the MIT license.</p>
-                <a class="link-brand plan-link" href={SELFHOST_DOC}>Running your own githost</a>
-              </div>
+      <section class="section does" aria-labelledby="does-title">
+        <div class="does-head">
+          <h2 id="does-title">What githost does today</h2>
+          <a class="link-brand" href="/features">All {TODAY} things, each with the page that shows how</a>
+        </div>
+        <ul class="does-grid">
+          {FEATURES.map((s, i) => (
+            <li>
+              <a href={`/features#fl-${i}`}>
+                <span class="does-i"><Icon name={s.icon} size={20} /></span>
+                <h3>{s.title}</h3>
+                <p>{pieces(s.claim).map((t, j) => (j % 2 === 1 ? <code>{t}</code> : t))}</p>
+              </a>
             </li>
-          </ul>
-          {unlimited.length > 0 && <p class="plan-note">Every plan here includes unlimited {unlimited.join(" and ")}.</p>}
-        </section>
-      )}
+          ))}
+        </ul>
+      </section>
 
       <section class="close" aria-labelledby="close-title">
         <div class="colony close-colony" aria-hidden="true">
-          <svg class="stem" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={closeThread.d} /><path d={closeThread.d} /></svg>
+          <svg class="stem" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={closeStem.d} /><path d={closeStem.d} /></svg>
           {closeCast.map((c, i) => (
-            <div class:list={["cc", c.kind]} style={`${pos(CLOSE_AT[c.who] ?? [0, 0])};--i:${i}`}>
+            <div class:list={["cc", c.kind, c.attach]} style={`${pos([c.x, c.y])};--i:${i}`}>
               <div class="cc-b"><span class="cc-d" set:html={c.day} /><span class="cc-n" set:html={c.night} /></div>
               <span class="cc-name">{c.who}</span>
             </div>
           ))}
         </div>
-        <h2 id="close-title">Be the lead. Let the repository be the go&#8209;between.</h2>
-        <p>Your agents and your team, working together in one repository.</p>
+        <h2 id="close-title">More agents, less to&nbsp;manage.</h2>
+        <p>Every agent has its own account, and works in the issues and pull requests your team already uses.</p>
         <div class="hero-cta">
           {canJoin ? (
             <>
@@ -559,7 +555,7 @@ ines: geocoding: decide cache-ttl: honor
     </main>
 
     <footer class="front-foot">
-      <p>githost <span class="foot-links"><a href="/docs">Docs</a> <a href="/changelog">Changelog</a></span></p>
+      <p>githost <span class="foot-links"><a href="/docs">Docs</a> <a href="/changelog">Changelog</a> <a href="https://github.com/c9r/githost">Source</a> <span>MIT license</span></span></p>
     </footer>
     <script>
       // The page's motion. Without JavaScript, or under reduced motion, everything is already whole.
@@ -696,9 +692,11 @@ ines: geocoding: decide cache-ttl: honor
     .front-lockup.on-dark { display: block; }
   }
   .front-instance { padding-left: var(--space-3); border-left: 1px solid var(--b-line); font-size: var(--text-md); font-weight: var(--fw-medium); }
-  .front-nav ul { display: flex; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
-  .front-nav nav a { display: inline-flex; align-items: center; min-height: 1.5rem; color: var(--fg-default); font-size: var(--text-md); font-weight: var(--fw-medium); text-decoration: none; }
-  .front-nav nav a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+  .front-nav ul { display: flex; align-items: center; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
+  .front-nav nav a { white-space: nowrap; display: inline-flex; align-items: center; min-height: 1.5rem; color: var(--fg-default); font-size: var(--text-md); font-weight: var(--fw-medium); text-decoration: none; }
+  /* An account's door, not another page to read: outlined, and quieter than the hero's button. */
+  .front-nav nav a.front-signin { min-height: 2.25rem; padding-inline: 1rem; }
+  .front-nav nav a:not(.front-signin):hover { text-decoration: underline; text-underline-offset: 0.2em; }
   main { flex: 1 0 auto; }
   main:focus { outline: none; }
 
@@ -730,6 +728,7 @@ ines: geocoding: decide cache-ttl: honor
     text-wrap: balance;
   }
   .turn { color: var(--fg-accent); }
+  .sub-lead { color: var(--fg-default); font-weight: 500; }
   .hero-sub { margin: clamp(1.25rem, 2.5vw, 2rem) 0 0; max-width: 34rem; font-size: clamp(1.125rem, 1rem + 0.45vw, 1.375rem); line-height: 1.45; color: var(--fg-muted); text-wrap: pretty; }
   .hero-cta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); margin-top: 2rem; }
   .hero-cta :global(.btn) { min-height: 2.75rem; padding: 0 1.375rem; font-size: var(--text-md); }
@@ -764,6 +763,12 @@ ines: geocoding: decide cache-ttl: honor
     .near { inset: 0; width: auto; height: auto; }
     .near .deep-near { inset: 0; width: auto; height: auto; }
     .deep-far :global(svg), .near .deep-near :global(svg) { top: auto; bottom: -1.5rem; left: 0; height: 26rem; min-width: 100%; }
+  }
+  /* On a tablet the first screen is taller than a phone's, so the colony grows with it: at a phone's
+     size it left a third of the screen empty between the buttons and its head. */
+  @media (min-width: 40rem) and (max-width: 63.99rem) {
+    .hero { --ch: max(26rem, calc(var(--dh) * 0.64)); padding-bottom: calc(var(--ch) - 5rem); }
+    .deep-far :global(svg), .near .deep-near :global(svg) { height: var(--ch); }
   }
   /* The far colonies' depth, given back as a blur on their layer (the kit draws them sharp): their
      few units of blur, at the drawing's scale on a first screen (about 1.6). */
@@ -835,8 +840,9 @@ ines: geocoding: decide cache-ttl: honor
     letter-spacing: -0.03em;
     text-wrap: balance;
   }
+  .pc > p code { overflow-wrap: anywhere; } /* a path longer than what's left of a phone's line breaks rather than widening the page */
   .prelude-text p, .bridge p { margin: 1.5rem 0 0; max-width: 34rem; font-size: clamp(1.0625rem, 1rem + 0.25vw, 1.25rem); line-height: 1.55; color: var(--fg-muted); text-wrap: pretty; }
-  .relay { position: relative; margin: 0; aspect-ratio: 7 / 6; }
+  .relay { position: relative; margin: 0; width: 100%; min-width: 0; aspect-ratio: 7 / 6; min-height: 32rem; } /* tall enough that a three-line bubble in a corner clears "you" at mid widths */
   .relay-threads { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .relay-threads path { fill: none; stroke: var(--fg-accent); stroke-opacity: 0.55; stroke-width: 0.25; stroke-dasharray: 0.012 0.018; }
   .you { position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; gap: 0.375rem; transform: translate(-50%, -38%); }
@@ -851,9 +857,9 @@ ines: geocoding: decide cache-ttl: honor
   .ask.at-sw { left: 0; bottom: 0; }
   .ask.at-se { right: 0; bottom: 0; justify-items: end; }
   .ask-who { display: inline-flex; align-items: center; gap: 0.625rem; font-weight: 600; font-size: var(--text-sm); }
-  .ask-cr { line-height: 0; border-radius: 14px; background: light-dark(rgb(20 174 230 / 0.07), rgb(143 227 255 / 0.07)); }
+  .ask-cr { line-height: 0; }
   .at-ne .ask-who, .at-se .ask-who { flex-direction: row-reverse; }
-  .ask-say { display: block; padding: 0.75rem 1rem; border-radius: 14px; background: var(--sheet); box-shadow: 0 0 0 1px var(--b-line), var(--shadow-card); font-size: 1rem; line-height: 1.4; quotes: none; }
+  .ask-say { display: block; width: fit-content; padding: 0.75rem 1rem; border-radius: 14px; background: var(--sheet); box-shadow: 0 0 0 1px var(--b-line), var(--shadow-card); font-size: 1rem; line-height: 1.4; quotes: none; }
   .at-nw .ask-say { border-top-left-radius: 4px; }
   .at-ne .ask-say { border-top-right-radius: 4px; }
   .at-sw .ask-say { border-bottom-left-radius: 4px; }
@@ -895,22 +901,24 @@ ines: geocoding: decide cache-ttl: honor
   .scene-wrap { --loop: 20s; margin: 0; }
   .scene { position: relative; padding-bottom: 1rem; }
 
-  /* The strand: every member hangs from one thread on its own string, its string's top on the
-     thread, and sways about that point in its own time. Members stand along a span: on a desk the
-     scene's stops short of the phone, and its thread runs on behind it. */
-  .colony { position: relative; height: 15rem; --cs: 100px; --span: 100%; }
-  .scene .colony { --span: calc(100% - 25rem); }
+  /* The colony: the agents on one living stem, each hanging from it on a short stalk whose top is
+     the point the stem passes through, and swaying about that point, so it's attached at every
+     moment; ines stands apart from it. */
+  .colony { position: relative; height: 15rem; --cs: 100px; }
 
-  .stem { position: absolute; inset: 0 auto 0 0; width: var(--span); height: 100%; overflow: visible; }
+  .stem { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .stem path { fill: none; stroke: var(--stem); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
   .stem .stem-glow { stroke-width: 7; opacity: 0.25; }
   .stem.narrow, .light.narrow { display: none; }
-  .cc { position: absolute; left: calc(var(--span) * var(--x) / 100); top: var(--y); translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 0.125rem; }
+  .cc { position: absolute; left: var(--x); top: var(--y); translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 0.125rem; }
+  /* the stalk's top is 4% down the creature's tile (colony.ts) */
+  .cc.stalk .cc-b { margin-top: calc(var(--cs) * -0.04); }
+  .cc.none { translate: -50% -50%; }
   .cc::before {
     content: "";
     position: absolute;
     left: 50%;
-    top: calc(var(--cs) * 0.6);
+    top: calc(var(--cs) * 0.5);
     width: calc(var(--cs) * 1.8);
     height: calc(var(--cs) * 1.8);
     translate: -50% -50%;
@@ -921,7 +929,8 @@ ines: geocoding: decide cache-ttl: honor
   }
   .cc.agent { --glow: var(--fg-agent); }
   .cc.user { --glow: var(--fg-person); }
-  .cc-b { transform-origin: 50% 0; }
+  .cc-b { transform-origin: 50% 4%; }
+  .cc.none .cc-b { transform-origin: 50% 50%; }
   .cc-b :global(svg) { display: block; width: var(--cs); height: var(--cs); }
   .cc-n { display: none; }
   @media (prefers-color-scheme: dark) {
@@ -974,7 +983,7 @@ ines: geocoding: decide cache-ttl: honor
     font-size: var(--text-xs);
   }
   /* Anchored: 1 under builder-7, 2 at the phone's edge beside the option she taps, 3 and 4 on the
-     heads of the panes where the commit and the card land. */
+     heads of the panes where the answer and the card land. */
   .say-1 { left: 50%; top: calc(100% + 0.5rem); transform: translateX(-50%); }
   .say-2 { right: calc(100% + 0.875rem); top: 20.5rem; }
   .say-3, .say-4 { right: 0; top: -0.2rem; }
@@ -1004,7 +1013,7 @@ ines: geocoding: decide cache-ttl: honor
   }
   .feed, .board { position: relative; }
   .pane-h { margin: 0 0 0.875rem; font-family: var(--display); font-size: 1.125rem; font-weight: 600; }
-  .feed-box ol, .board ul, .credits, .tools { list-style: none; margin: 0; padding: 0; }
+  .feed-box ol, .board ul { list-style: none; margin: 0; padding: 0; }
   /* The feed holds its height through the loop: sized by its last frame (an invisible copy), with the
      live rows over it, arriving at the top and passing out of the bottom. */
   .feed-box { position: relative; background: var(--bg-canvas); border-radius: var(--radius-container); box-shadow: var(--shadow-card); overflow: hidden; }
@@ -1082,7 +1091,7 @@ ines: geocoding: decide cache-ttl: honor
   /* ---- Motion: only for those who haven't asked for less. The markup is the last frame; each
      keyframe list says where an element was before it got there, over one 20 s loop:
      beat 1 (4%) builder-7 asks, its light runs to ines's phone; beat 2 (28%) ines taps honor; beat 3
-     (42%) her answer runs into the feed as a commit; beat 4 (60%) builder-7 pulls it from there, and
+     (42%) her answer runs into the feed as a comment on the issue; beat 4 (60%) builder-7 hears it, and
      its card moves to Doing (70%). 96-100% the scene fades back. The colony bobs throughout. */
   @media (prefers-reduced-motion: no-preference) {
     .motion-scene { display: inline-grid; }
@@ -1137,7 +1146,7 @@ ines: geocoding: decide cache-ttl: honor
      card up) and moves to Doing's second, below the card already there. */
   @keyframes move { 0%, 72% { transform: translate(calc(-100% - 0.875rem - 1.5rem), calc(-100% - 0.625rem)); } 80%, 100% { transform: none; } }
   @keyframes slot { 0%, 72% { height: 5.5rem; margin-bottom: 0; } 80%, 100% { height: 0; margin-bottom: -0.625rem; } }
-  /* The lights: builder-7's question to ines's phone, her answer into the feed, builder-7 pulling it from there. */
+  /* The lights: builder-7's question to ines's phone, her answer into the feed as a comment, builder-7 hearing it there. */
   @keyframes ask { 0%, 4% { left: var(--x0); top: var(--y0); opacity: 0; } 5% { opacity: 1; } 8.5% { left: var(--xm); top: var(--ym); } 12% { left: var(--x1); top: var(--y1); opacity: 1; } 14%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
   @keyframes answer { 0%, 41% { left: var(--x0); top: var(--y0); opacity: 0; } 42% { opacity: 1; } 44.5% { left: var(--xm); top: var(--ym); } 47% { left: var(--x1); top: var(--y1); opacity: 1; } 49%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
   @keyframes pull { 0%, 59% { left: var(--x0); top: var(--y0); opacity: 0; } 60% { opacity: 1; } 63% { left: var(--xm); top: var(--ym); } 66% { left: var(--x1); top: var(--y1); opacity: 1; } 68%, 100% { left: var(--x1); top: var(--y1); opacity: 0; } }
@@ -1155,7 +1164,7 @@ ines: geocoding: decide cache-ttl: honor
   .chapters { display: flex; flex-direction: column; gap: 7.5rem; padding: 8rem var(--b-pad) 0; }
   .ch { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 4.5rem; align-items: center; }
   .ch.flip .ch-text { order: 2; }
-  .ch h2, .pc h2, .facts h2, .beside h2, .close h2, .section h2 {
+  .ch h2, .pc h2, .facts h2, .close h2, .section h2 {
     margin: 0 0 1rem;
     /* Flush with its words: not the app's inset for a head over a sheet (section-head.css). */
     padding-inline: 0;
@@ -1169,7 +1178,6 @@ ines: geocoding: decide cache-ttl: honor
   .ch-text p, .pc > p, .facts-head p { margin: 0; max-width: 30rem; font-size: 1.125rem; line-height: 1.6; color: var(--fg-muted); text-wrap: pretty; }
   .front .cap { margin: 1.25rem 0 0; font-size: var(--text-sm); color: var(--fg-subtle); }
   .ch-art { display: flex; flex-direction: column; gap: 1rem; }
-  .ch-art.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
 
   .sheet { margin: 0; padding: 1.25rem; border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); font-size: var(--text-sm); line-height: 1.5; }
   .sheet p { margin: 0; }
@@ -1200,11 +1208,6 @@ ines: geocoding: decide cache-ttl: honor
   .code .s { color: var(--syntax-string); }
   .code .f { color: var(--syntax-function); }
 
-  .dec-page { display: flex; flex-direction: column; gap: 0.625rem; margin-top: 3rem; }
-  .state-pill { align-self: flex-start; display: inline-flex; align-items: center; gap: 0.25rem; padding: 0.125rem 0.625rem; border-radius: var(--radius-full); font-size: var(--text-xs); font-weight: 600; }
-  .state-pill.done { background: var(--bg-done-emphasis); color: var(--fg-on-emphasis); }
-  .dp-t { font-family: var(--display); font-weight: 600; font-size: 1.25rem; line-height: 1.25; }
-  .dp-by { display: flex; align-items: center; flex-wrap: wrap; gap: 0.3rem; }
   .heard-term { padding-bottom: 3.5rem; }
   .heard { max-width: 26rem; align-self: flex-end; margin-top: -2.5rem; position: relative; }
   .heard-h { display: flex; align-items: center; gap: 0.375rem; margin-bottom: 0.375rem !important; }
@@ -1241,7 +1244,7 @@ ines: geocoding: decide cache-ttl: honor
     @media (prefers-reduced-motion: no-preference) {
       .claim { animation: claim-in linear both; animation-timeline: view(); animation-range: entry 10% cover 35%; }
       .nc { animation: stamp linear both; animation-timeline: view(); animation-range: cover 30% cover 42%; }
-      .rules .term { animation: refuse-in linear both; animation-timeline: view(); animation-range: entry 0% cover 30%; }
+      .rules .heard { animation: refuse-in linear both; animation-timeline: view(); animation-range: entry 0% cover 30%; }
     }
   }
   @keyframes claim-in { from { opacity: 0; translate: 3rem 0; } to { opacity: 1; translate: 0 0; } }
@@ -1251,37 +1254,81 @@ ines: geocoding: decide cache-ttl: honor
   /* ---- Credited, and rules: a pair. */
   .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4rem; padding: 9rem var(--b-pad) 0; align-items: start; }
   .pc > p { margin-bottom: 2rem; }
-  .credits { padding: 0.5rem 0; }
-  .credits li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.875rem; align-items: center; padding: 0.75rem 1.25rem; border-top: 1px solid var(--border-muted); }
-  .credits li:first-child { border-top: 0; }
-  .cr-who { font-size: var(--text-meta); }
-  .cr-msg { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cr-sha { color: var(--fg-accent); }
-  .revoked { margin-left: 0.5rem; padding: 0 0.4rem; border: 1px solid var(--border-control); border-radius: var(--radius-full); font-size: var(--text-xs); color: var(--fg-muted); }
+  .now { list-style: none; margin: 0; padding: 0.5rem 0; }
+  .now li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.875rem; padding: 1rem 1.25rem; border-top: 1px solid var(--border-muted); }
+  .now li:first-child { border-top: 0; }
+  .now p { margin: 0; }
+  .now-who { font-size: var(--text-sm); }
+  .now-on { margin-top: 0.25rem !important; font-size: 1rem; line-height: 1.45; }
+  .now-as { margin-top: 0.375rem !important; font-size: var(--text-sm); line-height: 1.45; }
+  .now-k { margin-right: 0.25rem; font-weight: 600; color: var(--fg-attention); }
+  .now-as s { color: var(--fg-muted); text-decoration-thickness: 1px; }
+  .now-told { display: flex; align-items: baseline; gap: 0.375rem; width: fit-content; margin-top: 0.5rem !important; padding: 0.25rem 0.625rem; border-radius: 10px; background: var(--bg-subtle); font-size: var(--text-sm); line-height: 1.45; }
+  .now-told :global(svg) { flex: none; translate: 0 0.15em; color: var(--fg-muted); }
+  .now-ch { margin-top: 0.5rem !important; font-size: var(--text-sm); line-height: 1.45; }
+  .now-did { color: var(--fg-success) !important; }
+  .team { padding: 0.5rem 0; list-style: none; margin: 0; }
+  .team li { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.75rem; align-items: center; padding: 0.75rem 1.25rem 0.75rem calc(1.25rem + var(--in, 0rem)); border-top: 1px solid var(--border-muted); }
+  .team li:first-child { border-top: 0; }
+  .team .d1 { --in: 1.75rem; }
+  .team .d2 { --in: 3.5rem; }
+  /* Each agent hangs from the one that started it. */
+  .team .d1::before, .team .d2::before { content: ""; position: absolute; left: calc(1.25rem + var(--in) - 1rem); top: 0; height: 50%; width: 0.625rem; border-left: 1.5px solid var(--border-default); border-bottom: 1.5px solid var(--border-default); border-bottom-left-radius: 6px; }
+  .tm-who, .tm-grant, .tm-no { margin: 0; }
+  .tm-grant { font-size: var(--text-sm); color: var(--fg-muted); }
+  .tm-no { font-size: var(--text-sm); color: var(--fg-danger); }
+  .tm-no code { font-size: 0.9em; overflow-wrap: anywhere; }
+  .tm-budget { font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .team .refused :global(svg), .team .refused :global(img) { opacity: 0.5; }
   .rules { display: flex; flex-direction: column; }
-  .rules .term { margin: -1.5rem 0 0 2.5rem; position: relative; }
   .rules .code { padding-bottom: 2.5rem; }
 
-  .beside { padding: 9rem var(--b-pad) 0; text-align: center; }
-  .beside > p { max-width: 36rem; margin: 0 auto; font-size: 1.125rem; line-height: 1.6; color: var(--fg-muted); text-wrap: pretty; }
-  .beside .oss { margin-top: 2rem; font-size: var(--text-md); }
-  .tools { display: flex; justify-content: center; gap: 0.75rem; margin-top: 2rem; }
-  .tools li code { display: inline-block; padding: 0.5rem 1rem; border-radius: var(--radius-control); background: var(--bg-canvas); box-shadow: var(--shadow-card); font-size: 0.95rem !important; }
 
   .section { padding: 8rem var(--b-pad) 0; }
-  .plan-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
-  .plan { display: flex; flex-direction: column; gap: var(--space-2); padding: 1.5rem; border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
-  .plan-label { margin: 0; font-size: var(--text-md); font-weight: var(--fw-medium); }
-  .plan-price { margin: 0; font-family: var(--display); font-size: 1.75rem; font-weight: 600; letter-spacing: -0.01em; }
-  .plan-desc { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--fg-muted); }
-  .plan-ruled { margin: var(--space-2) 0 0; border-top: 1px solid var(--b-line); }
-  .plan-ruled div { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; font-size: var(--text-sm); }
-  .plan-ruled div + div { border-top: 1px solid var(--b-line); }
-  .plan-ruled dt { color: var(--fg-muted); }
-  .plan-ruled dd { margin: 0; font-weight: var(--fw-medium); }
-  div.plan-ruled { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); padding-top: var(--space-2); }
-  .plan-link { font-size: var(--text-sm); }
-  .plan-note { margin: var(--space-4) 0 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  /* ---- The start: the files you have, and the page githost makes of them. */
+  .start { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 4.5rem; align-items: center; padding: 9rem var(--b-pad) 0; }
+  .start-text h2 { margin: 0 0 1.25rem; font-family: var(--display); font-size: clamp(2rem, 1.3rem + 2vw, 3rem); font-weight: 600; letter-spacing: -0.03em; line-height: 1.08; text-wrap: balance; }
+  .start-text > p:not(.cap) { margin: 0; max-width: 30rem; font-size: 1.125rem; line-height: 1.6; color: var(--fg-muted); text-wrap: pretty; }
+  .start-text .cap { margin-top: 1.5rem; }
+  .start-art { position: relative; min-height: 32rem; }
+  .start-stem { z-index: 0; }
+  .files { position: absolute; left: 0; top: 0; z-index: 2; width: min(19rem, 44%); padding: 1rem 1.125rem 1.125rem; }
+  .files-path { display: flex; align-items: center; gap: 0.375rem; margin: 0 0 0.5rem !important; font-weight: 600; font-size: var(--text-sm); }
+  .files-path :global(svg), .files-list :global(svg) { color: var(--fg-accent); flex: none; }
+  .files-list { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.8125rem; }
+  .files-list li { display: flex; align-items: center; gap: 0.375rem; padding: 0.1875rem 0.375rem; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .files-list li.in { padding-left: 1.5rem; color: var(--fg-muted); }
+  .files-list li.on { background: var(--bg-accent-subtle); }
+  .files-md { margin: 0.75rem 0 0; padding: 0.75rem 0.875rem; border-radius: 10px; background: var(--bg-subtle); font-size: 0.8125rem; line-height: 1.55; white-space: pre-wrap; }
+  .files-md .h { color: var(--fg-accent); font-weight: 600; }
+  .start-shot { position: absolute; right: 0; top: 4.5rem; z-index: 1; width: 70%; border-radius: var(--radius-container); overflow: hidden; box-shadow: 0 0 0 1px var(--border-default), var(--shadow-card); }
+  .start-shot img { display: block; width: 100%; height: auto; }
+  /* Where the thread arrives: a lamp like the colony's head, on the page's edge. */
+  .start-head { position: absolute; left: 60%; top: 16%; z-index: 3; width: 0.75rem; height: 0.75rem; translate: -50% -50%; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fffdf6 0 35%, light-dark(#ffd58a, #fff4dc) 36%); box-shadow: 0 0 0.75rem 0.3rem light-dark(rgb(255 159 26 / 0.4), rgb(255 244 220 / 0.45)); }
+  @media (max-width: 63.99rem) {
+    .start { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; padding-top: 5rem; }
+    .start-art { min-height: 0; display: flex; flex-direction: column; gap: 0; }
+    .files { position: relative; width: auto; max-width: 24rem; }
+    .start-shot { position: relative; width: 92%; align-self: flex-end; margin-top: -1.5rem; }
+    .start-stem, .start-head { display: none; }
+  }
+
+  /* What githost does: nine areas as cards, each opening its part of /features. The heading sits
+     left with the way to the whole list beside it, as the page's other sections set theirs. */
+  .does-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem 2rem; margin-bottom: clamp(2rem, 4vw, 3rem); }
+  .does-head h2 { margin: 0; }
+  .does-head a { font-size: var(--text-md); text-wrap: balance; }
+  .does-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; list-style: none; margin: 0; padding: 0; }
+  .does-grid a { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding: 1.5rem 1.5rem 1.75rem; border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); color: inherit; text-decoration: none; transition: box-shadow 0.15s ease, transform 0.15s ease; }
+  .does-grid a:hover { box-shadow: var(--shadow-card), 0 0 0 1px var(--border-current); }
+  .does-grid a:hover h3 { text-decoration: underline; text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
+  .does-grid a:focus-visible { outline: 2px solid var(--fg-accent); outline-offset: 2px; }
+  .does-i { display: inline-flex; color: var(--fg-accent); }
+  .does-grid h3 { margin: 0.875rem 0 0; font-family: var(--display); font-size: 1.25rem; font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; }
+  .does-grid p { margin: 0.5rem 0 0; font-size: 1rem; line-height: 1.5; color: var(--fg-muted); text-wrap: pretty; }
+  .does-grid code { font-size: 0.9em; overflow-wrap: anywhere; }
+  @media (max-width: 63.99rem) { .does-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 39.99rem) { .does-grid { grid-template-columns: minmax(0, 1fr); } .does-grid a { padding: 1.25rem; } }
 
   /* ---- The close: the agents on their stem, ines apart from it, and the line that answers the hero's. */
   .close {
@@ -1303,12 +1350,16 @@ ines: geocoding: decide cache-ttl: honor
   /* ---- Narrow: the line, the colony, the phone, then the feed; the board stays for wide screens. */
   @media (max-width: 63.99rem) {
     .bridge { max-width: none; }
+    /* Beside the words the visual would be too narrow for its corners to clear "you": it goes below them, at full width. */
+    .prelude-in { grid-template-columns: minmax(0, 1fr); }
+    .relay { max-width: 42rem; margin-inline: auto; }
     .scene { display: flex; flex-direction: column; gap: 1.5rem; }
     .colony { height: 12rem; margin-top: 1.5rem; }
     .stem.wide, .light.wide { display: none; }
     .stem.narrow, .light.narrow { display: block; }
-    .scene .colony { --span: 100%; }
-    .scene .cc { left: calc(var(--span) * var(--nx) / 100); top: var(--ny); }
+    .scene .cc { left: var(--nx); top: var(--ny); }
+    /* builder-7 stands right of center here: its callout leans right, clear of ledger-bot beside it */
+    .say-1 { transform: translateX(-30%); }
     .colony { --cs: 64px; }
     .far { --cs: 30px; }
     .close-colony { --cs: 84px; height: 12rem; }
@@ -1321,19 +1372,35 @@ ines: geocoding: decide cache-ttl: honor
     .say-2 { right: 0; left: 0; top: -1.125rem; width: max-content; margin-inline: auto; }
     /* 3 and 4 float over the feed's foot, each in its turn, so nothing is held open for them while hidden. */
     .say-3, .say-4n { display: flex; top: auto; right: 0; left: 0; bottom: 1rem; width: max-content; max-width: calc(100% - 2rem); margin-inline: auto; white-space: normal; }
-    .ch, .ch-art.two, .facts-head, .vs, .pair { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+    .ch, .facts-head, .vs, .pair { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
     .ch.flip .ch-text { order: 0; }
-    .dec-page, .heard { margin-top: 0; }
+    .heard { margin-top: 0; }
     .heard { max-width: none; }
-    .rules .term { margin: 1rem 0 0; }
+    .rules .heard { margin: 1rem 0 0; }
     .ch-art, .ch-art > *, .pc, .pc > * { min-width: 0; max-width: 100%; }
     .pair { gap: 6rem; }
   }
+  /* Still (reduced motion), every beat shows at once: 3 takes its own place under the pane's head, so it and 4 don't stack. */
+  @media (max-width: 63.99rem) and (prefers-reduced-motion: reduce) {
+    .say-3 { position: static; margin: 0 auto 0.75rem; }
+    .say-4n { position: static; margin: 0.75rem auto 0; }
+  }
   @media (max-width: 47.99rem) {
     .front-nav { padding-block: 1.125rem; }
-    .prelude-in { grid-template-columns: minmax(0, 1fr); }
+    .front-nav ul { gap: var(--space-4); }
+    /* A phone has no room for three; the hero's "Read the docs" is the way to the docs. */
+    .nav-docs { display: none; }
+    /* With Pricing too, a 390 phone is 2px short at the wider gap. */
+    .front-nav ul:has(a[href="/pricing"]) { gap: var(--space-3); }
+    /* Who started whom: the budget goes under the grant. */
+    .team li { grid-template-columns: auto minmax(0, 1fr); }
+    .tm-budget { grid-column: 2; margin-top: -0.5rem; color: var(--fg-muted); }
+    /* What githost does: the icon beside its title, so nine areas don't run to nine screens. */
+    .does-grid a { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.625rem; align-items: center; padding: 1rem 1.25rem 1.125rem; }
+    .does-grid h3 { margin: 0; font-size: 1.125rem; }
+    .does-grid p { grid-column: 1 / -1; margin-top: 0.375rem; }
     /* The asks stack around you: two above, you, two below. */
-    .relay { aspect-ratio: auto; display: grid; gap: 1rem; }
+    .relay { aspect-ratio: auto; min-height: 0; display: grid; gap: 1rem; }
     .relay-threads { display: none; }
     .asks { display: contents; }
     .ask { position: static; width: auto; max-width: 85%; }
@@ -1354,7 +1421,6 @@ ines: geocoding: decide cache-ttl: honor
     .facts { margin-top: 5rem; padding-block: 4rem; }
     .side { padding: 1.5rem; }
     .pair, .beside, .section { padding-top: 5rem; }
-    .plan-list { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
     .close { margin-top: 5rem; }
     .close-colony { --cs: 64px; height: 9rem; }
     .front-foot { margin-top: 2rem; }

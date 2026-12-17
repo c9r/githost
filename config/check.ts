@@ -4,7 +4,9 @@
 // - the call graph has no cycle, so a deploy from the leaves never names a missing Worker;
 // - every Durable Object class has exactly one defining Worker;
 // - every queue has exactly one consumer, and only the Workers QUEUES names send to it;
-// - the hooks Worker binds the Worker Loader exactly when the instance has hooks on.
+// - every Worker's fetch goes out as the internet's does (global_fetch_strictly_public);
+// - the hooks Worker binds the Worker Loader exactly when the instance has hooks on;
+// - the Workers that answer which upload they run bind its metadata, and only they.
 //
 // Node, not the Workers pool: it runs `cf build`.
 import {
@@ -18,9 +20,17 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
+import * as Api from "../apps/api/src/routes.ts";
+import * as Auth from "../apps/auth/src/routes.ts";
+import * as Engine from "../apps/engine/src/routes.ts";
+import * as Git from "../apps/git/src/routes.ts";
+import * as Mcp from "../apps/mcp/src/routes.ts";
+import * as Repo from "../apps/repo/src/routes.ts";
+import * as Web from "../apps/web/src/routes.ts";
+import { hiddenRoutes } from "../packages/lib/src/route-table.ts";
 import { readInstance, type Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
-import { mcpOriginOf } from "./worker-config.ts";
+import { mcpOriginOf, OWN_HOSTS, ownHostsOf } from "./worker-config.ts";
 import { cfBuild } from "./cf-build.ts";
 import {
   directoryImportProblems,
@@ -28,7 +38,7 @@ import {
   type SourceFile,
 } from "./directory-writers.ts";
 import { configReach, configReachProblems } from "./config-reach.ts";
-import { ISSUERS, makeKeys } from "./keys.ts";
+import { ISSUERS, keyFor, makeKeys } from "./keys.ts";
 import {
   LOCAL_ORIGIN,
   secretProblems,
@@ -44,6 +54,7 @@ import {
   WORKERS,
   edgesIn,
   serviceBinding,
+  VERSION_BINDING,
   type Mode,
   type Role,
   type WorkerSpec,
@@ -66,6 +77,7 @@ interface Built {
   readonly name: string;
   readonly env: Readonly<Record<string, Binding>>;
   readonly exports: Readonly<Record<string, { readonly type: string }>>;
+  readonly compatibilityFlags: readonly string[];
   readonly limits: { readonly subrequests?: number; readonly cpuMs?: number };
   readonly triggers: readonly {
     readonly type: string;
@@ -80,6 +92,7 @@ interface RawBuilt {
   readonly name: string;
   readonly env: Readonly<Record<string, Binding>>;
   readonly exports?: Built["exports"] | undefined;
+  readonly compatibilityFlags?: Built["compatibilityFlags"] | undefined;
   readonly limits?: Built["limits"] | undefined;
   readonly triggers?: Built["triggers"] | undefined;
 }
@@ -113,6 +126,7 @@ function build(spec: WorkerSpec, mode: Mode, instance?: string): Built {
     name: parsed.name,
     env: parsed.env,
     exports: parsed.exports ?? {},
+    compatibilityFlags: parsed.compatibilityFlags ?? [],
     limits: parsed.limits ?? {},
     triggers: parsed.triggers ?? [],
   };
@@ -151,20 +165,7 @@ function instanceFile(): string {
     };
   }
   const instance: Instance = {
-    gateway: "t1-gateway",
-    web: "t1-web",
     host: "git.example.com",
-    vars: {},
-    withWeb: true,
-    resources: {
-      d1: [],
-      r2: [],
-      queues: { producers: [], consumers: [] },
-      containers: [],
-      services: [],
-      ratelimits: [],
-      secrets: [],
-    },
     workers,
   };
   const path = join(scratch, "instance.json");
@@ -258,15 +259,15 @@ for (const c of CASES) {
       return b;
     };
 
-    void it("auth and mcp name one resource: mcp's origin, from one setting", () => {
+    void it("api, auth and mcp name one resource: the instance's own host, from one setting", () => {
       const origins = specs
-        .filter((s) => s.role === "auth" || s.role === "mcp")
+        .filter((s) => ["api", "auth", "mcp"].includes(s.role))
         .map((s) => get(s).env.MCP_ORIGIN?.value);
       deepStrictEqual(
         origins,
         c.mode === "production"
-          ? ["https://mcp.example.com", "https://mcp.example.com"]
-          : [LOCAL_ORIGIN, LOCAL_ORIGIN],
+          ? Array(3).fill("https://git.example.com")
+          : Array(3).fill(LOCAL_ORIGIN),
       );
     });
 
@@ -292,6 +293,10 @@ for (const c of CASES) {
             { type: "worker", cache: { enabled: true } },
             `${spec.role}'s ${e} is a cache-enabled entrypoint`,
           );
+        ok(
+          b.compatibilityFlags.includes("global_fetch_strictly_public"),
+          `${spec.role}: its fetch could reach the zone's other sites past Cloudflare's security settings`,
+        );
         deepStrictEqual(
           b.triggers.filter((t) => t.type === "fetch").map((t) => t.pattern),
           c.mode === "production"
@@ -339,6 +344,11 @@ for (const c of CASES) {
           b.env.HookLoader?.type === "worker-loader",
           spec.role === "hooks",
           "HookLoader is bound in the hooks Worker, and only there",
+        );
+        strictEqual(
+          b.env[VERSION_BINDING]?.type === "version-metadata",
+          spec.version === true,
+          `${VERSION_BINDING} is bound exactly where its entry asks for it`,
         );
       });
 
@@ -405,7 +415,7 @@ for (const c of CASES) {
         ok(want !== undefined, `${q} isn't in config/workers.ts QUEUES`);
         deepStrictEqual(
           consumers.get(q) ?? [],
-          want.unconsumed === undefined ? [want.consumer] : [],
+          [want.consumer],
           `${q}'s consumer`,
         );
         deepStrictEqual(
@@ -417,20 +427,6 @@ for (const c of CASES) {
     });
   });
 }
-
-void it("lists the queues nothing consumes yet", (t) => {
-  const open = Object.entries(QUEUES).filter(
-    ([, q]) => q.unconsumed !== undefined,
-  );
-  for (const [name, q] of open)
-    t.diagnostic(
-      `${name}: unconsumed (${q.consumer}: ${String(q.unconsumed)})`,
-    );
-  ok(
-    open.every(([, q]) => q.unconsumed !== ""),
-    "an unconsumed queue says why",
-  );
-});
 
 void it("apex routes can't take web's own pages, and required secrets are declared", () => {
   for (const w of WORKERS) {
@@ -519,9 +515,21 @@ void it("fresh rings start at k1, but the data ring at c1, as CI secrets' envelo
   strictEqual(firstKid(keys.service.repo), "k1");
 });
 
+void it("every secret a Worker requires is one a deploy makes", () => {
+  // engine's RUNNER_SECRET wasn't, and CI couldn't start on githost.ai (2026-12-15).
+  const keys = makeKeys();
+  for (const w of WORKERS)
+    for (const s of RESOURCES[w.role]("production").required)
+      ok(
+        (keyFor(keys, w.role, s) ?? "") !== "",
+        `${w.role}: nothing makes ${s}`,
+      );
+});
+
 void it("an instance's secrets are refused for a half set or no set at all", () => {
   const auth = RESOURCES.auth("production");
-  const has = (...s: string[]): string[] => secretProblems(auth, new Set(s));
+  const has = (...s: string[]): string[] =>
+    secretProblems(auth, new Set([...auth.required, ...s]));
   // githost.ai: GitHub and Google, no OIDC. A self-hoster: OIDC alone.
   deepStrictEqual(
     has(
@@ -599,39 +607,73 @@ void it("config reaches only data: an app's resources.ts, route table and CONFIG
   );
 });
 
-void it("an instance can't set MCP_ORIGIN for one Worker, nor leave mcp without a host", () => {
-  const instance = (vars: Record<string, string>, host?: string): Instance => {
-    const base = readInstance({ GITHOST_INSTANCE: instanceFile() });
-    const auth = base?.workers?.auth;
-    const mcp = base?.workers?.mcp;
-    ok(base !== undefined && auth !== undefined && mcp !== undefined);
-    const workers = {
-      ...base.workers,
-      auth: { ...auth, vars },
-      mcp: {
-        name: mcp.name,
-        resources: mcp.resources,
-        ...(host !== undefined ? { host } : {}),
-      },
-    };
-    return { ...base, workers };
-  };
-  strictEqual(
-    mcpOriginOf("auth", instance({}, "mcp.example.com")),
-    "https://mcp.example.com",
-  );
+void it("MCP_ORIGIN is the instance's own host, and an instance can't set it for one Worker", () => {
+  const base = readInstance({ GITHOST_INSTANCE: instanceFile() });
+  const auth = base?.workers?.auth;
+  ok(base !== undefined && auth !== undefined);
+  const withVars = (vars: Record<string, string>): Instance => ({
+    ...base,
+    host: "git.example.com",
+    workers: { ...base.workers, auth: { ...auth, vars } },
+  });
+  strictEqual(mcpOriginOf("auth", withVars({})), "https://git.example.com");
   throws(
     () =>
       mcpOriginOf(
         "auth",
-        instance(
-          { MCP_ORIGIN: "https://other.example.com" },
-          "mcp.example.com",
-        ),
+        withVars({ MCP_ORIGIN: "https://other.example.com" }),
       ),
-    /comes from mcp's host/,
+    /comes from the instance's host/,
   );
-  throws(() => mcpOriginOf("mcp", instance({})), /gives mcp none/);
+  throws(() => mcpOriginOf("mcp", undefined), /has none/);
+});
+
+void it("OWN_HOSTS, which keys never go to, names every host the instance answers on, and only config sets it", () => {
+  const base = readInstance({ GITHOST_INSTANCE: instanceFile() });
+  ok(base !== undefined);
+  // KeysDomain is repo's: it reads the set.
+  ok(OWN_HOSTS in RESOURCES.repo("production").vars);
+  const own = new Set(ownHostsOf("repo", base).split(","));
+  ok(own.has(base.host), base.host);
+  for (const w of WORKERS) {
+    const host = base.workers?.[w.role]?.host;
+    if (host !== undefined) ok(own.has(host), `${w.role}'s host ${host}`);
+    if (w.www === true)
+      ok(own.has("www." + (host ?? base.host)), `${w.role}'s www`);
+  }
+  // A sibling under its domain is another instance, not this one (#378).
+  ok(!own.has("try." + base.host));
+  const repo = base.workers?.repo;
+  ok(repo !== undefined);
+  throws(
+    () =>
+      ownHostsOf("repo", {
+        ...base,
+        workers: {
+          ...base.workers,
+          repo: { ...repo, vars: { OWN_HOSTS: "" } },
+        },
+      }),
+    /comes from the instance's hosts/,
+  );
+  throws(() => ownHostsOf("repo", undefined), /has none/);
+});
+
+void it("no route is hidden by an earlier one of the same shape", () => {
+  const tables = {
+    api: Api.API_ROUTES,
+    "auth's account": Auth.ACCOUNT_ROUTES,
+    auth: [...Auth.PUBLIC_ROUTES, ...Auth.SERVICE_ROUTES],
+    engine: Engine.ENGINE_ROUTES,
+    git: Git.ROUTES,
+    mcp: Mcp.MCP_ROUTES,
+    "mcp's session": Mcp.SESSION_ROUTES,
+    repo: Repo.SERVICE_ROUTES,
+    ...Repo.OBJECT_ROUTES,
+    web: Web.WEB_ROUTES,
+  };
+  for (const [name, routes] of Object.entries(tables))
+    deepStrictEqual(hiddenRoutes(routes), [], name);
 });
 
 void it("a cycle is found, naming the Workers along it", () => {

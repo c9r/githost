@@ -6,6 +6,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as AccountOps from "../account/account-ops.ts";
 import type * as Client from "../client.ts";
 import * as ConnectorClient from "../connector/connector-client.ts";
+import { personActedFor, requireSignedInFor } from "../route-guard.ts";
 import type * as Service from "../service/service.ts";
 import { signService } from "../sign.ts";
 import { unseal } from "../signin/seal.ts";
@@ -26,18 +27,14 @@ const expired = (): HttpError =>
 
 /** The person a service claim acts for: 403 when it names none. */
 function forOf(access: SignInAccess): number {
-  const { caller } = access;
-  if (
-    caller.kind !== "claims" ||
-    caller.opened.claims.kind !== "service" ||
-    caller.opened.claims.acting.kind !== "for"
-  )
+  const id = personActedFor(access.caller);
+  if (id === undefined)
     throw new HttpError({
       status: 403,
       type: "forbidden",
       message: "Forbidden",
     });
-  return caller.opened.claims.acting.id;
+  return id;
 }
 
 const strings = (value: unknown): string[] | undefined => {
@@ -146,8 +143,9 @@ async function forPerson(
 }
 
 /**
- * POST /service/oauth/consent: the person approves or declines. Approval makes a one-use code at
- * their Account (1); either way the answer is where to send the browser, back to the client.
+ * POST /service/oauth/consent: the person approves or declines. Approval takes a session they signed
+ * in to, since the app acts as them after any token is revoked; anyone may decline. It makes a one-use
+ * code at their Account (1); either way the answer is where to send the browser, back to the client.
  */
 async function postConsent(
   access: SignInAccess,
@@ -172,6 +170,10 @@ async function postConsent(
     };
     return AccountOps.json(declined);
   }
+  requireSignedInFor(
+    access.caller,
+    "Connecting an app takes a session you signed in to: sign out, sign in with a provider, and connect again.",
+  );
   const code = await ConnectorClient.createConnectorCode(
     await forPerson(access, accountId, "consent"),
     { accountId },

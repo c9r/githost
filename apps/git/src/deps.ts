@@ -2,6 +2,7 @@
 // signed with git's own key and cached per isolate, the per-IP limiter, and the seal cache. Each
 // cache is this isolate's: a seal until 10 s before it expires (lib's CACHE_MARGIN_MS).
 import type { PacksClient } from "@githost/repo/packs";
+import { endedAgentMessage } from "@githost/auth/credential";
 import * as ServiceClient from "@githost/auth/service-client";
 import { HttpError } from "@githost/lib/http-error";
 import {
@@ -12,6 +13,7 @@ import {
 } from "@githost/lib/shed";
 import {
   createCache,
+  credentialHash,
   forget,
   getCached,
   putCached,
@@ -23,6 +25,7 @@ import { lifetimeOf, sealExpiry } from "@githost/lib/claims";
 import type * as Rate from "@githost/lib/ratelimit";
 import type { GitEnv } from "./env.ts";
 import type { GitDeps, Verified } from "./serve.ts";
+import { sliced } from "./sliced.ts";
 
 /** Seals by credential, and git's service claims by callee, purpose and seal: this isolate's. */
 const seals = createCache(10_000);
@@ -84,12 +87,15 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
   return {
     repo: env.RepoService,
     packs,
+    slices: sliced,
     async verify(credential, rid): Promise<Verified> {
       const token = await serviceClaim("auth", "verify", null, rid);
       try {
         const v = await ServiceClient.verifyCredential(
           { AuthService: env.AuthService, token },
-          { credential, aud: ["repo"], rid, meter: METER },
+          // Addressed to auth as well as repo: a request on the cached seal is charged through
+          // auth's POST /service/rate/charge, which opens it (A-615), as api's VERIFY_AUD does.
+          { credential, aud: ["repo", "auth"], rid, meter: METER },
         );
         if (v.seal === null)
           return v.rate !== null && v.rate.refused !== null
@@ -100,6 +106,8 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
           ? { refused: "credential" }
           : { seal: v.seal, exp };
       } catch (e) {
+        const ended = endedAgentMessage(e);
+        if (ended !== undefined) return { refused: "ended", message: ended };
         // A credential auth can't read (422: past its length, say) is as refused as a wrong one:
         // git's challenge, never a 500.
         if (
@@ -119,13 +127,33 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
         : await chargeGit(env.GitLimiter, ip);
     },
     async admitVerify(ip) {
-      return await chargeVerify(env.AnonLimiter, ip);
+      return await chargeVerify(env.VerifyLimiter, ip);
     },
     async admitCredential(credential) {
       return await chargeCredential(
         env.CredentialLimiter,
         await sealCacheKey(credential),
       );
+    },
+    async chargeSeal(credential, seal, rid) {
+      const token = await serviceClaim("auth", "rate", seal, rid);
+      try {
+        const rate = await ServiceClient.chargeSeal(
+          { AuthService: env.AuthService, token },
+          { meter: METER, credential: await credentialHash(credential) },
+        );
+        return rate.refused === null
+          ? { charged: true }
+          : { refused: "rate", retryAfter: retryAfter(rate) };
+      } catch (e) {
+        if (e instanceof HttpError && e.status === 401)
+          return {
+            refused: e.type === "grant-stale" ? "grant-stale" : "credential",
+          };
+        if (e instanceof HttpError && e.status === 429)
+          return { refused: "rate", retryAfter: 60 };
+        throw e;
+      }
     },
     async cachedSeal(credential) {
       return getCached(seals, await sealCacheKey(credential), Date.now());

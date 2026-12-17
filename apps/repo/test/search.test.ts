@@ -22,6 +22,7 @@ import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as SearchOps from "../src/search/search-ops.ts";
 import * as SearchSql from "../src/search/search-sql.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -115,7 +116,7 @@ async function repository(repoId: number): Promise<Engine> {
   expect(made.status).toBe(201);
   await inRepo(repoId, (c) => {
     c.storage.transactionSync(() => {
-      PacksSql.insert(
+      listPack(
         c.sql,
         {
           key: `r${String(repoId)}/1-p.pack`,
@@ -126,7 +127,6 @@ async function repository(repoId: number): Promise<Engine> {
           cut: null,
           merged: null,
         },
-        null,
         1,
       );
     });
@@ -145,7 +145,11 @@ function moveMain(
     RefsSql.apply(
       c.sql,
       [{ name: "refs/heads/main", old: from, new: to }],
-      { by: null, kind: "user", reason: "push", session: null, chain: [] },
+      {
+        act: Acts.nobody,
+        reason: "push",
+        session: null,
+      },
       now,
       false,
     );
@@ -264,6 +268,44 @@ describe("code search's index", () => {
     });
   });
 
+  it("takes an index job's report over POST /packs/jobs/:id, as the pack-jobs consumer sends it", async () => {
+    const engine = await repository(9307);
+    await inRepo(9307, async (c) => {
+      moveMain(c, ZERO_OID, oid(1), Date.now());
+      dueNow(c);
+      await SearchOps.index(c);
+    });
+    const { req } = indexJob(engine.started[0]);
+    const token = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "service", purpose: "pack-jobs", anonymous: true },
+    });
+    const value: IndexResult = {
+      indexed: oid(1),
+      segments: [seg(9307, "a")],
+      drop: [],
+      stats: {},
+    };
+    const r = await stub(9307).fetch(`https://repo/packs/jobs/${req.job_id}`, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        repo: "r9307",
+        job_id: req.job_id,
+        kind: "index",
+        result: { ok: true, kind: "index", value },
+      }),
+    });
+    expect(r.status).toBe(200);
+    await inRepo(9307, (c) => {
+      expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("reported");
+    });
+  });
+
   it("drops a build whose base moved, and marks the next when the branch moved on", async () => {
     const engine = await repository(9302);
     await inRepo(9302, async (c) => {
@@ -314,9 +356,10 @@ describe("code search's index", () => {
       expect(engine.started).toHaveLength(0);
       expect(PacksSql.selectWork(c.sql, "index")).toBeDefined();
       // Its end (a deadline refusal here) sends the build again.
-      const before = queued(c, "packs/index");
+      // The drain took the one this step ran for.
+      c.sql.exec("DELETE FROM actor_queue WHERE type = 'packs/index'");
       JobsOps.swap(c, { type: "packs/swap", jobId: "repack-1" });
-      expect(queued(c, "packs/index")).toBe(before + 1);
+      expect(queued(c, "packs/index")).toBe(1);
       await SearchOps.index(c);
       expect(engine.started).toHaveLength(1);
       // The engine was building already: its report says so, and the build goes again a minute on.
@@ -362,7 +405,11 @@ describe("the search action", () => {
         RefsSql.apply(
           c.sql,
           [{ name: "refs/heads/main", old: ZERO_OID, new: oid(5) }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -412,6 +459,33 @@ describe("the search action", () => {
         page: 2,
         per_page: 10,
       });
+    });
+  });
+
+  it("answers fork:only with nothing, and no engine call, where the repository isn't a fork", async () => {
+    const engine = await repository(9306);
+    await inRepo(9306, async (c) => {
+      SearchSql.swap(
+        c.sql,
+        null,
+        { indexed: oid(5), segments: [seg(9306, "a")], stats: {} },
+        Date.now(),
+      );
+      const params = { q: "parseCsv", fork: "only" };
+      for (const action of ["search", "searchCommits"] as const)
+        expect(await readAction(call(c), action, params)).toMatchObject({
+          ok: true,
+          value: { total_count: 0, incomplete_results: false, items: [] },
+        });
+      expect(engine.searched).toHaveLength(0);
+      const fork = { ...c, entity: { ...c.entity, parentId: 1 } };
+      expect(await readAction(call(fork), "search", params)).toMatchObject({
+        ok: true,
+        value: { total_count: 1 },
+      });
+      expect(
+        await readAction(call(c), "search", { q: "x", fork: "no" }),
+      ).toMatchObject({ ok: false, status: 422 });
     });
   });
 

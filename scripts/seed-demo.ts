@@ -172,7 +172,8 @@ const planner = await mk("planner", "agent", false, "ines"),
   oldIndexer = await mk("old-indexer", "agent", false, "ines"),
   docs = await mk("docs-writer", "agent", false, "rhea"),
   ledgerBot = await mk("ledger-bot", "agent", false, "pat");
-await mk("auditor");
+// orbit's reader: it reads, never writes (frames of what a reader sees use it, seed.json "reader").
+const auditor = await mk("auditor");
 // ines and rhea write where their agents do: an agent does at most what its person can (V2).
 await api("POST", "/api/repos", {
   name: "atlas",
@@ -1523,6 +1524,7 @@ const ISSUES = {
       rank: 1,
       assignees: ["planner"],
       labels: ["launch"],
+      start: day(-21),
       due: day(7),
     },
     "Reverse geocoding GA",
@@ -1534,6 +1536,7 @@ const ISSUES = {
       rank: 2,
       assignees: ["ines"],
       labels: ["launch"],
+      start: day(-6),
       due: day(-1),
     },
     "Write the launch note",
@@ -1546,6 +1549,8 @@ const ISSUES = {
       assignees: ["scout"],
       labels: ["latency"],
       parent: GA,
+      start: day(-9),
+      due: day(2),
     },
     "Measure p95 latency against staging",
     "Forward and reverse, from three regions, cold tiles counted apart.\n\nDone when: the numbers are in notebooks/latency.md with how they were taken.",
@@ -1557,6 +1562,7 @@ const ISSUES = {
       assignees: ["builder-7"],
       labels: ["api"],
       parent: GA,
+      start: day(-12),
       due: day(4),
     },
     "Radius search for reverse lookups",
@@ -1569,6 +1575,7 @@ const ISSUES = {
       assignees: ["builder-7"],
       labels: ["bug"],
       parent: GA,
+      start: day(-3),
     },
     "Handle negative longitudes across the antimeridian",
     "A point at 179.99 west finds nothing, though Levuka is 2 km away across the line.\n\nDone when: the search window wraps, with a test from both sides.",
@@ -1580,6 +1587,7 @@ const ISSUES = {
       assignees: ["scout"],
       labels: ["latency"],
       parent: GA,
+      start: day(3),
       due: day(10),
     },
     "Warm the tile cache before peak",
@@ -1591,7 +1599,7 @@ const ISSUES = {
     "Labels drop their accents at zoom 16: Zürichstrasse reads Zurichstrasse.\n\nDone when: labels keep their marks at every zoom.",
   ),
   limit: issue(
-    { state: "todo", rank: 6, labels: ["api"], parent: GA },
+    { state: "todo", rank: 6, labels: ["api"], parent: GA, due: day(6) },
     "Rate-limit the reverse endpoint",
     "One routing agent in a retry loop took a third of the capacity on Tuesday.\n\nDone when: each caller is held to 50 lookups a second, with a 429 that says when to retry.",
   ),
@@ -1601,12 +1609,21 @@ const ISSUES = {
       rank: 7,
       assignees: ["old-indexer"],
       labels: ["cleanup"],
+      start: day(-16),
+      due: day(12),
     },
     "Delete the old gazetteer import",
     "The 2019 import still runs nightly and nothing reads it.\n\nDone when: the job and its table are gone.",
   ),
   flicker: issue(
-    { state: "done", rank: 8, assignees: ["builder-7"], labels: ["bug"] },
+    {
+      state: "done",
+      rank: 8,
+      assignees: ["builder-7"],
+      labels: ["bug"],
+      start: day(-20),
+      due: day(-15),
+    },
     "Street labels flicker on zoom",
     "Labels redrew twice between zoom levels.\n\nDone when: one draw per level.",
     [
@@ -1620,6 +1637,8 @@ const ISSUES = {
       assignees: ["ledger-bot"],
       labels: ["billing"],
       parent: GA,
+      start: day(-5),
+      due: day(6),
     },
     "Invoice reverse lookups per thousand",
     "A line on each invoice: reverse lookups, per thousand, at the launch price.\n\nDone when: November's usage invoices correctly in the dry run.",
@@ -1630,6 +1649,8 @@ const ISSUES = {
       rank: 2,
       assignees: ["ledger-bot"],
       labels: ["migration"],
+      start: day(8),
+      due: day(20),
     },
     "Cutover runbook",
     "The steps to move billing's regions onto geocoding, the rollback, and who's on call.\n\nDone when: pat has walked through it once on staging.",
@@ -1640,6 +1661,8 @@ const ISSUES = {
       rank: 3,
       assignees: ["ledger-bot"],
       labels: ["migration"],
+      start: day(15),
+      due: day(29),
     },
     "Region mapping for invoices",
     "Which region each invoice belongs to, from geocoding instead of billing's own table.\n\nDone when: last month's invoices map to the same regions both ways.",
@@ -1663,10 +1686,16 @@ await orbit(
       "# Status\n\nReverse geocoding is on track for the 20th. Forward lookups are live; radius search is in review in atlas.\n\n## Projects\n\n- **geocoding:** radius search in review, the antimeridian next.\n- **billing:** the invoice line is being written; the cutover week isn't chosen.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n",
     "issues/reverse-ga.md": ISSUES.ga,
     "issues/launch-note.md": ISSUES.note,
+    // The team's saved views: the Projects page's tabs (views-ux DIRECTION, program repository).
+    "issues/views.yaml":
+      "# The tabs on orbit's Projects page, in order; the first is where it opens.\n# A view's query is the filter box's text.\nviews:\n  - name: Team backlog\n    query: is:open\n    group: assignee\n  - name: My work\n    layout: table\n    query: is:open assignee:@me\n    sort: due\n  # Triage on Mondays: anything labeled bug that nobody has taken.\n  - name: Bug triage\n    layout: table\n    query: is:open label:bug\n  - name: Launch\n    query: label:launch\n  - name: Due this week\n    layout: table\n    query: is:open due:<=@today+7d\n    sort: due\n  - name: Roadmap\n    layout: roadmap\n    query: has:due\n    group: parent\n    zoom: month\n  - name: Latency\n    query: label:latency\n  - name: Done\n    layout: table\n    query: is:closed\n    sort: updated\n",
     [`${geo}/PLAN.md`]:
       "# Geocoding: the plan\n\nReverse lookups under 120 ms at p95, from every region.\n\n## Radius search\n\nThe nearest named place within a radius. In atlas.\n\n## The antimeridian\n\nA search window that wraps at 180°.\n\n## Cold tiles\n\nWarm the busiest tiles before peak, so the first lookup in a tile is rarely cold.\n",
     [`${geo}/STATUS.md`]:
       "# Geocoding\n\nForward lookups are live at 38 ms p95. Radius search is in review; scout is measuring reverse lookups on staging.\n",
+    // What the project is: its issues folder's README, which the board shows under the project's name.
+    [`${geo}/issues/README.md`]:
+      "# Geocoding\n\nFrom a point to the place a person would name: the nearest street, city and region, fast enough to answer on every request.\n",
     [`${geo}/issues/measure-p95.md`]: ISSUES.measure,
     [`${geo}/issues/radius-search.md`]: ISSUES.radius,
     [`${geo}/issues/antimeridian.md`]: ISSUES.antimeridian,
@@ -1985,6 +2014,34 @@ await api(
   { merge_method: "merge" },
   ines.token,
 );
+// ines's tokens beside her live one: one that ran out and one she revoked, so settings › Tokens
+// shows how a dead token reads next to a live one. Minted on the clock of 12 days ago (an expiry
+// must be in the future when it's set), the first runs out a day later.
+await clock(12 * D);
+await api(
+  "POST",
+  "/api/v3/user/tokens",
+  {
+    name: "old laptop",
+    permissions: { contents: "read", metadata: "read" },
+    repositories: "all",
+    expires_at: ago(11 * D),
+  },
+  ines.token,
+);
+const deploy = await api<{ id: number }>(
+  "POST",
+  "/api/v3/user/tokens",
+  {
+    name: "deploy script",
+    permissions: { contents: "write", metadata: "read" },
+    repositories: "all",
+    expires_at: ago(-78 * D),
+  },
+  ines.token,
+);
+await clock(2 * D);
+await api("DELETE", `/api/v3/user/tokens/${deploy.id}`, undefined, ines.token);
 // 11. builder-7 claims the diacritics issue.
 await orbit(
   builder,
@@ -2021,7 +2078,7 @@ await orbit(
   "main",
   "Status: where the launch stands",
   {
-    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Waiting on ines\n\n- Decide how far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
+    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Open questions\n\n- How far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
   },
   30,
 );
@@ -2064,6 +2121,7 @@ writeFileSync(
     {
       human: human.name,
       token: human.token,
+      reader: { name: auditor.name, token: auditor.token },
       reviews: byTopic,
       issues: {
         diacritics: i1.number,

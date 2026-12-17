@@ -42,6 +42,16 @@ async function postRechain(
   return new Response(null, { status: 204 });
 }
 
+/** POST /tree/narrow: the creator's grant narrowed; this agent keeps what lies within it. */
+async function postNarrow(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = TreeOps.parseNarrow(await AccountOps.readJson(request));
+  await TreeOps.narrow(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
 /** PUT /creator: adopt the agent (TreeOps.adopt). */
 async function putCreator(
   access: Account.ContextAccess,
@@ -55,7 +65,7 @@ const invalidChild = (): HttpError =>
   new HttpError({
     status: 422,
     type: "invalid",
-    message: "childId: an account id",
+    message: "childId: an account id; tokenId: the token that made it, or null",
   });
 
 /** POST /tree/children: record a child. */
@@ -64,14 +74,44 @@ async function postChild(
   request: Request,
 ): Promise<Response> {
   const body = await AccountOps.readJson(request);
-  const childId = AccountOps.isRecord(body) ? body["childId"] : undefined;
-  if (
-    typeof childId !== "number" ||
-    !Number.isSafeInteger(childId) ||
-    childId <= 0
-  )
-    throw invalidChild();
-  TreeOps.addChild(access, childId, Date.now());
+  TreeOps.addChild(access, TreeOps.parseChild(body), Date.now());
+  return new Response(null, { status: 204 });
+}
+
+/** POST /tree/children/:id/reassign: hand a child to another of this account's agents (202). */
+async function postReassign(
+  access: Account.ContextAccess,
+  id: string,
+  request: Request,
+): Promise<Response> {
+  const childId = Number(id);
+  if (!Number.isSafeInteger(childId) || childId <= 0) throw invalidChild();
+  const body = TreeOps.parseReassign(await AccountOps.readJson(request));
+  return AccountOps.json(
+    await TreeOps.reassign(access, childId, body, Date.now()),
+    202,
+  );
+}
+
+/** POST /tree/making: a child this agent is making, checked, recorded and given its budget. */
+async function postMaking(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = TreeOps.parseMaking(await AccountOps.readJson(request));
+  return AccountOps.json(await TreeOps.startMaking(access, body, Date.now()));
+}
+
+/** DELETE /tree/making/:id: a child that wasn't made; 404 when it isn't recorded. */
+function deleteMaking(access: Account.ContextAccess, id: string): Response {
+  const childId = Number(id);
+  if (!Number.isSafeInteger(childId) || childId <= 0) throw invalidChild();
+  if (!TreeOps.cancelMaking(access, childId, Date.now()))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
   return new Response(null, { status: 204 });
 }
 
@@ -91,7 +131,11 @@ function deleteChild(access: Account.ContextAccess, id: string): Response {
 export {
   putCreator,
   deleteChild,
+  deleteMaking,
   postChild,
+  postMaking,
+  postNarrow,
+  postReassign,
   postRechain,
   postRestore,
   postRetire,

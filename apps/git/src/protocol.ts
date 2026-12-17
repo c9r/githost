@@ -131,17 +131,26 @@ export function infoRefsBody(
   });
 }
 
-/** A v2 ls-refs answer. */
+/**
+ * A v2 ls-refs answer. crates/wire finds HEAD's target among the refs it's given, which a
+ * ref-prefix has already narrowed: `git fetch origin HEAD` asks `ref-prefix HEAD` alone, so the
+ * branch HEAD names isn't among them, and HEAD went unanswered ("couldn't find remote ref HEAD").
+ * The target goes in too; wire lists only the refs the prefixes want, so it shows only as HEAD.
+ */
 export function lsRefsBody(args: string[], r: RefsResult): Uint8Array {
-  return lsRefs({
-    refs: r.refs.map((x) => ({
-      name: x.name,
-      oid: x.oid,
-      peeled: x.peeled ?? null,
-    })),
-    head: headOf(r),
-    args,
-  });
+  const refs = r.refs.map((x) => ({
+    name: x.name,
+    oid: x.oid,
+    peeled: x.peeled ?? null,
+  }));
+  const head = headOf(r);
+  if (
+    head !== null &&
+    r.head.oid !== null &&
+    !refs.some((x) => x.name === head)
+  )
+    refs.push({ name: head, oid: r.head.oid, peeled: null });
+  return lsRefs({ refs, head, args });
 }
 
 // ---- upload-pack ----
@@ -239,6 +248,9 @@ function engineMax(band: 0 | 1 | 2): number {
   return band === 2 ? 65515 : band === 1 ? 995 : 0;
 }
 
+/** repo's answer broke its own format: a bug to surface, never a cut to retry. */
+export class MalformedAnswer extends Error {}
+
 /**
  * /git/fetch's answer (NDJSON head lines, then bytes) as the client reads it. A refusal can only be
  * the first line, and index.ts reads that one before choosing a status, so here it's an error.
@@ -250,6 +262,29 @@ export function renderFetch(
   const progress = !call.caps.includes("no-progress");
   let max = call.max;
   let pack = false;
+  // The pack's length when repo said it, and how much of it has gone to git.
+  let expected: number | null = null;
+  let relayed = 0;
+  // Whether the packfile section has begun: what follows the negotiation is sideband, not pkt-lines.
+  let sectioned = false;
+  // Whether the engine's own framed bytes have gone to git: past them, only its framing can say anything.
+  let engined = false;
+  /** The pack broke after it started: said on band 3, git prints why and stops. */
+  const cutShort = (
+    c: { enqueue(chunk: Uint8Array): void; close(): void },
+    why: string,
+  ): void => {
+    c.enqueue(
+      sideband(
+        encoder.encode(
+          `githost: the pack was cut short (${oneLine(why)}); fetch again\n`,
+        ),
+        max,
+        3,
+      ),
+    );
+    c.close();
+  };
   return new ReadableStream<Uint8Array>(
     {
       // Each pull enqueues or closes before it returns: a pull that only read a line (progress
@@ -257,18 +292,70 @@ export function renderFetch(
       async pull(c) {
         for (;;) {
           if (pack) {
-            const chunk = await answer.read();
+            let chunk: Uint8Array | null;
+            try {
+              chunk = await answer.read();
+            } catch (error) {
+              // The pack broke after it started (the engine stopped, its connection dropped). Said on
+              // band 3, git prints why and stops, where a bare end is "early EOF" or "bad pack header".
+              if (max === 0) throw error;
+              return cutShort(
+                c,
+                error instanceof Error ? error.message : String(error),
+              );
+            }
             if (chunk === null) {
+              // Ended, but short of the length repo gave: a hop closed early, which no read error
+              // said. Without a sideband there's no way to say so: the missing flush is the end.
+              if (expected !== null && relayed !== expected) {
+                const why = `${String(relayed)} of ${String(expected)} bytes`;
+                if (max === 0) throw new Error(`pack cut short: ${why}`);
+                return cutShort(c, why);
+              }
               if (max > 0) c.enqueue(FLUSH);
               return c.close();
             }
+            relayed += chunk.byteLength;
+            if (expected !== null && relayed > expected) {
+              const why = `more than its ${String(expected)} bytes`;
+              if (max === 0) throw new Error(`pack too long: ${why}`);
+              return cutShort(c, why);
+            }
             return c.enqueue(sideband(chunk, max));
           }
-          const line = await answer.line(isFetchLine);
-          if (line === null) return c.close();
+          let line: FetchLine | null;
+          try {
+            line = await answer.line(isFetchLine);
+          } catch (error) {
+            // The answer broke before its pack began (a deploy resetting the object that relays it, a
+            // dropped connection). Unsaid, git reads the bare end as "bad pack header" or "early EOF".
+            const why = error instanceof Error ? error.message : String(error);
+            // Past the engine's bytes, which opened the packfile section on its sideband, as inside
+            // repo's own section: band 3, git prints why.
+            if ((sectioned || engined) && max > 0) return cutShort(c, why);
+            if (sectioned || engined || error instanceof MalformedAnswer)
+              throw error;
+            c.enqueue(
+              pkt(
+                `ERR githost: the answer was cut short (${oneLine(why)}); fetch again\n`,
+              ),
+            );
+            return c.close();
+          }
+          if (line === null) {
+            // Inside the packfile section with no pack yet: the answer ended early, which no error said.
+            if ((sectioned || engined) && max > 0)
+              return cutShort(c, "it ended before the pack");
+            return c.close();
+          }
           if ("refused" in line || "error" in line) {
             const text = "refused" in line ? line.message : line.error;
-            c.enqueue(pkt(`ERR ${oneLine(text)}\n`));
+            // Inside the packfile section (a clone that waited for its pack), git reads sideband
+            // packets, where an ERR line is a bad band: said on band 3, git prints it and stops.
+            if (!sectioned) c.enqueue(pkt(`ERR ${oneLine(text)}\n`));
+            else if (max > 0)
+              c.enqueue(sideband(encoder.encode(`${oneLine(text)}\n`), max, 3));
+            else throw new Error(text);
             return c.close();
           }
           if ("progress" in line) {
@@ -286,13 +373,16 @@ export function renderFetch(
             c.enqueue(shallowInfo(call.v2, line.stream.shallowInfo));
             c.enqueue(n.lines);
             if (!n.pack) return c.close();
+            sectioned = true;
             return;
           }
           if ("engine" in line) {
             max = engineMax(line.engine.sideband);
+            engined = true;
             return c.enqueue(await answer.bytes(line.engine.bytes));
           }
           pack = true;
+          expected = line.bytes ?? null;
         }
       },
       async cancel(reason) {
@@ -326,6 +416,10 @@ export interface ReceiveCall {
   head: ReceiveHead;
   max: number;
   quiet: boolean;
+  /** Pushed from a shallow clone. */
+  shallow: boolean;
+  /** The client asked for report-status, so a refusal can be answered in it. */
+  reports: boolean;
   /** The pack, or null when every command is a deletion. */
   pack: ReadableStream<Uint8Array> | null;
 }
@@ -370,6 +464,8 @@ export async function readReceive(
     },
     max: sidebandMax(false, caps),
     quiet: caps.includes("quiet"),
+    shallow: parsed.shallow.length > 0,
+    reports: caps.includes("report-status"),
     pack: deletesOnly ? (await body.cancel("no pack"), null) : body.rest(),
   };
 }
@@ -387,11 +483,22 @@ export class ListTooLong extends WireError {
   }
 }
 
-/** The capabilities after the NUL of a receive-pack request's first pkt-line; none when unreadable. */
+/**
+ * The capabilities after the NUL of a receive-pack request's first command, which a shallow clone's
+ * `shallow` lines come before; none when unreadable.
+ */
 function firstLineCapabilities(buf: Uint8Array): string[] {
-  const length = Number.parseInt(decoder.decode(buf.subarray(0, 4)), 16);
-  if (!Number.isInteger(length) || length < 4) return [];
-  const line = buf.subarray(4, Math.min(length, buf.length));
+  let at = 0;
+  let line;
+  do {
+    const length = Number.parseInt(
+      decoder.decode(buf.subarray(at, at + 4)),
+      16,
+    );
+    if (!Number.isInteger(length) || length < 4) return [];
+    line = buf.subarray(at + 4, Math.min(at + length, buf.length));
+    at += length;
+  } while (decoder.decode(line.subarray(0, 8)) === "shallow ");
   const nul = line.indexOf(0);
   if (nul < 0) return [];
   return decoder
@@ -411,12 +518,24 @@ function printable(s: string): string {
   return out;
 }
 
+/**
+ * Why the pack was refused, as git prints it after "remote unpack failed: ". From a shallow clone, a
+ * missing object is most likely history the clone doesn't have either: say how to get it.
+ */
+function unpackError(error: string, shallow: boolean): string {
+  return shallow && error.startsWith("missing object ")
+    ? `${error}: this clone is shallow, and the repository doesn't have the history below it. Run \`git fetch --unshallow\` against the repository you cloned, then push again`
+    : error;
+}
+
 /** /git/receive's answer (NDJSON) as the client reads it: progress on band 2, then report-status. */
 export function renderReceive(
   answer: Framed,
   call: {
     max: number;
     quiet: boolean;
+    /** Pushed from a shallow clone. */
+    shallow: boolean;
     /** The repository's page, `<origin>/<owner>/<name>`, as the client pushed to it: a report's link goes under it. */
     site: string;
   },
@@ -455,6 +574,9 @@ export function renderReceive(
         // line or drive the pusher's terminal.
         const messages = [
           ...(line.report.messages ?? []),
+          ...(line.report.links ?? []).map(
+            (l) => l.text + ": " + call.site + l.path,
+          ),
           ...(link === undefined
             ? []
             : [link.text + ": " + call.site + link.path]),
@@ -470,7 +592,9 @@ export function renderReceive(
         c.enqueue(
           reportStatus({
             unpack_error:
-              line.report.unpack === "ok" ? null : line.report.unpack,
+              line.report.unpack === "ok"
+                ? null
+                : unpackError(line.report.unpack, call.shallow),
             results: line.report.refs.map((r) => ({
               ref: r.ref,
               error: "error" in r ? r.error : null,
@@ -493,13 +617,29 @@ export function renderReceive(
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-/** A byte stream read a line, a count or a parse at a time, then handed on whole. */
+/** A body re-chunked for the hops that read it (GitDeps.slices), or as it arrives. */
+export type Slicer = (
+  body: ReadableStream<Uint8Array>,
+) => ReadableStream<Uint8Array>;
+
+/** A body read as it arrives. */
+export const AS_IT_ARRIVES: Slicer = (body) => body;
+
+/**
+ * A byte stream read a line, a count or a parse at a time, then handed on whole. Its lines are read
+ * as they arrive, so they pass at once; the rest (`read`) through `slices`, from the first byte
+ * after them (the Worker's 1 MiB slices, sliced.ts).
+ */
 export class Framed {
   private reader: ReadableStreamDefaultReader<Uint8Array>;
   private buf: Uint8Array = new Uint8Array(0);
   private ended = false;
+  private sliced = false;
 
-  constructor(stream: ReadableStream<Uint8Array>) {
+  constructor(
+    private readonly stream: ReadableStream<Uint8Array>,
+    private readonly slices: Slicer = AS_IT_ARRIVES,
+  ) {
     this.reader = stream.getReader();
   }
 
@@ -529,13 +669,15 @@ export class Framed {
         if (text === "") continue;
         const v: unknown = JSON.parse(text);
         if (!is(v))
-          throw new Error(
+          throw new MalformedAnswer(
             `repo answered an unexpected line: ${text.slice(0, 200)}`,
           );
         return v;
       }
       if (this.buf.length > MAX_LINE)
-        throw new Error(`repo answered a line over ${MAX_LINE} bytes`);
+        throw new MalformedAnswer(
+          `repo answered a line over ${MAX_LINE} bytes`,
+        );
       if (!(await this.more())) {
         if (this.buf.length === 0) return null;
         throw new Error("repo's answer ended inside a line");
@@ -555,13 +697,15 @@ export class Framed {
         }
         const v: unknown = JSON.parse(text);
         if (!is(v))
-          throw new Error(
+          throw new MalformedAnswer(
             `repo answered an unexpected line: ${text.slice(0, 200)}`,
           );
         return v;
       }
       if (this.buf.length > MAX_LINE)
-        throw new Error(`repo answered a line over ${MAX_LINE} bytes`);
+        throw new MalformedAnswer(
+          `repo answered a line over ${MAX_LINE} bytes`,
+        );
       if (!(await this.more())) {
         if (this.buf.length === 0) return null;
         throw new Error("repo's answer ended inside a line");
@@ -579,6 +723,11 @@ export class Framed {
   /** The next chunk of the rest, or null at the end. */
   async read(): Promise<Uint8Array | null> {
     if (this.buf.length > 0) return this.take(this.buf.length);
+    if (!this.sliced && !this.ended) {
+      this.sliced = true;
+      this.reader.releaseLock();
+      this.reader = this.slices(this.stream).getReader();
+    }
     return (await this.more()) ? this.take(this.buf.length) : null;
   }
 
@@ -673,7 +822,14 @@ export function isFetchLine(v: unknown): v is FetchLine {
   if ("refused" in v) return isRefused(v);
   if ("error" in v) return typeof v.error === "string";
   if ("progress" in v) return typeof v.progress === "string";
-  if ("pack" in v) return v.pack === true;
+  if ("pack" in v)
+    return (
+      v.pack === true &&
+      (v.bytes === undefined ||
+        (typeof v.bytes === "number" &&
+          Number.isSafeInteger(v.bytes) &&
+          v.bytes >= 0))
+    );
   if ("stream" in v) {
     const s = v.stream;
     return (
@@ -710,6 +866,15 @@ export function isReceiveLine(v: unknown): v is ReceiveLine {
         typeof r.link.text === "string" &&
         typeof r.link.path === "string" &&
         r.link.path.startsWith("/"))) &&
+    (r.links === undefined ||
+      (Array.isArray(r.links) &&
+        r.links.every(
+          (l) =>
+            isRecord(l) &&
+            typeof l.text === "string" &&
+            typeof l.path === "string" &&
+            l.path.startsWith("/"),
+        ))) &&
     (r.messages === undefined ||
       (Array.isArray(r.messages) &&
         r.messages.every((m) => typeof m === "string"))) &&

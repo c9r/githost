@@ -1,14 +1,18 @@
 // The Inbox Domain's typed client (backend-client): one function per route in inbox-routes.ts,
-// each one DO subrequest, but `GET /channel`, which api forwards as a WebSocket upgrade. The caller
+// each one DO subrequest. `GET /channel` is a WebSocket upgrade, held by waitForDelivery. The caller
 // passes the seal for the route (its purpose there, `aud: ["i<id>"]`), or the owner's.
 
-import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import {
+  pathSegment as seg,
+  queryString as query,
+  skipOf,
+} from "../client-url.ts";
 import {
   fetchDomain,
   formatAuthorization,
   type DomainResponse,
 } from "@githost/lib/domain-fetch";
-import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import { HttpError, fromHttpErrorResponse } from "@githost/lib/http-error";
 import type * as Stream from "./stream/stream.ts";
 import type * as Inbox from "./inbox.ts";
 import { objectName } from "./inbox.ts";
@@ -104,8 +108,11 @@ async function listInboxThreads(
           since: q.since,
           before: q.before,
           repoId: q.repoId,
+          place: q.place ?? null,
+          reason: q.reason ?? null,
           cursor: q.cursor,
           limit: q.limit,
+          skip: skipOf(q),
         }),
     )
   ).json<Inbox.ThreadsAnswer>();
@@ -168,19 +175,6 @@ async function markInboxSubjectsRead(
   await callInbox(access, ref, "POST", "/subjects/read", body);
 }
 
-// chain
-
-/** `PUT /chain` (auth `chain`): the agent's upward chain; the chain held after (newest wins). */
-async function putInboxChain(
-  access: Inbox.DomainAccess,
-  ref: Inbox.Ref,
-  body: Inbox.Chain,
-): Promise<Inbox.Chain> {
-  return (
-    await callInbox(access, ref, "PUT", "/chain", body)
-  ).json<Inbox.Chain>();
-}
-
 // slots and wake
 
 /** `POST /deliveries/take` (the owner): what's ready now, leased; no wait. */
@@ -191,6 +185,81 @@ async function takeInboxDeliveries(
   return (
     await callInbox(access, ref, "POST", "/deliveries/take")
   ).json<Inbox.TakeAnswer>();
+}
+
+/** The client's end of the channel, as far as it's used: Workers' WebSocket has it. */
+interface ChannelSocket {
+  accept(): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(
+    type: "message" | "close" | "error",
+    listener: (event: { readonly data?: unknown }) => void,
+  ): void;
+}
+
+const isChannelSocket = (v: unknown): v is ChannelSocket =>
+  typeof v === "object" &&
+  v !== null &&
+  "accept" in v &&
+  "close" in v &&
+  "addEventListener" in v;
+
+const isReady = (
+  v: unknown,
+): v is Extract<Inbox.ChannelFrame, { readonly kind: "ready" }> =>
+  typeof v === "object" &&
+  v !== null &&
+  "kind" in v &&
+  v.kind === "ready" &&
+  "delivery" in v;
+
+/** What the channel's hello says it holds back. */
+const withheldOf = (v: unknown): Inbox.Withheld =>
+  typeof v === "object" &&
+  v !== null &&
+  "withheld" in v &&
+  Array.isArray(v.withheld)
+    ? { withheld: v.withheld.filter((p) => typeof p === "string") }
+    : {};
+
+/**
+ * What's ready, or the first to be within `ms`: one subrequest, `GET /channel` (the owner). The
+ * Inbox sends what's ready as the channel opens, else when something settles, leased as a take's is,
+ * and hibernates meanwhile, so the wait is held here and not in the object. Null when `ms` pass, or
+ * the Inbox closes the channel (the agent's session went to sleep).
+ */
+async function waitForInboxDelivery(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  ms: number,
+): Promise<Inbox.TakeAnswer> {
+  const stub = access.InboxDomain.getByName(objectName(ref));
+  const response = await fetchDomain(stub, "https://inbox.local/channel", {
+    headers: { ...formatAuthorization(access.token), Upgrade: "websocket" },
+  });
+  const socket: unknown = Reflect.get(response, "webSocket");
+  if (!isChannelSocket(socket)) throw await fromHttpErrorResponse(response);
+  try {
+    return await new Promise<Inbox.TakeAnswer>((resolve) => {
+      let held: Inbox.Withheld = {};
+      const done = (delivery: Inbox.Taken | null): void => {
+        clearTimeout(timer);
+        resolve({ delivery, ...held });
+      };
+      const timer = setTimeout(() => done(null), ms);
+      socket.addEventListener("message", (event) => {
+        if (typeof event.data !== "string") return;
+        const frame: unknown = JSON.parse(event.data);
+        if (isReady(frame)) done(frame.delivery);
+        else held = { ...held, ...withheldOf(frame) };
+      });
+      socket.addEventListener("close", () => done(null));
+      socket.addEventListener("error", () => done(null));
+      socket.accept();
+    });
+  } finally {
+    socket.close(1000, "done");
+  }
 }
 
 /** `POST /deliveries/:deliveryId/ack` (the owner). Idempotent. */
@@ -229,7 +298,7 @@ async function listInboxWatches(
       access,
       ref,
       "GET",
-      "/watches" + query({ cursor: q.cursor, limit: q.limit }),
+      "/watches" + query({ cursor: q.cursor, limit: q.limit, skip: skipOf(q) }),
     )
   ).json<Inbox.WatchesAnswer>();
 }
@@ -320,9 +389,31 @@ async function listInboxMutes(
       access,
       ref,
       "GET",
-      "/mutes" + query({ cursor: q.cursor, limit: q.limit }),
+      "/mutes" + query({ cursor: q.cursor, limit: q.limit, skip: skipOf(q) }),
     )
   ).json<Inbox.MutesAnswer>();
+}
+
+/** `GET /mutes/:kind/:key` (the owner): one mute in force, or null when there's none. */
+async function getInboxMute(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  kind: Inbox.MuteKind,
+  key: string,
+): Promise<Inbox.Mute | null> {
+  try {
+    return (
+      await callInbox(
+        access,
+        ref,
+        "GET",
+        "/mutes/" + seg(kind) + "/" + seg(key),
+      )
+    ).json<Inbox.Mute>();
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 /** `PUT /mutes/:kind/:key` (the owner). */
@@ -424,13 +515,22 @@ async function inboxViewing(
   await callInbox(access, ref, "POST", "/viewing", body);
 }
 
-/** `GET /stats` (the owner). */
+/**
+ * `GET /stats?hours=` (the owner, or a site administrator on api's `notification-stats` seal):
+ * the last `hours` hours that counted anything; a week when not given.
+ */
 async function inboxStats(
   access: Inbox.DomainAccess,
   ref: Inbox.Ref,
+  hours?: number,
 ): Promise<Inbox.StatsAnswer> {
   return (
-    await callInbox(access, ref, "GET", "/stats")
+    await callInbox(
+      access,
+      ref,
+      "GET",
+      "/stats" + (hours === undefined ? "" : "?hours=" + String(hours)),
+    )
   ).json<Inbox.StatsAnswer>();
 }
 
@@ -445,6 +545,17 @@ async function messageInbox(
   ).json<Inbox.MessageAnswer>();
 }
 
+/** `GET /messages/:messageId` (its sender, or the owner): when it was sent, and when it was read. */
+async function messageStateInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  messageId: string,
+): Promise<Inbox.MessageState> {
+  return (
+    await callInbox(access, ref, "GET", "/messages/" + seg(messageId))
+  ).json<Inbox.MessageState>();
+}
+
 /** `POST /marks/:thing` (the owner): move a read marker, answering where it stood. */
 async function markInbox(
   access: Inbox.DomainAccess,
@@ -457,11 +568,44 @@ async function markInbox(
   ).json<Inbox.MarkAnswer>();
 }
 
+/** `PUT /retired` (auth `retire`): the agent is retired. Idempotent. */
+async function retireInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  body: Inbox.RetiredBody,
+): Promise<void> {
+  await callInbox(access, ref, "PUT", "/retired", body);
+}
+
+/** `POST /forwarded/deliveries` (repo `forward`): from a retired agent's Inbox. Idempotent by event. */
+async function forwardInboxDeliveries(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  body: Inbox.ForwardedDeliveries,
+): Promise<void> {
+  await callInbox(access, ref, "POST", "/forwarded/deliveries", body);
+}
+
+/** `POST /forwarded/message` (repo `forward`): 404 when the sender may not message this account. */
+async function forwardInboxMessage(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  body: Inbox.ForwardedMessage,
+): Promise<Inbox.MessageAnswer> {
+  return (
+    await callInbox(access, ref, "POST", "/forwarded/message", body)
+  ).json<Inbox.MessageAnswer>();
+}
+
 export {
+  retireInbox as retired,
+  forwardInboxDeliveries as forwardDeliveries,
+  forwardInboxMessage as forwardMessage,
   takeInboxDeliveries as take,
-  putInboxChain as putChain,
+  waitForInboxDelivery as waitForDelivery,
   markInbox as mark,
   messageInbox as message,
+  messageStateInbox as messageState,
   ackInboxDelivery as ack,
   countInboxUnread as count,
   createInbox as create,
@@ -471,6 +615,7 @@ export {
   deliverToInbox as deliver,
   feedInboxDecisions as feed,
   getInbox as get,
+  getInboxMute as getMute,
   getInboxThread as thread,
   inboxAsleep as asleep,
   inboxStats as stats,

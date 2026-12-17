@@ -16,7 +16,8 @@ use gix::bstr::ByteSlice;
 use serde_json::{Value, json};
 
 use super::api::{self, MAX_TREE, Out};
-use super::{Cfg, Res, ensure_packs, highlight, markdown};
+use super::readable::{self, Judge, Readable};
+use super::{Cfg, Res, View, by_range, highlight, markdown};
 
 /// Most commits one history request walks before returning a continuation.
 const MAX_SCAN: usize = 20_000;
@@ -30,7 +31,7 @@ const MAX_COUNT: usize = 100_000;
 const COMPARE_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 const COMPARE_COMMITS: usize = 300_000;
 /// Files larger than this come back without inline content (GitHub's contents API: 1 MB).
-const INLINE: u64 = 1 << 20;
+pub(crate) const INLINE: u64 = 1 << 20;
 /// Largest blob `object` returns (GitHub's git blobs API: 100 MB; past it, 403 `too_large`).
 /// The gateway streams the answer through, so this bounds the engine, not the Worker.
 pub(crate) const MAX_BLOB: u64 = 100 << 20;
@@ -52,7 +53,9 @@ pub fn valid_repo(name: &str) -> bool {
 }
 
 pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) -> Out {
-    match (|| -> Res<Out> {
+    // Whether the view was the visible packs alone, with hidden ones left out (`lazy`).
+    let narrowed = std::cell::Cell::new(false);
+    let run = |whole: bool| -> Res<Out> {
         let o: Value = serde_json::from_slice(body)?;
         let repo = o.get("repo").and_then(Value::as_str).unwrap_or("");
         if !valid_repo(repo) {
@@ -62,20 +65,31 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             None | Some(Value::Null) => vec![],
             Some(v) => serde_json::from_value(v.clone())?,
         };
+        let lazy: Vec<String> = match o.get("lazy") {
+            None | Some(Value::Null) => vec![],
+            Some(v) => serde_json::from_value(v.clone())?,
+        };
+        let view_of = || view_for(cfg, repo, action, &o, &packs, &lazy, whole, &narrowed);
         // Markdown text → sanitized HTML (release notes). The repository is read only to resolve
         // `shas` (commit id prefixes the caller found in the text, for autolinks).
         if action == "markdown" {
             let shas: Vec<&str> = o.get("shas").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).take(MAX_SHAS).collect();
             let mut commits = serde_json::Map::new();
             if !shas.is_empty() {
-                let _using = ensure_packs(cfg, repo, &packs)?;
-                let g = api::open(cfg, repo)?;
+                let view = view_of()?;
+                let g = api::open(view.dir())?;
+                // A commit no read by id may be given links nowhere, as one that isn't stored.
+                let judge = match Readable::of(&o)? {
+                    Some(r) => Some(Judge::of(cfg, repo, &view, &r)?),
+                    None => None,
+                };
                 for s in shas {
                     let full = (s.len() >= 7 && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
                         .then(|| g.rev_parse_single(s).ok())
                         .flatten()
                         .and_then(|id| id.object().ok())
                         .filter(|obj| obj.kind == gix::object::Kind::Commit)
+                        .filter(|obj| judge.as_ref().is_none_or(|j| j.holds(&obj.id)))
                         .map(|obj| Value::String(obj.id.to_string()));
                     commits.insert(s.to_string(), full.unwrap_or(Value::Null));
                 }
@@ -96,9 +110,29 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             }
             return Ok(Out::Json(200, out));
         }
-        let _using = ensure_packs(cfg, repo, &packs)?;
-        let g = api::open(cfg, repo)?;
+        // A file at a commit on a cold cache: its few objects read by range, nothing filled
+        // (by_range.rs). Every other read, and what that one leaves, fills. Cold is the visible
+        // packs not all here (the lazy ones are never filled for a read that doesn't need them);
+        // by range it reads every pack, lazy ones too, since a hidden one costs a few gets there.
+        if by_range::ACTIONS.contains(&action)
+            && !packs.iter().filter(|k| !lazy.contains(k)).all(|k| super::cached(cfg, repo, k))
+            && let Some(out) = by_range::read(cfg, repo, action, &o, &packs)?
+        {
+            return Ok(out);
+        }
+        let view = view_of()?;
+        // An id the caller named that nothing here reaches is answered as one never pushed
+        // (readable.rs), before any action reads it.
+        if let Some(r) = Readable::of(&o)?
+            && let Some(id) = Judge::of(cfg, repo, &view, &r)?.refused(&r.ids)
+        {
+            return Ok(Out::Json(404, json!({"error": readable::absent(id)})));
+        }
+        let g = api::open(view.dir())?;
         let o = &o;
+        if let Some(out) = at_another_kind(&g, action, o) {
+            return Ok(out);
+        }
         Ok(match action {
             "tree" => api::tree(&g, o)?,
             "blob" => api::blob(&g, o)?,
@@ -135,24 +169,136 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             // sends here, as every other code action (EngineDomain's /code).
             "tags" => Out::Json(200, super::tags::tags(&g, o)?),
             "dirs" => super::mirror::dirs(&g, o)?,
-            "mergeability" => api::mergeability(cfg, repo, g, o, max_objects)?,
-            // The one action that writes: only with the `write` EngineDomain passes on a push grant
+            // A new line comment's diff hunk, stored with it (Repo's pulls aspect).
+            "hunks" => api::hunks(&g, o)?,
+            // Repo's own writes (commits, a fork's sync) judged by the repository's push hooks.
+            "push-hooks" => api::push_hooks(&g, o)?,
+            "mergeability" => api::mergeability(g, o, max_objects)?,
+            // The actions that write (a merge, and git's objects made one at a time): only with the `write` EngineDomain passes on a push grant
             // (and on no read), and a key under it.
-            "merge" => {
+            "merge" | "make" => {
                 let write = o.get("write").and_then(Value::as_str);
                 let key = o.get("key").and_then(Value::as_str);
-                if write == Some(repo) && key.is_some_and(|k| super::valid_key(k, repo)) {
-                    api::merge(cfg, repo, g, o, max_objects)?
+                if write != Some(repo) || !key.is_some_and(|k| super::valid_key(k, repo)) {
+                    Out::Json(403, json!({"error": format!("a {action} writes only under a grant's own repository")}))
+                } else if action == "make" {
+                    api::refused_for_tokens(super::make::make(cfg, repo, &g, fence.as_ref(), lent_reach, o))?
                 } else {
-                    Out::Json(403, json!({"error": "a merge writes only under a grant's own repository"}))
+                    api::refused_for_tokens(api::merge(cfg, repo, g, o, max_objects))?
                 }
             }
+            // What a ref may be pointed at over the API (make.rs).
+            "reach" => super::make::reach(&g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
-    })() {
+    };
+    MISSED.set(false);
+    let first = run(false);
+    let missed = MISSED.replace(false);
+    let out = match first {
+        // The backstop: by the hidden packs' rule (nothing visible depends on one) this never runs.
+        // If it does, it's a bug to hear about, and the reader still gets an answer.
+        Err(e) if narrowed.get() => {
+            eprintln!("code {action}: failed on the visible packs alone ({e}); BUG: run again with the hidden ones");
+            run(true)
+        }
+        // A walk that read a miss as an answer (`missed`) answered over too few packs just the same.
+        Ok(_) if narrowed.get() && missed => {
+            eprintln!("code {action}: a walk missed an object in the visible packs alone: run again with the hidden ones");
+            run(true)
+        }
+        r => r,
+    };
+    match out {
         Ok(o) => o,
         Err(e) => Out::Json(500, json!({"error": e.to_string()})),
     }
+}
+
+thread_local! {
+    /// Set when a read on this thread took a failed object read for an answer (a commit walk's
+    /// error as "no merge base"), so `handle` runs a narrowed read again over every pack.
+    static MISSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `r`'s value, or None for an error, noted as a miss (MISSED) where an error can't be passed on.
+pub(crate) fn or_missed<T, E: std::fmt::Display>(what: &str, r: Result<T, E>) -> Option<T> {
+    r.inspect_err(|e| {
+        eprintln!("{what}: {e}");
+        MISSED.set(true);
+    })
+    .ok()
+}
+
+/// The view a code read runs on. `lazy` are the listed packs set apart as hidden (repo's
+/// `packsFor`): they hold only what no visible root reaches, and nothing visible ever comes to
+/// depend on one unmarked. So a read whose named objects are all in the other packs reads only
+/// those, and a cold engine never fills a hidden pack for it. A read that names an object they
+/// lack, or names objects by prefix (markdown's commit links: a prefix unique among the visible
+/// packs may not be among all), gets every pack, as do `whole` (the backstop) and every read when
+/// nothing is lazy. `narrowed` says the view left the lazy packs out.
+#[allow(clippy::too_many_arguments)]
+fn view_for(cfg: &Cfg, repo: &str, action: &str, o: &Value, packs: &[String], lazy: &[String], whole: bool, narrowed: &std::cell::Cell<bool>) -> Res<View> {
+    narrowed.set(false);
+    if lazy.is_empty() {
+        return View::of(cfg, repo, packs);
+    }
+    // `lazy` is a subset of `packs` (EngineDomain refuses one that isn't): `packs` is every pack.
+    let all = || View::of(cfg, repo, packs);
+    let prefixes = action == "markdown" && o.get("shas").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    if whole || prefixes {
+        return all();
+    }
+    let visible: Vec<String> = packs.iter().filter(|k| !lazy.contains(k)).cloned().collect();
+    let view = View::of(cfg, repo, &visible)?;
+    let g = api::open(view.dir())?;
+    let mut ids = Vec::new();
+    named_ids(o, &mut ids);
+    if let Some(id) = ids.iter().find(|id| !g.has_object(**id)) {
+        eprintln!("code {repo} {action}: named {id}, not in the visible packs: {} hidden filled", lazy.len());
+        drop(g);
+        drop(view);
+        return all();
+    }
+    narrowed.set(true);
+    Ok(view)
+}
+
+/// Every full object id a code body names, outside the fields that aren't the read's (its packs,
+/// grants and write key). Actions take ids whole (`ObjectId::from_hex`), never by prefix.
+fn named_ids(o: &Value, out: &mut Vec<ObjectId>) {
+    const NOT_READ: [&str; 6] = ["packs", "lazy", "egress_grants", "write", "key", "repo"];
+    match o {
+        Value::String(s) if s.len() == 40 => {
+            if let Ok(id) = ObjectId::from_hex(s.as_bytes()) {
+                out.push(id);
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|v| named_ids(v, out)),
+        Value::Object(m) => m.iter().filter(|(k, _)| !NOT_READ.contains(&k.as_str())).for_each(|(_, v)| named_ids(v, out)),
+        _ => {}
+    }
+}
+
+/// The reads whose `commit` names the commit they read at.
+const READS_AT_COMMIT: [&str; 11] = ["tree", "blob", "contents", "highlight", "readme", "blame", "archive", "tree-commits", "history", "log", "commit"];
+
+/// A read at a commit the caller named by an id that's some other object here (a ref given as a
+/// blob's, a tree's or a tag's id) is answered 404, as an id not here, never as the repository's
+/// fault (500). None of these reads peels a tag (find_commit doesn't), so a tag's id failed them
+/// already; `workflows`, which peels, isn't one of them. One header lookup; None when the read
+/// goes on.
+fn at_another_kind(g: &gix::Repository, action: &str, o: &Value) -> Option<Out> {
+    if !READS_AT_COMMIT.contains(&action) {
+        return None;
+    }
+    let id = ObjectId::from_hex(o.get("commit")?.as_str()?.as_bytes()).ok()?;
+    let kind = g.find_header(id).ok()?.kind();
+    // In the words of an id not here (Repo's code-missing.ts absent): naming the kind would say an
+    // object with that id is stored, which a read by id must never tell (readable.rs).
+    (kind != gix::object::Kind::Commit).then(|| {
+        Out::Json(404, json!({"error": format!("no object {id} in this repository: it was never pushed here, or it's gone")}))
+    })
 }
 
 /// Most branches one `branches` call reads (each one commit header); more are left out.
@@ -229,7 +375,9 @@ fn entry_at(commit: &gix::Commit<'_>, path: &str) -> Res<EntryId> {
 
 /// History, optionally limited to a path, newest first by commit time.
 ///
-/// `{start: [oid], path?, limit?, skip?, cursor?, maxScan?}` → `{commits, next, scanned}`.
+/// `{start: [oid], hide?: [oid], path?, limit?, skip?, cursor?, maxScan?}` → `{commits, next, scanned}`.
+/// With `hide`, only commits those don't reach: what moving a branch from one to the other brought.
+/// More of them than `maxScan` answers none, with `next` "" (no cursor goes on from it).
 /// With a path, a commit is listed if the path's entry differs from every parent's; when it
 /// matches some parent's (TREESAME), only that parent is followed (git's default history
 /// simplification). At most `maxScan` commits are walked per request; `next` is an opaque
@@ -247,13 +395,28 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
         Some(_) => return Ok(json!({"commits": [], "next": null, "scanned": 0})),
         None => api::oids(o, "start")?,
     };
+    // `hide`: only commits these don't reach, so a landing's own (old..new).
+    let inside: Option<HashSet<ObjectId>> = match o.get("hide") {
+        None | Some(Value::Null) => None,
+        Some(_) => {
+            let mut s = HashSet::new();
+            for info in g.rev_walk(start.iter().copied()).with_hidden(api::oids(o, "hide")?).all()? {
+                if s.len() >= max_scan {
+                    return Ok(json!({"commits": [], "next": "", "scanned": s.len(), "skipped": skip}));
+                }
+                s.insert(info?.id);
+            }
+            Some(s)
+        }
+    };
+    let walks = |id: &ObjectId| inside.as_ref().is_none_or(|s| s.contains(id));
     // Newest first; equal times leave in the order they were queued (git's commit_list_insert_by_date).
     let mut queue: BinaryHeap<(i64, Reverse<u64>, ObjectId)> = BinaryHeap::new();
     let mut seq = 0u64;
     let mut seen: HashSet<ObjectId> = HashSet::new();
     let mut entries: HashMap<ObjectId, EntryId> = HashMap::new();
     for id in start {
-        if seen.insert(id) {
+        if walks(&id) && seen.insert(id) {
             let c = g.find_commit(id)?;
             queue.push((commit_time(&c), Reverse(seq), id));
             seq += 1;
@@ -302,7 +465,7 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
         };
         for p in follow {
-            if seen.insert(p) {
+            if walks(&p) && seen.insert(p) {
                 let pc = g.find_commit(p)?;
                 queue.push((commit_time(&pc), Reverse(seq), p));
                 seq += 1;
@@ -580,53 +743,25 @@ fn patch_hl(patch: &str, old: Option<&[Value]>, new: Option<&[Value]>) -> Value 
     if out.iter().all(Value::is_null) { Value::Null } else { Value::Array(out) }
 }
 
-/// The changed files between two trees, sorted by path, at most MAX_FILES with patches, and with
-/// `hl` (see [`patch_hl`]) when `hl` is given. `{files, truncated, totalFiles}`.
-pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, mut hl: Option<&mut DiffHl>) -> Res<Value> {
-    use gix::object::tree::diff::ChangeDetached as C;
-    let old_tree = match old {
-        Some(id) => Some(g.find_tree(id)?),
-        None => None,
-    };
-    let new_tree = g.find_tree(new)?;
-    let mut changes: Vec<C> = g
-        .diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)?
-        .into_iter()
-        .filter(|c| !c.entry_mode().is_tree())
-        .collect();
-    changes.sort_by(|a, b| a.location().cmp(b.location()));
+/// The changed files between two trees, sorted by path: listed up to api::MAX_CHANGES, built for
+/// the first MAX_FILES through one api::Budget (patches and `hl` only for the files it shows
+/// inline; see api::budgeted). With `path`, only that file, through `Budget::one()` ("Load diff").
+/// `{files, truncated, totalFiles, totalCapped, additions, deletions, statsPartial}`: `totalFiles`
+/// counts the list (at least it, when `totalCapped`); the sums cover the files built, and
+/// `statsPartial` says they don't cover the whole change.
+pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, path: Option<&str>, mut hl: Option<&mut DiffHl>) -> Res<Value> {
+    let (changes, more) = api::tree_changes(g, old, new, api::MAX_CHANGES, "copied")?;
     let total = changes.len();
-    changes.truncate(MAX_FILES);
-    let mut files = Vec::with_capacity(changes.len());
-    let null = ObjectId::null(g.object_hash());
-    for c in changes {
-        // (path, old path, status, old blob, new blob)
-        let (path, from, status, (oid, omode), (nid, nmode)) = match c {
-            C::Addition { location, entry_mode, id, .. } => (location.to_string(), None, "added", (null, entry_mode), (id, entry_mode)),
-            C::Deletion { location, entry_mode, id, .. } => (location.to_string(), None, "deleted", (id, entry_mode), (null, entry_mode)),
-            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => {
-                (location.to_string(), None, "modified", (previous_id, previous_entry_mode), (id, entry_mode))
-            }
-            C::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, location, copy, .. } => (
-                location.to_string(),
-                Some(source_location.to_string()),
-                if copy { "copied" } else { "renamed" },
-                (source_id, source_entry_mode),
-                (id, entry_mode),
-            ),
-        };
-        let (od, nd) = (api::blob_data(g, &oid, omode), api::blob_data(g, &nid, nmode));
-        let mut v = api::file_diff(path.clone(), from.clone(), status, &od, &nd);
-        if let Some(h) = hl.as_deref_mut() {
-            h.annotate(&mut v, from.as_deref().unwrap_or(&path), &path, (&oid, &od), (&nid, &nd));
-        }
-        let changes = v["additions"].as_u64().unwrap_or(0) + v["deletions"].as_u64().unwrap_or(0);
-        // A deletion's sha is the removed blob's, as before.
-        v["sha"] = json!(if status == "deleted" { oid } else { nid }.to_string());
-        v["changes"] = json!(changes);
-        files.push(v);
-    }
-    Ok(json!({"files": files, "truncated": total > MAX_FILES, "totalFiles": total}))
+    let (picked, mut budget): (Vec<&api::Changed>, _) = match path {
+        Some(p) => (changes.iter().filter(|c| c.path == p).collect(), api::Budget::one()),
+        None => (changes.iter().take(MAX_FILES).collect(), api::Budget::page()),
+    };
+    let files: Vec<Value> = picked.into_iter().map(|c| api::budgeted(g, c, &mut budget, hl.as_deref_mut())).collect::<Res<_>>()?;
+    let (add, del) = sums(&Value::Array(files.clone()));
+    let unread = files.iter().any(|f| f["additions"].is_null());
+    let partial = more || unread || (path.is_none() && total > MAX_FILES);
+    Ok(json!({"files": files, "truncated": path.is_none() && total > MAX_FILES || more, "totalFiles": total, "totalCapped": more,
+        "additions": add, "deletions": del, "statsPartial": partial}))
 }
 
 /// `{oid, hl?}` → the commit (as `commits`) with `files` against its first parent (or the empty
@@ -641,12 +776,14 @@ fn commit(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     };
     let mut v = api::commit_json(&c)?;
     let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| DiffHl::new(cfg));
-    let f = changed_files(g, parent, c.tree_id()?.detach(), hl.as_mut())?;
-    let (add, del) = sums(&f["files"]);
-    v["stats"] = json!({"additions": add, "deletions": del, "total": add + del});
+    let f = changed_files(g, parent, c.tree_id()?.detach(), None, hl.as_mut())?;
+    // Over the files built (the budget's), `partial` when that isn't all of them.
+    let (add, del) = (f["additions"].as_u64().unwrap_or(0), f["deletions"].as_u64().unwrap_or(0));
+    v["stats"] = json!({"additions": add, "deletions": del, "total": add + del, "partial": f["statsPartial"]});
     v["files"] = f["files"].clone();
     v["filesTruncated"] = f["truncated"].clone();
     v["totalFiles"] = f["totalFiles"].clone();
+    v["totalFilesCapped"] = f["totalCapped"].clone();
     Ok(Out::Json(200, v))
 }
 
@@ -658,9 +795,10 @@ fn sums(files: &Value) -> (u64, u64) {
     })
 }
 
-/// `{base, head, page?, perPage?, files?}` → `{base, head, mergeBase, status, aheadBy, behindBy,
-/// totalCommits, commits (oldest first, one page), files, filesTruncated, totalFiles}`.
-/// `files` (default true) is computed on page 1 only, as GitHub does.
+/// `{base, head, page?, perPage?, files?, path?}` → `{base, head, mergeBase, status, aheadBy,
+/// behindBy, totalCommits, commits (oldest first, one page), files, filesTruncated, totalFiles,
+/// totalFilesCapped, stats}`. `files` (default true) is computed on page 1 only, as GitHub does,
+/// through one diff budget (see changed_files); `path` asks for that one file's diff.
 fn compare(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     compare_capped(cfg, g, o, COMPARE_TIME, COMPARE_COMMITS)
 }
@@ -675,12 +813,62 @@ pub(crate) fn merge_base(g: &gix::Repository, base: ObjectId, head: ObjectId) ->
 pub(crate) fn merge_base_capped(g: &gix::Repository, base: ObjectId, head: ObjectId, time: std::time::Duration, max_commits: usize) -> Result<Option<ObjectId>, Value> {
     let caps = Caps::new(g, time, max_commits);
     let mut graph = gix::revwalk::Graph::new(&caps, None);
-    let mb = gix::revision::plumbing::merge_base(base, &[head], &mut graph).ok().flatten().map(|b| *b.first());
+    let found = gix::revision::plumbing::merge_base(base, &[head], &mut graph);
     let advice = "Its base and head are too far apart to diff: merge or rebase the head onto a newer base.";
     match caps.timeout(&format!("finding the merge base of {base} and {head}"), advice) {
         Some(v) => Err(v),
-        None => Ok(mb),
+        // An error under the caps is an object the walk couldn't read, never "no common ancestor".
+        None => Ok(or_missed(&format!("the merge base of {base} and {head}"), found).flatten().map(|b| *b.first())),
     }
+}
+
+/// Whether one of `tips` reaches `id` (or is it), walking at most compare's caps; past one, `Err`
+/// holds the 422's body. They reach it exactly when it is its own merge base with them, as git's
+/// in_merge_bases_many: the walk stops at commits older than `id`.
+pub(crate) fn reached(g: &gix::Repository, id: ObjectId, tips: &[ObjectId]) -> Result<bool, Value> {
+    if tips.contains(&id) {
+        return Ok(true);
+    }
+    if tips.is_empty() {
+        return Ok(false);
+    }
+    let caps = Caps::new(g, COMPARE_TIME, COMPARE_COMMITS);
+    let mut graph = gix::revwalk::Graph::new(&caps, None);
+    let found = gix::revision::plumbing::merge_base(id, tips, &mut graph);
+    match caps.timeout(&format!("looking for {id} in the repository's history"), "Push it with git instead.") {
+        Some(v) => Err(v),
+        None => Ok(or_missed(&format!("looking for {id}"), found).flatten().map(|b| *b.first()) == Some(id)),
+    }
+}
+
+/// A tree's own entries as GitHub's git/trees body, URLs under `api`.
+pub(crate) fn shallow_tree(g: &gix::Repository, id: ObjectId, api: &str) -> Res<Vec<u8>> {
+    git_tree(g, id, false, api, MAX_TREE, MAX_TREE_BYTES)
+}
+
+/// The commits `head` has and `base` lacks, walking at most compare's caps and counting to
+/// MAX_COUNT. None past either: not known, rather than a number that's too small.
+pub(crate) fn commits_ahead(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Option<usize>> {
+    commits_ahead_capped(g, base, head, COMPARE_TIME, COMPARE_COMMITS)
+}
+
+fn commits_ahead_capped(g: &gix::Repository, base: ObjectId, head: ObjectId, time: std::time::Duration, max_commits: usize) -> Res<Option<usize>> {
+    if base == head {
+        return Ok(Some(0));
+    }
+    let caps = Caps::new(g, time, max_commits);
+    let walk = (|| -> Res<Option<usize>> {
+        let mut n = 0;
+        for info in gix::traverse::commit::Simple::new([head], &caps).hide([base])? {
+            info?;
+            if n >= MAX_COUNT {
+                return Ok(None);
+            }
+            n += 1;
+        }
+        Ok(Some(n))
+    })();
+    if caps.timeout("counting commits", "").is_some() { Ok(None) } else { walk }
 }
 
 fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Duration, max_commits: usize) -> Res<Out> {
@@ -696,7 +884,7 @@ fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Du
     let caps = Caps::new(g, time, max_commits);
     let walks = (|| -> Res<_> {
         let mut graph = gix::revwalk::Graph::new(&caps, None);
-        let mb = gix::revision::plumbing::merge_base(base, &[head], &mut graph).ok().flatten().map(|b| *b.first());
+        let mb = gix::revision::plumbing::merge_base(base, &[head], &mut graph)?.map(|b| *b.first());
         let walk = |from: ObjectId, hide: ObjectId| -> Res<(Vec<(i64, ObjectId)>, bool)> {
             let mut v = Vec::new();
             for info in gix::traverse::commit::Simple::new([from], &caps).hide([hide])? {
@@ -745,18 +933,21 @@ fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Du
         };
         // `hl` (default false): per-line highlighting tokens for the UI's diffs.
         let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| DiffHl::new(cfg));
-        let f = changed_files(g, from, hc.tree_id()?.detach(), hl.as_mut())?;
+        let path = o.get("path").and_then(Value::as_str);
+        let f = changed_files(g, from, hc.tree_id()?.detach(), path, hl.as_mut())?;
         v["files"] = f["files"].clone();
         v["filesTruncated"] = f["truncated"].clone();
         v["totalFiles"] = f["totalFiles"].clone();
+        v["totalFilesCapped"] = f["totalCapped"].clone();
+        v["stats"] = json!({"additions": f["additions"], "deletions": f["deletions"], "partial": f["statsPartial"]});
     }
     Ok(Out::Json(200, v))
 }
 
-fn entry_json(g: &gix::Repository, name: &str, path: &str, mode: gix::objs::tree::EntryMode, id: &gix::oid) -> Value {
-    let size = if mode.is_blob() || mode.is_link() { g.find_header(id).ok().map(|h| h.size()) } else { None };
-    json!({"name": name, "path": path, "type": api::kind_str(mode), "mode": api::mode_str(mode),
-        "oid": id.to_string(), "size": size})
+fn entry_json(g: &gix::Repository, name: &str, path: &str, mode: gix::objs::tree::EntryMode, id: &gix::oid) -> Res<Value> {
+    let size = if mode.is_blob() || mode.is_link() { Some(g.find_header(id)?.size()) } else { None };
+    Ok(json!({"name": name, "path": path, "type": api::kind_str(mode), "mode": api::mode_str(mode),
+        "oid": id.to_string(), "size": size}))
 }
 
 /// `{commit, path, limit?}` → one of
@@ -785,7 +976,7 @@ fn contents(g: &gix::Repository, o: &Value) -> Res<Out> {
         for e in decoded.entries.iter().take(limit) {
             let n = e.filename.to_str_lossy().into_owned();
             let p = if path.is_empty() { n.clone() } else { format!("{path}/{n}") };
-            entries.push(entry_json(g, &n, &p, e.mode, e.oid));
+            entries.push(entry_json(g, &n, &p, e.mode, e.oid)?);
         }
         let total = decoded.entries.len();
         return Ok(Out::Json(200, json!({"type": "dir", "name": name, "path": path, "oid": id.to_string(), "entries": entries,
@@ -808,10 +999,10 @@ fn contents(g: &gix::Repository, o: &Value) -> Res<Out> {
 }
 
 /// Paths one `blobs` call reads, at most; asking more is a 422.
-const MAX_BLOBS: usize = 100;
+pub(crate) const MAX_BLOBS: usize = 100;
 /// Bytes of one file `blobs` returns, and of all of them: a file past either comes back without text.
-const MAX_BLOB_TEXT: usize = 256 * 1024;
-const MAX_BLOBS_TEXT: usize = 4 << 20;
+pub(crate) const MAX_BLOB_TEXT: usize = 256 * 1024;
+pub(crate) const MAX_BLOBS_TEXT: usize = 4 << 20;
 
 /// `{commit, paths}` → `{files: [{path, oid, text} | {path, oid: null}]}`: each path's file at the
 /// commit, as text (lossy UTF-8), in the order asked; `oid: null` where there's no file. A file past
@@ -854,14 +1045,26 @@ const MAX_WORKFLOWS: usize = 100;
 const MAX_WORKFLOW_BYTES: usize = 512 * 1024;
 const MAX_WORKFLOWS_BYTES: usize = 4 << 20;
 
-/// `{commit}` → `{files: [{path, content}], truncated}`: `.github/workflows/*.yml|*.yaml` at the
-/// commit (not subdirectories), sorted, as text. A file past MAX_WORKFLOW_BYTES, or past the total,
-/// is left out and `truncated` set. A commit without the directory has none.
+/// Changed paths an answer to `workflows` lists, at most: past it they're not known.
+const MAX_CHANGED_PATHS: usize = 20_000;
+
+/// `{commit, since?, fork_point?, changes?}` → `{files: [{path, content}], truncated, head, changed}`:
+/// `.github/workflows/*.yml|*.yaml` at the commit (not subdirectories), sorted, as text. A file past
+/// MAX_WORKFLOW_BYTES, or past the total, is left out and `truncated` set. A commit without the
+/// directory has none.
+///
+/// `head` is the commit as GitHub's `github.event.head_commit` has it. `changed` is what the event
+/// changed, for `paths:` filters, and is read only when some file says `paths` or `changes` asks: from `since`, or
+/// with `fork_point` from where the commit left `since` (a pull request's), or from the first
+/// parent without `since`. It's null when no file asks, and when it can't be known (`since` isn't
+/// stored, or the change is past a cap), which passes every filter, as on GitHub.
 fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
     let id = api::oid(o, "commit")?;
-    let tree = g.find_object(id)?.peel_to_commit()?.tree()?;
+    let commit = g.find_object(id)?.peel_to_commit()?;
+    let tree = commit.tree()?;
     let mut files = Vec::new();
     let mut truncated = false;
+    let mut asks = o["changes"].as_bool() == Some(true);
     let entry = tree.lookup_entry_by_path(".github/workflows")?;
     if let Some(e) = entry.filter(|e| e.mode().is_tree()) {
         let dir = g.find_tree(e.object_id())?;
@@ -887,10 +1090,65 @@ fn workflows(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
             let b = g.find_object(oid)?;
             total += b.data.len();
+            asks = asks || memchr::memmem::find(&b.data, b"paths").is_some();
             files.push(json!({"path": format!(".github/workflows/{n}"), "content": String::from_utf8_lossy(&b.data)}));
         }
     }
-    Ok(json!({"files": files, "truncated": truncated}))
+    // `changed_of`: the commit whose change is counted, when it isn't the one the files are read at
+    // (pull_request_target reads the default branch's tip, and counts its pull's head).
+    let changed = match (asks, o["changed_of"].as_str()) {
+        (false, _) => None,
+        (true, None) => event_paths(g, &commit, o)?,
+        (true, Some(of)) => match commit_named(g, of)? {
+            Some(c) => event_paths(g, &c, o)?,
+            None => None,
+        },
+    };
+    Ok(json!({"files": files, "truncated": truncated, "head": head_commit(&commit)?, "changed": changed}))
+}
+
+/// A commit as GitHub's push event has it.
+fn head_commit(c: &gix::Commit<'_>) -> Res<Value> {
+    let d = c.decode()?;
+    let who = |s: gix::actor::SignatureRef<'_>| json!({"name": s.name.to_str_lossy(), "email": s.email.to_str_lossy()});
+    Ok(json!({
+        "id": c.id.to_string(),
+        "tree_id": d.tree().to_string(),
+        "message": d.message.to_str_lossy(),
+        "author": who(d.author()?),
+        "committer": who(d.committer()?),
+    }))
+}
+
+/// What `workflows` answers as `changed`.
+fn event_paths(g: &gix::Repository, c: &gix::Commit<'_>, o: &Value) -> Res<Option<Vec<String>>> {
+    let from = match o["since"].as_str() {
+        Some(s) => {
+            let Some(since) = commit_named(g, s)? else { return Ok(None) };
+            if o["fork_point"].as_bool() == Some(true) {
+                // Past compare's caps the change isn't known: None, as for a `since` not here.
+                match merge_base(g, since.id, c.id) {
+                    Ok(mb) => mb,
+                    Err(_) => return Ok(None),
+                }
+            } else {
+                Some(since.id)
+            }
+        }
+        None => c.parent_ids().next().map(gix::Id::detach),
+    };
+    let paths = super::owners::paths_between(g, from, c.id, MAX_CHANGED_PATHS)?;
+    Ok((paths.len() <= MAX_CHANGED_PATHS).then_some(paths))
+}
+
+/// The commit a request names by `hex`: None when it isn't a commit id here (the request named
+/// it, so a code read has checked it against its packs already); a failed read is an error.
+fn commit_named<'r>(g: &'r gix::Repository, hex: &str) -> Res<Option<gix::Commit<'r>>> {
+    let Ok(id) = ObjectId::from_hex(hex.as_bytes()) else { return Ok(None) };
+    match g.try_find_object(id)? {
+        Some(obj) if obj.kind == gix::objs::Kind::Commit => Ok(Some(obj.into_commit())),
+        _ => Ok(None),
+    }
 }
 
 /// Most bytes of entries a git/trees answer holds before it says `truncated` (GitHub's: 7 MB).
@@ -939,7 +1197,7 @@ fn git_tree(g: &gix::Repository, tree: ObjectId, recursive: bool, api: &str, max
             }
             let n = e.filename.to_str_lossy();
             let p = if dir.is_empty() { n.into_owned() } else { format!("{dir}/{n}") };
-            let size = if e.mode.is_blob() || e.mode.is_link() { g.find_header(e.oid).ok().map(|h| h.size()) } else { None };
+            let size = if e.mode.is_blob() || e.mode.is_link() { Some(g.find_header(e.oid)?.size()) } else { None };
             let j = tree_entry_json(api, &p, e.mode, e.oid, size);
             if bytes + j.len() + 1 > max_bytes {
                 truncated = true;
@@ -1086,7 +1344,7 @@ fn readme(g: &gix::Repository, o: &Value) -> Res<Out> {
             markdown::Target::Link => {
                 let is_dir = target.is_empty()
                     || url.ends_with('/')
-                    || root.clone().lookup_entry_by_path(&target).ok().flatten().is_some_and(|e| e.mode().is_tree());
+                    || or_missed(&format!("readme link {target}"), root.clone().lookup_entry_by_path(&target)).flatten().is_some_and(|e| e.mode().is_tree());
                 if is_dir { tree_t.as_ref()? } else { blob_t.as_ref()? }
             }
         };
@@ -1129,6 +1387,8 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     if ranges.iter().any(|&(a, b)| a == 0 || b < a) {
         return Ok(Out::Json(400, json!({"error": "ranges are 1-based and inclusive: [[start, end], ...]"})));
     }
+    // Before the cache: what was kept for a commit since removed isn't served.
+    let root = g.find_commit(commit)?.tree()?;
     let what = format!("{path}\0{ranges:?}");
     let file = cache_dir(cfg, repo, "blame").join(commit.to_string()).join(format!("{:016x}.json", fnv(what.as_bytes())));
     if let Ok(data) = std::fs::read(&file)
@@ -1141,7 +1401,6 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
         v["cached"] = json!(true);
         return Ok(Out::Json(200, v));
     }
-    let root = g.find_commit(commit)?.tree()?;
     let size = match root.lookup_entry_by_path(&path)? {
         Some(e) if e.mode().is_blob() => g.find_header(e.object_id())?.size(),
         _ => return Ok(api::not_found("file")),
@@ -1183,7 +1442,11 @@ fn blame(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Res<Out> {
     let mut v = json!({"commit": commit.to_string(), "path": path, "lines": lines, "ranges": hunks,
         "commits": commits, "stats": {"commitsTraversed": s.commits_traversed, "blobsDiffed": s.blobs_diffed,
         "ms": t.elapsed().as_millis() as u64}, "key": what});
-    write_atomic(&file, &serde_json::to_vec(&v)?).ok();
+    // Not kept when the walk missed an object: `handle` runs it again over every pack, and that
+    // answer is the one to keep.
+    if !MISSED.get() {
+        write_atomic(&file, &serde_json::to_vec(&v)?).ok();
+    }
     v.as_object_mut().map(|m| m.remove("key"));
     v["cached"] = json!(false);
     Ok(Out::Json(200, v))
@@ -1280,6 +1543,11 @@ impl gix::objs::Find for Caps {
             return Err(self.stop(Cap::Time));
         }
         let found = self.odb.try_find(id, buffer)?;
+        if found.is_none() {
+            // gix's commit graph takes a parent it can't find as no parent (a merge base walk
+            // answers "none" for it): noted, so a narrowed read runs again over every pack.
+            let _: Option<()> = or_missed("a walk", Err(format!("{id} not found")));
+        }
         if found.as_ref().is_some_and(|d| d.kind == gix::objs::Kind::Commit) {
             self.commits.set(self.commits.get() + 1);
             if self.commits.get() > self.max_commits {
@@ -1403,7 +1671,7 @@ impl<W> std::io::Seek for Forward<W> {
     }
 }
 
-fn base64(data: &[u8]) -> String {
+pub(crate) fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
     for ch in data.chunks(3) {
@@ -1416,6 +1684,35 @@ fn base64(data: &[u8]) -> String {
     s
 }
 
+/// Most documents one `markdown` call renders, and the most bytes of each (longer ones are cut).
+/// A pull request's page is its body, a page of 100 reviews and one of 100 review comments, each
+/// cut where it suggests a change (apps/gateway/src/bodies.ts): 512 leaves room for that.
+const MAX_DOCS: usize = 512;
+/// Most commit id prefixes one `markdown` call resolves.
+const MAX_SHAS: usize = 100;
+const MAX_DOC: usize = 128 * 1024;
+
+/// `{docs: [markdown]}` → `{html: [html]}`: each rendered as a README is (CommonMark plus GitHub's
+/// extensions, sanitized), relative links left as written. At most MAX_DOCS, each cut at MAX_DOC.
+fn markdown_docs(o: &Value, refs: Option<&markdown::Refs>) -> Value {
+    let html: Vec<String> = o
+        .get("docs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(MAX_DOCS)
+        .map(|d| {
+            let s = d.as_str().unwrap_or("");
+            let mut end = s.len().min(MAX_DOC);
+            while !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            markdown::render_with(&s[..end], &|_, _| None, refs)
+        })
+        .collect();
+    json!({ "html": html })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1425,9 +1722,7 @@ mod tests {
     const NOT_HERE: &[(&str, &str)] = &[
         ("search", "its own route, /repos/:r/search/:op (main.rs)"),
         ("suggest", "writes a commit: the same as merge"),
-        ("hunks", "no caller in the new system yet: the gateway's /repos/:r/ only"),
         ("tree-delta", "the mirror's, served by api::handle only"),
-        ("push-hooks", "receive-pack's, served by api::handle only"),
     ];
 
     /// A merge writes its pack only with the `write` EngineDomain passes on a push grant, for its
@@ -1574,6 +1869,74 @@ mod tests {
         assert_eq!(rows["y.txt"], logged_y.trim());
     }
 
+    /// `hide`: a landing's own commits, through a merge, without what the branch already had; and no
+    /// answer rather than a part of one when there are more than the walk's cap.
+    #[test]
+    fn history_hides_what_the_old_tip_reaches() {
+        let r = crate::merge::tests::Repo::new("history-hide");
+        r.commit("x.txt", "0", "base");
+        let old = r.commit("x.txt", "1", "main x");
+        r.git(&["checkout", "-q", "-b", "side", "HEAD~1"]);
+        r.commit("y.txt", "side", "side y");
+        let side_x = r.commit("x.txt", "1", "side x, the same");
+        let side_x2 = r.commit("x.txt", "2", "side x again");
+        r.git(&["checkout", "-q", "main"]);
+        // Both sides changed x.txt: the merge takes the side's.
+        r.git(&["merge", "-q", "--no-ff", "--no-edit", "-X", "theirs", "side"]);
+        let new = r.head();
+        let g = r.open();
+        let ask = |more: Value| {
+            let mut o = json!({"start": [new.to_string()], "path": "x.txt"});
+            o.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let v = history(&g, &o).unwrap();
+            let oids: Vec<String> = v["commits"].as_array().unwrap().iter().map(|c| c["oid"].as_str().unwrap().to_owned()).collect();
+            (oids, v["next"].clone())
+        };
+        let hide = json!([old.to_string()]);
+        let (got, next) = ask(json!({"hide": hide}));
+        assert_eq!((got, next), (vec![side_x2.to_string(), side_x.to_string()], Value::Null));
+        let (all, _) = ask(json!({}));
+        assert!(all.len() > 2, "{all:?}");
+        let (none, next) = ask(json!({"hide": hide, "maxScan": 2}));
+        assert_eq!((none.len(), next), (0, json!("")));
+    }
+
+    #[test]
+    fn workflows_answer_the_head_commit_and_what_changed_when_a_file_asks() {
+        let r = crate::merge::tests::Repo::new("workflows-changed");
+        r.commit(".github/workflows/ci.yml", "on: push\n", "plain");
+        let g = r.open();
+        let plain = workflows(&g, &json!({"commit": r.head().to_string()})).unwrap();
+        assert_eq!(plain["files"][0]["path"], ".github/workflows/ci.yml");
+        assert_eq!(plain["head"]["message"].as_str().unwrap().trim(), "plain");
+        assert_eq!(plain["head"]["id"], r.head().to_string());
+        assert!(plain["changed"].is_null(), "no file says paths, so nothing is compared");
+
+        let base = r.commit(".github/workflows/ci.yml", "on: {push: {paths: [src/**]}}\n", "asks");
+        r.git(&["checkout", "-q", "-b", "side"]);
+        let first = r.commit("src-a.txt", "a", "a");
+        r.commit("src-b.txt", "b", "b");
+        let side = r.head().to_string();
+        r.git(&["checkout", "-q", "main"]);
+        let moved = r.commit("other.txt", "o", "main moves");
+        let g = r.open();
+        let ask = |o: Value| workflows(&g, &o).unwrap()["changed"].clone();
+        // A push: from where the branch was, or from the parent when it's new.
+        assert_eq!(ask(json!({"commit": side, "since": base.to_string()})), json!(["src-a.txt", "src-b.txt"]));
+        assert_eq!(ask(json!({"commit": side, "since": first.to_string()})), json!(["src-b.txt"]));
+        assert_eq!(ask(json!({"commit": side})), json!(["src-b.txt"]));
+        // Read at one commit, counted at another: main's files, the side's change.
+        assert_eq!(ask(json!({"commit": moved.to_string(), "changed_of": side, "since": moved.to_string(), "fork_point": true})), json!(["src-a.txt", "src-b.txt"]));
+        // Asked for, whatever the files say.
+        assert_eq!(ask(json!({"commit": base.to_string(), "since": base.to_string(), "changes": true})), json!([]));
+        assert!(ask(json!({"commit": plain["head"]["id"], "since": base.to_string()})).is_null());
+        assert_eq!(ask(json!({"commit": plain["head"]["id"], "since": base.to_string(), "changes": true})), json!([".github/workflows/ci.yml"]));
+        // A pull request: what it changes, not what its base did since.
+        assert_eq!(ask(json!({"commit": side, "since": moved.to_string(), "fork_point": true})), json!(["src-a.txt", "src-b.txt"]));
+        // A base that isn't here: not known.
+        assert!(ask(json!({"commit": side, "since": "1".repeat(40)})).is_null());
+    }
+
     #[test]
     fn tree_commits_stops_at_its_cap_and_says_what_it_reached() {
         let r = crate::merge::tests::Repo::new("tree-commits-cap");
@@ -1617,6 +1980,27 @@ mod tests {
         let files = api::diff_trees(&g, Some(tree(a)), tree(b), Some(&mut spent)).unwrap();
         assert!(files[0].get("hl").is_none());
         let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_read_at_a_blobs_or_trees_id_is_a_commit_not_here() {
+        let r = crate::merge::tests::Repo::new("another-kind");
+        let c = r.commit("a.txt", "a\n", "one");
+        let g = r.open();
+        let tree = g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        let blob = g.find_tree(tree).unwrap().lookup_entry_by_path("a.txt").unwrap().unwrap().object_id();
+        let at = |action: &str, id: ObjectId| at_another_kind(&g, action, &json!({"commit": id.to_string(), "path": "a.txt"}));
+        let not_here = |id: ObjectId| format!("no object {id} in this repository: it was never pushed here, or it's gone");
+        for id in [blob, tree] {
+            for action in READS_AT_COMMIT {
+                let Some(Out::Json(404, v)) = at(action, id) else { panic!("{action} at {id}") };
+                assert_eq!(v["error"], not_here(id), "the words of an id not here, never its kind");
+            }
+        }
+        // A commit's id reads on; one not here is left to the read's own answer; other actions aren't asked.
+        assert!(at("blob", c).is_none());
+        assert!(at("blob", ObjectId::from_hex(&[b'7'; 40]).unwrap()).is_none());
+        assert!(at("object", blob).is_none());
     }
 
     #[test]
@@ -1722,11 +2106,57 @@ mod tests {
         let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((2, 2)), true, None).unwrap();
         assert_eq!(d.total, 6);
         assert_eq!(d.files.iter().map(|f| f["path"].as_str().unwrap()).collect::<Vec<_>>(), ["f2.txt", "f3.txt"]);
-        assert_eq!(d.stats, Some((11, 1)));
+        assert_eq!(d.stats, Some((11, 1, false)));
         // No page (perPage 0): no files built, the count and sums still there; past the end: none.
         let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((0, 0)), true, None).unwrap();
-        assert!(d.files.is_empty() && d.total == 6 && d.stats == Some((11, 1)));
+        assert!(d.files.is_empty() && d.total == 6 && d.stats == Some((11, 1, false)));
         assert!(api::diff_paged(&g, Some(tree(a)), tree(b), Some((10, 2)), false, None).unwrap().files.is_empty());
+    }
+
+    /// One diff budget for compare, commit and pull files: patches (and `hl`) for the first files
+    /// until it runs out, every file's header always, and why a patch is left out.
+    #[test]
+    fn diffs_inline_within_one_budget_and_say_why_not() {
+        let r = crate::merge::tests::Repo::new("diff-budget");
+        let a = r.commit("seed.rs", "fn seed() {}\n", "seed");
+        for i in 0..60 {
+            r.write(&format!("src/f{i:02}.rs"), &format!("fn f{i}() {{\n    let x = {i};\n}}\n"));
+        }
+        r.write("big.txt", &"line\n".repeat(600));
+        r.write("Cargo.lock", "# generated\nversion = 3\n");
+        r.write("bin.dat", "\0\x01\x02");
+        let b = r.commit("seed.rs", "fn seed() { 1 }\n", "sixty files and three left out");
+        let g = r.open();
+        let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        let cache = std::env::temp_dir().join(format!("githost-diff-budget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let mut hl = DiffHl { cache: cache.clone(), budget: HL_BUDGET };
+        let f = changed_files(&g, Some(tree(a)), tree(b), None, Some(&mut hl)).unwrap();
+        let files = f["files"].as_array().unwrap();
+        assert_eq!((files.len(), &f["totalFiles"], &f["truncated"]), (64, &json!(64), &json!(false)));
+        let why = |p: &str| files.iter().find(|x| x["path"] == p).unwrap()["omitted"].clone();
+        assert_eq!((why("big.txt"), why("Cargo.lock"), why("bin.dat")), (json!("large"), json!("generated"), json!("binary")));
+        // Counts for every file read, patches only inline: 50 files, then "budget".
+        assert!(files.iter().all(|x| x["additions"].is_u64() && x["lines"].is_u64()));
+        let inline = files.iter().filter(|x| x["omitted"].is_null()).count();
+        assert_eq!(inline, 50);
+        assert!(files.iter().filter(|x| x["omitted"] == "budget").all(|x| x["patch"].is_null() && x.get("hl").is_none()));
+        // Highlighting spends from the same budget: never more files highlighted than inline.
+        let highlighted = files.iter().filter(|x| x.get("hl").is_some()).count();
+        assert!(highlighted > 0 && highlighted <= inline, "{highlighted} highlighted of {inline} inline");
+        assert_eq!((f["additions"].as_u64(), f["statsPartial"].as_bool()), (Some(60 * 3 + 600 + 2 + 1), Some(false)), "a binary file counts no lines");
+        // One file on its own: the large one comes inline.
+        let one = changed_files(&g, Some(tree(a)), tree(b), Some("big.txt"), None).unwrap();
+        assert_eq!((one["files"].as_array().unwrap().len(), &one["files"][0]["omitted"]), (1, &Value::Null));
+        assert!(one["files"][0]["patch"].as_str().is_some_and(|p| p.lines().count() > 600));
+        let lock = changed_files(&g, Some(tree(a)), tree(b), Some("Cargo.lock"), None).unwrap();
+        assert!(lock["files"][0]["omitted"].is_null() && lock["files"][0]["patch"].is_string(), "asked for, a lockfile comes");
+        // The list stops at its cap and says so.
+        let (list, more) = api::tree_changes(&g, Some(tree(a)), tree(b), 10, "copied").unwrap();
+        assert_eq!((list.len(), more), (10, true));
+        let (list, more) = api::tree_changes(&g, Some(tree(a)), tree(b), 64, "copied").unwrap();
+        assert_eq!((list.len(), more), (64, false));
+        let _ = std::fs::remove_dir_all(&cache);
     }
 
     /// Blame under its caps: a line that never changed walks the whole history; with room the
@@ -1829,10 +2259,19 @@ mod tests {
         let pr = json!({"base": main.to_string(), "head": side.to_string()});
         let (status, v) = json(api::diff(&cfg, &g, &pr).unwrap());
         assert_eq!((status, v["mergeBase"].as_str()), (200, Some(main.to_string().as_str())), "{v}");
-        let (status, v) = json(api::diff_with(&cfg, &g, &pr, &|b, h| merge_base_capped(&g, b, h, long, 10)).unwrap());
+        // Any walk reads the merge, the side's five and main's tip. Past those it varies with the second
+        // each commit was made in, so the cap is below them.
+        let (status, v) = json(api::diff_with(&cfg, &g, &pr, &|b, h| merge_base_capped(&g, b, h, long, 5)).unwrap());
         assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
         assert!(v["error"].as_str().unwrap().starts_with(&format!("Timeout: finding the merge base of {main} and {side} took too long")), "{v}");
         assert_eq!(merge_base_capped(&g, main, side, std::time::Duration::ZERO, 1000).unwrap_err()["cap"], "time");
+        // A pull's commits: what its head has and its base lacks, or not known past a cap.
+        let ahead = compare_capped(&cfg, &g, &json!({"base": main.to_string(), "head": side.to_string(), "files": false}), long, 1000).unwrap();
+        let ahead = json(ahead).1["aheadBy"].as_u64().unwrap() as usize;
+        assert!(ahead > 0);
+        assert_eq!(commits_ahead_capped(&g, main, side, long, 1000).unwrap(), Some(ahead));
+        assert_eq!(commits_ahead_capped(&g, main, main, long, 1000).unwrap(), Some(0));
+        assert_eq!(commits_ahead_capped(&g, main, side, std::time::Duration::ZERO, 1000).unwrap(), None);
     }
 
     #[test]
@@ -1912,33 +2351,4 @@ mod tests {
         assert!(!valid_repo(""));
         assert!(!valid_repo("a/"));
     }
-}
-
-/// Most documents one `markdown` call renders, and the most bytes of each (longer ones are cut).
-/// A pull request's page is its body, a page of 100 reviews and one of 100 review comments, each
-/// cut where it suggests a change (apps/gateway/src/bodies.ts): 512 leaves room for that.
-const MAX_DOCS: usize = 512;
-/// Most commit id prefixes one `markdown` call resolves.
-const MAX_SHAS: usize = 100;
-const MAX_DOC: usize = 128 * 1024;
-
-/// `{docs: [markdown]}` → `{html: [html]}`: each rendered as a README is (CommonMark plus GitHub's
-/// extensions, sanitized), relative links left as written. At most MAX_DOCS, each cut at MAX_DOC.
-fn markdown_docs(o: &Value, refs: Option<&markdown::Refs>) -> Value {
-    let html: Vec<String> = o
-        .get("docs")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .take(MAX_DOCS)
-        .map(|d| {
-            let s = d.as_str().unwrap_or("");
-            let mut end = s.len().min(MAX_DOC);
-            while !s.is_char_boundary(end) {
-                end -= 1;
-            }
-            markdown::render_with(&s[..end], &|_, _| None, refs)
-        })
-        .collect();
-    json!({ "html": html })
 }

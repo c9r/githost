@@ -52,12 +52,12 @@ const PROTECTION_FIXTURES = {
     answer: {
       type: "forbidden",
       message:
-        "changing this repository's settings or branch protection needs the maintain role (you have read) (open a pull request or ask an admin for write access)",
+        "changing branch protection or rulesets needs the admin role (you have read) (open a pull request or ask an admin for write access)",
     },
     match: ["type"],
   } satisfies Fixture<null, Protection.Val[]>,
   aStrangerCantProtectABranch: {
-    name: "a stranger can't protect a branch: that's maintain's",
+    name: "a stranger can't protect a branch: that's an admin's",
     method: "PUT",
     route: "/protection/:pattern",
     path: "/protection/main",
@@ -68,7 +68,7 @@ const PROTECTION_FIXTURES = {
     answer: {
       type: "forbidden",
       message:
-        "changing this repository's settings or branch protection needs the maintain role (you have read) (open a pull request or ask an admin for write access)",
+        "changing branch protection or rulesets needs the admin role (you have read) (open a pull request or ask an admin for write access)",
     },
     match: ["type"],
   } satisfies Fixture<Protection.RuleWrite, Protection.Val>,
@@ -108,6 +108,30 @@ const PROTECTION_FIXTURES = {
     answer: [release],
     match: [],
   } satisfies Fixture<null, Protection.Val[]>,
+  aStrangerReadsTheRulesAsRulesets: {
+    name: "a stranger reads the rules of a public repository, as GitHub's rulesets show them, but not who may bypass them",
+    method: "GET",
+    route: "/rules",
+    path: "/rules?actors=1",
+    object: personRepo,
+    caller: { kind: "seal", as: "stranger" },
+    body: null,
+    status: 200,
+    answer: { rules: [release], actors: false },
+    match: ["actors"],
+  } satisfies Fixture<null, Protection.Rules>,
+  theOwnerReadsTheRulesWithActors: {
+    name: "the owner reads the rules, and may change them",
+    method: "GET",
+    route: "/rules",
+    path: "/rules?actors=1",
+    object: personRepo,
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: { rules: [release], actors: true },
+    match: ["actors"],
+  } satisfies Fixture<null, Protection.Rules>,
   unprotectingWhatIsntProtectedIsRefused: {
     name: "unprotecting a pattern that isn't protected is 404",
     method: "DELETE",

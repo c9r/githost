@@ -10,6 +10,7 @@ import * as AccountService from "./account/account-service.ts";
 import * as AgentsService from "./agents/agents-service.ts";
 import * as CredentialService from "./credential/credential-service.ts";
 import * as OAuthService from "./oauth/oauth-service.ts";
+import * as RateLimitService from "./ratelimit/ratelimit-service.ts";
 import { matchRoute, readCaller, requireAccepted } from "./route-guard.ts";
 import * as SignInService from "./signin/signin-service.ts";
 import { SERVICE_ROUTES } from "./routes.ts";
@@ -31,6 +32,8 @@ async function route(request: Request, env: Env): Promise<Response> {
   const signin: SignInService.SignInAccess = { env, caller, rid };
   const param = (name: string): string => params[name] ?? "";
   switch (route.method + " " + route.path) {
+    case "POST /service/rate/charge":
+      return await RateLimitService.postServiceCharge(env, request, caller);
     case "POST /service/credentials/verify":
       return await CredentialService.postServiceVerify(env, request, caller);
     case "GET /service/oauth/request":
@@ -63,8 +66,16 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await SignInService.postLink(signin, request);
     case "DELETE /service/signin/links/:login":
       return await SignInService.deleteLink(signin, param("login"));
+    case "POST /service/signin/accounts/:login/identities":
+      return await SignInService.postAccountIdentity(
+        signin,
+        param("login"),
+        request,
+      );
     case "GET /service/signin/identities":
       return await SignInService.getIdentities(signin);
+    case "GET /service/signin/accounts/:login/identities":
+      return await SignInService.getIdentitiesOf(signin, param("login"));
     case "DELETE /service/signin/identities/:provider/:subject":
       return await SignInService.deleteIdentity(
         signin,

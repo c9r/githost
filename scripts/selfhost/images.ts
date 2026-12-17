@@ -70,8 +70,16 @@ export function dockerfileInputs(dockerfile: string, context = root): string[] {
 const git = (args: string[], cwd = root): string =>
   execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 << 20 });
 
-/** `src-<24 hex>` for a Dockerfile at HEAD. Throws if an input isn't tracked by git. */
-export function imageTag(dockerfile: string, cwd = root): string {
+/**
+ * `src-<24 hex>` for a Dockerfile at HEAD, or one of its stages (`target`). Throws if an input isn't
+ * tracked by git. Without a target the hash is what it always was, so a Dockerfile's own image keeps
+ * its tag; a stage's folds its name in.
+ */
+export function imageTag(
+  dockerfile: string,
+  cwd = root,
+  target?: string,
+): string {
   const inputs = dockerfileInputs(dockerfile, cwd);
   const listing = git(["ls-tree", "-r", "HEAD", "--", ...inputs], cwd);
   for (const p of inputs) {
@@ -83,7 +91,8 @@ export function imageTag(dockerfile: string, cwd = root): string {
     if (!hit)
       throw new Error(`${dockerfile} copies ${p}, which isn't committed`);
   }
-  return `src-${createHash("sha256").update(`${dockerfile}\n${listing}`).digest("hex").slice(0, 24)}`;
+  const named = target === undefined ? dockerfile : `${dockerfile}#${target}`;
+  return `src-${createHash("sha256").update(`${named}\n${listing}`).digest("hex").slice(0, 24)}`;
 }
 
 /** Inputs with uncommitted changes: an image built from HEAD wouldn't match the working tree. */
@@ -142,12 +151,18 @@ export function registry(
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const [cmd, dockerfile = ""] = process.argv.slice(2);
+  const [cmd, dockerfile = "", target] = process.argv.slice(2);
   if (cmd !== "tag" || dockerfile === "") {
     console.error(
-      "usage: node scripts/selfhost/images.ts tag <dockerfile, relative to the repository root>",
+      "usage: node scripts/selfhost/images.ts tag <dockerfile, relative to the repository root> [stage]",
     );
     process.exit(2);
   }
-  console.log(imageTag(relative(root, join(root, dockerfile))));
+  console.log(
+    imageTag(
+      relative(root, join(root, dockerfile)),
+      root,
+      target === "" ? undefined : target,
+    ),
+  );
 }

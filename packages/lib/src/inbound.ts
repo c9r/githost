@@ -9,6 +9,8 @@
 // The producers' contract: repo's Inbox puts `WakeMessage` and `TookMessage` on `githost-wake`,
 // repo's RunnerQueue puts `SessionMovedMessage` on `githost-session-moved`, and repo's Tenant puts
 // `MemberLeftMessage` on `githost-member-left` and `UsageNoticeMessage` on `githost-usage-notice`.
+// repo's push hooks put `ModStartMessage` on `githost-mod-start`, and auth answers each on the
+// repository's `POST /push-hooks/start-answer`.
 // The validators
 // below are what auth's consumers accept, and repo's producer tests use them too.
 
@@ -17,9 +19,13 @@ const WAKE_QUEUE = "githost-wake";
 const SESSION_MOVED_QUEUE = "githost-session-moved";
 const MEMBER_LEFT_QUEUE = "githost-member-left";
 const USAGE_NOTICE_QUEUE = "githost-usage-notice";
+const MOD_START_QUEUE = "githost-mod-start";
+
+/** The most characters of a mod's first message to the agent it starts (hooks EFFECT_CAPS.startChars). */
+const MOD_START_CHARS = 4000;
 
 /** What a usage notice is about: the plan's CI minutes this period. */
-const USAGE_METRICS = ["ci"] as const;
+const USAGE_METRICS = ["ci", "storage"] as const;
 type InboundUsageMetric = (typeof USAGE_METRICS)[number];
 
 /** The most authors one wake names; the producer cuts to these, newest first. */
@@ -68,7 +74,13 @@ type InboundSessionState = (typeof SESSION_STATES)[number];
 
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
 interface InboundKeptWork {
+  /** The repository's folder, relative to the agent's. */
   readonly repo: string;
+  /**
+   * The repository on githost the work went to, `owner/name`, where the runner said; absent from
+   * moves made before it was carried.
+   */
+  readonly repository?: string | null | undefined;
   readonly ref: string | null;
   readonly sha: string | null;
   /** Not kept: nothing to keep, skipped, or failed; null when kept. */
@@ -93,6 +105,70 @@ interface InboundSessionMovedMessage {
   readonly nativeId: string | null;
   readonly workdir: string | null;
   readonly kept: readonly InboundKeptWork[] | null;
+  /**
+   * Asleep on its owner's Claude limit until then (ms, the limit's reset), with no why: githost holds
+   * its wakes until then, and wakes it then. Absent from a RunnerQueue older than it.
+   */
+  readonly until?: number | null | undefined;
+}
+
+/** Someone who answers for a mod's code: a person, or an agent (one with an owner). */
+interface InboundModStartPerson {
+  readonly id: number;
+  readonly kind: "user" | "agent";
+  /** Their login now, from the directory. */
+  readonly login: string;
+}
+
+/**
+ * Changing it: the guard checks only the fields it needs and ignores the rest, so a newer repo may add
+ * fields to this message while an older auth still reads it. Changing or removing one makes that auth
+ * refuse it (logged and acked, so the hook's run never hears): give the changed shape a new `kind`,
+ * which auth learns to read before repo sends it, or a new queue.
+ *
+ * A register.ts hook asked to start an agent (`$.start`), and the repository has checked what it can
+ * alone: the act was a writer's, and the hook is under its starts an hour. auth checks the rest at the
+ * agent and answers on the repository, once per `key`.
+ */
+interface InboundModStartMessage {
+  readonly kind: "mod-start";
+  /** `r<repoId>.<run>`: the same start however often it's sent; a repeat answers as the first did. */
+  readonly key: string;
+  readonly agentId: number;
+  /** Where the hook ran, the goal's and the answer's repository; `name` is owner/name. */
+  readonly repo: {
+    readonly repoId: number;
+    readonly tenantId: number;
+    readonly name: string;
+  };
+  /** The hook's run (push_hook_runs.seq) the answer is recorded on. */
+  readonly run: number;
+  /** The hook's name in register.ts. */
+  readonly hook: string;
+  /** Whoever landed register.ts, whom the hook acts for: they must be able to start the agent by hand. */
+  readonly lander: InboundModStartPerson;
+  /**
+   * Who chose the agent, when the event named it (`start: {assignee}` or `{reviewer}`): whoever
+   * assigned it or asked it to review. auth refuses an agent its own chain chose. Absent: the
+   * matcher named it.
+   */
+  readonly picker?: InboundModStartPerson;
+  /** An issue's number in `repo`, or none. */
+  readonly goal: number | null;
+  /** The hook's words (at most MOD_START_CHARS). */
+  readonly message: string;
+  /** What set it off, for the line githost writes above the message. */
+  readonly cause: {
+    readonly event: string;
+    readonly subject: { readonly type: string; readonly id: string };
+    readonly by: { readonly accountId: number; readonly login: string };
+    /** It came by git: a commit's author line can name anyone, so it was brought, not written. */
+    readonly brought: boolean;
+    /** It was about a pull request from a fork. Absent: it wasn't. */
+    readonly fork?: boolean;
+  };
+  /** The repository's clock when the hook ran. */
+  readonly at: number;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -110,6 +186,7 @@ function isKeptWork(v: unknown): v is InboundKeptWork {
   return (
     isRecord(v) &&
     typeof v["repo"] === "string" &&
+    (v["repository"] === undefined || isNullableString(v["repository"])) &&
     isNullableString(v["ref"]) &&
     isNullableString(v["sha"]) &&
     (v["result"] === null ||
@@ -162,8 +239,8 @@ function isMemberLeftMessage(v: unknown): v is InboundMemberLeftMessage {
 
 /**
  * A payer crossed `level` percent of its plan's `metric` in `period` ("YYYY-MM"): its Account tells
- * its people, once per metric, period and level (the Tenant sends each once; a resend is the same
- * notice, keyed by those three).
+ * its people: CI's once per period and level, storage's once per crossing (keyed by `at`). The
+ * Tenant sends each once, and a resend is the same notice.
  */
 interface InboundUsageNoticeMessage {
   readonly kind: "usage-notice";
@@ -171,10 +248,10 @@ interface InboundUsageNoticeMessage {
   readonly metric: InboundUsageMetric;
   readonly period: string;
   readonly level: 80 | 100;
-  /** What the period used and what the plan includes, in the metric's unit (CI: minutes). */
+  /** What the period used and what the plan includes, in the metric's unit (CI: minutes; storage: bytes). */
   readonly used: number;
   readonly included: number;
-  /** The plan's name, as the payer's limits carry it. */
+  /** The plan's label, as the payer's limits carry it. */
   readonly plan: string;
   readonly at: number;
 }
@@ -201,6 +278,46 @@ function isUsageNoticeMessage(v: unknown): v is InboundUsageNoticeMessage {
   );
 }
 
+const isPerson = (v: unknown): v is InboundModStartPerson =>
+  isRecord(v) &&
+  isId(v["id"]) &&
+  (v["kind"] === "user" || v["kind"] === "agent") &&
+  typeof v["login"] === "string";
+
+/** Is `v` a message auth's `githost-mod-start` consumer accepts? */
+function isModStartMessage(v: unknown): v is InboundModStartMessage {
+  if (!isRecord(v) || v["kind"] !== "mod-start") return false;
+  const { repo, cause } = v;
+  if (!isRecord(repo) || !isRecord(cause)) return false;
+  const { subject, by } = cause;
+  return (
+    typeof v["key"] === "string" &&
+    v["key"].length <= 100 &&
+    isId(v["agentId"]) &&
+    isId(repo["repoId"]) &&
+    isId(repo["tenantId"]) &&
+    typeof repo["name"] === "string" &&
+    isId(v["run"]) &&
+    typeof v["hook"] === "string" &&
+    v["hook"].length <= 200 &&
+    isPerson(v["lander"]) &&
+    (v["goal"] === null || isId(v["goal"])) &&
+    typeof v["message"] === "string" &&
+    v["message"].length <= MOD_START_CHARS &&
+    typeof cause["event"] === "string" &&
+    isRecord(subject) &&
+    typeof subject["type"] === "string" &&
+    typeof subject["id"] === "string" &&
+    isRecord(by) &&
+    isId(by["accountId"]) &&
+    typeof by["login"] === "string" &&
+    typeof cause["brought"] === "boolean" &&
+    (cause["fork"] === undefined || typeof cause["fork"] === "boolean") &&
+    (v["picker"] === undefined || isPerson(v["picker"])) &&
+    isTime(v["at"])
+  );
+}
+
 /** Is `v` a message auth's `githost-session-moved` consumer accepts? */
 function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
   return (
@@ -217,7 +334,10 @@ function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
     isNullableString(v["nativeId"]) &&
     isNullableString(v["workdir"]) &&
     (v["kept"] === null ||
-      (Array.isArray(v["kept"]) && v["kept"].every(isKeptWork)))
+      (Array.isArray(v["kept"]) && v["kept"].every(isKeptWork))) &&
+    (v["until"] === undefined ||
+      v["until"] === null ||
+      (typeof v["until"] === "number" && Number.isSafeInteger(v["until"])))
   );
 }
 
@@ -231,12 +351,16 @@ export type {
   InboundMemberLeftMessage as MemberLeftMessage,
   InboundUsageMetric as UsageMetric,
   InboundUsageNoticeMessage as UsageNoticeMessage,
+  InboundModStartMessage as ModStartMessage,
+  InboundModStartPerson as ModStartPerson,
 };
 export {
   WAKE_QUEUE,
   SESSION_MOVED_QUEUE,
   MEMBER_LEFT_QUEUE,
   USAGE_NOTICE_QUEUE,
+  MOD_START_QUEUE,
+  MOD_START_CHARS,
   USAGE_METRICS,
   WAKE_AUTHORS,
   SESSION_STATES,
@@ -244,4 +368,5 @@ export {
   isSessionMovedMessage,
   isMemberLeftMessage,
   isUsageNoticeMessage,
+  isModStartMessage,
 };

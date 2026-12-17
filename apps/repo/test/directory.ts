@@ -7,6 +7,7 @@ import {
 import f0001 from "../../../packages/directory/migrations/facts/0001-facts.sql";
 import f0002 from "../../../packages/directory/migrations/facts/0002-ranking.sql";
 import f0003 from "../../../packages/directory/migrations/facts/0003-column-vocab.sql";
+import f0004 from "../../../packages/directory/migrations/facts/0004-entry.sql";
 import m0001 from "../../../packages/directory/migrations/directory/0001-directory.sql";
 import m0002 from "../../../packages/directory/migrations/directory/0002-agents.sql";
 import m0003 from "../../../packages/directory/migrations/directory/0003-join-keys.sql";
@@ -14,9 +15,25 @@ import m0004 from "../../../packages/directory/migrations/directory/0004-deleted
 import m0005 from "../../../packages/directory/migrations/directory/0005-site-admins.sql";
 import m0006 from "../../../packages/directory/migrations/directory/0006-repo-counts.sql";
 import m0007 from "../../../packages/directory/migrations/directory/0007-agent-facts.sql";
+import m0008 from "../../../packages/directory/migrations/directory/0008-agent-reach.sql";
+import m0009 from "../../../packages/directory/migrations/directory/0009-agent-maker.sql";
+import m0010 from "../../../packages/directory/migrations/directory/0010-projects.sql";
+import m0011 from "../../../packages/directory/migrations/directory/0011-project-facts.sql";
 
 /** Every migration, in order (schema.ts DIRECTORY_MIGRATIONS), so tests see the schema D1 has. */
-const schema = [m0001, m0002, m0003, m0004, m0005, m0006, m0007].join(";\n");
+const schema = [
+  m0001,
+  m0002,
+  m0003,
+  m0004,
+  m0005,
+  m0006,
+  m0007,
+  m0008,
+  m0009,
+  m0010,
+  m0011,
+].join(";\n");
 
 let applied: Promise<void> | undefined;
 
@@ -75,7 +92,9 @@ async function applyFacts(db: D1Database): Promise<void> {
     .first();
   if (there !== null) return;
   await db.batch([
-    ...statements([f0001, f0002, f0003].join(";\n")).map((s) => db.prepare(s)),
+    ...statements([f0001, f0002, f0003, f0004].join(";\n")).map((s) =>
+      db.prepare(s),
+    ),
     db.prepare(
       "CREATE TABLE IF NOT EXISTS d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)",
     ),

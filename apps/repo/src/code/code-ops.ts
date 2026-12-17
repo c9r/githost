@@ -11,10 +11,13 @@ import type {
   CodeActions,
   CodeBranches,
   CodeCommit,
+  CodeContents,
   CodeEngineCommit,
+  CodeGitTree,
+  CodeTagObject,
   CodeProvenance,
+  CodeGranted,
   CodeRequest,
-  Granted,
   SearchCodeResult,
 } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
@@ -22,11 +25,15 @@ import { grantFor } from "../git/git-fetch.ts";
 import { cachedRead } from "./code-cache.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { lazyFor, readableFor } from "../packs/readable-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type { CodeFailed, RepoName } from "../packs/packs.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as SearchSql from "../search/search-sql.ts";
+import { absent, namedAbsent } from "./code-missing.ts";
+import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import type * as Engine from "../repo/engine-port.ts";
 import { matchesAny } from "../repo/patterns.ts";
@@ -77,7 +84,7 @@ async function codeGrant(
   forId: number | null,
   purpose: "code" | "push" = "code",
   pull: number | null = null,
-): Promise<Granted> {
+): Promise<CodeGranted> {
   // A read of a pull whose head is a fork's borrows the head's packs for this one grant (1 call).
   return grantWith(
     context,
@@ -87,20 +94,21 @@ async function codeGrant(
   );
 }
 
-/** codeGrant with a fork head's keys already lent: a merge asks the head once for all its calls. */
+/**
+ * codeGrant with a fork head's keys already lent: a merge asks the head once for all its calls.
+ * Every live pack is granted; the hidden ones are `lazy` (readable-ops lazyFor). A borrowed key is
+ * never lazy: a fork's hidden packs are its own repository's to judge, and the flag doesn't travel
+ * with a loan.
+ */
 async function grantWith(
   context: Repo.Context,
   forId: number | null,
   purpose: "code" | "push",
   borrowed: readonly string[],
-): Promise<Granted> {
-  return grantFor(
-    context,
-    purpose,
-    forId,
-    PacksSql.select(context.sql),
-    borrowed,
-  );
+): Promise<CodeGranted> {
+  const packs = PacksSql.select(context.sql);
+  const granted = await grantFor(context, purpose, forId, packs, borrowed);
+  return { ...granted, lazy: lazyFor(context, packs) };
 }
 
 /** HEAD's branch (RefsSql.selectHead). Undefined when there are no branches. */
@@ -108,19 +116,31 @@ function headRef(context: Repo.Context): string | undefined {
   return RefsSql.selectHead(context.sql, context.entity.defaultBranch);
 }
 
+/** `refs/pull/<n>/head`, GitHub's name for a pull request's head. */
+const PULL_HEAD = /^refs\/pull\/(\d+)\/head$/;
+
 /**
  * A ref name, short branch or tag name, or full commit id → the commit id (tags peeled), or
  * undefined if nothing matches. Abbreviated ids match only what a ref points at (no object lookup).
  */
 function resolveRef(
   sql: SqlStorage,
+  repoId: number,
   want: string,
-): { ref: string; oid: string } | undefined {
+): { ref: string; oid: string; byId?: true } | undefined {
   for (const name of [want, `refs/heads/${want}`, `refs/tags/${want}`]) {
     const r = RefsSql.select(sql, name);
     if (r !== undefined) return { ref: name, oid: r.peeled ?? r.oid };
   }
-  if (HEX40.test(want)) return { ref: want, oid: want };
+  // A pull request's head, as git fetch sees it here (git-sql's advertisement): one whose head is
+  // in this repository.
+  const pull = PULL_HEAD.exec(want);
+  if (pull !== null) {
+    const row = PullsSql.selectRow(sql, Number(pull[1]));
+    if (row !== undefined && row.headRepoId === repoId)
+      return { ref: want, oid: row.headOid };
+  }
+  if (HEX40.test(want)) return { ref: want, oid: want, byId: true };
   if (ABBREVIATED.test(want)) {
     const hits = RefsSql.targetsWithPrefix(sql, want.toLowerCase());
     const [oid] = hits;
@@ -129,15 +149,40 @@ function resolveRef(
   return undefined;
 }
 
-/** `ref` (absent or empty: HEAD's branch) → its commit; 404 for an empty repository or an unknown ref. */
+/**
+ * `ref` (absent, empty or `HEAD`: HEAD's branch, as git and GitHub read it) → its commit; 404 for
+ * an empty repository or an unknown ref.
+ */
 function resolve(
-  context: Repo.Context,
+  call: CodeCall,
   ref: string | undefined,
 ): { ref: string; oid: string } {
-  const named = ref !== undefined && ref !== "";
+  const { context } = call;
+  const named = ref !== undefined && ref !== "" && ref !== "HEAD";
   const want = named ? ref : headRef(context);
   if (want === undefined) return fail(404, "repository is empty");
-  return resolveRef(context.sql, want) ?? fail(404, `unknown ref ${want}`);
+  const r =
+    resolveRef(context.sql, context.entity.repoId, want) ??
+    fail(404, `unknown ref ${want}`);
+  if (r.byId === true) byId(call, r.oid);
+  return { ref: r.ref, oid: r.oid };
+}
+
+/**
+ * The caller named `oid` by its id: the engine answers its read as if it had never been pushed
+ * unless something in the repository reaches it (ReadableOps.readableFor).
+ */
+function byId(call: CodeCall, oid: string): void {
+  call.named?.add(oid);
+}
+
+/** `params` with the check for the ids `call` named, when any needs one. */
+function checked(call: CodeCall, params: Engine.Params): Engine.Params {
+  const readable =
+    call.named === undefined
+      ? undefined
+      : readableFor(call.context, call.named);
+  return readable === undefined ? params : { ...params, readable };
 }
 
 // --- Params, as JSON: a wrong type is the caller's 400 ---
@@ -253,12 +298,15 @@ function provenanceOf(
   };
 }
 
-/** The engine's commit on the /code path: `tree` and `sessions` dropped, who pushed it joined. */
+/**
+ * The engine's commit on the /code path: `sessions` dropped, who pushed it joined. Its `tree` is
+ * kept (REST's commit.tree, in a list as on one commit).
+ */
 function joinCommit<T extends CodeEngineCommit>(
   c: T,
   rows: ReadonlyMap<string, ProvenanceSql.CommitPush>,
-): Omit<T, "tree" | "sessions"> & CodeCommit {
-  const { tree: _tree, sessions, ...rest } = c;
+): Omit<T, "sessions"> & CodeCommit {
+  const { sessions, ...rest } = c;
   const row = rows.get(c.oid);
   return {
     ...rest,
@@ -274,7 +322,7 @@ function joinCommit<T extends CodeEngineCommit>(
 function joinCommits<T extends CodeEngineCommit>(
   call: CodeCall,
   commits: readonly T[],
-): (Omit<T, "tree" | "sessions"> & CodeCommit)[] {
+): (Omit<T, "sessions"> & CodeCommit)[] {
   const rows = ProvenanceSql.selectCommitPushes(
     call.context.sql,
     commits.slice(0, MAX_JOIN).map((c) => c.oid),
@@ -321,6 +369,11 @@ interface CodeCall {
   readonly repo: RepoName;
   /** The pull request the read is for, when its head may be a fork's (its grant borrows it). */
   readonly pull: number | null;
+  /**
+   * The ids the caller named rather than refs (byId), checked before the engine reads them
+   * (checked). Each read's own: readAction and planStream start it.
+   */
+  readonly named?: Set<string>;
 }
 
 /** The engine's JSON for `action` under a fresh code grant; its refusal is the action's failure. */
@@ -330,6 +383,9 @@ async function engine<T>(
   params: Engine.Params,
 ): Promise<T> {
   const { context } = call;
+  // The check for the ids the caller named is a param too, so an answer kept from before a scan
+  // found one unreachable, or before a pack holding it was listed, is never the one given after.
+  params = checked(call, params);
   // The engine's answer is a function of its params (oids, never refs), so it's kept by them: a
   // hot read reaches the engine once a day, or after a repack drops packs (code-cache.ts).
   const answer = await cachedRead<T>(
@@ -366,14 +422,21 @@ class EngineFail extends Error {
 
 /** One JSON action: its answer, or its failure (an engine refusal or the Repo DO's own). */
 async function readAction(
-  call: CodeCall,
+  read: CodeCall,
   action: ReadAction,
   params: Params,
 ): Promise<CodeRead> {
+  const call: CodeCall = { ...read, named: new Set() };
   try {
     return { ok: true, value: await answerOf(call, action, params) };
   } catch (error) {
-    const failed = failureOf(error);
+    const id =
+      error instanceof HttpError && error.status === 502
+        ? namedAbsent(error.message, params)
+        : undefined;
+    const failed = failureOf(
+      id === undefined ? error : new CodeFail(404, absent(id)),
+    );
     if (failed === undefined) throw error;
     return failed;
   }
@@ -397,6 +460,14 @@ async function answerOf(
   p: Params,
 ): Promise<CodeActions[ReadAction]["answer"]> {
   switch (action) {
+    case "blobs":
+      return blobs(call, p);
+    case "contents":
+      return contents(call, p);
+    case "gitTree":
+      return gitTree(call, p);
+    case "gitTag":
+      return gitTag(call, p);
     case "tree":
       return tree(call, p);
     case "treeCommits":
@@ -425,10 +496,24 @@ async function answerOf(
       return tags(call, p);
     case "search":
       return search(call, p);
+    case "searchCommits":
+      return searchCommits(call, p);
+    case "searchIndex":
+      return searchIndex(call);
   }
 }
 
 type Answer<A extends keyof CodeActions> = Promise<CodeActions[A]["answer"]>;
+
+/**
+ * Whether a search's `fork: "only"` leaves this repository out: it isn't a fork. Asked once the
+ * caller is known to read it, so the answer tells nobody else.
+ */
+function leftOut(call: CodeCall, p: Params): boolean {
+  const fork = optString(p, "fork");
+  if (fork !== undefined && fork !== "only") return fail(422, "fork is only");
+  return fork === "only" && call.context.entity.parentId === null;
+}
 
 /** As GitHub: only the first 1,000 results of a search are served. */
 const SEARCH_MAX_RESULTS = 1000;
@@ -457,6 +542,14 @@ async function search(call: CodeCall, p: Params): Answer<"search"> {
       422,
       `only the first ${String(SEARCH_MAX_RESULTS)} search results are available`,
     );
+  if (leftOut(call, p))
+    return {
+      total_count: 0,
+      incomplete_results: false,
+      items: [],
+      indexed: null,
+      behind: false,
+    };
   const { context } = call;
   const { manifest, behind } = context.storage.transactionSync(() =>
     SearchOps.ask(context, Date.now()),
@@ -487,8 +580,61 @@ async function search(call: CodeCall, p: Params): Answer<"search"> {
   };
 }
 
+/** What the code index holds: the Repo's own manifest (search/search-sql.ts), no engine call. */
+function searchIndex(call: CodeCall): Answer<"searchIndex"> {
+  const m = SearchSql.selectStatus(call.context.sql);
+  return Promise.resolve({
+    indexed: m.indexed,
+    updatedAt: m.updatedAt,
+    segments: m.segments.length,
+    documents: m.segments.reduce((n, x) => n + x.docs, 0),
+    bytes: m.segments.reduce((n, x) => n + x.bytes, 0),
+    stats: m.stats,
+  });
+}
+
+/** Commit search over the Repo's own index of HEAD's branch's history (search/commits-ops.ts). */
+function searchCommits(call: CodeCall, p: Params): Answer<"searchCommits"> {
+  const q = needString(p, "q").trim();
+  if (q === "") return fail(422, "a search needs words or qualifiers");
+  if (q.length > SEARCH_MAX_QUERY)
+    return fail(
+      422,
+      `a search is at most ${String(SEARCH_MAX_QUERY)} characters`,
+    );
+  const sort = optString(p, "sort");
+  if (sort !== undefined && sort !== "author-date" && sort !== "committer-date")
+    return fail(422, "sort is author-date or committer-date");
+  const order = optString(p, "order");
+  if (order !== undefined && order !== "asc" && order !== "desc")
+    return fail(422, "order is asc or desc");
+  if (leftOut(call, p))
+    return Promise.resolve({
+      total_count: 0,
+      incomplete_results: false,
+      items: [],
+      indexed: null,
+    });
+  const { context } = call;
+  const found = context.storage.transactionSync(() =>
+    CommitsOps.search(
+      context,
+      {
+        q,
+        ...(sort === undefined ? {} : { sort }),
+        ...(order === undefined ? {} : { order }),
+        page: intParam(p, "page", 1, Number.MAX_SAFE_INTEGER),
+        per_page: intParam(p, "per_page", SEARCH_PER_PAGE, SEARCH_MAX_PER_PAGE),
+      },
+      Date.now(),
+    ),
+  );
+  if ("invalid" in found) return fail(422, found.invalid);
+  return Promise.resolve(found);
+}
+
 async function tree(call: CodeCall, p: Params): Answer<"tree"> {
-  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const { ref, oid } = resolve(call, optString(p, "ref"));
   // At most `limit` entries (default and most TREE_MAX); past it `truncated` (#103).
   const t = await engine<Omit<CodeActions["tree"]["answer"], "ref">>(
     call,
@@ -521,7 +667,7 @@ function namesParam(p: Params): string[] | undefined {
  * with who pushed them. Names the walk didn't reach are absent (`complete` false), never guessed.
  */
 async function treeCommits(call: CodeCall, p: Params): Answer<"treeCommits"> {
-  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const { ref, oid } = resolve(call, optString(p, "ref"));
   const names = namesParam(p);
   const t = await engine<{
     entries: Record<string, string>;
@@ -551,7 +697,7 @@ async function log(call: CodeCall, p: Params): Answer<"log"> {
   const ref = optString(p, "ref");
   if ((ref === undefined || ref === "") && headRef(call.context) === undefined)
     return [];
-  const { oid } = resolve(call.context, ref);
+  const { oid } = resolve(call, ref);
   const commits = await engine<CodeEngineCommit[]>(call, "log", {
     start: [oid],
     limit: intParam(p, "limit", 50, 500),
@@ -565,8 +711,10 @@ async function history(call: CodeCall, p: Params): Answer<"history"> {
   const ref = optString(p, "ref");
   if ((ref === undefined || ref === "") && headRef(call.context) === undefined)
     return { commits: [], next: null, scanned: 0 };
-  const { oid } = resolve(call.context, ref);
+  const { oid } = resolve(call, ref);
   const cursor = optString(p, "cursor");
+  // The walk's frontier, as the last page gave it back: commits the caller names.
+  for (const c of cursor?.split(",") ?? []) if (c !== "") byId(call, c);
   const h = await engine<
     Omit<CodeActions["history"]["answer"], "commits"> & {
       commits: CodeEngineCommit[];
@@ -581,9 +729,57 @@ async function history(call: CodeCall, p: Params): Answer<"history"> {
 }
 
 /** A commit against its first parent; `hl` adds highlighting tokens to its files. */
-async function commit(call: CodeCall, p: Params): Answer<"commit"> {
+/**
+ * `call` for a read of commit `oid` that anyone may name: it keeps its pull, and so borrows a fork
+ * head's packs, only for a commit that pull brings, among the first PULL_COMMITS its Commits tab
+ * lists. Any other reads this repository alone, so naming a pull opens no more of a private fork
+ * than its author offered. A head that lends nothing now leaves this repository too: a merged
+ * pull's commits are here. 1 engine read, for a fork's pull alone.
+ */
+async function borrowingFor(call: CodeCall, oid: string): Promise<CodeCall> {
+  if (call.pull === null) return call;
+  const { sql, entity } = call.context;
+  const here = { ...call, pull: null };
+  const row = PullsSql.selectRow(sql, call.pull);
+  if (row === undefined || row.headRepoId === entity.repoId) return here;
+  const sides = pullSides(call);
+  try {
+    // The pull's own sides, which the caller doesn't name: kept for every commit asked about.
+    const sideOnly: CodeCall = {
+      context: call.context,
+      forId: call.forId,
+      repo: call.repo,
+      pull: call.pull,
+    };
+    const brought = await engine<{ commits: CodeEngineCommit[] }>(
+      sideOnly,
+      "compare",
+      {
+        base: sides.base.oid,
+        head: sides.head.oid,
+        page: 1,
+        perPage: PULL_COMMITS,
+        files: false,
+        hl: false,
+      },
+    );
+    if (!brought.commits.some((c) => c.oid === oid)) return here;
+    // The pull's own commit, from its fork: no set of this repository's vouches for it.
+    call.named?.delete(oid);
+    return call;
+  } catch (error) {
+    const refused =
+      error instanceof EngineFail ||
+      (error instanceof HttpError && error.status === 422);
+    if (!refused) throw error;
+    return here;
+  }
+}
+
+async function commit(asked: CodeCall, p: Params): Answer<"commit"> {
   // A branch or tag name too (REST's /commits/:ref), resolved here as every other read's.
-  const { oid } = resolve(call.context, needString(p, "oid"));
+  const { oid } = resolve(asked, needString(p, "oid"));
+  const call = await borrowingFor(asked, oid);
   const c = await engine<
     Omit<CodeActions["commit"]["answer"], "pushedBy" | "provenance"> &
       CodeEngineCommit
@@ -603,7 +799,8 @@ const PULL_PER_PAGE = 30;
 /**
  * The pull request `call` names, as its files, commits and text compare it: its head, and its base
  * branch's tip while it's open (the recorded base once it's merged or closed, as GitHub shows a
- * closed pull's diff). 404 when there's no such pull request.
+ * closed pull's diff). 404 when there's no such pull request; 410 once a removal let go of its
+ * commits.
  */
 function pullSides(call: CodeCall): {
   readonly base: { readonly ref: string; readonly oid: string };
@@ -613,6 +810,12 @@ function pullSides(call: CodeCall): {
   const n = call.pull ?? fail(400, "pull is required");
   const row = PullsSql.selectRow(sql, n);
   if (row === undefined) return fail(404, "pull request not found");
+  // Its commits went with a commit removed for good (packs/removal-ops.ts): nothing to compare.
+  if (PullsSql.isLetGo(sql, n))
+    return fail(
+      410,
+      "this pull request's commits were removed from the repository for good, so its changes can't be shown",
+    );
   const open =
     row.mergedAt === null && IssuesSql.selectRow(sql, n)?.state === "open";
   const baseRef = "refs/heads/" + row.baseRef;
@@ -678,9 +881,10 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
       truncated: cmp.totalCommits > PULL_COMMITS,
     };
   }
-  const base = resolve(call.context, needString(p, "base"));
-  const head = resolve(call.context, needString(p, "head"));
+  const base = resolve(call, needString(p, "base"));
+  const head = resolve(call, needString(p, "head"));
   const files = p.files;
+  const path = optString(p, "path");
   const cmp = await engine<
     Omit<
       CodeActions["compare"]["answer"],
@@ -698,6 +902,8 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
     ...(files !== undefined && files !== null
       ? { files: optBool(p, "files") }
       : {}),
+    // path: that one file's diff, under the one-file budget (a page's "Load diff").
+    ...(path !== undefined ? { path } : {}),
   });
   return {
     ...cmp,
@@ -733,10 +939,9 @@ async function diff(call: CodeCall, p: Params): Answer<"diff"> {
       truncated: out.totalFiles > PULL_FILES,
     };
   }
-  const head = resolve(call.context, needString(p, "head"));
+  const head = resolve(call, needString(p, "head"));
   const baseName = optString(p, "base");
-  const base =
-    baseName === undefined ? undefined : resolve(call.context, baseName);
+  const base = baseName === undefined ? undefined : resolve(call, baseName);
   return await engine<CodeActions["diff"]["answer"]>(call, "diff", {
     head: head.oid,
     ...(base === undefined ? {} : { base: base.oid }),
@@ -749,7 +954,7 @@ async function diff(call: CodeCall, p: Params): Answer<"diff"> {
 }
 
 async function blame(call: CodeCall, p: Params): Answer<"blame"> {
-  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const { ref, oid } = resolve(call, optString(p, "ref"));
   const path = optString(p, "path") ?? "";
   if (path === "") return fail(400, "path is required");
   const out = await engine<
@@ -770,7 +975,7 @@ async function blame(call: CodeCall, p: Params): Answer<"blame"> {
 }
 
 async function highlight(call: CodeCall, p: Params): Answer<"highlight"> {
-  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const { ref, oid } = resolve(call, optString(p, "ref"));
   const path = optString(p, "path") ?? "";
   const h = await engine<
     Omit<CodeActions["highlight"]["answer"], "ref" | "commit">
@@ -778,8 +983,82 @@ async function highlight(call: CodeCall, p: Params): Answer<"highlight"> {
   return { ref, commit: oid, ...h };
 }
 
+/**
+ * Most entries `contents` lists of a directory: GitHub's documented limit for the contents API.
+ * Each is about 880 bytes of REST's JSON with its URLs; past it the answer says `truncated`.
+ */
+const CONTENTS_DIR_MAX = 1000;
+
+/** What `path` holds at `ref`: a directory's first CONTENTS_DIR_MAX entries, a file, a submodule. */
+/** The most paths one `blobs` read asks for: the engine's MAX_BLOBS (code.rs). */
+const MAX_BLOB_PATHS = 100;
+
+/**
+ * Several files' text at a ref (`commit`), in one engine call (code.rs blobs): each path's blob id (null: no
+ * file there) and its text (null past the engine's per-file or total cap). For a write that rewrites
+ * files against what it read (mcp's commit_files `replace`).
+ */
+async function blobs(call: CodeCall, p: Params): Answer<"blobs"> {
+  // `commit` as a surface names it: a branch, a tag, HEAD or an oid.
+  const { oid } = resolve(call, optString(p, "commit"));
+  const v = p.paths;
+  if (
+    !Array.isArray(v) ||
+    v.length === 0 ||
+    v.length > MAX_BLOB_PATHS ||
+    !v.every((x): x is string => typeof x === "string" && x !== "")
+  )
+    return fail(400, `paths must be 1 to ${String(MAX_BLOB_PATHS)} file paths`);
+  return engine<CodeActions["blobs"]["answer"]>(call, "blobs", {
+    commit: oid,
+    paths: [...new Set(v)],
+  });
+}
+
+async function contents(call: CodeCall, p: Params): Answer<"contents"> {
+  const { ref, oid } = resolve(call, optString(p, "ref"));
+  const out = await engine<CodeContents>(call, "contents", {
+    commit: oid,
+    path: optString(p, "path") ?? "",
+    limit: intParam(p, "limit", CONTENTS_DIR_MAX, CONTENTS_DIR_MAX),
+  });
+  return { ...out, ref, commit: oid };
+}
+
+/**
+ * A tree by its id, or the tree of the commit a ref names, as GitHub's git/trees body. The engine
+ * stops at GitHub's own limits (100,000 entries, 7,000,000 bytes of them) and says `truncated`, so
+ * the answer is at most about 7 MB however large the tree.
+ */
+async function gitTree(call: CodeCall, p: Params): Answer<"gitTree"> {
+  const sha = needString(p, "sha");
+  const oid = HEX40.test(sha) ? sha : resolve(call, sha).oid;
+  if (HEX40.test(sha)) byId(call, sha);
+  return engine<CodeGitTree>(call, "object", {
+    oid,
+    kind: "tree",
+    recursive: optBool(p, "recursive"),
+    api: needString(p, "api"),
+  });
+}
+
+/**
+ * An annotated tag object by its id (the gateway's git/tags/:sha): 404 for anything but 40 hex, and
+ * for an object that isn't a tag. One engine call for one oid (tags.rs), cached by it like any read.
+ */
+async function gitTag(call: CodeCall, p: Params): Answer<"gitTag"> {
+  const sha = needString(p, "sha");
+  if (!HEX40.test(sha)) return fail(404, "Not Found");
+  byId(call, sha);
+  const [tag = null] = await engine<(CodeTagObject | null)[]>(call, "tags", {
+    oids: [sha],
+  });
+  if (tag === null) return fail(404, "Not Found");
+  return tag;
+}
+
 async function readme(call: CodeCall, p: Params): Answer<"readme"> {
-  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const { ref, oid } = resolve(call, optString(p, "ref"));
   const links = linksParam(p);
   const file = p.file;
   const out = await engine<
@@ -812,7 +1091,14 @@ async function markdown(call: CodeCall, p: Params): Answer<"markdown"> {
     return fail(400, "refs must be an object");
   const given: Readonly<Record<string, unknown>> =
     refs === undefined || refs === null ? {} : { ...refs };
+  // The engine finds each commit a reference names by its prefix, among everything stored: one
+  // nothing reaches links nowhere, as one never pushed.
+  const readable =
+    shas === undefined || shas === null || shas.length === 0
+      ? undefined
+      : readableFor(call.context, [], true);
   return engine<CodeActions["markdown"]["answer"]>(call, "markdown", {
+    ...(readable === undefined ? {} : { readable }),
     docs,
     shas: shas ?? [],
     refs: {
@@ -841,7 +1127,7 @@ async function branches(call: CodeCall, p: Params): Answer<"branches"> {
   const named = optString(p, "base");
   const base =
     named !== undefined && named !== ""
-      ? resolve(call.context, named).oid
+      ? resolve(call, named).oid
       : head !== null
         ? (RefsSql.select(sql, head)?.oid ?? null)
         : null;
@@ -914,15 +1200,15 @@ async function planArchive(call: CodeCall, p: Params): Promise<StreamPlanned> {
   const format = p.format;
   if (format !== "zip" && format !== "tar.gz")
     return fail(400, "format must be tar.gz or zip");
-  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const { ref, oid } = resolve(call, optString(p, "ref"));
   const { owner, name } = call.repo;
   const handle = owner === "acceptance" ? name : `${owner}-${name}`;
-  const params: Engine.Params = {
+  const params: Engine.Params = checked(call, {
     commit: oid,
     format,
     prefix: `${handle}-${shortRef(ref, oid)}/`,
     ...(optBool(p, "head") ? { head: true } : {}),
-  };
+  });
   const granted = await codeGrant(call.context, call.forId, "code", call.pull);
   return {
     ok: true,
@@ -972,25 +1258,59 @@ async function planRawdiff(call: CodeCall, p: Params): Promise<StreamPlanned> {
  * archive is built and stored by the engine, which streams it (EngineDomain's archive). A blob
  * is read at `ref` (HEAD's branch when absent) by path; `head` caps the bytes that cross.
  */
+/**
+ * A blob by its id (git/blobs): the engine's `object`, raw or as base64 text, 413 past 100 MB. Any
+ * object in this repository's packs, as main's git/blobs read it; contents:read covers the whole
+ * repository (path grants narrow writes only).
+ */
+async function planObject(call: CodeCall, p: Params): Promise<StreamPlanned> {
+  if (p.path !== undefined || p.ref !== undefined || p.head !== undefined)
+    return fail(400, "a blob by oid takes no ref, path or head");
+  const oid = needString(p, "oid");
+  if (!HEX40.test(oid)) return fail(404, "blob not found");
+  byId(call, oid);
+  const encoding = optString(p, "encoding");
+  if (encoding !== undefined && encoding !== "base64")
+    return fail(400, "encoding must be base64");
+  const granted = await codeGrant(call.context, call.forId, "code", call.pull);
+  return {
+    ok: true,
+    plan: {
+      ...granted,
+      action: "object",
+      params: checked(call, {
+        oid,
+        kind: "blob",
+        ...(encoding !== undefined ? { encoding } : {}),
+      }),
+    },
+    ref: null,
+    cache: {
+      repoId: call.context.entity.repoId,
+      epoch: PacksSql.selectCacheEpoch(call.context.sql),
+    },
+  };
+}
+
 async function planStream(
-  call: CodeCall,
+  read: CodeCall,
   action: StreamAction,
   p: Params,
 ): Promise<StreamPlanned> {
+  const call: CodeCall = { ...read, named: new Set() };
   try {
     if (action === "archive") return await planArchive(call, p);
     if (action === "rawdiff") return await planRawdiff(call, p);
-    if (p.oid !== undefined && p.oid !== null)
-      return fail(400, "a blob is read by ref and path");
-    const { ref, oid } = resolve(call.context, optString(p, "ref"));
+    if (p.oid !== undefined && p.oid !== null) return await planObject(call, p);
+    const { ref, oid } = resolve(call, optString(p, "ref"));
     const head = p.head;
-    const params: Engine.Params = {
+    const params: Engine.Params = checked(call, {
       commit: oid,
       path: needString(p, "path"),
       ...(head !== undefined && head !== null
         ? { head: intParam(p, "head", 0, Number.MAX_SAFE_INTEGER) }
         : {}),
-    };
+    });
     const granted = await codeGrant(
       call.context,
       call.forId,

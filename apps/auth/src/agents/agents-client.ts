@@ -32,16 +32,16 @@ async function getTree(
   return response.json<Agents.Tree>();
 }
 
-/** `GET /grant`: the agent's grant and its version. */
+/** `GET /grant`: the agent's grant and its version, and what it covers (AgentsOps.coverOf). */
 async function getGrant(
   access: Client.AccountAccess,
   ref: Account.Ref,
-): Promise<Agents.GrantView> {
+): Promise<Agents.GrantAnswer> {
   const response = await Client.callAccount(access, ref, "GET", "/grant", null);
-  return response.json<Agents.GrantView>();
+  return response.json<Agents.GrantAnswer>();
 }
 
-/** `PUT /grant`: narrow the agent's grant; answers once its home Tenant has the new version. */
+/** `PUT /grant`: set the agent's grant, wider or narrower, on the version read (409 `grant-changed`); answers once its home Tenant has the new version. */
 async function setGrant(
   access: Client.AccountAccess,
   ref: Account.Ref,
@@ -89,6 +89,8 @@ async function listAgents(
     readonly after: string | null;
     readonly limit: number | null;
     readonly creator: number | null;
+    /** Agents to pass over first. */
+    readonly skip?: number | null;
   },
 ): Promise<Agents.Page> {
   const response = await Client.callAccount(
@@ -99,6 +101,27 @@ async function listAgents(
     null,
   );
   return response.json<Agents.Page>();
+}
+
+/** `GET /agents?tree=1`: a page of the agents below `under` (or from the top), nested. */
+async function agentTree(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: {
+    readonly under: number | null;
+    readonly depth: number | null;
+    readonly after: string | null;
+    readonly limit: number | null;
+  },
+): Promise<Agents.TreePage> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/agents" + query({ tree: 1, ...q }),
+    null,
+  );
+  return response.json<Agents.TreePage>();
 }
 
 /** `POST /revoke`: revoke this account and the agents it made. */
@@ -116,6 +139,22 @@ async function revokeAccount(
   return response.json<Agents.Revoked>();
 }
 
+/** `POST /agents/restore`: at the owner, an agent rebuilt from a backup (S(api, admin)). */
+async function restoreOwnedAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.RebuildBody,
+): Promise<Agents.Rebuilt> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/agents/restore",
+    { json: body },
+  );
+  return response.json<Agents.Rebuilt>();
+}
+
 /** `POST /restore`: restore a revoked agent, with a new token shown once. */
 async function restoreAgent(
   access: Client.AccountAccess,
@@ -129,6 +168,21 @@ async function restoreAgent(
     null,
   );
   return response.json<Agents.Restored>();
+}
+
+/** `POST /tokens/replace`: one new token in place of every one the agent had, shown once. */
+async function replaceAgentTokens(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Agents.Replaced> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tokens/replace",
+    null,
+  );
+  return response.json<Agents.Replaced>();
 }
 
 /** `POST /retire`: retire an agent; the hand-back runs after. */
@@ -179,6 +233,48 @@ async function addChild(
   });
 }
 
+/** `POST /tree/making`: the agent making a child checks and records it (auth `tree`). */
+async function startMaking(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.MakingBody,
+): Promise<Agents.Making> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tree/making",
+    { json: body },
+  );
+  return response.json<Agents.Making>();
+}
+
+/** `DELETE /tree/making/:id`: a child that wasn't made after all (auth `tree`). */
+async function cancelMaking(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  childId: string,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "DELETE",
+    "/tree/making/" + segment(childId),
+    null,
+  );
+}
+
+/** `POST /tree/narrow`: a creator's narrower grant reaches the child (auth `tree`, for the creator). */
+async function narrowAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.NarrowBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/tree/narrow", {
+    json: body,
+  });
+}
+
 /** `POST /tree/rechain`: a retiring creator moves its child up (auth `tree`, for the creator). */
 async function rechainAgent(
   access: Client.AccountAccess,
@@ -188,6 +284,23 @@ async function rechainAgent(
   await Client.callAccount(access, ref, "POST", "/tree/rechain", {
     json: body,
   });
+}
+
+/** `POST /tree/children/:id/reassign`: a creator hands a child to another of its own (202). */
+async function reassignAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  childId: number,
+  body: Agents.ReassignBody,
+): Promise<Agents.Reassigned> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tree/children/" + segment(childId) + "/reassign",
+    { json: body },
+  );
+  return response.json<Agents.Reassigned>();
 }
 
 /** `DELETE /tree/children/:id`: a creator drops a child (auth `tree`). */
@@ -217,6 +330,8 @@ async function memberLeft(
 }
 
 export {
+  reassignAgent,
+  restoreOwnedAgent,
   memberLeft,
   getTree,
   resolveAgent,
@@ -224,13 +339,18 @@ export {
   setGrant,
   createAcceptanceAgent,
   createAgent,
+  agentTree,
   listAgents,
   revokeAccount,
   markAgentListed,
+  narrowAgent,
   rechainAgent,
+  replaceAgentTokens,
   restoreAgent,
   retireAgent,
   setCreator,
   addChild,
+  startMaking,
+  cancelMaking,
   dropChild,
 };

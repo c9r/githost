@@ -8,6 +8,7 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
+import * as AuditSql from "@githost/lib/audit-sql";
 import type { Principal } from "@githost/lib/claims";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type { Created } from "../src/repo/repo.ts";
@@ -31,6 +32,7 @@ function user(id: number, login: string): Principal {
     owner: null,
     chain: [],
     token: null,
+    credential: { kind: "signed-in" },
     session: null,
     grantVersion: null,
   };
@@ -72,6 +74,7 @@ function fakeTenant(): FakeTenant {
           : { ok: true, reservationId: "res-" + String(body.repoId) };
       },
       chargeCi: () => Promise.resolve(),
+      places: () => Promise.reject(new Error("no places here")),
       admitCi: () => Promise.resolve({ ok: true as const }),
       settle: async (_t, s) => {
         settles.push(s);
@@ -80,6 +83,9 @@ function fakeTenant(): FakeTenant {
         acked: b.events.at(-1)?.seq ?? 0,
         refused: [],
       }),
+      removeStatus: () => Promise.resolve(),
+      markAnswered: () => Promise.resolve(),
+      audit: () => Promise.resolve(),
       unlist: async () => {},
       usage: () =>
         Promise.resolve({
@@ -95,7 +101,9 @@ function fakeTenant(): FakeTenant {
           warnings: [],
         }),
       teamIds: async () => [],
-      expandTeams: async () => [],
+      expandTeams: async () => ({ members: [], next: null }),
+      owns: async () => false,
+      issueTypes: async () => [],
     },
   };
   return t;
@@ -181,6 +189,47 @@ const isCreated = (v: unknown): v is Created =>
   typeof v === "object" && v !== null && "repoId" in v;
 
 describe("POST /repos", () => {
+  it("makes one under any owner for a site administrator's restore, whom the owner's Tenant isn't asked about", async () => {
+    await applyDirectory(env.directory);
+    await addAccount(env.directory, { id: 4203, login: "restored" });
+    const tenant = fakeTenant();
+    const claim = () =>
+      testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: { kind: "service", purpose: "admin", for: OTHER },
+      });
+    const body = { owner: { id: 4203 }, name: "notes", visibility: "private" };
+    const res = await create(await claim(), body, tenant);
+    expect(res.status).toBe(201);
+    if (!isCreated(res.body)) throw new Error("not a create's answer");
+    const { repoId } = res.body;
+    expect(await row(4203, "notes")).toMatchObject({
+      id: repoId,
+      state: "ready",
+    });
+    // Its owner can see who made it, and why.
+    expect(
+      await runInDurableObject(
+        domain(repoId),
+        (_: RepoDomain, state: DurableObjectState) => {
+          const e = state.storage.sql
+            .exec<{ actor_id: number | null; payload: string }>(
+              "SELECT actor_id, payload FROM repo_events WHERE type = 'repo.created'",
+            )
+            .one();
+          const payload: unknown = JSON.parse(e.payload);
+          return { actor: e.actor_id, payload };
+        },
+      ),
+    ).toMatchObject({ actor: OTHER, payload: { restore: true } });
+    // No creator to judge, and no maker given a role: it's the owner's.
+    expect(tenant.reserves.map((r) => r.body)).toEqual([
+      { repoId, bytes: 0, use: "push", repo: true },
+    ]);
+    expect((await create(await claim(), body, tenant)).status).toBe(422);
+  });
+
   it("creates under the acceptance org: claimed, reserved, constructed, settled, its slot counted", async () => {
     await applyDirectory(env.directory);
     const tenant = fakeTenant();
@@ -266,6 +315,73 @@ describe("POST /repos", () => {
     expect(await row(OTHER, "shared")).toMatchObject({ state: "ready" });
   });
 
+  it("creates an owned agent's repository in its owner's account, and nowhere else it isn't let", async () => {
+    await addAccount(env.directory, { id: PERSON, login: "maker" });
+    await addAccount(env.directory, { id: OTHER, login: "someone" });
+    const tenant = fakeTenant();
+    const agent: Principal = {
+      ...user(2 ** 40 + 4201, "maker/scout"),
+      kind: "agent",
+      owner: PERSON,
+      chain: [PERSON],
+      grantVersion: 0,
+    };
+    const claim = await createClaim(agent);
+    const home = await create(
+      claim,
+      { owner: { id: PERSON }, name: "scouted" },
+      tenant,
+    );
+    expect(home.status).toBe(201);
+    expect(await row(PERSON, "scouted")).toMatchObject({ state: "ready" });
+    // Its Tenant hears who made it, and the whole chain above, up to the person.
+    if (!isCreated(home.body)) throw new Error("not a create's answer");
+    const { repoId } = home.body;
+    const told = await runInDurableObject(
+      domain(repoId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ event: string }>("SELECT event FROM replication_out")
+          .toArray()
+          .map((r): unknown => JSON.parse(r.event)),
+    );
+    expect(told).toContainEqual(
+      expect.objectContaining({
+        type: "repo/made",
+        makers: [2 ** 40 + 4201, PERSON],
+      }),
+    );
+    // Its audit log begins with who made it, whose it is and who could see it, in the same act the
+    // makers' roles are given in.
+    const [first] = await runInDurableObject(
+      domain(repoId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        AuditSql.selectAfter(state.storage.sql, 0, 10),
+    );
+    expect(first?.entry).toMatchObject({
+      by: { kind: "agent", id: 2 ** 40 + 4201, owner: PERSON },
+      what: "repository",
+      before: null,
+      after: { state: "live", visibility: "public", ownerId: PERSON },
+    });
+    const made = told.find(
+      (e) => Reflect.get(Object(e), "type") === "repo/made",
+    );
+    expect(Reflect.get(Object(Reflect.get(Object(made), "cause")), "act")).toBe(
+      first?.entry.act,
+    );
+    const theirs = await create(
+      claim,
+      { owner: { id: OTHER }, name: "theirs" },
+      tenant,
+    );
+    expect(theirs.status).toBe(403);
+    expect(tenant.reserves.map((r) => r.body.creator)).toEqual([
+      undefined,
+      2 ** 40 + 4201,
+    ]);
+  });
+
   it("refuses a taken name with 422, and one a deleted repository holds with 409 and its window", async () => {
     await addAccount(env.directory, { id: 4203, login: "taker" });
     const tenant = fakeTenant();
@@ -280,6 +396,18 @@ describe("POST /repos", () => {
       tenant,
     );
     expect(again.status).toBe(422);
+    // GitHub's answer, which a fork into a taken name gives too (docs/api/releases.md).
+    expect(Reflect.get(Object(again.body), "message")).toBe(
+      "Repository creation failed.",
+    );
+    expect(Reflect.get(Object(again.body), "errors")).toEqual([
+      {
+        resource: "Repository",
+        field: "name",
+        code: "custom",
+        message: "name already exists on this account",
+      },
+    ]);
 
     const deletedAt = Date.UTC(2026, 11, 1);
     await env.directory

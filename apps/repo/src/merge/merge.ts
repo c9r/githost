@@ -3,6 +3,7 @@
 // Ported from the gateway's pulls/gate.ts, owners.ts and automerge.ts, with people as account ids
 // and teams as team ids. The merge itself is plat-actors' MergePath (engine, hooks, ref update),
 // which runs this aspect's gate first and PullsOps.recordMerged after.
+import type { PlanLimit } from "@githost/lib/http-error";
 import type * as Issues from "../issues/issues.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -61,6 +62,8 @@ interface Owners {
 interface Check {
   readonly head: Repo.Oid;
   readonly tip: Repo.Oid;
+  /** The commit the head and the tip share; absent, not known. */
+  readonly base?: Repo.Oid | null | undefined;
   readonly methods: Methods;
   /** null until resolved (or when the base's rule doesn't ask for code owners). */
   readonly owners: Owners | null;
@@ -122,6 +125,11 @@ interface Gate {
   readonly checked: boolean;
   /** The head and base tip the gate judged: MergePath merges only if neither moved. */
   readonly head: Repo.Oid;
+  /**
+   * The commit approvals and checks are of, where the head is issues and comments after it: `since`
+   * of them, which changed no code. Null when the head is that commit.
+   */
+  readonly code: { readonly oid: Repo.Oid; readonly since: number } | null;
   readonly tip: Repo.Oid | null;
   /** Blockers `who` may skip (bypass), shown and not enforced. */
   readonly bypassed: readonly Blocker[];
@@ -182,6 +190,8 @@ interface MergeDone {
   readonly oid: Repo.Oid;
   readonly method: Pulls.MergeMethod | "fast-forward";
   readonly merged: true;
+  /** What of the base's rule the merger skipped (an admin's or a listed bypasser's); null: nothing. */
+  readonly bypass: Issues.Bypass | null;
 }
 
 /**
@@ -197,13 +207,20 @@ interface MergeRefused {
     | "conflict"
     | "paths"
     | "over-limit"
-    | "unavailable";
+    | "unavailable"
+    /** The push hooks refused the merged tip (A-473): `message` is their lines. */
+    | "hooks"
+    /**
+     * Accounts to end; `message` says where, never whose (repo/leaked.ts).
+     */
   readonly message: string;
   readonly blockers?: readonly Blocker[] | undefined;
   /** The first conflicting paths, at most MAX_CONFLICT_PATHS. */
   readonly conflicts?: readonly string[] | undefined;
   /** How many paths conflict. */
   readonly conflictCount?: number | undefined;
+  /** The payer's plan refused it: its numbers. */
+  readonly planLimit?: PlanLimit | undefined;
 }
 
 /**

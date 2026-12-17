@@ -17,6 +17,7 @@ const SIGNIN_MIGRATIONS: readonly string[] = [
   "0001-signin.sql",
   "0002-joins.sql",
   "0003-links.sql",
+  "0004-device.sql",
 ];
 
 /** Most identities one person may link, and most invites listed. */
@@ -469,12 +470,14 @@ function insertInviteQuery(
   email: string,
   invitedBy: number,
   at: number,
+  usedBy: number | null = null,
+  usedAt: number | null = null,
 ): Query<InviteRow[]> {
   return {
     sql:
       "INSERT INTO invites (" +
       INVITE_COLUMNS +
-      ") SELECT ?, ?, ?, NULL, NULL WHERE (SELECT count(*) FROM invites) < ? " +
+      ") SELECT ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM invites) < ? " +
       "OR EXISTS (SELECT 1 FROM invites WHERE email = ?) " +
       "ON CONFLICT (email) DO UPDATE SET email = excluded.email RETURNING " +
       INVITE_COLUMNS,
@@ -482,6 +485,8 @@ function insertInviteQuery(
       email.toLowerCase(),
       invitedBy,
       at,
+      usedBy,
+      usedAt,
       MAX_INVITES,
       email.toLowerCase(),
     ],

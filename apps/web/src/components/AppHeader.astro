@@ -61,8 +61,10 @@ const unread = Astro.locals.unread ?? 0;
 // provider. There the header offers no Sign in (a stale one, as if nothing had happened) and no
 // account (none is made yet): the brand alone, and Docs.
 const signingIn = path === "/signin" || path === "/join" || path.startsWith("/join/");
+// A request refused as too many (the 429 page) asks auth nothing more: no Get started.
+const limited = Astro.locals.retryAfter !== undefined;
 const canJoin =
-  !full && !fallback && !signingIn
+  !full && !fallback && !signingIn && !limited
     ? await Astro.locals.services.signInInfo().then(
         (i) => i.providers.length > 0 && i.join !== "invite",
         () => false,

@@ -6,21 +6,33 @@
 //
 // Subrequests: the caller (CALLER_CALLS: the limiter, auth's verify on a miss), then the rest
 // function's own bound (its BOUNDS), each route's sum in routes.ts.
-import { HttpError } from "@githost/lib/http-error";
-import type { Principal } from "@githost/lib/claims";
+import { credentialed, jobRefused } from "@githost/rest/names";
+import { HttpError, acceptedPermissions } from "@githost/lib/http-error";
+import { recordCredential } from "./credential-http.ts";
+import { isSeal, type Principal } from "@githost/lib/claims";
 import type { Meter } from "@githost/lib/ratelimit";
 import { reads } from "@githost/directory/read";
 import * as RepoClient from "@githost/repo/repo-client";
 import type { Deps } from "@githost/rest/deps";
 import * as Orgs from "@githost/rest/orgs";
+import * as Me from "@githost/rest/me";
+import * as Plans from "@githost/rest/plans";
 import * as Pulls from "@githost/rest/pulls";
 import type { MemberRoleFilter } from "@githost/rest/orgs";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
-import { authenticate } from "../caller/caller-ops.ts";
+import { authenticate, chargeAfter } from "../caller/caller-ops.ts";
+import {
+  authenticateJob,
+  chargeJobAfter,
+  jobReach,
+  type JobClaims,
+} from "../caller/job-caller.ts";
 import { bearerOf, malformedAuthorization } from "../caller/caller.ts";
 import { chargeAddress } from "@githost/lib/shed";
+import { exportReader } from "../admin/instance-export.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
+import { exportTokenReader } from "../admin/export-token.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
   MAX_BODY_BYTES,
@@ -38,7 +50,9 @@ import {
   anonymousRate,
   enforceRate,
   rateLimitBody,
+  meterFor,
   rateOf,
+  recordLate,
   recordRate,
   refuseRate,
 } from "./rate-http.ts";
@@ -74,11 +88,13 @@ const READ_METER: Meter = {
   conditional: false,
 };
 
-const limited = (retryAfter: number): HttpError =>
+const limited = (retryAfter: number, verify = false): HttpError =>
   new HttpError({
     status: 429,
     type: "rate-limited",
-    message: "API rate limit exceeded",
+    message: verify
+      ? "Too many new credentials were checked from this address in the last minute; try again shortly. Your own rate limit isn't spent."
+      : "API rate limit exceeded",
     retryAfter,
   });
 
@@ -91,27 +107,43 @@ function originOf(env: Bindings, url: URL): string {
 /** Who a REST request is: its seal and principal (none for a stranger), its id and clock. */
 interface RestCaller {
   readonly seal: string | undefined;
+  /** The account asking; undefined for a stranger and for a job. */
   readonly principal: Principal | undefined;
+  /** The CI job whose token (GITHUB_TOKEN) `seal` is: no account. */
+  readonly job?: JobClaims | undefined;
+  /**
+   * The instance's scheduled backup, on the engine's claim (admin/instance-export.ts): no seal and
+   * no principal, acting for site administrator `adminId`. Only its reads get here, and the two
+   * that serve them (export-ops.ts claimFor, org-people-ops.ts standingOf) look for it first.
+   */
+  readonly instanceExport?:
+    | {
+        readonly adminId: number;
+        /** A backup token's id (program#375), whose exports are recorded; undefined for the scheduled backup. */
+        readonly token: string | undefined;
+      }
+    | undefined;
   readonly rid: string;
   readonly now: number;
 }
 
-/** GitHub's 401 for a credential refused or one that can't be read. */
-function badCredentials(): HttpError {
+/** GitHub's 401 for a credential refused or one that can't be read; `message` when there's more to say. */
+function badCredentials(message = "Bad credentials"): HttpError {
   return new HttpError({
     status: 401,
     type: "bad_credentials",
-    message: "Bad credentials",
+    message,
   });
 }
 
 /**
  * The caller, once: a stranger charged to its address, or a credential authenticated (the seal
- * cache, auth's verify on a miss) and charged by `meter`. 401 for a refused credential, 429 when
- * shed.
+ * cache, auth's verify on a miss) and charged by `meter`, or, for a conditional read, once its
+ * answer is known (settleRate). 401 for a refused credential, 429 when shed.
  */
-async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
+async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
   const { env, request } = call;
+  const meter = meterFor(request, asked);
   const ip = request.headers.get("cf-connecting-ip");
   const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
   const now = Date.now();
@@ -123,18 +155,68 @@ async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
     enforceRate(request, { kind: "anonymous" }, anonymousRate(ok, now));
     return { seal: undefined, principal: undefined, rid, now };
   }
+  if (isSeal(credential)) {
+    const reader = await exportReader(call);
+    if (reader !== undefined)
+      return {
+        seal: undefined,
+        principal: undefined,
+        instanceExport: {
+          adminId: reader.caller.principal.id,
+          token: undefined,
+        },
+        rid: reader.req.rid,
+        now: reader.req.now,
+      };
+    return await jobCaller(call, credential, meter, { ip, rid, now });
+  }
   const who = await authenticate(env, credential, { ip, rid, meter, now });
-  if (who.kind === "refused") throw badCredentials();
-  if (who.kind === "limited") throw limited(who.retryAfter);
+  if (who.kind === "refused") throw badCredentials(who.message);
+  if (who.kind === "limited")
+    throw limited(who.retryAfter, who.verify === true);
   if (who.kind === "over")
-    refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
-  refuseFineGrainedWrite(request, call.url, who.caller.principal);
+    refuseRate(
+      request,
+      {
+        kind: "account",
+        id: who.principal?.id,
+        login: who.principal?.login,
+        owner: who.principal?.owner,
+      },
+      who.rate,
+    );
+  recordCredential(request, who.caller.principal);
+  const backup = await exportTokenReader(
+    env,
+    who.caller.principal,
+    { rid, now },
+    request,
+  );
+  // A backup's token's one write is starting and ending an export, which it's held to already.
+  if (backup === undefined)
+    refuseFineGrainedWrite(request, call.url, who.caller.principal);
+  if (meter.conditional)
+    recordLate(request, () => chargeAfter(env, who.caller.principal, rid));
   if (who.caller.rate !== null)
     recordRate(
       request,
-      { kind: "account", id: who.caller.principal.id },
+      {
+        kind: "account",
+        id: who.caller.principal.id,
+        login: who.caller.principal.login,
+        owner: who.caller.principal.owner,
+      },
       who.caller.rate,
     );
+  // A backup's token (#375): served as the scheduled backup is, for the administrator who made it.
+  if (backup !== undefined)
+    return {
+      seal: undefined,
+      principal: undefined,
+      instanceExport: { adminId: backup.id, token: backup.token },
+      rid,
+      now,
+    };
   return {
     seal: who.caller.seal,
     principal: who.caller.principal,
@@ -144,11 +226,46 @@ async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
 }
 
 /**
+ * callerOf for a CI job's token. What it reaches is decided once, by path (jobReach), so a route
+ * that's an account's refuses it without knowing of jobs; a repository's passes its seal on.
+ */
+async function jobCaller(
+  call: RestCall,
+  seal: string,
+  meter: Meter,
+  req: {
+    readonly ip: string | null;
+    readonly rid: string;
+    readonly now: number;
+  },
+): Promise<RestCaller> {
+  const { env, request } = call;
+  const { ip, rid, now } = req;
+  const who = await authenticateJob(env, seal, { ip, meter, now });
+  if (who.kind === "refused") throw badCredentials();
+  if (who.kind === "limited") throw limited(who.retryAfter);
+  if (who.kind === "over") refuseRate(request, { kind: "job" }, who.rate);
+  const { job, rate } = who;
+  if (meter.conditional)
+    recordLate(request, () => chargeJobAfter(env, seal, job));
+  recordRate(request, { kind: "job" }, rate);
+  const reach = jobReach(request.method, call.url.pathname);
+  if (reach === "refused") throw jobRefused();
+  return reach === "stranger"
+    ? { seal: undefined, principal: undefined, rid, now }
+    : { seal, principal: undefined, job, rid, now };
+}
+
+/**
  * A fine-grained token's account- or org-level write, decided here once for every route, as main's
  * v3 router did (auth/can.ts fineGrainedWrite): its repositories and permissions describe
- * repositories, so a write that isn't a repository's is refused 403 unless it opts in. Creating a
+ * repositories, so a write that isn't a repository's is refused 403 unless it opts in. A repository's keys
+ * (/api/repos/:owner/:repo/keys) are its own, and its Repo decides. Creating a
  * repository does with every repository and administration: write (GitHub's rule; the Domain's
- * creator.ts checks it again); the caller's own inbox does. A new route is refused by default.
+ * creator.ts checks it again); the caller's own inbox does. Managing an organization's agents does
+ * for a token with its "agents: write", which auth checks against the agent. GraphQL is decided by its
+ * operation, not its path: each names a repository, whose Domain decides, but createRepository, which
+ * takes refuseNarrowCreate as REST's does (graphql-ops.ts). A new route is refused by default.
  */
 function refuseFineGrainedWrite(
   request: Request,
@@ -159,20 +276,30 @@ function refuseFineGrainedWrite(
   if (token === null || request.method === "GET" || request.method === "HEAD")
     return;
   const path = url.pathname;
-  if (/^\/api\/v3\/(repos|repositories)\//.test(path)) return;
+  // A deleted repository is one still, by its id: its Repo decides, as for a live one.
+  if (/^\/api\/v3\/(repos|repositories|deleted-repos)\//.test(path)) return;
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
+  // A repository's keys: the Repo decides, by the token's secrets permission and its repositories.
+  if (/^\/api\/repos\/[^/]+\/[^/]+\/keys(\/|$)/.test(path)) return;
+  // An agent saying what it's on changes no account: a fine-grained token is what most agents hold.
+  if (request.method === "POST" && /^\/api\/v3\/user\/statuses\/?$/.test(path))
+    return;
+  if (path === "/api/graphql") return;
+  if (
+    token.agentsOrg !== null &&
+    (request.method === "POST"
+      ? /^\/api\/v3\/orgs\/[^/]+\/agents\/?$/.test(path) ||
+        /^\/api\/v3\/agents\/[^/]+\/[^/]+\/(revoke|token)\/?$/.test(path)
+      : request.method === "PUT" &&
+        /^\/api\/v3\/agents\/[^/]+\/[^/]+\/grant\/?$/.test(path))
+  )
+    return;
   if (
     request.method === "POST" &&
     /^\/api\/v3\/(user|orgs\/[^/]+)\/repos\/?$/.test(path)
   ) {
-    if (token.repos === "all" && token.scopes.administration === "write")
-      return;
-    throw new HttpError({
-      status: 403,
-      type: "forbidden",
-      message:
-        'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token',
-    });
+    refuseNarrowCreate(principal);
+    return;
   }
   throw new HttpError({
     status: 403,
@@ -182,9 +309,27 @@ function refuseFineGrainedWrite(
   });
 }
 
+/** 403 for a fine-grained token that can't create a repository: it needs every one, and administration: write. */
+function refuseNarrowCreate(principal: Principal): void {
+  const token = principal.token;
+  if (
+    token === null ||
+    (token.repos === "all" && token.scopes.administration === "write")
+  )
+    return;
+  throw new HttpError({
+    status: 403,
+    type: "forbidden",
+    message:
+      'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token',
+    accepted: acceptedPermissions([[["administration", "write"]]]),
+  });
+}
+
 /**
  * What @githost/rest takes for `caller`: auth's and repo's objects on the caller's seal (none for
- * a stranger), repo's merged reads with S(api, reads) on the seal, the directory and the origin.
+ * a stranger), repo's merged reads with S(api, reads) on the seal, the directory and the origin. A
+ * job's seal goes to Repo objects alone: auth, the Tenants and the Inboxes are accounts'.
  */
 async function depsFor(call: RestCall, caller: RestCaller): Promise<Deps> {
   const { env, url } = call;
@@ -200,11 +345,12 @@ async function depsFor(call: RestCall, caller: RestCaller): Promise<Deps> {
     caller.now,
   );
   const repo = { RepoDomain: env.RepoDomain, token: seal };
+  const own = caller.job === undefined ? seal : undefined;
   return {
     origin: originOf(env, url),
     directory: reads(env.directory),
-    auth: { AccountDomain: env.AccountDomain, token: seal },
-    tenant: { TenantDomain: env.TenantDomain, token: seal },
+    auth: { AccountDomain: env.AccountDomain, token: own },
+    tenant: { TenantDomain: env.TenantDomain, token: own },
     reads: { RepoService: env.RepoService, token: readsToken },
     repo: { get: async (ref) => await RepoClient.get(repo, ref.repoId) },
     collab: repo,
@@ -222,11 +368,15 @@ async function depsFor(call: RestCall, caller: RestCaller): Promise<Deps> {
         caller.now,
       ),
     }),
-    inbox: { InboxDomain: env.InboxDomain, token: seal },
+    inbox: { InboxDomain: env.InboxDomain, token: own },
     viewer:
       caller.principal === undefined
         ? undefined
-        : { accountId: caller.principal.id },
+        : {
+            accountId: caller.principal.id,
+            ownerId: caller.principal.owner,
+          },
+    job: caller.job !== undefined,
   };
 }
 
@@ -250,6 +400,21 @@ function roleOf(url: URL): MemberRoleFilter | undefined {
 /** @route GET /api/v3/users/:username */
 async function getUser(call: RestCall, login: string): Promise<Response> {
   return json(await Users.getUser(await depsOf(call), login));
+}
+
+/** @route GET /api/v3/user */
+async function getViewer(call: RestCall): Promise<Response> {
+  return json(await Users.getViewer(await depsOf(call)));
+}
+
+/** @route GET /api/me */
+async function getMe(call: RestCall): Promise<Response> {
+  return json(await Me.viewerMe(await depsOf(call)));
+}
+
+/** @route GET /api/v3/user/plan */
+async function getViewerPlan(call: RestCall): Promise<Response> {
+  return json(await Plans.viewerPlan(await depsOf(call)));
 }
 
 /** @route GET /api/v3/users/:username/repos */
@@ -303,6 +468,62 @@ async function getOrgTeams(call: RestCall, login: string): Promise<Response> {
   return pageResponse(deps.origin, call.url, page);
 }
 
+/** @route GET /api/v3/orgs/:org/members/:username */
+async function getOrgMember(
+  call: RestCall,
+  login: string,
+  username: string,
+): Promise<Response> {
+  await Orgs.orgMember(await depsOf(call), login, username);
+  return new Response(null, { status: 204 });
+}
+
+/** @route GET /api/v3/orgs/:org/memberships/:username */
+async function getOrgMembership(
+  call: RestCall,
+  login: string,
+  username: string,
+): Promise<Response> {
+  return json(await Orgs.orgMembership(await depsOf(call), login, username));
+}
+
+/** @route GET /api/v3/orgs/:org/teams/:team_slug */
+async function getOrgTeam(
+  call: RestCall,
+  login: string,
+  slug: string,
+): Promise<Response> {
+  return json(await Orgs.orgTeam(await depsOf(call), login, slug));
+}
+
+/** @route GET /api/v3/orgs/:org/teams/:team_slug/members */
+async function getOrgTeamMembers(
+  call: RestCall,
+  login: string,
+  slug: string,
+): Promise<Response> {
+  const deps = await depsOf(call);
+  const page = await Orgs.orgTeamMembers(
+    deps,
+    login,
+    slug,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/orgs/:org/teams/:team_slug/memberships/:username */
+async function getOrgTeamMembership(
+  call: RestCall,
+  login: string,
+  slug: string,
+  username: string,
+): Promise<Response> {
+  return json(
+    await Orgs.orgTeamMembership(await depsOf(call), login, slug, username),
+  );
+}
+
 /** @route GET /api/v3/repos/:owner/:repo */
 async function getRepo(
   call: RestCall,
@@ -326,6 +547,8 @@ async function bodyOf(
 ): Promise<Record<string, unknown>> {
   const text = await boundedText(request, max);
   if (text === undefined) throw bodyTooLarge(max);
+  // No body at all is an empty object, as GitHub reads it (gh's POST forks sends none).
+  if (text.trim() === "") return {};
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -349,12 +572,7 @@ async function postPull(
 ): Promise<Response> {
   const body = await bodyOf(call.request);
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   const pull = await Pulls.createPull(deps, owner, name, body);
   return json(pull, 201, { Location: pull.url });
 }
@@ -372,6 +590,27 @@ async function getRateLimit(call: RestCall): Promise<Response> {
       message: "the caller was authenticated but not charged",
     });
   return json(rateLimitBody(rate));
+}
+
+/**
+ * @route GET /api/v3
+ * The API's root, as GitHub's: where its main resources are. gh reads it for the credential's
+ * headers (`gh auth status`), so it authenticates and charges as any read does.
+ */
+async function getRoot(call: RestCall): Promise<Response> {
+  await callerOf(call, READ_METER);
+  const api = call.url.origin + "/api/v3";
+  return json({
+    current_user_url: api + "/user",
+    current_user_repositories_url:
+      api + "/user/repos{?type,page,per_page,sort}",
+    issues_url: api + "/issues",
+    notifications_url: api + "/notifications",
+    organization_url: api + "/orgs/{org}",
+    rate_limit_url: api + "/rate_limit",
+    repository_url: api + "/repos/{owner}/{repo}",
+    user_url: api + "/users/{user}",
+  });
 }
 
 /** @route GET /api/v3/repositories/:id */
@@ -398,14 +637,24 @@ export {
   depsFor,
   depsOf,
   originOf,
+  refuseNarrowCreate,
   getOrg,
+  getOrgMember,
   getOrgMembers,
+  getOrgMembership,
   getOrgRepos,
+  getOrgTeam,
+  getOrgTeamMembers,
+  getOrgTeamMembership,
   getOrgTeams,
   getRepo,
   getRateLimit,
+  getRoot,
   getRepoById,
   getUser,
+  getViewer,
+  getMe,
+  getViewerPlan,
   getUserRepos,
   getViewerOrgs,
   getViewerRepos,

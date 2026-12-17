@@ -6,9 +6,10 @@
 // entry, so the page's read only has to match the view it changed.
 //
 // Subrequests: a read, can() 1 and the engine 1. A change, can() 1, the caller's login ≤ 1, the
-// engine 1, commitFiles ≤ 9: ≤ 12.
+// engine 1, commitFiles ≤ 12: ≤ 15.
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RecordOps from "./record-ops.ts";
 import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as ViewsFile from "./record-views-file.ts";
@@ -46,7 +47,14 @@ async function readChain(
     | undefined;
 }> {
   const { paths, own } = candidates(access, project);
-  const files = await RecordWrites.readFiles(access, answer, paths);
+  const files = await RecordWrites.readFiles(
+    access,
+    {
+      subject: answer.subject,
+      branch: access.context.entity.defaultBranch,
+    },
+    paths,
+  );
   const nearest = files.find((f) => f.oid !== null);
   const ownFile = files[0] ?? { oid: null, text: null };
   return {
@@ -65,6 +73,13 @@ async function readViews(
   answer: CanAnswer,
   project: string,
 ): Promise<Record_.Views> {
+  // A repository with no record yet (an empty one, before its first push) has no issue folder to
+  // hold views: none, as a project with no views.yaml reads. Only a save needs the folder (422).
+  if (RecordOps.issuesFolderOf(access.context.sql) === null) {
+    if (project !== "")
+      RecordWrites.fail(404, "not-found", `no project at ${project}`);
+    return { project, source: null, own: "", views: [], warnings: [] };
+  }
   const { own, nearest } = await readChain(access, answer, project);
   if (nearest === undefined)
     return { project, source: null, own, views: [], warnings: [] };
@@ -94,6 +109,7 @@ async function changeViews(
   change: ViewsFile.ViewOp,
 ): Promise<Record_.ViewsWritten> {
   const { context } = access;
+  const writer = RecordWrites.writerOf(context, answer, "record");
   await RecordWrites.callerOf(context, answer);
   const { own, ownFile, nearest } = await readChain(access, answer, project);
   const fromOwn = ownFile.oid !== null;
@@ -136,7 +152,7 @@ async function changeViews(
       w.kind === "conflict" ? "conflict" : "validation",
       w.refused,
     );
-  const committed = await RecordWrites.commit(access, answer, w.message, [
+  const committed = await RecordWrites.commit(access, writer, w.message, [
     {
       path: own,
       content: new TextEncoder().encode(w.text),

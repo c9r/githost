@@ -10,6 +10,7 @@
 // Subrequests: the limiter, auth (≤), the session (≤), the tool's bound, and on grant-stale one
 // verify and one retried call (routes.ts MCP_FIXED_CALLS).
 import { reads } from "@githost/directory/read";
+import { sealExpiry } from "@githost/lib/claims";
 import { statusOf } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import type { Meter } from "@githost/lib/ratelimit";
@@ -18,7 +19,12 @@ import {
   reverify,
   type CallerRequest,
 } from "../caller/caller-ops.ts";
-import { bearerOf, isConnector, type Caller } from "../caller/caller.ts";
+import {
+  bearerOf,
+  isConnector,
+  type Caller,
+  type CallerOutcome,
+} from "../caller/caller.ts";
 import { chargeAddress, ANON_PERIOD_S } from "@githost/lib/shed";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
@@ -26,17 +32,23 @@ import { publicOrigin, wwwAuthenticate } from "../metadata/metadata.ts";
 import * as SessionClient from "../session/session-client.ts";
 import * as Session from "../session/session.ts";
 import { ALL_TOOLS, describe, toolsFor } from "../tools/tools.ts";
-import { failed, type Tool, type ToolContext } from "../tools/tool.ts";
+import type { ToolResult } from "../tools/tool.ts";
+import {
+  badArguments,
+  failed,
+  named,
+  type Tool,
+  type ToolContext,
+} from "../tools/tool.ts";
 import { viewAt, viewResources, VIEW_MIME, VIEW_META } from "../ui/ui.ts";
 import {
   CAPS_META,
-  CONNECTOR_INSTRUCTIONS,
   DRAWS_VIEWS,
-  INSTRUCTIONS,
   LEGACY,
   SERVER_INFO_META,
   SUPPORTED,
   advertisesUi,
+  instructionsFor,
   isRecord,
   json,
   logAdvertised,
@@ -48,6 +60,9 @@ import {
   type RpcId,
   type RpcRequest,
 } from "./transport.ts";
+import { leftOutNotice } from "@githost/rest/bodies";
+import { gitIdentity } from "@githost/lib/git-identity";
+import { noteCaller } from "../request-log.ts";
 
 /** The header a 2025 client sends its session id back in. */
 const SESSION_HEADER = "mcp-session-id";
@@ -77,11 +92,12 @@ function meterOf(rpc: RpcRequest): Meter | null {
     return { resource: "core", cost: 1, write: false, conditional: false };
   if (rpc.method !== "tools/call") return null;
   const name = rpc.params.name;
-  const tool = ALL_TOOLS.find((t) => t.name === name);
+  // Before the caller is known, so a name both kinds of caller have (`record`) goes by either's.
+  const write = ALL_TOOLS.some((t) => t.name === name && t.write);
   return {
     resource: "core",
     cost: 1,
-    write: tool?.write ?? false,
+    write,
     conditional: false,
   };
 }
@@ -154,13 +170,17 @@ function drawsViews(call: McpCall): boolean {
   );
 }
 
-/** The host commit emails are under: the public origin's hostname, or `localhost` without one. */
-function noreplyHost(env: Bindings): string {
-  try {
-    return new URL(env.PUBLIC_ORIGIN).hostname.toLowerCase();
-  } catch {
-    return "localhost";
-  }
+/**
+ * The caller's instructions. An agent's end with its git identity (lib's gitIdentity, as GET /api/me
+ * gives it), from the seal at no call.
+ */
+function said(call: McpCall, views: boolean): string {
+  const { principal } = call.caller;
+  return instructionsFor(
+    isConnector(principal),
+    views,
+    gitIdentity(principal.login, principal.id, call.env.PUBLIC_ORIGIN),
+  );
 }
 
 /**
@@ -168,21 +188,12 @@ function noreplyHost(env: Bindings): string {
  */
 async function initialize(call: McpCall): Promise<Response> {
   const connector = isConnector(call.caller.principal);
-  const { principal } = call.caller;
-  // An agent's own token gets its git identity in the instructions (the gateway's gitIdentity:
-  // `<id>+<login>@noreply.<host>`, a scoped agent's `/` as `.`), from the seal at no call.
-  const said = connector
-    ? CONNECTOR_INSTRUCTIONS
-    : INSTRUCTIONS +
-      " Commit as " +
-      principal.login +
-      " <" +
-      String(principal.id) +
-      "+" +
-      principal.login.replace(/\//g, ".") +
-      "@noreply." +
-      noreplyHost(call.env) +
-      ">: set git's user.name and user.email to these in every clone you push from, so your commits are attributed to you.";
+  const client = isRecord(call.rpc.params.clientInfo)
+    ? call.rpc.params.clientInfo
+    : {};
+  const clientName = typeof client.name === "string" ? client.name : "";
+  const views =
+    advertisesUi(call.rpc.params.capabilities) || DRAWS_VIEWS.has(clientName);
   const askedRaw = call.rpc.params.protocolVersion;
   const asked = typeof askedRaw === "string" ? askedRaw : "";
   const answer = ok(call, {
@@ -191,15 +202,11 @@ async function initialize(call: McpCall): Promise<Response> {
       ? { tools: { listChanged: false }, resources: {} }
       : { tools: { listChanged: false } },
     serverInfo: serverInfo(publicOrigin(call.env, call.url)),
-    instructions: said,
+    instructions: said(call, views),
   });
   // A person's connection only (an agent's token never gets one, as today): what its client
   // advertised, kept in a session whose random id it sends back on every request.
   if (!connector) return answer;
-  const client = isRecord(call.rpc.params.clientInfo)
-    ? call.rpc.params.clientInfo
-    : {};
-  const clientName = typeof client.name === "string" ? client.name : "";
   const sessionId = Session.newSessionId();
   // One call: the session's construction.
   await SessionClient.open(
@@ -207,9 +214,7 @@ async function initialize(call: McpCall): Promise<Response> {
     { sessionId },
     {
       clientName: clientName.slice(0, Session.MAX_CLIENT_NAME),
-      drawsViews:
-        advertisesUi(call.rpc.params.capabilities) ||
-        DRAWS_VIEWS.has(clientName),
+      drawsViews: views,
     },
   );
   answer.headers.set(SESSION_HEADER, sessionId);
@@ -232,6 +237,22 @@ function isGrantStale(error: unknown): boolean {
   return refusal?.status === 401 && refusal.type === "grant-stale";
 }
 
+/**
+ * A Domain's 401 that says the seal ran out on the way: a tool that waited (a cold engine, a
+ * grant-pending wait) carried a cached seal past its exp. Refused at the Domain's door, before
+ * anything is written, so the call can be made again on a fresh one.
+ */
+function isExpired(error: unknown): boolean {
+  const refusal = refusalOf(error);
+  return refusal?.status === 401 && refusal.type === "claims-expired";
+}
+
+/**
+ * A seal with less than this left is re-verified before a Domain call (once per tool call): the
+ * cache hands out seals until 10 s before their exp, and a write may wait longer than that.
+ */
+const FRESH_MS = 30_000;
+
 /** A Domain's 503 that says the agent's newer grant hasn't reached its home yet: wait, don't re-verify. */
 function grantPendingOf(error: unknown): HttpError | undefined {
   const refusal = refusalOf(error);
@@ -246,11 +267,14 @@ function grantPendingOf(error: unknown): HttpError | undefined {
  */
 const MAX_PENDING_WAIT_S = 5;
 
+/** A re-verify that found no caller. */
+type NotCaller = Exclude<CallerOutcome, { readonly kind: "caller" }>;
+
 /** Thrown when a credential that verified in this request is refused on its re-verify. */
 class Reverified extends Error {
-  readonly outcome: "refused" | "limited";
-  constructor(outcome: "refused" | "limited") {
-    super("re-verify " + outcome);
+  readonly outcome: NotCaller;
+  constructor(outcome: NotCaller) {
+    super("re-verify " + outcome.kind);
     this.name = "Reverified";
     this.outcome = outcome;
   }
@@ -258,8 +282,9 @@ class Reverified extends Error {
 
 /**
  * The tool's context: its one way to call a Domain, signing S(mcp, purpose) on the seal. A
- * `grant-stale` refusal forgets the seal, re-verifies once and retries the call once; a second
- * one, from any call of this tool, is thrown. A `grant-pending` refusal waits out its Retry-After
+ * `grant-stale` or `claims-expired` refusal re-verifies once and retries the call once, and a seal
+ * with less than FRESH_MS left is re-verified before the call; either way a tool call re-verifies
+ * at most once (1 subrequest), whatever its Domains' latency. A second refusal is thrown. A `grant-pending` refusal waits out its Retry-After
  * (capped at MAX_PENDING_WAIT_S) and retries once with the same seal, never re-verifying: the
  * seal is current, its home is behind (platform-lead, 2026-12-14). A second one is thrown.
  */
@@ -283,6 +308,16 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
     // isolate serves other requests while it waits (a timer holds no CPU).
     await new Promise<void>((resolve) => setTimeout(resolve, seconds * 1000));
     return await again();
+  };
+  const renew = async (): Promise<void> => {
+    reverified = true;
+    const again = await reverify(call.env, call.credential, current, {
+      ...call.req,
+      now: Date.now(),
+    });
+    if (again.kind !== "caller") throw new Reverified(again);
+    current = again.caller;
+    seal = again.caller.seal;
   };
   const attempt = async <T>(
     callee: Parameters<ToolContext["call"]>[0],
@@ -317,20 +352,19 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
         !(tool.otherPurposes ?? []).includes(purpose)
       )
         throw new Error(tool.name + " doesn't call with purpose " + purpose);
+      if (
+        !reverified &&
+        (sealExpiry(seal) ?? Number.MAX_SAFE_INTEGER) - Date.now() < FRESH_MS
+      )
+        await renew();
       try {
         return await attempt(callee, fn, purpose);
       } catch (error) {
         if (grantPendingOf(error) !== undefined)
           return await retryPending(error, () => attempt(callee, fn, purpose));
-        if (!isGrantStale(error) || reverified) throw error;
-        reverified = true;
-        const again = await reverify(call.env, call.credential, current, {
-          ...call.req,
-          now: Date.now(),
-        });
-        if (again.kind !== "caller") throw new Reverified(again.kind);
-        current = again.caller;
-        seal = again.caller.seal;
+        if (!(isGrantStale(error) || isExpired(error)) || reverified)
+          throw error;
+        await renew();
         try {
           return await attempt(callee, fn, purpose);
         } catch (retried) {
@@ -341,6 +375,27 @@ function toolContext(call: McpCall, tool: Tool): ToolContext {
       }
     },
   };
+}
+
+/** A write's answer, with whom its texts name and don't tell (bodies.ts leftOutNotice). */
+function sayingLeftOut(
+  result: ToolResult,
+  args: Readonly<Record<string, unknown>>,
+): ToolResult {
+  const { repo, markdown, body, comments } = args;
+  if (result.isError === true || typeof repo !== "string") return result;
+  const lines: readonly unknown[] = Array.isArray(comments) ? comments : [];
+  const texts = [
+    markdown,
+    body,
+    ...lines.map((c): unknown =>
+      isRecord(c) ? (c["body"] ?? c["markdown"]) : undefined,
+    ),
+  ].flatMap((t) => (typeof t === "string" ? [t] : []));
+  const said = leftOutNotice(texts, repo);
+  return said === undefined
+    ? result
+    : { ...result, content: [...result.content, { type: "text", text: said }] };
 }
 
 /**
@@ -360,15 +415,20 @@ async function callTool(call: McpCall): Promise<Response> {
       -32602,
       "unknown tool: " + (name !== "" ? name : "(none)"),
     );
-  const args = isRecord(call.rpc.params.arguments)
-    ? call.rpc.params.arguments
-    : {};
+  const args = named(
+    tool.inputSchema,
+    isRecord(call.rpc.params.arguments) ? call.rpc.params.arguments : {},
+  );
+  if (typeof args === "string") return ok(call, { ...badArguments(args) });
   try {
-    return ok(call, { ...(await tool.handler(args, toolContext(call, tool))) });
+    const result = await tool.handler(args, toolContext(call, tool));
+    return ok(call, {
+      ...(tool.tells === true ? sayingLeftOut(result, args) : result),
+    });
   } catch (error) {
     if (error instanceof Reverified)
-      return error.outcome === "refused"
-        ? unauthorized(call.env, call.url, call.rpc.id, "bad credentials")
+      return error.outcome.kind === "refused"
+        ? unauthorized(call.env, call.url, call.rpc.id, error.outcome.message)
         : limited(call.rpc.id, ANON_PERIOD_S);
     const pending = grantPendingOf(error);
     if (pending !== undefined)
@@ -426,9 +486,10 @@ async function dispatch(call: McpCall): Promise<Response> {
       return ok(call, {
         supportedVersions: SUPPORTED,
         capabilities: connector ? { tools: {}, resources: {} } : { tools: {} },
-        instructions: connector ? CONNECTOR_INSTRUCTIONS : INSTRUCTIONS,
+        instructions: said(call, drawsViews(call)),
         ttlMs: 3_600_000,
-        cacheScope: "public",
+        // They name the caller, and differ for an agent and a person's connection.
+        cacheScope: "private",
       });
     case "ping":
       return ok(call, {});
@@ -512,8 +573,9 @@ async function postMcp(
   // The limiter and, on a miss, auth: who is asking, once.
   const who = await authenticate(env, credential, req);
   if (who.kind === "refused")
-    return unauthorized(env, url, rpc.id, "bad credentials");
+    return unauthorized(env, url, rpc.id, who.message);
   if (who.kind === "limited") return limited(rpc.id, who.retryAfter);
+  noteCaller(request, who.caller.principal, rpc.method);
   const base = {
     env,
     url,

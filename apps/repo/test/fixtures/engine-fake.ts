@@ -14,6 +14,9 @@ const noEngine: Engine.Port = {
   code(_granted, action) {
     return unexpected(action);
   },
+  receiveNothing() {
+    return unexpected("receiveNothing");
+  },
   listPacks() {
     return unexpected("listPacks");
   },
@@ -38,6 +41,9 @@ const noEngine: Engine.Port = {
   logRange() {
     return unexpected("logRange");
   },
+  logParts() {
+    return unexpected("logParts");
+  },
   deleteLogs() {
     return unexpected("deleteLogs");
   },
@@ -55,9 +61,10 @@ function enginePacks(
   return {
     ...noEngine,
     listPacks(repo, cursor, area) {
-      calls.push(area === "search" ? "list search" : "list");
-      // Code search's segments are listed whole (`search/<repo>/…`), packs under `<repo>/`.
-      const under = area === "search" ? `search/${repo}/` : `${repo}/`;
+      calls.push(area === undefined ? "list" : `list ${area}`);
+      // Code search's segments and flights' parts are listed whole (`search/<repo>/…`,
+      // `flights/<repo>/…`), packs under `<repo>/`.
+      const under = area === undefined ? `${repo}/` : `${area}/${repo}/`;
       const all = [...stored].filter((k) => k.startsWith(under)).sort();
       const from = cursor === null ? 0 : Number(cursor);
       const objects = all
@@ -71,7 +78,11 @@ function enginePacks(
     deletePacks(repo, keys) {
       calls.push("delete");
       for (const k of keys) {
-        if (!k.startsWith(`${repo}/`) && !k.startsWith(`search/${repo}/`))
+        if (
+          !k.startsWith(`${repo}/`) &&
+          !k.startsWith(`search/${repo}/`) &&
+          !k.startsWith(`flights/${repo}/`)
+        )
           return Promise.reject(new Error(`${k} isn't ${repo}'s`));
         stored.delete(k);
       }
@@ -106,5 +117,26 @@ function engineAnswering(
   };
 }
 
+/**
+ * A fake answering `push-hooks` as the engine does when no hook's paths or content matched (api.rs
+ * push-hooks: `{}`), recording calls in `calls`.
+ */
+function engineHooks(calls: EngineCall[]): Engine.Port {
+  return {
+    ...noEngine,
+    code<T>(
+      _granted: Granted,
+      action: CodeAction,
+      params: Engine.Params,
+    ): Promise<Engine.Answer<T>> {
+      calls.push({ action, params });
+      if (action !== "push-hooks")
+        return Promise.reject(new Error("unexpected engine call: " + action));
+      // The one action this fake answers: the caller's T is push-hooks' answer.
+      return Promise.resolve({ ok: true, value: {} } as Engine.Answer<T>);
+    },
+  };
+}
+
 export type { EngineCall };
-export { noEngine, engineAnswering, enginePacks };
+export { noEngine, engineAnswering, engineHooks, enginePacks };

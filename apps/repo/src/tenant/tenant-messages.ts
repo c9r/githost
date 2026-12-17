@@ -1,8 +1,9 @@
 // The Tenant Domain's actor queue: every aspect's messages, dispatched by type (backend-actor):
-// reach's members' logins, retention's scheduled prune, usage's notices to auth, and views'
-// deliveries to homes.
+// places' word that one is free, reach's members' logins, retention's scheduled prune, usage's
+// notices to auth, and views' deliveries to homes.
 import type * as Queue from "@githost/lib/queue";
 import * as FactsActor from "./facts/facts-actor.ts";
+import * as PlacesActor from "./places/places-actor.ts";
 import * as ReachActor from "./reach/reach-actor.ts";
 import * as RetentionActor from "./retention/retention-actor.ts";
 import type * as Tenant from "./tenant.ts";
@@ -11,6 +12,7 @@ import * as ViewsActor from "./views/views-actor.ts";
 
 type TenantMessage =
   | FactsActor.Message
+  | PlacesActor.Message
   | ReachActor.Message
   | RetentionActor.Message
   | UsageActor.Message
@@ -24,14 +26,18 @@ async function receiveTenantMessage(
   switch (message.type) {
     case "facts/write":
       return FactsActor.receive(access, message);
+    case "places/free":
+      return PlacesActor.receive(access, message);
     case "reach/logins":
     case "reach/member-left":
+    case "reach/forget":
       return ReachActor.receive(access, message);
     case "retention/prune":
       return RetentionActor.receive(access, message);
     case "usage/notice":
       return UsageActor.receive(access, message);
     case "views/deliver":
+    case "views/agent-reach":
       return ViewsActor.receive(access, message);
     default: {
       // The union is exhaustive at compile time; a stored payload isn't.
@@ -45,6 +51,7 @@ async function receiveTenantMessage(
 
 const tenantPolicies: Queue.Policies<TenantMessage> = {
   ...FactsActor.policies,
+  ...PlacesActor.policies,
   ...ReachActor.policies,
   ...RetentionActor.policies,
   ...UsageActor.policies,

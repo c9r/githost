@@ -9,6 +9,7 @@ import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import type { AccountDomain } from "../../src/account/account-domain.ts";
+import { NOBODY } from "@githost/lib/audit";
 import { endAccount } from "../../src/account/account-ops.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import { s256 } from "../../src/connector/connector-ops.ts";
@@ -22,7 +23,7 @@ const RESOURCE = ORIGIN + "/mcp";
 const VERIFIER =
   "a-pkce-verifier-of-at-least-forty-three-characters-0123456789";
 
-/** A call to one of web's service routes, as the person. */
+/** A call to one of web's service routes, on the person's signed-in session. */
 function asPerson(
   method: "GET" | "POST" | "DELETE",
   path: string,
@@ -35,7 +36,13 @@ function asPerson(
     route: path,
     path,
     account: null,
-    caller: { kind: "service", iss: "web", purpose, for: "person" },
+    caller: {
+      kind: "service",
+      iss: "web",
+      purpose,
+      for: null,
+      on: "person",
+    },
     body,
     status: 200,
     answer: null,
@@ -288,7 +295,15 @@ describe("connecting an OAuth client to mcp", () => {
       purpose: "collab",
       acting: {
         kind: "on",
-        claims: { kind: "connector", id: ACCOUNTS.person },
+        claims: {
+          kind: "connector",
+          id: ACCOUNTS.person,
+          // The app as they approved it: its cleaned name, and the host its document is from.
+          credential: {
+            kind: "connector",
+            app: `Example Client (${new URL(CLIENT_ID).hostname})`,
+          },
+        },
       },
     });
 
@@ -305,6 +320,23 @@ describe("connecting an OAuth client to mcp", () => {
     expect(field(shown, "endsAt")).toBe(
       Number(field(shown, "lastUsedAt")) + 30 * 24 * 60 * 60 * 1000,
     );
+  });
+
+  it("makes none of its person's tokens: the seal it verifies to is a connector's", async () => {
+    const pair = await exchangeCode(await approvedCode());
+    const verified = await verify(String(field(pair.body, "access_token")));
+    expect(verified.status).toBe(200);
+    const made = await atAccount("/tokens", "Bearer " + String(verified.seal), {
+      name: "minted",
+      full: false,
+      permissions: { contents: "read" },
+      repositories: "all",
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+      expires: { kind: "default" },
+    });
+    expect(made.status).toBe(403);
   });
 
   it("refuses a replayed code, and revokes what its first use made", async () => {
@@ -413,7 +445,7 @@ describe("connecting an OAuth client to mcp", () => {
         const context = instance.context;
         if (context === undefined) throw new Error("the account isn't open");
         const now = Date.now();
-        endAccount(context, { revokedAt: now }, now);
+        endAccount(context, { revokedAt: now }, now, NOBODY);
         // Reopened, as a restore would (verify reads the row back first): nothing of the
         // connection comes back with it.
         AccountSql.update(state.storage.sql, {
@@ -472,5 +504,15 @@ describe("connecting an OAuth client to mcp", () => {
       (await authorize({ resource: "https://elsewhere.example/mcp" })).location,
     );
     expect(otherResource.searchParams.get("error")).toBe("invalid_target");
+    // mcp.<host>/mcp, mcp's first address, which still answers and names itself: the same resource.
+    const first = new URL(
+      (
+        await authorize({
+          resource: "http://mcp." + new URL(ORIGIN).host + "/mcp",
+        })
+      ).location,
+      ORIGIN,
+    );
+    expect(first.searchParams.get("error")).toBeNull();
   });
 });

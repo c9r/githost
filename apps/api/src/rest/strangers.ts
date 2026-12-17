@@ -6,11 +6,6 @@
 // it. No I/O beyond reading the answer's own body.
 import { bearerOf } from "../caller/caller.ts";
 
-type Json = null | boolean | number | string | readonly Json[] | JsonObject;
-interface JsonObject {
-  readonly [key: string]: Json;
-}
-
 /** People's business, wherever it appears: an agent's owner, whom an agent acted for, who delegated. */
 const PEOPLE: ReadonlySet<string> = new Set([
   "agent_owner",
@@ -22,18 +17,18 @@ const ABOUT_A_USER: ReadonlySet<string> = new Set(["creator", "chain"]);
 /** On a repository: who has access. Null, not removed: null is "hidden from you", [] is "no one". */
 const ACCESS: ReadonlySet<string> = new Set(["grants", "teams"]);
 
-function isJsonObject(v: Json): v is JsonObject {
+function isJsonObject(v: unknown): v is Readonly<Record<string, unknown>> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 /** `v` with what's about people taken out, for a stranger. */
-function forStranger(v: Json): Json {
+function forStranger(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(forStranger);
   if (!isJsonObject(v)) return v;
   const delegation = "on_behalf_of" in v || "delegated_by" in v;
-  const user = typeof v.login === "string";
-  const repository = typeof v.full_name === "string" || "grants" in v;
-  const out: Record<string, Json> = {};
+  const user = typeof v["login"] === "string";
+  const repository = typeof v["full_name"] === "string" || "grants" in v;
+  const out: Record<string, unknown> = {};
   for (const [k, x] of Object.entries(v)) {
     if (PEOPLE.has(k)) continue;
     if (k === "chain" && (delegation || user)) continue;
@@ -70,7 +65,7 @@ async function answerStranger(
     response.status === 204
   )
     return response;
-  const body = await response.json<Json>();
+  const body: unknown = await response.json();
   const headers = new Headers(response.headers);
   headers.delete("content-length");
   return new Response(JSON.stringify(forStranger(body)), {

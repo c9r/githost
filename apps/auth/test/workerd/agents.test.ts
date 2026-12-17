@@ -10,6 +10,7 @@ import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import {
+  construct,
   makeWorld,
   principalSeal,
   rawToken,
@@ -61,6 +62,7 @@ describe("making an agent", () => {
       refs: null,
       paths: null,
       expiresAt: null,
+      makesRepos: false,
     };
     const made = await create("builder", grant);
     expect(made.status).toBe(201);
@@ -164,6 +166,55 @@ describe("making an agent", () => {
     const made = await create("builder");
     expect(made.status).toBe(201);
     expect(field(made.body, "agent", "accountId")).toBe(AGENT_IDS + 5_000_000);
+  });
+
+  it("refuses to finish one an earlier attempt made with another grant, and hands out no token", async () => {
+    const grant = {
+      scopes: { contents: "read" },
+      repos: [7, 8],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    };
+    for (const [first, asked, same] of [
+      // The first had no grant: finished as asked, it would be unlimited and said to be read-only.
+      [null, grant, null],
+      [grant, null, { ...grant, repos: [8, 7] }],
+      [{ ...grant, refs: ["main"] }, grant, { ...grant, refs: ["main"] }],
+      [grant, { ...grant, repos: [7] }, grant],
+    ]) {
+      await makeWorld(AGENTS_FIXTURES.create);
+      const made = await create("reader", first);
+      expect(made.status).toBe(201);
+      const id = Number(field(made.body, "agent", "accountId"));
+      // As an attempt that stopped after the agent was constructed leaves the owner's list.
+      await runInDurableObject(stubOf("person"), (_instance, state) => {
+        state.storage.sql
+          .exec(
+            "UPDATE OwnedAgent SET made = 0 WHERE accountId = ? RETURNING accountId",
+            id,
+          )
+          .one();
+      });
+      const tokens = (): Promise<number> =>
+        runInDurableObject(
+          env.AccountDomain.getByName(Account.objectName({ accountId: id })),
+          (_instance, state) =>
+            state.storage.sql
+              .exec<{ n: number }>("SELECT count(*) AS n FROM Token")
+              .one().n,
+        );
+      const before = await tokens();
+      const refused = await create("reader", asked);
+      expect(refused.status).toBe(422);
+      expect(field(refused.body, "message")).toContain("different grant");
+      expect(await tokens()).toBe(before);
+      // Asking for what it has finishes it.
+      const finished = await create("reader", same);
+      expect(finished.status).toBe(201);
+      expect(field(finished.body, "agent", "accountId")).toBe(id);
+    }
   });
 
   it("lists the owner's agents a page at a time, by name", async () => {
@@ -275,6 +326,28 @@ describe("the acceptance interface's agents", () => {
     expect(field(second.body, "accountId")).toBe(id + 1);
   });
 
+  it("are made at their holder only, whoever auth's claim is for", async () => {
+    await makeWorld(acceptanceAgent);
+    expect((await construct("person")).status).toBe(201);
+    const refused = await stubOf("person").fetch(
+      "https://auth/acceptance/agents",
+      {
+        method: "POST",
+        headers: {
+          Authorization:
+            "Bearer " +
+            (await serviceSeal("auth", "acceptance", {
+              for: ACCOUNTS.person,
+            })),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name: "planted" }),
+      },
+    );
+    await refused.body?.cancel();
+    expect(refused.status).toBe(403);
+  });
+
   it("refuses anyone but api's acceptance claim", async () => {
     await makeWorld(acceptanceAgent);
     const asWeb = await send({
@@ -282,5 +355,240 @@ describe("the acceptance interface's agents", () => {
       caller: { ...acceptanceAgent.caller, iss: "web" },
     });
     expect(asWeb.status).toBe(403);
+  });
+});
+
+describe("a site administrator's restore of an agent from a backup (B-23)", () => {
+  async function rebuild(
+    owner: "person" | "org",
+    body: Record<string, unknown>,
+    token?: string,
+  ): Promise<{ status: number; body: unknown }> {
+    const response = await stubOf(owner).fetch("https://auth/agents/restore", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Bearer " +
+          (token ??
+            (await serviceSeal("api", "admin", { for: ACCOUNTS.admin }))),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        displayName: null,
+        creator: null,
+        grant: null,
+        token: false,
+        ...body,
+      }),
+    });
+    return { status: response.status, body: await response.json<unknown>() };
+  }
+
+  async function treeOf(id: unknown) {
+    if (typeof id !== "number") throw new Error("no id");
+    return await runInDurableObject(
+      env.AccountDomain.getByName(Account.objectName({ accountId: id })),
+      (_instance, state) => ({
+        tree: AgentsSql.selectTree(state.storage.sql, id),
+        grant: AgentsSql.selectGrant(state.storage.sql, id)?.grant,
+      }),
+    );
+  }
+
+  const EMPTY = {
+    scopes: {},
+    repos: [],
+    refs: null,
+    paths: null,
+    expiresAt: null,
+    makesRepos: false,
+  };
+
+  it("makes it by its creator, its grant to come empty, and no token", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    const made = await rebuild("person", {
+      name: "builder",
+      creator: "Mona",
+      grant: "pending",
+    });
+    expect(made.status).toBe(201);
+    expect(field(made.body, "token")).toBeNull();
+    expect(field(made.body, "report")).toEqual({
+      creator: "ok",
+      grant: "pending",
+    });
+    expect(await treeOf(field(made.body, "agent", "accountId"))).toEqual({
+      tree: { creatorId: ACCOUNTS.person, chain: [ACCOUNTS.person] },
+      grant: EMPTY,
+    });
+  });
+
+  it("chains an agent made by another of the owner's agents through it", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    expect((await construct("agent")).status).toBe(201);
+    const made = await rebuild("person", {
+      name: "child",
+      creator: "mona/scout",
+    });
+    expect(field(made.body, "report")).toEqual({
+      creator: "ok",
+      grant: "none",
+    });
+    expect(await treeOf(field(made.body, "agent", "accountId"))).toEqual({
+      tree: {
+        creatorId: ACCOUNTS.agent,
+        chain: [ACCOUNTS.agent, ACCOUNTS.person],
+      },
+      grant: null,
+    });
+  });
+
+  it("fails closed for a creator who isn't here or couldn't have made it: its person owner's, no access", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    for (const [name, creator] of [
+      ["a", "nobody"],
+      ["b", "hubot"],
+      ["c", "octo-org/scout"],
+      ["d", "mona/none"],
+    ] as const) {
+      const made = await rebuild("person", { name, creator });
+      expect(field(made.body, "report"), creator).toEqual({
+        creator: "unresolved",
+        grant: "empty",
+      });
+      expect(await treeOf(field(made.body, "agent", "accountId"))).toEqual({
+        tree: { creatorId: ACCOUNTS.person, chain: [ACCOUNTS.person] },
+        grant: EMPTY,
+      });
+    }
+  });
+
+  it("makes an organization's by a person here, or with none the organization as its root", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    for (const who of ["org", "stranger"] as const)
+      expect((await construct(who)).status).toBe(201);
+    const byPerson = await rebuild("org", { name: "ci", creator: "hubot" });
+    expect(byPerson.status).toBe(201);
+    expect(
+      (await treeOf(field(byPerson.body, "agent", "accountId"))).tree,
+    ).toEqual({ creatorId: ACCOUNTS.stranger, chain: [ACCOUNTS.stranger] });
+    const rooted = await rebuild("org", { name: "old", grant: "empty" });
+    expect(field(rooted.body, "report")).toEqual({
+      creator: "none",
+      grant: "empty",
+    });
+    expect(await treeOf(field(rooted.body, "agent", "accountId"))).toEqual({
+      tree: { creatorId: ACCOUNTS.org, chain: [ACCOUNTS.org] },
+      grant: EMPTY,
+    });
+  });
+
+  it("makes its token when asked, and refuses any caller but api's administrator claim", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    const tokened = await rebuild("person", { name: "t", token: true });
+    expect(typeof field(tokened.body, "token", "token")).toBe("string");
+    for (const token of [
+      await principalSeal("person", "full"),
+      await serviceSeal("api", "agents", { for: ACCOUNTS.admin }),
+      await serviceSeal("web", "admin", { for: ACCOUNTS.admin }),
+    ])
+      expect(
+        (await rebuild("person", { name: "x" }, token)).status,
+      ).toBeGreaterThanOrEqual(401);
+    expect((await rebuild("person", { name: "x", grant: "all" })).status).toBe(
+      422,
+    );
+  });
+});
+
+describe("a site administrator sets a restored agent's grant once (B-22)", () => {
+  async function at(
+    id: number,
+    method: string,
+    path: string,
+    body: unknown,
+    token?: string,
+  ): Promise<{ status: number; body: unknown }> {
+    const response = await env.AccountDomain.getByName(
+      Account.objectName({ accountId: id }),
+    ).fetch("https://auth" + path, {
+      method,
+      headers: {
+        Authorization:
+          "Bearer " +
+          (token ??
+            (await serviceSeal("api", "admin", { for: ACCOUNTS.admin }))),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json<unknown>() };
+  }
+
+  async function restored(name: string, creator: string): Promise<number> {
+    const made = await at(ACCOUNTS.person, "POST", "/agents/restore", {
+      name,
+      displayName: null,
+      creator,
+      grant: "pending",
+      token: false,
+    });
+    const id = field(made.body, "agent", "accountId");
+    if (typeof id !== "number") throw new Error("not made");
+    return id;
+  }
+
+  const grant = (repos: number[], level: "read" | "write" = "read") => ({
+    grant: {
+      scopes: { contents: level },
+      repos,
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      makesRepos: false,
+    },
+    version: null,
+  });
+
+  it("sets it while it's the restore's empty grant, then refuses (409)", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    const id = await restored("builder", "mona");
+    const set = await at(id, "PUT", "/grant", grant([7]));
+    expect([set.status, set.body]).toEqual([
+      200,
+      { version: 1, grant: grant([7]).grant },
+    ]);
+    const again = await at(id, "PUT", "/grant", grant([8]));
+    expect([again.status, field(again.body, "type")]).toEqual([
+      409,
+      "grant-set",
+    ]);
+    // Another caller's claim isn't an administrator's restore.
+    const web = await at(
+      id,
+      "PUT",
+      "/grant",
+      grant([7]),
+      await serviceSeal("web", "admin", { for: ACCOUNTS.admin }),
+    );
+    expect(web.status).toBe(403);
+  });
+
+  it("keeps it within its creator's when its creator is an agent", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    expect((await construct("agent")).status).toBe(201);
+    await runInDurableObject(stubOf("agent"), (_instance, state) => {
+      AgentsSql.upsertGrant(state.storage.sql, ACCOUNTS.agent, {
+        version: 0,
+        grant: grant([7]).grant,
+      });
+    });
+    const id = await restored("child", "mona/scout");
+    const wider = await at(id, "PUT", "/grant", grant([7, 8]));
+    expect(wider.status).toBe(422);
+    const write = await at(id, "PUT", "/grant", grant([7], "write"));
+    expect(write.status).toBe(422);
+    const within = await at(id, "PUT", "/grant", grant([7]));
+    expect(within.status).toBe(200);
   });
 });

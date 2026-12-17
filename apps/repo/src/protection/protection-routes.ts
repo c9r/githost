@@ -1,7 +1,9 @@
 // The protection aspect's routes within the repository's object `r<repoId>`: branch protection rules,
-// each read and written by whoever may change the repository's settings (settings:write, maintain).
+// each read and written by whoever may change the repository's settings (rules:admin, admin only, as on GitHub).
+// GET /rules shows them to every reader (contents:read), as GitHub's rulesets do.
 // A pattern travels as one path segment, its slashes encoded (`release%2F*`).
 import {
+  anonymous,
   FRONTS,
   principal,
   service,
@@ -17,11 +19,20 @@ const PROTECTION_ROUTES: readonly Route[] = [
   {
     aspect: "protection",
     method: "GET",
+    path: "/rules",
+    accepts: [anonymous, principal, COLLAB],
+    subrequests: 2,
+    summary:
+      "Every protected pattern with its rule (contents:read), for GitHub's rulesets and the rules on a branch: {rules: Protection.Val[], actors}. With ?actors=1, actors says whether the caller may change the rules (rules:admin), for a ruleset's bypass_actors; else false.",
+  },
+  {
+    aspect: "protection",
+    method: "GET",
     path: "/protection",
     accepts: settings,
     subrequests: 1,
     summary:
-      "Every protected pattern with its rule, in the order they were protected (settings:write): at most 100 Protection.Val.",
+      "Every protected pattern with its rule, in the order they were protected (rules:admin): at most 100 Protection.Val.",
   },
   {
     aspect: "protection",
@@ -30,7 +41,7 @@ const PROTECTION_ROUTES: readonly Route[] = [
     accepts: settings,
     subrequests: 1,
     summary:
-      "The rule written for exactly this pattern (settings:write). 404 when it isn't protected.",
+      "The rule written for exactly this pattern (rules:admin). 404 when it isn't protected.",
   },
   {
     aspect: "protection",
@@ -39,7 +50,7 @@ const PROTECTION_ROUTES: readonly Route[] = [
     accepts: settings,
     subrequests: 2,
     summary:
-      "Write the pattern's rule, protecting it if it wasn't (settings:write): Protection.RuleWrite, bypass teams by slug. 200 with Protection.Val. Open pulls, auto-merge and merge queues it covers are redone in the background.",
+      "Write the pattern's rule, protecting it if it wasn't (rules:admin): Protection.RuleWrite, bypass teams by slug. 200 with Protection.Val. Open pulls, auto-merge and merge queues it covers are redone in the background.",
   },
   {
     aspect: "protection",
@@ -48,7 +59,7 @@ const PROTECTION_ROUTES: readonly Route[] = [
     accepts: settings,
     subrequests: 1,
     summary:
-      "Unprotect the pattern (settings:write). 204; 404 when it isn't protected.",
+      "Unprotect the pattern (rules:admin). 204; 404 when it isn't protected.",
   },
 ];
 

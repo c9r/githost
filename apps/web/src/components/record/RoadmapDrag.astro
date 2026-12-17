@@ -1,0 +1,154 @@
+---
+/**
+ * Changing a bar's dates on the roadmap by pointer and keyboard (projects/design/roadmap-ux/
+ * DIRECTION.md §7). Each ends in the bar's own dates form (BoardRoadmap's popover), which posts one
+ * commit; so this script only moves the bar and fills the form, and without it the form still works.
+ *
+ * - Pointer: press and move 4px to lift. The body moves both dates; the 8px ends change one. A pill
+ *   reads out the dates. Snaps to days. A press without movement opens the dates (the button's click).
+ *   Touch lifts on a 350ms long press, so a swipe still scrolls.
+ * - Keyboard: Space lifts; ← → a day, Shift a week; Alt changes only the end; Enter or Space commits,
+ *   Escape puts it back. A polite live region says where it is.
+ */
+---
+<script>
+  const MS = 86_400_000;
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const day = (iso: string) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / MS);
+  const iso = (d: number) => new Date(d * MS).toISOString().slice(0, 10);
+  const label = (d: number) => { const t = new Date(d * MS); return `${MONTHS[t.getUTCMonth()]} ${t.getUTCDate()}`; };
+  const length = (n: number) => (n === 1 ? "1 day" : n < 15 ? `${n} days` : n < 60 ? `${Math.round(n / 7)} weeks` : `${Math.round(n / 30.4)} months`);
+
+  type Mode = "move" | "start" | "end";
+  type Lift = { bar: HTMLButtonElement; mode: Mode; s0: number; e0: number; ds: number; de: number; start: string; due: string; readout: HTMLElement; left: string; width: string };
+
+  for (const rm of document.querySelectorAll<HTMLElement>("[data-rm]")) {
+    const origin = day(rm.dataset.start!);
+    const px = Number(rm.dataset.px);
+    const live = rm.querySelector<HTMLElement>("[data-rm-live]");
+    const frame = rm.querySelector<HTMLElement>("[data-rm-frame]");
+    let lift: Lift | null = null;
+    let swallow = false;
+
+    // What the bar's dates become: a written date moves with its end; an unwritten one stays unwritten,
+    // unless its own end is the one being dragged.
+    const next = (l: Lift) => {
+      const hasS = l.start !== "", hasE = l.due !== "";
+      let s = hasS || l.mode === "start" ? l.s0 + l.ds : null;
+      let e = hasE || l.mode === "end" ? l.e0 + l.de : null;
+      if (s !== null && e !== null && e < s) [s, e] = l.mode === "start" ? [e, e] : [s, s];
+      return { s, e };
+    };
+    const say = (l: Lift) => {
+      const { s, e } = next(l);
+      const text = s !== null && e !== null ? `${label(origin + s)} – ${label(origin + e)} · ${length(e - s + 1)}` : e !== null ? `Due ${label(origin + e)}` : `From ${label(origin + (s ?? 0))}`;
+      l.readout.textContent = text;
+      l.bar.style.left = `calc(${Math.min(l.s0 + l.ds, l.e0 + l.de)} * var(--day))`;
+      l.bar.style.width = `max(calc(${Math.abs(l.e0 + l.de - (l.s0 + l.ds)) + 1} * var(--day)), 10px)`;
+      // The readout starts where the bar comes out from under the titles column, so it stays readable.
+      const col = l.bar.closest(".rm-row")?.querySelector<HTMLElement>(".rm-t");
+      const under = col ? col.getBoundingClientRect().right + 6 - l.bar.getBoundingClientRect().left : 0;
+      l.readout.style.left = `${Math.max(0, under)}px`;
+      return `${l.bar.dataset.title}, ${text}`;
+    };
+    const begin = (bar: HTMLButtonElement, mode: Mode): Lift => {
+      const readout = document.createElement("span");
+      readout.className = "rm-readout";
+      bar.append(readout);
+      bar.classList.add("rm-lifted");
+      // Its title, when it sits outside the bar, stays where the bar was: hide it while the bar moves.
+      const out = bar.nextElementSibling;
+      if (out instanceof HTMLElement && out.classList.contains("rm-outlabel")) out.classList.add("rm-out-lifted");
+      const l: Lift = { bar, mode, s0: Number(bar.dataset.s), e0: Number(bar.dataset.e), ds: 0, de: 0, start: bar.dataset.start ?? "", due: bar.dataset.due ?? "", readout, left: bar.style.left, width: bar.style.width };
+      say(l);
+      return l;
+    };
+    const end = (l: Lift, commit: boolean) => {
+      l.readout.remove();
+      l.bar.classList.remove("rm-lifted");
+      const out = l.bar.nextElementSibling;
+      if (out instanceof HTMLElement && out.classList.contains("rm-outlabel")) out.classList.remove("rm-out-lifted");
+      lift = null;
+      const { s, e } = next(l);
+      const same = l.ds === 0 && l.de === 0;
+      if (!commit || same) {
+        l.bar.style.left = l.left;
+        l.bar.style.width = l.width;
+        if (live && !same) live.textContent = `${l.bar.dataset.title}: put back.`;
+        return;
+      }
+      const form = rm.querySelector<HTMLFormElement>(`form[data-dates="${CSS.escape(l.bar.dataset.path!)}"]`);
+      if (form === null) return;
+      (form.elements.namedItem("start") as HTMLInputElement).value = s !== null ? iso(origin + s) : "";
+      (form.elements.namedItem("due") as HTMLInputElement).value = e !== null ? iso(origin + e) : "";
+      l.bar.setAttribute("aria-busy", "true");
+      l.bar.dataset.saving = "";
+      if (live) live.textContent = `${l.bar.dataset.title}: saving.`;
+      form.requestSubmit();
+    };
+
+    // Pointer: lift after 4px (touch: after a 350ms hold), then follow in whole days.
+    rm.addEventListener("pointerdown", (ev) => {
+      const bar = (ev.target as Element).closest<HTMLButtonElement>("[data-bar][data-edit]");
+      if (bar === null || ev.button !== 0 || lift !== null) return;
+      const hit = (ev.target as Element).closest(".rm-handle");
+      const mode: Mode = hit?.classList.contains("rm-handle-s") ? "start" : hit?.classList.contains("rm-handle-e") ? "end" : "move";
+      const x0 = ev.clientX, sl0 = frame?.scrollLeft ?? 0;
+      let held = ev.pointerType !== "touch";
+      let l: Lift | null = null;
+      const timer = ev.pointerType === "touch" ? window.setTimeout(() => { held = true; l = lift = begin(bar, mode); bar.setPointerCapture(ev.pointerId); }, 350) : 0;
+      const move = (e: PointerEvent) => {
+        const dx = e.clientX - x0 + ((frame?.scrollLeft ?? 0) - sl0);
+        if (!held) { if (Math.abs(e.clientX - x0) > 8) cleanup(); return; }
+        if (l === null) { if (Math.abs(dx) < 4) return; l = lift = begin(bar, mode); bar.setPointerCapture(e.pointerId); }
+        e.preventDefault();
+        const d = Math.round(dx / px);
+        if (mode !== "end") l.ds = d;
+        if (mode !== "start") l.de = d;
+        say(l);
+        // Near the frame's edges, scroll it.
+        if (frame) {
+          const r = frame.getBoundingClientRect();
+          if (e.clientX > r.right - 40) frame.scrollLeft += 12;
+          else if (e.clientX < r.left + (rm.querySelector<HTMLElement>(".rm-corner")?.offsetWidth ?? 0) + 40) frame.scrollLeft -= 12;
+        }
+      };
+      const up = () => { const was = l; cleanup(); if (was) { swallow = true; end(was, true); } };
+      const cancel = () => { const was = l; cleanup(); if (was) end(was, false); };
+      // An arrow, not a hoisted function, so it keeps `bar` narrowed to non-null.
+      const cleanup = () => {
+        window.clearTimeout(timer);
+        bar.removeEventListener("pointermove", move);
+        bar.removeEventListener("pointerup", up);
+        bar.removeEventListener("pointercancel", cancel);
+      };
+      bar.addEventListener("pointermove", move);
+      bar.addEventListener("pointerup", up);
+      bar.addEventListener("pointercancel", cancel);
+    });
+    // A drag isn't a click: don't open the dates after one.
+    rm.addEventListener("click", (ev) => { if (swallow && (ev.target as Element).closest("[data-bar]")) { ev.preventDefault(); ev.stopPropagation(); } swallow = false; }, true);
+
+    // Keyboard: Space lifts; arrows move; Alt the end only; Enter or Space commits; Escape puts it back.
+    rm.addEventListener("keydown", (ev) => {
+      const bar = (ev.target as Element).closest<HTMLButtonElement>("[data-bar][data-edit]");
+      if (bar === null) return;
+      if (lift === null) {
+        if (ev.key === " ") { ev.preventDefault(); lift = begin(bar, "move"); if (live) live.textContent = `Picked up ${say(lift)}. Arrows move it a day, Shift a week, Alt changes its end. Enter saves, Escape puts it back.`; }
+        return;
+      }
+      const l = lift;
+      if (ev.key === "Escape") { ev.preventDefault(); end(l, false); return; }
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); end(l, true); return; }
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      ev.preventDefault();
+      const d = (ev.key === "ArrowLeft" ? -1 : 1) * (ev.shiftKey ? 7 : 1);
+      l.mode = ev.altKey ? "end" : "move";
+      if (l.mode === "move") { l.ds += d; l.de += d; } else l.de += d;
+      const said = say(l);
+      if (live) live.textContent = said;
+      bar.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+    rm.addEventListener("focusout", (ev) => { if (lift !== null && ev.target === lift.bar) end(lift, false); });
+  }
+</script>

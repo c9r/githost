@@ -18,7 +18,10 @@
 // While a job runs the live list is unchanged and the output isn't listed, so reads and pushes see
 // the old packs; a push checked against them stays valid after the swap, since a repack drops only
 // duplicates.
-import type { PackJobReport, RepackResult } from "@githost/engine/contract";
+import type {
+  PackJobReport,
+  RepackResult,
+} from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -34,7 +37,11 @@ import * as RepoSql from "../repo/repo-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as CoverOps from "./cover-ops.ts";
+import * as CoverSql from "./cover-sql.ts";
+import * as RemovalOps from "./removal-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
+import * as MirrorOps from "../mirror/mirror-ops.ts";
 import {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
@@ -62,6 +69,56 @@ function ownPacks(
 }
 
 /**
+ * The packs a repack may merge: its own, and none hidden (clone-carries.md, step 2), which holds
+ * what no clone may be given and must never be merged into a pack one is.
+ */
+const mergeable = (
+  sql: SqlStorage,
+  packs?: readonly PacksSql.Val[],
+): PacksSql.Val[] => ownPacks(sql, packs).filter((p) => !p.hidden);
+
+/**
+ * The packs no repack may merge now, oldest first among them as listed, none without either:
+ * - a rewrite under way (reclaim's collect): its pick and every pack before it in `packs`, which
+ *   is all its stored output depends on (ReclaimOps staleOf);
+ * - a clone's cover, ready or being built (cover-ops.ts): the exact packs it was built from. A
+ *   merge of any of them drops the cover, so a busy repository would build it again on every
+ *   repack; held, the packs listed since merge only among themselves, and cover + since stays
+ *   within what a clone streams.
+ * Held packs count as frozen in the plan (repackPlan), so they also shrink the others' share.
+ */
+function held(sql: SqlStorage, packs: readonly PacksSql.Val[]): Set<string> {
+  const out = new Set<string>();
+  const collect = PacksSql.selectCollect(sql);
+  if (collect !== undefined) {
+    const at = packs.findIndex((p) => p.key === collect.pick);
+    for (const k of collect.older ?? []) out.add(k);
+    for (const p of packs.slice(0, at + 1)) out.add(p.key);
+  }
+  // A ready base needs none of its packs: what it holds is its own, and its ref keeps it.
+  for (const cover of [
+    CoverSql.selectCoverReady(sql, "rest"),
+    CoverSql.selectCoverBuilding(sql, "rest"),
+    CoverSql.selectCoverBuilding(sql, "base"),
+  ])
+    for (const k of cover?.packs ?? []) out.add(k);
+  return out;
+}
+
+/** The merge due now among `own` (mergeable's), the held packs left out: indexes into `own`. */
+function planned(
+  sql: SqlStorage,
+  own: readonly PacksSql.Val[],
+): number[] | null {
+  const keep = held(sql, own);
+  return repackPlan(
+    own.map((p) => (keep.has(p.key) ? { ...p, bytes: Infinity } : p)),
+    MAX_STREAM_PACKS,
+    REPACK_MAX_BYTES,
+  );
+}
+
+/**
  * After a pack is listed, in the same transaction: mark a repack due when one is, and enqueue
  * packs/repack only when the mark goes from unset to set.
  */
@@ -72,17 +129,19 @@ function noteInsert(sql: SqlStorage, now: number): void {
   if (PacksSql.selectUnsettled(sql, REPACK_MAX_BYTES / 2))
     ReclaimOps.markReclaim(sql, now);
   else if (PacksSql.selectUnsettled(sql, 0)) ReclaimOps.noteReclaim(sql, now);
+  // A borrowed pack's is its owner's to drop.
+  if (ownPacks(sql).some((p) => p.stray !== undefined))
+    ReclaimOps.noteStray(sql, now);
   noteRepack(sql, now);
 }
 
 /**
  * Mark a repack due when one is, and enqueue packs/repack only when the mark goes from unset to
  * set: after an insert, and after a reclaim or index job ends, since packs/repack clears the mark
- * and returns while such a job runs or a rewrite is under way.
+ * and returns while such a job runs.
  */
 function noteRepack(sql: SqlStorage, now: number): void {
-  if (repackPlan(ownPacks(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) === null)
-    return;
+  if (planned(sql, mergeable(sql)) === null) return;
   if (PacksSql.markWork(sql, "repack", now))
     QueueSql.enqueue<RepackMessage>(
       sql,
@@ -96,25 +155,24 @@ function noteRepack(sql: SqlStorage, now: number): void {
  * the next insert, or the end of the job that stopped it, free to set it again. A start that fails
  * ends its job and throws: the message's retry plans again.
  *
- * Not while a rewrite is under way (its collect record, kept from its first start until its swap or
- * its drop, across every start again): a merge of its pack, or of one older, makes what it stored
- * stale (staleOf), and a repository that repacks between its starts would never finish one. The
- * gateway's repack holds off for the same span (reclaim_job).
+ * Beside a rewrite under way (its collect record, kept from its first start until its swap or its
+ * drop, across every start again), its pick and the packs older than it stay out of the merge: a
+ * merge of any of them makes what it stored stale (staleOf), and a repository that merged them
+ * between its starts would never finish one. The newer packs merge as ever (held), as do packs beside a clone's cover.
  */
 async function repack(context: Repo.Context): Promise<void> {
   const { sql } = context;
   const now = Date.now();
   const started = context.storage.transactionSync(() => {
     PacksSql.clearWork(sql, "repack");
-    if (
-      context.entity.state !== "live" ||
-      PacksSql.selectJobRunning(sql) ||
-      PacksSql.selectCollect(sql) !== undefined
-    )
+    if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))
       return undefined;
     const packs = PacksSql.select(sql);
-    const own = ownPacks(sql, packs);
-    const plan = repackPlan(own, MAX_STREAM_PACKS, REPACK_MAX_BYTES);
+    const own = mergeable(sql, packs);
+    // Held packs count as frozen (held). Holding every repack for the rewrite instead let a busy
+    // repository's pushes pile up while a rewrite of a large pack kept missing its deadline, and
+    // every clone then went to the engine (githost/program, 2026-12-16: 61 packs).
+    const plan = planned(sql, own);
     if (plan === null) return undefined;
     const merge = plan.flatMap((i) => {
       const p = own[i];
@@ -142,7 +200,14 @@ async function repack(context: Repo.Context): Promise<void> {
   const { job, packs, merge, key } = started;
   try {
     const accepted = await context.ports.engine.startJob({
-      ...(await grantFor(context, "job", null, packs)),
+      // Without the hidden packs: a merge leaves out what a pack it's given holds, and a clone is
+      // never given a hidden one.
+      ...(await grantFor(
+        context,
+        "job",
+        null,
+        packs.filter((p) => !p.hidden),
+      )),
       // The repository's objects and bytes, which size its engine (engine-size.ts).
       objects: objectsOf(packs),
       bytes: packs.reduce((n, p) => n + p.bytes, 0),
@@ -162,6 +227,7 @@ async function repack(context: Repo.Context): Promise<void> {
       );
       ReclaimOps.afterJob(sql, Date.now());
       SearchOps.afterJob(sql, Date.now());
+      RemovalOps.afterJob(sql, Date.now());
     });
     throw error;
   }
@@ -179,7 +245,8 @@ function recordReport(
   const { sql } = context;
   return context.storage.transactionSync(() => {
     const job = PacksSql.selectJob(sql, jobId);
-    if (job === undefined) return undefined;
+    // A clone's cover runs beside the pack jobs, with a table of its own.
+    if (job === undefined) return CoverOps.recordReport(sql, jobId, report);
     if (job.kind !== report.kind)
       throw new HttpError({
         status: 422,
@@ -191,7 +258,8 @@ function recordReport(
     QueueSql.enqueue<SwapMessage>(
       sql,
       { type: "packs/swap", jobId },
-      { priority: Queue.PRIORITY_BACKGROUND },
+      // Any job's: reclaim waits for the one running, whatever it is.
+      { priority: ReclaimOps.stepPriority(sql) },
     );
     return "reported";
   });
@@ -210,8 +278,11 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     if (job.state === "running") {
       if (now >= job.deadline) {
         refuse(context, job.jobId, "no report by its deadline", now);
+        RemovalOps.swapped(context, job.jobId, now);
         ReclaimOps.afterJob(sql, now);
         SearchOps.afterJob(sql, now);
+        RemovalOps.afterJob(sql, now);
+        MirrorOps.afterJob(sql, now);
         if (job.kind !== "repack") noteRepack(sql, now);
       }
       return;
@@ -222,6 +293,7 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       result = parseResult(JSON.parse(job.result ?? "null"));
     } catch (error) {
       refuse(context, job.jobId, "report: " + messageOf(error), now);
+      RemovalOps.swapped(context, job.jobId, now);
       return;
     }
     if (!result.ok) refuse(context, job.jobId, "engine: " + result.error, now);
@@ -230,8 +302,17 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         for (const x of result.value.extras)
           PacksSql.insertGarbage(sql, x.key, "job refused", now);
       refuse(context, job.jobId, "the repository is being deleted", now);
-    } else if (result.kind === "index")
+    } else if (result.kind === "cover") {
+      // A cover is never one of pack_jobs' (cover-ops.ts keeps its own): what it stored goes.
+      PacksSql.insertGarbage(sql, result.value.key, "not a pack job's", now);
+      refuse(context, job.jobId, "a cover's report for a pack job", now);
+    } else if (result.kind === "check" || result.kind === "reaches")
+      // Read-only: its answer stays on the row (pack_jobs.result) for whoever asked.
+      PacksSql.endJob(sql, job.jobId, "swapped", null);
+    else if (result.kind === "index")
       SearchOps.swapIndex(context, job, result.value, now);
+    else if (result.kind === "mirror")
+      MirrorOps.swapMirror(sql, job, result.value, now);
     else if (result.kind === "scan")
       ReclaimOps.swapScan(sql, context.entity.repoId, job, result.value, now);
     else if (result.kind === "rewrite") {
@@ -247,11 +328,42 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         noteInsert(sql, now);
     } else swapRepack(context, job, result.value, now);
     // A reclaim step or an index build that found this job running goes now, and a repack that
-    // did (a repack's own swap marks the next, and its refusal waits for an insert).
+    // did (a repack's own swap marks the next, and its refusal waits for an insert). A removal's
+    // look leaves `looking` first, so another can be asked.
+    RemovalOps.swapped(context, job.jobId, now);
     ReclaimOps.afterJob(sql, now);
     SearchOps.afterJob(sql, now);
+    RemovalOps.afterJob(sql, now);
+    MirrorOps.afterJob(sql, now);
     if (job.kind !== "repack") noteRepack(sql, now);
   });
+}
+
+/**
+ * One line for each job's swap, whatever ended it: its outcome, how long since it started, and the
+ * list it leaves, so an operator can follow a repository's storage from the log alone. A rewrite
+ * collected again, a repack refused and a merge that lands all read alike here, and nothing else
+ * said them (githost/githost, 2026-12-17: the pack count crept, and no line said which jobs swapped).
+ */
+function logSwap(
+  context: Repo.Context,
+  job: PacksSql.JobVal,
+  now: number,
+): void {
+  const { sql } = context;
+  const ended = PacksSql.selectJob(sql, job.jobId);
+  if (ended === undefined) return;
+  const packs = PacksSql.select(sql);
+  const hidden = packs.filter((p) => p.hidden).length;
+  const marked = packs.filter((p) => !p.hidden && isStray(p)).length;
+  const kept = held(sql, packs).size;
+  const outcome =
+    ended.state === "refused"
+      ? `refused: ${ended.lastError ?? "no reason recorded"}`
+      : ended.state;
+  console.info(
+    `packs: r${String(context.entity.repoId)} swap ${job.kind} ${job.jobId} ${outcome}, ${String(Math.round((now - job.startedAt) / 1000))} s after its start; ${String(packs.length)} listed (${String(hidden)} hidden, ${String(marked)} marked, ${String(kept)} held by a rewrite)`,
+  );
 }
 
 /** A repack's swap: every merged pack still listed, and the output the key it was given. */
@@ -273,16 +385,25 @@ function swapRepack(
     refuse(context, job.jobId, "the engine stored " + value.key, now);
     return;
   }
-  const cut = mergedCut(live, new Set(job.inputs));
+  const inputs = new Set(job.inputs);
+  const cut = mergedCut(live, inputs);
+  // A merge drops no object, so it holds every stray tip its inputs did.
+  const stray = live.flatMap((p) => (inputs.has(p.key) ? (p.stray ?? []) : []));
+  // Nor anything the reachable set in force judged unreachable: listed now, the output would vouch
+  // for it to a read by id. So it's one the set alone vouches for, and what it merged from packs
+  // listed since the set waits for the next scan, which is due now.
+  const judged = PacksSql.selectMergeJudged(sql, job.inputs);
+  if (judged.judged && judged.fresh) ReclaimOps.markReclaim(sql, now);
   for (const k of job.inputs) {
     PacksSql.deletePack(sql, k);
     PacksSql.insertGarbage(sql, k, PacksSql.REPACKED, now);
   }
   // What only the dropped packs held (a rewrite's leftovers) is no longer served: nor cached.
   if (job.inputs.length > 0) PacksSql.bumpCacheEpoch(sql);
+  if (job.inputs.length > 0) ReclaimOps.noteMerged(sql);
   // Objects kept packs hold were left out, so it overlaps none of them; `merged` names what it
   // holds, so a push the engine checked against the packs it replaced isn't counted as overlapping
-  // it (insertPack's `known`).
+  // it (Overlap).
   if (value.objects > 0)
     PacksSql.insert(
       sql,
@@ -290,12 +411,17 @@ function swapRepack(
         key: value.key,
         objects: value.objects,
         bytes: value.bytes,
-        duplicates: 0,
         agent: "githost",
         cut,
         merged: job.inputs,
+        stray,
+        judged: judged.judged,
       },
-      null,
+      {
+        kind: "counted",
+        duplicates: 0,
+        against: PacksSql.select(sql).map((p) => p.key),
+      },
       now,
     );
   else PacksSql.insertGarbage(sql, value.key, "repack stored nothing", now);
@@ -328,7 +454,10 @@ function refuse(
   )
     PacksSql.insertGarbage(context.sql, job.outputKey, "job refused", now);
   if (job.kind === "index") SearchOps.refused(context.sql, reason, now);
-  else if (job.kind !== "repack") ReclaimOps.refused(context.sql, now);
+  else if (job.kind === "scan" || job.kind === "rewrite")
+    ReclaimOps.refused(context.sql, now);
+  else if (job.kind === "mirror")
+    MirrorOps.refused(context.sql, job, reason, now);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -351,6 +480,8 @@ function parseResult(v: unknown): JobResult {
   const value = v.value;
   if (!isRecord(value)) return bad("result.value must be an object");
   switch (v.kind) {
+    case "mirror":
+      return { ok: true, kind: "mirror", value: MirrorOps.resultOf(value) };
     case "repack":
     case "rewrite":
       if (
@@ -382,13 +513,38 @@ function parseResult(v: unknown): JobResult {
                     isRecord(x) &&
                     typeof x.key === "string" &&
                     count(x.objects) &&
-                    count(x.bytes)
-                      ? { key: x.key, objects: x.objects, bytes: x.bytes }
+                    count(x.bytes) &&
+                    (x.hidden === undefined || typeof x.hidden === "boolean")
+                      ? {
+                          key: x.key,
+                          objects: x.objects,
+                          bytes: x.bytes,
+                          ...(x.hidden === true ? { hidden: true } : {}),
+                        }
                       : bad(
                           "a rewrite's extras name their key, objects and bytes",
                         ),
                   )
                 : bad("a rewrite's report lists its extras"),
+              // Absent from an engine before the split (clone-carries.md, step 2).
+              ...(value.kept === undefined
+                ? {}
+                : value.kept === null
+                  ? { kept: null }
+                  : isRecord(value.kept) &&
+                      typeof value.kept.key === "string" &&
+                      count(value.kept.objects) &&
+                      count(value.kept.bytes)
+                    ? {
+                        kept: {
+                          key: value.kept.key,
+                          objects: value.kept.objects,
+                          bytes: value.kept.bytes,
+                        },
+                      }
+                    : bad(
+                        "a rewrite's kept pack names its key, objects and bytes",
+                      )),
             },
           };
     case "scan":
@@ -411,6 +567,7 @@ function parseResult(v: unknown): JobResult {
                   live: p.live,
                   unreachable: p.unreachable,
                   duplicates: p.duplicates,
+                  ...(count(p.hidden) ? { hidden: p.hidden } : {}),
                 }
               : bad(
                   "a scanned pack names its key, bytes, live, unreachable and duplicates",
@@ -418,6 +575,8 @@ function parseResult(v: unknown): JobResult {
           ),
           reachable: count(value.reachable) ? value.reachable : 0,
           missing: count(value.missing) ? value.missing : 0,
+          ...(value.split === true ? { split: true } : {}),
+          ...(typeof value.reach === "string" ? { reach: value.reach } : {}),
         },
       };
     case "index":
@@ -446,8 +605,125 @@ function parseResult(v: unknown): JobResult {
           stats: isRecord(value.stats) ? value.stats : {},
         },
       };
+    case "check": {
+      const missing = value.missing;
+      // An object a check names: its id, and the root it hangs from (`is_root`: the root itself).
+      const namedObject = (
+        m: unknown,
+      ): { id: string; root: string; is_root: boolean } =>
+        isRecord(m) &&
+        typeof m.id === "string" &&
+        typeof m.root === "string" &&
+        typeof m.is_root === "boolean"
+          ? { id: m.id, root: m.root, is_root: m.is_root }
+          : bad("a checked object names its id, root and is_root");
+      if (
+        !count(value.objects) ||
+        !count(value.roots) ||
+        !count(value.missing_total) ||
+        typeof value.complete !== "boolean" ||
+        !Array.isArray(missing)
+      )
+        return bad(
+          "a check names its objects, roots, missing_total, complete and missing",
+        );
+      return {
+        ok: true,
+        kind: "check",
+        value: {
+          objects: value.objects,
+          roots: value.roots,
+          missing_total: value.missing_total,
+          complete: value.complete,
+          missing: missing.map(namedObject),
+          // An engine from before the split's check says nothing of these.
+          set_apart_total: count(value.set_apart_total)
+            ? value.set_apart_total
+            : 0,
+          set_apart: Array.isArray(value.set_apart)
+            ? value.set_apart.map(namedObject)
+            : [],
+        },
+      };
+    }
+    case "reaches": {
+      const ids = (x: unknown, what: string): string[] =>
+        Array.isArray(x)
+          ? x.map((id: unknown) => (typeof id === "string" ? id : bad(what)))
+          : bad(what);
+      if (typeof value.commit !== "string" || typeof value.stored !== "boolean")
+        return bad("what holds a commit names it, and whether it's stored");
+      const { commit, stored, kind, names } = value;
+      if (kind === "tag" || kind === "tree" || kind === "blob")
+        return {
+          ok: true,
+          kind: "reaches",
+          value: {
+            commit,
+            kind,
+            stored,
+            names: typeof names === "string" ? names : null,
+          },
+        };
+      if (
+        (kind !== "commit" && kind !== null) ||
+        !count(value.files_unread) ||
+        !count(value.copies_unread) ||
+        !count(value.roots) ||
+        !count(value.holding_total) ||
+        !count(value.broken_total) ||
+        !count(value.files_total) ||
+        !count(value.files_checked) ||
+        !count(value.copies_total) ||
+        !Array.isArray(value.copies)
+      )
+        return bad(
+          "what holds a commit says what it is, its totals and copies",
+        );
+      return {
+        ok: true,
+        kind: "reaches",
+        value: {
+          commit,
+          kind,
+          stored,
+          roots: value.roots,
+          holding: ids(value.holding, "holding lists object ids"),
+          holding_total: value.holding_total,
+          broken: ids(value.broken, "broken lists object ids"),
+          broken_total: value.broken_total,
+          files_total: value.files_total,
+          files_checked: value.files_checked,
+          files_unread: value.files_unread,
+          copies_unread: value.copies_unread,
+          copies_total: value.copies_total,
+          copies: value.copies.map((c: unknown) =>
+            isRecord(c) &&
+            typeof c.id === "string" &&
+            typeof c.path === "string" &&
+            typeof c.root === "string"
+              ? { id: c.id, path: c.path, root: c.root }
+              : bad("a copy names its id, path and root"),
+          ),
+        },
+      };
+    }
+    case "cover":
+      if (
+        typeof value.key !== "string" ||
+        !count(value.objects) ||
+        !count(value.bytes)
+      )
+        return bad("a cover names its key, and counts its objects and bytes");
+      return {
+        ok: true,
+        kind: "cover",
+        value: { key: value.key, objects: value.objects, bytes: value.bytes },
+      };
     default:
-      return bad("result.kind must be repack, scan, rewrite or index");
+      return bad(
+        "result.kind must be mirror, repack, scan, rewrite, index, check, reaches or cover",
+      );
   }
 }
 

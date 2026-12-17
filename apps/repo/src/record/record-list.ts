@@ -1,7 +1,9 @@
-// A board's list layout (GET /record/board?layout=list), for a roadmap: the project's issue files
-// read once, as the board reads them (at most BOARD_SCAN), filtered by a view's query, then one flat
-// list of the dated cards by where they begin (start, else due), then due, then path, and with include=undated the open cards
-// with neither date after them. Children are counted among the files read.
+// A board's list layout (GET /record/board?layout=list), for a roadmap: the project's cards read
+// once, as the board reads them (its issue files, at most BOARD_SCAN, and at the root the numbered
+// issues), filtered by a view's query, then one flat list of the dated cards by where they begin
+// (start, else due), then due, then path, and with include=undated the open cards with neither date
+// after them: a numbered issue has no dates, so it's among those. Children are counted among the
+// files read.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as ViewQuery from "@githost/lib/view-query";
@@ -20,8 +22,10 @@ interface ListAsk {
   readonly undated: boolean;
   /** The cursor a page gave as `next`; null for the first page. */
   readonly after: string | null;
-  /** The viewer may write the default branch. */
-  readonly canWrite: boolean;
+  /** Why the viewer can't write a path on a branch; null when they can't write at all. */
+  readonly writes: RecordBoard.Writes | null;
+  /** The accounts the query's `assignee:` terms name, by id (RecordBoard.View's). */
+  readonly accounts?: ReadonlyMap<number, string>;
 }
 
 /** Where a card sits: dated (0) or undated (1), then where it begins (its start, else its due), due and path. */
@@ -77,26 +81,14 @@ function placeOf(cursor: string | null): Place | null {
 function readList(
   sql: SqlStorage,
   project: string,
-  issuesFolder: string | null,
+  /** The issue folder, else the default's (a repository that keeps no issue files reads the default schema). */
+  issuesFolder: string,
   now: number,
   ask: ListAsk,
 ): Record_.BoardList {
   const pending = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
   const builtFrom = RecordSql.metaGet(sql, "issues_from") ?? null;
   const day = RecordBoard.today(now);
-  const empty = { text: ask.q, errors: [], strange: [], matched: 0, read: 0 };
-  if (issuesFolder === null)
-    return {
-      project,
-      layout: "list",
-      schema: null,
-      pending,
-      builtFrom,
-      cards: [],
-      next: null,
-      query: empty,
-      truncated: false,
-    };
   const schema = RecordSchema.effectiveSchema(sql, project, issuesFolder);
   const keys: RecordBoard.ItemKeys = {
     column: RecordBoard.keyOr(schema.state.key, "state"),
@@ -105,6 +97,7 @@ function readList(
     startKey: RecordBoard.keyOr(schema.start, "start"),
     parentKey: RecordBoard.keyOr(schema.parent, "parent"),
     closed: schema.state.closed,
+    aliases: RecordSchema.aliasesOf(schema.state),
   };
   const under = project === "" ? "" : project + "/";
   const range = [
@@ -126,7 +119,16 @@ function readList(
       diverged: number;
       parent: string | null;
       parent_written: string | null;
-    }>(RecordBoard.BOARD_ALL, ...range, Record_.BOARD_SCAN)
+      state0: string | null;
+      rank0: string | null;
+      who0: string | null;
+    }>(
+      RecordBoard.BOARD_ALL,
+      ...range,
+      project,
+      project,
+      RecordBoard.ITEMS_SCAN,
+    )
     .toArray();
   const truncated =
     sql
@@ -142,7 +144,11 @@ function readList(
   );
   const seen = new Set<string>();
   const items = all.map((r) => {
-    const front = RecordBoard.frontJson(r.front);
+    const front = RecordBoard.placedFront(
+      r,
+      { column: keys.column, order: keys.order },
+      ask.accounts ?? new Map(),
+    );
     for (const k of Object.keys(front)) seen.add(k);
     const item = RecordBoard.itemOf(r, front, keys);
     // The parent in use, as the index settled it (the link, else the path from the top).
@@ -205,8 +211,7 @@ function readList(
     number: r.number,
     title: r.title,
     state: item.state,
-    column:
-      item.state !== null && listed.includes(item.state) ? item.state : null,
+    column: RecordSchema.columnOf(item.state, listed, keys.aliases),
     start: item.start,
     due: item.due,
     pastDue: pastDue(item),
@@ -221,7 +226,14 @@ function readList(
     children: children.get(r.path) ?? { total: 0, closed: 0, late: 0 },
     assignees: item.assignees,
     labels: item.labels,
-    movable: ask.canWrite && r.branch === null,
+    ...(r.who0 === null
+      ? RecordBoard.moves(ask.writes, r)
+      : // A numbered issue: no dates to change here; its assignees are accounts, which the route names.
+        {
+          movable: false,
+          held: null,
+          accounts: RecordBoard.accountsOf(r.who0),
+        }),
   }));
   const last = page.at(-1);
   const query = dated.query;

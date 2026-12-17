@@ -4,6 +4,8 @@
 // answers how far it has applied, or where to resend from when the batch doesn't follow on. The
 // sender's retention never prunes an event the Tenant hasn't acked.
 
+import type * as Audit from "@githost/lib/audit";
+import type { Excerpt } from "../../events/excerpt.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Reviews from "../reviews/reviews.ts";
@@ -66,13 +68,28 @@ interface AccountPlanEvent extends StreamEventBase {
   readonly limits: Usage.Limits;
 }
 
-/** An agent's credentials revoked. Applied as a no-op for now, never refused. */
+/**
+ * The most repositories the account may own on this instance, whatever its plan
+ * (docs/using/limits.md): the default, or what a site administrator raised it to. Account sends it
+ * when a raise changes it; a Tenant that never had one holds UsageOps.MAX_REPOSITORIES.
+ */
+interface AccountCapsEvent extends StreamEventBase {
+  readonly type: "account/caps";
+  readonly accountId: number;
+  readonly repositories: number;
+}
+
+/** An agent's credentials revoked. Applied as a no-op (a restore gives back what it held), never refused. */
 interface AccountRevokedEvent extends StreamEventBase {
   readonly type: "account/revoked";
   readonly accountId: number;
 }
 
-/** An agent retired (retire's hand-back follows). Applied as a no-op for now, never refused. */
+/**
+ * An agent retired (retire's hand-back follows). Its home's members, teams and lists of agents at work
+ * lose it, no list names it as its maker's, and its home tells the other organizations it's in; never
+ * refused.
+ */
 interface AccountRetiredEvent extends StreamEventBase {
   readonly type: "account/retired";
   readonly accountId: number;
@@ -95,6 +112,8 @@ interface AccountGrantEvent extends StreamEventBase {
    * left with the older, wider grant (fail closed).
    */
   readonly grant: Reach.AgentGrant | null | "unreadable";
+  /** The agent's stop, while one stands (auth's src/stop/). One off its shape makes the grant unreadable. */
+  readonly stopped: Reach.AgentStop | null;
 }
 
 /**
@@ -111,13 +130,86 @@ interface AccountChainEvent extends StreamEventBase {
   readonly chain: readonly number[] | "unreadable";
 }
 
+/** What happened to an agent's session that its supervisors need to know, at its Account (auth's session-ops.ts). */
+type SessionMoment =
+  /** Its first running move. */
+  | "started"
+  /** Running again after waiting, or after a refused wake: back at work. */
+  | "resumed"
+  /** Asleep until `until`, when githost wakes it itself (a usage limit); again, with a new `until`, if it still holds. */
+  | "waiting"
+  /** It can't go on by itself: its last turn failed for good, its runner refused to wake it, or its start failed. */
+  | "failed"
+  | "ended";
+
+/** Why, in a fixed word: never free text (that's `detail`). */
+type SessionWhy =
+  /** waiting */
+  | "limit"
+  /** failed: a turn the API refused for good; the runner wouldn't wake it; the start's job failed. */
+  | "turn"
+  | "wake-refused"
+  | "start"
+  /** ended: someone asked; retired; revoked; a renew's old session; a stop not confirmed, an end the runner reported unasked, or an overdue one; its budget. */
+  | "stopped"
+  | "retired"
+  | "revoked"
+  | "renewed"
+  | "runner-lost"
+  | "budget";
+
+const SESSION_MOMENTS: readonly SessionMoment[] = [
+  "started",
+  "resumed",
+  "waiting",
+  "failed",
+  "ended",
+];
+const SESSION_WHYS: readonly SessionWhy[] = [
+  "limit",
+  "turn",
+  "wake-refused",
+  "start",
+  "stopped",
+  "retired",
+  "revoked",
+  "renewed",
+  "runner-lost",
+  "budget",
+];
+/** `detail`'s most characters. */
+const MAX_SESSION_DETAIL = 200;
+
+/**
+ * A moment of an agent's session, delivered to its home Tenant: the timeline lists it, and every
+ * status says from it whether the session it was said in is live, waiting or ended.
+ */
+interface AccountSessionEvent extends StreamEventBase {
+  readonly type: "account/session";
+  /** The agent. */
+  readonly accountId: number;
+  /** The session's id, as the Account mints them. */
+  readonly session: string;
+  readonly moment: SessionMoment;
+  /** Null for started and resumed, and where no word fits. */
+  readonly why: SessionWhy | null;
+  /** When it carries on by itself (ms): `waiting` only, null otherwise. */
+  readonly until: number | null;
+  /** The runner's own words, as it said them ("API Error: 400 …"), at most MAX_SESSION_DETAIL; null when none. */
+  readonly detail: string | null;
+  /** Who stopped or retired it, by account id: an ended moment's, when someone did. Null otherwise. */
+  readonly by: number | null;
+}
+
 type AccountEvent =
+  | AccountSessionEvent
   | AccountChainEvent
   | AccountCreatedEvent
   | AccountRenamedEvent
   | AccountProfileEvent
   | AccountDeletedEvent
   | AccountPlanEvent
+  | AccountCapsEvent
   | AccountRevokedEvent
   | AccountRetiredEvent
   | AccountGrantEvent;
@@ -135,6 +227,20 @@ interface RepoCreatedEvent extends StreamEventBase {
    * itself (its first createdAt), not as a new repository. Absent: the event's `at`.
    */
   readonly createdAt?: number | undefined;
+}
+
+/**
+ * An owner's agent made the repository: it and its chain's agents become the repository's admins.
+ * Sent once, right behind its `repo/created`, in the transaction that makes the repository; never
+ * with a restore's or a transfer's, so a role taken away since doesn't come back.
+ */
+interface RepoMadeEvent extends StreamEventBase {
+  readonly type: "repo/made";
+  readonly repoId: number;
+  /** The agent that made it, then its chain, creator first, up to the person: at most 1 + MAX_CHAIN. */
+  readonly makers: readonly number[];
+  /** The act that made it, for the audit log's entries of the roles it gives here. */
+  readonly cause: Audit.Cause | null;
 }
 
 /**
@@ -194,6 +300,19 @@ interface RepoLabelEvent extends StreamEventBase {
 interface RepoRemovedEvent extends StreamEventBase {
   readonly type: "repo/removed";
   readonly repoId: number;
+  readonly why: "repository-purged" | "repository-transferred";
+  /** The act that did it, for the audit log's entries of the access it ends here. */
+  readonly cause: Audit.Cause | null;
+}
+
+/**
+ * A push took back tags of the repository (deleted, or forced elsewhere) that have no event of their
+ * own, since a push of many tags records none: the feed's earlier events about its tags leave out
+ * their ids for a reader who can't write there.
+ */
+interface RepoTagsReplacedEvent extends StreamEventBase {
+  readonly type: "repo/tags-replaced";
+  readonly repoId: number;
 }
 
 /** Something that happened in a repository, for the feed: its kind and payload are the Repo's. */
@@ -222,6 +341,20 @@ interface FeedSubject {
   readonly id: string;
 }
 
+/**
+ * A comment's or review's opening words as they stand, after an edit, a delete (then empty) or a
+ * restore: they replace those on the feed row that posted it, here and in its author's activity.
+ */
+interface FeedRewordedEvent extends StreamEventBase {
+  readonly type: "feed/reworded";
+  readonly repoId: number;
+  readonly subject: FeedSubject;
+  readonly authorId: number;
+  /** The authoring agent's home, where its activity is copied; null for a person. */
+  readonly authorHome: number | null;
+  readonly excerpt: Excerpt;
+}
+
 interface ReviewUpsertEvent extends StreamEventBase {
   readonly type: "review/upsert";
   readonly entry: Reviews.Entry;
@@ -245,13 +378,16 @@ interface ReviewRemovedEvent extends StreamEventBase {
 
 type RepoEvent =
   | RepoCreatedEvent
+  | RepoMadeEvent
   | RepoRenamedEvent
   | RepoVisibilityEvent
   | RepoFactsEvent
   | RepoLabelEvent
   | RepoDeletedEvent
   | RepoRemovedEvent
+  | RepoTagsReplacedEvent
   | FeedEvent
+  | FeedRewordedEvent
   | ReviewUpsertEvent
   | ReviewRemovedEvent;
 
@@ -280,6 +416,9 @@ export type {
   StreamRef,
   StreamEvent,
   AccountEvent,
+  AccountSessionEvent,
+  SessionMoment,
+  SessionWhy,
   AccountChainEvent,
   AccountCreatedEvent,
   AccountRenamedEvent,
@@ -291,17 +430,26 @@ export type {
   AccountGrantEvent,
   RepoEvent,
   RepoCreatedEvent,
+  RepoMadeEvent,
   RepoRenamedEvent,
   RepoVisibilityEvent,
   RepoFactsEvent,
   RepoLabelEvent,
   RepoDeletedEvent,
   RepoRemovedEvent,
+  RepoTagsReplacedEvent,
   FeedEvent,
+  FeedRewordedEvent,
   FeedSubject as Subject,
   ReviewUpsertEvent,
   ReviewRemovedEvent,
   DeliverBody,
   DeliverAnswer,
 };
-export { MAX_DELIVER_EVENTS, SEARCH_TEXT };
+export {
+  MAX_DELIVER_EVENTS,
+  MAX_SESSION_DETAIL,
+  SEARCH_TEXT,
+  SESSION_MOMENTS,
+  SESSION_WHYS,
+};

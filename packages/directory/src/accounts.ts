@@ -21,6 +21,31 @@ export interface AccountDef {
   readonly creatorId?: number | undefined;
   /** A sign-in join's key for a person's claim (design/directory.md, "Join keys"). */
   readonly joinKey?: string | undefined;
+  /**
+   * At most this many live accounts of this type by `creatorId`, this one included: the claim
+   * counts and inserts in one statement, so creates at once can't pass it together.
+   */
+  readonly maxByCreator?: number | undefined;
+}
+
+/** A capped claim found its creator at the cap (AccountDef.maxByCreator): nothing was written. */
+export class TooManyMade extends Error {
+  override name = "TooManyMade";
+  readonly max: number;
+  constructor(max: number) {
+    super("already at " + String(max));
+    this.max = max;
+  }
+}
+
+/** The claim's condition: no cap, or the creator under it. */
+function underCap(a: AccountDef): { sql: string; params: unknown[] } {
+  if (a.maxByCreator === undefined || a.creatorId === undefined)
+    return { sql: "1", params: [] };
+  return {
+    sql: "(SELECT count(*) FROM accounts WHERE creator_id = ? AND type = ? AND retired_at IS NULL) < ?",
+    params: [a.creatorId, a.type, a.maxByCreator],
+  };
 }
 
 // The accounts export is a read, so it lives with the reads; named here too for the writers'.
@@ -34,10 +59,16 @@ const statement = <T>(q: Query<T>): Query<T> => q;
 // ---- queries ----
 
 /** A create or rename at a login that an old one redirects from takes the login: the redirect ends. */
-function endRedirectQuery(loginLc: string): Query<{ account_id: number }[]> {
+function endRedirectQuery(
+  loginLc: string,
+  cap: { sql: string; params: unknown[] } = { sql: "1", params: [] },
+): Query<{ account_id: number }[]> {
   return {
-    sql: "DELETE FROM owner_redirects WHERE login_lc = ? RETURNING account_id",
-    params: [loginLc],
+    sql:
+      "DELETE FROM owner_redirects WHERE login_lc = ? AND " +
+      cap.sql +
+      " RETURNING account_id",
+    params: [loginLc, ...cap.params],
   };
 }
 
@@ -45,10 +76,13 @@ function insertAccountQuery(
   a: AccountDef,
   at: number,
 ): Query<{ id: number }[]> {
+  const cap = underCap(a);
   return {
     sql:
       "INSERT INTO accounts (login, login_lc, type, created_at, creator_id, join_key) " +
-      "VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+      "SELECT ?, ?, ?, ?, ?, ? WHERE " +
+      cap.sql +
+      " RETURNING id",
     params: [
       a.login,
       lc(a.login),
@@ -56,6 +90,7 @@ function insertAccountQuery(
       at,
       a.creatorId ?? null,
       a.joinKey ?? null,
+      ...cap.params,
     ],
   };
 }
@@ -96,11 +131,13 @@ export async function createAccount(
 ): Promise<{ id: number; tenant: number }> {
   const l = lc(a.login);
   const [, [made], [t]] = await write(w, [
-    endRedirectQuery(l),
+    endRedirectQuery(l, underCap(a)),
     insertAccountQuery(a, at),
     insertAccountTenantQuery(l),
     insertTenantQuery(l),
   ] as const);
+  if (made === undefined && a.maxByCreator !== undefined)
+    throw new TooManyMade(a.maxByCreator);
   if (made === undefined || t === undefined)
     throw new Error("account insert returned no row");
   return { id: made.id, tenant: t.tenant };
@@ -262,6 +299,8 @@ export interface AgentName {
   readonly id: number;
   readonly ownerId: number;
   readonly name: string;
+  /** Who made it: an agent, or the person its chain starts from (a display copy, for standIns). */
+  readonly makerId?: number | undefined;
 }
 
 /**
@@ -279,11 +318,11 @@ export async function putAgent(
   const [[row]] = await write(w, [
     statement<{ id: number; owner_id: number; name: string }[]>({
       sql:
-        "INSERT INTO agents (id, owner_id, name, name_lc, created_at) VALUES (?, ?, ?, ?, ?) " +
+        "INSERT INTO agents (id, owner_id, name, name_lc, created_at, maker_id) VALUES (?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (id) DO UPDATE SET owner_id = excluded.owner_id, name = excluded.name, " +
-        "name_lc = excluded.name_lc " +
+        "name_lc = excluded.name_lc, maker_id = COALESCE(excluded.maker_id, maker_id) " +
         "RETURNING id, owner_id, name",
-      params: [a.id, a.ownerId, a.name, lc(a.name), at],
+      params: [a.id, a.ownerId, a.name, lc(a.name), at, a.makerId ?? null],
     }),
   ]);
   if (row === undefined)
@@ -313,6 +352,8 @@ export async function retireAgent(
 export interface AgentMark {
   readonly revoked: boolean;
   readonly retired: boolean;
+  /** Who made it, as it stands then: an adoption or its maker's retirement changes it. */
+  readonly makerId?: number | undefined;
   /** The agent's clock at the mark: an older mark than the row's changes nothing. */
   readonly at: number;
 }
@@ -331,12 +372,13 @@ export async function markAgent(
   const [rows] = await write(w, [
     statement<{ id: number }[]>({
       sql:
-        "UPDATE agents SET revoked = ?, mark_at = ?, " +
+        "UPDATE agents SET revoked = ?, mark_at = ?, maker_id = COALESCE(?, maker_id), " +
         "retired_at = CASE WHEN ? = 1 THEN COALESCE(retired_at, ?) ELSE retired_at END " +
         "WHERE id = ? AND mark_at <= ? RETURNING id",
       params: [
         mark.revoked ? 1 : 0,
         mark.at,
+        mark.makerId ?? null,
         mark.retired ? 1 : 0,
         mark.at,
         id,

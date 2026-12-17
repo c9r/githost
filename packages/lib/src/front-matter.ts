@@ -1,10 +1,4 @@
-// A decision or issue file's front matter, read and rewritten as the engine reads it (issues.rs
-// front_matter): web's decision page and board, and mcp's decision tools, write through this.
-
-/**
- * A decision file's front matter, read and rewritten as the engine reads it (issues.rs
- * front_matter): the MCP tools and the web's decision page both write `decided` through this.
- */
+// A record file's front matter, read and rewritten as the engine reads it (issues.rs front_matter).
 
 /** A value as the engine's front-matter reader reads it back (issues.rs front_matter): plain, or in quotes where it would be misread. */
 export function yamlValue(v: string): string {
@@ -87,51 +81,13 @@ export function withoutKeys(lines: string[], keys: string[]): string[] {
   return out;
 }
 
-/**
- * The file with its answer set (or, with `decided` undefined, removed: the decision reopens).
- * `reported` marks an answer given in words and recorded by someone else. Refused when the file
- * has no front matter, so it isn't a decision, or when it lists options and the answer isn't one
- * of them (an answer reported in words may be anything).
- */
-export function withDecided(
-  text: string,
-  decided: string | undefined,
-  reported = false,
-): { text: string } | { refused: "not a decision" | "not an option" } {
-  const front = frontOf(text);
-  if (front === null) return { refused: "not a decision" };
-  const listed = frontValue(front.lines, "options");
-  const options =
-    listed === undefined ? [] : Array.isArray(listed) ? listed : [listed];
-  if (
-    decided !== undefined &&
-    !reported &&
-    options.length > 0 &&
-    !options.includes(decided)
-  )
-    return { refused: "not an option" };
-  const lines = [
-    ...withoutKeys(front.lines, ["decided", "reported"]),
-    ...(decided !== undefined ? [`decided: ${yamlValue(decided)}`] : []),
-    ...(decided !== undefined && reported ? ["reported: true"] : []),
-  ];
-  return {
-    text: `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`,
-  };
-}
+/** The longest `because:`: the engine keeps no more of a value (issues.rs VALUE_CHARS). */
+export const BECAUSE_MAX = 500;
 
-/**
- * The file with `for:` set to `logins`: handing the decision to someone else ("Hand to…"), an
- * ordinary edit. Undefined without front matter.
- */
-export function withFor(text: string, logins: string[]): string | undefined {
-  const front = frontOf(text);
-  if (front === null) return undefined;
-  const lines = [
-    ...withoutKeys(front.lines, ["for"]),
-    `for: [${logins.map(yamlValue).join(", ")}]`,
-  ];
-  return `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
+/** A reason as front matter keeps it: one line, its words as they were given; undefined when blank. */
+export function becauseOf(text: string | undefined): string | undefined {
+  const line = (text ?? "").replace(/\s+/g, " ").trim();
+  return line === "" ? undefined : line;
 }
 
 /** A value as a front-matter line writes it: plain, or a list in brackets. */
@@ -144,7 +100,8 @@ const valueOf = (v: string | string[] | undefined): string =>
  */
 export function withKeys(
   text: string,
-  values: { [key: string]: string | string[] },
+  /** A key's new value; null removes the key. */
+  values: { [key: string]: string | string[] | null },
 ): string | undefined {
   const front = frontOf(text);
   if (front === null) return undefined;
@@ -158,29 +115,16 @@ export function withKeys(
       dropping = k !== undefined && keys.includes(k);
       if (k !== undefined && dropping && !set.has(k)) {
         set.add(k);
-        lines.push(`${k}: ${valueOf(values[k])}`);
+        const v = values[k];
+        if (v !== null && v !== undefined) lines.push(`${k}: ${valueOf(v)}`);
       }
     }
     if (!dropping) lines.push(l);
   }
-  for (const k of keys)
-    if (!set.has(k)) lines.push(`${k}: ${valueOf(values[k])}`);
+  for (const k of keys) {
+    const v = values[k];
+    if (!set.has(k) && v !== null && v !== undefined)
+      lines.push(`${k}: ${valueOf(v)}`);
+  }
   return `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
-}
-
-/**
- * The file with `note` added under its "## Feedback" section (made at the end when there's none).
- * The note carries no name or date: the commit says who and when. The decision stays open.
- */
-export function withFeedback(text: string, note: string): string {
-  const body = text.endsWith("\n") ? text : `${text}\n`;
-  const entry = `${note.trim()}\n`;
-  const head = /^## Feedback[ \t]*$/m.exec(body);
-  if (head === null) return `${body}\n## Feedback\n\n${entry}`;
-  // The section ends at the next heading of its level or higher, else at the end of the file.
-  const from = head.index + head[0].length;
-  const next = /^#{1,2} /m.exec(body.slice(from));
-  const end = next === null ? body.length : from + next.index;
-  const before = body.slice(0, end).replace(/\n*$/, "\n");
-  return `${before}\n${entry}${next === null ? "" : `\n${body.slice(end)}`}`;
 }

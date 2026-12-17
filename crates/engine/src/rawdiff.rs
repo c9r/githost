@@ -62,13 +62,22 @@ fn tree_diff(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, cap: &mu
         None => None,
     };
     let new_tree = g.find_tree(new)?;
-    let mut changes: Vec<C> = g.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)?.into_iter().filter(|c| !c.entry_mode().is_tree()).collect();
-    changes.sort_by(|a, b| a.location().cmp(b.location()));
-    // The file count is known before any patch is built: past the cap, nothing is.
-    if changes.len() + cap.files > cap.max_files {
+    // The list stops once it passes what's left of the file cap: past it, nothing is built.
+    let room = cap.max_files.saturating_sub(cap.files);
+    let mut changes: Vec<C> = Vec::new();
+    let walked = old_tree.unwrap_or_else(|| g.empty_tree()).changes()?.for_each_to_obtain_tree(&new_tree, |c| {
+        if c.entry_mode().is_tree() {
+            return Ok(std::ops::ControlFlow::Continue(()));
+        }
+        changes.push(c.detach());
+        Ok(if changes.len() > room { std::ops::ControlFlow::Break(()) } else { std::ops::ControlFlow::Continue(()) })
+    });
+    if changes.len() > room {
         cap.files += changes.len();
         return Ok(Err(TooLarge));
     }
+    walked?;
+    changes.sort_by(|a, b| a.location().cmp(b.location()));
     for c in changes {
         if cap.file().is_err() {
             return Ok(Err(TooLarge));
@@ -99,11 +108,21 @@ fn tree_diff(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, cap: &mu
         if cap.push(head.as_bytes()).is_err() {
             return Ok(Err(TooLarge));
         }
-        let od = oid.map(|i| blob_data(g, &i, omode)).unwrap_or_default();
-        let nd = nid.map(|i| blob_data(g, &i, nmode)).unwrap_or_default();
         if oid == nid {
             continue; // a pure rename or mode change
         }
+        // Sized from the object headers before loading: a side far past the cap is never read.
+        let size = |i: Option<ObjectId>, m: gix::objs::tree::EntryMode| -> Res<u64> {
+            Ok(match i.filter(|_| !m.is_commit()) {
+                Some(i) => g.find_header(i)?.size(),
+                None => 0,
+            })
+        };
+        if size(oid, omode)?.max(size(nid, nmode)?) > 4 * cap.max_bytes as u64 {
+            return Ok(Err(TooLarge));
+        }
+        let od = oid.map(|i| blob_data(g, &i, omode)).transpose()?.unwrap_or_default();
+        let nd = nid.map(|i| blob_data(g, &i, nmode)).transpose()?.unwrap_or_default();
         let null = ObjectId::null(g.object_hash());
         let index = format!(
             "index {}..{}{}\n",

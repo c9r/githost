@@ -163,7 +163,8 @@ describe("digit-only parameters", () => {
 
   it("keep a literal out of :number whatever the method", () => {
     expect(status("PATCH", "/issues/versions")).toBe(405);
-    expect(status("GET", "/issues/comments")).toBe(404);
+    expect(status("GET", "/issues/reactions")).toBe(404);
+    expect(status("GET", "/issues/comments")).toBe(200);
     expect(status("GET", "/issues/abc")).toBe(404);
     expect(matchRoute(table, "PATCH", "/issues/12").params).toEqual({
       number: "12",

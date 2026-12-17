@@ -1,10 +1,14 @@
 // The credential aspect's routes (routes.ts): verify, web sessions and personal tokens. The edge has
 // checked each caller against its row; these check the rest against the Account's own rows.
 import { HttpError } from "@githost/lib/http-error";
+import * as Credential from "./credential.ts";
 import type * as Account from "../account/account.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as AuditActs from "../audit/audit-acts.ts";
 import * as CredentialOps from "./credential-ops.ts";
+import * as EndingOps from "./ending-ops.ts";
+import * as EndingSql from "./ending-sql.ts";
 import * as CredentialSql from "./credential-sql.ts";
 
 const badCredentials = (): HttpError =>
@@ -13,6 +17,20 @@ const badCredentials = (): HttpError =>
     type: "bad_credentials",
     message: "Bad credentials",
   });
+
+const invalid = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "invalid", message });
+
+/** Entries one page of a token's lists holds, at most, and when none is asked. */
+const TOKEN_MADE_PAGE = 100;
+
+/** How many a page of a token's list asks for: 422 for anything but 1 to TOKEN_MADE_PAGE. */
+function pageLimit(params: URLSearchParams): number {
+  const limit = Number(params.get("limit") ?? TOKEN_MADE_PAGE);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > TOKEN_MADE_PAGE)
+    throw invalid("limit: 1 to " + TOKEN_MADE_PAGE);
+  return limit;
+}
 
 /** The raw credential an exchange route was called with (the edge let nothing else through). */
 function credentialOf(access: Account.ContextAccess): string {
@@ -89,6 +107,34 @@ async function postSessionsOidc(
   );
 }
 
+/** POST /browser/code: a one-time code for the agent's own session to sign its browser in with. */
+async function postBrowserCode(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = CredentialOps.parseBrowserCodeBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await CredentialOps.mintBrowserCode(access, body, Date.now()),
+    201,
+  );
+}
+
+/** POST /browser/sessions: auth's sign-in trades a browser code for the page cookie's session. */
+async function postBrowserSessions(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = CredentialOps.parseBrowserSignInBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await CredentialOps.openBrowser(access.context, body, Date.now()),
+    201,
+  );
+}
+
 /** DELETE /sessions/current: sign out with the session's own token. */
 async function deleteSessionCurrent(
   access: Account.ContextAccess,
@@ -119,12 +165,16 @@ async function deleteCredentials(
       message:
         "Only a person's credentials end together; an agent's end at its tokens",
     });
-  const ended = CredentialOps.endCredentials(access.context, Date.now());
+  const ended = CredentialOps.endCredentials(
+    access.context,
+    Date.now(),
+    AuditActs.actorOf(access),
+  );
   return AccountOps.json({ ended });
 }
 
 /**
- * GET /tokens: the live tokens, to the account itself, its person owner or an administrator, on a
+ * GET /tokens: the live tokens and those lately ended (`revokedAt`, `expiresAt`), to the account itself, its person owner or an administrator, on a
  * full credential: a narrow one doesn't see the account's other tokens.
  */
 async function getTokens(access: Account.ContextAccess): Promise<Response> {
@@ -159,24 +209,58 @@ async function postTokens(
   if (issued === undefined) {
     AccountOps.requireNotSession(access);
     AccountOps.requireFullCredential(access);
+    if (access.context.entity.type === "User")
+      AccountOps.requireSignedIn(access);
     await AccountOps.requireSelfOwnerOrAdmin(access);
   }
-  // Who made it: auth issues a new agent's first token for its creator; else the caller.
-  const madeBy =
-    issued === undefined
-      ? (AccountOps.principalOf(access)?.id ?? null)
-      : issued.acting.kind === "for"
-        ? issued.acting.id
-        : null;
   const now = Date.now();
+  if (issued !== undefined) {
+    // A new agent's first token, for its creator.
+    const { madeWith, ...first } = CredentialOps.parseIssueBody(
+      await AccountOps.readJson(request),
+      now,
+    );
+    const madeBy = issued.acting.kind === "for" ? issued.acting.id : null;
+    return AccountOps.json(
+      await CredentialOps.createToken(access.context, first, now, {
+        madeBy,
+        madeWith,
+        // As its body says: whoever asked has worked it out from the token they're on.
+        end: null,
+        actor: AuditActs.actorOf(access),
+      }),
+      201,
+    );
+  }
   const body = CredentialOps.parseTokenBody(
     await AccountOps.readJson(request),
     now,
   );
-  if (body.full && issued === undefined && !AccountOps.isSelf(access))
-    throw CredentialOps.fullIsTheAccounts();
+  if (body.full) throw CredentialOps.fullIsMadeInASession();
   return AccountOps.json(
-    await CredentialOps.createToken(access.context, body, now, madeBy),
+    await CredentialOps.createToken(
+      access.context,
+      body,
+      now,
+      CredentialOps.giverOf(access),
+    ),
+    201,
+  );
+}
+
+/** POST /tokens/full: the person's full-access token, on their session's own text. */
+async function postTokensFull(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const credential = credentialOf(access);
+  const now = Date.now();
+  const body = CredentialOps.parseFullTokenBody(
+    await AccountOps.readJson(request),
+    now,
+  );
+  return AccountOps.json(
+    await CredentialOps.createFullToken(access.context, credential, body, now),
     201,
   );
 }
@@ -189,8 +273,56 @@ async function deleteToken(
   AccountOps.requireNotSession(access);
   AccountOps.requireFullCredential(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
-  if (CredentialOps.revokeToken(access.context, tokenId, Date.now()))
+  if (
+    CredentialOps.revokeToken(
+      access.context,
+      tokenId,
+      Date.now(),
+      AuditActs.actorOf(access),
+    )
+  )
     await AgentsOps.deliverGrantChange(access, "The token is revoked");
+  return new Response(null, { status: 204 });
+}
+
+/**
+ * POST /tokens/:tokenId/exported `{repository}`: an export a backup token (program#375) started, in
+ * the audit log, as this account's own act through that token. Only api, acting for this account
+ * (exportTokenReader confirmed it's a site administrator); the token must be a live backup token of
+ * its, or nothing is written (404). No subrequests.
+ */
+function postTokenExported(
+  access: Account.ContextAccess,
+  tokenId: string,
+  body: unknown,
+): Response {
+  const { caller, context } = access;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.acting.kind !== "for" ||
+    caller.opened.claims.acting.id !== context.entity.accountId
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only api, acting for this account, records its exports",
+    });
+  const repository: unknown = AccountOps.isRecord(body)
+    ? body["repository"]
+    : undefined;
+  if (
+    repository !== null &&
+    (typeof repository !== "number" ||
+      !Number.isSafeInteger(repository) ||
+      repository <= 0)
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "repository: a repository's id, or null for the accounts",
+    });
+  CredentialOps.recordExport(context, tokenId, repository, Date.now());
   return new Response(null, { status: 204 });
 }
 
@@ -225,24 +357,245 @@ async function postTokensMadeBy(
   return new Response(null, { status: 204 });
 }
 
+/**
+ * GET /tokens/:tokenId/agents?after=&limit=: the agents this account's token made, issued a token
+ * for or changed the grant of, by id, live token or not. To the account itself, on a full credential: a fine-grained token
+ * doesn't see what another made.
+ */
+function getTokenAgents(
+  access: Account.ContextAccess,
+  tokenId: string,
+  params: URLSearchParams,
+): Response {
+  AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
+  AccountOps.requireSelf(access);
+  const after = Number(params.get("after") ?? 0);
+  if (!Number.isSafeInteger(after) || after < 0)
+    throw invalid("after: an agent's id");
+  const limit = pageLimit(params);
+  const rows = CredentialSql.pageTokenAgents(
+    access.context.sql,
+    tokenId,
+    after,
+    limit + 1,
+  );
+  const agents = rows.slice(0, limit);
+  return AccountOps.json({
+    agents,
+    next: rows.length > limit ? (agents.at(-1)?.agentId ?? null) : null,
+  } satisfies Credential.TokenAgents);
+}
+
+/** auth's own claim acting for this account, which records what its token makes: 403 otherwise. */
+function requireForThis({ caller, context }: Account.ContextAccess): void {
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.acting.kind !== "for" ||
+    caller.opened.claims.acting.id !== context.entity.accountId
+  )
+    throw new HttpError({ status: 403, message: "Forbidden" });
+}
+
+/**
+ * GET /tokens/:tokenId/runners?after=&limit=: the runners this account's token registered, here or at
+ * an organization, by id, removed since or not. Read as getTokenAgents is.
+ */
+function getTokenRunners(
+  access: Account.ContextAccess,
+  tokenId: string,
+  params: URLSearchParams,
+): Response {
+  AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
+  AccountOps.requireSelf(access);
+  const limit = pageLimit(params);
+  const rows = CredentialSql.pageTokenRunners(
+    access.context.sql,
+    tokenId,
+    params.get("after") ?? "",
+    limit + 1,
+  );
+  const runners = rows.slice(0, limit);
+  return AccountOps.json({
+    runners,
+    next: rows.length > limit ? (runners.at(-1)?.runnerId ?? null) : null,
+  } satisfies Credential.TokenRunners);
+}
+
+/**
+ * POST /tokens/:tokenId/runners `{ownerId, runnerId, name}`: auth recording, for this account, a
+ * runner its token is about to register for an organization (`S(auth, runner)`).
+ */
+async function postTokenRunner(
+  access: Account.ContextAccess,
+  tokenId: string,
+  request: Request,
+): Promise<Response> {
+  requireForThis(access);
+  const body = await AccountOps.readJson(request);
+  if (
+    !AccountOps.isRecord(body) ||
+    typeof body.ownerId !== "number" ||
+    !Number.isSafeInteger(body.ownerId) ||
+    body.ownerId <= 0 ||
+    typeof body.runnerId !== "string" ||
+    typeof body.name !== "string"
+  )
+    throw invalid("Expected {ownerId, runnerId, name}");
+  CredentialSql.insertTokenRunner(
+    access.context.sql,
+    tokenId,
+    { ownerId: body.ownerId, runnerId: body.runnerId, name: body.name },
+    Date.now(),
+  );
+  return new Response(null, { status: 204 });
+}
+
+/**
+ * POST /tokens/:tokenId/agents `{agentId}`: auth recording, for this account, an agent its token is
+ * about to be issued a token for (`S(auth, tree)`). A repeat changes nothing.
+ */
+async function postTokenAgent(
+  access: Account.ContextAccess,
+  tokenId: string,
+  request: Request,
+): Promise<Response> {
+  const { context } = access;
+  requireForThis(access);
+  const body = await AccountOps.readJson(request);
+  const agentId: unknown = AccountOps.isRecord(body)
+    ? body["agentId"]
+    : undefined;
+  if (
+    typeof agentId !== "number" ||
+    !Number.isSafeInteger(agentId) ||
+    agentId <= 0
+  )
+    throw invalid("agentId: an account id");
+  CredentialSql.insertTokenAgent(context.sql, tokenId, agentId, Date.now());
+  return new Response(null, { status: 204 });
+}
+
+const isTime = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/** GET /tokens/ending: the account itself, on a full credential. */
+function getTokensEnding(access: Account.ContextAccess): Response {
+  AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
+  AccountOps.requireSelf(access);
+  return AccountOps.json(EndingOps.list(access.context));
+}
+
+/** DELETE /tokens/ending/:id: an agent's tokens end at another time now (`S(auth, tree)`). 204, known or not. */
+function deleteTokensEnding(
+  access: Account.ContextAccess,
+  id: string,
+): Response {
+  requireForThis(access);
+  EndingSql.deleteEnding(access.context.sql, Number(id));
+  return new Response(null, { status: 204 });
+}
+
+/** PUT /tokens/ending `{agents, expiresAt}`: the person, signed in, carries on agents of their list. 202. */
+async function putTokensEnding(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  AccountOps.requireSignedIn(access);
+  AccountOps.requireSelf(access);
+  const body = await AccountOps.readJson(request);
+  const agents: unknown = AccountOps.isRecord(body) ? body.agents : undefined;
+  if (
+    !AccountOps.isRecord(body) ||
+    !isTime(body.expiresAt) ||
+    !Array.isArray(agents) ||
+    agents.length === 0 ||
+    agents.length > Credential.MAX_ENDING ||
+    !agents.every(isTime)
+  )
+    throw invalid(
+      "Expected {agents, expiresAt}, at most " +
+        String(Credential.MAX_ENDING) +
+        " agents",
+    );
+  EndingOps.carryListed(
+    access.context,
+    { agents, expiresAt: body.expiresAt },
+    Date.now(),
+  );
+  return new Response(null, { status: 202 });
+}
+
+/** PUT /tokens/end `{expiresAt}`: an agent's owner, signed in, carries it on. */
+async function putTokensEnd(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!AccountOps.isRecord(body) || !isTime(body.expiresAt))
+    throw invalid("Expected {expiresAt}");
+  return AccountOps.json(
+    await EndingOps.carryOn(access, { expiresAt: body.expiresAt }),
+  );
+}
+
+/**
+ * POST /tokens/ending `{agentId, login, chain, endsAt, madeAt, usedAt, warning}`: an agent that answers to this account
+ * saying the last of its tokens ends (`S(auth, tree)`). A repeat changes nothing.
+ */
+async function postTokensEnding(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  requireForThis(access);
+  const body = await AccountOps.readJson(request);
+  if (
+    !AccountOps.isRecord(body) ||
+    typeof body.agentId !== "number" ||
+    !Number.isSafeInteger(body.agentId) ||
+    body.agentId <= 0 ||
+    typeof body.login !== "string" ||
+    !Array.isArray(body.chain) ||
+    !body.chain.every(isTime) ||
+    !isTime(body.endsAt) ||
+    !isTime(body.madeAt) ||
+    (body.usedAt !== null && !isTime(body.usedAt)) ||
+    (body.warning !== "week" && body.warning !== "day")
+  )
+    throw invalid(
+      "Expected {agentId, login, chain, endsAt, madeAt, usedAt, warning}",
+    );
+  const { agentId, login, chain, endsAt, madeAt, usedAt, warning } = body;
+  EndingOps.hear(
+    access.context,
+    { agentId, login, chain, endsAt, madeAt, usedAt, warning },
+    Date.now(),
+  );
+  return new Response(null, { status: 204 });
+}
+
 /** A rotation's grant change that its home didn't take: queued already; logged, not answered. */
 function logUndelivered(error: unknown): void {
   console.error("token rotated; its grant change is queued", error);
 }
 
-/** POST /tokens/:tokenId/rotate: a new token in a live one's place. */
+/** POST /tokens/:tokenId/rotate: a new token in a live one's place; a person's, only signed in. */
 async function postTokenRotate(
   access: Account.ContextAccess,
   tokenId: string,
 ): Promise<Response> {
   AccountOps.requireNotSession(access);
-  AccountOps.requireFullCredential(access);
+  if (access.context.entity.type === "User") AccountOps.requireSignedIn(access);
+  else AccountOps.requireFullCredential(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
   const { rotated, bumped } = await CredentialOps.rotateToken(
     access.context,
     tokenId,
     Date.now(),
-    AccountOps.principalOf(access)?.id ?? null,
+    CredentialOps.giverOf(access),
     AccountOps.isSelf(access) || (await AccountOps.isSiteAdmin(access)),
   );
   // The new token is shown either way: a 503 here would lose it, and the old one is already over.
@@ -254,14 +607,27 @@ async function postTokenRotate(
 }
 
 export {
+  postBrowserCode,
+  postBrowserSessions,
   deleteCredentials,
   deleteSessionCurrent,
   deleteToken,
+  getTokenAgents,
+  getTokenRunners,
   getTokens,
+  postTokenAgent,
+  postTokenRunner,
   postSessions,
   postSessionsOidc,
+  postTokenExported,
   postTokenRotate,
   postTokens,
+  deleteTokensEnding,
+  getTokensEnding,
+  postTokensEnding,
+  putTokensEnd,
+  putTokensEnding,
+  postTokensFull,
   postTokensMadeBy,
   postVerify,
   postVerifyFront,

@@ -12,6 +12,7 @@
  */
 import Layout from "../../layouts/Layout.astro";
 import Blankslate from "../Blankslate.astro";
+import Counter from "../Counter.astro";
 import Flash from "../Flash.astro";
 import Icon from "../Icon.astro";
 import Menu from "../Menu.astro";
@@ -19,23 +20,32 @@ import SubNav from "../SubNav.astro";
 import BoardAddColumn from "./BoardAddColumn.astro";
 import BoardColumns from "./BoardColumns.astro";
 import BoardDrag from "./BoardDrag.astro";
-import BoardList from "./BoardList.astro";
+import BoardTable from "./BoardTable.astro";
+import BoardRoadmap from "./BoardRoadmap.astro";
 import ProjectPicker from "./ProjectPicker.astro";
 import StartProject from "./StartProject.astro";
+import ViewTabs from "./ViewTabs.astro";
+import QueryBox from "./QueryBox.astro";
 import Unset from "./Unset.astro";
 import { nested } from "../../lib/nest";
 import { titleOf } from "../../lib/board-order";
-import { filtering, type BoardPage, type Group, type Lanes, type Sort } from "../../lib/board-page";
-import { blobPath, repoPath, shortDate, treePath } from "../../lib/format";
+import { CARD_FIELDS, filtering, shortcutsOf, shownFields, type BoardPage, type Group, type Lanes, type RoadmapOrder } from "../../lib/board-page";
+import { FIELDS, fieldOf, sortWords, type FieldKey } from "../../lib/table-fields";
+import { blobPath, repoPath, treePath } from "../../lib/format";
 import { recordPath, shortRef } from "../../lib/record";
+import { dayLabel, dayOf, rangeLabel, yearOf } from "../../lib/roadmap";
+import { appliedText, withKeyFixed } from "../../lib/views-page";
+import { strangeKeys } from "@githost/lib/view-query";
 
 interface Props {
   page: BoardPage;
 }
 const { page: p } = Astro.props;
 const { name, project, arrangement: a, board } = p;
-const f = a.filters;
+const f = { ...a.filters, ...shortcutsOf(a.filters.q) };
 const list = a.view === "list";
+const roadmap = a.view === "roadmap";
+const viewName = roadmap ? "roadmap" : list ? "table" : "board";
 const rootName = name.split("/").pop() ?? name;
 const total = board?.columns.reduce((n, c) => n + c.count, 0) ?? 0;
 const totalAll = board?.columns.reduce((n, c) => n + c.total, 0) ?? 0;
@@ -49,40 +59,115 @@ const people = [...new Set(p.all.flatMap((k) => k.assignees.map((x) => x.replace
 const labels = [...new Set(p.all.flatMap((k) => k.labels))].sort((x, y) => x.localeCompare(y));
 const projects = [...new Set(p.all.map((k) => k.project))].filter((x) => x !== project).sort();
 const projectLabel = (x: string) => (project !== "" && x.startsWith(`${project}/`) ? x.slice(project.length + 1) : x === "" ? rootName : x);
-const mine = p.me !== undefined && f.assignee !== null && f.assignee.toLowerCase() === p.me.toLowerCase();
-const steer = p.canSteer ? { action: p.action, focus: p.error === undefined ? p.moved?.path : undefined } : undefined;
+const mine = f.mine || (p.me !== undefined && f.assignee !== null && f.assignee.replace(/^@/, "").toLowerCase() === p.me.toLowerCase());
+// Filters set by the shortcuts (assignee, label, project; Mine is an assignee): the phone's Filter says how many.
+const setCount = [f.assignee, f.label, f.project].filter((v) => v !== null).length;
+// Every card held for one reason (a locked branch) is the board's to say, once, and then nothing here
+// offers to add one either; else each says its own.
+const held = new Set(p.all.map((k) => k.held));
+const heldAll = p.canSteer && held.size === 1 ? [...held][0] ?? null : null;
+const steer = p.canSteer && heldAll === null ? { action: p.action, focus: p.error === undefined ? p.moved?.path : undefined, first: p.error === undefined ? p.moved?.first : undefined } : undefined;
+const file = p.canFile && heldAll === null ? { project } : undefined;
+const columnsEditable = p.canColumns && heldAll === null;
+// A card just moved says so itself, with Undo where it's first (BoardFirst). The box is for one this
+// page doesn't show: on the roadmap, filtered out, in a hidden column, or in done, which is folded.
+const movedSeen = p.moved !== undefined && !roadmap && (board?.columns.some((c) => c.value !== board.closed && !a.hide.includes(c.value ?? "") && c.cards.some((k) => k.path === p.moved?.path)) ?? false);
 const startId = p.canStart ? "start-project" : undefined;
 const folders = p.projects.map((x) => x.path).filter((x) => x !== "");
 const LANES: [Lanes, string][] = [["none", "None"], ["assignee", "Assignee"], ["project", "Project"], ["parent", "Goal"]];
 const GROUPS: [Group, string][] = [["state", "State"], ["assignee", "Assignee"], ["project", "Project"], ["parent", "Goal"], ["none", "None"]];
-const SORTS: [Sort, string][] = [["priority", "Priority"], ["due", "Due date"], ["updated", "Last updated"], ["title", "Title"]];
+// The front-matter keys the filter box knows, for its "did you mean".
+const knownKeys = board !== null ? [board.column, board.order, "due", "parent"] : [];
+// An empty result quotes the query as it applied, and offers the one fix a typo'd key needs.
+const applied = board !== null ? appliedText(board.query) : "";
+const fix = board !== null ? strangeKeys(board.query, knownKeys).find((h) => h.suggest !== undefined) : undefined;
+// The board is behind a commit: if it's the one this person just made (a view saved, a card moved,
+// a column changed), their own flash says the board catches up, and the yellow, which reads as
+// something gone wrong, is for lag that isn't theirs.
+const ownLag = board?.pending === true && (p.views.said !== null || p.moved !== undefined || p.added !== null || p.renamed !== null || p.edited !== null || p.deleted !== null);
+const catchUp = ownLag ? " The board catches up in a moment." : "";
+// Sorting: priority (the board's own order), or any field that sorts, either way.
+const SORTS: ["priority" | FieldKey, string][] = [["priority", "Priority"], ...FIELDS.filter((x) => x.sort !== undefined && x.key !== "state").map((x): [FieldKey, string] => [x.key, x.label])];
+const RSORTS: [RoadmapOrder, string][] = [["start", "Start date"], ["due", "Due date"], ["priority", "Priority"]];
+// Dates just written, in words: ", Dec 3 – Dec 21", ", due Jan 9", ", from Dec 3", or nothing when cleared.
+const datedWords = (d: { start: string | null; due: string | null }) => {
+  const y = yearOf(dayOf(p.today));
+  if (d.start !== null && d.due !== null) return `, ${rangeLabel(dayOf(d.start), dayOf(d.due), y)}`;
+  if (d.due !== null) return `, due ${dayLabel(dayOf(d.due), y)}`;
+  if (d.start !== null) return `, from ${dayLabel(dayOf(d.start), y)}`;
+  return "";
+};
+// Display › Fields: the ones shown, in order, then the rest; title always.
+const shown = shownFields(a);
+const fieldList: FieldKey[] = [...shown, ...FIELDS.map((x) => x.key).filter((k) => !shown.includes(k))];
+const toggled = (k: FieldKey): FieldKey[] => (shown.includes(k) ? shown.filter((x) => x !== k) : [...shown, k]);
 const title = `${project !== "" ? `${p.projectName} · ` : ""}Projects · ${p.repo.name}`;
 const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "file", ...(project !== "" ? { project } : {}) })}`;
-const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes: !list && a.lanes !== "none" ? a.lanes : "", group: list && a.group !== "state" ? a.group : "", sort: list && a.sort !== "priority" ? a.sort : "", assignee: f.assignee ?? "", label: f.label ?? "", project: f.project ?? "", due: f.due ?? "" }).filter(([k, v]) => v !== "" && k !== skip);
 ---
 <Layout title={title} repo={{ name, tab: "projects", detail: p.repo, openPulls: p.openPulls }}>
   <div class="projects stack">
-    <h1 class="sr-only">{project !== "" ? `${p.projectName}: ${list ? "list" : "board"}` : `Every project: ${list ? "list" : "board"}`}</h1>
+    <h1 class="sr-only">{project !== "" ? `${p.projectName}: ${viewName}` : `Every project: ${viewName}`}</h1>
+    <div class="pj-where">
+      <ProjectPicker current={project} name={p.projectName} projects={p.projects} more={p.projectsMore} href={p.scopeHref} all={`${repoPath(name)}#projects`} start={startId} />
+    </div>
+    {/* What the project is (its issues folder's README), then how it's going now (its status
+        line), right under its name and above the views: they're about the project, not this
+        view's results, whose count stays with them (design-head). Every project has no single
+        line; the picker's rows carry each project's. */}
+    {p.description !== null && (
+      <section class="pj-about" aria-label="About this project">
+        {p.about !== null ? <article class="markdown" set:html={nested(p.about.html)} /> : <p class="small muted"><a href={blobPath(name, p.description.branch !== null ? shortRef(p.description.branch) : p.base, p.description.path)}>{p.description.path}</a> says what this project is for.</p>}
+      </section>
+    )}
+    {project !== "" && (
+      <p class="pj-line small">
+        {p.line !== null && <span class="pj-status">{p.line}</span>}
+        <a href={recordPath(name, project)}>Status and plan</a>
+      </p>
+    )}
+    <ViewTabs repo={name} base={p.base} views={p.views} action={p.action} discard={p.views.href(p.views.current)} />
     <div class="pj-bar">
-      <div class="pj-where">
-        <ProjectPicker current={project} name={p.projectName} projects={p.projects} more={p.projectsMore} href={p.scopeHref} all={`${repoPath(name)}#projects`} start={startId} />
-        <SubNav label="View" class="pj-views" items={[{ label: "Board", icon: "project", href: p.href({ view: "board" }), current: !list }, { label: "List", icon: "list-unordered", href: p.href({ view: "list" }), current: list }]} />
-      </div>
       {board !== null && (
         <div class="pj-tools">
-          <form method="get" class="pj-q" role="search" aria-label="Filter issues">
-            {keep("q").map(([k, v]) => <input type="hidden" name={k} value={v} />)}
-            <label for="pj-q" class="sr-only">Filter by title</label>
-            <Icon name="search" class="pj-q-icon" />
-            <input id="pj-q" name="q" type="search" value={f.q} placeholder="Filter by title" autocomplete="off" />
-          </form>
+          <QueryBox query={board.query} keep={p.keep} shown={total} total={totalAll} filtered={filtered} keys={knownKeys} values={{ assignee: people, label: labels, project: projects, state: board.states }} />
           <div class="pj-filters">
-          {p.me !== undefined && <a class:list={["btn btn-sm", { "pj-on": mine }]} href={p.href({ filters: { assignee: mine ? null : p.me } })} aria-pressed={mine ? "true" : "false"} role="button">Mine</a>}
-          <Menu label={f.assignee !== null && !mine ? `Assignee: ${f.assignee === "none" ? "No one" : f.assignee}` : "Assignee"} caret summaryClass="btn btn-sm">
+          {/* On a phone the four shortcuts fold into one Filter menu, so the work keeps its height; they
+              stay as a way to learn the query's words. From 720px they're four buttons. */}
+          <Menu label={setCount > 0 ? `Filter, ${setCount} set` : "Filter"} caret summaryClass="btn btn-sm" class="pj-filter-one" panelClass="pj-filter-panel">
+            <span slot="summary" class="pj-disp-in"><Icon name="filter" />Filter{setCount > 0 && <Counter n={setCount} srLabel="set" />}</span>
+            {p.me !== undefined && <ul class="menu-list"><li><a href={p.href({ filters: { assignee: mine ? null : "@me" } })} aria-current={mine ? "true" : undefined}><Icon name="check" class="pj-check" />Mine</a></li></ul>}
+            <p class="pj-sec">Assignee</p>
+            <ul class="menu-list">
+              <li><a href={p.href({ filters: { assignee: null } })} aria-current={f.assignee === null ? "true" : undefined}><Icon name="check" class="pj-check" />Anyone</a></li>
+              <li><a href={p.href({ filters: { assignee: "none" } })} aria-current={f.assignee === "none" ? "true" : undefined}><Icon name="check" class="pj-check" />No one</a></li>
+              {people.map((x) => <li><a href={p.href({ filters: { assignee: x } })} aria-current={f.assignee?.replace(/^@/, "").toLowerCase() === x.toLowerCase() ? "true" : undefined}><Icon name="check" class="pj-check" />{x}</a></li>)}
+            </ul>
+            {labels.length > 0 && (
+              <>
+                <p class="pj-sec">Label</p>
+                <ul class="menu-list">
+                  <li><a href={p.href({ filters: { label: null } })} aria-current={f.label === null ? "true" : undefined}><Icon name="check" class="pj-check" />Any label</a></li>
+                  {labels.map((x) => <li><a href={p.href({ filters: { label: x } })} aria-current={f.label === x ? "true" : undefined}><Icon name="check" class="pj-check" />{x}</a></li>)}
+                </ul>
+              </>
+            )}
+            {projects.length > 0 && (
+              <>
+                <p class="pj-sec">Project</p>
+                <ul class="menu-list">
+                  <li><a href={p.href({ filters: { project: null } })} aria-current={f.project === null ? "true" : undefined}><Icon name="check" class="pj-check" />Every project</a></li>
+                  {projects.map((x) => <li><a href={p.href({ filters: { project: x } })} aria-current={f.project === x ? "true" : undefined}><Icon name="check" class="pj-check" />{projectLabel(x)}</a></li>)}
+                </ul>
+              </>
+            )}
+          </Menu>
+          <div class="pj-short">
+          {p.me !== undefined && <a class:list={["btn btn-sm", { "pj-on": mine }]} href={p.href({ filters: { assignee: mine ? null : "@me" } })} aria-pressed={mine ? "true" : "false"} role="button">Mine</a>}
+          <Menu label={f.assignee !== null && !mine ? `Assignee: ${f.assignee === "none" ? "No one" : f.assignee.replace(/^@/, "")}` : "Assignee"} caret summaryClass="btn btn-sm">
             <ul class="menu-list">
               <li><a href={p.href({ filters: { assignee: null } })} aria-current={f.assignee === null ? "true" : undefined}>Anyone</a></li>
               <li><a href={p.href({ filters: { assignee: "none" } })} aria-current={f.assignee === "none" ? "true" : undefined}>No one</a></li>
-              {people.map((x) => <li><a href={p.href({ filters: { assignee: x } })} aria-current={f.assignee?.toLowerCase() === x.toLowerCase() ? "true" : undefined}>{x}</a></li>)}
+              {people.map((x) => <li><a href={p.href({ filters: { assignee: x } })} aria-current={f.assignee?.replace(/^@/, "").toLowerCase() === x.toLowerCase() ? "true" : undefined}>{x}</a></li>)}
             </ul>
           </Menu>
           {labels.length > 0 && (
@@ -101,44 +186,57 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
               </ul>
             </Menu>
           )}
+          </div>
           <Menu label="Display" caret align="end" summaryClass="btn btn-sm pj-display" panelClass="pj-display-panel">
-            <span slot="summary"><Icon name="sliders" /> Display</span>
-            {list ? (
+            <span slot="summary" class="pj-disp-in"><Icon name="sliders" /><span class="pj-disp-l">Display</span></span>
+            {roadmap ? (
               <>
-                <p class="menu-head">Group by</p>
+                <p class="pj-sec">Group by</p>
                 <ul class="menu-list">{GROUPS.map(([v, l]) => <li><a href={p.href({ group: v })} aria-current={a.group === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
-                <p class="menu-head">Sort by</p>
-                <ul class="menu-list">{SORTS.map(([v, l]) => <li><a href={p.href({ sort: v })} aria-current={a.sort === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
-                {(a.group !== "state" || a.sort !== "priority") && <p class="menu-note small muted">Grouped by state and sorted by priority, rows drag into place. In this order they don't.</p>}
+                <p class="pj-sec">Sort by</p>
+                <ul class="menu-list">{RSORTS.map(([v, l]) => <li><a href={p.href({ order: v })} aria-current={a.order === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
+                <p class="menu-note small muted">Bars run from <code>start</code> to <code>due</code>, the issues' front matter.</p>
+              </>
+            ) : list ? (
+              <>
+                <div class="pj-disp-cols"><div>
+                <p class="pj-sec">Group by</p>
+                <ul class="menu-list">{GROUPS.map(([v, l]) => <li><a href={p.href({ group: v })} aria-current={a.group === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
+                <p class="pj-sec">Sort by</p>
+                <ul class="menu-list">{SORTS.map(([v, l]) => <li><a href={p.href({ sort: { key: v, desc: a.sort.key === v ? a.sort.desc : false } })} aria-current={a.sort.key === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
+                {a.sort.key !== "priority" && (
+                  <ul class="menu-list pj-dirs" aria-label="Direction">{[false, true].map((desc) => <li><a href={p.href({ sort: { key: a.sort.key, desc } })} aria-current={a.sort.desc === desc ? "true" : undefined}><Icon name="check" class="pj-check" /><Icon name={desc ? "sort-desc" : "sort-asc"} class="pj-dir" />{sortWords(a.sort.key as FieldKey, desc)}</a></li>)}</ul>
+                )}
+                {(a.group !== "state" || a.sort.key !== "priority") && <p class="menu-note small muted">Grouped by state and sorted by priority, rows drag into place. In this order they don't.</p>}
+                </div><div>
+                <p class="pj-sec">Fields</p>
+                <ul class="menu-list">{fieldList.map((k) => k === "title" ? <li><span class="menu-item pj-fixed" aria-current="true"><Icon name="check" class="pj-check" />Title</span></li> : <li><a href={p.href({ fields: toggled(k) })} aria-current={shown.includes(k) ? "true" : undefined}><Icon name="check" class="pj-check" />{fieldOf(k)?.label}<span class="sr-only">{shown.includes(k) ? ", shown; choose to hide" : ", hidden; choose to show"}</span></a></li>)}</ul>
+                </div></div>
               </>
             ) : (
               <>
-                <p class="menu-head">Swimlanes</p>
+                <p class="pj-sec">Swimlanes</p>
                 <ul class="menu-list">{LANES.map(([v, l]) => <li><a href={p.href({ lanes: v })} aria-current={a.lanes === v ? "true" : undefined}><Icon name="check" class="pj-check" />{l}</a></li>)}</ul>
+                <p class="pj-sec">Card fields</p>
+                <ul class="menu-list">{CARD_FIELDS.map(([k, l]) => {
+                  const off = a.cardHide.includes(k);
+                  const byLane = (k === "parent" && a.lanes === "parent") || (k === "project" && a.lanes === "project");
+                  return <li><a href={p.href({ cardHide: off ? a.cardHide.filter((x) => x !== k) : [...a.cardHide, k] })} aria-current={off ? undefined : "true"}><Icon name="check" class="pj-check" />{l}<span class="sr-only">{off ? ", hidden; choose to show" : ", shown; choose to hide"}</span>{byLane && <span class="pj-by small">its lane says it</span>}</a></li>;
+                })}</ul>
               </>
             )}
           </Menu>
-          <a class="btn btn-sm btn-primary" href={newIssue}>New issue</a>
+          <SubNav label="Layout" class="pj-views" items={[{ label: "Board", icon: "project", href: p.href({ view: "board" }), current: a.view === "board" }, { label: "Table", icon: "table", href: p.href({ view: "list" }), current: list }, { label: "Roadmap", icon: "calendar", href: p.href({ view: "roadmap" }), current: roadmap }]} />
+          {heldAll === null && <a class="btn btn-sm btn-primary" href={newIssue}>New issue</a>}
           </div>
         </div>
       )}
     </div>
 
-    {/* What the board is for, first (its description file), then where the project stands, then
-        the count: the page reads from purpose to detail. */}
-    {board !== null && p.description !== null && !list && (
-      <section class="pj-about" aria-label="About this board">
-        {p.about !== null ? <article class="markdown" set:html={nested(p.about.html)} /> : <p class="small muted"><a href={blobPath(name, p.description.branch !== null ? shortRef(p.description.branch) : p.base, p.description.path)}>{p.description.path}</a> says what this board is for.</p>}
-      </section>
-    )}
-    {/* One project's status line under the picker; on every project there's no single one (the
-        picker's rows carry each project's). */}
-    {project !== "" && (
-      <p class="pj-line small">
-        {p.line !== null && <span class="pj-status">{p.line}</span>}
-        <a href={recordPath(name, project)}>Status and plan</a>
-      </p>
-    )}
+    {p.views.said !== null && <Flash variant="success">{p.views.said}, as a commit by you.{catchUp}</Flash>}
+    {p.views.error !== undefined && <Flash variant={p.views.error.kind} title={p.views.error.title} focus>{p.views.error.text}</Flash>}
+    {p.views.missing !== null && <Flash variant="attention">There's no view <code>{p.views.missing}</code> here now, so this is {p.views.current.name}. It may have been renamed or deleted.</Flash>}
+    {p.views.warnings.length > 0 && <Flash variant="attention" title={`${p.views.from ?? "views.yaml"}:`}>{p.views.warnings.join(" ")}</Flash>}
 
     {p.started !== null && (
       <Flash variant="success" title={`Started ${p.started.as !== "" ? p.started.as : p.started.path}:`}>
@@ -161,32 +259,50 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
               <Flash variant={p.error.kind} title="Not moved." focus>{p.error.text}</Flash>
             </div>
           )}
-          {p.moved !== undefined && <Flash variant="success" title={`${p.moved.said}:`}>{p.all.find((k) => k.path === p.moved!.path)?.title}, as a commit by you.</Flash>}
-          {p.added !== null && <Flash variant="success" title="Column added:" focus>{titleOf(p.added)}, as a commit by you.</Flash>}
-          {p.renamed !== null && <Flash variant="success" title="Column renamed:" focus>{titleOf(p.renamed.from)} is now {titleOf(p.renamed.to)}{Number.isInteger(p.renamed.n) && p.renamed.n > 0 ? `, and ${p.renamed.n === 1 ? "1 issue" : `${p.renamed.n} issues`} moved with it` : ""}, in one commit by you.</Flash>}
+          {p.moved !== undefined && (p.dated !== undefined ? (
+            <Flash variant="success" title={p.dated.start === null && p.dated.due === null ? "Dates cleared:" : "Dates set:"}>{p.all.find((k) => k.path === p.moved!.path)?.title}{datedWords(p.dated)}, as a commit by you.{catchUp}</Flash>
+          ) : movedSeen ? <p class="sr-only" role="status">{p.moved.said}: {p.all.find((k) => k.path === p.moved!.path)?.title}.</p>
+          : <Flash variant="success" title={`${p.moved.said}:`}>{p.all.find((k) => k.path === p.moved!.path)?.title}, as a commit by you.{catchUp}</Flash>)}
+          {p.added !== null && <Flash variant="success" title="Column added:" focus>{titleOf(p.added)}, as a commit by you.{catchUp}</Flash>}
+          {p.edited !== null && (
+            p.edited.limit === undefined ? <Flash variant="success" title="Column updated:" focus>{titleOf(p.edited.value)}, as a commit by you.{catchUp}</Flash>
+            : p.edited.limit === null ? <Flash variant="success" title="Limit removed:" focus>{titleOf(p.edited.value)} has none now, as a commit by you.{catchUp}</Flash>
+            : <Flash variant="success" title="Limit set:" focus>{titleOf(p.edited.value)} holds at most {p.edited.limit}, as a commit by you.{catchUp}</Flash>
+          )}
+          {p.deleted !== null && <Flash variant="success" title="Column deleted:" focus>{titleOf(p.deleted)}, as a commit by you.{catchUp}</Flash>}
+          {p.renamed !== null && <Flash variant="success" title="Column renamed:" focus>{titleOf(p.renamed.from)} is now {titleOf(p.renamed.to)}{Number.isInteger(p.renamed.n) && p.renamed.n > 0 ? `, and ${p.renamed.n === 1 ? "1 issue" : `${p.renamed.n} issues`} moved with it` : ""}, in one commit by you.{catchUp}</Flash>}
         </div>
-        {board.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
+        {board.pending && !ownLag && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
         <div class="pj-sum">
           <p class="small muted">
-            {filtered ? <>{total} of {issues(totalAll)} match</> : <>{openAll === 1 ? "1 open issue" : `${openAll} open issues`}{doneAll > 0 && <> and {doneAll} done</>}</>}{f.due !== undefined && <> due by {shortDate(f.due)}</>}{project !== "" ? <> in {p.projectName}{p.projects.some((x) => x.path.startsWith(`${project}/`)) && " and the projects below it"}</> : <> in every project</>}{!list && a.lanes !== "none" && <>, in lanes by {a.lanes === "parent" ? "goal" : a.lanes}</>}{list && a.group !== "state" && <>, by {a.group === "parent" ? "goal" : a.group}</>}.
-            {filtered && <> <a href={p.href({ filters: { assignee: null, label: null, project: null, q: "", due: undefined } })}>Clear filters</a></>}
+            {filtered ? <>{total} of {issues(totalAll)} match</> : <>{openAll === 1 ? "1 open issue" : `${openAll} open issues`}{doneAll > 0 && <> and {doneAll} done</>}</>}{project !== "" ? <> in {p.projectName}{p.projects.some((x) => x.path.startsWith(`${project}/`)) && " and the projects below it"}</> : <> in every project</>}{roadmap && a.group !== "none" && <>, by {a.group === "parent" ? "goal" : a.group}</>}{a.view === "board" && a.lanes !== "none" && <>, in lanes by {a.lanes === "parent" ? "goal" : a.lanes}</>}{list && a.group !== "state" && <>, by {a.group === "parent" ? "goal" : a.group}</>}.
+            {filtered && <> <a href={p.href({ filters: { q: "" } })}>Clear filters</a></>}
           </p>
-          {p.canColumns && !list && a.lanes === "none" && <BoardAddColumn action={p.action} before={board.closed !== null ? titleOf(board.closed) : null} open={p.columnForm?.op === "add" ? p.columnForm : undefined} />}
+          {columnsEditable && a.view === "board" && a.lanes === "none" && <BoardAddColumn action={p.action} before={board.closed !== null ? titleOf(board.closed) : null} open={p.columnForm?.op === "add" ? p.columnForm : undefined} />}
         </div>
+        {heldAll !== null && <p class="board-held-all small muted"><Icon name="lock" /> Nothing here can be changed. {heldAll}</p>}
         {totalAll === 0 ? (
-          <Blankslate icon="issue-opened" title={f.due !== undefined ? `Nothing due by ${shortDate(f.due)}` : "No issues yet"} level={2}>
-            An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, p.base, project)}>Browse {project !== "" ? project : "the files"}</a>
+          <Blankslate icon="issue-opened" title="No issues yet" level={2}>
+            {project === ""
+              ? <>Every open issue is a card here. <a href={`${repoPath(name)}/issues/new`}>New issue</a></>
+              : <>An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, p.base, project)}>Browse {project}</a></>}
           </Blankslate>
         ) : total === 0 ? (
           <Blankslate icon="search" title="Nothing matches" level={2}>
-            No issue here passes these filters. <a href={p.href({ filters: { assignee: null, label: null, project: null, q: "", due: undefined } })}>Clear filters</a>
+            {/@me\b/i.test(f.q) && p.me === undefined
+              ? <>Sign in to see issues assigned to you: <code>@me</code> is whoever's signed in.</>
+              : <>No issue here matches <code>{applied}</code>.</>}{" "}
+            {fix !== undefined && <><a href={`?${new URLSearchParams([...p.keep, ["q", withKeyFixed(board.query.text, fix.token, fix.key, fix.suggest!)]])}`}>Did you mean <code>{fix.suggest}</code>?</a>{" "}</>}
+            {p.views.changed.length > 0 && p.views.current.query !== f.q.trim() ? <a href={p.views.href(p.views.current)}>Back to {p.views.current.name} as saved</a> : <a href={p.href({ filters: { q: "" } })}>Clear the filter</a>}
           </Blankslate>
+        ) : roadmap ? (
+          <BoardRoadmap repo={name} board={board} group={a.group} sort={a.order} zoom={a.zoom} at={a.at} today={p.today} href={(c) => p.href(c)} steer={steer} written={p.dated} />
         ) : list ? (
-          <BoardList repo={name} board={board} base={p.base} group={a.group} sort={a.sort} steer={steer} />
+          <BoardTable repo={name} board={board} group={a.group} sort={a.sort} fields={shown} href={p.href} steer={steer} file={file} />
         ) : (
-          <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} steer={steer} file={p.canSteer ? { project } : undefined} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={p.canColumns && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} />
+          <BoardColumns repo={name} board={board} base={p.base} me={p.me} lanes={a.lanes} cardHide={a.cardHide} steer={steer} file={file} more={(s) => p.href({ view: "list" }) + (s !== null ? `#${encodeURIComponent(s)}` : "")} edit={columnsEditable && a.lanes === "none" ? { action: p.action, open: p.columnForm } : undefined} hide={{ hidden: a.hide, href: (hide) => p.href({ hide }) }} />
         )}
-        {p.canSteer && <BoardDrag />}
+        {steer !== undefined && !roadmap && <BoardDrag />}
       </>
     )}
 
@@ -202,16 +318,45 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
   </div>
 </Layout>
 <style>
+  .board-held-all { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-2) 0 var(--space-3); }
   .projects { min-width: 0; }
   .pj-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
   .pj-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
-  .pj-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  /* Lined up along the top: the filter box's help line grows its own column downward only. */
+  .pj-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); }
   .pj-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-  .pj-q { position: relative; display: flex; align-items: center; }
-  .pj-q :global(.pj-q-icon) { position: absolute; left: var(--space-2); color: var(--fg-muted); pointer-events: none; }
-  .pj-q input { width: 13rem; min-height: 28px; padding-left: calc(var(--space-2) + 20px); font-size: var(--text-sm); }
+  /* Board | Table at the bar's size: a small button's height, border included, and its words. */
+  .pj-tools :global(.pj-views a) { min-height: calc(var(--control-sm) - 2px); padding-block: max(0px, calc((var(--control-sm) - 2px - 1lh) / 2)); padding-inline: var(--space-2); font-size: var(--text-xs); }
+  /* The head (picker, tabs, bar) is one block: its rows sit close, so the work starts high. */
+  .projects > :global(.vt) { margin-top: var(--space-2); }
+  .projects > :global(.vt) + .pj-bar { margin-top: var(--space-2); }
+  /* The h1 is for screen readers only: the picker starts the page, with no gap of its own above it. */
+  .projects > h1.sr-only + .pj-where { margin-top: 0; }
+  .pj-tools { flex: 1 1 auto; }
   .pj-on { background: var(--bg-neutral-muted, var(--bg-subtle)); border-color: var(--border-control); font-weight: var(--fw-semibold); }
   :global(.pj-check) { visibility: hidden; }
+  /* The table's Display: grouping and sorting, then the fields, side by side where there's room. */
+  @media (min-width: 720px) { :global(.pj-disp-cols) { display: grid; grid-template-columns: repeat(2, minmax(13rem, 1fr)); } :global(.pj-disp-cols > div + div) { border-inline-start: 1px solid var(--border-muted); } }
+  @media (max-width: 719.98px) { :global(.pj-disp-cols > div + div > .pj-sec:first-child) { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); } }
+  /* Display's icon, words and caret on one middle. */
+  .pj-disp-in { display: inline-flex; align-items: center; gap: var(--space-1); }
+  :global(.pj-display) { display: inline-flex; align-items: center; }
+  .pj-short { display: contents; }
+  :global(.pj-filter-one) { display: none; }
+  :global(.pj-filter-panel) { min-width: 14rem; max-height: calc(100dvh - 8rem); overflow-y: auto; overscroll-behavior: contain; }
+  :global(.pj-filter-panel a[aria-current] .pj-check) { visibility: visible; }
+  :global(.pj-filter-panel .pj-sec) { margin: 0; padding: var(--space-2) var(--space-4) var(--space-1); font-size: var(--text-xs, 0.75rem); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+  :global(.pj-filter-panel .menu-list + .pj-sec) { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
+  :global(.pj-display-panel .pj-by) { margin-inline-start: auto; padding-inline-start: var(--space-3); color: var(--fg-muted); }
+  :global(.pj-display-panel .pj-dir) { color: var(--fg-muted); }
+  /* Display's sections: one heading style, a rule above each after the first. */
+  :global(.pj-display-panel .pj-sec) { margin: 0; padding: var(--space-2) var(--space-4) var(--space-1); font-size: var(--text-xs, 0.75rem); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+  :global(.pj-display-panel .pj-sec:not(:first-child)), :global(.pj-display-panel .pj-dirs) { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }
+  :global(.pj-display-panel .pj-dirs) { padding-top: var(--space-2); }
+  /* Small screens: the panel scrolls within the screen. */
+  :global(.pj-display-panel) { max-height: calc(100dvh - 8rem); overflow-y: auto; overscroll-behavior: contain; }
+  :global(.pj-display-panel .pj-fixed) { color: var(--fg-muted); }
+  :global(.pj-display-panel .pj-fixed .pj-check) { visibility: visible; }
   :global(.pj-display-panel a[aria-current] .pj-check) { visibility: visible; }
   :global(.pj-display-panel) { min-width: 14rem; }
   :global(.pj-display-panel .menu-note) { max-width: 14rem; margin: var(--space-1) var(--space-3) var(--space-2); }
@@ -233,15 +378,29 @@ const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes:
   /* On a phone: the picker and the views on one row, the tools below, the filter field full width. */
   @media (max-width: 719.98px) {
     .pj-bar { align-items: stretch; }
-    .pj-where { justify-content: space-between; width: 100%; flex-wrap: nowrap; }
+    .pj-where { width: 100%; }
     .pj-where :global(.ppick) { min-width: 0; }
     .pj-tools { width: 100%; }
-    .pj-q { flex: 1 0 100%; }
-    .pj-q input { width: 100%; }
-    /* One row that scrolls; it fades at the end so a cut-off control reads as "more this way", and
-       its end padding lets the last one scroll clear of the fade. */
-    .pj-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: calc(-1 * var(--space-4)); padding: 2px var(--space-8, 2.5rem) 2px var(--space-4); width: calc(100% + 2 * var(--space-4)); mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
-    .pj-filters > * { flex: none; }
+    .pj-tools :global(.qb) { flex: 1 1 0; }
+    .pj-filters { order: 3; }
+    /* The count is in the filter box; the sentence under the bar repeats it, so a phone, short of
+       room above the work, goes without it (Clear filters is the box's own ⊗ and Discard). */
+    .pj-sum > p { display: none; }
+    /* With its sentence gone and nothing else in it (no Add column), the row takes no room at all. */
+    .pj-sum:not(:has(> :not(p))) { display: none; }
+    /* One row under the filter field: Filter (the four shortcuts folded), Display, Board | Table and
+       New issue, so the work keeps its height (projects-ux). */
+    .pj-filters { width: 100%; } /* one row at 375px and up; narrower, New issue wraps rather than clips */
+    .pj-short { display: none; }
+    :global(.pj-filter-one) { display: block; }
+    .pj-filters > :global(.pj-views) { margin-inline-start: auto; }
+    /* Four controls in 358px, Filter's count included: the layouts and Display by their icons (each
+       keeps its name, read aloud), Filter and Display without carets; Filter and New issue keep words. */
+    .pj-filters :global(.pj-disp-l),
+    .pj-filters :global(.pj-views .subnav-label) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .pj-filters :global(.pj-views a > .octicon) { align-self: center; top: 0; margin-block-start: 0; }
+    .pj-filters :global(.menu-btn > .caret) { display: none; }
+    .pj-filters :global(.menu-btn.has-caret) { padding-right: var(--space-2); }
     .pj-status { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: clip; }
   }
 </style>

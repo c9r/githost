@@ -72,7 +72,7 @@ each page shows what's there, with a blank slate that says how it starts when no
 - `/<owner>/<repo>`: the Overview. It rolls up the repository's own parts, the most important of
   each: description and README, getting started (empty: the way to a first push, `RepoStart`;
   otherwise a quiet Clone in About), access, recent ref updates and pull requests, and, where the
-  files hold them, For you, the status, projects, latest changes and notes. `?ref=` answers 301
+  files hold them, the issues assigned to you, the status, projects, latest changes and notes. `?ref=` answers 301
   to `/tree?ref=`.
 - `/<owner>/<repo>/tree`: Code's front page, README and all (`CodeHome`).
 - `/projects`: every project's issues as a board (`?view=list` for the list), the project chosen
@@ -80,7 +80,7 @@ each page shows what's there, with a blank slate that says how it starts when no
   filters are in the URL too.
 - `/projects/<path>`: a project's board, the same page at its scope. `/projects/<path>/overview` is
   its status, plan, sub-projects and latest changes; the root's is the Overview.
-- `/issues/<path>.md`: an issue file, beside `/issues/<n>` for a database issue.
+- `/issues/<path>.md`: an issue file, beside `/issues/<n>` for a database issue. `<path>` leaves out the root's `issues/` folder (`@githost/lib/record-page`); a root file's address is one segment, which `[n].astro` hands to the file's page.
 - `/record`, `/record/<path>`, `/board` and `/board/<path>` answer 301 to where they are now.
 
 `/projects/<path>/overview` is always an overview, and `/projects/<path>/board` (the older board
@@ -262,8 +262,8 @@ other way. The old `/r/<name>/…` answers 301 to `/acceptance/<name>/…`, keep
 **The root is shared**: `/<login>` (users, agents, orgs) and `/<owner>/<repo>` sit beside the
 UI's own top-level pages, and static routes win. So every top-level page is a reserved login:
 `TOP_LEVEL` in `lib/nav.ts` lists them, `apps/web/test/routes.test.ts` checks each is a page
-and is in the gateway's `RESERVED` (`apps/gateway/src/accounts/names.ts`). A new top-level page
-goes in `TOP_LEVEL`, and plat-accounts adds it to `RESERVED`. One known shadow: an acceptance
+and is in auth's `RESERVED` (`apps/auth/src/account/names.ts`). A new top-level page
+goes in `TOP_LEVEL`, and auth's owner adds it to `RESERVED`. One known shadow: an acceptance
 repository named `repos` loses `/acceptance/repos/<x>/log` to the acceptance log endpoint.
 
 **Every `html_url` the API gives opens a page.** GitHub's shapes that have no page of their own
@@ -314,15 +314,15 @@ the planes stepping lighter toward the viewer (`#080a10` chrome, `#0c0f16` band,
 ground, then the things on it; a page that puts content straight on the ground (no sheet) reads as
 unfinished, and is a thing to compose in the rollout.
 
-| token                                                        | is                                                                          |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| `--bg-page`                                                  | the ground under everything (`html`)                                        |
-| `--bg-canvas`                                                | sheets: cards, Boxes, the conversation, forms, inputs, secondary buttons    |
-| `--bg-subtle`                                                | a sheet's head or a quieter region in it (box headers, the decision's head) |
-| `--bg-inset`                                                 | below the sheet: code, diffs' gutters                                       |
-| `--bg-overlay`                                               | menus and popovers (with `--shadow-overlay`)                                |
-| `--bg-chrome`, `--bg-header`                                 | the app header; the repository band                                         |
-| `--bg-hover`, `--bg-active`, `--bg-selected`, `--bg-neutral` | hover; pressed; selected; a neutral filled chip                             |
+| token                                                        | is                                                                       |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| `--bg-page`                                                  | the ground under everything (`html`)                                     |
+| `--bg-canvas`                                                | sheets: cards, Boxes, the conversation, forms, inputs, secondary buttons |
+| `--bg-subtle`                                                | a sheet's head or a quieter region in it (box headers)                   |
+| `--bg-inset`                                                 | below the sheet: code, diffs' gutters                                    |
+| `--bg-overlay`                                               | menus and popovers (with `--shadow-overlay`)                             |
+| `--bg-chrome`, `--bg-header`                                 | the app header; the repository band                                      |
+| `--bg-hover`, `--bg-active`, `--bg-selected`, `--bg-neutral` | hover; pressed; selected; a neutral filled chip                          |
 
 **Ink.** Text is warm ink, never pure black or white: `--fg-default`; `--fg-muted` for meta (never for
 what someone wrote); `--fg-subtle` for placeholders and the quietest controls. Each is ≥ 4.5:1 on
@@ -459,7 +459,7 @@ descent), and a fixed height over a short line rides the words to the top. The g
 font's own metrics, and flags one more than 1.5px off. Layout is in CSS pixels, so what it reads at
 1x holds at 2x and 3x.
 
-**One h1.** A page has one h1, its subject: the pull request, the issue, the file, the decision, or
+**One h1.** A page has one h1, its subject: the pull request, the issue, the file, or
 the repository itself on its front page and its folders. The repository header is a heading only there (RepoHeader's
 `primary`); elsewhere its name is a link. Markdown shown inside a page with its own subject (a
 README, a status, release notes) goes through `nested()` (lib/nest.ts): its headings keep their
@@ -496,7 +496,7 @@ radius off the levels (`--summary` for counts; `--strict` fails on any).
 **Diffs and syntax.** `--diff-add-bg`, `--diff-del-bg`, `--diff-hunk-bg` (three distinguishable
 backgrounds in both themes; dark diffs lighter than before). `--syntax-comment|keyword|string|constant|
 function|type|tag|deleted` for the engine's token classes (`t-c t-k t-s t-n t-a t-f t-t t-g t-i t-d
-t-h`, `GET /api/repos/:repo/highlight`), each ≥ 4.5:1 on every surface and both diff backgrounds;
+t-h`), each ≥ 4.5:1 on every surface and both diff backgrounds;
 comments too, and not italic (no italic cut ships).
 
 **Space, size, depth, layers.** `--space-1` … `--space-8` = 4, 8, 12, 16, 24, 32, 40, 48 px;
@@ -579,16 +579,16 @@ issues. Its reading order is the design: the title and its state, with a "Next �
 happens next; then the conversation on a rail, each author's mark in the gutter; then the merge
 panel; then the viewer's own review. Each piece and why it is the way it is:
 
-| component                             | what it is, and why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PullHeader`                          | the 30px title (`--text-title`, sans, tight tracking), the state pill, and "Next · …". Size and position lead, not weight                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `Comment`, `EventRow`, `EventNote`, `ReviewThread` | the rail: comments are sheets with prose at 15/1.6; events are a quieter 14px line of the same document, not fine print. `EventNote` is a line drawn as an event that says what the timeline leaves out and links it. Reply has its icon and a gap, and darkens on hover                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `Reactions`                           | reaction counts as square bordered chips; the add control (a smiley) appears on its comment's hover or focus, and always where reactions exist, so it doesn't repeat down the page. Touch screens keep it shown                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `MergeBox`                            | the second landing: a head tinted in the verdict's color with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail                                                                                                                                                                                                                                                                                              |
-| `ReviewForm`                          | **Review**, the page's signature, below the merge panel: "Review on ‹sha›", then three equal answers, Approve, Request changes, Ask ‹who› (they decide in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Request a review" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
-| `Composer`                            | the comment box at the end. `quiet` makes Comment secondary when another act leads the view. Give it `here` (the issue or pull request) and it carries the reach line                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `Reach`                               | the reach line under a comment box (Composer, the issue file's form): a row per agent the draft mentions, its state first, and, where the viewer's role allows, one box, "Interrupt it now" or "Wake it now", with what it means beside it; unchecked, the comment is only sent. The form's `data-reach-button` buttons name the act ("Comment and wake builder-7"). It reads runner's `GET /api/v3/users/<agent>/reach` once per completed mention; the words are `lib/reach.ts`. Why a checkbox and not a segmented pair: program repo `projects/design/reach-ui/NOTES.md`                                                    |
-| `Sidebar`                             | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (users and agents side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right                                                                                                                                                                                                                                                                                                                                                                                                                |
+| component                                          | what it is, and why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PullHeader`                                       | the 30px title (`--text-title`, sans, tight tracking), the state pill, and "Next · …". Size and position lead, not weight                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `Comment`, `EventRow`, `EventNote`, `ReviewThread` | the rail: comments are sheets with prose at 15/1.6; events are a quieter 14px line of the same document, not fine print. `EventNote` is a line drawn as an event that says what the timeline leaves out and links it. Reply has its icon and a gap, and darkens on hover                                                                                                                                                                                                                                                                                                                                                        |
+| `Reactions`                                        | reaction counts as square bordered chips; the add control (a smiley) appears on its comment's hover or focus, and always where reactions exist, so it doesn't repeat down the page. Touch screens keep it shown                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `MergeBox`                                         | the second landing: a head tinted in the verdict's color with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail                                                                                                                                                                                                                                                                                              |
+| `ReviewForm`                                       | **Review**, the page's signature, below the merge panel: "Review on ‹sha›", then three equal answers, Approve, Request changes, Ask ‹who› (they decide in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Request a review" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
+| `Composer`                                         | the comment box at the end. `quiet` makes Comment secondary when another act leads the view. Give it `here` (the issue or pull request) and it carries the reach line                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `Reach`                                            | the reach line under a comment box (Composer, the issue file's form): a row per agent the draft mentions, its state first, then when it will read the comment: after the step it's on, or woken, when the viewer can write here, else at its next pause or wake. There's no choice to make: who writes decides. It reads runner's `GET /api/v3/users/<agent>/reach` once per completed mention; the words are `lib/reach.ts`                                                                                                                                                                                                    |
+| `Sidebar`                                          | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (users and agents side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 **StateLabel by kind.** The word defaults to the state (underscores become spaces); pass `label`
 to change it. A state a kind doesn't list falls back to the merge states (clean, fast-forward,
@@ -694,7 +694,7 @@ keeps GitHub's `owner`. "builder-7 for ines" stays: it says on whose behalf, not
 | The author needs to rebase onto main and push                          | Has conflicts with main in x                                          |
 | builder-7 fixes and pushes                                             | (dropped: the failing check says it)                                  |
 | It's a draft: it can't be merged until it's marked ready               | This is a draft pull request                                          |
-| This run waits for approval                                            | This run is from a fork and hasn't started                            |
+| This run waits for approval                                            | This run needs approval and hasn't started                            |
 | Waiting for a runner                                                   | No runner has picked this up yet                                      |
 | action required (run state)                                            | not yet approved                                                      |
 | You're all caught up                                                   | No unread notifications                                               |
@@ -829,7 +829,7 @@ on every response, redirects included. The `Budget` it uses enforces the gateway
 (16): past it, the page fails.
 
 - **Signed out, the shell costs 1**: a public repository's page charges the anonymous page-view
-  limit (`POST /api/page-view`), so the page's own calls fit the same ceiling. tests/web
+  limit, so the page's own calls fit the same ceiling. tests/web
   browses a public repository signed out and checks each page costs no more than signed in.
 - **A stranger's page from the edge cache costs 2**: the page-view charge and the cache's match
   (no `Cookie` header at all, no `Authorization`; `x-githost-cache: hit`). A stranger's miss is the page
@@ -868,7 +868,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/commit/[oid].astro`             | 10      |
 | `[owner]/[repo]/commits.astro`                  | 8       |
 | `[owner]/[repo]/compare.astro`                  | 7       |
-| `[owner]/[repo]/index.astro`                    | 10      |
+| `[owner]/[repo]/index.astro`                    | 11      |
 | `[owner]/[repo]/issues/[n].astro`               | 6       |
 | `[owner]/[repo]/issues/index.astro`             | 10      |
 | `[owner]/[repo]/issues/new.astro`               | 7       |
@@ -887,10 +887,11 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `[owner]/[repo]/settings/access.astro`          | 9       |
 | `[owner]/[repo]/settings/branches.astro`        | 4       |
 | `[owner]/[repo]/settings/index.astro`           | 6       |
-| `[owner]/[repo]/tree.astro`                     | 6       |
+| `[owner]/[repo]/tree.astro`                     | 7       |
 | `activity.astro`                                | 3       |
 | `agents/[...name].astro`                        | 8       |
 | `agents/[...name]/sessions/[id].astro`          | 7       |
+| `agents/assumption.astro`                       | 7       |
 | `agents/index.astro`                            | 6       |
 | `index.astro`                                   | 6       |
 | `new.astro`                                     | 4       |
@@ -912,7 +913,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `settings/profile.astro`                        | 3       |
 | `settings/runners/[id].astro`                   | 3       |
 | `settings/runners/index.astro`                  | 4       |
-| `settings/tokens.astro`                         | 4       |
+| `settings/tokens.astro`                         | 12      |
 | `signin.astro`                                  | 1       |
 | `signout.astro`                                 | 3       |
 
@@ -979,8 +980,8 @@ every measurement, passing or not. It serves and seeds, then reads the DOM: no c
 ### The UI gate: layout defects on every page (`pnpm test:ui`)
 
 `pnpm gate:quick` runs it as the suite `ui` (`tests/ui/run.ts --rule all --every-page`); `pnpm test:ui`
-runs it alone. It serves githost, seeds it with `scripts/seed-demo.ts` and `seed-ci.ts` at a fixed
-`SEED_NOW`, signs in as the seeded admin and opens every page `scripts/ui-pages.ts` lists at 1440
+runs it alone. It serves and seeds the demo (`scripts/demo-system.ts`),
+takes the session of the story's first administrator and opens every page `scripts/ui-pages.ts` lists at 1440
 and 390, six at a time per width, by day (the checks measure geometry, which the moods share;
 axe checks contrast in both). Each must answer its expected status and pass the checks in the DOM: the overflow
 check as the page loads, then, with every `<details>` open, the line checks and the inset rule above.
@@ -1043,7 +1044,8 @@ the gate's nine. It shoots every page and state in `scripts/ui-pages.ts` (focus 
 light and dark, 1440 and 390, at `<base>` and at your committed tree, with the gate's capture,
 normalization and comparison, and fails on any changed pixel, naming the page and writing its
 diff to `.ui-same/diff/`. Nothing is committed. It checks the base out in place (commit first; it
-always returns to your branch), and before shooting it opens every open pull request, since
+always returns to your branch), seeds once, and serves your tree on the state the base left, so a
+difference is never the seed's. Before shooting it opens every open pull request, since
 lists show mergeability as last computed. It takes about twenty minutes a tree: run it under a
 time bound.
 
@@ -1072,8 +1074,9 @@ are missing. The diff it leaves is exactly the stale shots. It prints the commit
 `Docs shots: retaken for <commits>`, naming the `apps/web` commits since the last retake. Commit
 `docs/shots` with that message, on its own. When nothing changed, it says so and writes nothing.
 
-How it tells what changed: every page is seeded and read at a fixed time (`SEED_NOW`), with the
-local server's address shown as `githost.example`, so the same commit draws the same shots. For
+How it tells what changed: every page is read at the moment the seed ended, with the
+local server's address shown as `githost.example`, so the same commit draws the same shots, give
+or take a date a page prints in full. For
 each first screen it records a fingerprint: every visible element's text, box and drawing styles
 (`tests/ui/settle.ts`). A shot is retaken when its fingerprint differs from the one in
 `fingerprints.json`. Pixels aren't compared, so anti-aliasing doesn't count as a change. Nor does

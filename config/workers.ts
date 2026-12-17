@@ -62,7 +62,15 @@ export interface WorkerSpec {
    * the default entrypoint stays uncached. Each is exported by name from the Worker's entry.
    */
   readonly cached?: readonly string[] | undefined;
+  /**
+   * It binds its version's metadata as VERSION (id and tag, the commit a deploy uploaded from), and
+   * answers it: the deploy's last check asks which code its busiest objects run (serving.ts).
+   */
+  readonly version?: boolean | undefined;
 }
+
+/** The binding a Worker with `version` reads its version's metadata from. */
+export const VERSION_BINDING = "VERSION";
 
 /** repo's Domains, as the Workers that call them directly bind them. */
 const REPO_DOMAINS = [
@@ -70,6 +78,7 @@ const REPO_DOMAINS = [
   "TenantDomain",
   "InboxDomain",
   "RunnerQueueDomain",
+  "ProjectDomain",
 ] as const;
 
 const edge = (
@@ -80,9 +89,9 @@ const edge = (
 
 /**
  * The DAG (system-design.md, "No router Worker"): web → git; {web, api, mcp, git} → {auth, repo};
- * auth → repo; repo → {hooks, engine}; hooks and engine → nothing in the platform. api and mcp
- * also bind web for the page cache's purge. web receives the instance's host and hands git's
- * infix paths to git unchanged; no Worker binds anything only locally.
+ * auth → repo; repo → {hooks, engine}; hooks and engine → nothing in the platform. web receives the
+ * instance's host and hands git's infix paths to git unchanged; no Worker binds anything only
+ * locally.
  */
 export const WORKERS: readonly WorkerSpec[] = [
   {
@@ -93,6 +102,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     www: true,
     // Strangers' pages of public repositories (apps/web/src/lib/stranger-pages.ts).
     cached: ["Pages"],
+    // `/healthz/version`: its own tag, and a Tenant's and a Repo's.
+    version: true,
     binds: [
       edge("auth", ["AccountDomain"]),
       edge("repo", REPO_DOMAINS),
@@ -103,31 +114,31 @@ export const WORKERS: readonly WorkerSpec[] = [
     role: "api",
     dir: "apps/api",
     defines: [],
-    // api.<host> in production; the acceptance interface is the local serve's alone.
-    local: [
-      "/api",
-      "/api/*",
-      "/acceptance/agents",
-      "/acceptance/repos",
-      "/acceptance/repos/*",
-    ],
+    // api.<host> in production, and /api on the instance's own host: gh calls <host>/api/v3 and
+    // <host>/api/graphql for any host but github.com, the CI runner reports to the address it
+    // clones from, and the docs give /api paths alone. api reads no cookie (rest.test.ts).
+    apex: ["/api", "/api/*"],
+    // The acceptance interface is the local serve's alone.
+    local: ["/acceptance/agents", "/acceptance/repos", "/acceptance/repos/*"],
+    // KeysDomain: the engine's questions about saved keys come in here (/api/runner/keys, …/keys/use).
     binds: [
       edge("auth", ["AccountDomain"]),
-      edge("repo", REPO_DOMAINS),
-      edge("web"),
+      edge("repo", [...REPO_DOMAINS, "KeysDomain"]),
     ],
+    // /api/instance answers `version`: the commit the instance was deployed from.
+    version: true,
   },
   {
     role: "mcp",
     dir: "apps/mcp",
     defines: ["SessionDomain"],
-    // mcp.<host> in production.
-    local: ["/mcp", "/.well-known/oauth-protected-resource/mcp"],
-    binds: [
-      edge("auth", ["AccountDomain"]),
-      edge("repo", REPO_DOMAINS),
-      edge("web"),
-    ],
+    // <host>/mcp, on the instance's own host, which the docs give and people type, with the protected
+    // resource's metadata beside it; and mcp.<host>, its own route, where enrolled agents connect.
+    // Both answer, with no redirect between them: a client drops Authorization crossing hosts.
+    apex: ["/mcp", "/.well-known/oauth-protected-resource/mcp"],
+    binds: [edge("auth", ["AccountDomain"]), edge("repo", REPO_DOMAINS)],
+    // whoami says which commit the instance runs, and since when: agents guess it otherwise.
+    version: true,
   },
   {
     role: "git",
@@ -149,10 +160,20 @@ export const WORKERS: readonly WorkerSpec[] = [
     role: "repo",
     dir: "apps/repo",
     // NetworkDomain, a fork network's ledger, is repo's alone: no other Worker binds it.
-    defines: [...REPO_DOMAINS, "NetworkDomain"],
+    defines: [...REPO_DOMAINS, "NetworkDomain", "KeysDomain"],
     // The visibility beacon (src/repo/beacon.ts).
     cached: ["Beacon"],
-    binds: [edge("hooks"), edge("engine", ["EngineDomain", "RunnerDomain"])],
+    // Its Tenants and Repos answer `GET /version`.
+    version: true,
+    binds: [
+      edge("hooks"),
+      edge("engine", [
+        "EngineDomain",
+        "EngineReader",
+        "JobDomain",
+        "ContainerDomain",
+      ]),
+    ],
   },
   {
     // A repository's push hooks, in the Worker Loader's sandbox: a leaf holding nothing, so hook
@@ -165,7 +186,19 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "engine",
     dir: "apps/engine",
-    defines: ["EngineDomain", "RunnerDomain"],
+    // RunnerDomain is retired: defined for one release more, while a repo from before jobs-apart
+    // still binds it, and then declared deleted (runner-domain.ts).
+    // EngineReader: the pool of read-only engines that build fetches (engine-reader.ts).
+    defines: [
+      "EngineDomain",
+      "EngineReader",
+      "JobDomain",
+      "ContainerDomain",
+      "RunnerDomain",
+      "BackupDomain",
+    ],
+    // A scheduled backup names the commit it was taken on (backup-domain.ts).
+    version: true,
     binds: [],
   },
 ];
@@ -188,9 +221,6 @@ export function edgesIn(spec: WorkerSpec, mode: Mode): readonly Edge[] {
   return spec.binds.filter((e) => e.mode === undefined || e.mode === mode);
 }
 
-/** repo's queues' consumers, still to port: none has a queue() handler in apps/repo yet. */
-const PORT = "repo has no queue() handler for it yet";
-
 /**
  * Who may send to each queue, and who consumes it: the queue binding is the authority (program
  * design/secrets.md: messages between Workers go unsigned), so the check holds every Worker's
@@ -202,41 +232,19 @@ export const QUEUES: Readonly<
     {
       readonly consumer: Role;
       readonly producers: readonly Role[];
-      /**
-       * Why its consumer has no trigger yet: the handler and its bound come with the consumer's
-       * port. Until then nothing consumes it, and check:workers lists it, so the gap shows rather
-       * than its messages piling up unseen.
-       */
-      readonly unconsumed?: string | undefined;
     }
   >
 > = {
-  "githost-events": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-index": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-ci": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-collab": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-pushed": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-notify": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-notify-deliver": {
-    consumer: "repo",
-    producers: ["repo"],
-    unconsumed: PORT,
-  },
-  "githost-hooks": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-hook-deliveries": {
-    consumer: "repo",
-    producers: ["repo"],
-    unconsumed: PORT,
-  },
-  "githost-search": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
+  "githost-hook-deliveries": { consumer: "repo", producers: ["repo"] },
   "githost-pack-jobs": { consumer: "repo", producers: ["engine"] },
   // A dead-letter queue: Cloudflare sends to it, no Worker does.
-  "githost-dead": { consumer: "repo", producers: [], unconsumed: PORT },
+  "githost-dead": { consumer: "repo", producers: [] },
   // What repo tells Account (system-design.md: repo never calls auth).
   "githost-wake": { consumer: "auth", producers: ["repo"] },
   "githost-session-moved": { consumer: "auth", producers: ["repo"] },
   "githost-member-left": { consumer: "auth", producers: ["repo"] },
   "githost-usage-notice": { consumer: "auth", producers: ["repo"] },
+  "githost-mod-start": { consumer: "auth", producers: ["repo"] },
 };
 
 /**

@@ -1,0 +1,323 @@
+// The keys Domain's Durable Object (backend-domain): one repository's keys, `r<repoId>`.
+//
+// No explicit construction, as for a fork network's ledger (network-domain.ts): that rule keeps an
+// outsider from making state by guessing names, and nothing outside can here. Repo passes on only what it
+// allowed for its own repository, and the engine asks only about a key this object gave it.
+import { DurableObject } from "cloudflare:workers";
+import type { DurableObjectState } from "@cloudflare/workers-types";
+import * as AuditSql from "@githost/lib/audit-sql";
+import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { applyAspectMigrations } from "@githost/lib/migrate";
+import type { Env } from "../cloudflare.ts";
+import { matchRoute, requireAccepted, type Matched } from "../route-guard.ts";
+import { readObject } from "../tenant/tenant-parse.ts";
+import type * as Keys from "./keys.ts";
+import * as KeysAudit from "./keys-audit.ts";
+import * as KeysExport from "./keys-export.ts";
+import * as KeysOps from "./keys-ops.ts";
+import * as KeysParse from "./keys-parse.ts";
+import { KEYS_ROUTES } from "./keys-routes.ts";
+import * as KeysSql from "./keys-sql.ts";
+import type * as Reach from "../tenant/reach/reach.ts";
+import { Shared } from "./shared.ts";
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+const noContent = (): Response => new Response(null, { status: 204 });
+
+class KeysDomain extends DurableObject<Env> {
+  private readonly standings = new Shared<Reach.KeyStanding>();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.route(request);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status === 500)
+        console.error(error);
+      return toHttpErrorResponse(error);
+    } finally {
+      if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
+    }
+  }
+
+  /** The repository this object's name says it's for. */
+  private home(): Keys.Home {
+    const repoId = Number(/^r([1-9]\d*)$/.exec(this.ctx.id.name ?? "")?.[1]);
+    if (!Number.isSafeInteger(repoId))
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "Not Found",
+      });
+    return { repoId };
+  }
+
+  private migrate(): void {
+    applyAspectMigrations(this.ctx.storage, [
+      ...AuditSql.migrations,
+      ...KeysSql.migrations,
+    ]);
+  }
+
+  private async route(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    const opened = await getAuthClaims(request, { keys, self: "repo" });
+    const matched = matchRoute(KEYS_ROUTES, request.method, url.pathname);
+    requireAccepted(matched.route, opened);
+    this.migrate();
+    const access: Keys.ContextAccess = {
+      context: {
+        env: this.env,
+        storage: this.ctx.storage,
+        sql: this.ctx.storage.sql,
+        ref: this.home(),
+        standings: this.standings,
+      },
+      opened,
+    };
+    if (matched.route.method === "DELETE" && matched.route.path === "/")
+      return await this.purge(access, await readObject(request));
+    try {
+      return await this.answer(request, matched, access);
+    } finally {
+      // What a write left to copy is sent from the alarm.
+      await KeysAudit.ensureSending(this.ctx.storage);
+    }
+  }
+
+  /** DELETE /: 204 once the object is empty; 409 `audit-not-sent` until the copies of its log have arrived. */
+  private async purge(
+    access: Keys.ContextAccess,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    const { storage } = this.ctx;
+    if (!KeysOps.purged(access, KeysParse.parsePurge(body), Date.now())) {
+      await KeysAudit.ensureSending(storage);
+      throw new HttpError({
+        status: 409,
+        type: "audit-not-sent",
+        message: "The keys' audit log is still being copied to its owner",
+      });
+    }
+    await storage.deleteAlarm();
+    await storage.deleteAll();
+    return noContent();
+  }
+
+  /** Copies of the audit log, a page an alarm (keys-audit.ts). */
+  override async alarm(): Promise<void> {
+    const { storage } = this.ctx;
+    this.migrate();
+    await KeysAudit.sendCopies(this.env, storage);
+  }
+
+  private async answer(
+    request: Request,
+    { route, params }: Matched,
+    access: Keys.ContextAccess,
+  ): Promise<Response> {
+    const ref = { number: Number(params["number"]) };
+    const agentId = Number(params["agentId"]);
+    switch (route.method + " " + route.path) {
+      case "PUT /owner":
+        KeysOps.moved(
+          access,
+          KeysParse.parseMoved(await readObject(request)),
+          Date.now(),
+        );
+        return noContent();
+      case "GET /keys":
+        return json(KeysOps.list(access));
+      case "POST /keys": {
+        const body = KeysParse.parseSave(await readObject(request));
+        return json(await KeysOps.save(access, body, Date.now()), 201);
+      }
+      case "GET /keys/:number(\\d+)":
+        return json(KeysOps.view(access, ref));
+      case "GET /keys/:number(\\d+)/uses":
+        return json(
+          KeysOps.used(
+            access,
+            ref,
+            new URL(request.url).searchParams.get("after"),
+          ),
+        );
+      case "PUT /keys/:number(\\d+)": {
+        const body = KeysParse.parseChange(await readObject(request));
+        return json(await KeysOps.change(access, ref, body, Date.now()));
+      }
+      case "DELETE /keys/:number(\\d+)":
+        KeysOps.remove(
+          access,
+          ref,
+          KeysParse.parseWrite(await readObject(request)),
+          Date.now(),
+        );
+        return noContent();
+      case "PUT /keys/:number(\\d+)/workflows": {
+        const body = KeysParse.parseWorkflows(await readObject(request));
+        return json(KeysOps.giveWorkflows(access, ref, body, Date.now()));
+      }
+      case "DELETE /keys/:number(\\d+)/workflows":
+        KeysOps.takeWorkflows(
+          access,
+          ref,
+          KeysParse.parseWrite(await readObject(request)),
+          Date.now(),
+        );
+        return noContent();
+      case "PUT /keys/:number(\\d+)/mirror":
+        return json(
+          KeysOps.giveMirror(
+            access,
+            ref,
+            KeysParse.parseWrite(await readObject(request)),
+            Date.now(),
+          ),
+        );
+      case "DELETE /keys/:number(\\d+)/mirror":
+        KeysOps.takeMirror(
+          access,
+          ref,
+          KeysParse.parseWrite(await readObject(request)),
+          Date.now(),
+        );
+        return noContent();
+      case "GET /mirror/:name":
+        return json(KeysOps.mirrorKey(access, params["name"] ?? ""));
+      case "PUT /keys/:number(\\d+)/users/:agentId(\\d+)": {
+        const body = KeysParse.parseGive(await readObject(request));
+        return json(await KeysOps.give(access, ref, agentId, body, Date.now()));
+      }
+      case "DELETE /keys/:number(\\d+)/users/:agentId(\\d+)":
+        KeysOps.takeAway(
+          access,
+          ref,
+          agentId,
+          KeysParse.parseWrite(await readObject(request)),
+          Date.now(),
+        );
+        return noContent();
+      case "GET /agents/:agentId(\\d+)":
+        return json(KeysOps.givenTo(access, agentId, Date.now()));
+      case "POST /asks":
+        return json(
+          KeysOps.ask(
+            access,
+            KeysParse.parseAsk(await readObject(request)),
+            Date.now(),
+          ),
+          201,
+        );
+      case "GET /asks":
+        return json(KeysOps.asks(access));
+      case "PUT /asks/:id(\\d+)":
+        return json(
+          await KeysOps.answer(
+            access,
+            Number(params["id"]),
+            KeysParse.parseAnswer(await readObject(request)),
+            Date.now(),
+          ),
+        );
+      case "DELETE /asks/:id(\\d+)":
+        KeysOps.decline(access, Number(params["id"]));
+        return noContent();
+      case "GET /held":
+        return json(await KeysOps.held(access));
+      case "POST /use": {
+        const body = await readObject(request);
+        // The engine says whose uses these are by its claim: an agent's (`key`, for it), a job's, or the
+        // repository's mirror's.
+        const claims = access.opened?.claims;
+        const purpose = claims?.kind === "service" ? claims.purpose : undefined;
+        if (purpose === "job-key")
+          return json(
+            KeysOps.jobUse(access, KeysParse.parseJobUse(body), Date.now()),
+          );
+        if (purpose === "mirror-key")
+          return json(
+            KeysOps.mirrorUse(
+              access,
+              KeysParse.parseMirrorUse(body),
+              Date.now(),
+            ),
+          );
+        return json(await KeysOps.use(access, KeysParse.parseUse(body)));
+      }
+      case "PUT /jobs/:jobId(\\d+)":
+        return json(
+          KeysOps.startJob(
+            access,
+            Number(params["jobId"]),
+            KeysParse.parseJob(await readObject(request)),
+            Date.now(),
+          ),
+        );
+      case "DELETE /jobs/:jobId(\\d+)":
+        KeysOps.endJob(access, Number(params["jobId"]));
+        return noContent();
+      case "GET /export/keys":
+        return json(KeysExport.exportKeys(access.context));
+      case "GET /export/users":
+        return json(
+          KeysExport.exportUsers(
+            access.context,
+            new URL(request.url).searchParams.get("after"),
+          ),
+        );
+      case "GET /export/used":
+        return json(
+          KeysExport.exportUsed(
+            access.context,
+            new URL(request.url).searchParams.get("after"),
+          ),
+        );
+      case "POST /restore/keys":
+        return json(
+          KeysExport.restoreKeys(
+            access,
+            KeysParse.parseRestoreKeys(await readObject(request)),
+            Date.now(),
+          ),
+        );
+      case "POST /restore/users":
+        return json(
+          KeysExport.restoreUsers(
+            access,
+            KeysParse.parseRestoreUsers(await readObject(request)),
+            Date.now(),
+          ),
+        );
+      case "POST /restore/used":
+        return json(
+          KeysExport.restoreUsed(
+            access,
+            KeysParse.parseRestoreUsed(await readObject(request)),
+          ),
+        );
+      default:
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "Not Found",
+        });
+    }
+  }
+}
+
+export { KeysDomain };

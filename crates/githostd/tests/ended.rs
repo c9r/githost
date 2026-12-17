@@ -337,3 +337,173 @@ fn finds_repositories_without_following_symlinks() {
     let _ = std::fs::remove_dir_all(&wd);
     let _ = std::fs::remove_dir_all(&elsewhere);
 }
+
+/// The runner's own `.xdg/` folder, which sits in the agent's folder and so often in its clone,
+/// is the runner's, not the agent's work: a session that changed nothing keeps nothing, though its
+/// tools wrote there. (git ignores it through the session's global excludesFile, which keep, reading
+/// the clone isolated, doesn't see.) An agent stopped on githost.ai pushed a commit of it.
+#[test]
+fn the_runners_own_folder_in_the_clone_is_not_work() {
+    let fake = Fake::start();
+    fake.agent("alice", "t1");
+    let url = fake.repo("r-xdg");
+    let wd = tmp("wd");
+    let repo = clone(&fake, &url, &wd, "alice", "t1");
+    let state = repo.join(".xdg/state/tool");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("history"), "a command\n").unwrap();
+    let k = ended::keep(
+        &repo,
+        &repo,
+        &ctx(&fake, "t1", "ended/alice/20261213T000000Z"),
+        &http(),
+    );
+    assert_eq!(k.result, "nothing", "{k:?}");
+    let _ = std::fs::remove_dir_all(&wd);
+}
+
+/// A repository the agent may only read (githost.ai: sd-budget's clone of the record): githost
+/// refuses its push, so its work there is skipped, kept on disk, and the note says why in githost's
+/// words, for a person to save it by hand.
+#[test]
+fn a_repository_the_agent_may_only_read_is_skipped_with_githosts_reason() {
+    let fake = Fake::start();
+    fake.agent("alice", "t1");
+    let url = fake.repo("r-read");
+    let wd = tmp("wd");
+    let repo = clone(&fake, &url, &wd, "alice", "t1");
+    std::fs::write(repo.join("notes.md"), "work\n").unwrap();
+    fake.state
+        .0
+        .lock()
+        .unwrap()
+        .read_only
+        .insert("alice".into());
+    let http: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let k = ended::keep(
+        &wd,
+        &repo,
+        &ctx(&fake, "t1", "ended/alice/20261213T000000Z"),
+        &http,
+    );
+    assert_eq!(k.result, "skipped", "{k:?}");
+    let note = k.notes.join(" ");
+    assert!(note.contains(&url), "names the repository: {note}");
+    assert!(
+        note.contains("403") && note.contains("Only read access"),
+        "githost's reason: {note}"
+    );
+    let _ = std::fs::remove_dir_all(&wd);
+}
+
+/// Agents make linked worktrees, to work on several branches at once: beside the clone, or inside
+/// it. Each is found from the repository it shares, and keeps its own work on an ended branch named
+/// for its folder; one whose git folder is outside the agent's is refused. (githost.ai, prod-status:
+/// four worktrees kept nothing, ".git is a file or symlink".)
+#[test]
+fn linked_worktrees_are_found_and_keep_their_own_work() {
+    let fake = Fake::start();
+    fake.agent("alice", "t1");
+    let url = fake.repo("r-wt");
+    let wd = tmp("wd");
+    let repo = clone(&fake, &url, &wd, "alice", "t1");
+    let beside = wd.join("gh-fix");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "fix",
+            beside.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(beside.join("fix.txt"), "fixed\n").unwrap();
+    git(&beside, &["add", "fix.txt"]);
+    git(&beside, &["commit", "-qm", "fix"]);
+    let fix_tip = git(&beside, &["rev-parse", "HEAD"]);
+    // Uncommitted work: a change to a committed file, and an untracked one.
+    std::fs::write(beside.join("fix.txt"), "fixed, then changed\n").unwrap();
+    std::fs::write(beside.join("wip.txt"), "not committed\n").unwrap();
+    let inside = repo.join(".wt/words");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "words",
+            inside.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(inside.join("words.md"), "draft\n").unwrap();
+
+    let found: Vec<String> = ended::find_repos(&wd)
+        .iter()
+        .map(|p| p.strip_prefix(&wd).unwrap().display().to_string())
+        .collect();
+    assert_eq!(found, vec!["gh-fix", "work", "work/.wt/words"]);
+
+    let branch = "ended/alice/20261216T150000Z";
+    let bare = fake.bare("r-wt");
+    let k = ended::keep(&wd, &beside, &ctx(&fake, "t1", branch), &http());
+    assert_eq!(k.result, "kept", "{k:?}");
+    assert_eq!(
+        k.ref_name.as_deref(),
+        Some("ended/alice/20261216T150000Z-gh-fix")
+    );
+    let sha = k.sha.clone().unwrap();
+    assert_eq!(
+        git(&bare, &["show", &format!("{sha}:wip.txt")]),
+        "not committed"
+    );
+    assert_eq!(
+        git(&bare, &["show", &format!("{sha}:fix.txt")]),
+        "fixed, then changed"
+    );
+    assert_eq!(git(&bare, &["log", "-1", "--format=%P", &sha]), fix_tip);
+    assert_eq!(
+        git(&bare, &["show", &format!("{fix_tip}:fix.txt")]),
+        "fixed"
+    );
+    let k = ended::keep(&wd, &inside, &ctx(&fake, "t1", branch), &http());
+    assert_eq!(k.result, "kept", "{k:?}");
+    assert_eq!(
+        k.ref_name.as_deref(),
+        Some("ended/alice/20261216T150000Z-words")
+    );
+    assert_eq!(
+        git(&bare, &["show", &format!("{}:words.md", k.sha.unwrap())]),
+        "draft"
+    );
+    // The clone itself keeps its own branch, as ever.
+    let k = ended::keep(&wd, &repo, &ctx(&fake, "t1", branch), &http());
+    assert!(k.result == "kept", "{k:?}");
+    assert_eq!(k.ref_name.as_deref(), Some(branch));
+
+    // A worktree whose git folder is elsewhere is refused before anything is read.
+    let other = tmp("other-wt");
+    let theirs = clone(&fake, &url, &other, "alice", "t1");
+    let planted = wd.join("planted");
+    git(
+        &theirs,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "planted",
+            planted.to_str().unwrap(),
+        ],
+    );
+    let k = ended::keep(&wd, &planted, &ctx(&fake, "t1", branch), &http());
+    assert_eq!(k.result, "skipped", "{k:?}");
+    assert!(k.notes[0].contains("outside the agent's folder"), "{k:?}");
+    let _ = std::fs::remove_dir_all(&wd);
+    let _ = std::fs::remove_dir_all(&other);
+}

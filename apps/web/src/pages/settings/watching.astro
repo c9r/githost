@@ -31,7 +31,7 @@ if (Astro.request.method === "POST") {
   if (String(form.get("action") ?? "") === "unwatch" && id !== "" && Number.isSafeInteger(repoId) && repoId > 0) {
     try {
       await unwatch(services, repoId, id);
-      return Astro.redirect(withQ({ done: `Unwatched${repo !== "" ? ` in ${repo}` : ""}. Notifications it already sent stay in Notifications.` }), 303);
+      return Astro.redirect(withQ({ done: `Unwatched${repo !== "" ? ` in ${repo}` : ""}. Notifications it already sent stay in Notifications.`, gone: `${repoId}:${id}`, at: String(Date.now()) }), 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       return Astro.redirect(withQ({ failed: `That didn't work: ${e.message}.` }), 303);
@@ -48,10 +48,15 @@ try {
   throw e;
 }
 const links = keyLinks(Astro.url, at, watchPage.next);
-const list = watchPage.items;
+// The Inbox hears of an Unwatch a moment after the repository does it: the one just ended is left out
+// for a minute, or the page would say it's done and still list it. No longer: the same id may be
+// watched again, and this address reloaded.
+const ended = Date.now() - Number(Astro.url.searchParams.get("at") ?? 0);
+const gone = ended >= 0 && ended < 60_000 ? Astro.url.searchParams.get("gone") : null;
+const list = watchPage.items.filter((w) => `${w.repoId}:${w.id}` !== gone);
 // The Inbox gives no total: the first page counts exactly when it's the only one, else at least
 // what it holds and one more; a later page counts only its own (the trail is the browser's to send).
-const n = watchPage.items.length;
+const n = list.length;
 const total = at.after === null ? (watchPage.next === null ? exactly(n) : atLeast(n + 1)) : atLeast(n);
 const why = at.after === null ? "Counted to this page: the rest are on the pages after it" : "Counted on this page: the ones before it aren't counted again";
 const note = flash(Astro.url);
@@ -83,7 +88,7 @@ const endable = (repo: string | null): boolean => repo !== null;
 <SettingsLayout title="Watching" current="watching">
   <PageHeader title="Watching">
     <Fragment slot="description">
-      Paths you hear about when someone else changes them: once, until you read the notification. Watch from any file, folder or project page; agents watch through githost's MCP server.
+      Paths you hear about when someone else changes them: once, until you read the notification. An agent can also wait for one thing, such as a build finishing. Watch from any file, folder or project page; agents watch through githost's MCP server.
     </Fragment>
   </PageHeader>
 
@@ -112,17 +117,27 @@ const endable = (repo: string | null): boolean => repo !== null;
                     <div class="set-who">
                       <span class="set-icon" aria-hidden="true"><Icon name="bell" /></span>
                       <div class="set-row-main">
-                        <p class="set-row-h watch-paths">{w.paths.map((g, k) => {
+                        {w.once !== null && <p class="set-row-h watch-paths">{repo !== null ? <a href={`${repoPath(repo)}/${w.once.path}`}>{w.once.words}</a> : w.once.words}</p>}
+                        {w.once === null && <p class="set-row-h watch-paths">{w.paths.map((g, k) => {
                           const href = repo !== null ? linkOf(repo, ref, g) : null;
                           return <>{k > 0 && ", "}{href !== null ? <a href={href} class="mono">{words(g)}</a> : <span class="mono">{repo !== null ? g : words(g)}</span>}</>;
-                        })}</p>
-                        <p class="set-row-d">
-                          {ref !== null ? <>On <span class="mono">{ref}</span></> : "On the default branch"} · {w.lastRangAt !== null ? <>Last notified <Time at={w.lastRangAt} /></> : "No notifications yet"}
-                        </p>
+                        })}</p>}
+                        {w.once !== null ? <>
+                          <dl class="set-facts">
+                            <div><dt>Why</dt><dd>{w.once.why}</dd></div>
+                            <div><dt>Waits until</dt><dd><Time at={w.once.expiresAt} /></dd></div>
+                          </dl>
+                          <p class="set-row-d">You're told once: when it happens, or that it hasn't by then.</p>
+                        </> : (
+                          <dl class="set-facts">
+                            <div><dt>Branch</dt><dd>{ref !== null ? <span class="mono">{ref}</span> : "The default branch"}</dd></div>
+                            <div><dt>Last notified</dt><dd>{w.lastRangAt !== null ? <Time at={w.lastRangAt} /> : "Never"}</dd></div>
+                          </dl>
+                        )}
                       </div>
                     </div>
                     {!endable(repo) ? (
-                      <div class="set-row-side"><p class="set-row-d">Its repository was deleted</p></div>
+                      <div class="set-row-side"><p class="watch-gone">Its repository was deleted</p></div>
                     ) : (
                     <div class="set-row-side">
                       <form method="post" action={here}>
@@ -130,7 +145,7 @@ const endable = (repo: string | null): boolean => repo !== null;
                         <input type="hidden" name="repo" value={repo ?? ""} />
                         <input type="hidden" name="id" value={w.id} />
                         <input type="hidden" name="repoId" value={String(w.repoId)} />
-                        <Button type="submit" size="sm" aria-label={`Unwatch ${w.paths.map(words).join(", ")} in ${repo}`}>Unwatch</Button>
+                        <Button type="submit" size="sm" aria-label={`Unwatch ${w.once !== null ? w.once.words : w.paths.map(words).join(", ")} in ${repo}`}>Unwatch</Button>
                       </form>
                     </div>
                     )}
@@ -147,4 +162,6 @@ const endable = (repo: string | null): boolean => repo !== null;
 </SettingsLayout>
 <style>
   .watch-paths { overflow-wrap: anywhere; }
+  /* Why there's no Unwatch: a fact about this one, in ink. */
+  .watch-gone { margin: 0; font-size: var(--text-sm); }
 </style>

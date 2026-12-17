@@ -10,6 +10,11 @@ import migration0004 from "../../../migrations/views/0004-received-grants.sql";
 import migration0005 from "../../../migrations/views/0005-actor-feed.sql";
 import migration0006 from "../../../migrations/views/0006-actor-kinds.sql";
 import migration0007 from "../../../migrations/views/0007-grants-public.sql";
+import migration0008 from "../../../migrations/views/0008-agent-reach.sql";
+import migration0009 from "../../../migrations/views/0009-agents-made.sql";
+import migration0010 from "../../../migrations/views/0010-words.sql";
+import { POSTED_SQL } from "../../events/excerpt.ts";
+import migration0011 from "../../../migrations/views/0011-actor-repo.sql";
 import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
@@ -22,6 +27,10 @@ const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 5, name: "actor-feed", sql: migration0005 },
   { aspect: "views", version: 6, name: "actor-kinds", sql: migration0006 },
   { aspect: "views", version: 7, name: "grants-public", sql: migration0007 },
+  { aspect: "views", version: 8, name: "agent-reach", sql: migration0008 },
+  { aspect: "views", version: 9, name: "agents-made", sql: migration0009 },
+  { aspect: "views", version: 10, name: "words", sql: migration0010 },
+  { aspect: "views", version: 11, name: "actor-repo", sql: migration0011 },
 ];
 
 // ---- a home's sources ----
@@ -42,6 +51,17 @@ function countSources(sql: SqlStorage, accountId: number): number {
       accountId,
     )
     .one().n;
+}
+
+/** The Tenants that count this account among their members. */
+function selectMemberSources(sql: SqlStorage, accountId: number): number[] {
+  return sql
+    .exec<{ readonly sourceId: number }>(
+      "SELECT source_id AS sourceId FROM sources WHERE account_id = ? AND role IS NOT NULL",
+      accountId,
+    )
+    .toArray()
+    .map((r) => r.sourceId);
 }
 
 function selectSources(
@@ -414,7 +434,8 @@ type GrantRow = {
 
 /**
  * The account's received grants on repositories in (after, through], by id, at most `limit`: every
- * one, or (`publicOnly`) those on repositories public at their Tenant.
+ * one, or (`publicOnly`) those on repositories public at their Tenant, and of those only the ones
+ * `only` names (null: no filter).
  */
 function selectGrants(
   sql: SqlStorage,
@@ -423,6 +444,7 @@ function selectGrants(
   through: number | null,
   limit: number,
   publicOnly: boolean,
+  only: readonly number[] | null,
 ): GrantRow[] {
   return sql
     .exec<GrantRow>(
@@ -430,10 +452,14 @@ function selectGrants(
         "WHERE account_id = ? AND repo_id > ?" +
         (through === null ? "" : " AND repo_id <= ?") +
         (publicOnly ? " AND public = 1" : "") +
+        (only === null
+          ? ""
+          : " AND repo_id IN (SELECT value FROM json_each(?))") +
         " ORDER BY repo_id LIMIT ?",
       accountId,
       after,
       ...(through === null ? [] : [through]),
+      ...(only === null ? [] : [JSON.stringify(only)]),
       limit,
     )
     .toArray();
@@ -467,6 +493,23 @@ function putActed(
     .toArray();
 }
 
+/**
+ * Replace the words on the account's one row that posted the item's subject, by its index. Found by
+ * repository and subject, not the sender's seq, so a repository transferred since still reaches it.
+ */
+function rewordActed(sql: SqlStorage, r: Omit<Views.Reworded, "kind">): void {
+  sql.exec(
+    "UPDATE actor_feed SET payload = json_set(payload, '$.excerpt', json(?)) " +
+      "WHERE account_id = ? AND repo_id = ? AND subject_kind = ? AND subject_id = ? AND " +
+      POSTED_SQL,
+    JSON.stringify(r.excerpt),
+    r.accountId,
+    r.repoId,
+    r.subject.kind,
+    r.subject.id,
+  );
+}
+
 type ActedRow = {
   readonly tenantId: number;
   readonly seq: number;
@@ -481,7 +524,7 @@ type ActedRow = {
 
 /**
  * The account's activity at or after `since`, before `before` (at, tenant, seq; null: the newest),
- * newest first, at most `limit`: one index.
+ * newest first, at most `limit`, without the kinds in `except`: one index.
  */
 function selectActed(
   sql: SqlStorage,
@@ -490,6 +533,7 @@ function selectActed(
   before: readonly [number, number, number] | null,
   kind: string | null,
   limit: number,
+  except: readonly string[] = [],
 ): ActedRow[] {
   return sql
     .exec<ActedRow>(
@@ -497,13 +541,42 @@ function selectActed(
         "subject_kind AS subjectKind, subject_id AS subjectId, title FROM actor_feed " +
         "WHERE account_id = ?" +
         (kind === null ? "" : " AND kind = ?") +
+        (except.length === 0
+          ? ""
+          : " AND kind NOT IN (SELECT value FROM json_each(?))") +
         " AND at >= ?" +
         (before === null ? "" : " AND (at, tenant_id, seq) < (?, ?, ?)") +
         " ORDER BY at DESC, tenant_id DESC, seq DESC LIMIT ?",
       accountId,
       ...(kind === null ? [] : [kind]),
+      ...(except.length === 0 ? [] : [JSON.stringify(except)]),
       since,
       ...(before ?? []),
+      limit,
+    )
+    .toArray();
+}
+
+/**
+ * The pushes of `accountIds` (the caller bounds them), wherever they pushed, from `since` and older
+ * than `before` by (at, tenant_id, seq), newest first: the timeline's (timeline-ops.ts).
+ */
+function selectPushesOf(
+  sql: SqlStorage,
+  accountIds: readonly number[],
+  since: number,
+  before: readonly [number, number, number],
+  limit: number,
+): (ActedRow & { readonly accountId: number })[] {
+  return sql
+    .exec<ActedRow & { readonly accountId: number }>(
+      "SELECT account_id AS accountId, tenant_id AS tenantId, seq, at, repo_id AS repoId, kind, payload, " +
+        "subject_kind AS subjectKind, subject_id AS subjectId, title FROM actor_feed " +
+        "WHERE account_id IN (SELECT value FROM json_each(?)) AND kind = 'refs.pushed' AND at >= ? " +
+        "AND (at, tenant_id, seq) < (?, ?, ?) ORDER BY at DESC, tenant_id DESC, seq DESC LIMIT ?",
+      JSON.stringify(accountIds),
+      since,
+      ...before,
       limit,
     )
     .toArray();
@@ -540,11 +613,21 @@ function actedSummary(
 }
 
 /** How many grants another Tenant told this home of, counted to at most `cap`. */
-function countGrants(sql: SqlStorage, accountId: number, cap: number): number {
+function countGrants(
+  sql: SqlStorage,
+  accountId: number,
+  only: readonly number[] | null,
+  cap: number,
+): number {
   return sql
     .exec<{ readonly n: number }>(
-      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM received_grants WHERE account_id = ? LIMIT ?)",
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM received_grants WHERE account_id = ?" +
+        (only === null
+          ? ""
+          : " AND repo_id IN (SELECT value FROM json_each(?))") +
+        " LIMIT ?)",
       accountId,
+      ...(only === null ? [] : [JSON.stringify(only)]),
       cap,
     )
     .one().n;
@@ -577,11 +660,55 @@ function patterns(stored: string | null): readonly string[] | null {
 }
 
 export type { ActedRow, CursorRow, GrantRow, ReceivedRow, SourceRow };
+/** When each of `accountIds` last acted in a repository, since `since`: one index seek each. */
+function selectActedIn(
+  sql: SqlStorage,
+  accountIds: readonly number[],
+  repoId: number,
+  since: number,
+): Map<number, number> {
+  const rows = sql
+    .exec<{ readonly id: number; readonly at: number | null }>(
+      "SELECT a.value AS id, (SELECT MAX(f.at) FROM actor_feed f WHERE f.account_id = a.value " +
+        "AND f.repo_id = ? AND f.at >= ?) AS at FROM json_each(?) a",
+      repoId,
+      since,
+      JSON.stringify(accountIds),
+    )
+    .toArray();
+  return new Map(
+    rows.flatMap((row): [number, number][] =>
+      row.at === null ? [] : [[row.id, row.at]],
+    ),
+  );
+}
+
+/** The repositories `accountId` acted in, the one it acted in last first. Its rows in the index, once. */
+function selectWorkedIn(
+  sql: SqlStorage,
+  accountId: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ readonly repoId: number }>(
+      "SELECT repo_id AS repoId FROM actor_feed WHERE account_id = ? " +
+        "GROUP BY repo_id ORDER BY MAX(at) DESC LIMIT ?",
+      accountId,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.repoId);
+}
+
 export {
   actedSummary,
+  rewordActed,
   countGrants,
   putActed,
   selectActed,
+  selectActedIn,
+  selectWorkedIn,
+  selectPushesOf,
   pruneActed,
   anyActed,
   putGrant,
@@ -602,6 +729,7 @@ export {
   selectCursor,
   selectPending,
   selectReceived,
+  selectMemberSources,
   selectSources,
   setApplied,
   setDue,

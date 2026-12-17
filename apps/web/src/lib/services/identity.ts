@@ -14,7 +14,7 @@
 // period once it's over, and never gets a bucket of its own.
 
 import type * as Credential from "@githost/auth/credential";
-import { verifiable } from "@githost/auth/credential";
+import { endedAgentMessage, verifiable } from "@githost/auth/credential";
 import { verifyCredential } from "@githost/auth/credential-client";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
@@ -36,6 +36,8 @@ export interface Viewer {
   kind: ViewerKind;
   /** Display only: whether instance links show. Never a permission. */
   admin: boolean;
+  /** Display only: they signed in themselves, rather than with a token, which may make no token. */
+  signedIn: boolean;
   accountId: number;
 }
 
@@ -45,7 +47,9 @@ export type Identity =
   /** Nobody: no cookie, or one that names no live session (then `dropCookie`). */
   | { kind: "anonymous"; dropCookie: boolean }
   /** Over a limit: the page is a 429 with this Retry-After. */
-  | { kind: "limited"; retryAfter: number };
+  | { kind: "limited"; retryAfter: number; by: "account" | "address" }
+  /** A token in Authorization (a download's) that auth refused: 401, as the API answers it. */
+  | { kind: "refused"; message: string };
 
 /** auth's Account namespace, as its clients call it. */
 export interface AccountNamespace {
@@ -119,6 +123,38 @@ export async function chargeAddress(
  * secondary write limit), as main charged the web UI's writes (H4 3). Past either, verify answers
  * no seal and the page is 429.
  */
+/** A download read on a token, charged as an API client's read is: one unit of `core`. */
+export const TOKEN_METER: Rate.Meter = {
+  resource: "core",
+  cost: 1,
+  write: false,
+  conditional: false,
+};
+
+/**
+ * The token an Authorization header presents, as the API and git read one: `Bearer <t>` or
+ * `token <t>`, or Basic's password (its user when the password is empty). Null for none or
+ * anything else.
+ */
+export function tokenOf(authorization: string | null): string | null {
+  if (authorization === null) return null;
+  const m = /^(bearer|token|basic)\s+(\S+)$/i.exec(authorization.trim());
+  if (m === null) return null;
+  const [, scheme = "", value = ""] = m;
+  if (scheme.toLowerCase() !== "basic") return value;
+  let decoded: string;
+  try {
+    decoded = atob(value);
+  } catch {
+    return null;
+  }
+  const colon = decoded.indexOf(":");
+  const user = colon < 0 ? decoded : decoded.slice(0, colon);
+  const pass = colon < 0 ? "" : decoded.slice(colon + 1);
+  const token = pass !== "" ? pass : user;
+  return token === "" ? null : token;
+}
+
 export function pageMeter(method: string): Rate.Meter {
   return method === "GET" || method === "HEAD"
     ? { resource: "web", cost: 1, write: false, conditional: false }
@@ -130,6 +166,7 @@ function viewerOf(v: Credential.Verified): Viewer {
     name: v.principal.login,
     kind: v.principal.type === "Bot" ? "agent" : "user",
     admin: v.viewer?.siteAdmin ?? false,
+    signedIn: v.viewer?.signedIn ?? false,
     accountId: v.principal.accountId,
   };
 }
@@ -153,18 +190,27 @@ export async function identify(
     ip: string | null;
     method: string;
     rid: string;
+    /**
+     * Whether `cookie` is a token from Authorization rather than the session cookie: a download's
+     * (raw, archives, release assets), which takes any credential the API takes, as main's did.
+     * Charged to `core`, as the API charges it, and refused with a 401 rather than dropped.
+     */
+    token: boolean;
   },
   deps: IdentityDeps,
 ): Promise<Identity> {
+  const { token } = request;
   if (request.cookie === null || request.cookie === "")
     return { kind: "anonymous", dropCookie: false };
   const key = addressKey(request.ip);
   if (isOver(deps.over, key, deps.now))
-    return { kind: "limited", retryAfter: ANON_PERIOD_S };
-  const refused = async (): Promise<Identity> =>
+    return { kind: "limited", retryAfter: ANON_PERIOD_S, by: "address" };
+  const refused = async (message = "Bad credentials"): Promise<Identity> =>
     (await chargeAddress(key, deps))
-      ? { kind: "anonymous", dropCookie: true }
-      : { kind: "limited", retryAfter: ANON_PERIOD_S };
+      ? token
+        ? { kind: "refused", message }
+        : { kind: "anonymous", dropCookie: true }
+      : { kind: "limited", retryAfter: ANON_PERIOD_S, by: "address" };
   // A cookie that names no account is refused here, as auth would refuse it, without asking.
   const named = verifiable(request.cookie);
   if (named === null) return refused();
@@ -177,17 +223,27 @@ export async function identify(
       {
         aud: ["repo", "auth"],
         rid: request.rid,
-        meter: pageMeter(request.method),
+        meter: token ? TOKEN_METER : pageMeter(request.method),
+        // A page's cookie: the one verify an agent's browser session passes. A download's
+        // Authorization isn't a page's, so never takes one.
+        ...(token ? {} : { page: true as const }),
       },
     );
   } catch (e) {
     if (!(e instanceof HttpError) || e.status !== 401) throw e;
     // Refused: no bucket of its own, so it's charged to the address.
-    return refused();
+    return refused(endedAgentMessage(e));
   }
-  // A web page takes only a web session: any other credential in the cookie is dropped, unspent.
-  if (v.kind !== "s") return { kind: "anonymous", dropCookie: true };
+  // A web page takes only a web session, a person's or an agent's browser session (docs/api/runners.md,
+  // whose verify checked its session still runs): any other credential in the cookie is dropped,
+  // unspent. A download's token may be any the API takes.
+  if (v.kind !== "s" && v.kind !== "w" && !token)
+    return { kind: "anonymous", dropCookie: true };
   if (v.seal === null)
-    return { kind: "limited", retryAfter: retryOf(v.rate, deps.now) };
+    return {
+      kind: "limited",
+      retryAfter: retryOf(v.rate, deps.now),
+      by: "account",
+    };
   return { kind: "viewer", viewer: viewerOf(v), seal: v.seal };
 }

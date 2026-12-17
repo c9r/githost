@@ -89,15 +89,20 @@ type AccountCreateBody =
       readonly login: string;
       readonly type: "User";
       readonly name: string;
+      /** The profile's bio from the start (a site administrator's, a restore's); "" when absent. */
+      readonly bio?: string | undefined;
     }
   | {
       readonly accountId: number;
       readonly login: string;
       readonly type: "Organization";
       readonly name: string;
+      /** Its description from the start; "" when absent. */
+      readonly bio?: string | undefined;
       /**
-       * The person creating it, who becomes its owner as its Tenant is constructed; null only for
-       * the built-in acceptance org, which has no owner.
+       * The person creating it, who becomes its owner as its Tenant is constructed; null for one
+       * with no owner yet: the built-in acceptance org, or one a site administrator makes (a
+       * restore's, whose owners come back after it). auth decides; only auth constructs.
        */
       readonly firstOwner: number | null;
     }
@@ -113,6 +118,8 @@ type AccountCreateBody =
       readonly creatorId: number;
       /** Its chain, creator first, up to the root (at most lib's MAX_CLAIMS_CHAIN). */
       readonly chain: readonly number[];
+      /** The budget it starts with, in micro-dollars; null or absent: none. */
+      readonly budget?: number | null | undefined;
     };
 
 /** PATCH /: the fields a profile change may name; an absent one is unchanged. */
@@ -134,6 +141,11 @@ interface AccountWhoAmI {
   readonly session: Session.View | null;
   /** An agent's budget; null for a person. */
   readonly budget: Budget.State | null;
+  /**
+   * An agent's grant, the most it may do wherever it acts: `grant` null is its whole reach. Null for
+   * a person, who has none. So an agent sees the wall before it meets it.
+   */
+  readonly grant: Agents.GrantView | null;
 }
 
 /** The Domain's state for one invocation (backend-types): what every aspect's ops read and write. */

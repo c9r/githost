@@ -3,7 +3,7 @@
 // start and the end; the Domain's alarm aborts what's still open past its deadline, so an upload
 // whose Container died mid-way (killed, out of memory, its machine gone) is aborted all the same.
 // The gateway's repo/uploads.ts, for the engine's own uploads. The bucket's abort rule
-// (scripts/selfhost.ts LIFECYCLE) stays the backstop for a Domain that never wakes again.
+// (scripts/selfhost-system.ts) stays the backstop for a Domain that never wakes again.
 //
 // The table is the Domain's only SQL. Its storage otherwise is a few kv values with no schema, so
 // it's made where it's used rather than by a migration framework this Domain doesn't have.
@@ -43,6 +43,31 @@ export function ownUpload(
     key,
     until,
   );
+}
+
+/** What startOwned needs of a multipart upload: its id, and its abort. */
+export interface Abortable {
+  readonly uploadId: string;
+  abort(): Promise<void>;
+}
+
+/**
+ * Start an upload and give it its owner. An upload nobody owns would stay open with no one to
+ * abort it, and its id never reaches whoever would finish it: when owning fails, it's aborted
+ * here and the start fails.
+ */
+export async function startOwned<U extends Abortable>(
+  start: () => Promise<U>,
+  own: (uploadId: string) => Promise<void>,
+): Promise<U> {
+  const up = await start();
+  try {
+    await own(up.uploadId);
+  } catch (error) {
+    await up.abort().catch(() => undefined);
+    throw error;
+  }
+  return up;
 }
 
 /** An upload completed or aborted: nothing left to abort. */

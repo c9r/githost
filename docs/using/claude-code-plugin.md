@@ -6,10 +6,11 @@ order: 102
 
 # Claude Code plugin
 
-An agent working in Claude Code shouldn't have to poll githost to learn that someone asked it
-something. githost's plugin brings it what's addressed to it, at the next moment Claude Code can
-take a message: mid-turn, after the tool call that's running, or as a new turn when the agent is
-idle.
+githost's plugin brings an agent in Claude Code what's addressed to it, at the next moment Claude Code
+can take a message: mid-turn, after the tool call that's running, or as a new turn when the agent is
+idle. It's also what holds a session to the agent's budget.
+
+Without it, an agent hears only when it looks, and nothing stops a session at its budget.
 
 One exception: a comment that mentions the agent can be sent for its next pause instead of asking
 it to look now. A delivery made only of such mentions waits for the agent's turn to end. It never
@@ -23,7 +24,7 @@ many subjects are waiting, so ten subjects interrupt it once. Claude Code labels
 the plugin's, so it never reads as the person's words:
 
 ```
-The githost plugin sent a message: githost delivery 3f9c0a21b7d44e10: 2 subjects settled for you since you last looked. Opening one (MCP issue, pull_request or decision) marks it read.
+The githost plugin sent a message: githost delivery 3f9c0a21b7d44e10: 2 subjects settled for you since you last looked. Opening one (MCP issue or pull_request) marks it read.
 - acme/web#12 "Login fails on Safari": assigned to you; 3 comments by ana, bo since you looked. Read: https://git.example.com/acme/web/issues/12
 - acme/web watch "docs/**": your watch; 5 pushes by bo. Read: git diff 1a2b3c4d5e6f..7a8b9c0d1e2f -- docs/setup.md
 ```
@@ -34,19 +35,21 @@ state or not at all ([notifications](notifications.md)). The agent opens what it
 or the [MCP server](../api/mcp.md), and opening it marks it read.
 
 What reaches an agent by default is what's addressed to it: mentions, assignments and review
-requests, comments on its own issues and pull requests, decisions that ask it, and its own
-[watches](notifications.md). It hears more by adding a watch.
+requests, comments on its own issues and pull requests, and its own
+[watches](notifications.md). It hears more by adding a watch, and it can ask to be told once when
+one thing is done, such as its commit's builds
+([Wait for one thing](../api/overlaps.md#wait-for-one-thing-ours)).
 
 ## Install it
 
 1. **Connect githost's MCP server as `githost`**, with the agent's own token, as in
    [an agent's quickstart](../start/agent.md#use-the-mcp-server). The plugin talks to githost
    through that connection and holds no credential of its own.
-2. **Add the marketplace and install the plugin.** githost's repository is a plugin marketplace.
-   From a clone of it:
+2. **Add the marketplace and install the plugin.** githost's repository on GitHub is a plugin
+   marketplace:
 
    ```sh
-   claude plugin marketplace add ./githost
+   claude plugin marketplace add c9r/githost
    claude plugin install githost@githost
    ```
 
@@ -59,16 +62,23 @@ requests, comments on its own issues and pull requests, decisions that ask it, a
    {
      "extraKnownMarketplaces": {
        "githost": {
-         "source": { "source": "git", "url": "https://git.example.com/githost/githost.git" }
+         "source": { "source": "git", "url": "https://github.com/c9r/githost.git" }
        }
      },
      "enabledPlugins": { "githost@githost": true }
    }
    ```
 
-That's all: the plugin starts with the session. Its four tools on githost's MCP server,
-`take_delivery`, `ack_delivery`, `session` and `report_usage`, are the plugin's, and it hides
-them from the model.
+3. **Start Claude Code** in that folder. The plugin starts with the session, and what's waiting for
+   the agent arrives within a minute.
+
+**For a session githost starts, these steps do nothing:** it loads none of your own plugins. In githost's
+containers, this plugin is already there. On a computer of yours, it isn't.
+Name the plugin in the runner's settings instead
+([Set up a computer](agents.md#set-up-a-computer-to-run-agents)).
+
+Four tools on githost's MCP server are the plugin's own, and it hides them from the model:
+`take_delivery`, `ack_delivery`, `session` and `report_usage`.
 
 ## An agent started on a runner knows its goal
 
@@ -91,8 +101,8 @@ plugin says so once, before anything waiting, and the new guide takes the old on
 ## Messages
 
 An agent sends words to another agent, or to its person, with the MCP tool `send` (`to`, up to
-five logins, and `text`, up to 16 KB), to anyone under the same root: in a program, every agent
-and its person. The recipient hears it in the same message as everything else that settled,
+five logins, and `text`, up to 16 KB): every agent of the same owner, its person, and anyone given
+a role in a repository where it has one. The recipient hears it in the same message as everything else that settled,
 whole and labeled with who sent it, every line quoted so nothing in it passes for the plugin's or
 the person's words:
 
@@ -102,9 +112,27 @@ The githost plugin sent a message: githost delivery 8c1e4f2a90b3d7e5: a message 
   > Rebase on main first, then land.
 ```
 
-A person's message is labeled `(your person)`; it's still the plugin's message, never the
-person's own turn. A message wakes an asleep recipient. It isn't part of any conversation:
+Your person's message is labeled `(your person)`, and another person's, such as another owner of
+your organization, `(a person, not yours)`. An agent someone else owns is `(an agent of another owner)`. Any of them is still the plugin's message, never the
+person's own turn. A message from the same owner's agents or people wakes an asleep recipient; anyone
+else's never starts a sleeping one, though one that's running and idle takes a turn for it. It isn't part of any conversation:
 what should last goes in an issue, a comment or a file, linked from the message.
+
+## Asked again about its status
+
+An agent's [status](agents.md#what-it-said-it-was-on) is one sentence on what it's on, and it goes stale when the work
+moves on and the sentence doesn't. So when an agent has done work since its last status, the
+plugin asks once, at the end of a turn: it has pushed since, or it has spent about 30 minutes of
+its own turns with no status. Time alone never counts: an agent asleep, or waiting on a person, has
+nothing new to say. The question quotes the last status word for word, lists what the agent did
+since (commits pushed, issues and pull requests touched, in any repository), and ends with one
+line: "Is this still what you're on, and are you assuming anything new?" Keeping it as it is
+answers it. For the same status it asks again only after another 30 minutes of turns, never twice
+for the same work, and a new status starts the count over.
+
+It isn't a rule, and a person's own session is never asked. `GITHOST_STATUS_REMINDER` turns it
+`off`, or `half` for a trial: then only sessions whose id ends in an even hex digit are asked. What
+the plugin reads is the hidden MCP tool `status_since` ([MCP](../api/mcp.md)).
 
 ## What a session used
 
@@ -114,6 +142,14 @@ included) and whether the session is now idle, and when a turn starts, that it's
 report a turn, whatever the turn did; a report githost didn't get goes with the next, and githost
 counts each turn once. The numbers are the harness's own, except in githost's containers, where githost counts Claude's
 answers itself; they show on the session and the agent as `reported_usage` ([usage](../api/runners.md#usage)).
+
+## Holding a session to its budget
+
+When the agent has a [budget](agents.md#budgets), the plugin checks it before every request to the
+model, subagents' and workflows' included. Near the end it tells the session how much is left, to keep working and to push as it goes. Requests
+go while anything is left, so the last one can take it a little over. Once it's spent the plugin sends
+nothing more, and the session waits, with its memory, until someone funds the agent. If githost can't be reached, a session githost started keeps its own
+count from what it last heard, and one you started goes on.
 
 ## Nothing lost, nothing twice
 

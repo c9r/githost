@@ -1,13 +1,16 @@
 // GitHub's issue, issue comment, label, milestone and reactions JSON (docs/api/v3.md), from Repo's
 // own values (apps/repo's Issues.Val, CommentVal, LabelVal, MilestoneVal). The Facts interfaces
 // name exactly the fields these shapes read, with Repo's names and types, so Repo's values pass.
-import { nodeId } from "./ids.ts";
+import { issueTypeNodeId, nodeId } from "./ids.ts";
+import { issueSlug } from "@githost/lib/record-page";
 import {
   actor,
   person,
+  reachShape,
   repoApiUrl,
   repoPageUrl,
   type ActorFacts,
+  type ReachFacts,
   type Shaping,
 } from "./people.ts";
 import { iso, textOrNull } from "./time.ts";
@@ -57,6 +60,8 @@ export interface MilestoneFacts {
 
 /** Issues.Val: an issue, or a pull request's issue part. */
 export interface IssueFacts {
+  /** The file it is, for an issue file (docs/api/issues.md, "Numbers for issue files"). */
+  readonly file?: FileFacts | undefined;
   readonly number: number;
   readonly title: string;
   readonly body: string;
@@ -79,10 +84,49 @@ export interface IssueFacts {
   readonly updatedAt: number;
   readonly closedAt: number | null;
   readonly closedBy: ActorFacts | null;
+  /** Its parent's number (sub-issues), null for none. */
+  readonly parent: number | null;
+  /** Its sub-issues, counted. */
+  readonly subIssues: { readonly total: number; readonly completed: number };
+  /** Its issue type (its owner's), null for none. */
+  readonly type: IssueTypeFacts | null;
+}
+
+/** An organization's issue type (Issues.TypeVal, IssueTypes.Val). */
+export interface IssueTypeFacts {
+  readonly typeId: number;
+  readonly name: string;
+  readonly description: string | null;
+  readonly color: string | null;
+  readonly isEnabled: boolean;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** GitHub's issue type JSON (`owner`: its organization's login). */
+export function issueTypeShape(owner: string, t: IssueTypeFacts) {
+  return {
+    id: t.typeId,
+    node_id: issueTypeNodeId(owner, t.typeId),
+    name: t.name,
+    description: t.description,
+    color: t.color,
+    created_at: iso(t.createdAt),
+    updated_at: iso(t.updatedAt),
+    is_enabled: t.isEnabled,
+  };
+}
+
+/** Issues.File, the parts shown. */
+export interface FileFacts {
+  readonly path: string;
+  readonly branch: string | null;
+  readonly truncated: boolean;
 }
 
 /** Issues.CommentVal. */
 export interface CommentFacts {
+  readonly file?: FileFacts | undefined;
   readonly commentId: number;
   readonly issue: number;
   readonly author: ActorFacts;
@@ -90,6 +134,7 @@ export interface CommentFacts {
   readonly reactions: ReactionCountsFacts;
   readonly createdAt: number;
   readonly updatedAt: number | null;
+  readonly reach?: readonly ReachFacts[] | undefined;
 }
 
 /** GitHub's `reactions` rollup on an issue, a comment or a review comment (`url`: the subject's). */
@@ -146,6 +191,31 @@ export function milestoneShape(s: Shaping, m: MilestoneFacts) {
  * GitHub's issue. A pull request's issue part gets its `pull_request` block; `mergedAt` is the
  * pull's merge time (Repo keeps it on the pull, not its issue part), null when not merged.
  */
+/** Ours: the file an issue or a comment is; `truncated` only when its body here is cut short. */
+const githostFile = (f: FileFacts | undefined) =>
+  f === undefined
+    ? {}
+    : {
+        githost: {
+          path: f.path,
+          branch: f.branch,
+          ...(f.truncated ? { truncated: true } : {}),
+        },
+      };
+
+/** GitHub's sub_issues_summary: the sub-issues, those closed, and the share closed, in whole percent. */
+export function subIssuesSummary(c: {
+  readonly total: number;
+  readonly completed: number;
+}) {
+  return {
+    total: c.total,
+    completed: c.completed,
+    percent_completed:
+      c.total === 0 ? 0 : Math.floor((c.completed * 100) / c.total),
+  };
+}
+
 export function issueShape(
   s: Shaping,
   i: IssueFacts,
@@ -163,7 +233,10 @@ export function issueShape(
     labels_url: `${url}/labels{/name}`,
     comments_url: `${url}/comments`,
     events_url: `${url}/events`,
-    html_url: `${page}/${i.isPull ? "pull" : "issues"}/${i.number}`,
+    html_url:
+      i.file === undefined
+        ? `${page}/${i.isPull ? "pull" : "issues"}/${i.number}`
+        : `${page}/issues/${issueSlug(i.file.path).split("/").map(encodeURIComponent).join("/")}`,
     number: i.number,
     state: i.state,
     state_reason: i.stateReason,
@@ -195,6 +268,15 @@ export function issueShape(
     closed_by: i.closedBy === null ? null : actor(s, i.closedBy),
     author_association: "COLLABORATOR",
     reactions: reactionsShape(url, i.reactions),
+    ...(i.isPull
+      ? {}
+      : {
+          type: i.type === null ? null : issueTypeShape(s.repo.owner, i.type),
+          sub_issues_summary: subIssuesSummary(i.subIssues),
+          parent_issue_url:
+            i.parent === null ? null : `${api}/issues/${i.parent}`,
+        }),
+    ...githostFile(i.file),
   };
 }
 
@@ -213,5 +295,7 @@ export function commentShape(s: Shaping, m: CommentFacts) {
     updated_at: iso(m.updatedAt ?? m.createdAt),
     author_association: "COLLABORATOR",
     reactions: reactionsShape(url, m.reactions),
+    ...githostFile(m.file),
+    ...reachShape(s, m.reach),
   };
 }

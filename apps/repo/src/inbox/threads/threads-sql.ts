@@ -10,6 +10,7 @@ import {
   actorOf,
   netChangeOf,
   parseText,
+  reachOf,
   repoRefOf,
   stored,
   subjectOf,
@@ -51,6 +52,7 @@ type ThreadRow = {
   readonly role: string | null;
   readonly retiredMentionId: number | null;
   readonly watch: string | null;
+  readonly reach: string | null;
   readonly change: string | null;
   readonly text: string | null;
 };
@@ -60,7 +62,7 @@ type ThreadRow = {
 const COLUMNS =
   "t.thread_id AS threadId, t.repo, t.subject, t.reason, t.unread, t.updated_at AS updatedAt, " +
   "t.last_read_at AS lastReadAt, t.actor, t.relation, t.role, t.retired_mention_id AS retiredMentionId, t.watch, " +
-  "s.change, CASE WHEN t.repo_id IS NULL THEN json_extract(s.now_facets, '$.message[0]') END AS text " +
+  "s.reach, s.change, CASE WHEN t.repo_id IS NULL THEN json_extract(s.now_facets, '$.message[0]') END AS text " +
   "FROM threads t LEFT JOIN slots s ON s.key = t.key";
 
 const RELATIONS: readonly Inbox.Relation[] = [
@@ -95,6 +97,7 @@ function threadOf(r: ThreadRow): Inbox.Thread | undefined {
     role: roleOf(r.role),
     retiredMentionId: r.retiredMentionId,
     watch: stored(r.watch, watchMatchOf) ?? null,
+    reach: unread ? (reachOf(r.reach) ?? null) : null,
     change: unread ? (stored(r.change, netChangeOf) ?? null) : null,
     text: typeof r.text === "string" ? r.text : null,
   };
@@ -147,6 +150,19 @@ function selectThreadByKey(
     .exec<ThreadState>(
       "SELECT thread_id AS threadId, unread, done, watch, reason, repo_id AS repoId, subject " +
         "FROM threads WHERE key = ?",
+      key,
+    )
+    .toArray()[0];
+}
+
+/** Whether a thread was read, and when it last was: for a message, what its sender may ask. */
+function selectReadByKey(
+  sql: SqlStorage,
+  key: string,
+): { readonly unread: number; readonly lastReadAt: number | null } | undefined {
+  return sql
+    .exec<{ unread: number; lastReadAt: number | null }>(
+      "SELECT unread, last_read_at AS lastReadAt FROM threads WHERE key = ?",
       key,
     )
     .toArray()[0];
@@ -274,9 +290,9 @@ function listThreads(
   sql: SqlStorage,
   q: Inbox.ThreadsQuery,
   after: { readonly updatedAt: number; readonly threadId: number } | null,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): Inbox.ThreadsAnswer {
-  const scoped = scopeTerm(scope, "t.repo_id");
+  const scoped = scopeTerm(scope, "t");
   const where = ["t.done = 0", scoped.sql];
   const args: (string | number)[] = [...scoped.args];
   if (!q.all) where.push("t.unread = 1");
@@ -296,6 +312,12 @@ function listThreads(
     where.push("t.repo_id = ?");
     args.push(q.repoId);
   }
+  if (q.reason !== undefined) {
+    where.push("t.reason = ?");
+    args.push(q.reason);
+  }
+  if (q.place === "repository") where.push("t.repo_id IS NOT NULL");
+  if (q.place === "account") where.push("t.repo_id IS NULL");
   if (after !== null) {
     where.push("(t.updated_at < ? OR (t.updated_at = ? AND t.thread_id < ?))");
     args.push(after.updatedAt, after.updatedAt, after.threadId);
@@ -306,9 +328,10 @@ function listThreads(
         COLUMNS +
         " WHERE " +
         where.join(" AND ") +
-        " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT ?",
+        " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT ? OFFSET ?",
       ...args,
       q.limit,
+      q.skip ?? 0,
     )
     .toArray();
   const last = rows.at(-1);
@@ -325,9 +348,9 @@ function listThreads(
 function getThread(
   sql: SqlStorage,
   threadId: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): Inbox.Thread | undefined {
-  const scoped = scopeTerm(scope, "t.repo_id");
+  const scoped = scopeTerm(scope, "t");
   const r = sql
     .exec<ThreadRow>(
       "SELECT " +
@@ -352,8 +375,8 @@ function getThreadByKey(
   return r === undefined ? undefined : threadOf(r);
 }
 
-function countUnread(sql: SqlStorage, scope: Inbox.RepoScope): number {
-  const scoped = scopeTerm(scope, "repo_id");
+function countUnread(sql: SqlStorage, scope: Inbox.Scope | null): number {
+  const scoped = scopeTerm(scope);
   return sql
     .exec<{ n: number }>(
       "SELECT COUNT(*) AS n FROM threads WHERE unread = 1 AND done = 0 AND " +
@@ -387,9 +410,9 @@ function readUpTo(
   lastReadAt: number,
   repoId: number | null,
   now: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): string[] {
-  const scoped = scopeTerm(scope, "repo_id");
+  const scoped = scopeTerm(scope);
   return sql
     .exec<{ key: string }>(
       "UPDATE threads SET unread = 0, last_read_at = ? " +
@@ -481,6 +504,7 @@ export {
   ringThread as ring,
   seenAdd,
   seenHas,
+  selectReadByKey as selectRead,
   selectThreadById as selectById,
   selectThreadByKey as selectByKey,
   threadsMigrations as migrations,

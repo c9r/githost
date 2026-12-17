@@ -33,10 +33,11 @@ const status = (n: number) => (e: unknown) =>
 void describe("collaborators", () => {
   void it("invites a person (GitHub's repository invitation) and grants an agent at once", async () => {
     const { deps, counts } = world(mona);
-    const inv = await putCollaborator(deps, "mona", "kiosk", "stranger", {
+    const put = await putCollaborator(deps, "mona", "kiosk", "stranger", {
       permission: "pull",
     });
-    assert.ok(inv !== undefined);
+    assert.ok("invited" in put);
+    const inv = put.invited;
     assert.deepEqual(
       [inv.id, inv.permissions, inv.invitee.login, inv.inviter.login],
       [invitationId(MONA, 12), "read", "stranger", "mona"],
@@ -53,7 +54,9 @@ void describe("collaborators", () => {
     const agent = await putCollaborator(deps, "mona", "kiosk", "mona/helper", {
       permission: "push",
     });
-    assert.equal(agent, undefined);
+    assert.deepEqual(agent, {
+      granted: { role: "write", refs: null, paths: null },
+    });
   });
 
   void it("refuses an unknown permission or login 422, an organization 404, a stranger 401", async () => {
@@ -97,7 +100,47 @@ void describe("collaborators", () => {
       ref_patterns: ["docs/*", "é".repeat(128)],
       paths: ["docs/", "文".repeat(133)],
     });
-    assert.equal(limited?.permissions, "write");
+    assert.ok("invited" in limited);
+    assert.equal(limited.invited.permissions, "write");
+    assert.deepEqual(limited.invited.paths, ["docs/", "文".repeat(133)]);
+  });
+
+  void it("sends the Tenant the refs and paths asked for, by either name, and refuses a field it would ignore", async () => {
+    for (const limit of [{ refs: ["bot/**"] }, { ref_patterns: ["bot/**"] }]) {
+      const { deps, tenantCalls } = world(mona);
+      await putCollaborator(deps, "mona", "kiosk", "mona/helper", {
+        permission: "push",
+        paths: ["docs/"],
+        ...limit,
+      });
+      assert.deepEqual(tenantCalls.at(-1)?.body, {
+        role: "write",
+        refs: ["refs/heads/bot/**"],
+        paths: ["docs/"],
+      });
+    }
+    // Left out, a limit is the Tenant's to keep; null lifts it.
+    const kept = world(mona);
+    await putCollaborator(kept.deps, "mona", "kiosk", "mona/helper", {
+      permission: "pull",
+      paths: null,
+    });
+    assert.deepEqual(kept.tenantCalls.at(-1)?.body, {
+      role: "read",
+      paths: null,
+    });
+    const { deps, counts } = world(mona);
+    for (const b of [
+      { refs: [] },
+      { refs: ["a"], ref_patterns: ["a"] },
+      { branches: ["bot/**"] },
+      { path: ["docs/"] },
+    ])
+      await assert.rejects(
+        putCollaborator(deps, "mona", "kiosk", "mona/helper", b),
+        status(422),
+      );
+    assert.equal(counts.tenant, 0);
   });
 });
 
@@ -153,7 +196,23 @@ void describe("the collaborators list", () => {
       second.items.map((c) => c.limited_by),
       [undefined, { login: "mona", role_name: "write" }],
     );
-    assert.equal(second.next, null);
+    // An agent helper made acts with its role and names it; a retired one isn't listed.
+    assert.ok(second.next !== null);
+    const third = await listCollaborators(deps, "mona", "kiosk", {
+      limit: 2,
+      cursor: second.next,
+    });
+    assert.deepEqual(
+      third.items.map((c) => [c.role_name, c.sources, c.limited_by]),
+      [
+        [
+          "write",
+          [{ kind: "maker", maker: "mona/helper", role_name: "write" }],
+          null,
+        ],
+      ],
+    );
+    assert.equal(third.next, null);
     // The Tenant says when the list is trimmed; rest passes it on.
     const trimmed = await listCollaborators(deps, "mona", "kiosk", {
       affiliation: "direct",
@@ -181,6 +240,43 @@ void describe("the collaborators list", () => {
 });
 
 void describe("repositories and profiles", () => {
+  void it("gives a repository made with auto_init a first commit with GitHub's README", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    const create: RepoCreate = () => Promise.resolve({ repoId: WEB });
+    await createUserRepo(deps, create, {
+      name: "field-guide",
+      description: "Notes.",
+      auto_init: true,
+    });
+    const commits = collabCalls.filter((c) => c.path === "/commits");
+    assert.deepEqual(
+      commits.map((c) => c.body),
+      [
+        {
+          message: "Initial commit",
+          edits: [
+            {
+              path: "README.md",
+              content: "# field-guide\n\nNotes.\n",
+              base: null,
+            },
+          ],
+        },
+      ],
+    );
+    within(counts, REPO_BOUNDS.createUserRepo - 1, 3);
+    // Without a description, the title alone.
+    const bare = world(mona);
+    await createUserRepo(bare.deps, create, { name: "x", auto_init: true });
+    assert.equal(
+      JSON.stringify(bare.collabCalls.find((c) => c.path === "/commits")?.body),
+      JSON.stringify({
+        message: "Initial commit",
+        edits: [{ path: "README.md", content: "# x\n", base: null }],
+      }),
+    );
+  });
+
   void it("makes a repository under the caller's account and answers it as GitHub's", async () => {
     const { deps, counts } = world(mona);
     const asked: Parameters<RepoCreate>[0][] = [];
@@ -204,10 +300,30 @@ void describe("repositories and profiles", () => {
     assert.equal(made.repository.id, WEB);
     // The create itself is the function api passes, counted by api; here, the directory and Repo.
     within(counts, REPO_BOUNDS.createUserRepo - 1, 2);
+    // GitHub's templates aren't taken: refused, naming them, before anything is made.
+    const before = asked.length;
     await assert.rejects(
-      createUserRepo(deps, create, { name: "x", auto_init: true }),
+      createUserRepo(deps, create, { name: "x", gitignore_template: "Node" }),
       status(422),
     );
+    assert.equal(asked.length, before);
+    // What it can't do is refused, unless it's asked not to; its homepage and settings are passed on.
+    await createUserRepo(deps, create, {
+      name: "x",
+      auto_init: false,
+      license_template: "",
+      homepage: "https://x.test",
+      has_issues: false,
+      delete_branch_on_merge: true,
+    });
+    assert.deepEqual(asked.at(-1), {
+      owner: { id: mona.accountId },
+      name: "x",
+      visibility: "private",
+      description: undefined,
+      homepage: "https://x.test",
+      settings: { hasIssues: false, deleteBranchOnMerge: true },
+    });
     await assert.rejects(
       createUserRepo(world(undefined).deps, create, { name: "x" }),
       status(401),

@@ -18,11 +18,12 @@
 // Interleaving: delivery awaits the destination. Requests may record meanwhile; the cursor only
 // moves forward (ackThrough), and a batch that doesn't follow on is answered resendFrom, so
 // overlap costs a call and nothing else.
+import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Events from "../events/events.ts";
-import { decisionEntryOf, deliveryOf } from "../inbox/inbox-json.ts";
+import { decisionEntryOf, deliveryOf, onceOf } from "../inbox/inbox-json.ts";
 import type * as Stream from "../inbox/stream/stream.ts";
 import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -82,7 +83,12 @@ function record(
       ReplicationSql.append(
         context.sql,
         old,
-        { type: "repo/removed", repoId: repo.repoId },
+        {
+          type: "repo/removed",
+          repoId: repo.repoId,
+          why: "repository-transferred",
+          cause: AuditSql.currentCause(context.sql),
+        },
         now,
       );
       scheduleDelivery(context, destKey(old), now, 0);
@@ -95,6 +101,25 @@ function record(
   const out = translate(context.sql, repo, event);
   if (out.length === 0) return;
   for (const body of out) ReplicationSql.append(context.sql, dest, body, now);
+  scheduleDelivery(context, destKey(dest), now, 0);
+}
+
+/**
+ * A push took back tags that get no event (pushFanout's `quiet`): tell the payer's Tenant, in the
+ * caller's transaction, so its feed stops naming what they pointed at.
+ */
+function recordTagsReplaced(
+  context: Recording,
+  repo: Repo.Val,
+  now: number,
+): void {
+  const dest = tenantDest(repo);
+  ReplicationSql.append(
+    context.sql,
+    dest,
+    { type: "repo/tags-replaced", repoId: repo.repoId },
+    now,
+  );
   scheduleDelivery(context, destKey(dest), now, 0);
 }
 
@@ -112,6 +137,8 @@ function inboxOutbox(
       const accountId = Number(dest.slice("inbox:".length));
       if (!dest.startsWith("inbox:") || !Number.isSafeInteger(accountId))
         throw new Error("notify put to an unknown destination: " + dest);
+      // Only an account has an inbox: NOBODY (0) and a job's token (JOB_ID) are told nothing.
+      if (accountId <= 0) return;
       const to = inboxDest(repo, accountId);
       ReplicationSql.append(context.sql, to, item, now);
       scheduleDelivery(context, destKey(to), now, 0);
@@ -140,6 +167,7 @@ function inboxEvent(v: unknown): Stream.Event | null {
         !isStrs(w.paths)
       )
         return null;
+      const once = onceOf(w.once);
       return {
         seq,
         at,
@@ -149,6 +177,7 @@ function inboxEvent(v: unknown): Stream.Event | null {
           watchId: w.watchId,
           ref: w.ref,
           paths: w.paths,
+          ...(once === undefined ? {} : { once }),
         },
       };
     }
@@ -282,6 +311,33 @@ function recordFacts(context: Recording, now: number): void {
 }
 
 /**
+ * The agent that made this repository and its chain, sent right behind its `repo/created` in the transaction that
+ * constructs it: the Tenant makes its agents among them admins as it lists it. Apart from the event, whose
+ * payload the repository's readers see.
+ */
+function recordMakers(
+  context: Recording,
+  repo: Repo.Val,
+  makers: readonly number[],
+  now: number,
+): void {
+  if (makers.length === 0) return;
+  const dest = tenantDest(repo);
+  ReplicationSql.append(
+    context.sql,
+    dest,
+    {
+      type: "repo/made",
+      repoId: repo.repoId,
+      makers,
+      cause: AuditSql.currentCause(context.sql),
+    },
+    now,
+  );
+  scheduleDelivery(context, destKey(dest), now, 0);
+}
+
+/**
  * Pull `number`'s entry as it stands, sent outside an event: a merge queue step changes where it
  * stands without one. One entry, bounded like any event's.
  */
@@ -352,7 +408,9 @@ export {
   inboxOutbox,
   record,
   recordFacts,
+  recordMakers,
   recordReview,
+  recordTagsReplaced,
   scheduleDelivery,
   tenantDest,
 };

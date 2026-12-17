@@ -2,7 +2,9 @@
 // policies, and the receiver that dispatches by type prefix to the owning aspect.
 import type * as Queue from "@githost/lib/queue";
 import * as AgentsActor from "../agents/agents-actor.ts";
+import * as AuditActor from "../audit/audit-actor.ts";
 import * as BillingActor from "../billing/billing-actor.ts";
+import * as BudgetActor from "../budget/budget-actor.ts";
 import * as NoticeActor from "../notice/notice-actor.ts";
 import * as CredentialActor from "../credential/credential-actor.ts";
 import * as SessionActor from "../session/session-actor.ts";
@@ -13,7 +15,9 @@ import type * as Account from "./account.ts";
 
 type AccountMessage =
   | AgentsActor.Message
+  | AuditActor.Message
   | BillingActor.Message
+  | BudgetActor.Message
   | NoticeActor.Message
   | CredentialActor.Message
   | SessionActor.Message
@@ -23,7 +27,9 @@ type AccountMessage =
 
 const accountPolicies: Queue.Policies<AccountMessage> = {
   ...AgentsActor.policies,
+  ...AuditActor.policies,
   ...BillingActor.policies,
+  ...BudgetActor.policies,
   ...NoticeActor.policies,
   ...CredentialActor.policies,
   ...SessionActor.policies,
@@ -39,14 +45,30 @@ async function receiveAccountMessage(
   switch (message.type) {
     case "agents/member-left":
       return await AgentsActor.receive(access, message);
+    case "audit/deliver":
+      return await AuditActor.receive(access, message);
     case "billing/stripe":
       return await BillingActor.receive(access, message);
+    case "budget/close":
+    case "budget/land":
+    case "budget/low":
+    case "budget/raised":
+    case "budget/spend":
+    case "budget/spent":
+    case "budget/tell":
+      return await BudgetActor.receive(access, message);
     case "notice/page":
       return await NoticeActor.receive(access, message);
     case "credential/retention":
+    case "credential/carry":
+    case "credential/ending":
+    case "credential/ending-notice":
       return await CredentialActor.receive(access, message);
     case "session/listed":
     case "session/line":
+    case "session/stop":
+    case "session/waited":
+    case "session/retire":
       return await SessionActor.receive(access, message);
     case "stream/deliver":
       return await StreamActor.receive(access, message);

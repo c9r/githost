@@ -1,7 +1,10 @@
 // RepoService's ci routes, as a typed client (backend-client): a job's log, streamed in and out, and
 // a run's logs as one ZIP. Server-only (they stream bodies, so they type with Workers' own Request):
 // api's routes and web's downloads call them.
-import type { ReadableStream } from "@cloudflare/workers-types";
+import type {
+  ReadableStream,
+  Response as WorkersResponse,
+} from "@cloudflare/workers-types";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
 import {
   type DomainStreamStub,
@@ -9,34 +12,28 @@ import {
 } from "@githost/lib/domain-fetch-stream";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import type * as Ci from "./ci.ts";
+import { jobBase } from "./ci-path.ts";
 
-/** RepoService, and the dispatch's claims passed on as the runner presented them. */
+/** RepoService, and the running job's claims passed on as they came. */
 interface CiServiceAccess {
   readonly RepoService: DomainStreamStub;
   readonly token: string;
 }
 
 /**
- * `POST /ci/:repoId/dispatches/:id/jobs/:jobId/log`: a job's log, `bytes` long, uploaded whole.
+ * `POST /ci/:repoId/running/:jobId/log`: a job's log, `bytes` long, uploaded whole.
  * One subrequest (RepoService makes 3). The job, its log stored and sized by the engine's answer.
- * 411 no length, 413 past the cap, 403 another dispatch's job, 404 no such job.
+ * 411 no length, 413 past the cap, 403 another job's or one that isn't running.
  */
 async function uploadJobLog(
   access: CiServiceAccess,
   repoId: number,
-  dispatchId: string,
   jobId: number,
   log: { readonly bytes: number; readonly body: ReadableStream<Uint8Array> },
 ): Promise<Ci.CheckVal> {
   const response = await fetchDomainStream(
     access.RepoService,
-    "https://repo/ci/" +
-      String(repoId) +
-      "/dispatches/" +
-      encodeURIComponent(dispatchId) +
-      "/jobs/" +
-      String(jobId) +
-      "/log",
+    "https://repo/ci/" + String(repoId) + jobBase(jobId) + "/log",
     {
       method: "POST",
       headers: {
@@ -49,6 +46,79 @@ async function uploadJobLog(
   );
   if (!response.ok) throw await fromHttpErrorResponse(response);
   return await response.json<Ci.CheckVal>();
+}
+
+/**
+ * RepoService's live part upload: part `seq` of a running job's log, `bytes` long (at most a MiB),
+ * on the job's claims. The Repo counts it and grants its key; the engine stores it.
+ */
+async function uploadLogPart(
+  access: CiServiceAccess,
+  repoId: number,
+  jobId: number,
+  seq: number,
+  log: { readonly bytes: number; readonly body: ReadableStream<Uint8Array> },
+): Promise<void> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" +
+      String(repoId) +
+      jobBase(jobId) +
+      "/log/parts/" +
+      String(seq),
+    {
+      method: "POST",
+      headers: {
+        ...formatAuthorization(access.token),
+        "Content-Length": String(log.bytes),
+        "Content-Type": "application/octet-stream",
+      },
+      body: log.body,
+    },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  await response.body?.cancel();
+}
+
+/**
+ * `…/ci/:repoId/running/:jobId/caches/<rest>`: the runner's dependency-cache call,
+ * passed on to RepoService as it came (method, body, its length and type, the upload id), and its
+ * answer passed back, streamed. One subrequest (RepoService makes at most 3).
+ */
+async function forwardCache(
+  access: CiServiceAccess,
+  repoId: number,
+  jobId: number,
+  rest: readonly string[],
+  request: {
+    readonly method: string;
+    readonly headers: { get(name: string): string | null };
+    readonly body: ReadableStream<Uint8Array> | null;
+  },
+): Promise<WorkersResponse> {
+  const headers: Record<string, string> = formatAuthorization(access.token);
+  for (const name of [
+    "content-length",
+    "content-type",
+    "x-githost-upload-id",
+  ]) {
+    const v = request.headers.get(name);
+    if (v !== null) headers[name] = v;
+  }
+  const hasBody = request.method === "POST" || request.method === "PUT";
+  return await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" +
+      String(repoId) +
+      jobBase(jobId) +
+      "/caches" +
+      rest.map((r) => "/" + encodeURIComponent(r)).join(""),
+    {
+      method: request.method,
+      headers,
+      ...(hasBody && request.body !== null ? { body: request.body } : {}),
+    },
+  );
 }
 
 /** RepoService, and the caller's claims passed on (none: an anonymous read of a public repository). */
@@ -80,6 +150,27 @@ async function downloadJobLog(
   const size = Number(response.headers.get("content-length"));
   if (response.body === null || !Number.isSafeInteger(size))
     throw new Error("RepoService's log answered no body or length");
+  return { body: response.body, size };
+}
+
+/**
+ * `GET /ci/:repoId/jobs/:jobId/summary`: what a job wrote to GITHUB_STEP_SUMMARY, markdown of at
+ * most 1 MiB. One subrequest (RepoService makes 2). 404 when it wrote none.
+ */
+async function downloadJobSummary(
+  access: CiServiceReadAccess,
+  repoId: number,
+  jobId: number,
+): Promise<{ readonly body: ReadableStream; readonly size: number }> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" + String(repoId) + "/jobs/" + String(jobId) + "/summary",
+    { method: "GET", headers: formatAuthorization(access.token) },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  const size = Number(response.headers.get("content-length"));
+  if (response.body === null || !Number.isSafeInteger(size))
+    throw new Error("RepoService's summary answered no body or length");
   return { body: response.body, size };
 }
 
@@ -150,5 +241,118 @@ async function downloadRunLogs(
   return { kind: "zip", body: response.body, size };
 }
 
+/**
+ * `GET /ci/:repoId/artifacts/:artifactId/zip`: an artifact's ZIP, streamed (pipe it on, never
+ * buffer it), with its length and name. One subrequest (RepoService makes 2). 410 once expired.
+ */
+async function downloadArtifact(
+  access: CiServiceReadAccess,
+  repoId: number,
+  artifactId: number,
+): Promise<WorkersResponse> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" +
+      String(repoId) +
+      "/artifacts/" +
+      String(artifactId) +
+      "/zip",
+    { method: "GET", headers: formatAuthorization(access.token) },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+/**
+ * The runner's artifact upload calls, passed on to RepoService as they came:
+ * `…/running/:jobId/artifacts` and below it `/:artifactId/parts/:n`, `/complete` and
+ * `/abort`. `rest` is the path after `/artifacts`. One subrequest (RepoService makes at most 3).
+ */
+async function artifactUploadCall(
+  access: CiServiceAccess,
+  repoId: number,
+  jobId: number,
+  rest: string,
+  init: {
+    readonly method: "POST" | "PUT";
+    readonly headers: Readonly<Record<string, string>>;
+    readonly body: ReadableStream<Uint8Array>;
+  },
+): Promise<WorkersResponse> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" + String(repoId) + jobBase(jobId) + "/artifacts" + rest,
+    {
+      method: init.method,
+      headers: { ...formatAuthorization(access.token), ...init.headers },
+      body: init.body,
+    },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
+/**
+ * `PUT /ci/:repoId/running/:jobId/summary`: a job's step summary, `bytes` long (at most
+ * 1 MiB). One subrequest (RepoService makes 2).
+ */
+async function uploadSummary(
+  access: CiServiceAccess,
+  repoId: number,
+  jobId: number,
+  summary: {
+    readonly bytes: number;
+    readonly body: ReadableStream<Uint8Array>;
+  },
+): Promise<void> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" + String(repoId) + jobBase(jobId) + "/summary",
+    {
+      method: "PUT",
+      headers: {
+        ...formatAuthorization(access.token),
+        "Content-Length": String(summary.bytes),
+        "Content-Type": "text/markdown; charset=utf-8",
+      },
+      body: summary.body,
+    },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  await response.body?.cancel();
+}
+
+/**
+ * The runner's artifact reads for download-artifact, on the job's claims, passed on to
+ * RepoService: `rest` is `/runs/:runId/artifacts` (its run's list) or `/artifacts/:id/zip` (one
+ * ZIP, streamed). One subrequest (RepoService makes at most 2).
+ */
+async function runnerArtifactRead(
+  access: CiServiceAccess,
+  repoId: number,
+  jobId: number,
+  rest: string,
+): Promise<WorkersResponse> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" + String(repoId) + jobBase(jobId) + rest,
+    { method: "GET", headers: formatAuthorization(access.token) },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  return response;
+}
+
 export type { CiServiceAccess, CiServiceReadAccess, RunLogsDownload };
-export { downloadJobLog, downloadRunLogs, runLogsFilename, uploadJobLog };
+export {
+  runnerArtifactRead,
+  uploadSummary,
+  artifactUploadCall,
+  downloadArtifact,
+  downloadJobLog,
+  downloadJobSummary,
+  downloadRunLogs,
+  runLogsFilename,
+  uploadJobLog,
+  uploadLogPart,
+  forwardCache,
+};

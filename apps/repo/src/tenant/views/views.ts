@@ -3,7 +3,9 @@
 // the `(sig, epoch)` the merge's page cache keys on. Each sending Tenant tells a home in order,
 // through its outbox (`views/deliver`), when one of the home's accounts gains or loses reach there.
 
+import type { Excerpt } from "../../events/excerpt.ts";
 import type * as Feed from "../feed/feed.ts";
+import type * as Ingest from "../ingest/ingest.ts";
 import type * as Reach from "../reach/reach.ts";
 
 /**
@@ -24,6 +26,14 @@ type ViewItem =
   | {
       /** The account holds no reach in the sending Tenant any more. */
       readonly kind: "unsource";
+      readonly accountId: number;
+    }
+  | {
+      /**
+       * The other way, from an agent's home to a Tenant it's a member of: it has retired, for good,
+       * so its membership there ends. Applied only from the home recorded for it.
+       */
+      readonly kind: "retired";
       readonly accountId: number;
     }
   | {
@@ -58,7 +68,17 @@ type ViewItem =
       readonly kind: "acted";
       readonly accountId: number;
       readonly event: Feed.Item;
-    };
+    }
+  | Reworded;
+
+/** The account's comment or review says something else now, or nothing: its activity follows. */
+interface Reworded {
+  readonly kind: "reworded";
+  readonly accountId: number;
+  readonly repoId: number;
+  readonly subject: Ingest.Subject;
+  readonly excerpt: Excerpt;
+}
 
 /** Most items one receive carries. */
 const MAX_RECEIVE_ITEMS = 100;
@@ -186,6 +206,7 @@ interface ActivityAnswer {
 export { MAX_ACTIVITY_KINDS, MAX_RECEIVE_ITEMS };
 export type {
   ViewItem as Item,
+  Reworded,
   ReceiveBody,
   ReceiveAnswer,
   HideBody,

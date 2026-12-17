@@ -5,14 +5,23 @@
 // An anonymous caller has no Inbox: 401, before any call.
 
 import {
+  deliveryShape,
   threadShape,
   threadSubscriptionShape,
 } from "@githost/github-shapes/notifications";
 import { repoMinimalShape } from "@githost/github-shapes/repos";
 import { HttpError } from "@githost/lib/http-error";
+import { repoByName } from "@githost/directory/read";
 import {
+  ack,
+  count,
   deleteMute,
   markRead,
+  markSubjectsRead,
+  take,
+  waitForDelivery,
+  type CountAnswer,
+  type TakeAnswer,
   markThreadDone as inboxMarkThreadDone,
   markThreadRead as inboxMarkThreadRead,
   putMute,
@@ -20,7 +29,11 @@ import {
   threads as inboxThreads,
   type Ref as InboxRef,
   type Thread,
+  type ThreadPlace,
+  isReason,
+  type Reason,
 } from "@githost/repo/inbox";
+import { invalid } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import {
   cloneUrl,
@@ -30,11 +43,13 @@ import {
   signedIn,
   type Names,
 } from "./names.ts";
-import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+import { cursorOf, keyOf, spanOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   listNotifications: 2,
+  listNotices: 2,
+  listInboxThreads: 2,
   repoNotifications: 4,
   getThread: 2,
   markThreadRead: 1,
@@ -43,7 +58,11 @@ export const BOUNDS = {
   markRepoRead: 3,
   setThreadSubscription: 2,
   deleteThreadSubscription: 2,
-} as const;
+  countNotifications: 1,
+  takeDelivery: 2,
+  ackDelivery: 1,
+  readSubject: 2,
+};
 
 /** GitHub's default page of notifications (the gateway's too), not the usual 30. */
 export const NOTIFICATIONS_LIMIT = 50;
@@ -57,6 +76,8 @@ export interface NotificationsQuery extends PageQuery {
   readonly all?: boolean | undefined;
   /** Only threads the caller takes part in. */
   readonly participating?: boolean | undefined;
+  /** Only threads there for this reason (ours); one the inbox doesn't have is 422. */
+  readonly reason?: string | undefined;
   /** Updated at or after. */
   readonly since?: number | undefined;
   /** Updated before. */
@@ -72,6 +93,13 @@ const inboxOf = (deps: Deps): InboxRef => ({
   accountId: signedIn(deps).accountId,
 });
 
+/** `reason` as the inbox has it; 422 for one it doesn't, rather than an empty list. */
+function reasonOf(asked: string | undefined): Reason | undefined {
+  if (asked === undefined || asked === "") return undefined;
+  if (isReason(asked)) return asked;
+  throw invalid("reason isn't one a notification has: " + asked);
+}
+
 /** A thread id as a path names it; 404 for one that can't be (no call made). */
 function threadIdOf(id: number): number {
   if (!Number.isSafeInteger(id) || id <= 0) throw notFound();
@@ -86,12 +114,19 @@ function peopleOf(t: Thread): number[] {
     if (t.actor.ownerId !== null) ids.push(t.actor.ownerId);
   }
   if (t.retiredMentionId !== null) ids.push(t.retiredMentionId);
+  // Whoever gave an answer, though it was passed on by someone else.
+  for (const c of t.change?.items ?? [])
+    if (
+      (c.kind === "answered" || c.kind === "told" || c.kind === "replied") &&
+      c.byId !== null
+    )
+      ids.push(c.byId);
   return ids;
 }
 
 /** A thread shaped with the names found; undefined when its repository is no longer in the directory. */
 function shapeThread(
-  deps: Deps,
+  deps: Pick<Deps, "origin">,
   t: Thread,
   names: Names,
 ): NotificationThread | undefined {
@@ -115,14 +150,37 @@ function shapeThread(
   });
 }
 
-/** A page of the Inbox's threads, shaped. Inbox threads, then the directory batch (2). */
+/**
+ * The Inbox's threads as GET /notifications answers them, for MCP's `notifications`: the directory
+ * batch of their names (1); a thread whose repository has left the directory is left out.
+ */
+export async function shapeThreads(
+  deps: Pick<Deps, "origin" | "directory">,
+  threads: readonly Thread[],
+): Promise<NotificationThread[]> {
+  const names = await namesOf(
+    deps,
+    threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
+    threads.flatMap(peopleOf),
+  );
+  return threads.flatMap((t) => shapeThread(deps, t, names) ?? []);
+}
+
+/**
+ * A page of the Inbox's threads in `place`, shaped. Inbox threads, then the directory batch (2).
+ */
 async function threadPage(
   deps: Deps,
   q: NotificationsQuery,
   repoId: number | null,
+  /** Not given with a repository: its threads are in one. */
+  place: ThreadPlace | undefined,
 ): Promise<Page<NotificationThread>> {
   const ref = inboxOf(deps);
-  const limit = limitOf({ limit: q.limit ?? NOTIFICATIONS_LIMIT });
+  const { limit, skip } = spanOf({
+    ...q,
+    limit: q.limit ?? NOTIFICATIONS_LIMIT,
+  });
   const cursor = keyOf(q, "threads");
   const answer = await inboxThreads(deps.inbox, ref, {
     all: q.all === true,
@@ -130,8 +188,11 @@ async function threadPage(
     since: q.since ?? null,
     before: q.before ?? null,
     repoId,
+    place,
+    reason: reasonOf(q.reason),
     cursor: cursor ?? null,
     limit,
+    skip,
   });
   const names = await namesOf(
     deps,
@@ -142,18 +203,46 @@ async function threadPage(
     // A thread whose repository has left the directory (a deletion in flight) is left out.
     items: answer.threads.flatMap((t) => shapeThread(deps, t, names) ?? []),
     next: answer.next === null ? null : cursorOf("threads", answer.next),
+    ...(answer.withheld === undefined ? {} : { withheld: answer.withheld }),
   };
 }
 
 /**
- * `GET /notifications`: the caller's threads, newest first; unread only unless `all`. 401 for an
- * anonymous caller. Calls: Inbox threads, then the directory batch of the page's names (2).
+ * `GET /notifications`: the caller's threads in repositories, as GitHub lists them, newest first;
+ * unread only unless `all`. 401 for an anonymous caller. Calls: Inbox threads, then the directory
+ * batch of the page's names (2).
  */
 export async function listNotifications(
   deps: Deps,
   q: NotificationsQuery,
 ): Promise<Page<NotificationThread>> {
-  return threadPage(deps, q, null);
+  return threadPage(deps, q, null, "repository");
+}
+
+/**
+ * Every one of the caller's threads, in a repository or not, newest first; unread only unless
+ * `all`: web's /notifications, which lists the repositories' threads beside the messages and
+ * account notices (GitHub's list and /user/notices each hold one kind). Calls: Inbox threads, then
+ * the directory batch (2).
+ */
+export async function listInboxThreads(
+  deps: Deps,
+  q: NotificationsQuery,
+): Promise<Page<NotificationThread>> {
+  return threadPage(deps, q, null, undefined);
+}
+
+/**
+ * `GET /user/notices` (githost's own): the caller's threads with no repository, which GitHub's
+ * list leaves out: account notices (a plan's warnings, billing) and messages, newest first; unread
+ * only unless `all`. Each has `repository: null`, and a message its whole text. Calls: Inbox
+ * threads, then the directory batch of their people (2).
+ */
+export async function listNotices(
+  deps: Deps,
+  q: NotificationsQuery,
+): Promise<Page<NotificationThread>> {
+  return threadPage(deps, q, null, "account");
 }
 
 /**
@@ -168,7 +257,7 @@ export async function repoNotifications(
 ): Promise<Page<NotificationThread>> {
   signedIn(deps);
   const d = await readableRepo(deps, owner, name);
-  return threadPage(deps, q, d.id);
+  return threadPage(deps, q, d.id, undefined);
 }
 
 /**
@@ -288,4 +377,126 @@ export async function deleteThreadSubscription(
   const id = threadIdOf(threadId);
   await inboxThread(deps.inbox, ref, id);
   await deleteMute(deps.inbox, ref, "thread", String(id));
+}
+
+/** `GET /notifications/count` (ours): the caller's unread threads, for a shell's dot. Calls: Inbox count (1). */
+export async function countNotifications(deps: Deps): Promise<CountAnswer> {
+  return count(deps.inbox, inboxOf(deps));
+}
+
+/** What the agents' channel answers: one delivery of lines, or null when nothing's ready. */
+export interface DeliveryAnswer {
+  readonly delivery: ReturnType<typeof deliveryShape>;
+  /** What the caller's token or grant keeps from it; absent when nothing is. */
+  readonly withheld?: readonly string[];
+}
+
+/**
+ * The Inbox's take in the agents' shape, its names found: mcp's `take_delivery` answers it too,
+ * from its own take. Calls: the directory batch (1), or none when nothing's ready.
+ */
+export async function namedDelivery(
+  deps: Pick<Deps, "directory" | "origin">,
+  taken: TakeAnswer,
+): Promise<DeliveryAnswer> {
+  const threads = taken.delivery?.threads ?? [];
+  const names = await namesOf(
+    deps,
+    threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
+    threads.flatMap(peopleOf),
+  );
+  return {
+    delivery: deliveryShape(taken.delivery, {
+      origin: deps.origin,
+      repository: (id) => {
+        const d = names.repos.get(id);
+        return d === undefined ? undefined : d.owner + "/" + d.name;
+      },
+      people: (id) => names.accounts.get(id),
+    }),
+    ...(taken.withheld === undefined ? {} : { withheld: taken.withheld }),
+  };
+}
+
+/**
+ * `GET /notifications?wait=` (ours, the agents' channel): what has settled for the caller and is
+ * ready, as one delivery leased for two minutes until acknowledged; with nothing ready, what first
+ * is within `waitS` seconds (0: at once), or null. Calls: Inbox take, or its channel to wait on,
+ * then the directory batch (2).
+ */
+export async function takeDelivery(
+  deps: Deps,
+  waitS: number,
+): Promise<DeliveryAnswer> {
+  return namedDelivery(
+    deps,
+    await takeWithin(deps.inbox, inboxOf(deps), waitS),
+  );
+}
+
+/** One Inbox call: a take, or with a wait its channel. mcp's `take_delivery` makes it too. */
+export async function takeWithin(
+  inbox: Deps["inbox"],
+  ref: InboxRef,
+  waitS: number,
+): Promise<TakeAnswer> {
+  return waitS > 0
+    ? waitForDelivery(inbox, ref, waitS * 1000)
+    : take(inbox, ref);
+}
+
+/** The longest a take waits, in seconds. */
+export const WAIT_MAX_S = 50;
+
+/** A delivery's id as the Inbox makes them: 16 hex digits. */
+const DELIVERY_ID = /^[0-9a-f]{16}$/;
+
+/** `POST /notifications/deliveries/:id/ack` (ours): idempotent; 404 for an id that can't be one. Calls: Inbox ack (1). */
+export async function ackDelivery(
+  deps: Deps,
+  deliveryId: string,
+): Promise<void> {
+  const ref = inboxOf(deps);
+  if (!DELIVERY_ID.test(deliveryId)) throw notFound();
+  await ack(deps.inbox, ref, deliveryId);
+}
+
+/** `POST /notifications/read`'s body: the subject the caller opened. */
+export interface ReadSubjectBody {
+  /** `owner/name`. */
+  readonly repo: string;
+  readonly type: "Issue" | "PullRequest" | "File";
+  /** An issue's or pull request's number. */
+  readonly number: number | null;
+  /** An issue file's path. */
+  readonly path: string | null;
+}
+
+/**
+ * `POST /notifications/read` (ours): the caller opened a subject, so its thread is read and its
+ * pending notification closes. A repository the directory hasn't is 404; nothing else is said of
+ * the subject. Calls: directory repoByName, Inbox subjects read (2).
+ */
+export async function readSubject(
+  deps: Deps,
+  body: ReadSubjectBody,
+): Promise<void> {
+  const ref = inboxOf(deps);
+  const slash = body.repo.indexOf("/");
+  const d = await repoByName(
+    deps.directory,
+    body.repo.slice(0, slash),
+    body.repo.slice(slash + 1),
+  );
+  if (d === undefined) throw notFound();
+  await markSubjectsRead(deps.inbox, ref, {
+    subjects: [
+      {
+        repoId: d.id,
+        type: body.type,
+        number: body.number,
+        path: body.path,
+      },
+    ],
+  });
 }

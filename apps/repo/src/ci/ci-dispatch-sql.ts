@@ -8,11 +8,34 @@ const MAX_ERROR = 500;
 
 const COLUMNS =
   "dispatch_id AS dispatchId, event_id AS eventId, body, actor_id AS actorId, " +
-  "actor_owner_id AS actorOwnerId, state, tries, " +
+  "actor_owner_id AS actorOwnerId, act, state, tries, " +
   "next_at AS nextAt, sent_at AS sentAt, error, created_at AS createdAt";
 
 function fromDispatchRow(r: Dispatch.Row): Dispatch.Val {
-  return { ...r, body: JSON.parse(r.body) as Dispatch.Body };
+  return {
+    ...r,
+    body: JSON.parse(r.body) as Dispatch.Body,
+  };
+}
+
+/** Where the merge queue keeps its groups' refs: a dispatch there runs for a group. */
+const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
+
+function isGroupRef(ref: string): boolean {
+  return ref.startsWith(QUEUE_REFS);
+}
+
+/** The dispatches made for the group at `ref` that aren't over: one index range, the group's own. */
+function selectGroup(sql: SqlStorage, ref: string): Dispatch.Val[] {
+  return sql
+    .exec<Dispatch.Row>(
+      "SELECT " +
+        COLUMNS +
+        " FROM ci_dispatches WHERE group_ref = ? AND state IN ('pending', 'sent')",
+      ref,
+    )
+    .toArray()
+    .map(fromDispatchRow);
 }
 
 /**
@@ -27,14 +50,17 @@ function insertDispatch(
 ): boolean {
   return (
     sql.exec(
-      "INSERT INTO ci_dispatches (dispatch_id, event_id, body, actor_id, actor_owner_id, rerun_of, state, tries, " +
-        "next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?) ON CONFLICT (event_id) DO NOTHING",
+      "INSERT INTO ci_dispatches (dispatch_id, event_id, body, actor_id, actor_owner_id, act, rerun_of, group_ref, " +
+        "state, tries, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?) " +
+        "ON CONFLICT (event_id) DO NOTHING",
       d.dispatchId,
       d.eventId,
       JSON.stringify(d.body),
       d.actorId,
       d.actorOwnerId,
+      d.act,
       d.body.rerun?.runId ?? null,
+      isGroupRef(d.body.ref) ? d.body.ref : null,
       due,
       now,
     ).rowsWritten > 0
@@ -72,29 +98,6 @@ function selectDue(
     .map(fromDispatchRow);
 }
 
-/**
- * How much CI this repository has in flight, at most `cap`: its runs not yet completed (the kept
- * counts, ci_run_counts: one row read), and the dispatches sent since `since` that no run registered
- * yet (a runner took them and hasn't said what they run: ci_dispatches_sent, at most `cap` rows).
- */
-function countInFlight(sql: SqlStorage, since: number, cap: number): number {
-  const runs = sql
-    .exec<{ n: number }>(
-      "SELECT COALESCE(SUM(n), 0) AS n FROM ci_run_counts WHERE dim = 'status' AND value != 'completed'",
-    )
-    .one().n;
-  if (runs >= cap) return cap;
-  const unregistered = sql
-    .exec<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM ci_dispatches d WHERE d.state = 'sent' AND d.sent_at > ? " +
-        "AND NOT EXISTS (SELECT 1 FROM ci_registrations r WHERE r.dispatch_id = d.dispatch_id) LIMIT ?)",
-      since,
-      cap - runs,
-    )
-    .one().n;
-  return runs + unregistered;
-}
-
 /** When the next pending dispatch is due, or null when none is pending. */
 function selectNextDue(sql: SqlStorage): number | null {
   return sql
@@ -104,7 +107,7 @@ function selectNextDue(sql: SqlStorage): number | null {
     .one().next;
 }
 
-/** The Runner took it. Only a pending dispatch moves. */
+/** Planned, and its runs registered. Only a pending dispatch moves. */
 function markSent(sql: SqlStorage, ref: Dispatch.Ref, now: number): void {
   sql.exec(
     "UPDATE ci_dispatches SET state = 'sent', sent_at = ?, next_at = NULL, error = NULL " +
@@ -112,6 +115,22 @@ function markSent(sql: SqlStorage, ref: Dispatch.Ref, now: number): void {
     now,
     ref.dispatchId,
   );
+}
+
+/**
+ * The runs the dispatch registered that are still its to finish: at the attempt it registered (a
+ * later attempt is another dispatch's) and not completed. A dispatch's registrations are its
+ * workflows, a bounded few.
+ */
+function selectOpenRuns(sql: SqlStorage, ref: Dispatch.Ref): number[] {
+  return sql
+    .exec<{ runId: number }>(
+      "SELECT g.run_id AS runId FROM ci_registrations g JOIN ci_runs r ON r.run_id = g.run_id AND r.attempt = g.attempt " +
+        "WHERE g.dispatch_id = ? AND r.status != 'completed' ORDER BY g.run_id",
+      ref.dispatchId,
+    )
+    .toArray()
+    .map((r) => r.runId);
 }
 
 /** Not taken: try again at `nextAt`, the try counted and why kept. */
@@ -146,59 +165,6 @@ function markEnded(
   );
 }
 
-/** The run registered for (dispatch, workflow), if one was. */
-function selectRegistration(
-  sql: SqlStorage,
-  ref: Dispatch.Ref,
-  workflowPath: string,
-): number | undefined {
-  return sql
-    .exec<{ runId: number }>(
-      "SELECT run_id AS runId FROM ci_registrations WHERE dispatch_id = ? AND workflow_path = ?",
-      ref.dispatchId,
-      workflowPath,
-    )
-    .toArray()[0]?.runId;
-}
-
-/**
- * Did dispatch `ref` register attempt `attempt` of run `runId`? A re-run's dispatch registers the
- * run for its next attempt, so an earlier attempt's dispatch reaches none of the next one's jobs.
- * Its registrations are a PK range, one per workflow.
- */
-function registeredRun(
-  sql: SqlStorage,
-  ref: Dispatch.Ref,
-  runId: number,
-  attempt: number,
-): boolean {
-  return (
-    sql
-      .exec(
-        "SELECT 1 FROM ci_registrations WHERE dispatch_id = ? AND run_id = ? AND attempt = ? LIMIT 1",
-        ref.dispatchId,
-        runId,
-        attempt,
-      )
-      .toArray().length > 0
-  );
-}
-
-/**
- * When the dispatch's work ended: the latest update of its registered runs once every one of them
- * has completed, else null (none registered yet, or one still going). One index range: a
- * dispatch's registrations are its workflows, a bounded few.
- */
-function selectEndedAt(sql: SqlStorage, ref: Dispatch.Ref): number | null {
-  const row = sql
-    .exec<{ n: number; live: number; last: number }>(
-      "SELECT COUNT(*) AS n, COALESCE(SUM(r.status != 'completed'), 0) AS live, COALESCE(MAX(r.updated_at), 0) AS last FROM ci_registrations g JOIN ci_runs r ON r.run_id = g.run_id WHERE g.dispatch_id = ?",
-      ref.dispatchId,
-    )
-    .one();
-  return row.n > 0 && row.live === 0 ? row.last : null;
-}
-
 function insertRegistration(
   sql: SqlStorage,
   ref: Dispatch.Ref,
@@ -217,6 +183,26 @@ function insertRegistration(
   );
 }
 
+/**
+ * The dispatch whose work running job `jobId` is: undefined once the job completed, its run was
+ * re-run past its attempt, or there's no such job, so a job's report claims end with the job. One
+ * indexed read.
+ */
+function dispatchOfRunning(
+  sql: SqlStorage,
+  jobId: number,
+): Dispatch.Ref | undefined {
+  return sql
+    .exec<{ dispatchId: string }>(
+      "SELECT g.dispatch_id AS dispatchId FROM ci_checks c JOIN ci_runs r ON r.run_id = c.run_id " +
+        "JOIN ci_registrations g ON g.run_id = c.run_id AND g.attempt = c.attempt " +
+        "WHERE c.check_id = ? AND c.kind = 'job' AND c.attempt = r.attempt AND c.status != 'completed' " +
+        "ORDER BY g.created_at LIMIT 1",
+      jobId,
+    )
+    .toArray()[0];
+}
+
 /** The dispatch that first registered run `runId`: its first registration's. */
 function firstDispatchOf(
   sql: SqlStorage,
@@ -229,6 +215,25 @@ function firstDispatchOf(
         " FROM ci_dispatches WHERE dispatch_id = (SELECT dispatch_id FROM ci_registrations " +
         "WHERE run_id = ? ORDER BY created_at LIMIT 1)",
       runId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromDispatchRow(row);
+}
+
+/** The dispatch that registered attempt `attempt` of run `runId`: two index seeks. */
+function selectRegistering(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+): Dispatch.Val | undefined {
+  const row = sql
+    .exec<Dispatch.Row>(
+      "SELECT " +
+        COLUMNS +
+        " FROM ci_dispatches WHERE dispatch_id = (SELECT dispatch_id FROM ci_registrations " +
+        "WHERE run_id = ? AND attempt = ? ORDER BY created_at LIMIT 1)",
+      runId,
+      attempt,
     )
     .toArray()[0];
   return row === undefined ? undefined : fromDispatchRow(row);
@@ -263,15 +268,22 @@ function rerunWaiting(
  * enqueue it: the mark and the message are written in the same transaction.
  */
 function arm(sql: SqlStorage, due: number): boolean {
-  const armed = sql
-    .exec<{ due: number }>("SELECT due FROM ci_dispatch_armed WHERE id = 1")
-    .toArray()[0];
-  if (armed !== undefined && armed.due <= due) return false;
+  const armed = selectArmed(sql);
+  if (armed !== null && armed <= due) return false;
   sql.exec(
     "INSERT INTO ci_dispatch_armed (id, due) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET due = excluded.due",
     due,
   );
   return true;
+}
+
+/** When the armed ci/dispatch is due, or null when none is armed. */
+function selectArmed(sql: SqlStorage): number | null {
+  return (
+    sql
+      .exec<{ due: number }>("SELECT due FROM ci_dispatch_armed WHERE id = 1")
+      .toArray()[0]?.due ?? null
+  );
 }
 
 /** The queued ci/dispatch has started: the next one is armed afresh. */
@@ -280,21 +292,23 @@ function disarm(sql: SqlStorage): void {
 }
 
 export {
+  isGroupRef,
+  selectGroup,
   MAX_ERROR,
   insertDispatch as insert,
   selectDispatch as select,
   selectDue,
   selectNextDue,
   markSent,
+  selectOpenRuns,
   markRetry,
   markEnded,
   arm,
+  selectArmed,
   disarm,
-  selectRegistration,
-  registeredRun,
-  selectEndedAt,
-  countInFlight,
   insertRegistration,
+  dispatchOfRunning,
   firstDispatchOf,
+  selectRegistering,
   rerunWaiting,
 };

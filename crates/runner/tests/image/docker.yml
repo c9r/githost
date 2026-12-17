@@ -1,0 +1,73 @@
+on: push
+jobs:
+  plain:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pgrep dockerd || echo no-docker-yet
+      - run: docker run --rm alpine:3.22 echo pull-run-ok
+  services:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 1s
+          --health-retries 20
+      pg:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: [5432]
+        options: --health-cmd pg_isready --health-interval 1s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          exec 3<>/dev/tcp/localhost/6379; printf 'PING\r\n' >&3; read -r r <&3; echo "redis=$r"
+          (exec 4<>/dev/tcp/localhost/${{ job.services.pg.ports['5432'] }}) && echo "pg=open"
+      - uses: ./image
+        id: hi
+        with:
+          who: Nora
+      - run: echo "said=${{ steps.hi.outputs.said }}"
+      - uses: docker://alpine:3.22
+        with:
+          entrypoint: /bin/sh
+          args: -c "echo image-step $(cat hello.txt)"
+      - run: docker build -q -f image/Dockerfile image && echo built-ok
+  alpine:
+    runs-on: ubuntu-latest
+    container: node:24-alpine
+    services:
+      redis:
+        image: redis:7-alpine
+    steps:
+      - uses: actions/checkout@v4
+      - run: test -f /etc/alpine-release && echo "alpine as $(id -un), own node $(node -v | cut -d. -f1)"
+      - run: |
+          node -e 'const s=require("net").connect(6379,"redis",()=>s.write("PING\r\n"));s.on("data",d=>{console.log("redis="+d.toString().trim());s.end()})'
+      - uses: ./js
+        id: js
+      - run: echo "js=${{ steps.js.outputs.v }}"
+      - run: apk add -q git && echo "branch=$(git rev-parse --abbrev-ref HEAD)"
+      - run: mkdir out && echo kept-by-root > out/f
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a
+          path: out
+      - uses: actions/download-artifact@v4
+        with:
+          name: a
+          path: back
+      - run: cat back/f
+  debian:
+    runs-on: ubuntu-latest
+    container:
+      image: debian:12-slim
+      env:
+        GREETING: hello
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v node || echo "debian without node"
+      - uses: ./js

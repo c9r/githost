@@ -2,10 +2,11 @@
 // descriptions hold the query's words, narrowed by its qualifiers (GET /reads/search), shaped as
 // GitHub's /search/repositories items the page renders.
 //
-// Order: repo ranks within no Tenant by relevance it could compare with another's, so the order is
-// one every source agrees on: the exact name first, then names that start with the words, then
-// names that hold them, then descriptions only; within each, the most recently pushed first. Each
-// item's score is that tier, from 4 for the exact name down to 1.
+// Order: relevance (rank=bm25): every public repository from the fact stores and the viewer's own,
+// scored together by BM25 over the public corpus, the exact name first (repo's
+// notebooks/search-ranking.md); with sort:updated, the most recently pushed first. A query with no
+// words falls back to the tiers. repo doesn't send scores, so each item's score is 1, as GitHub's
+// are under a sort.
 //
 // Bounds, in subrequests: searchRepos 1 (the merged reads' root; its sources are its own);
 // searchIssues 3 (the merged reviews, the people they name, their repositories), 1 when none match,
@@ -39,13 +40,6 @@ export interface RepoResults {
 const iso = (ms: number | null): string | null =>
   ms === null ? null : new Date(ms).toISOString();
 
-/** A match's score: 4 for the exact name, 3 a name starting with the words, 2 one holding them, 1 the description. */
-function scoreOf(words: string, name: string): number {
-  const w = words.toLowerCase();
-  const n = name.toLowerCase();
-  return n === w ? 4 : n.startsWith(w) ? 3 : n.includes(w) ? 2 : 1;
-}
-
 /** The repositories the viewer reads that match `q`, from `cursor`; a first page counts them. */
 export async function searchRepos(
   s: Services,
@@ -66,6 +60,8 @@ export async function searchRepos(
       },
       cursor,
       limit: SEARCH_LISTED,
+      rank: "bm25",
+      ...(q.sort === undefined ? {} : { sort: q.sort }),
     });
   });
   return {
@@ -84,7 +80,7 @@ export async function searchRepos(
           default_branch: r.defaultBranch,
           pushed_at: iso(r.pushedAt),
           created_at: iso(r.createdAt),
-          score: scoreOf(q.words, r.name),
+          score: 1,
         };
       }),
     },
@@ -114,7 +110,12 @@ export async function recentRepos(
   return page.repos.map((r) => ({ name: `${r.ownerLogin}/${r.name}` }));
 }
 
-export { issueQuery, repoQuery, type IssueQuery, type RepoQuery } from "./issue-query";
+export {
+  issueQuery,
+  repoQuery,
+  type IssueQuery,
+  type RepoQuery,
+} from "./issue-query";
 
 /**
  * Issues and pull requests matching `q` (lib/search/read.ts issueQuery), newest update first,
@@ -139,6 +140,13 @@ export async function searchIssues(
   const only = repoId ?? named.repoId;
   if (repoId !== null && named.repoId !== null && repoId !== named.repoId)
     return { page: none, next: null, unknown: [] };
+  // parent-issue: and repo: name one repository, or nothing matches.
+  if (
+    q.parent !== null &&
+    q.repo !== null &&
+    q.parent.repo.toLowerCase() !== q.repo.toLowerCase()
+  )
+    return { page: none, next: null, unknown: [] };
   const found = await reviewsPage(s, {
     filter: q.filter,
     state: q.state,
@@ -155,6 +163,11 @@ export async function searchIssues(
       involvesId: named.ids.involves,
       labels: q.labels.length > 0 ? q.labels : undefined,
       noLabel: q.noLabel ? true : undefined,
+      parent: q.parent?.number,
+      type: q.issueType ?? undefined,
+      hasParent: q.hasParent,
+      typed: q.typed,
+      subIssues: q.subIssues,
       merged: q.merged,
       draft: q.draft,
       comments: q.comments,

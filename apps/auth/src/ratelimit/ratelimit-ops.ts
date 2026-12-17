@@ -5,6 +5,10 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Rate from "@githost/lib/ratelimit";
+import type * as Account from "../account/account.ts";
+import * as CapsOps from "../caps/caps-ops.ts";
+import { signService } from "../sign.ts";
+import * as RateLimitClient from "./ratelimit-client.ts";
 import * as RateLimitSql from "./ratelimit-sql.ts";
 
 /** The defaults: GitHub's, per account per window. */
@@ -110,6 +114,11 @@ interface RateLimitCharge {
   readonly meter: Rate.Meter;
   readonly tokenId: string | null;
   readonly now: number;
+  /**
+   * An agent's request, charged to its lease on its owner's shared bucket as well (chargeShared
+   * renews the lease first). False for anyone else, and for an agent whose owner couldn't be asked.
+   */
+  readonly shared?: boolean | undefined;
 }
 
 /**
@@ -141,6 +150,28 @@ function charge(sql: SqlStorage, params: RateLimitCharge): Rate.State {
       : bucket.used + meter.cost > bucket.limit
   )
     return state("primary", Math.max(1, bucket.reset - seconds(now)));
+  const lease =
+    params.shared === true && meter.resource !== "web"
+      ? RateLimitSql.selectLease(sql, accountId, meter.resource)
+      : undefined;
+  if (params.shared === true && meter.resource !== "web") {
+    const live = lease !== undefined && lease.reset > seconds(now);
+    const left = live ? lease.granted - lease.used : 0;
+    if (meter.conditional ? left <= 0 : meter.cost > left)
+      // The owner's shared bucket, in this resource's place: what the headers report.
+      return state(
+        "owner",
+        Math.max(1, (live ? lease.reset : seconds(now) + 60) - seconds(now)),
+        {
+          [meter.resource]: {
+            limit: lease?.ownerLimit ?? 0,
+            used: lease?.ownerLimit ?? 0,
+            remaining: 0,
+            reset: live ? lease.reset : seconds(now) + 60,
+          },
+        },
+      );
+  }
   if (meter.write) {
     RateLimitSql.pruneWrites(sql, accountId, now - HOUR_MS);
     const minute = RateLimitSql.countWrites(sql, accountId, now - MINUTE_MS);
@@ -158,6 +189,8 @@ function charge(sql: SqlStorage, params: RateLimitCharge): Rate.State {
     RateLimitSql.insertWrite(sql, accountId, now);
   }
   if (meter.cost === 0) return state(null, 0);
+  if (lease !== undefined)
+    RateLimitSql.upsertLease(sql, { ...lease, used: lease.used + meter.cost });
   const charged = addToBucket(
     sql,
     { accountId, bucket: Rate.bucketOf(meter.resource, null) },
@@ -195,6 +228,111 @@ function chargeLate(
   ];
   for (const ref of refs)
     addToBucket(sql, ref, readBucket(sql, ref, limit, now), late.cost);
+  // An agent's lease pays for it too (never refused: the request was served). A lease spent past
+  // what it was granted is asked for again on the next request.
+  if (late.resource !== "web") {
+    const lease = RateLimitSql.selectLease(sql, accountId, late.resource);
+    if (lease !== undefined && lease.reset > seconds(now))
+      RateLimitSql.upsertLease(sql, { ...lease, used: lease.used + late.cost });
+  }
+}
+
+// ---- the owner's shared bucket ----
+//
+// Each agent has its own 5,000 an hour, and every agent of one owner also draws from one bucket the
+// owner's Account keeps: `requests` an hour (CapsOps, 100,000 by default, which a site administrator
+// raises for one account). Twenty times a person's 5,000, sized from githost.ai's busiest hour: about
+// 55 agents of one owner at work, and 2,196 requests to api and git from everyone together, so even
+// if all of them were one owner's, that hour is about 2% of it (platform's notebook api.md has the
+// figures). An agent made by another agent has the same owner, so it draws from the same bucket.
+//
+// An agent doesn't ask its owner's Account on every request, which would send all of an owner's
+// agents through one object: it leases LEASE requests at a time and spends them itself. Its lease
+// lasts the owner's window. Spent, it asks again, and gets more while the owner's bucket has room;
+// once that's empty, what it holds it may still spend, and nothing more.
+
+/** Requests an agent leases from its owner's bucket at a time: one call to the owner per this many. */
+const LEASE = 200;
+
+/** How long an agent waits to ask again after its owner's bucket had nothing for it, seconds. */
+const EMPTY_WAIT_S = 60;
+
+/** The owner's bucket for `resource`, as the owner's Account stores it beside its own. */
+const ownerBucketOf = (resource: "core" | "graphql"): string =>
+  "owner:" + resource;
+
+/** The owner's answer to a lease: what it grants, and its bucket after. */
+type RateLease = RateLimitClient.LeaseAnswer;
+
+/**
+ * At the owner's Account: lease up to `want` of `resource` from the bucket all its agents share,
+ * whatever it has left of it. Never more than remains; nothing once it's empty.
+ */
+function grantLease(
+  sql: SqlStorage,
+  ownerId: number,
+  resource: "core" | "graphql",
+  want: number,
+  limit: number,
+  now: number,
+): RateLease {
+  const ref: Rate.BucketRef = {
+    accountId: ownerId,
+    bucket: ownerBucketOf(resource),
+  };
+  const bucket = readBucket(sql, ref, limit, now);
+  const granted = Math.max(0, Math.min(want, bucket.remaining));
+  const after = granted === 0 ? bucket : addToBucket(sql, ref, bucket, granted);
+  return { granted, limit, used: after.used, reset: after.reset };
+}
+
+/** Does the agent need a lease to charge `meter`: none live, or too little left of it? */
+function leaseNeeded(
+  sql: SqlStorage,
+  accountId: number,
+  meter: Rate.Meter,
+  now: number,
+): boolean {
+  if (meter.resource === "web") return false;
+  const lease = RateLimitSql.selectLease(sql, accountId, meter.resource);
+  if (lease === undefined || lease.reset <= seconds(now)) return true;
+  const left = lease.granted - lease.used;
+  // Its owner's bucket was empty when it last asked: it waits EMPTY_WAIT_S before asking again.
+  if (
+    left <= 0 &&
+    lease.ownerUsed >= lease.ownerLimit &&
+    seconds(now) < lease.askedAt + EMPTY_WAIT_S
+  )
+    return false;
+  return meter.conditional ? left <= 0 : meter.cost > left;
+}
+
+/**
+ * Keep what the owner granted: added to a lease in the same window of the owner's, or a new one. A
+ * lease the owner had nothing more for keeps what it holds: the agent spends that, and no more.
+ */
+function keepLease(
+  sql: SqlStorage,
+  accountId: number,
+  resource: "core" | "graphql",
+  got: RateLease,
+  now: number,
+): void {
+  const before = RateLimitSql.selectLease(sql, accountId, resource);
+  const same =
+    before !== undefined &&
+    before.reset > seconds(now) &&
+    before.reset === got.reset;
+  RateLimitSql.upsertLease(sql, {
+    accountId,
+    resource,
+    reset: got.reset,
+    granted: (same ? before.granted : 0) + got.granted,
+    used: same ? before.used : 0,
+    ownerLimit: got.limit,
+    ownerUsed: got.used,
+    askedAt: seconds(now),
+  });
 }
 
 /** The caps and the buckets, charging nothing. */
@@ -223,7 +361,7 @@ function isCap(value: unknown): value is number | null {
 
 /**
  * A caps change, checked for who sets it: a site administrator any field, at any value; an agent's
- * person owner core and graphql, up to the defaults (403 past that). 422 on a malformed value.
+ * person owner core and graphql, up to the defaults. 422 past that, and on a malformed value.
  */
 function parseCapsChange(body: unknown, admin: boolean): Rate.CapsChange {
   if (typeof body !== "object" || body === null || !("caps" in body))
@@ -254,11 +392,9 @@ function parseCapsChange(body: unknown, admin: boolean): Rate.CapsChange {
       (parsed.core ?? 0) > LIMITS.core ||
       (parsed.graphql ?? 0) > LIMITS.graphql
     )
-      throw new HttpError({
-        status: 403,
-        type: "forbidden",
-        message: "Only a site administrator raises a limit past its default",
-      });
+      throw invalid(
+        "Only a site administrator raises a limit past its default",
+      );
   }
   return { caps: parsed };
 }
@@ -275,5 +411,98 @@ function setCaps(
   return view(sql, accountId, now);
 }
 
-export type { RateLimitCharge as Charge };
-export { LIMITS, capsOf, charge, chargeLate, parseCapsChange, setCaps, view };
+/** Ask the owner's Account for a lease of `resource` and keep it; false when it couldn't be asked. */
+async function renewLease(
+  context: Account.Context,
+  rid: string,
+  ownerId: number,
+  resource: "core" | "graphql",
+  now: number,
+): Promise<boolean> {
+  const { entity, env, sql } = context;
+  try {
+    const got = await RateLimitClient.leaseRate(
+      {
+        AccountDomain: env.AccountDomain,
+        token: await signService({
+          keys: env.SERVICE_KEYS,
+          purpose: "lease",
+          aud: ["auth"],
+          acting: { for: entity.accountId },
+          rid,
+        }),
+      },
+      { accountId: ownerId },
+      { resource, want: LEASE },
+    );
+    keepLease(sql, entity.accountId, resource, got, now);
+    return true;
+  } catch (error) {
+    // The agent's own bucket still bounds it: an owner's Account that can't answer doesn't stop
+    // every one of its agents.
+    console.error("rate: an owner's lease couldn't be asked", ownerId, error);
+    return false;
+  }
+}
+
+/**
+ * Charge a request as `charge` does, and an agent's to its lease on its owner's shared bucket too:
+ * renewed from the owner's Account first when it's spent (one call per LEASE requests), and once
+ * more if another request of the agent's spent it meanwhile, so a lease run out while the owner has
+ * room is never a refusal.
+ */
+async function chargeShared(
+  context: Account.Context,
+  rid: string,
+  params: RateLimitCharge,
+): Promise<Rate.State> {
+  const { entity, sql } = context;
+  const { meter, now } = params;
+  const ownerId = entity.type === "Bot" ? entity.ownerId : null;
+  const resource = meter.resource;
+  if (ownerId === null || resource === "web")
+    return charge(sql, { ...params, shared: false });
+  for (let attempt = 0; ; attempt++) {
+    let shared = true;
+    if (leaseNeeded(sql, entity.accountId, meter, now))
+      shared = await renewLease(context, rid, ownerId, resource, now);
+    const state = charge(sql, { ...params, shared });
+    if (
+      state.refused !== "owner" ||
+      attempt > 0 ||
+      !leaseNeeded(sql, entity.accountId, meter, now)
+    )
+      return state;
+  }
+}
+
+/** POST /rate/lease at the owner's Account: `want` of the owner's shared `resource` bucket. */
+function lease(
+  context: Account.Context,
+  resource: "core" | "graphql",
+  want: number,
+  now: number,
+): RateLease {
+  return grantLease(
+    context.sql,
+    context.entity.accountId,
+    resource,
+    Math.min(want, LEASE),
+    CapsOps.capOf(context, "requests"),
+    now,
+  );
+}
+
+export type { RateLimitCharge as Charge, RateLease as Lease };
+export {
+  LEASE,
+  LIMITS,
+  capsOf,
+  charge,
+  chargeLate,
+  chargeShared,
+  lease,
+  parseCapsChange,
+  setCaps,
+  view,
+};

@@ -9,6 +9,13 @@ import { namedByIds } from "@githost/directory/read";
 import * as RecordClient from "@githost/repo/record-client";
 import { authorIds, pageOf, recordShape } from "@githost/rest/record";
 import {
+  CODE_PURPOSE,
+  compare,
+  listTree,
+  log,
+  readFile,
+} from "./code-tools.ts";
+import {
   COLLAB_PURPOSE,
   S,
   collab,
@@ -67,7 +74,7 @@ const record: Tool = {
   name: "record",
   title: "Record summary",
   description:
-    "Where a program's repository stands, from its own files: the status document, projects (with their branches ahead/behind), recent notes, branches, activity across branches, and what's asked of the owner. Any repository: a part is null or empty where its files aren't there. Start here. `project` reads one project's page.",
+    "Where a program's repository stands, from its own files: the status document, projects (with their branches ahead/behind), recent notes, branches, activity across branches, and the issues assigned to you. Any repository: a part is null or empty where its files aren't there. Start here. `project` reads one project's page.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -79,7 +86,7 @@ const record: Tool = {
       brief: {
         type: "boolean",
         description:
-          "Just the top: the status line, projects and what's asked of you; no status document, notes, branches or activity.",
+          "Just the top: the status line, projects and the issues assigned to you; no status document, notes, branches or activity.",
       },
     },
     ["repo"],
@@ -99,7 +106,7 @@ const project: Tool = {
   name: "project",
   title: "A project",
   description:
-    "One project of a repository (a folder holding a STATUS.md or PLAN.md, at any depth; the root is always one): its status document, plan, sub-projects, activity (its own and below it, on any branch), notes, what's waiting on the owner, its open and decided decisions, and your assigned issues. `record` is the root's page.",
+    "One project of a repository (a folder holding a STATUS.md or PLAN.md, at any depth; the root is always one): its status document, plan, sub-projects, activity (its own and below it, on any branch), notes, its open and decided decisions, and the issues assigned to you. `record` is the root's page.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -111,7 +118,7 @@ const project: Tool = {
       brief: {
         type: "boolean",
         description:
-          "Just the top: the status line, projects and what's asked of you.",
+          "Just the top: the status line, projects and the issues assigned to you.",
       },
     },
     ["repo", "path"],
@@ -138,8 +145,70 @@ const programStatus: Tool = {
   name: "program_status",
   title: "Program status",
   description:
-    "Where a program's repository stands, from its own files: the status document, its projects and their branches, what's asked of you, and open and decided decisions, with a link to its page. Any repository: a part is empty where its files aren't there.",
+    "Where a program's repository stands, from its own files: the status document, its projects and their branches, the issues assigned to you, and open and decided decisions, with a link to its page. Any repository: a part is empty where its files aren't there.",
   annotations: { title: "Program status", ...READ },
 };
 
-export { programStatus, project, record };
+/** The connector's `record`: each kind of read is the agents' read tool of it (a Map: own keys only). */
+const READS: ReadonlyMap<string, Tool> = new Map([
+  ["file", readFile],
+  ["tree", listTree],
+  ["history", log],
+  ["diff", compare],
+]);
+
+/**
+ * A person's connection reads a repository through one tool, as on main: the same calls on the same
+ * seal as the agents' tools make, so it reaches what the person reads and no more.
+ */
+const recordReads: Tool = {
+  name: "record",
+  title: "Read the record",
+  description:
+    "Reads a repository: `file` (a file's text at a ref), `tree` (a directory), `history` (commits, or one path's), or `diff` (base...head), with paging. Each answer has a link to its page.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      read: {
+        type: "string",
+        enum: [...READS.keys()],
+        description:
+          "file: path, ref, offset. tree: path, ref, recursive. history: ref, path, after or cursor. diff: base and head, page, files_page, or one file's path.",
+      },
+      path: { type: "string", description: "A path from the root." },
+      ref: {
+        type: "string",
+        description: "A branch, tag or commit. Default: the default branch.",
+      },
+      base: { type: "string", description: "diff: what to compare against." },
+      head: { type: "string", description: "diff: what changed." },
+      recursive: { type: "boolean" },
+      limit: { type: "integer", minimum: 1, maximum: 1000 },
+      after: { type: "string" },
+      cursor: { type: "string" },
+      page: { type: "integer", minimum: 1, maximum: 1000 },
+      per_page: { type: "integer", minimum: 1, maximum: 100 },
+      offset: {
+        type: "integer",
+        minimum: 0,
+        description: "file: the character to start from (`next_offset`).",
+      },
+      files_page: { type: "integer", minimum: 1, maximum: 100 },
+      files_per_page: { type: "integer", minimum: 1, maximum: 100 },
+    },
+    ["repo", "read"],
+  ),
+  annotations: { title: "Read the record", ...READ },
+  purpose: CODE_PURPOSE,
+  bound: 1,
+  write: false,
+  async handler(a, ctx) {
+    const { read, ...args } = a;
+    const tool = typeof read === "string" ? READS.get(read) : undefined;
+    return tool === undefined
+      ? badArguments("read must be one of: " + [...READS.keys()].join(", "))
+      : tool.handler(args, ctx);
+  },
+};
+
+export { programStatus, project, record, recordReads };

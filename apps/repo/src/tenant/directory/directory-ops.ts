@@ -2,11 +2,14 @@
 // rule, a public repository counting as read), or all of them for Account and Repo; and the
 // accounts it holds, for display.
 import { HttpError } from "@githost/lib/http-error";
+import { pastCounting } from "@githost/lib/page-skip";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as DirectoryCursor from "./directory-cursor.ts";
+import type * as Audit from "@githost/lib/audit";
+import * as AuditActs from "../audit-acts.ts";
 import * as DirectorySql from "./directory-sql.ts";
 import type * as Directory from "./directory.ts";
 import { MAX_LIST_REPOS, MAX_SEARCH_COUNT } from "./directory.ts";
@@ -49,6 +52,37 @@ function grantedIds(
   return byGrant.filter((id) => byToken.includes(id));
 }
 
+/**
+ * Whether the reader also sees the public repositories its token and grant leave out, as a visitor
+ * does: on a read a visitor could make too, which names an owner, a repository or names (an owner's
+ * list, one repository's reviews), never on the reader's own merged lists, which are what it was
+ * given. Not under an expired grant, which reaches nothing.
+ */
+function seesPublic(reader: Directory.Reader, now: number): boolean {
+  const expires =
+    reader.kind === "account" ? (reader.grant?.expiresAt ?? null) : null;
+  return expires === null || expires > now;
+}
+
+/**
+ * The reader of one named repository's rows: a visitor (public) where the repository is public and
+ * the reader's token or grant leaves it out, else the reader itself. At most one row read.
+ */
+function readerOn(
+  context: Tenant.Context,
+  reader: Directory.Reader,
+  repoId: number | null,
+  now: number,
+): Directory.Reader {
+  const granted = grantedIds(reader, now);
+  if (repoId === null || granted === null || granted.includes(repoId))
+    return reader;
+  return seesPublic(reader, now) &&
+    DirectorySql.selectRepo(context.sql, repoId)?.visibility === "public"
+    ? { kind: "public" }
+    : reader;
+}
+
 function entry(
   reader: Directory.Reader,
   r: DirectorySql.ListedRow,
@@ -73,6 +107,29 @@ function entry(
     openPulls: r.openPulls,
     role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
   };
+}
+
+/** A listed repository as the reader's entry: a visitor's (no role) where its token or grant leaves it out. */
+function entryWithin(
+  reader: Directory.Reader,
+  r: DirectorySql.ListedRow,
+  granted: readonly number[] | null,
+): Directory.RepoEntry {
+  return entry(
+    granted === null || granted.includes(r.repoId)
+      ? reader
+      : { kind: "public" },
+    r,
+  );
+}
+
+/** `visible`, or a public repository where `open` (seesPublic). */
+function listable(
+  r: DirectorySql.ListedRow,
+  granted: readonly number[] | null,
+  open: boolean,
+): boolean {
+  return visible(r, granted) || (open && r.visibility === "public");
 }
 
 /** Whether a row on a repository is the reader's: reached by every link, and within an agent's grant. */
@@ -167,6 +224,8 @@ async function listRepos(
   const binding = bindingOf(context, reader, q, direction);
   const keys = context.env.DATA_KEYS;
   const granted = grantedIds(reader, now);
+  // An owner's list is one a visitor opens; without an owner it's the reader's own.
+  const open = q.ownerId !== null && seesPublic(reader, now);
   const rank = rankSql(reader);
   const repos: Directory.RepoEntry[] = [];
   let after =
@@ -179,6 +238,8 @@ async function listRepos(
         );
   let last: DirectorySql.ListedRow | undefined;
   let scanned = 0;
+  const skip = q.skip ?? 0;
+  let passed = 0;
   while (repos.length < q.limit && scanned < MAX_SCAN) {
     const rows = DirectorySql.repoPage(context.sql, {
       ownerId: q.ownerId,
@@ -186,13 +247,17 @@ async function listRepos(
       direction,
       after,
       repoIds: granted,
+      orPublic: open,
       rank,
       limit: MAX_LIST_REPOS,
     });
     for (const r of rows) {
       last = r;
       scanned++;
-      if (visible(r, granted)) repos.push(entry(reader, r));
+      if (listable(r, granted, open)) {
+        if (passed < skip) passed++;
+        else repos.push(entryWithin(reader, r, granted));
+      }
       if (repos.length === q.limit) break;
     }
     if (last === undefined) return { repos, next: null, count };
@@ -204,10 +269,11 @@ async function listRepos(
     };
   }
   if (last === undefined) return { repos, next: null, count };
+  if (skip > 0 && repos.length < q.limit) throw pastCounting();
   const next = cursorOf(q.sort, direction, last);
   return {
     repos,
-    next: visible(last, granted)
+    next: listable(last, granted, open)
       ? next
       : await DirectoryCursor.sealCursor(keys, binding, next),
     count,
@@ -278,7 +344,10 @@ function rankedWhere(
     .toArray();
 }
 
-/** `POST /directory/repos/by-name`: ≤ 100 names to the repositories the reader reaches. */
+/**
+ * `POST /directory/repos/by-name`: ≤ 100 names to the repositories the reader reads, as each Repo
+ * would answer it: a public one its token or grant leaves out too, as a visitor.
+ */
 function byName(
   context: Tenant.Context,
   reader: Directory.Reader,
@@ -300,8 +369,11 @@ function byName(
     names,
     MAX_SCAN,
   );
+  const open = seesPublic(reader, now);
   return {
-    repos: rows.filter((r) => visible(r, granted)).map((r) => entry(reader, r)),
+    repos: rows
+      .filter((r) => listable(r, granted, open))
+      .map((r) => entryWithin(reader, r, granted)),
   };
 }
 
@@ -429,20 +501,30 @@ const countOf = (n: number): Directory.SearchTotal =>
     : { count: n, capped: false };
 
 /** `DELETE /directory/repos/:repoId` (Repo's delete saga): the repository and its grants go. */
-function unlist(context: Tenant.Context, repoId: number): void {
-  context.storage.transactionSync(() => {
-    const removed = ViewsOps.repoGone(
-      context,
-      repoId,
-      Date.now(),
-      () => DirectorySql.removeRepo(context.sql, repoId) !== undefined,
-    );
-    if (removed)
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
-  });
+function unlist(
+  context: Tenant.Context,
+  repoId: number,
+  cause: Audit.Cause | null,
+): void {
+  AuditActs.following(
+    context,
+    Date.now(),
+    "repository-purged",
+    () => {
+      const removed = ViewsOps.repoGone(
+        context,
+        repoId,
+        Date.now(),
+        () => DirectorySql.removeRepo(context.sql, repoId) !== undefined,
+      );
+      if (removed)
+        context.entity = {
+          ...context.entity,
+          epoch: TenantSql.bumpEpoch(context.sql),
+        };
+    },
+    cause,
+  );
 }
 
 /** `POST /directory/accounts/which`: ≤ 100 ids to the accounts held here. */
@@ -471,6 +553,7 @@ export {
   accounts,
   byName,
   grantedIds as readerGrants,
+  readerOn,
   listRepos,
   rankSql as readerRank,
   search,

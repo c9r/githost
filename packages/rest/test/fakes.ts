@@ -13,6 +13,8 @@ import type { Key as AgentKey, Tree } from "@githost/auth/agents";
 import { reads, type D1Like } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import type * as Refs from "@githost/repo/refs";
+import type * as Removal from "@githost/repo/removal";
 import type * as Repo from "@githost/repo/repo";
 import type {
   Answer as TenantAnswer,
@@ -35,6 +37,55 @@ import { codeHandler } from "./code-fake.ts";
 import type { Deps, Viewer } from "../src/deps.ts";
 
 export const ORIGIN = "https://githost.test";
+
+/** A ready removal, as the Repo answers GET /refs/kept/removals/4. */
+const REMOVAL_READY: Removal.State = {
+  id: 4,
+  state: "ready",
+  commit: "9".repeat(40),
+  look: {
+    commit: "9".repeat(40),
+    kind: "commit",
+    stored: true,
+    roots: 3,
+    holding: [],
+    holding_total: 0,
+    broken: [],
+    broken_total: 0,
+    files_total: 1,
+    files_checked: 1,
+    files_unread: 0,
+    copies_total: 1,
+    copies_unread: 0,
+    copies: [{ id: "b".repeat(40), path: "config/.env", root: "a".repeat(40) }],
+  },
+  count: {
+    commit: "9".repeat(40),
+    kind: "commit",
+    stored: true,
+    roots: 2,
+    holding: ["c".repeat(40), "d".repeat(40)],
+    holding_total: 2,
+    broken: [],
+    broken_total: 0,
+    files_total: 0,
+    files_checked: 0,
+    files_unread: 0,
+    copies_total: 0,
+    copies_unread: 0,
+    copies: [],
+  },
+  letsGo: [
+    {
+      kind: "kept",
+      seq: 41,
+      ref: "refs/heads/topic",
+      oid: "c".repeat(40),
+      at: Date.UTC(2026, 11, 14, 9, 30, 5),
+    },
+    { kind: "pull", number: 7, oid: "d".repeat(40) },
+  ],
+};
 
 const MIGRATIONS = join(
   import.meta.dirname,
@@ -185,6 +236,8 @@ function stub(object: string, handler: Handler, count: () => void) {
         const value = await Promise.resolve(
           handler(object, init?.method ?? "GET", new URL(input), body),
         );
+        // A streamed answer (a blob's bytes) as RepoService sends it, headers and all.
+        if (value instanceof Response) return value;
         return new Response(JSON.stringify(value), {
           status: 200,
           headers: { "Content-Type": "application/json" },
@@ -318,8 +371,8 @@ const orgMembers: readonly Reach.Member[] = [
   { accountId: INVITEE, role: "member", state: "pending" },
 ];
 const orgTeams: readonly Reach.Team[] = [
-  { teamId: 1, slug: "core", name: "Core", members: 2 },
-  { teamId: 2, slug: "docs", name: "Docs", members: 0 },
+  { teamId: ORG * 1_000_000 + 1, slug: "core", name: "Core", members: 2 },
+  { teamId: ORG * 1_000_000 + 2, slug: "docs", name: "Docs", members: 0 },
 ];
 const sources = new Map<number, Views.SourcesAnswer>([
   [
@@ -351,10 +404,12 @@ function tenantHandler(
         type: "invite-them",
         message: "invite them",
       });
-    return null;
+    return { refs: null, paths: null, ...(body as object) };
   }
   if (path === "POST /reach/invitations")
     return {
+      refs: null,
+      paths: null,
       ...(body as object),
       inviteId: 12,
       invitedBy: MONA,
@@ -395,7 +450,8 @@ function tenantHandler(
       ],
       cursor: "next",
     } satisfies Views.ReceivedAnswer;
-  // Accepting or declining at the inviting Tenant: only Mona's invitation 12 is the caller's.
+  // Accepting or declining at the inviting Tenant: only Mona's invitation 12 is the caller's; her 14
+  // refuses the caller's credential (an agent's own, or a fine-grained token), as the Tenant does.
   const invitation = /^\/reach\/invitations\/(\d+)(\/accept)?$/.exec(
     url.pathname,
   );
@@ -403,6 +459,13 @@ function tenantHandler(
     invitation !== null &&
     (method === "DELETE" || invitation[2] !== undefined)
   ) {
+    if (id === MONA && invitation[1] === "14")
+      throw new HttpError({
+        status: 403,
+        type: "forbidden",
+        message:
+          "An invitation is answered by a person signed in, not by an agent or a token",
+      });
     if (id !== MONA || invitation[1] !== "12")
       throw new HttpError({
         status: 403,
@@ -526,6 +589,15 @@ function tenantHandler(
         paths: null,
         limitedBy: { accountId: MONA, role: "write" },
       },
+      // Two helper made, with no role of their own: its role. The second retired at its home.
+      ...[AGENT + 1, AGENT + 2].map((accountId): Reach.Person => ({
+        accountId,
+        role: "write",
+        sources: [{ kind: "maker", maker: AGENT, role: "write" }],
+        refs: null,
+        paths: null,
+        limitedBy: null,
+      })),
     ];
     const after = url.searchParams.get("after");
     const from = after === null ? 0 : Number(after);
@@ -533,6 +605,7 @@ function tenantHandler(
     const page = all.slice(from, from + limit);
     return {
       people: page,
+      shutOut: [],
       next: from + limit < all.length ? String(from + limit) : null,
       trimmed: url.searchParams.get("affiliation") === "direct",
     } satisfies Reach.PeopleAnswer;
@@ -552,6 +625,44 @@ const READABLE: ReadonlyMap<number, Directory.RepoEntry> = new Map([
   [DOCS, entry(DOCS, "docs", ORG, "octo-org", "private")],
   [BLANK, entry(BLANK, "blank", HUBBER, "hubber", "private")],
 ]);
+
+/** Each merged search read's URL, in order: what a test's search asked. */
+export const READS_ASKED: URL[] = [];
+
+/** An issue or pull request as repo's reviews read lists it (the fields search shapes). */
+const review = (
+  repoId: number,
+  number: number,
+  kind: "issue" | "pull",
+  title: string,
+  authorId: number,
+  day: number,
+  comments: number,
+) => ({
+  repoId,
+  number,
+  kind,
+  state: kind === "pull" ? "merged" : "open",
+  title,
+  authorId,
+  involved: [],
+  labels: [{ name: "bug", color: "d73a4a" }],
+  createdAt: Date.UTC(2026, 0, day),
+  updatedAt: Date.UTC(2026, 0, day + 1),
+  closedAt: kind === "pull" ? Date.UTC(2026, 0, day + 1) : null,
+  mergedAt: kind === "pull" ? Date.UTC(2026, 0, day + 1) : null,
+  comments,
+  pull: kind === "pull" ? { draft: false } : null,
+  queue: null,
+  role: "read",
+  waitingSince: null,
+});
+
+/** The reviews a search reads, newest update first: hubber/web's issue by Mona, its pull by her agent. */
+export const REVIEWS = [
+  review(WEB, 7, "pull", "Wrap the header", AGENT, 9, 1),
+  review(WEB, 3, "issue", "The header overflows", MONA, 2, 4),
+];
 
 /**
  * repo's merged reads for Mona: her orgs' repositories and a public one, two pages; and which
@@ -575,6 +686,27 @@ function readsHandler(
         : [{ asked: repo.ownerLogin + "/" + repo.name, repo }];
     });
     return { found } satisfies ReadableAnswer;
+  }
+  if (method === "GET" && url.pathname === "/reads/search") {
+    READS_ASKED.push(url);
+    // Three matches: two of hubber's and octo-org's private docs; counted.
+    return {
+      repos: [
+        entry(WEB, "web", HUBBER, "hubber", "public"),
+        entry(DOCS, "docs", ORG, "octo-org", "private", "admin"),
+        entry(BLANK, "blank", HUBBER, "hubber", "public"),
+      ].slice(0, Number(url.searchParams.get("limit") ?? "30")),
+      cursor: null,
+      total: { count: 3, capped: false },
+    };
+  }
+  if (method === "GET" && url.pathname === "/reads/reviews") {
+    READS_ASKED.push(url);
+    return {
+      reviews: REVIEWS.slice(0, Number(url.searchParams.get("limit") ?? "30")),
+      cursor: null,
+      total: { count: REVIEWS.length, capped: false },
+    };
   }
   if (method !== "GET" || url.pathname !== "/reads/repos") throw notFound();
   const cursor = url.searchParams.get("cursor");
@@ -608,6 +740,7 @@ const repoViews = new Map<number, Repo.View>([
       openPulls: 0,
       inside: true,
       record: false,
+      issueFiles: false,
       usage: null,
     },
   ],
@@ -621,6 +754,7 @@ const repoViews = new Map<number, Repo.View>([
       openPulls: 0,
       inside: true,
       record: false,
+      issueFiles: false,
       usage: null,
     },
   ],
@@ -635,6 +769,7 @@ const repoViews = new Map<number, Repo.View>([
       openPulls: 0,
       inside: true,
       record: false,
+      issueFiles: false,
       usage: null,
     },
   ],
@@ -687,11 +822,31 @@ export const GONE_THREAD: Inbox.Thread = {
     visibility: "public",
   },
 };
+/** A message to Mona from her agent: a thread with no repository (GET /user/notices). */
+export const MESSAGE_THREAD: Inbox.Thread = {
+  ...THREAD,
+  threadId: 4,
+  repo: null,
+  subject: {
+    type: "Message",
+    title: "Done with the parser",
+    url: "/notifications",
+  },
+  reason: "message",
+  actor: { accountId: AGENT, kind: "Bot", ownerId: MONA },
+  retiredMentionId: null,
+  watch: null,
+  change: null,
+  text: "Done with the parser; the tests pass.",
+};
 const inboxThreads: readonly Inbox.Thread[] = [
   THREAD,
   WATCH_THREAD,
   GONE_THREAD,
+  MESSAGE_THREAD,
 ];
+/** The id of the delivery the fake Inbox gives: every thread it has. */
+export const DELIVERY = "0123456789abcdef";
 /** The next-page cursor the fake Inbox gives a full first page. */
 export const INBOX_NEXT = "1700000000000.1";
 
@@ -741,9 +896,12 @@ function inboxHandler(calls: InboxCall[]): Handler {
     const key = method + " /" + (p[0] ?? "");
     if (key === "GET /threads" && p.length === 1) {
       const repoId = url.searchParams.get("repoId");
+      const place = url.searchParams.get("place");
       const page = inboxPage(
         inboxThreads.filter(
-          (t) => repoId === null || String(t.repo?.repoId) === repoId,
+          (t) =>
+            (repoId === null || String(t.repo?.repoId) === repoId) &&
+            (place === null || (place === "account") === (t.repo === null)),
         ),
         url,
         INBOX_NEXT,
@@ -759,6 +917,16 @@ function inboxHandler(calls: InboxCall[]): Handler {
       thread(p[1]);
       return null;
     }
+    if (key === "POST /deliveries" && p[1] === "take")
+      return {
+        delivery: {
+          deliveryId: DELIVERY,
+          threads: inboxThreads,
+          more: 3,
+          leaseUntil: 0,
+        },
+      } satisfies Inbox.TakeAnswer;
+    if (key === "POST /deliveries" && p[2] === "ack") return null;
     if (key === "GET /mutes") {
       const page = inboxPage(inboxMutes, url, "3");
       return { mutes: page.items, next: page.next } satisfies Inbox.MutesAnswer;
@@ -869,6 +1037,7 @@ function ci(
         annotationsDropped: 0,
       },
       log: "none",
+      annotationsExpiredAt: null,
       logExpiresAt: null,
       workflowName: null,
       runEvent: null,
@@ -915,6 +1084,57 @@ function ci(
       createdAt: 0,
       updatedAt: 0,
     };
+  // Every rule as a reader sees them: `release/*`, its reviews bypassed by team 7; actors when
+  // asked (?actors=1 is the caller's; the fake's caller may change the rules).
+  if (method === "GET" && path === "/rules")
+    return {
+      rules: [
+        {
+          pattern: "refs/heads/release/*",
+          rule: {
+            reviews: {
+              count: 1,
+              dismissStale: false,
+              lastPush: false,
+              codeOwners: false,
+            },
+            checks: { strict: true, contexts: ["ci", "lint"], runner: ["ci"] },
+            enforceAdmins: false,
+            linearHistory: false,
+            forcePushes: false,
+            deletions: false,
+            lock: false,
+            conversationResolution: false,
+            bypass: [MONA],
+            bypassTeams: [{ id: 7, slug: "core" }],
+            mergeQueue: null,
+          },
+          migrated: false,
+          updatedBy: MONA,
+          updatedAt: 0,
+        },
+      ],
+      actors: asked["actors"] === "1",
+    };
+  // Branches: main, and release/1 (covered by release/*); `gone` isn't one.
+  if (method === "GET" && path === "/refs/branches") {
+    const all = [
+      { name: "main", oid: "a".repeat(40), protected: false },
+      { name: "release/1", oid: "b".repeat(40), protected: true },
+    ];
+    const name = asked["name"];
+    if (typeof name === "string") {
+      const one = all.find((b) => b.name === name);
+      if (one === undefined) throw notFound();
+      return one;
+    }
+    const page = Number(asked["page"] ?? 1);
+    const per = Number(asked["per_page"] ?? 100);
+    return {
+      items: all.slice((page - 1) * per, page * per),
+      total: all.length,
+    };
+  }
   if (path.startsWith("/protection/")) {
     const pattern = decodeURIComponent(path.slice("/protection/".length));
     if (pattern === "unprotected") throw notFound();
@@ -960,9 +1180,33 @@ function collabHandler(calls: CollabCall[]): Handler {
     if (url.pathname === "/" && method === "PATCH")
       return { ...repoFixture, ...asked };
     if (url.pathname === "/" && method === "DELETE") return null;
+    if (url.pathname === "/restore" && method === "POST") return repoFixture;
+    if (url.pathname === "/purge" && method === "POST") return null;
+    // A commit through the API (auto_init's first one): what the Repo answers.
+    if (url.pathname === "/commits" && method === "POST")
+      return {
+        commit: "c".repeat(40),
+        tree: "e".repeat(40),
+        old: null,
+        blobs: {},
+      };
     // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
     if (url.pathname === "/watches" && method === "GET")
       return { watches: [REPO_WATCH] };
+    if (url.pathname === "/watches/fix/once" && method === "PUT") {
+      const ask = body as { thing: string; why: string };
+      return ask.thing === "issue/1"
+        ? { done: { what: "closed as completed", how: "", by: null } }
+        : {
+            watch: {
+              ...REPO_WATCH,
+              watchId: "fix",
+              paths: [],
+              once: { ...ask, expiresAt: 0 },
+            },
+            waitsFor: "build 41 to finish",
+          };
+    }
     const watch = /^\/watches\/([^/]+)$/.exec(url.pathname);
     if (watch !== null) {
       const id = decodeURIComponent(watch[1] ?? "");
@@ -1045,6 +1289,7 @@ function collabHandler(calls: CollabCall[]): Handler {
             chain: [MONA],
             at: Date.UTC(2026, 11, 14, 9, 0, 0),
             kept: false,
+            replaced: false,
           },
           {
             seq: 7,
@@ -1058,6 +1303,7 @@ function collabHandler(calls: CollabCall[]): Handler {
             chain: [],
             at: Date.UTC(2026, 11, 14, 9, 5, 0),
             kept: false,
+            replaced: false,
           },
         ],
         next: url.searchParams.get("limit") === "2" ? "7" : null,
@@ -1083,9 +1329,48 @@ function collabHandler(calls: CollabCall[]): Handler {
         ],
         next: url.searchParams.get("limit") === "1" ? 41 : null,
       };
+    if (method === "GET" && url.pathname === "/refs/kept/removed")
+      return {
+        items: [
+          {
+            id: 3,
+            ref: "refs/heads/topic",
+            replacedAt: 0,
+            removed: 1,
+            by: { accountId: MONA, ownerId: null },
+            at: 60_000,
+          },
+          { id: 2, ref: null, replacedAt: null, removed: 9, by: null, at: 0 },
+        ],
+        next: url.searchParams.get("limit") === "2" ? "2" : null,
+      } satisfies Repo.Page<Refs.KeptRemoval>;
+    if (method === "POST" && url.pathname === "/refs/kept/removals")
+      return { id: 4, state: "looking" } satisfies Removal.State;
+    if (method === "GET" && url.pathname === "/refs/kept/removals/4")
+      return REMOVAL_READY;
+    if (method === "POST" && url.pathname === "/refs/kept/removals/4/confirm")
+      return {
+        id: 4,
+        state: "confirmed",
+        commit: "9".repeat(40),
+        confirmedBy: { accountId: MONA, ownerId: null },
+        rounds: 0,
+        letGo: 0,
+      } satisfies Removal.State;
+    if (url.pathname.startsWith("/refs/kept/removals/"))
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "No such removal",
+      });
+    if (method === "DELETE" && /^\/refs\/kept(\/\d+)?$/.test(url.pathname))
+      return { removed: url.pathname === "/refs/kept" ? 3 : 1 };
     if (method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(url.pathname))
       return { ref: asked["ref"], oid: "c".repeat(40) };
-    const ciAnswer = ci(method, url.pathname, asked);
+    const ciAnswer = ci(method, url.pathname, {
+      ...Object.fromEntries(url.searchParams),
+      ...asked,
+    });
     if (ciAnswer !== undefined) return ciAnswer;
     const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
     // A repository's refs by prefix: every repository's `patch` branch is at f…f; no other branch.
@@ -1117,10 +1402,51 @@ function collabHandler(calls: CollabCall[]): Handler {
       };
     if (/^\/pulls\/\d+$/.test(url.pathname)) {
       if (method === "GET")
-        return { ...pull, autoMerge: null, queue: null, queueRequired: false };
+        return {
+          ...pull,
+          // Waiting on someone it names nowhere else, so their login comes from waitingOn alone.
+          waitingOn: { kind: "merger", accounts: [HUBBER] },
+          autoMerge: null,
+          queue: null,
+          queueEntry: null,
+          queueRequired: false,
+        };
       const patch = (body ?? {}) as Record<string, unknown>;
       return { ...pull, issue: { ...pull.issue, body: patch["body"] ?? "" } };
     }
+    // The merge box: main's rule wants an approval, so it's blocked for everyone.
+    if (method === "GET" && /^\/pulls\/\d+\/merge$/.test(url.pathname))
+      return {
+        gate: {
+          mergeableState: "blocked",
+          blockers: [
+            {
+              rule: "required_pull_request_reviews",
+              reason: "approval required",
+              hint: "someone with write access approves its head",
+              scope: "pull",
+            },
+          ],
+        },
+      };
+    // Pull 9 is refused as merge-http.ts mergeAnswer refuses one: its blockers and conflicts.
+    if (method === "PUT" && url.pathname === "/pulls/9/merge")
+      return new Response(
+        JSON.stringify({
+          type: "not-mergeable",
+          message: "protected branch",
+          blockers: [
+            {
+              rule: "required_pull_request_reviews",
+              reason: "approval required",
+              hint: "someone with write access approves its head",
+              scope: "pull",
+            },
+          ],
+          conflicts: ["src/a.ts"],
+        }),
+        { status: 405, headers: { "Content-Type": "application/json" } },
+      );
     if (method === "PUT" && /^\/pulls\/\d+\/merge$/.test(url.pathname))
       return { ok: true, oid: "f".repeat(40), method: "rebase", merged: true };
     if (method === "POST" && /^\/pulls\/\d+\/reviews$/.test(url.pathname))
@@ -1176,6 +1502,7 @@ function collabHandler(calls: CollabCall[]): Handler {
         head: "b".repeat(40),
         ref: "gh-readonly-queue/main/pr-5",
       },
+      checks: null,
     };
     if (method === "PUT" && /^\/pulls\/\d+\/queue$/.test(url.pathname))
       return entry;
@@ -1237,10 +1564,18 @@ function collabHandler(calls: CollabCall[]): Handler {
 export interface World {
   readonly deps: Deps;
   readonly counts: Counts;
+  /** What Tenants were sent, in order: each write's path and body. */
+  readonly tenantCalls: readonly TenantCall[];
   /** What the Inbox was asked, in order. */
   readonly inboxCalls: readonly InboxCall[];
   /** What Repo objects were asked for issues and pulls, in order. */
   readonly collabCalls: readonly CollabCall[];
+}
+
+/** A write a Tenant was sent. */
+export interface TenantCall {
+  readonly path: string;
+  readonly body: unknown;
 }
 
 /** What a test may change in its world. */
@@ -1260,6 +1595,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
     inbox: 0,
     code: 0,
   };
+  const tenantCalls: TenantCall[] = [];
   const inboxCalls: InboxCall[] = [];
   const collabCalls: CollabCall[] = [];
   const d1 = new SqliteD1();
@@ -1284,9 +1620,17 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
     tenant: {
       TenantDomain: {
         getByName: (name) =>
-          stub(name, tenantHandler, () => {
-            counts.tenant++;
-          }),
+          stub(
+            name,
+            (object, method, url, body) => {
+              if (method !== "GET")
+                tenantCalls.push({ path: method + " " + url.pathname, body });
+              return tenantHandler(object, method, url, body);
+            },
+            () => {
+              counts.tenant++;
+            },
+          ),
       },
       token: "seal-repo",
     },
@@ -1333,7 +1677,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
       }),
     viewer,
   };
-  return { deps, counts, inboxCalls, collabCalls };
+  return { deps, counts, tenantCalls, inboxCalls, collabCalls };
 }
 
 export const mona: Viewer = { accountId: MONA };

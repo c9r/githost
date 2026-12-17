@@ -2,7 +2,9 @@
 // review, before the handlers).
 //
 // Bounds: every route calls can() once, which asks the payer's Tenant at most once (repo-routes.ts),
-// and then runs one transaction in this Domain: 1. Nothing else leaves the object. People are account
+// and then runs one transaction in this Domain: 1. An owner's own request asks nothing, so a bound is
+// counted for anyone else's. A write that names people or teams asks the Tenant about them too: the
+// assignees (1), the teams its text mentions (1). Nothing else leaves the object. People are account
 // ids both ways: a front resolves the logins it was given (assignees, @mentions in a body) in its one
 // bulk directory read and sends ids, and resolves the ids it gets back the same way. Mentions only
 // decide who's notified, so taking them from the front trusts it with nothing more than the front
@@ -10,6 +12,10 @@
 //
 // Writes accept a job too: a CI job's token with `issues: write` comments and labels, as GitHub's
 // GITHUB_TOKEN does. can() checks the job's permissions block.
+//
+// A number, or a comment id, that an issue file holds is answered from the record instead
+// (record/record-numbers.ts): a read names the people in its front matter, and a write is a commit.
+// Such a route's `subrequests` is that larger bound; an issue's own stays at 1.
 //
 // Path parameters written `:name(\d+)` match digits only (route-guard.ts), so `/issues/versions` and
 // `/issues/comments/…` can't fall into `/issues/:number`.
@@ -37,25 +43,26 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/issues",
     accepts: read,
-    subrequests: 1,
+    subrequests: 6,
     summary:
-      "A page of issues (and pull requests with `pulls=true`), with open and closed counts under the same filters (Issues.List): state, labels, assignee, author, mentioned, milestone, since, sort, direction, cursor, limit (at most 100).",
+      "A page of issues (and pull requests with `pulls=true`), with open and closed counts under the same filters (Issues.List): state, labels, assignee, author, mentioned, milestone, since, sort, direction, cursor, limit (at most 100). With `files=true`, the numbered issue files too, for a caller who may read the contents.",
   },
   {
     aspect: "issues",
     method: "POST",
     path: "/issues",
     accepts: write,
-    subrequests: 1,
+    // can() 2, whom it assigns 1, their logins 1, the writer's 1, the commit 8 (FEW_CALLS), the people it names 2.
+    subrequests: 16,
     summary:
-      "Open an issue (issues:write). Labels, assignees and a milestone are set for triage and up, and dropped for others, as GitHub does. 201 with Issues.Val.",
+      "Open an issue (issues:write). Where the repository keeps issues as files and the caller may commit to the default branch, an issue file in `project`'s folder (the repository's own when left out), by one commit of theirs; a milestone is a 422 there. Else a numbered issue: labels, assignees and a milestone are set for triage and up, and dropped for others, as GitHub does. 201 with Issues.Val, whose `file` names the file.",
   },
   {
     aspect: "issues",
     method: "GET",
     path: "/issues/:number(\\d+)",
     accepts: read,
-    subrequests: 1,
+    subrequests: 4,
     summary: "An issue, or a pull request's issue part.",
   },
   {
@@ -63,7 +70,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/issues/:number(\\d+)/page",
     accepts: read,
-    subrequests: 1,
+    subrequests: 5,
     summary:
       "The issue page's one read (Issues.PageRead): the issue, the viewer's allowances with reasons and hints and own reactions, the timeline window (head, tail, and a middle slice from `timeline_from`, their bodies within Issues.TIMELINE_BYTES, the tail first), and the label and milestone pickers (the first 100 and totals).",
   },
@@ -81,9 +88,18 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/issues/:number(\\d+)",
     accepts: write,
-    subrequests: 1,
+    subrequests: 17,
     summary:
-      "Edit: title, body and state for the author or triage; labels, assignees and milestone for triage. Each changed field keeps its prior value.",
+      "Edit: title, body and state for the author or triage; labels, assignees and milestone for triage. Each changed field keeps its prior value. An issue file: state, labels and assignees, one commit; 422 for its title, body or a milestone.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/promote",
+    accepts: write,
+    subrequests: 13,
+    summary:
+      "Make an unticked checklist item of the issue's body an issue of its own, {item, title?, body?, mentions?}, and the item a plain line naming it, `- item (#12)` (issues:write; the author or triage). 422 when there's no such item, or on a pull request. On an issue file, POST /record/promote against its blob. 201 with Issues.Promoted.",
   },
   {
     aspect: "issues",
@@ -93,6 +109,33 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "From another Repo whose public body names this issue or pull request ({repoId, number, title, isPull}, issues-xref.ts): a cross-referenced event, once per source. 204; 404 for no such issue.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/subscription",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "The caller's subscription to the issue or pull request (issues:read): {number, subscribed, reason, at}; 404 when it has none. A numbered issue's only: an issue file has none yet.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number(\\d+)/subscription",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "{subscribed: boolean}: the caller subscribes to the issue or pull request (`manual`), or unsubscribes, which nothing but subscribing again undoes (issues:read). 200 the subscription.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/subscriptions",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "The issues and pull requests here the caller is subscribed to, by number after ?after=, at most ?limit= (100): {subscriptions: [{number, subscribed, reason, at}], next}, `next` the ?after= for more, or null.",
   },
   {
     aspect: "issues",
@@ -115,7 +158,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/issues/:number(\\d+)/labels",
     accepts: write,
-    subrequests: 1,
+    subrequests: 16,
     summary:
       "Add labels by name, creating unknown names (triage). At most 100 on an issue.",
   },
@@ -124,7 +167,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/issues/:number(\\d+)/labels",
     accepts: write,
-    subrequests: 1,
+    subrequests: 16,
     summary: "Replace the issue's labels (triage).",
   },
   {
@@ -132,7 +175,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/issues/:number(\\d+)/labels/:name",
     accepts: write,
-    subrequests: 1,
+    subrequests: 16,
     summary: "Take a label off the issue (triage). 404 if it isn't on it.",
   },
   {
@@ -140,7 +183,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/issues/:number(\\d+)/assignees",
     accepts: write,
-    subrequests: 1,
+    subrequests: 16,
     summary: "Add assignees by account id (triage). At most 10.",
   },
   {
@@ -148,8 +191,61 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/issues/:number(\\d+)/assignees",
     accepts: write,
-    subrequests: 1,
+    subrequests: 16,
     summary: "Remove assignees by account id (triage).",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/sub_issues",
+    accepts: read,
+    subrequests: 4,
+    summary:
+      "The issue's sub-issues in their order (GitHub's sub-issues): `limit` of them (at most 100) past `skip`. An issue file has none here.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/sub_issues",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{sub_issue_id, replace_parent?}: that issue made this one's last sub-issue (triage), the parent after (201). Both are this repository's issues, never a pull request or an issue file; at most Issues.MAX_SUB_ISSUES under a parent and Issues.MAX_SUB_DEPTH levels, no loop, and one that has a parent only with replace_parent. 422 otherwise.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number(\\d+)/sub_issue",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{sub_issue_id}: that issue no longer this one's sub-issue (triage), the parent after. 404 if it isn't one.",
+  },
+  {
+    aspect: "issues",
+    method: "PATCH",
+    path: "/issues/:number(\\d+)/sub_issues/priority",
+    accepts: write,
+    subrequests: 16,
+    summary:
+      "{sub_issue_id, after_id | before_id}: a sub-issue moved just after or before a sibling (triage), the parent after.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/family",
+    accepts: read,
+    subrequests: 3,
+    summary:
+      "The issue's parent and its sub-issues in their order, each as a link shows it (Issues.Family: number, title, state): GraphQL's parent and subIssues in one read. An issue file has neither here.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/parent",
+    accepts: read,
+    subrequests: 4,
+    summary: "The issue's parent, as an issue; 404 when it has none.",
   },
   {
     aspect: "issues",
@@ -165,9 +261,9 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/issues/:number(\\d+)/comments",
     accepts: write,
-    subrequests: 1,
+    subrequests: 13,
     summary:
-      "Comment (issues:write; pulls:write for a pull request). A locked conversation takes comments from write access up. 201 with CommentVal.",
+      "Comment (issues:write; pulls:write for a pull request). A locked conversation takes comments from write access up. 201 with CommentVal. On an issue file, a comment file beside it.",
   },
   {
     aspect: "issues",
@@ -177,6 +273,25 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A page of the timeline: comments and events, in time order, from offset `after` (`limit` items, and their bodies within Issues.TIMELINE_BYTES; the first always comes). `next` is the offset to read from next. Reviews are listed by id, the pulls aspect's to read.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/comments",
+    accepts: read,
+    // issues:read 1, and contents:read 1 for issue files' comments.
+    subrequests: 2,
+    summary:
+      "A page of the repository's live comments on every issue and pull request, then on issue files for a caller who may read the contents, each in its id's order (cursor, limit, since: changed at or after, epoch ms): GitHub's repository comment list (issues:read).",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number(\\d+)/events",
+    accepts: read,
+    subrequests: 3,
+    summary:
+      "A page of an issue's events, oldest first (cursor, limit); its comments aren't events. An issue file has none: its history is git's.",
   },
   {
     aspect: "issues",
@@ -191,7 +306,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/issues/comments/:commentId(\\d+)",
     accepts: write,
-    subrequests: 1,
+    subrequests: 15,
     summary:
       "Edit a comment (its author or triage). The prior body is kept, restorable for the window.",
   },
@@ -200,7 +315,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/issues/comments/:commentId(\\d+)",
     accepts: write,
-    subrequests: 1,
+    subrequests: 15,
     summary:
       "Delete a comment (its author or triage): hidden at once, restorable for the window, purged after. 204.",
   },
@@ -209,7 +324,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/issues/:number(\\d+)/reactions",
     accepts: read,
-    subrequests: 1,
+    subrequests: 3,
     summary: "A page of the issue's reactions, each with its account.",
   },
   {
@@ -264,6 +379,14 @@ const ISSUES_ROUTES: readonly Route[] = [
   },
   {
     aspect: "issues",
+    method: "GET",
+    path: "/labels/:name",
+    accepts: read,
+    subrequests: 1,
+    summary: "A live label by its name; 404 for none.",
+  },
+  {
+    aspect: "issues",
     method: "PUT",
     path: "/labels/:name",
     accepts: write,
@@ -288,6 +411,15 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A page of milestones with their open and closed counts: state, cursor, limit. With `q`, the picker instead (Issues.Picker): open milestones whose title contains it, soonest due first, the first `limit` and the total.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/milestones/:number(\\d+)",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A live milestone by its number, with its open and closed counts; 404 for none.",
   },
   {
     aspect: "issues",

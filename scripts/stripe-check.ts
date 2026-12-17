@@ -27,6 +27,13 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { servePort } from "../tests/port.ts";
 import { toolPath } from "../tests/billing/fetch-pinned.ts";
+import {
+  pressBilling,
+  viewBilling,
+  type Person,
+  type View,
+} from "../tests/billing/pages.ts";
+import { claimFirstAdminSession, claimIdp } from "../tests/signin/claim.ts";
 
 /** What this script reads of Stripe's responses. */
 interface StripeObject {
@@ -38,16 +45,6 @@ interface StripeObject {
   data?: { id: string }[];
   settings?: { dashboard?: { display_name?: string } };
   error?: { message?: string };
-}
-/** What this script reads of githost's JSON responses. */
-interface Reply {
-  name: string;
-  token: string;
-  id: string | number;
-  url: string;
-  plan?: string;
-  hasCustomer?: boolean;
-  subscription?: { status?: string; currentPeriodEnd: number };
 }
 
 const KEY = process.env.STRIPE_TEST_KEY ?? "";
@@ -190,59 +187,61 @@ const whsec = await must(
 const PORT = await servePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const TOKEN = randomBytes(16).toString("hex");
+const CLAIM = randomBytes(24).toString("hex");
+const LOGIN = `check-${Date.now().toString(36)}`;
+const idp = await claimIdp(BASE, [LOGIN]);
 
-await must(
-  "githost serving with billing on (pnpm acceptance:serve)",
-  async () => {
-    const log = createWriteStream(join(tmp, "serve.log"));
-    const child = spawn("pnpm", ["acceptance:serve"], {
-      cwd: root,
-      env: {
-        ...process.env,
-        PORT: String(PORT),
-        ACCEPTANCE_TOKEN: TOKEN,
-        GITHOST_PLANS: JSON.stringify({
-          default: "free",
-          plans: {
-            free: { label: "Free", limits: {} },
-            paid: {
-              label: "Paid",
-              price: "$1 a month (test mode)",
-              stripePrice: price,
-              limits: {},
-            },
+await must("githost serving with billing on (pnpm serve:system)", async () => {
+  const log = createWriteStream(join(tmp, "serve.log"));
+  const child = spawn("pnpm", ["serve:system"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PORT: String(PORT),
+      ACCEPTANCE_TOKEN: TOKEN,
+      GITHOST_PLANS: JSON.stringify({
+        default: "free",
+        plans: {
+          free: { label: "Free", limits: {} },
+          paid: {
+            label: "Paid",
+            price: "$1 a month (test mode)",
+            stripePrice: price,
+            limits: {},
           },
-        }),
-        GITHOST_STRIPE_SECRET_KEY: KEY,
-        GITHOST_STRIPE_WEBHOOK_SECRET: whsec,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: true,
+        },
+      }),
+      GITHOST_STRIPE_SECRET_KEY: KEY,
+      GITHOST_STRIPE_WEBHOOK_SECRET: whsec,
+      ADMIN_CLAIM: CLAIM,
+      ...idp.env,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  pids.push([child.pid!, true]);
+  child.stderr.pipe(log);
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(
+      () => reject(new Error("no ready line in 10 minutes")),
+      600_000,
+    );
+    createInterface({ input: child.stdout }).on("line", (l) => {
+      log.write(l + "\n");
+      if (l.includes("ready")) {
+        clearTimeout(t);
+        resolve();
+      }
     });
-    pids.push([child.pid!, true]);
-    child.stderr.pipe(log);
-    await new Promise<void>((resolve, reject) => {
-      const t = setTimeout(
-        () => reject(new Error("no ready line in 10 minutes")),
-        600_000,
-      );
-      createInterface({ input: child.stdout }).on("line", (l) => {
-        log.write(l + "\n");
-        if (l.includes("ready")) {
-          clearTimeout(t);
-          resolve();
-        }
-      });
-      child.on("exit", (c) =>
-        reject(
-          new Error(
-            `serve exited ${c} (log: ${join(tmp, "serve.log")}; STRIPE_CHECK_KEEP=1 keeps it)`,
-          ),
+    child.on("exit", (c) =>
+      reject(
+        new Error(
+          `serve exited ${c} (log: ${join(tmp, "serve.log")}; STRIPE_CHECK_KEEP=1 keeps it)`,
         ),
-      );
-    });
-  },
-);
+      ),
+    );
+  });
+});
 
 await must(
   "stripe listen forwarding the account's test-mode events to githost's webhook",
@@ -261,7 +260,7 @@ await must(
         "--events",
         EVENTS.join(","),
         "--forward-to",
-        `${BASE}/api/billing/webhook`,
+        `${BASE}/billing/webhook`,
       ],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
@@ -284,78 +283,49 @@ await must(
   },
 );
 
-async function http(
-  method: string,
-  path: string,
-  { auth, body }: { auth?: string | undefined; body?: unknown } = {},
-) {
-  const res = await fetch(`${BASE}${path}`, {
-    method,
-    headers: {
-      ...(auth !== undefined ? { authorization: auth } : {}),
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : null,
+const person = await must("a person signs up", async (): Promise<Person> => {
+  const signedIn = await claimFirstAdminSession(BASE, CLAIM, LOGIN);
+  const r = await fetch(`${BASE}/api/v3/user`, {
+    headers: { authorization: `Bearer ${signedIn.token}` },
   });
-  const text = await res.text();
-  let json: Reply | null = null;
-  try {
-    json = JSON.parse(text) as Reply;
-  } catch {}
-  return { status: res.status, json, text };
-}
-
-const person = await must("a person signs up", async () => {
-  const r = await http("POST", "/api/users", {
-    auth: `Bearer ${TOKEN}`,
-    body: { login: `check-${Date.now().toString(36)}` },
-  });
-  if (r.status !== 201) throw new Error(`${r.status} ${r.text}`);
-  return { login: r.json!.name, token: r.json!.token, id: r.json!.id };
+  const me = (await r.json()) as { id: number };
+  return { login: LOGIN, id: me.id, ...signedIn };
 });
-const me = `Bearer ${person.token}`;
-const view = async () =>
-  (await http("GET", `/api/billing/accounts/${person.login}`, { auth: me }))
-    .json;
 async function until(
-  pred: (v: Reply) => boolean,
+  pred: (v: View) => boolean,
   what: string,
   ms = 90_000,
-): Promise<Reply> {
+): Promise<View> {
   const t0 = Date.now();
-  let v: Reply | null = null;
+  let v: View | null = null;
   while (Date.now() - t0 < ms) {
-    v = await view();
-    if (v !== null && pred(v)) return v;
+    v = await viewBilling(BASE, person);
+    if (v.status === 200 && pred(v)) return v;
     await sleep(1000);
   }
   throw new Error(
-    `${what}: timed out after ${ms / 1000} s; githost shows ${JSON.stringify(v)} (stripe listen's log: ${join(tmp, "stripe-listen.log")})`,
+    `${what}: timed out after ${ms / 1000} s; githost shows ${JSON.stringify({ ...v, text: undefined })} (stripe listen's log: ${join(tmp, "stripe-listen.log")})`,
   );
 }
 
 const session = await must(
   "githost starts Checkout: Stripe has a subscription-mode session for a new customer, naming the account",
   async () => {
-    const r = await http(
-      "POST",
-      `/api/billing/accounts/${person.login}/checkout`,
-      { auth: me, body: { plan: "paid" } },
-    );
-    if (r.status !== 201) throw new Error(`${r.status} ${r.text}`);
-    const id = /\/(cs_test_[A-Za-z0-9]+)/.exec(r.json!.url)?.[1];
-    if (id === undefined) throw new Error(`no session id in ${r.json!.url}`);
+    const r = await pressBilling(BASE, person, "paid");
+    if (r.status !== 303) throw new Error(`${r.status} ${r.location}`);
+    const id = /\/(cs_test_[A-Za-z0-9]+)/.exec(r.location)?.[1];
+    if (id === undefined) throw new Error(`no session id in ${r.location}`);
     const s = await stripeApi("GET", `/v1/checkout/sessions/${id}`);
     if (
       s.mode !== "subscription" ||
-      s.client_reference_id !== person.login ||
+      s.client_reference_id !== String(person.id) ||
       (s.customer ?? "") === ""
     )
       throw new Error(
         `session ${JSON.stringify({ mode: s.mode, client_reference_id: s.client_reference_id, customer: s.customer })}`,
       );
     cleanups.push(() => stripeApi("DELETE", `/v1/customers/${s.customer}`));
-    return { url: r.json!.url, customer: s.customer };
+    return { url: r.location, customer: s.customer };
   },
 );
 
@@ -368,7 +338,7 @@ await must(
     if (INTERACTIVE) {
       console.log(`\n     Open this and pay:\n     ${session.url}\n`);
       await until(
-        (v) => v.subscription?.status === "active",
+        (v) => v.pays !== null && !v.failing,
         "waiting for your payment",
         15 * 60_000,
       );
@@ -396,21 +366,17 @@ await must(
   "Stripe's signed webhooks move the account to the paid plan",
   async () => {
     const v = await until((v) => v.plan === "paid", "plan paid");
-    console.log(
-      `     plan ${v.plan}, subscription ${v.subscription!.status}, renews ${new Date(v.subscription!.currentPeriodEnd * 1000).toISOString().slice(0, 10)}`,
-    );
+    console.log(`     plan ${v.plan}, renews ${v.renews ?? "(no date)"}`);
   },
 );
 
 await must("the customer portal opens for the account's customer", async () => {
-  const r = await http("POST", `/api/billing/accounts/${person.login}/portal`, {
-    auth: me,
-  });
-  if (r.status !== 201)
+  const r = await pressBilling(BASE, person, null);
+  if (!r.location.startsWith("https://billing.stripe.com/"))
     throw new Error(
-      `${r.status} ${r.text} (save the portal's default configuration once: Dashboard → Settings → Billing → Customer portal, test mode)`,
+      `${r.status} ${r.location} (save the portal's default configuration once: Dashboard → Settings → Billing → Customer portal, test mode)`,
     );
-  console.log(`     ${r.json!.url}`);
+  console.log(`     ${r.location}`);
 });
 
 await must(
@@ -425,11 +391,10 @@ await must(
     }
     await stripeApi("DELETE", `/v1/subscriptions/${sub_id}`);
     const v = await until(
-      (v) => v.plan === "free" && v.subscription?.status === "canceled",
+      (v) => v.plan === "free" && v.ended === "canceled",
       "plan free",
     );
-    if (v.hasCustomer !== true)
-      throw new Error("the customer record went away");
+    if (!v.hasCustomer) throw new Error("the customer record went away");
   },
 );
 

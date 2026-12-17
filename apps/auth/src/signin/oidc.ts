@@ -59,12 +59,30 @@ const field = (value: unknown, key: string): unknown =>
 const text = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
 
+/**
+ * Ask the provider, its whole answer read within the timeout. One that can't be reached, or stalls,
+ * is the provider's failure (the sign-in page says so), never this Worker's 500.
+ */
+async function ask(
+  url: string,
+  init: RequestInit | undefined,
+): Promise<{ readonly response: Response; readonly body: string }> {
+  try {
+    const response = await fetch(url, {
+      ...init,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    return { response, body: await response.text() };
+  } catch (error) {
+    throw new SignInError(
+      "provider",
+      new URL(url).host + " couldn't be reached: " + String(error),
+    );
+  }
+}
+
 async function getJson(url: string, init?: RequestInit): Promise<unknown> {
-  const response = await fetch(url, {
-    ...init,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  const body = await response.text();
+  const { response, body } = await ask(url, init);
   if (!response.ok)
     throw new SignInError(
       "provider",
@@ -381,7 +399,7 @@ async function exchange(
   provider: Provider,
   params: CallbackParams,
 ): Promise<unknown> {
-  const response = await fetch(url, {
+  const { response, body } = await ask(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -395,11 +413,10 @@ async function exchange(
       client_secret: provider.clientSecret,
       code_verifier: params.verifier,
     }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   let value: unknown = null;
   try {
-    value = await response.json<unknown>();
+    value = JSON.parse(body);
   } catch {
     // not JSON: refused below
   }

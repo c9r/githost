@@ -1,6 +1,7 @@
 // Framed bodies (packs.ts, engine.ts): a 4-byte big-endian length, that many bytes of JSON, then
 // the payload untouched. Reading takes the head with a BYOB reader, exactly, and pipes the
 // rest of the same stream on as the payload, natively, never through JS.
+import { sliced } from "@githost/lib/sliced";
 import type {
   ReadableStream,
   ReadableStreamBYOBReader,
@@ -58,7 +59,12 @@ async function readFrame(
  * of it and never ended it, so every push hung. A failure upstream errors the payload.
  */
 function restOf(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
-  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>());
+  // In 1 MiB slices (@githost/lib/sliced): the body arrives in pieces of about 4 KiB, and every
+  // later JS step (the push's stall watch) would pay once a piece.
+  const slices = sliced(body);
+  return slices === body
+    ? body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>())
+    : slices;
 }
 
 /** `n` bytes from `reader`, or 400 when the body ends first. */

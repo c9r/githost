@@ -16,8 +16,8 @@ const read = [anonymous, principal, job, service(FRONTS, "collab")];
  * decision tools), as POST /commits takes. can() checks the caller either way.
  */
 const write = [principal, service(FRONTS, "collab")];
-/** can() 1, the caller's login ≤ 1, the engine's blobs ≤ 1, commitFiles ≤ 9 (record-writes.ts). */
-const WRITE_SUBREQUESTS = 12;
+/** can() 1 or 2 (one who can't push is asked about again, as an issue's writer), the caller's login ≤ 1, the engine's blobs ≤ 1, commitFiles ≤ 11 but for its login (record-writes.ts). */
+const WRITE_SUBREQUESTS = 15;
 
 const RECORD_ROUTES: readonly Route[] = [
   {
@@ -28,6 +28,24 @@ const RECORD_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The repository's record (contents:read): the root's page, or ?project=<path>'s: its status document, plan, sub-projects (most recently active first, ≤100), notes, for-you lines, and (the root) branches and activity. `pending` until the first pass. Record.Summary.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/transcripts",
+    accepts: [service(["auth"], "session")],
+    subrequests: 0,
+    summary:
+      "How sessions with a goal here keep their transcripts (`transcripts:`, `transcripts_days:` in .githost/config, as the last pass read it): {days, error}: 0 for none, null for the default, and why the config didn't parse, if it didn't. auth asks as it starts a session. Record.Transcripts.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/guide",
+    accepts: [service(["auth"], "session")],
+    subrequests: 3,
+    summary:
+      "?role=: the guide a session in that role runs with, as the caller it acts for may read it (contents:read, 1): the role's file, githost's own section, then CLAUDE.md with its imports, at the default branch's tip (the engine's blobs ≤ 2). 422 no-role when there's no such file. Record.Guide.",
   },
   {
     aspect: "record",
@@ -53,9 +71,9 @@ const RECORD_ROUTES: readonly Route[] = [
     path: "/record/projects",
     // The fronts' writes (api's POST …/projects, the web's New project) on the caller's seal.
     accepts: [principal, job, service(FRONTS, "collab")],
-    subrequests: 9,
+    subrequests: 13,
     summary:
-      "{name, parent?}: a new project, <parent>/<slug(name)>/<status file> holding \"# <name>\", one commit by the caller on the default branch's tip (commits-ops.ts commitFiles: contents:write there, path grants, the plan). 201 Record.ProjectMade; 409 no commits yet, or a status file already there; 422 the name, the parent, or status files turned off. can() 1, then commitFiles' own ≤8.",
+      "{name, parent?}: a new project, <parent>/<slug(name)>/<status file> holding \"# <name>\", one commit by the caller on the default branch's tip (commits-ops.ts commitFiles: contents:write there, path grants, the plan). 201 Record.ProjectMade; 409 no commits yet, or a status file already there; 422 the name, the parent, or status files turned off. can() 1, then commitFiles' own ≤12.",
   },
   {
     aspect: "record",
@@ -87,6 +105,15 @@ const RECORD_ROUTES: readonly Route[] = [
   {
     aspect: "record",
     method: "GET",
+    path: "/record/counts",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "What a project's issues' front matter holds, counted (contents:read), ?project=<path>: {project, issues, keys: [{key, count, types, values: [{value, count}] ≤50, values_complete}] ≤50, keys_complete, issues_complete, pending}, from the issue index's first 2,000 issue files by path (main's readValueCounts). 404 for no such project, or issues turned off. can() 1, then one local read.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
     path: "/record/similar",
     accepts: read,
     subrequests: 1,
@@ -100,7 +127,16 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: WRITE_SUBREQUESTS,
     summary:
-      "Open an issue file (contents:write), {project, title, body?, state?, assignees?, labels?}: one commit writing <project>/<issues>/<slug>.md, a free name (-2, -3 …). In the index at once. 201 with Record.Written (its number).",
+      "Open an issue file (contents:write), {project, title, body?, state?, assignees?, labels?}: one commit writing <project>/<issues>/<slug>.md, a free name (-2, -3 …). In the index at once. 201 with Record.Written (its number). Or {project, issues: [{title, body?, state?, parent?, assignees?, labels?}]}, 1 to 20 (the gateway's POST /conversations with issues[]): each named apart from the others, all in one commit, the same calls as one. 201 with Record.IssuesWritten; 422 past 20.",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/decisions",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Ask for a decision, {path, title, question, options (2 to 20), recommend?, for?, means?, message?}: one commit adding the decision file, written whole by githost (record-ask.ts). By one who may push it, or for anyone with a role here and issues: write, in a repository with a .githost/ directory, at a project's decisions folder. 201 with Record.Asked; 409 where a file is there already; 422 what isn't a question.",
   },
   {
     aspect: "record",
@@ -145,7 +181,16 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: WRITE_SUBREQUESTS,
     summary:
-      "Rename a board column (contents:write), ?project=<path>, {from, to}: one commit writing the schema file and moving the issue files in it that the schema governs (at most 50, within the board's read: past that, 422, git's to do). Record.ColumnsWritten.",
+      "Edit a board column (contents:write), ?project=<path>, {from, to?, color?, description? (≤200), limit? (1 to 10,000)}, null clearing a detail: one commit writing the schema file (its x-githost.columns look) and, for a rename, moving the issue files in it that the schema governs (at most 50, within the board's read: past that, 422, git's to do). Record.ColumnsWritten.",
+  },
+  {
+    aspect: "record",
+    method: "DELETE",
+    path: "/record/board/columns",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Delete a board column (contents:write), ?project=<path>&value=<column>: one commit writing the schema file without it and its look. 404 no such column; 422 the last (closed) column, or any issue file in it on any branch. Record.ColumnsWritten.",
   },
   {
     aspect: "record",
@@ -164,6 +209,15 @@ const RECORD_ROUTES: readonly Route[] = [
     subrequests: WRITE_SUBREQUESTS,
     summary:
       "Edit an issue or comment file (contents:write), {path, base: <blob read>, state?, assignees?, labels? (null removes), body?}: an issue's front matter in place (state under its schema's key), every other line as it was; a comment's body only (422 for anything else, or an empty body). 409 when it changed since `base`. Record.Written.",
+  },
+  {
+    aspect: "record",
+    method: "PATCH",
+    path: "/record/cards",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Move a card on its board, in one commit on the branch its file is on: {said, cards: [{path, column?, rank?, start?, due?, assignees?}]}, the card first and then any renumbered to make room (1 to 50, all on one branch); each value set under its issue's schema's key, null removing it, and nothing else of the file. By one who may push there, or by githost for someone with triage here, a protected branch or not; 403 on a locked one, 409 when a file changed meanwhile. Record.Written.",
   },
   {
     aspect: "record",

@@ -5,56 +5,84 @@
  * reaches first). Its forms post back here: a comment, a close or a reopen, a comment's edit or
  * delete, or a checklist line made an issue, each a commit by the caller through repo's record.
  *
- * Reads: the repository (2), the file's conversation from repo's record (1), the people it names
- * (1), its comments' bodies as HTML (at most 3), and the file rendered (1). At most 8.
- * A post: the people a comment names (1), the conversation (1, a close or reopen, for its schema),
+ * The address leaves out the root's issues/ folder (@githost/lib/record-page): issues/csv/quoting.md is
+ * /issues/csv/quoting.md, and a root file one segment deep reaches [n].astro, which hands it here as
+ * /issues/issues/<name>.md. So the file is the likelier of two paths, and the other is read only when
+ * that one isn't there (1 more read).
+ * Reads: the repository (2), the file's conversation from repo's record (1), who has worked
+ * here (1), the people it names (1), its comments' bodies as HTML (at most 3), and the file
+ * rendered (1). At most 9.
+ * A post: which file it is (1), the people a comment names (1), the conversation (1, a close or reopen, for its schema),
  * and at most two writes (a comment, then the close or reopen), made only once both are checked.
  * Each write carries the blob the page showed, so a change made since is refused (409), never
  * overwritten: the page is drawn again as it is now, with what was typed kept in the reply box.
  */
 import * as RecordClient from "@githost/repo/record-client";
-import type * as Issues from "@githost/repo/issues";
 import { HttpError } from "@githost/lib/http-error";
 import { candidates } from "@githost/rest/bodies";
 import Layout from "../../../../layouts/Layout.astro";
 import IssueFile from "../../../../components/record/IssueFile.astro";
 import { ApiError } from "../../../../lib/api";
 import { after, failure } from "../../../../lib/collab-forms";
-import { repoParam } from "../../../../lib/format";
+import { issuePath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
-import { reachChoices } from "../../../../lib/reach";
 import { issueFilePath } from "../../../../lib/record";
-import { accountIds, bodies, onRepo, people } from "../../../../lib/repo/collab";
-import { issueFileOf, issueFilePeople } from "../../../../lib/repo/issue-file";
+import { issuePathsFor } from "@githost/lib/record-page";
+import { accountIds, bodies, onRepo, peopleAndNames } from "../../../../lib/repo/collab";
+import { issueFileNames, issueFileOf, issueFilePeople } from "../../../../lib/repo/issue-file";
+import { projectPeople } from "../../../../lib/repo/record-summary";
 import { repoPage } from "../../../../lib/repo/page";
 
 const name = repoParam(Astro.params);
-const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
-if (!path.endsWith(".md")) return Astro.rewrite("/404");
+const slug = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
+if (!slug.endsWith(".md")) return Astro.rewrite("/404");
+const [likely, other] = issuePathsFor(slug);
+let path = likely;
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
 const s = Astro.locals.services;
 const code = await s.code();
-const here = issueFilePath(name, path);
+// Where the page is: its number, as a numbered issue's (/issues/12, which [n].astro answers by
+// drawing this page), once the index has given it one; else its path. A form posts to the path.
+let here = issueFilePath(name, path);
+const byNumber = Astro.locals.issueByNumber === true;
 const place = { repoId: found.repoId, full: name };
 // Record writes commit on the default branch.
 const branch = (repo.defaultBranch ?? "refs/heads/main").replace(/^refs\/heads\//, "");
-const readConversation = () => onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, path));
+const readAt = (at: string) => onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, at));
+// The first read finds which file this is; a page drawn without a post uses it as the conversation.
+const first = readAt(likely).catch((e: unknown) => {
+  if (!(e instanceof HttpError && e.status === 404)) throw e;
+  path = other;
+  return readAt(other);
+});
+// Reported where it's used (the page's load, or the write it leaves at `likely`), not here.
+first.catch(() => undefined);
+let firstUnused = Astro.request.method !== "POST";
+const readConversation = () => {
+  if (!firstUnused) return readAt(path);
+  firstUnused = false;
+  return first;
+};
 
-// A write refused because the issue changed: the page drawn again, as it is now, with what was typed
-// kept in the reply box, so nothing is lost and posting again isn't a guess.
+// A refused write: the page drawn again, as it is now, with why, and with what was typed kept in the
+// reply box, so nothing is lost and posting again isn't a guess.
 const kept: { failed: string | null; text: string } = { failed: null, text: "" };
 const changed = "This issue changed since you opened it. Reload, and your words are below.";
 const isConflict = (e: unknown): boolean => (e instanceof HttpError || e instanceof ApiError) && e.status === 409;
 
 if (Astro.request.method === "POST") {
+  // A write names the file, so find it first; one that can't be found is refused by the write.
+  const numbered = (await first.catch(() => null))?.file.number ?? null;
+  if (numbered !== null) here = issuePath(name, numbered);
   const form = await Astro.request.formData().catch(() => null);
   const field = (key: string): string => {
     const v = form?.get(key);
     return typeof v === "string" ? v : "";
   };
-  const text = field("markdown").trim();
+  // The page's composer is the numbered issue's (Composer.astro): its comment is `body`; an edit's is `markdown`.
+  const text = (field("markdown") || field("body")).trim();
   const act = field("action");
   const shown = field("base");
   // The blob a write is based on: the one the page showed.
@@ -107,13 +135,12 @@ if (Astro.request.method === "POST") {
     if (text !== "") {
       const logins = candidates(text, name).logins;
       const ids = logins.length === 0 ? new Map<string, number>() : await accountIds(s, logins);
-      const reach = Object.fromEntries(
-        Object.entries(reachChoices(form)).flatMap(([login, choice]): [string, Issues.ReachChoice][] => {
-          const id = ids.get(login.toLowerCase());
-          return id === undefined ? [] : [[String(id), choice]];
-        }),
-      );
-      await onRepo(s, "repo record comment", (a) => RecordClient.commentOnFile(a, found.repoId, { issue: path, body: text, mentions: [...ids.values()], reach }));
+      try {
+        await onRepo(s, "repo record comment", (a) => RecordClient.commentOnFile(a, found.repoId, { issue: path, body: text, mentions: [...ids.values()] }));
+      } catch (e) {
+        // A comment is a file of its own, so even a conflict isn't this issue's: the branch was busy, or is gone.
+        return refuse(failure(e));
+      }
     }
     if (state === undefined || base === undefined || to === undefined) return back({ done: "Commented." });
     const write = to;
@@ -131,25 +158,31 @@ if (Astro.request.method === "POST") {
     const out = await run();
     if (out !== null) return out;
   } catch (e) {
-    if (!isConflict(e)) return back({ failed: failure(e) });
-    refuse(changed);
+    refuse(isConflict(e) ? changed : failure(e));
   }
 }
 
 const data = await load(Astro, async () => {
-  const c = await readConversation();
-  const [who, html, doc] = await Promise.all([
-    people(s, issueFilePeople(c)),
+  // Who has worked in the projects here, as the board reads it: whose agent a bare assignee is.
+  const [c, worked] = await Promise.all([
+    readConversation(),
+    onRepo(s, "repo projects", (a) => RecordClient.listProjects(a, found.repoId, "", null)).then((l) => projectPeople(l), () => []),
+  ]);
+  const [{ who, named }, html, doc] = await Promise.all([
+    peopleAndNames(s, [...issueFilePeople(c), ...worked], issueFileNames(c), name.split("/")[0] ?? ""),
     bodies(s, place, c.comments.map((x) => x.body)),
     // The file rendered from the branch it's read on.
     code.readme(name, { ref: (c.file.branch ?? branch).replace(/^refs\/heads\//, ""), path }).catch(() => null),
   ]);
-  return { conv: issueFileOf(c, who, html), doc, oids: new Map([c.file, ...c.comments].map((f): [string, string | null] => [f.path, f.oid])) };
+  return { conv: issueFileOf(c, who, html), named, doc, oids: new Map([c.file, ...c.comments].map((f): [string, string | null] => [f.path, f.oid])) };
 });
 if (data instanceof Response) return data;
 // A file that isn't an issue file has no issue page.
 if (data.conv === null) return Astro.rewrite("/404");
+// An issue's address is its number, whichever kind it is: its path, linked or typed, comes here.
+const numbered = data.conv.subject.number;
+if (numbered !== null && Astro.request.method !== "POST" && !byNumber) return Astro.redirect(issuePath(name, numbered) + Astro.url.search, 301);
 ---
 <Layout title={`${data.conv.subject.title} · ${repo.name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
-  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} oids={data.oids} note={kept.failed === null ? flash(Astro.url) : { kind: "bad", text: kept.failed }} draft={kept.text} />
+  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} postTo={issueFilePath(name, path)} oids={data.oids} named={data.named} note={kept.failed === null ? flash(Astro.url) : { kind: "bad", text: kept.failed }} draft={kept.text} />
 </Layout>

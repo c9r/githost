@@ -325,6 +325,31 @@ export const events = (): IssueEvent[] => [
   }),
   ev(6, rhea, "milestoned", { milestone: { number: 1, title: "v1.1" } }),
   ev(7, rhea, "closed", { state_reason: "not_planned" }),
+  {
+    ...ev(8, rhea, "auto_merge_disabled", {
+      stopped: { agent: builder, by: "rhea" },
+    }),
+    actor: null,
+  },
+  {
+    ...ev(9, rhea, "removed_from_merge_queue", {
+      reason: "MANUAL",
+      stopped: { agent: builder, by: null },
+    }),
+    actor: null,
+  },
+  // An owner's merge past the rule: a required check failing and the merge queue skipped.
+  ev(10, rhea, "merged", {
+    commit_id: sha("4e1f"),
+    bypass: {
+      pattern: "main",
+      skipped: [
+        { rule: "required_status_checks", reason: "checks failing" },
+        { rule: "merge_queue", reason: "merge queue required" },
+      ],
+      checks: [{ context: "test", state: "failure" }],
+    },
+  }),
 ];
 
 /** A repository's people (PeopleSheet): every source, an agent limited to its refs, a role from two sources. */

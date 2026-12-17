@@ -7,6 +7,8 @@
 // snake_case included, because crates/runner speaks it and changing it is runner-server's call.
 // githost's own side (the row, enqueue, the session view, the moves) is keyed by account ids.
 
+import type { AgentImage } from "@githost/lib/agent-image";
+import type { AgentSize } from "@githost/lib/agent-size";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 
 /** The address of a RunnerQueue: its runner's id. */
@@ -14,7 +16,11 @@ interface RunnerQueueRef {
   readonly runnerId: string;
 }
 
-const RUNNER_KINDS = ["local"] as const;
+/**
+ * What a runner is: a computer somebody registered (`local`), or a container githost starts for one
+ * agent when a job waits (`container`; program projects/runner/notebooks/hosted.md).
+ */
+const RUNNER_KINDS = ["local", "container"] as const;
 type RunnerKind = (typeof RUNNER_KINDS)[number];
 
 /** Most sessions a runner runs at once. */
@@ -31,10 +37,20 @@ interface RunnerQueueDef extends RunnerQueueRef {
 }
 
 interface RunnerQueueVal extends RunnerQueueDef {
+  /** The one agent a `container` runner runs; null for a registered computer. */
+  readonly agentId: number | null;
   readonly createdAt: number;
   readonly revokedAt: number | null;
   readonly seenAt: number | null;
+  /** When it last asked for work, ms; null if it never has. */
+  readonly askedAt: number | null;
   readonly diskFree: number | null;
+  /** Whether it can keep a budget, as it last reported; null until it has. */
+  readonly budgets: boolean | null;
+  /** A container's size, as the last start that chose one asked; null for the engine's default. */
+  readonly size: AgentSize | null;
+  /** A container's image, as the last start that chose one asked; null for the engine's default. */
+  readonly image: AgentImage | null;
 }
 
 function runnerQueueObjectName(ref: RunnerQueueRef): string {
@@ -51,26 +67,52 @@ const JOB_KINDS = [
 ] as const;
 type JobKind = (typeof JOB_KINDS)[number];
 
-/** A goal: an issue (a number in a repository) or an issue file (a path in one). */
+/** A goal: an issue (a number in a repository), an issue file (a path in one), or words alone; either of the first two may carry words too. */
 type Goal =
-  | { readonly repo: string; readonly number: number }
-  | { readonly repo: string; readonly path: string };
+  | {
+      readonly repo: string;
+      readonly number: number;
+      readonly text?: string | undefined;
+    }
+  | {
+      readonly repo: string;
+      readonly path: string;
+      readonly text?: string | undefined;
+    }
+  | { readonly text: string };
 
-/** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. */
+/** The agent a job is for, as the runner needs it: its login names its folder, and name and email are its git identity. With a budget, it runs only where githost's plugin can keep it. */
 interface JobAgent {
   readonly login: string;
   readonly name: string;
   readonly email: string;
+  readonly budget: boolean;
 }
 
 /** One repository's work at a session's end, as the runner kept it (or couldn't). */
 interface KeptWork {
   readonly repo: string;
+  /** The repository on githost, `owner/name`: from the URL the runner pushed to. */
+  readonly repository?: string | undefined;
   readonly ref?: string | undefined;
   readonly sha?: string | undefined;
   readonly result?: "nothing" | "skipped" | "failed" | undefined;
   readonly notes?: readonly string[] | undefined;
 }
+
+/**
+ * What a role's program gives its agents beyond githost's own: `.githost/settings.json` (Claude Code
+ * settings) and `.githost/mcp.json`'s `mcpServers`, read with its guide at the same commit. The
+ * runner lays them under its own (crates/githostd/src/kit.rs). Never a secret: they're files in a
+ * repository.
+ */
+interface JobKit {
+  readonly settings?: { readonly [key: string]: unknown } | undefined;
+  readonly mcpServers?: { readonly [name: string]: unknown } | undefined;
+}
+
+/** A kit's most bytes, as JSON: a program's settings and servers are a few lines each. */
+const MAX_KIT = 32 * 1024;
 
 /** A job as the runner takes it (the runner's wire). */
 interface Job {
@@ -89,6 +131,10 @@ interface Job {
   /** Whose act queued it; none for a wake a delivery asked for. */
   readonly by?: string | undefined;
   readonly transcripts?: false | undefined;
+  /** A wake's: how its container stopped in the middle of its work, in words (boot/cut-ops.ts). */
+  readonly cut?: string | undefined;
+  /** A start's, renew's or resume's in a role whose program gives one. */
+  readonly kit?: JobKit | undefined;
   readonly lease_until: number;
 }
 
@@ -101,17 +147,34 @@ interface EnqueueBody {
   readonly agentId: number;
   /** The agent's owner: checked against the runner row's owner. */
   readonly ownerId: number;
+  /**
+   * For a `container` runner, which nobody registers: what its queue is made from when this is its
+   * first job. It's the agent's alone. Once the queue exists only its `size` and `image` are taken, and only from auth.
+   */
+  readonly container?: ContainerDef | undefined;
+}
+
+/** A `container` runner's own part of its row; the rest is the job's agent and owner. */
+interface ContainerDef extends RunnerQueueRef {
+  readonly ownerType: "User" | "Organization";
+  readonly name: string;
+  /** The size its start asked for, kept from then on; absent keeps what it has. */
+  readonly size?: AgentSize | undefined;
+  /** The image its start asked for, kept from then on; absent keeps what it has. */
+  readonly image?: AgentImage | undefined;
 }
 
 type EnqueueRefusal =
   | "revoked"
   | "wrong-owner"
+  | "wrong-agent"
   | "jobs-full"
   | "sessions-full"
   | "busy"
   | "no-session"
   | "session-exists"
-  | "ended";
+  | "ended"
+  | "no-plugin";
 
 /** 201 `{ jobId }`; a refusal is 409 with its type. */
 interface EnqueueAnswer {
@@ -180,6 +243,13 @@ interface AckAnswer {
 /** `PUT /sessions/:id/state`. */
 interface StateBody {
   readonly state: "running" | "asleep";
+  /** Asleep because its last turn failed for good, and how. Absent: it finished what it was doing. */
+  readonly why?: string | undefined;
+  /**
+   * Asleep, with no why, because its turn met its owner's Claude limit: when that resets (ms, the
+   * limit's resetsAt). The agent isn't woken before it, and is woken then.
+   */
+  readonly until?: number | undefined;
 }
 
 /** `GET /sessions/:id/agent`: the agent whose session it is (ended ones too, while kept). */
@@ -201,6 +271,32 @@ interface Report {
     readonly bytes: number;
   }[];
   readonly disk_free?: number | undefined;
+  /** It has githost's plugin, which counts what an agent spends and stops it at its budget. */
+  readonly budgets: boolean;
+}
+
+/**
+ * `POST /ended`: the container is gone, from the engine alone. Apart from the report, which code in the
+ * container can send: a `cut` starts the container again.
+ */
+interface EndedBody {
+  /** Nobody asked it to end: how it did. What was running was cut off. */
+  readonly cut?: string | undefined;
+  /**
+   * When the container started and ended, in ms: its minutes, charged once to its owner's minutes
+   * (CI's), keyed by its start. Absent from an engine that doesn't say: nothing is charged.
+   */
+  readonly ran?: Ran | undefined;
+}
+
+/**
+ * A stretch of a container's run, in ms: it started at `start`, and this charges `from` to `to`.
+ * Charged each hour while it runs (POST /ran) and the rest as it ends (POST /ended).
+ */
+interface Ran {
+  readonly start: number;
+  readonly from: number;
+  readonly to: number;
 }
 
 /** Most sessions and folders one report may carry (413 past it). */
@@ -222,8 +318,12 @@ interface ViewAnswer {
     readonly at: number;
   }[];
   readonly jobs: readonly StoredJob[];
+  /** Jobs queued or leased, not done: with none, and no session up, the runner has nothing to do. */
+  readonly openJobs: number;
   /** Done jobs at or before this (ms) may be gone. */
   readonly jobsPrunedBefore: number | null;
+  /** When the runner last asked for work (ms); null if it never has. */
+  readonly askedAt: number | null;
 }
 
 interface CapacityBody {
@@ -232,23 +332,6 @@ interface CapacityBody {
 
 /** A frame on `GET /channel`'s WebSocket: there's something to take. */
 type ChannelFrame = { readonly kind: "ready"; readonly queued: number };
-
-/**
- * The outbox's message on `githost-session-moved`, consumed in auth: a session moved. `seq`
- * increases per session; Account applies a move only past the last seq it applied.
- */
-interface SessionMovedMessage {
-  readonly kind: "session/moved";
-  readonly agentId: number;
-  readonly session: string;
-  readonly runner: string;
-  readonly seq: number;
-  readonly state: SessionState;
-  readonly why: string | null;
-  readonly nativeId: string | null;
-  readonly workdir: string | null;
-  readonly kept: readonly KeptWork[] | null;
-}
 
 /** What a client needs to call a RunnerQueue (backend-client): the namespace, and the caller's seal (the owner's, the runner's, or a service's for this call). */
 interface RunnerQueueDomainAccess {
@@ -266,9 +349,11 @@ export type {
   JobKind,
   Goal,
   JobAgent,
+  JobKit,
   KeptWork,
   Job,
   JobSpec,
+  ContainerDef,
   EnqueueBody,
   EnqueueRefusal,
   EnqueueAnswer,
@@ -280,16 +365,18 @@ export type {
   AckAnswer,
   StateBody,
   SessionAgentAnswer,
+  EndedBody,
+  Ran,
   Report,
   ReportAnswer,
   ViewAnswer,
   CapacityBody,
   ChannelFrame,
-  SessionMovedMessage,
 };
 export {
   JOB_KINDS,
   MAX_CAPACITY,
+  MAX_KIT,
   REPORT_MAX_FOLDERS,
   REPORT_MAX_SESSIONS,
   RUNNER_KINDS,

@@ -1,0 +1,101 @@
+---
+/**
+ * Writing to an agent (program#379): the agent page's box, which is its stream's note box, and the
+ * Inbox's New message. Before anything is sent it says who else reads it: whatever a person sends an
+ * agent lands in its stream, which its owner and the people and agents above it read. The form
+ * posts `action=message` and `text` (and `to`, where the box names no one), back to `action`.
+ * Without JavaScript the button sends; with it, ⌘ or Ctrl + Enter does too.
+ *
+ * @example <NoteBox to="ines/builder-7" short="builder-7" action="/agents/ines/builder-7" />
+ */
+import Button from "../Button.astro";
+interface Props {
+  /** The agent it goes to, `owner/name`; null when the person names one in the box. */
+  to: string | null;
+  /** How the agent goes by in sentences. */
+  short?: string | undefined;
+  action: string;
+  /** What was typed, shown again after a refusal. */
+  draft?: string;
+  /** The `to` typed, shown again after a refusal. */
+  named?: string;
+  /** The heading's level: the agent page's sections are h2. */
+  level?: 2 | 3;
+}
+const { to, short, action, draft = "", named = "", level = 2 } = Astro.props;
+const H = `h${level}` as "h2" | "h3";
+const id = to === null ? "note-new" : "note-to";
+const whom = short ?? "it";
+---
+<section class="note-box" aria-labelledby={`${id}-h`}>
+  <H id={`${id}-h`} class="note-box-h">{to === null ? "New message to an agent" : `Message ${whom}`}</H>
+  <form method="post" action={action} class="note-box-form">
+    {to === null && (
+      <div class="field">
+        <label for={`${id}-to`}>To</label>
+        <input id={`${id}-to`} name="to" type="text" required value={named} placeholder="owner/agent" autocomplete="off" spellcheck="false" aria-describedby={`${id}-to-hint`} />
+        <span class="hint" id={`${id}-to-hint`}>An agent's full name, as ines/builder-7.</span>
+      </div>
+    )}
+    <div class="field">
+      <label for={`${id}-text`} class:list={{ "sr-only": to !== null }}>{to === null ? "Message" : `Your message to ${whom}`}</label>
+      <textarea id={`${id}-text`} name="text" rows={to === null ? 4 : 2} required maxlength="16384" placeholder={to === null ? undefined : `Write to ${whom}…`} aria-describedby={`${id}-who`} data-note>{draft}</textarea>
+      {/* One short line: who else reads it. How to send fast only where there's a keyboard. */}
+      <span class="hint" id={`${id}-who`}>
+        {to === null ? "The agent's" : "Its"} owner, and the people and agents above it, can read this too.<span class="note-keys"> ⌘ or Ctrl + Enter sends.</span>
+      </span>
+    </div>
+    <div class="note-box-actions">
+      <Button type="submit" name="action" value="message" variant="primary">Send</Button>
+    </div>
+  </form>
+</section>
+<script>
+  // ⌘ or Ctrl + Enter sends, as in a chat; without JavaScript, the button does.
+  for (const ta of document.querySelectorAll<HTMLTextAreaElement>("textarea[data-note]")) {
+    ta.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
+      e.preventDefault();
+      ta.form?.requestSubmit(ta.form.querySelector<HTMLButtonElement>('button[value="message"]'));
+    });
+  }
+</script>
+<style>
+  .note-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--card-pad) var(--card-pad);
+    border: 1px solid var(--border-surface);
+    border-radius: var(--radius-container);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
+  }
+  .note-box-h {
+    margin: 0;
+    font-size: var(--text-md);
+    font-weight: var(--fw-semibold);
+  }
+  .note-box-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin: 0;
+  }
+  /* Above its stream, the box stays two rows tall until it's written in, so the stream starts on
+     the first screen of a phone. */
+  .note-box textarea[rows="2"] { min-height: 0; transition: min-height 0.15s ease; }
+  .note-box textarea[rows="2"]:focus,
+  .note-box textarea[rows="2"]:not(:placeholder-shown) { min-height: 7.5rem; }
+  @media (prefers-reduced-motion: reduce) {
+    .note-box textarea[rows="2"] { transition: none; }
+  }
+  .note-keys { display: none; }
+  @media (hover: hover) and (pointer: fine) {
+    .note-keys { display: inline; }
+  }
+  .note-box-actions {
+    display: flex;
+    justify-content: flex-end;
+  }
+</style>

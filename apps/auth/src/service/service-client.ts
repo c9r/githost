@@ -6,6 +6,7 @@ import * as Client from "../client.ts";
 import { query, segment } from "../client.ts";
 import type * as Credential from "../credential/credential.ts";
 import type * as Service from "./service.ts";
+import type * as Rate from "@githost/lib/ratelimit";
 
 /** `POST /service/credentials/verify`: a raw credential (a token, a session cookie's token, an OAuth bearer) to a principal seal for `aud`: the front's one call for who is asking. */
 async function verifyCredential(
@@ -19,6 +20,23 @@ async function verifyCredential(
     { json: body },
   );
   return response.json<Credential.Verified>();
+}
+
+/**
+ * `POST /service/rate/charge`: charge a request served on a cached seal to its account (git's,
+ * which holds no Account binding); the rate state. 401 once the credential no longer stands.
+ */
+async function chargeSeal(
+  access: Client.ServiceAccess,
+  body: { readonly meter: Rate.Meter; readonly credential: string },
+): Promise<Rate.State> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/rate/charge",
+    { json: body },
+  );
+  return response.json<Rate.State>();
 }
 
 /** `POST /service/acceptance/agents`: the acceptance interface's new agent and its token. */
@@ -64,7 +82,7 @@ async function getSignInSettings(
 /** `PUT /service/signin/settings`: set the join policy: administrators. */
 async function setSignInPolicy(
   access: Client.ServiceAccess,
-  body: Service.SignInPolicy,
+  body: Service.SignInPolicyChange,
 ): Promise<Service.SignInPolicy> {
   const response = await Client.callService(
     access,
@@ -151,6 +169,24 @@ async function checkSiteAdmin(access: Client.ServiceAccess): Promise<void> {
   await Client.callService(access, "GET", "/service/site-admin", null);
 }
 
+/**
+ * `POST /service/signin/accounts/:login/identities`: a person's identity restored from a backup:
+ * administrators.
+ */
+async function restoreIdentity(
+  access: Client.ServiceAccess,
+  login: string,
+  body: Service.IdentityRestoreBody,
+): Promise<Service.IdentityRestored> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/signin/accounts/" + segment(login) + "/identities",
+    { json: body },
+  );
+  return response.json<Service.IdentityRestored>();
+}
+
 /** `GET /service/signin/identities`: the signed-in person's linked identities. */
 async function listIdentities(
   access: Client.ServiceAccess,
@@ -159,6 +195,20 @@ async function listIdentities(
     access,
     "GET",
     "/service/signin/identities",
+    null,
+  );
+  return response.json<Service.IdentityList>();
+}
+
+/** `GET /service/signin/accounts/:login/identities`: a person's identities: administrators. */
+async function listIdentitiesOf(
+  access: Client.ServiceAccess,
+  login: string,
+): Promise<Service.IdentityList> {
+  const response = await Client.callService(
+    access,
+    "GET",
+    "/service/signin/accounts/" + segment(login) + "/identities",
     null,
   );
   return response.json<Service.IdentityList>();
@@ -247,6 +297,7 @@ async function disconnect(
 }
 
 export {
+  chargeSeal,
   createAcceptanceAgent,
   verifyCredential,
   getSignInInfo,
@@ -259,7 +310,9 @@ export {
   deleteSignInLink,
   checkSiteAdmin,
   listIdentities,
+  listIdentitiesOf,
   unlinkIdentity,
+  restoreIdentity,
   registerAccount,
   getOAuthRequest,
   consentOAuth,

@@ -1,18 +1,27 @@
 // The pack aspect's tables (migrations/packs): packs, pack_garbage, receives, pack_work, pack_jobs,
-// and reclaim's pack_live and pack_job_roots. Every write here runs inside the caller's transactionSync (a commit, an expiry, a
-// swap), never on its own.
+// reclaim's pack_live and pack_job_roots. Every write here runs inside the caller's transactionSync (a
+// commit, an expiry, a swap), never on its own.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Job } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ExportSql from "../export/export-sql.ts";
+import type * as Repo from "../repo/repo.ts";
 import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
 import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
 import migration0004 from "../../migrations/packs/0004-reclaim.sql";
 import migration0005 from "../../migrations/packs/0005-receive-reserved.sql";
 import migration0006 from "../../migrations/packs/0006-receive-listed.sql";
+import migration0007 from "../../migrations/packs/0007-stray.sql";
+import migration0008 from "../../migrations/packs/0008-hidden.sql";
+import migration0009 from "../../migrations/packs/0009-commit-removals.sql";
+import migration0010 from "../../migrations/packs/0010-covers.sql";
+import migration0011 from "../../migrations/packs/0011-reach.sql";
+import migration0012 from "../../migrations/packs/0012-receive-upload.sql";
+import migration0013 from "../../migrations/packs/0013-cover-base.sql";
+import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
 const packsMigrations: readonly Migration[] = [
@@ -27,6 +36,18 @@ const packsMigrations: readonly Migration[] = [
     name: "receive-listed",
     sql: migration0006,
   },
+  { aspect: "packs", version: 7, name: "stray", sql: migration0007 },
+  { aspect: "packs", version: 8, name: "hidden", sql: migration0008 },
+  { aspect: "packs", version: 9, name: "commit-removals", sql: migration0009 },
+  { aspect: "packs", version: 10, name: "covers", sql: migration0010 },
+  { aspect: "packs", version: 11, name: "reach", sql: migration0011 },
+  {
+    aspect: "packs",
+    version: 12,
+    name: "receive-upload",
+    sql: migration0012,
+  },
+  { aspect: "packs", version: 13, name: "cover-base", sql: migration0013 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -44,18 +65,67 @@ interface PackVal {
   readonly cut: PackCut | null;
   /** A repack's inputs; null for a pack a push stored. */
   readonly merged: readonly string[] | null;
+  /** Tips it holds that no ref reached when it was listed (UNKNOWN_TIP: some); absent: none. Never streamed. */
+  readonly stray?: readonly string[] | undefined;
+  /**
+   * What only kept tips, drafts, decisions and the queue reach (migration 0008): never streamed,
+   * merged or given to a push's check. Marked stray while a ref move may have made a ref reach
+   * into it.
+   */
+  readonly hidden: boolean;
 }
+
+/** A stray tip nobody can name: only a scan or a rewrite clears it. */
+const UNKNOWN_TIP = "unknown";
+/**
+ * A deletion's or forced update's mark (ReclaimOps.noteHidden): the old tip is reached now only by
+ * its kept tip, which no clone may be streamed, so the pack is stray to streaming as UNKNOWN_TIP is.
+ * But what a kept tip reaches may be read by its id (a kept tip is a staying root, and the scan's set
+ * holds what it reaches), so a pack marked only this is still one a read by id may be given
+ * (selectReadable). Without it, every force-push or deletion on a busy repository made every commit
+ * pushed since the last scan unreadable by id until the next: a CI checkout of a main that had moved on.
+ */
+const MOVED_TIP = "moved";
+/** More stray tips than this aren't named: every fetch reads the row. */
+const MAX_STRAY = 64;
+
+/**
+ * What's known of the objects a new pack shares with the listed ones. `counted`: `duplicates` of them
+ * are in the packs `against`, so it says nothing of a pack not named there. `uncounted`: nobody
+ * looked. A full clone streams packs recorded with no duplicates back to back, and git refuses a
+ * stream holding an object twice, so 0 is only ever recorded on a count.
+ */
+type Overlap =
+  | {
+      readonly kind: "counted";
+      readonly duplicates: number;
+      readonly against: readonly string[];
+    }
+  | { readonly kind: "uncounted" };
+
+const UNCOUNTED: Overlap = { kind: "uncounted" };
 
 /** A pack to record. */
 interface PackDef {
   readonly key: string;
   readonly objects: number;
   readonly bytes: number;
-  readonly duplicates: number;
   /** Who stored it: the pusher's login, or repo's own work. */
   readonly agent: string;
   readonly cut: PackCut | null;
   readonly merged: readonly string[] | null;
+  /**
+   * Tips it holds that nothing listing it makes a ref's, such as a refused ref's (PackVal): whoever
+   * lists a pack without moving a ref to all it was made for must say so, or clones hand it out.
+   */
+  readonly stray?: readonly string[] | undefined;
+  /** A rewrite's pack of what only kept roots reach (PackVal). */
+  readonly hidden?: boolean;
+  /**
+   * Only the reachable set in force vouches for what it holds, whatever its seq (selectReadable): a
+   * merge of what that set judged unreachable with what was listed since.
+   */
+  readonly judged?: boolean;
 }
 
 /** A push between start and commit. */
@@ -69,8 +139,10 @@ interface ReceiveVal {
   readonly startedAt: number;
   /** The bytes a push reserved before its size was known; absent or null: sized otherwise. */
   readonly reserved?: number | null;
-  /** The packs listed when it opened (a push's, an import's): insertPack's `known` at its commit. */
+  /** The packs listed when it opened (a push's, an import's): what its count was made against (Overlap). */
   readonly listed?: readonly string[] | undefined;
+  /** The multipart upload of its pack that it owns (push-via-r2.md); absent or null: none. */
+  readonly uploadId?: string | null | undefined;
 }
 
 type PackRow = {
@@ -81,6 +153,8 @@ type PackRow = {
   readonly bottom: string | null;
   readonly heads: string | null;
   readonly merged: string | null;
+  readonly stray: string | null;
+  readonly hidden: number;
 };
 
 type ReceiveRow = {
@@ -92,6 +166,7 @@ type ReceiveRow = {
   readonly started_at: number | null;
   readonly reserved: number | null;
   readonly listed: string | null;
+  readonly upload_id: string | null;
 };
 
 const split = (s: string): string[] => (s === "" ? [] : s.split(","));
@@ -107,6 +182,8 @@ function fromPackRow(r: PackRow): PackVal {
         ? null
         : { bottom: split(r.bottom), heads: split(r.heads) },
     merged: r.merged === null ? null : split(r.merged),
+    ...(r.stray === null ? {} : { stray: split(r.stray) }),
+    hidden: r.hidden !== 0,
   };
 }
 
@@ -114,44 +191,44 @@ function fromPackRow(r: PackRow): PackVal {
 function selectPacks(sql: SqlStorage): PackVal[] {
   return sql
     .exec<PackRow>(
-      "SELECT key, objects, bytes, duplicates, bottom, heads, merged FROM packs ORDER BY seq",
+      "SELECT key, objects, bytes, duplicates, bottom, heads, merged, stray, hidden FROM packs ORDER BY seq",
     )
     .toArray()
     .map(fromPackRow);
 }
 
 /**
- * Record a pack a push stored. `known`: the packs listed when its receive opened (ReceiveVal's
- * `listed`, the gateway's state.packs), not only those its check used. A pack recorded since,
- * other than a repack whose inputs were all checked, may share objects with this one, so it's
- * counted as having duplicates (the gateway's insertPack). A cut is kept only for a pack with none.
+ * Record a stored pack. A count is good only against the packs it was made with: for a push, those
+ * listed when its receive opened (ReceiveVal's `listed`, the gateway's state.packs), not only
+ * those its check used. A listed pack it doesn't name, other than a repack whose inputs it all names,
+ * may share objects with this one, so this one is marked as having duplicates; an uncounted pack is,
+ * beside any other at all. A cut is kept only for a pack with none. A caller follows with
+ * JobsOps.noteInsert, which schedules what clears the mark.
  */
 function insertPack(
   sql: SqlStorage,
   pack: PackDef,
-  known: readonly string[] | null,
+  overlap: Overlap,
   now: number,
 ): void {
-  let duplicates = pack.duplicates;
-  if (known !== null) {
-    const seen = new Set(known);
-    const others = sql
-      .exec<{ key: string; merged: string | null }>(
-        "SELECT key, merged FROM packs",
-      )
-      .toArray();
-    if (
-      others.some(
-        (p) =>
-          !seen.has(p.key) &&
-          (p.merged === null || !split(p.merged).every((k) => seen.has(k))),
-      )
+  const seen = new Set(overlap.kind === "counted" ? overlap.against : []);
+  // A hidden pack is never streamed beside this one, so sharing objects with it is no overlap.
+  const others = sql
+    .exec<{ key: string; merged: string | null }>(
+      "SELECT key, merged FROM packs WHERE hidden = 0",
     )
-      duplicates = Math.max(duplicates, 1);
-  }
+    .toArray();
+  const unseen = others.some(
+    (p) =>
+      !seen.has(p.key) &&
+      (p.merged === null || !split(p.merged).every((k) => seen.has(k))),
+  );
+  const counted = overlap.kind === "counted" ? overlap.duplicates : 0;
+  const duplicates = unseen ? Math.max(counted, 1) : counted;
   const cut = duplicates === 0 ? pack.cut : null;
+  const stray = [...new Set(pack.stray)];
   sql.exec(
-    "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO packs (key, objects, bytes, duplicates, agent, at, bottom, heads, merged, stray, hidden, judged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     pack.key,
     pack.objects,
     pack.bytes,
@@ -161,7 +238,87 @@ function insertPack(
     cut === null ? null : cut.bottom.join(","),
     cut === null ? null : cut.heads.join(","),
     pack.merged === null ? null : pack.merged.join(","),
+    stray.length === 0
+      ? null
+      : stray.length > MAX_STRAY
+        ? UNKNOWN_TIP
+        : stray.join(","),
+    pack.hidden === true ? 1 : 0,
+    pack.judged === true ? 1 : 0,
   );
+}
+
+/**
+ * Mark packs as holding what a clone mustn't be given, until reclaim's scan says they don't
+ * (replaceLive) or its rewrite splits it off: every pack (`all`, an administrator's expiry of kept
+ * tips), those that aren't hidden (`visible`, after a deletion or a forced update, which only takes
+ * reach away, so no ref comes to reach into a hidden pack), or the hidden ones (after a ref moved to
+ * something they may hold). `mark`: MOVED_TIP where a read by id may still be given what they hold,
+ * UNKNOWN_TIP (the default) where it mayn't.
+ */
+function markUnknown(
+  sql: SqlStorage,
+  which: "all" | "visible" | "hidden",
+  mark: typeof UNKNOWN_TIP | typeof MOVED_TIP = UNKNOWN_TIP,
+): void {
+  const only = {
+    all: "",
+    visible: " AND hidden = 0",
+    hidden: " AND hidden = 1",
+  }[which];
+  sql.exec(
+    `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0${only}`,
+    mark,
+  );
+}
+
+/** Whether the list has a hidden pack. */
+function hasHidden(sql: SqlStorage): boolean {
+  return (
+    sql.exec("SELECT 1 FROM packs WHERE hidden = 1 LIMIT 1").toArray().length >
+    0
+  );
+}
+
+/** Refs moved to `oids`: those tips are stray no more, in any pack that held one. */
+function reachStray(sql: SqlStorage, oids: readonly string[]): void {
+  const reached = new Set(oids);
+  for (const { key, stray } of sql
+    .exec<{ key: string; stray: string }>(
+      "SELECT key, stray FROM packs WHERE stray IS NOT NULL",
+    )
+    .toArray()) {
+    const tips = split(stray);
+    const left = tips.filter((t) => !reached.has(t));
+    if (left.length < tips.length)
+      sql.exec(
+        "UPDATE packs SET stray = ? WHERE key = ?",
+        left.length === 0 ? null : left.join(","),
+        key,
+      );
+  }
+}
+
+/**
+ * `by` names `oids` (a tree its blobs, a commit its tree): a ref that reaches it reaches them, so in
+ * any pack where one of them was the stray tip, `by` is now. A pack that's still marked is served as
+ * the engine builds it, so one that another object could have cleared only costs that.
+ */
+function nameStray(sql: SqlStorage, oids: readonly string[], by: string): void {
+  const named = new Set(oids);
+  for (const { key, stray } of sql
+    .exec<{ key: string; stray: string }>(
+      "SELECT key, stray FROM packs WHERE stray IS NOT NULL",
+    )
+    .toArray()) {
+    const tips = split(stray);
+    if (tips.some((t) => named.has(t)))
+      sql.exec(
+        "UPDATE packs SET stray = ? WHERE key = ?",
+        [...new Set(tips.map((t) => (named.has(t) ? by : t)))].join(","),
+        key,
+      );
+  }
 }
 
 /**
@@ -252,6 +409,19 @@ function selectGarbageOldest(sql: SqlStorage): number | undefined {
 }
 
 /** Garbage deleted from R2 (or handed to the network's ledger): its rows go. */
+/** Whether `key` is a pack's, or garbage already: either way something names it. */
+function isRecorded(sql: SqlStorage, key: string): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM packs WHERE key = ? UNION ALL SELECT 1 FROM pack_garbage WHERE key = ? LIMIT 1",
+        key,
+        key,
+      )
+      .toArray().length > 0
+  );
+}
+
 function deleteGarbage(sql: SqlStorage, keys: readonly string[]): void {
   for (const key of keys)
     sql.exec("DELETE FROM pack_garbage WHERE key = ?", key);
@@ -281,8 +451,8 @@ function setCount(sql: SqlStorage, name: string, n: number): void {
 
 function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
   sql.exec(
-    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed, upload_id) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     r.id,
     r.packKey,
     r.reservation,
@@ -291,6 +461,7 @@ function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
     r.startedAt,
     r.reserved ?? null,
     r.listed === undefined ? null : r.listed.join(","),
+    r.uploadId ?? null,
   );
 }
 
@@ -317,7 +488,7 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
   const [row] = sql
     .exec<ReceiveRow>(
       "DELETE FROM receives WHERE id = ? " +
-        "RETURNING id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed",
+        "RETURNING id, pack_key, reservation, exp, seal_hash, started_at, reserved, listed, upload_id",
       id,
     )
     .toArray();
@@ -332,7 +503,41 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
         startedAt: row.started_at ?? 0,
         reserved: row.reserved,
         listed: row.listed === null ? undefined : split(row.listed),
+        uploadId: row.upload_id,
       };
+}
+
+/**
+ * Record `uploadId` as receive `id`'s upload (push-via-r2.md), so its expiry aborts it: false when
+ * the receive is gone or past `now`, or already has one, and the caller aborts it instead.
+ */
+function setReceiveUpload(
+  sql: SqlStorage,
+  id: string,
+  uploadId: string,
+  now: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE receives SET upload_id = ? WHERE id = ? AND upload_id IS NULL AND exp >= ? RETURNING id",
+        uploadId,
+        id,
+        now,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The pack key a receive was started with (its engine call's `key`); null once it's gone. */
+function receiveKey(sql: SqlStorage, id: string): string | null {
+  const [row] = sql
+    .exec<{ pack_key: string }>(
+      "SELECT pack_key FROM receives WHERE id = ?",
+      id,
+    )
+    .toArray();
+  return row?.pack_key ?? null;
 }
 
 /** What a live receive reserved before its size was known: null when sized otherwise or gone. */
@@ -519,6 +724,14 @@ interface PackJobDef {
   readonly startedAt: number;
   /** When a job still running is refused (packs/swap, scheduled at it). */
   readonly deadline: number;
+  /** A scan's reachable set: its key, and the highest seq listed as its roots' copy began. */
+  readonly reach?: Reach | null;
+}
+
+/** A reachable set (pack_reach): its key, and the highest seq listed before its roots were copied. */
+interface Reach {
+  readonly key: string;
+  readonly seq: number;
 }
 
 /** A Container job, as its swap reads it. */
@@ -537,9 +750,87 @@ type PackJobRow = {
   readonly output_key: string | null;
   readonly started_at: number;
   readonly deadline: number;
+  readonly reach_key: string | null;
+  readonly reach_seq: number | null;
   readonly result: string | null;
   readonly last_error: string | null;
 };
+
+/** The highest seq listed, 0 with none: what a scan's set will have judged (Reach). */
+function selectMaxSeq(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM packs")
+    .toArray();
+  return row?.seq ?? 0;
+}
+
+/** The reachable set in force, if a scan has stored one. */
+function selectReach(sql: SqlStorage): Reach | undefined {
+  const [row] = sql
+    .exec<{ key: string; seq: number }>(
+      "SELECT key, seq FROM pack_reach WHERE id = 1",
+    )
+    .toArray();
+  return row;
+}
+
+function setReach(sql: SqlStorage, reach: Reach, now: number): void {
+  sql.exec(
+    "INSERT INTO pack_reach (id, key, seq, at) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET key = excluded.key, seq = excluded.seq, at = excluded.at",
+    reach.key,
+    reach.seq,
+    now,
+  );
+}
+
+/**
+ * What a read by id is checked against (engine.ts Readable, less its ids): the set in force, and the
+ * packs whose every object may be read: those listed since it that hold no tip a ref refused or a
+ * move may have let go (stray; MOVED_TIP alone isn't, since what a kept tip reaches may be read by
+ * id) and that it doesn't judge alone. Before any set, every such pack. Bounded by the packs listed,
+ * never by history.
+ */
+function selectReadable(sql: SqlStorage): {
+  reach: string | null;
+  fresh: string[];
+} {
+  const reach = selectReach(sql);
+  const fresh = sql
+    .exec<{ key: string }>(
+      "SELECT key FROM packs WHERE (stray IS NULL OR stray = ?2) AND (?1 IS NULL OR (judged = 0 AND seq > ?1)) ORDER BY seq",
+      reach?.seq ?? null,
+      MOVED_TIP,
+    )
+    .toArray()
+    .map((r) => r.key);
+  return { reach: reach?.key ?? null, fresh };
+}
+
+/**
+ * Whether a merge of `inputs` is one only the set in force may vouch for (PackDef's judged): one of
+ * them already is, or one listed before the set's roots were copied held what the scan found
+ * unreachable, or wasn't scanned. And whether another was listed since, whose objects a read by id
+ * then waits on the next scan for.
+ */
+function selectMergeJudged(
+  sql: SqlStorage,
+  inputs: readonly string[],
+): { judged: boolean; fresh: boolean } {
+  const reach = selectReach(sql);
+  if (reach === undefined) return { judged: false, fresh: false };
+  const [row] = sql
+    .exec<{ judged: number; fresh: number }>(
+      `SELECT
+        COALESCE(MAX(p.judged = 1 OR (p.seq <= ?2 AND (l.key IS NULL OR l.unreachable > 0))), 0) AS judged,
+        COALESCE(MAX(p.judged = 0 AND p.seq > ?2), 0) AS fresh
+      FROM packs p LEFT JOIN pack_live l ON l.key = p.key
+      WHERE p.key IN (SELECT value FROM json_each(?1))`,
+      JSON.stringify(inputs),
+      reach.seq,
+    )
+    .toArray();
+  return { judged: row?.judged === 1, fresh: row?.fresh === 1 };
+}
 
 /** Drop a live pack (a job's input, at its swap), and its scan row. */
 function deletePack(sql: SqlStorage, key: string): void {
@@ -549,20 +840,22 @@ function deletePack(sql: SqlStorage, key: string): void {
 
 function insertJob(sql: SqlStorage, job: PackJobDef): void {
   sql.exec(
-    "INSERT INTO pack_jobs (job_id, kind, state, inputs, output_key, started_at, deadline) VALUES (?, ?, 'running', ?, ?, ?, ?)",
+    "INSERT INTO pack_jobs (job_id, kind, state, inputs, output_key, started_at, deadline, reach_key, reach_seq) VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?)",
     job.jobId,
     job.kind,
     JSON.stringify(job.inputs),
     job.outputKey,
     job.startedAt,
     job.deadline,
+    job.reach?.key ?? null,
+    job.reach?.seq ?? null,
   );
 }
 
 function selectJob(sql: SqlStorage, jobId: string): PackJobVal | undefined {
   const [row] = sql
     .exec<PackJobRow>(
-      "SELECT job_id, kind, state, inputs, output_key, started_at, deadline, result, last_error FROM pack_jobs WHERE job_id = ?",
+      "SELECT job_id, kind, state, inputs, output_key, started_at, deadline, reach_key, reach_seq, result, last_error FROM pack_jobs WHERE job_id = ?",
       jobId,
     )
     .toArray();
@@ -579,6 +872,10 @@ function selectJob(sql: SqlStorage, jobId: string): PackJobVal | undefined {
     outputKey: row.output_key,
     startedAt: row.started_at,
     deadline: row.deadline,
+    reach:
+      row.reach_key === null || row.reach_seq === null
+        ? null
+        : { key: row.reach_key, seq: row.reach_seq },
     result: row.result,
     lastError: row.last_error,
   };
@@ -648,13 +945,84 @@ function clearWork(sql: SqlStorage, name: string): void {
   sql.exec("UPDATE pack_work SET due_at = NULL WHERE name = ?", name);
 }
 
+/**
+ * The first `limit` listed packs, oldest first, with what the last scan found in each (null where
+ * it hasn't scanned one), and the totals over all of them.
+ */
+function selectReclaimPacks(
+  sql: SqlStorage,
+  limit: number,
+): {
+  packs: ReclaimPack[];
+  total: number;
+  bytes: number;
+  live: number | null;
+} {
+  const packs = sql
+    .exec<{
+      key: string;
+      bytes: number;
+      duplicates: number;
+      live: number | null;
+      unreachable: number | null;
+      hidden: number;
+      marked: number;
+    }>(
+      "SELECT p.key, p.bytes, p.duplicates, l.live, l.unreachable, p.hidden, p.stray IS NOT NULL AS marked FROM packs p LEFT JOIN pack_live l ON l.key = p.key ORDER BY p.seq LIMIT ?",
+      limit,
+    )
+    .toArray()
+    .map((r) => ({ ...r, hidden: r.hidden !== 0, marked: r.marked !== 0 }));
+  const [t] = sql
+    .exec<{
+      n: number;
+      bytes: number | null;
+      live: number | null;
+      scanned: number;
+    }>(
+      "SELECT count(*) AS n, SUM(p.bytes) AS bytes, SUM(l.live) AS live, count(l.key) AS scanned FROM packs p LEFT JOIN pack_live l ON l.key = p.key",
+    )
+    .toArray();
+  return {
+    packs,
+    total: t?.n ?? 0,
+    bytes: t?.bytes ?? 0,
+    live: t !== undefined && t.scanned > 0 ? (t.live ?? 0) : null,
+  };
+}
+
+/** The newest reclaim step (a scan or a rewrite): its state and why it was refused, if it was. */
+function selectLastReclaimJob(
+  sql: SqlStorage,
+): { state: PackJobState; lastError: string | null } | undefined {
+  const [row] = sql
+    .exec<{ state: PackJobState; last_error: string | null }>(
+      "SELECT state, last_error FROM pack_jobs WHERE kind IN ('scan', 'rewrite') ORDER BY started_at DESC LIMIT 1",
+    )
+    .toArray();
+  return row === undefined
+    ? undefined
+    : { state: row.state, lastError: row.last_error };
+}
+
+/** The pack job running now, if one is (at most one runs). */
+function selectRunningKind(sql: SqlStorage): Job["kind"] | undefined {
+  const [row] = sql
+    .exec<{
+      kind: Job["kind"];
+    }>("SELECT kind FROM pack_jobs WHERE state = 'running' LIMIT 1")
+    .toArray();
+  return row?.kind;
+}
+
 /** The last scan's rows for the packs still listed, oldest first (reclaimPick's input). */
 function selectLive(sql: SqlStorage): PackLive[] {
   return sql
-    .exec<PackLive>(
-      "SELECT l.key, l.bytes, l.live, l.unreachable, l.duplicates FROM pack_live l JOIN packs p ON p.key = l.key ORDER BY p.seq",
+    .exec<Omit<PackLive, "apart"> & { apart: number }>(
+      "SELECT l.key, l.bytes, l.live, l.hidden, l.unreachable, l.duplicates, p.hidden AS apart FROM pack_live l JOIN packs p ON p.key = l.key ORDER BY p.seq",
     )
-    .toArray();
+    .toArray()
+    .map((r) => ({ ...r, apart: Number(r.apart) !== 0 }));
 }
 
 /**
@@ -663,25 +1031,47 @@ function selectLive(sql: SqlStorage): PackLive[] {
  */
 function replaceLive(
   sql: SqlStorage,
-  scanned: readonly PackLive[],
+  scanned: readonly (Omit<PackLive, "apart" | "hidden"> & {
+    readonly hidden?: number;
+  })[],
   now: number,
+  clear = true,
 ): void {
   sql.exec("DELETE FROM pack_live");
   for (const p of scanned) {
     sql.exec(
-      "INSERT INTO pack_live (key, bytes, live, unreachable, duplicates, at) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO pack_live (key, bytes, live, hidden, unreachable, duplicates, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       p.key,
       p.bytes,
       p.live,
+      p.hidden ?? 0,
       p.unreachable,
       p.duplicates,
       now,
     );
+    // The mark clears when the pack holds only what it may: nothing unreachable, and nothing only
+    // kept roots reach (a pack that isn't hidden) or nothing a clone may (a hidden pack). Only when
+    // no mark was set after the scan's roots were copied (`clear`): a scan from older roots can't
+    // vouch for a pack a deletion or a move since marked.
     sql.exec(
-      "UPDATE packs SET duplicates = ? WHERE key = ?",
+      "UPDATE packs SET duplicates = ?, stray = CASE WHEN ? AND ? = 0 AND (CASE WHEN hidden = 1 THEN ? - ? ELSE ? END) = 0 THEN NULL ELSE stray END WHERE key = ?",
       p.duplicates,
+      clear ? 1 : 0,
+      p.unreachable,
+      p.live,
+      p.hidden ?? 0,
+      p.hidden ?? 0,
       p.key,
     );
+    // And it's set, after the clear, on a hidden pack a visible root reaches into, whatever listed
+    // it unmarked: while it's marked, a fetch's grant lists the hidden packs (readable-ops.ts
+    // packsFor), and reclaim's rewrite takes it apart (plan.ts reclaimPick).
+    if (p.live - (p.hidden ?? 0) > 0)
+      sql.exec(
+        `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE key = ?2 AND hidden = 1 AND instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0`,
+        UNKNOWN_TIP,
+        p.key,
+      );
   }
 }
 
@@ -700,19 +1090,49 @@ function selectUnsettled(sql: SqlStorage, frozen: number): boolean {
 /** An object id, in SQL: 40 lowercase hex digits (a branch name in a root column isn't one). */
 const IS_OID = "length(oid) = 40 AND oid NOT GLOB '*[^0-9a-f]*'";
 
-/**
- * The roots a job starts with, into pack_job_roots, replacing the last job's: each of `queries` (a
- * SELECT of `oid`, from the aspect that owns it) inside one INSERT, so no list of them is held here
- * however many there are. → how many, without repeats.
- */
-function fillJobRoots(sql: SqlStorage, queries: readonly string[]): number {
+/** The last job's roots gone: the next job's are copied in from empty (copyRootsPage). */
+function clearJobRoots(sql: SqlStorage): void {
   sql.exec("DELETE FROM pack_job_roots");
-  for (const q of queries)
-    sql.exec(
-      `INSERT OR IGNORE INTO pack_job_roots (oid) SELECT oid FROM (${q}) WHERE ${IS_OID}`,
-    );
+}
+
+/**
+ * One page of a job's roots into pack_job_roots: at most `limit` rows of `query` (a SELECT of `oid`
+ * and its rowid `k`, from the aspect that owns it) after `after`, inside SQL, so no list of them is
+ * held here. → the last row's `k`, where the next page starts, or undefined past the last.
+ */
+function copyRootsPage(
+  sql: SqlStorage,
+  query: string,
+  after: number,
+  limit: number,
+  visible = false,
+): number | undefined {
   const [row] = sql
-    .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_job_roots")
+    .exec<{ k: number | null }>(
+      `SELECT MAX(k) AS k FROM (SELECT k FROM (${query}) WHERE k > ? ORDER BY k LIMIT ?)`,
+      after,
+      limit,
+    )
+    .toArray();
+  const last = row?.k ?? undefined;
+  if (last === undefined) return undefined;
+  sql.exec(
+    `INSERT OR IGNORE INTO pack_job_roots (oid, visible) SELECT oid, ? FROM (${query}) WHERE k > ? AND k <= ? AND ${IS_OID}`,
+    visible ? 1 : 0,
+    after,
+    last,
+  );
+  return last;
+}
+
+/** How many roots the job has, without repeats; `visible`: of those a clone may reach. */
+function countJobRoots(sql: SqlStorage, visible = false): number {
+  const [row] = sql
+    .exec<{
+      n: number;
+    }>(
+      `SELECT COUNT(*) AS n FROM pack_job_roots${visible ? " WHERE visible = 1" : ""}`,
+    )
     .toArray();
   return row?.n ?? 0;
 }
@@ -732,20 +1152,63 @@ function selectRootMoved(sql: SqlStorage, queries: readonly string[]): boolean {
   );
 }
 
-/** A page of the job's roots after `after`, in order: what its roots object is written from. */
+/** Whether one of `queries`' roots is `oid`. */
+function isRoot(
+  sql: SqlStorage,
+  queries: readonly string[],
+  oid: string,
+): boolean {
+  return queries.some(
+    (q) =>
+      sql.exec(`SELECT 1 FROM (${q}) r WHERE r.oid = ? LIMIT 1`, oid).toArray()
+        .length > 0,
+  );
+}
+
+/**
+ * Which of `oids` a root query's rows are at: one statement for all of them, each query read once
+ * (a fetch's wants can be every ref, or thousands of blobs).
+ */
+function selectRootsAmong(
+  sql: SqlStorage,
+  queries: readonly string[],
+  oids: readonly string[],
+): Set<string> {
+  if (oids.length === 0 || queries.length === 0) return new Set();
+  const among = queries
+    .map((q) => `j.value IN (SELECT r.oid FROM (${q}) r)`)
+    .join(" OR ");
+  return new Set(
+    sql
+      .exec<{ oid: string }>(
+        `SELECT DISTINCT j.value AS oid FROM json_each(?) j WHERE ${among}`,
+        JSON.stringify(oids),
+      )
+      .toArray()
+      .map((r) => r.oid),
+  );
+}
+
+/**
+ * A page of the job's roots after `after` (its last root, and whether that was visible), the
+ * visible first, each part in order: what its roots object is written from.
+ */
 function selectRootsPage(
   sql: SqlStorage,
-  after: string,
+  after: { readonly oid: string; readonly visible: boolean },
   limit: number,
-): string[] {
+): { oid: string; visible: boolean }[] {
+  const v = after.visible ? 1 : 0;
   return sql
-    .exec<{ oid: string }>(
-      "SELECT oid FROM pack_job_roots WHERE oid > ? ORDER BY oid LIMIT ?",
-      after,
+    .exec<{ oid: string; visible: number }>(
+      "SELECT oid, visible FROM pack_job_roots WHERE visible < ? OR (visible = ? AND oid > ?) ORDER BY visible DESC, oid LIMIT ?",
+      v,
+      v,
+      after.oid,
       limit,
     )
     .toArray()
-    .map((r) => r.oid);
+    .map((r) => ({ oid: r.oid, visible: r.visible !== 0 }));
 }
 
 /**
@@ -764,9 +1227,11 @@ function replaceInPlace(
     readonly bytes: number;
     readonly deduplicated: number;
   },
+  /** Whether some of it went into a hidden pack: a head among it may have, so the cut goes. */
+  split = false,
 ): void {
   sql.exec(
-    `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
+    `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, stray = NULL, hidden = 0, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 || split ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
     out.key,
     out.objects,
     out.bytes,
@@ -802,6 +1267,8 @@ interface CollectVal {
    * row written before this was kept, which is never good.
    */
   readonly older?: readonly string[] | undefined;
+  /** The key the job keeps apart what only kept roots reach under (engine.ts Job `kept`). */
+  readonly kept?: string | undefined;
 }
 
 function selectCollect(sql: SqlStorage): CollectVal | undefined {
@@ -817,6 +1284,7 @@ function selectCollect(sql: SqlStorage): CollectVal | undefined {
   const key: unknown = "key" in v ? v.key : undefined;
   const extras: unknown = "extras" in v ? v.extras : undefined;
   const older: unknown = "older" in v ? v.older : undefined;
+  const kept: unknown = "kept" in v ? v.kept : undefined;
   return typeof pick === "string" &&
     typeof key === "string" &&
     Array.isArray(extras) &&
@@ -829,6 +1297,7 @@ function selectCollect(sql: SqlStorage): CollectVal | undefined {
           Array.isArray(older) && older.every((x) => typeof x === "string")
             ? older
             : undefined,
+        ...(typeof kept === "string" ? { kept } : {}),
       }
     : undefined;
 }
@@ -895,8 +1364,9 @@ function setWorkCursor(
 }
 
 /**
- * Of `keys`, those a row names: a listed pack, garbage, a receive's pack, or the output of a job
- * not yet ended. One query, whatever the number of keys.
+ * Of `keys`, those a row names: a listed pack, garbage, a receive's pack, the output of a job
+ * not yet ended, or a cover being built or serving (a base lives as long as its ref, often past
+ * the sweep's day). One query, whatever the number of keys.
  */
 function selectNamed(sql: SqlStorage, keys: readonly string[]): Set<string> {
   if (keys.length === 0) return new Set();
@@ -906,7 +1376,8 @@ function selectNamed(sql: SqlStorage, keys: readonly string[]): Set<string> {
         `SELECT value AS key FROM json_each(?) WHERE value IN (SELECT key FROM packs)
            OR value IN (SELECT key FROM pack_garbage)
            OR value IN (SELECT pack_key FROM receives)
-           OR value IN (SELECT output_key FROM pack_jobs WHERE state IN ('running', 'reported') AND output_key IS NOT NULL)`,
+           OR value IN (SELECT output_key FROM pack_jobs WHERE state IN ('running', 'reported') AND output_key IS NOT NULL)
+           OR value IN (SELECT key FROM pack_covers WHERE state IN ('running', 'reported', 'ready'))`,
         JSON.stringify(keys),
       )
       .toArray()
@@ -925,17 +1396,246 @@ function selectWork(sql: SqlStorage, name: string): number | undefined {
   return row?.due_at ?? undefined;
 }
 
+/** A removal's state as its row has it (migrations/packs/0009). */
+type RemovalRowState =
+  | "looking"
+  | "shown"
+  | "counting"
+  | "ready"
+  | "confirmed"
+  | "stopped"
+  | "clearing"
+  | "removing"
+  | "gone"
+  | "refused"
+  | "failed";
+
+/** The states whose steps take the repository's pack job: at most one removal is in one. */
+const REMOVAL_UNDER_WAY =
+  "('looking', 'counting', 'confirmed', 'clearing', 'removing')";
+
+/**
+ * A commit being removed for good, while the rounds let go of what holds it: a root for reclaim, so it
+ * stays stored until nothing else holds it (removal-ops.ts release).
+ */
+const REMOVAL_ROOTS: readonly string[] = [
+  "SELECT id AS k, commit_oid AS oid FROM commit_removals WHERE state IN ('confirmed', 'clearing') AND commit_oid IS NOT NULL",
+];
+
+/** A removal of a commit for good, as its row has it. */
+interface RemovalVal {
+  readonly id: number;
+  /** The commit asked about, kept as the record of what was removed. */
+  readonly commit: string | null;
+  readonly state: RemovalRowState;
+  readonly askedBy: Repo.Actor;
+  readonly askedAt: number;
+  /** The step's job running now; null between steps. */
+  readonly jobId: string | null;
+  /** The look's job and the count's, whose answers stay on their rows. */
+  readonly lookJobId: string | null;
+  readonly countJobId: string | null;
+  /** Who confirmed it and when; null until confirmed. */
+  readonly confirmedBy: Repo.Actor | null;
+  readonly confirmedAt: number | null;
+  /** The rounds run since confirming, and how many holders they let go of. */
+  readonly rounds: number;
+  readonly letGo: number;
+  /** The clearing steps run, apart from the rounds: each clears the hunks of up to 500 commits. */
+  readonly clears: number;
+  /** Comments whose hunks it cleared, and those whose commit couldn't be read to tell. */
+  readonly commentsCleared: number;
+  readonly commentsUnchecked: number;
+  readonly error: string | null;
+}
+
+type RemovalRow = {
+  readonly id: number;
+  readonly commit_oid: string | null;
+  readonly state: RemovalRowState;
+  readonly asked_by_id: number;
+  readonly asked_by_owner_id: number | null;
+  readonly asked_at: number;
+  readonly job_id: string | null;
+  readonly look_job_id: string | null;
+  readonly count_job_id: string | null;
+  readonly confirmed_by_id: number | null;
+  readonly confirmed_by_owner_id: number | null;
+  readonly confirmed_at: number | null;
+  readonly rounds: number;
+  readonly clears: number;
+  readonly let_go: number;
+  readonly comments_cleared: number;
+  readonly comments_unchecked: number;
+  readonly error: string | null;
+};
+
+const REMOVAL_COLUMNS =
+  "id, commit_oid, state, asked_by_id, asked_by_owner_id, asked_at, job_id, look_job_id, count_job_id, confirmed_by_id, confirmed_by_owner_id, confirmed_at, rounds, clears, let_go, comments_cleared, comments_unchecked, error";
+
+const removalOf = (r: RemovalRow): RemovalVal => ({
+  id: r.id,
+  commit: r.commit_oid,
+  state: r.state,
+  askedBy: { accountId: r.asked_by_id, ownerId: r.asked_by_owner_id },
+  askedAt: r.asked_at,
+  jobId: r.job_id,
+  lookJobId: r.look_job_id,
+  countJobId: r.count_job_id,
+  confirmedBy:
+    r.confirmed_by_id === null
+      ? null
+      : { accountId: r.confirmed_by_id, ownerId: r.confirmed_by_owner_id },
+  confirmedAt: r.confirmed_at,
+  rounds: r.rounds,
+  clears: r.clears,
+  letGo: r.let_go,
+  commentsCleared: r.comments_cleared,
+  commentsUnchecked: r.comments_unchecked,
+  error: r.error,
+});
+
+/** A removal, looking, of `commit`, asked by `by` at `at`. → its id. */
+function insertRemoval(
+  sql: SqlStorage,
+  commit: string,
+  by: Repo.Actor,
+  at: number,
+): number {
+  const [row] = sql
+    .exec<{ id: number }>(
+      "INSERT INTO commit_removals (commit_oid, state, asked_by_id, asked_by_owner_id, asked_at) VALUES (?, 'looking', ?, ?, ?) RETURNING id",
+      commit,
+      by.accountId,
+      by.ownerId,
+      at,
+    )
+    .toArray();
+  if (row === undefined) throw new Error("no removal inserted");
+  return row.id;
+}
+
+function selectRemoval(sql: SqlStorage, id: number): RemovalVal | undefined {
+  const [row] = sql
+    .exec<RemovalRow>(
+      `SELECT ${REMOVAL_COLUMNS} FROM commit_removals WHERE id = ?`,
+      id,
+    )
+    .toArray();
+  return row === undefined ? undefined : removalOf(row);
+}
+
+/** The removal under way, if one is (at most one: commit_removals_under_way). */
+function selectRemovalUnderWay(sql: SqlStorage): RemovalVal | undefined {
+  const [row] = sql
+    .exec<RemovalRow>(
+      `SELECT ${REMOVAL_COLUMNS} FROM commit_removals WHERE state IN ${REMOVAL_UNDER_WAY}`,
+    )
+    .toArray();
+  return row === undefined ? undefined : removalOf(row);
+}
+
+/**
+ * The step `step` of removal `id` runs as the job `jobId`. The look's and the count's answers stay
+ * on their jobs' rows; a round's is read at its swap and counted.
+ */
+function setRemovalJob(
+  sql: SqlStorage,
+  id: number,
+  step: "look" | "count" | "round" | "clear" | "end",
+  jobId: string,
+): void {
+  const also =
+    step === "look"
+      ? ", look_job_id = ?1"
+      : step === "count"
+        ? ", count_job_id = ?1"
+        : step === "round"
+          ? ", rounds = rounds + 1"
+          : step === "clear"
+            ? ", clears = clears + 1"
+            : "";
+  sql.exec(
+    `UPDATE commit_removals SET job_id = ?1${also} WHERE id = ?2`,
+    jobId,
+    id,
+  );
+}
+
+/** Removal `id`, ready, confirmed by `by` at `at`. False if it isn't ready. */
+function confirmRemoval(
+  sql: SqlStorage,
+  id: number,
+  by: Repo.Actor,
+  at: number,
+): boolean {
+  return (
+    sql.exec(
+      "UPDATE commit_removals SET state = 'confirmed', confirmed_by_id = ?, confirmed_by_owner_id = ?, confirmed_at = ? WHERE id = ? AND state = 'ready'",
+      by.accountId,
+      by.ownerId,
+      at,
+      id,
+    ).rowsWritten > 0
+  );
+}
+
+/** Removal `id` cleared the hunks of `cleared` more comments; `unchecked` couldn't be told. */
+function addRemovalComments(
+  sql: SqlStorage,
+  id: number,
+  cleared: number,
+  unchecked: number,
+): void {
+  sql.exec(
+    "UPDATE commit_removals SET comments_cleared = comments_cleared + ?, comments_unchecked = ? WHERE id = ?",
+    cleared,
+    unchecked,
+    id,
+  );
+}
+
+/** A round of removal `id` let go of `n` more holders. */
+function addRemovalLetGo(sql: SqlStorage, id: number, n: number): void {
+  sql.exec(
+    "UPDATE commit_removals SET let_go = let_go + ? WHERE id = ?",
+    n,
+    id,
+  );
+}
+
+/** Removal `id` moves to `state`, between steps (no job running for it). */
+function setRemovalState(
+  sql: SqlStorage,
+  id: number,
+  state: RemovalRowState,
+  error: string | null,
+): void {
+  sql.exec(
+    "UPDATE commit_removals SET state = ?, error = ?, job_id = NULL WHERE id = ?",
+    state,
+    error,
+    id,
+  );
+}
+
 export type {
+  Reach,
+  RemovalVal as Removal,
+  RemovalRowState as RemovalState,
   CollectVal as Collect,
   PackJobDef as JobDef,
   PackJobState as JobState,
   PackJobVal as JobVal,
   PackCut as Cut,
   PackDef as Def,
+  Overlap,
   PackVal as Val,
   ReceiveVal as Receive,
 };
 export {
+  isRoot,
+  selectRootsAmong,
   COLLECT_GRACE_MS,
   REPACKED,
   selectRepacked,
@@ -944,15 +1644,19 @@ export {
   selectCollectable,
   selectGarbageOldest,
   deleteGarbage,
+  isRecorded,
+  setReceiveUpload,
   selectCount,
   setCount,
   bumpCacheEpoch,
   selectCacheEpoch,
   packsMigrations as migrations,
   selectPacks as select,
+  UNCOUNTED,
   insertPack as insert,
   insertGarbage,
   insertReceive,
+  receiveKey,
   receiveReserved,
   receiveSeal,
   takeReceive,
@@ -966,14 +1670,30 @@ export {
   selectPurgeCursor,
   setPurgeCursor,
   deletePack,
+  selectMaxSeq,
+  selectReach,
+  setReach,
+  selectReadable,
+  selectMergeJudged,
   insertJob,
+  insertRemoval,
+  selectRemoval,
+  selectRemovalUnderWay,
+  setRemovalJob,
+  confirmRemoval,
+  addRemovalLetGo,
+  addRemovalComments,
+  setRemovalState,
   selectJob,
   selectJobRunning,
   reportJob,
   endJob,
   markWork,
   clearWork,
+  selectLastReclaimJob,
   selectNamed,
+  selectReclaimPacks,
+  selectRunningKind,
   selectWork,
   selectWorkCursor,
   setWork,
@@ -981,11 +1701,20 @@ export {
   selectLive,
   replaceLive,
   selectUnsettled,
-  fillJobRoots,
+  clearJobRoots,
+  copyRootsPage,
+  countJobRoots,
   selectRootMoved,
+  REMOVAL_ROOTS,
   selectRootsPage,
+  nameStray,
+  markUnknown,
+  MOVED_TIP,
+  hasHidden,
+  reachStray,
   replaceInPlace,
   addForget,
+  UNKNOWN_TIP,
   selectCollect,
   setCollect,
   selectScannedAt,

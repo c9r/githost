@@ -560,10 +560,12 @@ export function individual(
       | boolean
       | undefined;
     /**
-     * Hung from a thread drawn outside it (the front page's strands): upright, without the stretch of
-     * colony body an avatar hangs from, and with a string from the middle of its top edge down to
-     * where it hangs. Placed with that point on the thread, it hangs from it. Default false.
-     */ hung?: boolean | undefined;
+     * How it's attached, where a page draws the colony's body itself (the front page). "stalk": upright,
+     * on a short stalk whose top is at (50, 4) in the tile, so a page that puts that point on its stem
+     * has it hanging there, whatever its form. "none": upright and free, centered as usual, with no
+     * stretch of body at all (a member apart from the colony, or one shown on its own). Default: the
+     * avatar's own stretch of colony body, tilted, as everywhere else in the app.
+     */ attach?: "stalk" | "none" | undefined;
   } = {},
 ) {
   const day = mode === "day";
@@ -582,7 +584,7 @@ export function individual(
           o.tint,
           "noglow",
         )
-      : o.hung === true
+      : o.attach !== undefined
         ? idFor(
             "individual",
             name,
@@ -592,7 +594,7 @@ export function individual(
             o.ground,
             o.morph,
             o.tint,
-            "hung",
+            o.attach,
           )
         : idFor(
             "individual",
@@ -715,7 +717,12 @@ export function individual(
         : cls === 1
           ? i % 2 === 0 && i / 2 < lights
           : i >= n - lights);
-    body = `<path d="M0,-30 Q${f(4 - r() * 8)},-8 0,6" fill="none" stroke="${line}" stroke-opacity=".5" stroke-width="${sw(small ? 2.4 : 1.2)}"/>`;
+    // the stalk the cluster hangs on; standing free (attach "none") it would be a line to nothing
+    const bend = f(4 - r() * 8);
+    body =
+      o.attach === "none"
+        ? ""
+        : `<path d="M0,-30 Q${bend},-8 0,6" fill="none" stroke="${line}" stroke-opacity=".5" stroke-width="${sw(small ? 2.4 : 1.2)}"/>`;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + r(),
         d = i === 0 ? 0 : 9 + r() * 4;
@@ -731,7 +738,6 @@ export function individual(
     // coil: a long fishing tentacle wound into a spring, beaded with light
     const turns = 2.2 + r() * 1.2,
       R0 = (14 + r() * 6) * k;
-    let d = "M0,-36";
     const pts: Pt[] = [];
     for (let i = 0; i <= 80; i++) {
       const q = i / 80,
@@ -739,9 +745,12 @@ export function individual(
       const R = R0 * (1 - q * 0.55);
       const x = Math.sin(a) * R,
         y = -26 + q * 56 + Math.cos(a) * R * 0.35;
-      d += ` L${f(x)},${f(y)}`;
       pts.push([x, y]);
     }
+    // its line runs up from the spring to where it hangs; a coil standing free has no line to nothing
+    const d =
+      (o.attach === "none" ? "M" : "M0,-36 L") +
+      pts.map(([x, y]) => `${f(x)},${f(y)}`).join(" L");
     body = `<path d="${d}" fill="none" stroke="${lc}" stroke-opacity=".75" stroke-width="${sw(small ? 3.2 : 1.6)}" stroke-linecap="round"/>`;
     let n = small ? 2 : 4 + Math.floor(r() * 3);
     // an agent's coil: its beads of light follow its traits, in count and in where along the spring they sit
@@ -767,10 +776,19 @@ export function individual(
   const stem = small
     ? ""
     : `<path d="M${f(-80 * side)},${f(cy - 30 - sag)} Q${f(-20 * side)},${f(cy - 4)} 0,${f(cy - 3)} T${f(80 * side)},${f(cy - 34 + sag)}" fill="none" stroke="${sc}" stroke-opacity=".55" stroke-width="${sw(1.7)}" stroke-linecap="round"/><path d="M0,${f(cy - 3)} L0,${f(cy + 1)}" stroke="${sc}" stroke-opacity=".55" stroke-width="${sw(1.4)}"/>`;
-  // hung from a thread outside the tile: a string from the top edge's middle to where it hangs, upright
-  const hungStem = `<path d="M0,${f(-(small ? 50 : 54) / (small ? 1.22 : 1.08))} L0,${f(cy + 1)}" fill="none" stroke="${sc}" stroke-opacity=".7" stroke-width="${sw(1.4)}" stroke-linecap="round"/>`;
-  const turn = o.hung === true ? 0 : tilt;
-  const hanger = o.hung === true ? hungStem : stem;
+  // on a stalk: the stalk's top at (50, STALK_TOP) in the tile for every form, a little smaller than
+  // an avatar's creature so the longest form still ends inside the tile
+  const STALK = 9,
+    STALK_TOP = 4,
+    stalkScale = 0.95;
+  // the stalk takes the page's stem color where the page sets one (--stem), so stalk and stem are one body
+  const stalk = `<path d="M0,${f(cy - STALK)} L0,${f(cy + 1)}" fill="none" stroke="${sc}" style="stroke:var(--stem,${sc})" stroke-opacity=".75" stroke-width="${sw(1.5)}" stroke-linecap="round"/>`;
+  const turn = o.attach !== undefined ? 0 : tilt;
+  const hanger = o.attach === "stalk" ? stalk : o.attach === "none" ? "" : stem;
+  const where =
+    o.attach === "stalk"
+      ? `translate(50,${f(STALK_TOP - (cy - STALK) * stalkScale)}) scale(${stalkScale})`
+      : `translate(50,${f(small ? 50 : 54)}) rotate(${f(turn)}) scale(${small ? 1.22 : 1.08})`;
   const ground = o.ground ?? (day ? CREATURE.day.ground : CREATURE.night.tile);
   return `${svgOpen("0 0 100 100", size, o)}<defs><clipPath id="${id}c">${kind === "agent" && o.shape !== "round" ? '<rect width="100" height="100" rx="24"/>' : '<circle cx="50" cy="50" r="50"/>'}</clipPath>${blur(
     id + "b",
@@ -781,7 +799,7 @@ export function individual(
     .replace(
       /200%/g,
       "260%",
-    )}${!glow ? "" : `<radialGradient id="${id}r" cx="50%" cy="55%" r="60%"><stop offset="0" stop-color="${lc}" stop-opacity=".2"/><stop offset="1" stop-color="${lc}" stop-opacity="0"/></radialGradient>`}</defs><g clip-path="url(#${id}c)">${ground === "none" ? "" : `<rect width="100" height="100" fill="${ground}"/>`}${o.tint === true ? `<rect width="100" height="100" fill="${day ? (kind === "person" ? "rgba(255,154,20,.045)" : "rgba(20,174,230,.04)") : kind === "person" ? "rgba(255,214,160,.09)" : "rgba(170,225,255,.08)"}"/>` : ""}${!glow ? "" : `<rect width="100" height="100" fill="url(#${id}r)"/>`}<g transform="translate(50,${f(small ? 50 : 54)}) rotate(${f(turn)}) scale(${small ? 1.22 : 1.08})">${hanger}${body}</g></g></svg>`;
+    )}${!glow ? "" : `<radialGradient id="${id}r" cx="50%" cy="55%" r="60%"><stop offset="0" stop-color="${lc}" stop-opacity=".2"/><stop offset="1" stop-color="${lc}" stop-opacity="0"/></radialGradient>`}</defs><g clip-path="url(#${id}c)">${ground === "none" ? "" : `<rect width="100" height="100" fill="${ground}"/>`}${o.tint === true ? `<rect width="100" height="100" fill="${day ? (kind === "person" ? "rgba(255,154,20,.045)" : "rgba(20,174,230,.04)") : kind === "person" ? "rgba(255,214,160,.09)" : "rgba(170,225,255,.08)"}"/>` : ""}${!glow ? "" : `<rect width="100" height="100" fill="url(#${id}r)"/>`}<g transform="${where}">${hanger}${body}</g></g></svg>`;
 }
 
 // ——— repositories and organizations ———

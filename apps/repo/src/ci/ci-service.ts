@@ -1,9 +1,10 @@
 // The ci aspect's service routes (RepoService): a job's log, uploaded whole by the runner when the
-// job ends, under its dispatch's claims (program design/ci.md, "Logs"), and read back; and a run
+// job ends, on that job's claims (program design/ci.md, "Logs"), and read back; and a run
 // attempt's logs as one ZIP. api passes the request on as it came; repo's Worker is the one that
 // binds the engine (config/workers.ts's DAG) and the engine's bucket.
 //
-//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/log   (raw bytes, Content-Length required)
+//   POST /ci/:repoId/running/:jobId/log   (raw bytes, Content-Length required)
+//   POST /ci/:repoId/running/:jobId/log/parts/:seq   (a live part, at most 1 MiB: 2)
 //   GET  /ci/:repoId/jobs/:jobId/log                   (the whole log, raw, with its length: 2)
 //   GET  /ci/:repoId/runs/:runId[/attempts/:n]/logs    (the attempt's logs ZIP: at most 4)
 //
@@ -15,7 +16,8 @@
 // Bound: 3 subrequests. The Repo's grant for the job's log key (its route checks the claims and the
 // job), the engine's put, then the Repo recording the size the engine answered, not the runner's
 // word. A body with no Content-Length is refused (411), and one past LOG_MAX_BYTES too (413), before
-// any call: the engine's put is fixed-length.
+// any call: the engine's put is fixed-length. A live part, while the job runs: the Repo's grant for
+// the part's key, which counts it (1), and the engine's put (1); 204.
 import { HttpError } from "@githost/lib/http-error";
 import { directR2, presignGet } from "@githost/lib/presign";
 import type { Routing } from "@githost/lib/routing";
@@ -26,9 +28,12 @@ import type {
 import type { Env } from "../cloudflare.ts";
 import type * as Ci from "./ci.ts";
 import type { CollabAccess } from "../issues/issues-client.ts";
+import { routeArtifactsService } from "./ci-artifacts-service.ts";
 import * as CiClient from "./ci-client.ts";
-import { LOG_MAX_BYTES } from "./ci-logs-ops.ts";
+import { LOG_MAX_BYTES, LOG_PART_MAX_BYTES } from "./ci-logs-ops.ts";
 import { runLogsFilename } from "./ci-service-client.ts";
+import { routeCacheService } from "./ci-cache-service.ts";
+import { type JobPath, jobPath } from "./ci-path.ts";
 
 /** The engine's log put, as RepoService calls it (a test gives a fake). */
 type LogPut = EngineServiceClient["logPut"];
@@ -51,38 +56,15 @@ const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 };
 
-/** `:repoId/dispatches/:id/jobs/:jobId/log` below `/ci`: the ids, else 404. */
-function logPath(path: string): {
-  repoId: number;
-  dispatchId: string;
-  jobId: number;
-} {
-  const parts = path.split("/").slice(1);
-  const [repo, dispatches, dispatchId, jobs, job, log] = parts;
-  if (
-    parts.length !== 6 ||
-    repo === undefined ||
-    !/^[1-9]\d{0,15}$/.test(repo) ||
-    dispatches !== "dispatches" ||
-    dispatchId === undefined ||
-    dispatchId === "" ||
-    jobs !== "jobs" ||
-    job === undefined ||
-    !/^[1-9]\d{0,15}$/.test(job) ||
-    log !== "log"
-  )
-    return notFound();
-  let id: string;
-  try {
-    id = decodeURIComponent(dispatchId);
-  } catch {
-    // A malformed escape names no dispatch.
-    return notFound();
-  }
-  return { repoId: Number(repo), dispatchId: id, jobId: Number(job) };
+/** A job's log, `…/log[/parts/:seq]` under the job's path: the live part's seq, null for the whole log; else 404. */
+function logPath(path: string): JobPath & { readonly seq: number | null } {
+  const at = jobPath(path);
+  const m = /^\/log(?:\/parts\/(0|[1-9]\d{0,5}))?$/.exec(at?.rest ?? "");
+  if (at === undefined || m === null) return notFound();
+  return { ...at, seq: m[1] === undefined ? null : Number(m[1]) };
 }
 
-/** The request's bearer token: the dispatch's claims, which the Repo's route checks. */
+/** The request's bearer token: the runner's claims, which the Repo's route checks. */
 function bearerOf(request: Request): string {
   const token = /^Bearer (\S+)$/i.exec(
     request.headers.get("authorization") ?? "",
@@ -91,13 +73,13 @@ function bearerOf(request: Request): string {
     throw new HttpError({
       status: 401,
       type: "unauthenticated",
-      message: "The dispatch's claims are required",
+      message: "The runner's claims are required",
     });
   return token;
 }
 
-/** The body's declared length: 411 without one, 413 past LOG_MAX_BYTES. */
-function lengthOf(request: Request): number {
+/** The body's declared length: 411 without one, 413 past `most` (LOG_MAX_BYTES, or a part's). */
+function lengthOf(request: Request, most: number): number {
   const header = request.headers.get("content-length");
   if (header === null || !/^\d{1,16}$/.test(header))
     throw new HttpError({
@@ -106,11 +88,15 @@ function lengthOf(request: Request): number {
       message: "A job's log is uploaded with its Content-Length",
     });
   const bytes = Number(header);
-  if (bytes > LOG_MAX_BYTES)
+  if (bytes > most)
     throw new HttpError({
       status: 413,
       type: "too-large",
-      message: "A job's log is at most " + String(LOG_MAX_BYTES) + " bytes",
+      message:
+        (most === LOG_MAX_BYTES ? "A job's log" : "A live log part") +
+        " is at most " +
+        String(most) +
+        " bytes",
     });
   return bytes;
 }
@@ -337,6 +323,10 @@ async function routeCiService(
   ports: LogPorts,
 ): Promise<Response> {
   const { env, request } = routing;
+  const cache = await routeCacheService(routing);
+  if (cache !== undefined) return cache;
+  const artifacts = await routeArtifactsService(routing);
+  if (artifacts !== undefined) return artifacts;
   const runLogs = runLogsPath(routing.path);
   if (runLogs !== undefined) {
     if (request.method !== "GET")
@@ -366,26 +356,33 @@ async function routeCiService(
       message: "Method not allowed",
     });
   const token = bearerOf(request);
-  const bytes = lengthOf(request);
   const access = { RepoDomain: env.RepoDomain, token };
-  const upload = await CiClient.logUpload(
-    access,
-    at.repoId,
-    at.dispatchId,
-    at.jobId,
-  );
+  // A live part: the Repo's grant, which counts it (1), then the engine's put (1).
+  if (at.seq !== null) {
+    const bytes = lengthOf(request, LOG_PART_MAX_BYTES);
+    const upload = await CiClient.logPartUpload(
+      access,
+      at.repoId,
+      at.jobId,
+      at.seq,
+    );
+    await logPut(
+      { EngineService: env.EngineService },
+      { grant: upload.grant, scope: upload.scope, key: upload.key, bytes },
+      bodyOf(request.body),
+    );
+    return new Response(null, { status: 204 });
+  }
+  const bytes = lengthOf(request, LOG_MAX_BYTES);
+  const upload = await CiClient.logUpload(access, at.repoId, at.jobId);
   const stored = await logPut(
     { EngineService: env.EngineService },
     { grant: upload.grant, scope: upload.scope, key: upload.key, bytes },
     bodyOf(request.body),
   );
-  const job = await CiClient.logStored(
-    access,
-    at.repoId,
-    at.dispatchId,
-    at.jobId,
-    { bytes: stored.bytes },
-  );
+  const job = await CiClient.logStored(access, at.repoId, at.jobId, {
+    bytes: stored.bytes,
+  });
   return new Response(JSON.stringify(job), {
     status: 200,
     headers: { "Content-Type": "application/json" },
