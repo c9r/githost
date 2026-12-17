@@ -1122,20 +1122,31 @@ describe("a clone's cover", () => {
     });
   });
 
-  it("never sends a clone larger than any engine's disk to the engine: it waits for the cover or is told to come back", async () => {
+  it("never sends a clone larger than any engine's disk to the engine: it waits for the cover or is told why not", async () => {
     await messy(979, []);
     await inRepo(979, (c) => {
       c.sql.exec("UPDATE packs SET bytes = ?", 11e9);
     });
-    const told = await (
+    // Clean packs: the cover is re-headed, needing no engine disk, so it comes.
+    const soon = await (
       await fetchPlan(979, cloneHead(979), false)
     ).json<{ error?: string }>();
-    expect(told.error).toMatch(
-      /larger than an engine's disk, so it can be cloned only from a ready cover/,
+    expect(soon.error).toMatch(
+      /larger than an engine's disk, so it can be cloned only from a ready cover; one is being made/,
     );
     // A caller that takes lines waits for the cover, as any clone with none ready does.
     const next = lineReader(await fetchPlan(979, cloneHead(979), true));
     expect(await next()).toMatchObject({ wait: { stream: NEGOTIATED } });
+    // A stray pack: the cover would be counted, filling every pack, which no engine holds.
+    await inRepo(979, (c) => {
+      c.sql.exec("UPDATE packs SET stray = 'unknown'");
+    });
+    const never = await (
+      await fetchPlan(979, cloneHead(979), false)
+    ).json<{ error?: string }>();
+    expect(never.error).toMatch(
+      /its cover can't be made from them as they are \(2 packs are marked .*\); it can't be cloned until that clears/,
+    );
   });
 
   it("drops every cover, ready or building, when told to, and the waiting clone gets the engine's pack", async () => {

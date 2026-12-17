@@ -20,7 +20,12 @@ import type { FetchHead } from "../packs/packs.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
-import { cloneDeclined, objectsOf, planStream } from "../packs/plan.ts";
+import {
+  cloneDeclined,
+  objectsOf,
+  planStream,
+  reheadDeclined,
+} from "../packs/plan.ts";
 import type * as Repo from "../repo/repo.ts";
 import {
   JOB_GRANT_MS,
@@ -178,8 +183,14 @@ async function planFetch(
       clonePath(
         `refused, no cover ready and ${String(filled)} bytes is past any engine's disk: ${declined}`,
       );
+      // A cover read from the stored packs (re-headed) needs no engine disk and comes; a counted
+      // one fills them all and can't, so the client is told why rather than to come back.
+      const counted = reheadDeclined(packs);
       return {
-        error: `githost: this repository's packs (${String(filled)} bytes) are larger than an engine's disk, so it can be cloned only from a ready cover, and none is ready now`,
+        error:
+          counted === undefined
+            ? `githost: this repository's packs (${String(filled)} bytes) are larger than an engine's disk, so it can be cloned only from a ready cover; one is being made, try again shortly`
+            : `githost: this repository's packs (${String(filled)} bytes) are larger than an engine's disk, and its cover can't be made from them as they are (${counted}); it can't be cloned until that clears`,
       };
     }
     clonePath(
