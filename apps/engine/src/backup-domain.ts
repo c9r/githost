@@ -86,13 +86,13 @@ export class BackupDomain extends DurableObject<EngineEnv> {
       };
     if (container.running)
       return { started: false, why: "a backup is running" };
-    const why = notDue(this.last(), Date.now());
-    if (why !== null) return { started: false, why };
     const start = backupStart(this.env, container.images["backup"]);
     if ("why" in start) {
       console.error(`backup: not started: ${start.why}`);
       return { started: false, why: start.why };
     }
+    const why = notDue(this.last(), Date.now(), start.sha);
+    if (why !== null) return { started: false, why };
     try {
       await startContainer(container, this.plan(start.options));
     } catch (e) {

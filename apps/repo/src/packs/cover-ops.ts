@@ -96,7 +96,8 @@ type Ready = CoverSql.Cover & {
 interface Covered {
   /** None: the rest is a whole cover. */
   readonly base: Ready | undefined;
-  readonly rest: Ready;
+  /** None: the base alone, with the packs since, holds everything wanted (baseAlone). */
+  readonly rest: Ready | undefined;
   readonly since: readonly PacksSql.Val[];
 }
 
@@ -133,6 +134,45 @@ function covered(
   now: number,
 ): Covered | undefined {
   const base = baseServing(sql, now);
+  const withRest = restCovered(sql, base, packs, wants, now);
+  if (withRest !== undefined || base === undefined) return withRest;
+  return baseAlone(base, packs, wants);
+}
+
+/**
+ * The base alone, with the packs listed since that stream from its tip, when they hold every want:
+ * a repository whose other heads are all merged, or a clone in the moments before a rest is ready.
+ * Never otherwise: a branch pushed before the base and not on its ref is in neither, and git would
+ * be sent an incomplete pack. planStream honors the marks (no stray, hidden or duplicated pack).
+ */
+function baseAlone(
+  base: Ready,
+  packs: readonly PacksSql.Val[],
+  wants: readonly string[],
+): Covered | undefined {
+  const tip = base.tip;
+  if (tip === null) return undefined;
+  if (wants.every((w) => w === tip))
+    return { base, rest: undefined, since: [] };
+  const built = new Set(base.packs);
+  const stream = planStream(
+    packs.filter((p) => !built.has(p.key)),
+    wants,
+    [tip],
+  );
+  if (stream === undefined || stream.packs.length + 1 > MAX_STREAM_PACKS)
+    return undefined;
+  return { base, rest: undefined, since: stream.packs };
+}
+
+/** The ready rest beside `base`, and the packs since it, when they hold every want (covered). */
+function restCovered(
+  sql: SqlStorage,
+  base: Ready | undefined,
+  packs: readonly PacksSql.Val[],
+  wants: readonly string[],
+  now: number,
+): Covered | undefined {
   const cover = readyOf(CoverSql.selectCoverReady(sql, "rest"));
   if (cover === undefined) return undefined;
   if (cover.baseId !== (base?.id ?? null)) {
@@ -197,7 +237,7 @@ async function concatOf(
   readonly bytes: number;
 }> {
   // Covers aren't live packs: lent to this grant beside them, as a fork head's keys are.
-  const stored = c.base === undefined ? [c.rest] : [c.base, c.rest];
+  const stored = [c.base, c.rest].filter((s) => s !== undefined);
   const keys = stored.map((s) => s.key);
   const granted = await grantFor(context, "fetch", forId, packs, keys);
   return {
@@ -513,6 +553,15 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
     const result = resultOf(cover.result);
     if (typeof result === "string") {
       fail(sql, cover, result, now);
+      // The engine lost it (a restart, a deploy): asked for again at once, rather than when the
+      // next clone finds none and goes to the engine. Once: a second loss in a row waits for that
+      // clone, so a cover that kills its engine isn't built again and again.
+      const before = CoverSql.selectPrevious(sql, cover.kind, cover.id);
+      if (
+        lostByEngine(result) &&
+        !(before?.state === "failed" && lostByEngine(before.error ?? ""))
+      )
+        askIn(context, now);
       return true;
     }
     if (result.key !== cover.key) {
@@ -559,6 +608,9 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
       drop(sql, before, `a newer ${cover.kind} is ready`, now);
     CoverSql.setCoverReady(sql, cover.id, result.objects, result.bytes);
     CoverSql.pruneCovers(sql, COVERS_KEPT);
+    // A base asks for its rest at once, rather than when the next clone finds none: the window
+    // in which clones go to the engine is then the base's build and the rest's, back to back.
+    if (cover.kind === "base") askIn(context, now);
     console.info(
       `packs: r${String(context.entity.repoId)} cover ${cover.kind} ready: ${String(result.objects)} objects, ${String(result.bytes)} bytes, in ${String(now - cover.startedAt)} ms${result.ms === undefined ? "" : ` (${result.ms})`}`,
     );
@@ -573,6 +625,13 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
     return true;
   });
   if (ended) wake(message.jobId);
+}
+
+/** Whether a cover failed because its engine lost the job, not because of the cover itself. */
+function lostByEngine(why: string): boolean {
+  return (
+    why.includes("the job was lost") || why.includes("doesn't know the job")
+  );
 }
 
 /**
