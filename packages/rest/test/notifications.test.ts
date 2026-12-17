@@ -99,7 +99,12 @@ void describe("listNotifications", () => {
     const [first, second] = page.items;
     assert.ok(first !== undefined && second !== undefined);
     assert.equal(first.repository?.full_name, "mona/kiosk");
-    assert.equal(first.subject.url, ORIGIN + THREAD.subject.url);
+    // GitHub's API url by the repository's name now, and our page beside it.
+    assert.equal(
+      first.subject.url,
+      ORIGIN + "/api/v3/repos/mona/kiosk/issues/7",
+    );
+    assert.equal(first.subject.html_url, ORIGIN + "/mona/kiosk/issues/7");
     assert.deepEqual(first.actor, { login: "stranger", type: "User" });
     assert.equal(first.summary, "You were mentioned");
     // An owned agent is named from the directory's agents index in the same batch: a Bot,

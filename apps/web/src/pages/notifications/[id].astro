@@ -31,9 +31,7 @@ if (got.repository !== null) {
 }
 if (got.subject.type !== "Message") {
   // An account notice: where it points, on this host.
-  const url = got.subject.url;
-  if (url === null) return Astro.redirect("/notifications", 303);
-  return Astro.redirect(url.startsWith("http") ? new URL(url).pathname + new URL(url).hash : url, 303);
+  return Astro.redirect(Inbox.localOf(got.subject.html_url), 303);
 }
 const t = got;
 const from = t.actor ?? null;

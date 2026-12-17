@@ -17,6 +17,7 @@
 //
 // Subrequests: the runner protocol 1, the disk 1 (R2, a page of names included), Claude 3 (may it, the call, and what it used,
 // told after the answer ends).
+import * as AgentLogin from "./agent-login.ts";
 import type { R2Bucket, R2Object } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as AgentGithost from "./agent-githost.ts";
@@ -65,6 +66,8 @@ const DISK_NAME = /^\/disk\/([A-Za-z0-9][A-Za-z0-9._-]{0,199})$/;
 
 interface AgentEgress {
   readonly of: AgentGithost.Of;
+  /** This start of the container (ContainerDomain's). */
+  readonly boot: string;
   readonly githost: AgentGithost.Githost;
   /** Agents' saved folders. */
   readonly folders: R2Bucket;
@@ -475,13 +478,16 @@ async function disk(
   }
 }
 
-/** An agent's container's call to gateway.internal. */
+/** An agent's container's call to gateway.internal, or to login.internal for the owner's sign-in. */
 async function agentEgress(
   request: Request,
   egress: AgentEgress,
 ): Promise<Response> {
   const url = new URL(request.url);
   try {
+    // The owner's sign-in has a host of its own, which an RC session's sandbox denies to the agent's tools.
+    if (url.hostname === AgentLogin.LOGIN_HOST)
+      return await AgentLogin.login(request, url, egress);
     if (url.hostname !== GATEWAY_HOST) throw notServed();
     if (url.pathname.startsWith("/claude/"))
       return await claude(request, url, egress);
