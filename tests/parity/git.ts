@@ -535,7 +535,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:810",
     check:
       "Push hooks judge each update: the registration's verdicts, a broken registration fails closed, matcher caps of 64 hooks, 32 globs and 4 KiB, and a daily registration cap.",
-    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:356",
+    system: "apps/repo/src/pushhooks/pushhooks-judge.ts:378",
     anchor: "async function judge(",
     status: "same",
     how: "Judged in RepoService between the engine's answer and commit (git-service.ts judgePush), by main's judge() over the hooks leaf; commit applies the verdict in its transaction and asks for the push again if the registration changed since start. Caps, broken-registration refusal and the admin's way out as main.",
