@@ -242,9 +242,11 @@ const PAGES: readonly (readonly [
   // A root issue file's address is one segment, which the numbered issue's page hands on.
   ["/acceptance/atlas/issues/roadmap.md", "Plan the 0.3 roadmap"],
   ["/acceptance/atlas/issues/nope.md", "Page not found"],
-  ["/acceptance/atlas/projects", "Every project: board"],
-  ["/acceptance/atlas/projects?layout=table", "Every project: table"],
-  ["/acceptance/atlas/projects?layout=roadmap", "Every project: roadmap"],
+  // The Projects tab lists the repository's linked Projects; every folder's board is /projects/board.
+  ["/acceptance/atlas/projects", "Projects"],
+  ["/acceptance/atlas/projects/board", "Every project: board"],
+  ["/acceptance/atlas/projects/board?layout=table", "Every project: table"],
+  ["/acceptance/atlas/projects/board?layout=roadmap", "Every project: roadmap"],
   ["/acceptance/atlas/projects/csv", "csv: board"],
   ["/acceptance/atlas/projects/csv/overview", "csv"],
   ["/acceptance/atlas/projects/nope/overview", "Page not found"],
@@ -3256,7 +3258,7 @@ void describe("server rendering", () => {
       moved(await send({ op: "delete", from: "review" })).get("deleted"),
       "review",
     );
-    const started = await fetch(`${base}/acceptance/atlas/projects`, {
+    const started = await fetch(`${base}/acceptance/atlas/projects/board`, {
       method: "POST",
       body: new URLSearchParams({ op: "start", name: "parsers", parent: "" }),
       headers: {
