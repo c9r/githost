@@ -398,6 +398,32 @@ async function pendingAt(path: string): Promise<string | undefined> {
 }
 
 /** Skip `t` when `path` is pending; true when it did. */
+/**
+ * Make one Tenant read fail with `status` (403, 404, 503…), or put it back with null: the mock's
+ * switch (mock/repo.ts FAILING), for what a page says when a read it depends on fails (githost#135).
+ * `tenant` is the object's name, as `t101`; `path` the route's, as `/statuses/latest`.
+ */
+async function failRead(
+  tenant: string,
+  method: string,
+  path: string,
+  status: number | null,
+): Promise<void> {
+  if (server === undefined) throw new Error("the workers aren't up");
+  // Through web's own binding: the mock Worker's class is what web's TenantDomain reaches.
+  const ns = await server.getDurableObjectNamespace(
+    "TenantDomain",
+    "githost-web",
+  );
+  const res = await ns
+    .get(ns.idFromName(tenant))
+    .fetch("https://tenant/__fail", {
+      method: "PUT",
+      body: JSON.stringify({ method, path, status }),
+    });
+  assert.equal(res.status, 204);
+}
+
 async function skipPending(t: TestContext, path: string): Promise<boolean> {
   const p = await pendingAt(path);
   if (p !== undefined) t.skip(`pending: ${p}`);
@@ -452,6 +478,38 @@ void describe("server rendering", () => {
       />builder-1<[\s\S]*?Hasn't said what it's on\.[\s\S]*?Lately: [\s\S]*?opened #4/,
     );
     assert.doesNotMatch(html, /Ask to rebase|\d+ pushes?\b|\/sessions\//);
+  });
+
+  void test("an agent's page says it couldn't read what the agent is on, never that it has nothing to say (githost#135)", async (t) => {
+    if (await skipPending(t, "/agents/ada/builder-1")) return;
+    const get = async (path: string) =>
+      (
+        await fetch(`${base}${path}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    // ada answers for builder-1: its home refusing her its stream is a read that failed.
+    await failRead("t101", "GET", "/timeline", 403);
+    await failRead("t101", "GET", "/views/repos", 403);
+    try {
+      const page = await get("/agents/ada/builder-1");
+      assert.match(
+        page,
+        /Couldn’t read what builder-1 is on just now\. <a href="\/agents\/ada\/builder-1"[^>]*>Reload<\/a>/,
+      );
+      assert.doesNotMatch(page, /hasn't said what it's on/);
+      const repos = await get("/agents/ada/builder-1?tab=repositories");
+      assert.match(
+        repos,
+        /Couldn’t read builder-1(?:'|&#39;)s repositories just now/,
+      );
+      assert.doesNotMatch(repos, /No repositories you can see/);
+    } finally {
+      await failRead("t101", "GET", "/timeline", null);
+      await failRead("t101", "GET", "/views/repos", null);
+    }
+    // Put back, the On card is there again.
+    assert.doesNotMatch(await get("/agents/ada/builder-1"), /Couldn’t read/);
   });
 
   void test("an agent's page reads auth, its home and the merged reads; it's revoked behind a confirmation, and its tokens are managed in Settings", async (t) => {

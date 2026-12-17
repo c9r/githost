@@ -4719,6 +4719,13 @@ const TENANTS: Record<
  * A Tenant (TENANTS, by the name it's addressed by). A caller with no seal is refused, as a
  * Tenant refuses a stranger its membership.
  */
+/**
+ * The reads a test has made fail (failRead in ui.test.ts): `<tenant> <METHOD> <path>` to the status
+ * it answers, until the test puts it back. For what a page says when a read it depends on is refused
+ * or fails, rather than showing it as empty (githost#135). Shared by every Tenant this Worker holds.
+ */
+const FAILING = new Map<string, number>();
+
 export class TenantDomain {
   readonly name: string;
   constructor(state: { id: { name?: string } }) {
@@ -4726,6 +4733,35 @@ export class TenantDomain {
   }
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // The test's switch: {method, path, status}, a status of null putting the read back.
+    if (url.pathname === "/__fail" && request.method === "PUT") {
+      const b: unknown = await request.json();
+      const { method, path, status } = b as {
+        method: string;
+        path: string;
+        status: number | null;
+      };
+      const key = `${this.name} ${method} ${path}`;
+      if (status === null) FAILING.delete(key);
+      else FAILING.set(key, status);
+      return new Response(null, { status: 204 });
+    }
+    const failing = FAILING.get(
+      `${this.name} ${request.method} ${url.pathname}`,
+    );
+    if (failing !== undefined)
+      return json(
+        {
+          type:
+            failing === 403
+              ? "forbidden"
+              : failing === 404
+                ? "not-found"
+                : "unavailable",
+          message: "Failing, as the test asked",
+        },
+        failing,
+      );
     // A stranger lists an owner's public repositories, and nothing else.
     if (request.headers.get("authorization") === null) {
       if (this.name === "t102" && url.pathname === "/directory/repos")
