@@ -34,7 +34,7 @@ void test("times each Durable Object's and service's call by binding and path, w
     Promise.resolve(new Response(input));
   const stub = { fetch: answer };
   const env = {
-    TenantDomain: { getByName: () => stub },
+    TenantDomain: { getByName: (_name: string) => stub },
     AuthService: stub,
     PUBLIC_ORIGIN: "https://githost.example",
   };
