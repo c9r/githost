@@ -1145,6 +1145,23 @@ describe("a whole cover built as a flight", () => {
     expect(other).toEqual({ jobId: w.jobId, waits: false, flight: undefined });
   });
 
+  it("is never followed after a ref moves away from it while it's built: a new one is asked", async () => {
+    await messy(975, []);
+    const w = await asked(975);
+    expect(w.flight).toBeDefined();
+    await inRepo(975, (c) => {
+      forced(c, "refs/heads/base");
+      CoverOps.refsMoved(c, Date.now());
+      expect(CoverSql.selectCoverByJob(c.sql, w.jobId)).toMatchObject({
+        state: "failed",
+        error: "a ref moved away while it was built: refs/heads/base forced",
+      });
+    });
+    const again = await asked(975);
+    expect(again.jobId).not.toBe(w.jobId);
+    expect(again.flight?.prefix).not.toBe(w.flight?.prefix);
+  });
+
   it("leaves each part garbage when it fails, every part a flight may have when it never said", async () => {
     await messy(974, []);
     const w = await asked(974);

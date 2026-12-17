@@ -1129,6 +1129,18 @@ mod tests {
         assert!(lines.lines().count() >= 2 && lines.lines().all(|l| l == "{}"), "{lines}");
     }
 
+    /// A cover whose job failed before its flight began is said failed to a follow that waits for
+    /// it, at once, so its clone falls back rather than wait out its opens.
+    #[test]
+    fn a_follow_waiting_for_a_cover_that_failed_before_its_flight_hears_it() {
+        let hash = "e".repeat(64);
+        crate::flight::note_unflown("r-unflown", &hash, "busy: builds");
+        let mut said = Vec::new();
+        assert!(crate::awaited_flight("r-unflown", &hash, &mut said).is_none());
+        let line: serde_json::Value = serde_json::from_slice(said.trim_ascii_end()).unwrap();
+        assert_eq!(line, serde_json::json!({"failed": true, "reason": "busy: builds"}));
+    }
+
     /// A repack on a cold cache fetches what it merges, and of the pack it keeps only the index,
     /// leaving out what that pack holds.
     #[test]

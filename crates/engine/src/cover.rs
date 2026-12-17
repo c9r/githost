@@ -165,7 +165,16 @@ fn spec_of(wants: Vec<ObjectId>, haves: Vec<ObjectId>) -> FetchSpec {
 pub(crate) fn cover(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     let r: CoverReq = serde_json::from_slice(body)?;
     if let Some(fl) = &r.flight {
-        return flown(cfg, repo, &r, fl);
+        // A failure before its flight is known is said to whoever waits to follow it (main.rs
+        // awaited_flight), at once rather than when their wait runs out: they fall back.
+        let out = flown(cfg, repo, &r, fl);
+        if let Err(e) = &out {
+            let hash = crate::flight::sha256_hex(&format!("{}\nr2", fl.prefix));
+            if crate::flight::find(repo, &hash).is_none() {
+                crate::flight::note_unflown(repo, &hash, &e.to_string());
+            }
+        }
+        return out;
     }
     if !valid_cover_key(&r.key, repo) {
         return Err(format!("{} isn't a cover's key", r.key).into());
@@ -279,7 +288,10 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
         r2: true,
         weight: flight::build_weight(flight::objects_in(&pack_dir)),
         bytes: flight::pack_bytes(&pack_dir),
-        cap: flight::JOB_WAIT_CAP,
+        // The clone it builds for, admitted as one: a job's longer cap would hold every clone of
+        // every repository behind it at the front of the builds queue (rev-eng). Busy fails it, and
+        // its followers fall back to the engine.
+        cap: flight::WAIT_CAP,
         fetch: false,
     })
     .map_err(|b| b.to_string())?;
