@@ -147,19 +147,40 @@ void describe("a session's start on serve:system", () => {
     body: unknown,
   ): Promise<{ id: string; job: unknown }> {
     await made("/api/v3/user/agents", { name: agent });
-    const s = await made(`/api/v3/users/ines%2F${agent}/sessions`, {
+    // A start is accepted (202) with its guide to read and its runner's job to queue still
+    // `pending`: both are done from the agent's queue, so the job is taken once it's there.
+    const path = `/api/v3/users/ines%2F${agent}/sessions`;
+    const s = await call("POST", path, {
       runner: runner.id,
       ...(body as object),
     });
-    const id = String(field(s, "id"));
-    const taken = await call(
-      "POST",
-      "/api/runner/jobs/take",
-      { wait: 0 },
-      runner.token,
-    );
-    strictEqual(field(taken.body, "job", "session"), id);
-    return { id, job: field(taken.body, "job") };
+    strictEqual(s.status, 202, path + JSON.stringify(s.body));
+    const id = String(field(s.body, "id"));
+    for (let i = 0; i < 100; i++) {
+      const taken = await call(
+        "POST",
+        "/api/runner/jobs/take",
+        { wait: 0 },
+        runner.token,
+      );
+      const job = field(taken.body, "job");
+      if (job !== undefined && job !== null) {
+        strictEqual(field(job, "session"), id);
+        return { id, job };
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error("no job queued for " + agent + "'s session " + id);
+  }
+
+  /** A session as its agent's list has it: GET …/sessions, newest first (there's no GET of one). */
+  async function session(path: string, id: string): Promise<unknown> {
+    const listed = (await call("GET", path)).body;
+    const rows: unknown = Array.isArray(listed)
+      ? listed
+      : field(listed, "sessions");
+    ok(Array.isArray(rows), JSON.stringify(listed));
+    return rows.find((row: unknown) => field(row, "id") === id);
   }
 
   /** The session's guide, as the plugin reads it with the agent's own token. */
@@ -249,20 +270,52 @@ void describe("a session's start on serve:system", () => {
         role: "lead",
       },
     );
-    strictEqual(recast.status, 200, JSON.stringify(recast.body));
-    ok((await guideText(agent)).includes("You lead both surveys."));
-    await made("/api/v3/user/agents", { name: "g2" });
-    for (const [role, program, says] of [
-      ["ghost", "ines/program", "team/ghost.md"],
-      ["lead", "ines/nowhere", "ines/nowhere"],
+    // A recast reads its guide from the agent's queue too: 202 while that's pending.
+    ok(
+      recast.status === 200 || recast.status === 202,
+      JSON.stringify(recast.body),
+    );
+    let recastGuide = "";
+    for (let i = 0; i < 100; i++) {
+      recastGuide = await guideText(agent);
+      if (recastGuide.includes("You lead both surveys.")) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    ok(
+      recastGuide.includes("You lead both surveys."),
+      recastGuide.slice(0, 2000),
+    );
+    // A role or program that isn't there is refused at once (422), or, once the start is
+    // accepted and its guide read from the agent's queue, the session fails saying which.
+    for (const [agent, role, program, says] of [
+      ["g2", "ghost", "ines/program", "team/ghost.md"],
+      ["g3", "lead", "ines/nowhere", "ines/nowhere"],
     ] as const) {
-      const refused = await call("POST", "/api/v3/users/ines%2Fg2/sessions", {
+      await made("/api/v3/user/agents", { name: agent });
+      const path = `/api/v3/users/ines%2F${agent}/sessions`;
+      const refused = await call("POST", path, {
         runner: runner.id,
         role,
         program,
       });
-      strictEqual(refused.status, 422, JSON.stringify(refused.body));
-      ok(JSON.stringify(refused.body).includes(says));
+      if (refused.status === 422) {
+        ok(
+          JSON.stringify(refused.body).includes(says),
+          JSON.stringify(refused.body),
+        );
+        continue;
+      }
+      strictEqual(refused.status, 202, JSON.stringify(refused.body));
+      let seen: unknown = refused.body;
+      for (let i = 0; i < 100; i++) {
+        const failed = field(seen, "failed");
+        if (failed !== null && failed !== undefined) break;
+        await new Promise((r) => setTimeout(r, 200));
+        seen = await session(path, String(field(refused.body, "id")));
+      }
+      const failed = field(seen, "failed");
+      ok(failed !== null && failed !== undefined, JSON.stringify(seen));
+      ok(JSON.stringify(seen).includes(says), JSON.stringify(seen));
     }
   });
 
