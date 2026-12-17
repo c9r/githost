@@ -1060,6 +1060,43 @@ struct Failed {
     until: Option<i64>,
 }
 
+/// The tmpfs the sessions' secrets files go on (`Runner::secrets_dir`).
+const SHM: &str = "/dev/shm";
+
+/// The folder on /dev/shm for this githostd's sessions' secrets: named for its home, so two
+/// githostds (tests, a person's computer) never share one.
+fn shm_root(home: &Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    home.hash(&mut h);
+    Path::new(SHM).join(format!("githostd-{:016x}", h.finish()))
+}
+
+/// Whether `p` is on a tmpfs: memory, never a disk.
+fn on_tmpfs(p: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
+            return false;
+        };
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid C string and a zeroed statfs to fill.
+        if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+            return false;
+        }
+        // f_type's and the magic's types differ between targets.
+        #[allow(clippy::unnecessary_cast)]
+        let tmpfs = st.f_type as i64 == libc::TMPFS_MAGIC as i64;
+        tmpfs
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = p;
+        false
+    }
+}
+
 /// How githost's plugin answers in the model's place once the agent's budget is spent
 /// (plugins/githost/hooks/register.ts, SPENT): the turn ends with it.
 const BUDGET_SPENT: &str = "This agent's budget is spent";
@@ -1758,7 +1795,7 @@ impl Runner {
         // Code sources before each Bash command.
         let sign_in = self.sign_in_secrets();
         if !sign_in.is_empty() {
-            let f = tmp.join("secrets.sh");
+            let f = self.secrets_dir(s, &tmp).join("secrets.sh");
             crate::util::write_private(&f, exports(&sign_in).as_bytes())
                 .map_err(|e| format!("the session's secrets file: {e}"))?;
             env.insert("CLAUDE_ENV_FILE".into(), f.display().to_string().into());
@@ -1868,6 +1905,37 @@ impl Runner {
         mcp_allowed(self.cfg.host(), &url)?;
         *known = Some(url.clone());
         Ok(url)
+    }
+
+    /// Where the session's secrets file goes: a folder of its own on /dev/shm, memory, when that's a
+    /// tmpfs, so it's never on the disk a snapshot or a save could take (codespaces' prebuild
+    /// snapshots hold the root filesystem for 30 days); else its temporary folder `tmp`, which
+    /// nothing saves either. Made 0700, and removed with the session's temporary folder
+    /// (`remove_tmp`).
+    fn secrets_dir(&self, s: &Session, tmp: &Path) -> PathBuf {
+        let key = s.files_of.as_deref().unwrap_or(&s.session);
+        if !on_tmpfs(Path::new(SHM)) {
+            return tmp.to_path_buf();
+        }
+        let d = shm_root(&self.home).join(key);
+        if std::fs::create_dir_all(&d).is_err() {
+            return tmp.to_path_buf();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700));
+            if let Some(root) = d.parent() {
+                let _ = std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        d
+    }
+
+    /// Remove a session's temporary folder, and its secrets' folder on /dev/shm.
+    fn remove_tmp(&self, key: &str) {
+        let _ = std::fs::remove_dir_all(self.home.join("tmp").join(key));
+        let _ = std::fs::remove_dir_all(shm_root(&self.home).join(key));
     }
 
     /// The session's temporary folder (writable in its sandbox), made if missing.
@@ -2605,7 +2673,7 @@ impl Runner {
                 });
                 self.tokens.lock().unwrap().remove(&session);
                 let _ = std::fs::remove_dir_all(self.home.join("sessions").join(&session));
-                let _ = std::fs::remove_dir_all(self.home.join("tmp").join(&session));
+                self.remove_tmp(&session);
                 Err(e)
             }
         }
@@ -3287,7 +3355,7 @@ impl Runner {
                 self.tokens.lock().unwrap().remove(&session);
                 if let Some(f) = &s.files_of {
                     let _ = std::fs::remove_dir_all(self.home.join("sessions").join(f));
-                    let _ = std::fs::remove_dir_all(self.home.join("tmp").join(f));
+                    self.remove_tmp(f);
                 }
                 fresh(format!("claude couldn't resume it: {e}"))
             }
@@ -3665,7 +3733,7 @@ impl Runner {
         self.tokens.lock().unwrap().remove(session);
         for dir in [Some(session), s.files_of.as_deref()].into_iter().flatten() {
             let _ = std::fs::remove_dir_all(self.home.join("sessions").join(dir));
-            let _ = std::fs::remove_dir_all(self.home.join("tmp").join(dir));
+            self.remove_tmp(dir);
         }
         Ok(json!({ "ok": true, "kept": kept, "swept": swept, "uncounted": uncounted }))
     }
@@ -5034,6 +5102,7 @@ mod tests {
     #[test]
     fn secrets_go_to_processes_never_to_settings_and_sign_in_ones_only_to_the_env_file() {
         let d = std::env::temp_dir().join(format!("githostd-secrets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(shm_root(&d.join("githostd")));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("githostd")).unwrap();
         std::fs::create_dir_all(d.join("work")).unwrap();
@@ -5066,7 +5135,13 @@ mod tests {
         let settings: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&sp).unwrap()).unwrap();
         let envf = PathBuf::from(settings["env"]["CLAUDE_ENV_FILE"].as_str().unwrap());
-        assert!(envf.starts_with(d.join("githostd").join("tmp")), "{envf:?}");
+        // In memory where there's a tmpfs, never on the disk a snapshot takes; else the session's
+        // temporary folder.
+        if on_tmpfs(Path::new(SHM)) {
+            assert!(envf.starts_with(shm_root(&d.join("githostd"))), "{envf:?}");
+        } else {
+            assert!(envf.starts_with(d.join("githostd").join("tmp")), "{envf:?}");
+        }
         assert_eq!(
             std::fs::read_to_string(&envf).unwrap(),
             "export ANTHROPIC_API_KEY='sk-it'\\''s'\n"
