@@ -33,7 +33,13 @@ import {
   type Page,
   type PageQuery,
 } from "./page.ts";
-import { RENDER_CALLS, withBodyHtml, withOneBodyHtml } from "./rendered.ts";
+import {
+  type BodyMedia,
+  RENDER_CALLS,
+  type Rendered,
+  withBodies,
+  withOneBody,
+} from "./rendered.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
@@ -225,14 +231,14 @@ export async function getIssue(
   owner: string,
   name: string,
   number: number,
-  /** GitHub's `Accept: …html+json`: its body rendered too, as `body_html` (≤3 calls more). */
-  html = false,
+  /** GitHub's `Accept` media: its body as `body_text` or `body_html` too or instead (≤3 calls more). */
+  media: BodyMedia = "raw",
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const issue = await IssuesClient.get(collab(deps), repo.id, number);
   const shaped = issueShape(await shaping(deps, repo, issueIds(issue)), issue);
-  return await withOneBodyHtml(deps, repo, shaped, issue.body, html);
+  return await withOneBody(deps, repo, shaped, issue.body, media);
 }
 
 const STATES = ["open", "closed"] as const;
@@ -307,9 +313,9 @@ export async function listComments(
   name: string,
   number: number,
   q: PageQuery,
-  /** GitHub's `Accept: …html+json`: each body rendered too, as `body_html` (≤3 calls more). */
-  html = false,
-): Promise<Page<ReturnType<typeof commentShape>>> {
+  /** GitHub's `Accept` media: each body as `body_text` or `body_html` too or instead (≤3 calls more). */
+  media: BodyMedia = "raw",
+): Promise<Page<Rendered<ReturnType<typeof commentShape>>>> {
   const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
   const repo = await repoByName(deps.directory, owner, name);
@@ -324,12 +330,12 @@ export async function listComments(
     ...viewerIds(deps, page.items),
   ]);
   return {
-    items: await withBodyHtml(
+    items: await withBodies(
       deps,
       repo,
       page.items.map((c) => commentFor(deps, s, c)),
       page.items.map((c) => c.body),
-      html,
+      media,
     ),
     next: page.next === null ? null : cursorOf("pulls", page.next),
   };
