@@ -674,7 +674,9 @@ describe("RepoService POST /git/receive", () => {
   });
 
   /** What a queue's sendBatch answers, for a spy standing in for it. */
-  const QUEUED = { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+  const QUEUED = {
+    metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+  };
 
   it("refuses a push holding githost credentials whole, kept nowhere, and has them revoked by queue (secret scanning)", async () => {
     const r = await repository("public");
