@@ -17,7 +17,8 @@
 import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
 import type { StreamEntry, StreamStatus } from "../../lib/account/profile";
 import { issueFilePath } from "../../lib/record";
-import { failedWhy, type AgentSession, type Budget, type Compact } from "../../lib/sessions";
+import * as Ending from "@githost/auth/ending";
+import { type AgentSession, type Budget, type Compact } from "../../lib/sessions";
 import Button from "../Button.astro";
 import IdentityMark from "../IdentityMark.astro";
 import StateLabel from "../StateLabel.astro";
@@ -60,19 +61,24 @@ interface Shown {
   readonly by: string | null;
   readonly why: string | null;
   readonly session: string | null;
+  /** The one act beside it: start it again, fund it, or nothing (githost wakes it itself). */
+  readonly next: "restart" | "fund" | "wait" | "none";
 }
 const shown = ((): Shown => {
-  if (gone !== null) return { state: "none", label: gone, at: null, by: null, why: null, session: null };
+  if (gone !== null) return { state: "none", label: gone, at: null, by: null, why: null, session: null, next: "none" };
   if (compact.state !== "none") {
     // Out of budget is seen through its live session, as the session card says it.
     const out = budget?.exhausted === true && compact.state !== "stopping";
-    return { state: out ? "exhausted" : compact.state, at: out ? (budget.exhaustedAt ?? compact.since) : compact.since, by: null, why: null, session: compact.session };
+    return { state: out ? "exhausted" : compact.state, at: out ? (budget.exhaustedAt ?? compact.since) : compact.since, by: null, why: null, session: compact.session, next: out ? "fund" : "none" };
   }
-  if (newest === undefined) return { state: "none", at: null, by: null, why: null, session: null };
-  const failed = newest.endedWhy?.startsWith("failed") === true;
-  return failed
-    ? { state: "failed", label: "Failed", at: newest.endedAt, by: null, why: failedWhy(newest), session: newest.id }
-    : { state: "none", label: "Stopped", at: newest.endedAt, by: newest.endedWhy === "stopped" ? newest.endedBy : null, why: null, session: newest.id };
+  if (newest === undefined) return { state: "none", at: null, by: null, why: null, session: null, next: "none" };
+  // How it ended, in a person's words (@githost/auth/ending); the runner's own text is the stream's.
+  const e = Ending.endingOf({ state: "ended", endedWhy: newest.endedWhy, wakeRefused: null, waitsUntil: null, exhausted: false, by: newest.endedBy });
+  const asked = e === null || e.cause === "stopped" || e.cause === "stop-unconfirmed" || e.cause === "renewed" || e.cause === "retired" || e.cause === "revoked";
+  const why = e === null ? null : e.why.charAt(0).toUpperCase() + e.why.slice(1);
+  return asked
+    ? { state: "none", label: "Stopped", at: newest.endedAt, by: e?.cause === "stopped" ? newest.endedBy : null, why: e?.cause === "stop-unconfirmed" ? why : null, session: newest.id, next: e?.next ?? "restart" }
+    : { state: e.cause === "budget" ? "exhausted" : "failed", label: e.cause === "budget" ? undefined : "Failed", at: newest.endedAt, by: null, why, session: newest.id, next: e.next };
 })();
 const href = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
 const named = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
@@ -81,8 +87,8 @@ const running = compact.state !== "none" && gone === null;
 // exhausted one funded. The Sessions tab has the forms.
 const next =
   !canAct || gone !== null ? null
-  : shown.state === "exhausted" ? { label: "Fund…", href: `${sessionsPath(login, { fund: "1" })}#fund` }
-  : shown.state === "failed" || (shown.state === "none" && newest !== undefined) ? { label: "Start it again…", href: sessionsPath(login, { start: "1" }) }
+  : shown.next === "fund" ? { label: "Fund…", href: `${sessionsPath(login, { fund: "1" })}#fund` }
+  : shown.next === "restart" ? { label: "Start it again…", href: sessionsPath(login, { start: "1" }) }
   : null;
 ---
 <section class="on" aria-labelledby="on-h">
@@ -104,7 +110,7 @@ const next =
   ) : (
     <p class="on-none">{short} hasn't said what it's on yet.</p>
   )}
-  {shown.why !== null && <p class="on-why"><span class="on-why-h">Its session couldn't start:</span> <code>{shown.why}</code></p>}
+  {shown.why !== null && <p class="on-why">{shown.why}.</p>}
   {notes.length > 0 && (
     <ul class="on-notes" aria-label={`Said to ${short} lately`}>
       {notes.map((n) => (
@@ -150,7 +156,5 @@ const next =
   .on-next { margin: var(--space-1) 0 0; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
   .on-remote { font-size: var(--text-meta); color: var(--fg-muted); }
   @media (max-width: 47.99rem) { .on-text { font-size: var(--text-md); line-height: 1.5; } }
-  .on-why-h { font-size: var(--text-sm); }
-  .on-why code { font-family: var(--font-mono); font-size: var(--text-xs); }
-  .on-why { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-default); }
+  .on-why { margin: 0; font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-default); }
 </style>
