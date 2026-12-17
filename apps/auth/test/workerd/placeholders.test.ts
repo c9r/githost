@@ -5,6 +5,8 @@
 // It holds the empty grant and no credential, and every path that could revive or empower it
 // refuses it.
 import { env, runInDurableObject } from "cloudflare:test";
+import { reads } from "@githost/directory/d1";
+import { placeholdersByNames } from "@githost/directory/read";
 import * as AuditSql from "@githost/lib/audit-sql";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
@@ -176,10 +178,23 @@ describe("a placeholder agent", () => {
 
     // The directory names it, for history only: retired, made when its identity was.
     const row = await env.directory
-      .prepare("SELECT name, created_at, retired_at FROM agents WHERE id = ?")
+      .prepare(
+        "SELECT name, created_at, retired_at, placeholder FROM agents WHERE id = ?",
+      )
       .bind(id)
       .first<{ name: string; created_at: number; retired_at: number }>();
-    expect(row).toMatchObject({ name: "sweep-account", created_at: THEN });
+    expect(row).toMatchObject({
+      name: "sweep-account",
+      created_at: THEN,
+      placeholder: 1,
+    });
+    // An import finds the organization's placeholders by name, and only those.
+    expect(
+      await placeholdersByNames(reads(env.directory), ACCOUNTS.org, [
+        "Sweep-Account",
+        "nobody",
+      ]),
+    ).toEqual(new Map([["sweep-account", id]]));
     expect(row?.retired_at).toBeGreaterThanOrEqual(before);
 
     // It isn't among the organization's live agents, and its name stays held.

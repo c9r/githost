@@ -280,7 +280,7 @@ const tabs = [
 const revoked = a?.revoked === true;
 // Revoked or retired, nothing it holds works: no credentials to manage, nothing to revoke.
 const gone = revoked || retired !== null;
-const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(imported ? [{ text: "Imported identity" }] : retired !== null ? [{ text: "Retired" }] : revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
+const labels = [...(everywhere ? [{ text: "administrator" }] : []), ...(imported ? [] : retired !== null ? [{ text: "Retired" }] : revoked ? [{ text: "Revoked", variant: "danger" as const }] : [])];
 const ROLE: Record<string, string> = { read: "Reads", triage: "Triages", write: "Writes", maintain: "Maintains", admin: "Administers" };
 const ROLE_NAME: Record<string, string> = { read: "Read", triage: "Triage", write: "Write", maintain: "Maintain", admin: "Admin" };
 const creds = `${tabPath()}#credentials`;
@@ -320,7 +320,7 @@ const haltRunner = live === undefined ? null : (() => {
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
 })();
 ---
-<ProfileLayout login={login} kind={a !== null ? "Bot" : "User"} name={a?.name ?? person?.name ?? null} owner={owner !== null && owner !== "acceptance" ? owner : null} person={agentPerson} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
+<ProfileLayout login={login} kind={imported ? "unknown" : a !== null ? "Bot" : "User"} name={a?.name ?? person?.name ?? null} owner={owner !== null && owner !== "acceptance" ? owner : null} person={agentPerson} title={tab === "overview" ? name : `${name} · ${tab}`} labels={labels} tabs={tabs}>
   <Fragment slot="facts">
     <dt>Since</dt><dd><Time at={a?.createdAt ?? person?.createdAt ?? 0} /></dd>
     {(everywhere || repoCount !== null) && <><dt>Repositories</dt><dd>{everywhere ? "all" : repoCount}</dd></>}
@@ -329,8 +329,8 @@ const haltRunner = live === undefined ? null : (() => {
   </Fragment>
   {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} starting={sessionForm === "start"} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} halted={halt !== null} />}
   {imported && (
-    <Flash title="Imported identity." class="profile-flash retired-at">
-      This name stands for someone who wrote here before githost, brought in with the record so its history keeps its author. It was never an agent on githost: it holds no access, and nothing can start it. Created <Time at={a?.createdAt ?? 0} />, as the imported record says.
+    <Flash title="From before githost." class="profile-flash retired-at">
+      This name stands for someone who wrote here before githost, brought in with the record so its history keeps its author. Its record dates it <Time at={a?.createdAt ?? 0} />. It was never an agent on githost, and can't act here.
     </Flash>
   )}
   {retired !== null && !imported && (

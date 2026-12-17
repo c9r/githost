@@ -369,6 +369,7 @@ function agentRow(
     retired_at: null,
     revoked: 0,
     created_at: 1,
+    placeholder: 0,
   };
 }
 

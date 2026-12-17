@@ -301,6 +301,8 @@ export interface AgentName {
   readonly name: string;
   /** Who made it: an agent, or the person its chain starts from (a display copy, for standIns). */
   readonly makerId?: number | undefined;
+  /** A placeholder for an identity from before githost (auth's POST /agents/placeholders): for good. */
+  readonly placeholder?: boolean | undefined;
 }
 
 /**
@@ -318,11 +320,20 @@ export async function putAgent(
   const [[row]] = await write(w, [
     statement<{ id: number; owner_id: number; name: string }[]>({
       sql:
-        "INSERT INTO agents (id, owner_id, name, name_lc, created_at, maker_id) VALUES (?, ?, ?, ?, ?, ?) " +
+        "INSERT INTO agents (id, owner_id, name, name_lc, created_at, maker_id, placeholder) VALUES (?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (id) DO UPDATE SET owner_id = excluded.owner_id, name = excluded.name, " +
-        "name_lc = excluded.name_lc, maker_id = COALESCE(excluded.maker_id, maker_id) " +
+        "name_lc = excluded.name_lc, maker_id = COALESCE(excluded.maker_id, maker_id), " +
+        "placeholder = MAX(placeholder, excluded.placeholder) " +
         "RETURNING id, owner_id, name",
-      params: [a.id, a.ownerId, a.name, lc(a.name), at, a.makerId ?? null],
+      params: [
+        a.id,
+        a.ownerId,
+        a.name,
+        lc(a.name),
+        at,
+        a.makerId ?? null,
+        a.placeholder === true ? 1 : 0,
+      ],
     }),
   ]);
   if (row === undefined)

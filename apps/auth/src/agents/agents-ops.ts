@@ -1923,6 +1923,7 @@ async function makePlaceholder(
       ownerId: org.accountId,
       name: body.name,
       makerId: org.accountId,
+      placeholder: true,
     },
     body.createdAt ?? now,
   );
