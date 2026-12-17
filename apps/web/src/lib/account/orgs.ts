@@ -168,14 +168,8 @@ async function readOrgOf(
           }),
     ]);
   });
-  const viewerRole =
-    viewer === null || which === null
-      ? null
-      : which.owners.includes(viewer)
-        ? "owner"
-        : which.members.includes(viewer)
-          ? "member"
-          : null;
+  // How the viewer stands is the Tenant's to say (#64): an agent inside has no member row.
+  const viewerRole = viewer === null || which === null ? null : which.caller;
   const base =
     opts.base && viewerRole !== null
       ? await s.withSeal(async (on) => {

@@ -366,6 +366,11 @@ interface TogetherAnswer {
 interface WhichAnswer {
   readonly members: readonly number[];
   readonly owners: readonly number[];
+  /**
+   * How the principal asking stands here, as the Tenant judged it inside (an agent through its
+   * grant and its owner, #64): null for a service caller. An outsider is answered 404 before this.
+   */
+  readonly caller: "owner" | "member" | null;
 }
 
 interface MemberPut {
