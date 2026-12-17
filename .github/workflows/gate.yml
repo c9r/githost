@@ -103,11 +103,6 @@ jobs:
             target
           key: rust-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**') }}
           restore-keys: rust-${{ env.RUST }}-
-      # pnpm's store, from setup-node's cache as suites.yml saves it on main (keyed by the lockfile).
-      # The machine's own Node stays: with no node-version, setup-node only caches.
-      - uses: actions/setup-node@v7
-        with:
-          cache: pnpm
       # From the store when it has what the lockfile names (a machine keeping one, PNPM_STORE), and
       # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
