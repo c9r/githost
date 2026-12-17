@@ -3722,10 +3722,26 @@ describe("who's asking", () => {
     fake.roles.set(on + String(A.agent), "write");
     const first = await openChannel(name);
     await until(() => first.frames.length >= 1);
+    const opened = await listenedAt(name);
+    // A later clock, so the close's mark is told from the open's.
+    fake.skew += 1;
     first.ws.close(1000, "bye");
-    await until(async () => (await openSockets(name)) === 0);
+    // Gone from the list before the Inbox has handled the close: wait for its mark too, or the
+    // next settle can run first and the close's quiet minute starts after it.
+    await until(async () => (await listenedAt(name)) !== opened);
     return name;
   }
+  /** When the Inbox last marked its agent listening (wake.took_at): at a channel's open, or its close. */
+  const listenedAt = (name: string): Promise<number | null> =>
+    runInDurableObject(
+      stubOf(name),
+      (_d: InboxDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ at: number | null }>(
+            "SELECT took_at AS at FROM wake WHERE id = 1",
+          )
+          .toArray()[0]?.at ?? null,
+    );
   const member: Inbox.ActorRef = {
     accountId: A.member,
     kind: "User",
