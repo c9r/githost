@@ -1,145 +1,247 @@
 ---
 /**
- * Agents and those they started, nested (lib/account/tree.ts): each one's name, its state, and the
- * issue it's on where the viewer may read it. A list inside a list, so the nesting reads as it
- * looks; the deepest the page reads says how many more it started.
+ * Who started whom: each agent under the one that started it, as a list inside a list, so the nesting
+ * reads as it looks and a screen reader hears it (projects/design/mock/agent-tree.html on the
+ * program's design branch; the reasons are in its notebooks/agents-pages.md, "The tree").
  *
- * @example <AgentTreeList nodes={page.roots} owner="ada" />
+ * A guide line drops from each agent's own mark, unbroken across rows of any height, and turns into
+ * each agent it started with a rounded elbow; it ends at the last. Each row: the mark, whose shape
+ * says the state (filled: working; ring: idle; square: stopped), the name, and the state in words
+ * whenever it isn't working; the figures (landed, spend) in a right column that lines up at every
+ * depth; under them what the agent last said, in its own words. Names wrap and never truncate; where
+ * the list is narrower than 18rem (its own width, so a sidebar and a phone alike) the figures go
+ * under the row, so a deep name keeps its width.
+ *
+ * `full` (the /agents/tree page) shows the words whole, when they were said and the issue they
+ * name. Where the page doesn't hold those an agent started, "started N" under it leads to them.
+ *
+ * @example <AgentTreeList nodes={nestTeam(team.agents)} owner="ada" landed={landedBy} top />
  */
-import StateLabel from "./StateLabel.astro";
-import { accountPath, agentShown, sessionPath, sessionsPath } from "../lib/format";
-import { goalHref, goalWords } from "../lib/sessions";
-import type { TreeNode } from "../lib/account/tree";
+import Time from "./Time.astro";
+import type { TeamAgent, TeamNode } from "../lib/account/team";
+import { accountPath, agentShown, issuePath, plural } from "../lib/format";
+import { usdDown } from "../lib/money";
+import { issueFilePath } from "../lib/record";
 
 interface Props {
-  nodes: readonly TreeNode[];
-  /** The owner whose agents these are: their names show without it. */
+  nodes: readonly TeamNode[];
+  /** Whose agents: their names show without it. */
   owner: string;
+  /** How many each landed in the page's window, by agent id; an agent missing from it shows no figure. */
+  landed?: ReadonlyMap<number, number>;
+  /** The page of its own: the words whole, when, and the issue they name. */
+  full?: boolean;
   /** The outermost list. */
   top?: boolean;
-  /** How many more its agent started than `nodes` holds: the list's last item says so. */
-  more?: number;
 }
-const { nodes, owner, top = false, more = 0 } = Astro.props;
+const { nodes, owner, landed = new Map<number, number>(), full = false, top = false } = Astro.props;
+
+type Mark = "working" | "idle" | "stopped" | "revoked";
+/** The mark's shape and the state in words, where it isn't simply working. */
+function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean } {
+  if (a.revoked) return { mark: "revoked", word: "revoked", alarm: false };
+  const s = a.standing;
+  switch (s.state) {
+    case "running": return { mark: "working", word: null, alarm: false };
+    case "starting": return { mark: "working", word: "starting", alarm: false };
+    case "asleep": return { mark: "idle", word: "idle", alarm: false };
+    case "stopping": return { mark: "idle", word: "stopping", alarm: false };
+    case "none": return { mark: s.why !== null ? "stopped" : "idle", word: s.why !== null ? "stopped" : "not running", alarm: s.why !== null };
+    case "exhausted": return { mark: "stopped", word: "budget spent", alarm: true };
+    case "unheard": return { mark: "stopped", word: "hasn't heard you", alarm: true };
+    case "stopped": return { mark: "stopped", word: (s.label ?? "stopped").toLowerCase(), alarm: true };
+  }
+}
+/** Why it went wrong, where the state word doesn't already say it: the row says it once. */
+const why = (a: TeamAgent): string | null => (a.standing.state === "exhausted" || a.standing.state === "unheard" ? null : a.standing.why);
+const live = (a: TeamAgent) => a.standing.state === "running" || a.standing.state === "starting";
+/** Spend at nine tenths of its budget or past it, or a spent budget, reads hot. */
+const hot = (a: TeamAgent) => a.standing.state === "exhausted" || (a.spent !== null && a.budget !== null && a.budget > 0 && a.spent >= a.budget * 0.9);
+const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const underHref = (login: string) => `/agents/tree?${new URLSearchParams({ under: login }).toString()}`;
 ---
-<ul class:list={["tree", { "tree-top": top }]}>
-  {nodes.map((n) => {
-    const notShown = n.started - n.below.length;
-    const live = n.session.state !== "none";
+<ul class:list={["at", { "at-top": top, "at-full": full }]}>
+  {nodes.map(({ agent: a, below }) => {
+    const l = look(a);
+    const n = landed.get(a.id) ?? 0;
+    const issue = full && a.said !== null ? a.said.issue : null;
     return (
-      <li class="tree-item">
-        <div class="tree-row">
-          <p class="tree-main">
-          <a class="tree-name" href={accountPath(n.login, "agent")}>{agentShown(n.login, owner)}</a>
-          {n.revoked ? (
-            <span class="tree-quiet">revoked</span>
-          ) : n.creatorLeft ? (
-            <span class="tree-quiet">stopped: the person it worked for left</span>
-          ) : live ? (
-            <a class="tree-state" href={n.session.session !== null ? sessionPath(n.login, n.session.session) : sessionsPath(n.login)}>
-              <StateLabel kind="session" state={n.session.state} size="sm" />
-            </a>
-          ) : (
-            <span class="tree-quiet">not running</span>
-          )}
-          {n.on !== null && (
-            <span class="tree-on">on {goalHref(n.on) !== null ? <a href={goalHref(n.on)!}>{goalWords(n.on)}</a> : <q>{goalWords(n.on)}</q>}</span>
-          )}
-          {notShown > 0 && n.below.length === 0 && (
-            <a class="tree-quiet tree-below" href={`/agents/tree?${new URLSearchParams({ under: n.login })}`}>started {notShown}</a>
-          )}
+      <li class:list={["at-item", { "at-parent": below.length > 0 || a.started > 0 }]}>
+        <div class="at-row">
+          <span class:list={["at-mark", `at-${l.mark}`]} aria-hidden="true"></span>
+          <p class="at-who">
+            <a class:list={["at-name", { "at-gone": a.revoked }]} href={accountPath(a.login, "agent")} title={a.login}>{agentShown(a.login, owner)}</a>
+            {l.word !== null ? <span class:list={["at-state", { "at-alarm": l.alarm }]}>{l.word}</span> : <span class="sr-only">working</span>}
+          </p>
+          <p class="at-fig">
+            {n > 0 && <span class="at-landed">{n} landed</span>}
+            {a.spent !== null && <span class:list={{ "at-hot": hot(a) }}><span class="sr-only">spent </span>{usdDown(a.spent)}</span>}
+          </p>
+          <p class="at-on">
+            {why(a) !== null ? (
+              <>
+                <span class="at-why">{capital(why(a)!)}</span>
+                {a.said !== null && <> · last: {a.said.text}</>}
+              </>
+            ) : a.said !== null ? (
+              <span class:list={{ "at-old": !live(a) }}>{a.said.text}</span>
+            ) : (
+              <span class="at-old">No status yet</span>
+            )}
+            {full && a.said !== null && <span class="at-old"> · <Time at={a.said.at} /></span>}
+            {issue !== null && (
+              <span class="at-old"> · on <a href={"number" in issue ? issuePath(issue.repo, issue.number) : issueFilePath(issue.repo, issue.path)}>{"number" in issue ? `${issue.repo}#${String(issue.number)}` : (issue.path.split("/").at(-1) ?? issue.path)}</a></span>
+            )}
           </p>
         </div>
-        {n.below.length > 0 && <Astro.self nodes={n.below} owner={owner} more={notShown} />}
+        {below.length > 0 ? (
+          <Astro.self nodes={below} owner={owner} landed={landed} full={full} />
+        ) : a.started > 0 && (
+          <ul class="at">
+            <li class="at-item at-more"><a href={underHref(a.login)}>Show the {plural(a.started, "agent")} it started</a></li>
+          </ul>
+        )}
       </li>
     );
   })}
-  {more > 0 && <li class="tree-item"><p class="tree-more">and {more} more it started</p></li>}
 </ul>
 <style>
-  .tree {
+  .at {
+    /* One step per level; an agent's guide drops from the center of its own mark. */
+    --step: 1.5rem;
+    --mark: 0.625rem;
+    --row-top: 0.5rem;
+    /* The first line: 24px, the least target for its links (WCAG 2.5.8). */
+    --line1: 1.5rem;
+    --mark-y: calc(var(--row-top) + var(--line1) / 2);
+    --guide: color-mix(in oklab, var(--fg-subtle) 70%, transparent);
+    --elbow: 0.75rem;
     list-style: none;
     margin: 0;
     padding: 0;
+    font-size: var(--text-sm);
   }
-  .tree-top {
-    padding: var(--space-2) var(--card-pad);
-    border: 1px solid var(--border-surface);
-    border-radius: var(--radius-container);
-    background: var(--bg-canvas);
-    box-shadow: var(--shadow-card);
+  .at-top {
+    padding: var(--space-1) var(--pad-inline);
+    /* The figures go under the row by the list's own width, not the window's: the same tree is a page and a sidebar. */
+    container-type: inline-size;
   }
-  /* Each level in by one fixed step, however deep; a row wraps under its name rather than squeeze it. */
-  .tree .tree {
-    margin-left: 0.5rem;
-    padding-left: 1rem;
-  }
-  /* The line from a parent down to each of its children, and a tick to each: it stops at the last. */
-  .tree .tree > .tree-item {
-    position: relative;
-  }
-  .tree .tree > .tree-item::before {
+  .at .at { padding-left: var(--step); }
+  .at .at > .at-item { position: relative; }
+  /* The guide, from the starter's mark past every agent it started but the last... */
+  .at .at > .at-item::before {
     content: "";
     position: absolute;
-    left: -1rem;
+    left: calc(var(--step) * -1 + var(--mark) / 2 - 0.5px);
     top: 0;
     bottom: 0;
-    border-left: 1px solid var(--border-default);
+    border-left: 1px solid var(--guide);
   }
-  .tree .tree > .tree-item:last-child::before {
-    bottom: auto;
-    height: 1.125rem;
-  }
-  .tree .tree > .tree-item::after {
+  .at .at > .at-item:last-child::before { bottom: auto; height: calc(var(--mark-y) - var(--elbow)); }
+  /* ...and the rounded elbow into each. */
+  .at .at > .at-item::after {
     content: "";
     position: absolute;
-    left: -1rem;
-    top: 1.125rem;
-    width: 0.75rem;
-    border-top: 1px solid var(--border-default);
+    left: calc(var(--step) * -1 + var(--mark) / 2 - 0.5px);
+    top: calc(var(--mark-y) - var(--elbow));
+    width: calc(var(--step) - var(--mark) / 2 - 3px);
+    height: var(--elbow);
+    border-left: 1px solid var(--guide);
+    border-bottom: 1px solid var(--guide);
+    border-bottom-left-radius: 0.625rem;
   }
-  /* Two columns: who it is and what it's on, then its end, where a budget joins (design-head's
-     picture/pages/budget.html); on a phone the end goes under the row. */
-  .tree-row {
+  .at-row {
+    position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-1) var(--space-4);
-    align-items: baseline;
-    padding-block: var(--space-1);
+    grid-template-columns: var(--mark) minmax(0, 1fr) auto;
+    grid-template-areas: "mark who fig" ". on on";
+    column-gap: var(--space-2);
+    padding: var(--row-top) 0 var(--space-2);
   }
-  .tree-main {
+  .at-row p { margin: 0; }
+  /* A starter's own line, from its mark down to where its agents' guide begins, so the join is unbroken. */
+  .at-parent > .at-row::after {
+    content: "";
+    position: absolute;
+    left: calc(var(--mark) / 2 - 0.5px);
+    top: var(--mark-y);
+    bottom: 0;
+    border-left: 1px solid var(--guide);
+  }
+  /* The mark sits on the first line, however many lines a long name wraps to. */
+  .at-mark {
+    grid-area: mark;
+    align-self: start;
+    margin-top: calc((var(--line1) - var(--mark)) / 2);
+    width: var(--mark);
+    height: var(--mark);
+    border-radius: 50%;
+    box-shadow: 0 0 0 3px var(--bg-canvas);
+    position: relative;
+    z-index: 1;
+  }
+  .at-working { background: var(--fg-success); }
+  .at-idle { background: var(--bg-canvas); border: 1.5px solid var(--fg-subtle); }
+  .at-stopped { background: var(--fg-danger); border-radius: 2px; }
+  .at-revoked { background: var(--bg-canvas); border: 1.5px solid var(--fg-subtle); border-radius: 2px; }
+  .at-who {
+    grid-area: who;
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 0 var(--space-3);
+    column-gap: var(--space-2);
     min-width: 0;
-    margin: 0;
-    font-size: var(--text-sm);
+    line-height: var(--line1);
   }
-  /* A standalone link: a 24px line, the least target (WCAG 2.5.8). */
-  .tree-name {
-    display: inline-block;
-    line-height: 24px;
-    font-size: var(--text-body);
-    font-weight: var(--fw-medium);
-    color: var(--fg-default);
+  .at-name {
+    font-weight: var(--fw-semibold);
+    color: var(--fg-agent);
     text-decoration: none;
     overflow-wrap: anywhere;
+    border-radius: 2px;
   }
-  .tree-name:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
-  .tree-state { line-height: 24px; text-decoration: none; }
-  .tree-quiet, .tree-on { color: var(--fg-muted); }
-  .tree-on a { color: var(--fg-default); line-height: 24px; }
-  .tree-below { line-height: 24px; text-decoration: underline; text-decoration-color: var(--border-default); }
-  .tree-below:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration-color: currentColor; }
-  .tree-more {
-    margin: 0;
-    padding-block: var(--space-1);
-    line-height: 24px;
-    font-size: var(--text-sm);
+  .at-name:hover { text-decoration: underline; }
+  .at-gone { color: var(--fg-muted); }
+  .at-state { color: var(--fg-subtle); font-size: var(--text-meta); white-space: nowrap; }
+  .at-alarm { color: var(--fg-danger); }
+  .at-fig {
+    grid-area: fig;
+    align-self: start;
+    display: flex;
+    gap: var(--space-3);
+    justify-content: end;
+    font-size: var(--text-meta);
+    line-height: var(--line1);
+    color: var(--fg-subtle);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .at-fig:empty { display: none; }
+  .at-landed { color: var(--fg-muted); }
+  .at-hot { color: var(--fg-danger); }
+  .at-on {
+    grid-area: on;
+    font-size: var(--text-meta);
+    line-height: 1.35;
     color: var(--fg-muted);
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
-  @media (max-width: 39.99rem) {
-    .tree-row { grid-template-columns: minmax(0, 1fr); }
+  .at-on a { color: inherit; }
+  .at-old { color: var(--fg-subtle); }
+  .at-why { color: var(--fg-danger); }
+  .at-full .at-on { display: block; overflow: visible; font-size: var(--text-sm); }
+  /* "started N": where the page doesn't hold the agents one started, a last branch leads to them. */
+  .at-more { padding: var(--row-top) 0 var(--space-2); line-height: var(--line1); font-size: var(--text-meta); }
+  .at-more a { color: var(--fg-accent); }
+  @container (max-width: 18rem) {
+    .at-row {
+      grid-template-columns: var(--mark) minmax(0, 1fr);
+      grid-template-areas: "mark who" ". on" ". fig";
+    }
+    .at-fig { justify-content: start; }
   }
 </style>
