@@ -1536,6 +1536,7 @@ const SCOUT_FAILED: Tenant.Feed.AgentStats = {
     why: "start",
     until: null,
     detail: "git clone: could not read from remote repository",
+    by: null,
     at: Date.UTC(2026, 11, 16, 9),
   },
 };
