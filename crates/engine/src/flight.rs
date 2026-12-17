@@ -540,7 +540,7 @@ fn disk_bytes(p: &Path) -> u64 {
 }
 
 /// sha256 of `s`, as 64 lowercase hex digits.
-fn sha256_hex(s: &str) -> String {
+pub(crate) fn sha256_hex(s: &str) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -674,8 +674,10 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
         // a slow clone beats a refused one.
         return built_alone(Alone::Disk);
     }
-    // At most one finished flight a repository: an older one nobody reads goes.
-    let repo = key.split('\n').next().unwrap_or("").to_owned();
+    // At most one finished flight a repository: an older one nobody reads goes. The plan's repo, not
+    // the key's first line, which for a cover's flight is its parts' prefix (`<repo>/cover-…`): find
+    // matches a follow on the repo.
+    let repo = plan.repo;
     sweep(&mut map, Some(&repo));
     let path = dir.join(format!("{}.pack", crate::unique_id()));
     if std::fs::File::create(&path).is_err() {
@@ -1027,9 +1029,9 @@ const UNFOLLOWED: Duration = Duration::from_millis(300);
 
 /// How often a follower hears something while nothing changes.
 #[cfg(not(test))]
-const KEEPALIVE: Duration = Duration::from_secs(5);
+pub(crate) const KEEPALIVE: Duration = Duration::from_secs(5);
 #[cfg(test)]
-const KEEPALIVE: Duration = Duration::from_millis(50);
+pub(crate) const KEEPALIVE: Duration = Duration::from_millis(50);
 
 /// Follow an R2 flight from part `from`: NDJSON events into `out`, each line flushed. `{"stored":n}`
 /// for each part stored; `{"progress":{"counted":n,"written":b}}` (objects counted, bytes written)

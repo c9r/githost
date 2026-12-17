@@ -1102,6 +1102,13 @@ mod tests {
             assert!(!st.contains_key(&format!("{prefix}/{parts}")), "no more parts than reported");
             drop(st);
             assert_eq!(joined.len() as u64, total);
+            // Its flight is followed on its repository, by the hash RepoDomain planned (`<prefix>\nr2`),
+            // and a follow that waits for it finds it at once, saying nothing first.
+            let hash = crate::flight::sha256_hex(&format!("{prefix}\nr2"));
+            assert!(crate::flight::find("r", &hash).is_some(), "the cover's flight is the repository's");
+            let mut said = Vec::new();
+            assert!(crate::awaited_flight("r", &hash, &mut said).is_some());
+            assert!(said.is_empty());
             let into = root.join("clone");
             git(&root, &["init", "-q", "--bare", into.to_str().unwrap()], b"");
             git(&into, &["index-pack", "--strict", "--stdin"], &joined);
@@ -1110,6 +1117,16 @@ mod tests {
             assert!(crate::cover::cover(&cfg, "r", body.to_string().as_bytes()).is_err());
             std::fs::remove_dir_all(&root).ok();
         }
+    }
+
+    /// A cover's follow opened before its flight is known says `{}` while it waits, and ends with
+    /// nothing more once the wait is over: the follow opens it again.
+    #[test]
+    fn a_follow_that_waits_for_an_unknown_flight_keeps_alive_then_ends() {
+        let mut said = Vec::new();
+        assert!(crate::awaited_flight("r", &"f".repeat(64), &mut said).is_none());
+        let lines = String::from_utf8(said).unwrap();
+        assert!(lines.lines().count() >= 2 && lines.lines().all(|l| l == "{}"), "{lines}");
     }
 
     /// A repack on a cold cache fetches what it merges, and of the pack it keeps only the index,

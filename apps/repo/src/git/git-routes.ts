@@ -200,7 +200,16 @@ function waitLines(
   // Read through a call: the loop's own test would narrow it for the TypeScript checker.
   const isGone = (): boolean => gone.signal.aborted;
   const run = async (): Promise<void> => {
-    await put({ wait: { stream: first.wait.stream } });
+    // With its follow, when the cover is built as a flight: RepoService then follows it and reads
+    // no more of these lines (cover-flight.md).
+    await put({
+      wait: {
+        stream: first.wait.stream,
+        ...(first.wait.follow === undefined
+          ? {}
+          : { follow: first.wait.follow }),
+      },
+    });
     await put({
       progress: "githost: building one pack for this repository's clones",
     });

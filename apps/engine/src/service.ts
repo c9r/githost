@@ -248,6 +248,7 @@ async function deleteKeys(
       (prefixOf(k) !== prefix ||
         !(
           k.endsWith(".pack") ||
+          COVER_PART_KEY.test(k) ||
           validRootsKey(k) ||
           validReachKey(k)
         ))
@@ -265,6 +266,9 @@ async function deleteKeys(
     await packs.delete(stored.slice(i, i + R2_DELETE));
   return { deleted: keys.length };
 }
+
+/** A part of a cover built as a flight: `<repo>/cover-<name>/<n>`, under packs/ (egress.ts). */
+const COVER_PART_KEY = /^[^/]+\/cover-[A-Za-z0-9-]{1,80}\/([0-9]|[1-3][0-9])$/;
 
 /** A code search segment's key, which is its R2 key (search.rs key_name; egress.ts). */
 const SEGMENT_KEY = /^search\/[^/]+\/[A-Za-z0-9-]+\.seg$/;

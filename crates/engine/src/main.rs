@@ -629,15 +629,25 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     {
         let (hash, query) = rest.split_once('?').unwrap_or((rest, ""));
         let from = query.split('&').find_map(|p| p.strip_prefix("from=")).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
-        let Some(flight) = flight::find(repo, hash) else {
+        // `wait`: a cover's follow, opened as its clone is told to wait, before its job has reached
+        // this engine or begun its flight. Held open (keepalives) until the flight is known, at most
+        // COVER_FOLLOW_WAIT, then ended with nothing said, which the follow takes as a cut and opens
+        // again (follow.ts, FOLLOW_OPENS): one request whatever the wait.
+        let wait = query.split('&').any(|p| p == "wait");
+        let found = flight::find(repo, hash);
+        if found.is_none() && !wait {
             return respond_json(req, 404, &serde_json::json!({"type": "unknown-flight", "error": "this engine doesn't know that flight"}));
-        };
+        }
         drain(&mut req);
         let mut socket = writer(req);
         if write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").is_err() {
             return;
         }
         let mut out = Chunked::buffered(socket);
+        let Some(flight) = found.or_else(|| awaited_flight(repo, hash, &mut out)) else {
+            Chunked::end(out, true);
+            return;
+        };
         let followed = flight::follow_events(&flight, from, &mut out);
         Chunked::end(out, followed.is_ok());
         return;
@@ -4005,6 +4015,35 @@ fn client_shallows(db: &gix::odb::Handle, lines: &[String]) -> HashSet<ObjectId>
         eprintln!("upload-pack: {} of the client's shallow commits aren't in this view, skipped (first {first})", gone.len());
     }
     here.into_iter().collect()
+}
+
+/// How long a cover's follow waits for its flight to be known before ending, to be opened again.
+#[cfg(not(test))]
+const COVER_FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(test)]
+const COVER_FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// A cover's flight once it's known, saying `{}` while it isn't (the follow's silence is a cut), or
+/// None after COVER_FOLLOW_WAIT or once the follower has gone.
+fn awaited_flight(repo: &str, hash: &str, out: &mut dyn Write) -> Option<Arc<flight::Flight>> {
+    use std::time::Instant;
+    let t = Instant::now();
+    let mut said = Instant::now();
+    loop {
+        if let Some(f) = flight::find(repo, hash) {
+            return Some(f);
+        }
+        if t.elapsed() >= COVER_FOLLOW_WAIT {
+            return None;
+        }
+        if said.elapsed() >= flight::KEEPALIVE {
+            if out.write_all(b"{}\n").and_then(|()| out.flush()).is_err() {
+                return None;
+            }
+            said = Instant::now();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(if cfg!(test) { 10 } else { 200 }));
+    }
 }
 
 /// Serve one stateless upload-pack round, protocol v0/v1 or v2 (`v2`: the request is the
