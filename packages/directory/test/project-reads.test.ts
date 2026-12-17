@@ -41,9 +41,11 @@ void describe("a repository's linked Projects", () => {
     assert.equal(page.open, 2);
     assert.equal(page.closed, 1);
     assert.equal(page.next, undefined);
-    assert.equal(page.projects[1].folder, "10:projects/maps");
-    assert.equal(page.projects[1].shortDescription, "What ships when");
-    assert.equal(page.projects[1].ownerLogin, "acme");
+    const roadmap = page.projects[1];
+    assert.ok(roadmap !== undefined);
+    assert.equal(roadmap.folder, "10:projects/maps");
+    assert.equal(roadmap.shortDescription, "What ships when");
+    assert.equal(roadmap.ownerLogin, "acme");
   });
 
   void it("shows private ones to their owner's people and to their own owner", async () => {
