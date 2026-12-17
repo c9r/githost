@@ -12001,7 +12001,9 @@ describe("the record of who was given access", () => {
         );
         // Written before the audit existed: the log has none of it.
         const trigger = sql
-          .exec<{ sql: string }>("SELECT sql FROM sqlite_master WHERE name = 'audit_access_ai'")
+          .exec<{ sql: string }>(
+            "SELECT sql FROM sqlite_master WHERE name = 'audit_access_ai'",
+          )
           .one().sql;
         sql.exec("DROP TRIGGER audit_access_ai");
         for (const id of [repoId, other]) {
@@ -12034,7 +12036,9 @@ describe("the record of who was given access", () => {
         // 0019 finds none of it.
         sql.exec(MAKER_ONLY);
         expect(ReachSql.selectMadeRepos(sql, lead)).toEqual([repoId, other]);
-        const epoch = sql.exec<{ epoch: number }>("SELECT epoch FROM tenant").one().epoch;
+        const epoch = sql
+          .exec<{ epoch: number }>("SELECT epoch FROM tenant")
+          .one().epoch;
         sql.exec(CHAIN_ROLES);
         const roles = sql
           .exec<{ repoId: number; accountId: number; role: string }>(
@@ -12052,7 +12056,9 @@ describe("the record of who was given access", () => {
         ]);
         expect(ReachSql.selectMadeRepos(sql, lead)).toEqual([]);
         expect(ReachSql.selectMadeRepos(sql, maker)).toEqual([repoId, other]);
-        expect(sql.exec<{ epoch: number }>("SELECT epoch FROM tenant").one().epoch).toBe(epoch + 1);
+        expect(
+          sql.exec<{ epoch: number }>("SELECT epoch FROM tenant").one().epoch,
+        ).toBe(epoch + 1);
         const gone = AuditSql.selectAfter(sql, 0, 100000)
           .map((r) => r.entry)
           .filter((e) => e.from?.why === "chain-roles-removed");
@@ -12064,7 +12070,9 @@ describe("the record of who was given access", () => {
         expect(new Set(gone.map((e) => e.act)).size).toBe(1);
         // Run again, it finds nothing: no act, no epoch.
         sql.exec(CHAIN_ROLES);
-        expect(sql.exec<{ epoch: number }>("SELECT epoch FROM tenant").one().epoch).toBe(epoch + 1);
+        expect(
+          sql.exec<{ epoch: number }>("SELECT epoch FROM tenant").one().epoch,
+        ).toBe(epoch + 1);
       },
     );
   });
