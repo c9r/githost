@@ -441,9 +441,9 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
 
 ### Importing an issue file: `POST /api/v3/repos/:owner/:repo/issues/import`
 
-`{path}` makes the issue file at `path`, on the default branch, a numbered issue. It keeps the
+`{path}` makes the issue file at `path`, as the record reads it, a numbered issue. It keeps the
 number the file holds. Only a repository admin may do it. The caller names the file and nothing
-else; githost reads the rest from its own record of the file and from the repository's history:
+else; githost reads the rest from its own record of the file and from the repository's history: The file is read where the record reads it: the default branch, or the project's own branch when the repository's config has projects keep their issues there (`branch: project/{name}`). The import pins that branch's tip when it makes the issue, and every later call walks from that commit. The identity mapping is always the default branch's.
 
 - The title, state, labels, assignees and parent are the file's front matter as it is now.
 - The body starts as the file's text as the commit that added it wrote it, and is walked forward

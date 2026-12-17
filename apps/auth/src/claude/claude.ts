@@ -9,6 +9,8 @@
 // or session tokens"; program projects/product/notebooks/claude-keys.md), and an administrator's
 // subscription on githost they run is theirs on their own machines.
 
+import { HttpError } from "@githost/lib/http-error";
+
 /** A key, at most, in characters: Anthropic's are about 110. */
 const MAX_CLAUDE_KEY = 512;
 /** An Anthropic API key: printable ASCII with no space, as a header carries it. */
@@ -30,6 +32,77 @@ const MADE_UP = /^(?:sk-ant-(?:oat01-)?)?stand-in-/;
 function boxContext(accountId: number): string {
   return "claude-key a" + String(accountId);
 }
+
+/** What a login's box is bound to: the owner's claude.ai sign-in, at this account, never a key. */
+function loginContext(accountId: number): string {
+  return "claude-login a" + String(accountId);
+}
+
+/** How long a lease on the login lasts without renewal: githostd renews it each minute while its session lives. */
+const LEASE_MS = 5 * 60_000;
+
+/**
+ * What the engine sends with every login call (claude-login.md): CLAUDE_LOGIN's digest, its `claudeAiOauth` sealed,
+ * and when that expires. Another digest than the row's re-seeds.
+ */
+interface ClaudeLoginSeed {
+  readonly seed: string;
+  readonly box: string;
+  readonly expiresAt: number;
+}
+
+/** POST /claude-login: the pair for a container start that hasn't had it, and the lease. */
+interface ClaudeLoginAsk {
+  readonly seed: ClaudeLoginSeed;
+  readonly boot: string;
+}
+
+/** PUT /claude-login: a refreshed pair, sealed, from the container start holding `generation`'s lease. */
+interface ClaudeLoginPut {
+  readonly seed: ClaudeLoginSeed;
+  readonly boot: string;
+  readonly generation: number;
+  readonly box: string;
+  readonly expiresAt: number;
+}
+
+/** POST /claude-login/lease: the container start holding `generation`'s lease, still there. */
+interface ClaudeLoginRenew {
+  readonly seed: ClaudeLoginSeed;
+  readonly boot: string;
+  readonly generation: number;
+}
+
+/** POST /claude-login's answer. `held`: someone else has it, until when (never who). */
+type ClaudeLoginGiven =
+  | {
+      readonly kind: "given";
+      readonly box: string;
+      readonly generation: number;
+      readonly until: number;
+    }
+  | { readonly kind: "held"; readonly until: number }
+  | { readonly kind: "refused" };
+
+/** A lease call's answer: `lost` when the caller no longer holds it (another generation, or another holder). */
+type ClaudeLoginHeld =
+  | { readonly kind: "held"; readonly until: number; readonly kept: boolean }
+  | { readonly kind: "lost" }
+  | { readonly kind: "refused" };
+
+/** ClaudeLogin's row (a type, so it's a SQL row). */
+type ClaudeLoginRow = {
+  readonly accountId: number;
+  readonly box: string;
+  readonly expiresAt: number;
+  readonly seed: string;
+  readonly generation: number;
+  /** The container start holding the lease, and its agent. */
+  readonly holder: string | null;
+  readonly holderAgent: number | null;
+  readonly leaseUntil: number | null;
+  readonly updatedAt: number;
+};
 
 /**
  * Whether `accountId` is the one whose agents run on the operator's own Claude sign-in token: an
@@ -106,6 +179,86 @@ interface ClaudeCall {
   readonly call: string;
 }
 
+/** A sealed box, at most, in characters: a pair is a few hundred bytes, and a box base64url's a little more. */
+const MAX_BOX = 16_384;
+
+const contract = (message: string): HttpError =>
+  new HttpError({ status: 400, type: "contract", message });
+
+const isTime = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+const isBox = (v: unknown): v is string =>
+  typeof v === "string" && v !== "" && v.length <= MAX_BOX;
+
+/** The seed every login call carries: {seed: sha256 hex, box, expiresAt}. */
+function seedOf(v: unknown): ClaudeLoginSeed {
+  const part = (name: string): unknown => Reflect.get(Object(v), name);
+  const [seed, box, expiresAt] = [part("seed"), part("box"), part("expiresAt")];
+  if (
+    typeof seed !== "string" ||
+    !/^[0-9a-f]{64}$/.test(seed) ||
+    !isBox(box) ||
+    !isTime(expiresAt)
+  )
+    throw contract(
+      "seed: {seed, box, expiresAt}, CLAUDE_LOGIN as the engine sealed it",
+    );
+  return { seed, box, expiresAt };
+}
+
+const generationOf = (v: unknown): number => {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1)
+    throw contract("generation: the lease's, as the pair was given");
+  return v;
+};
+
+/** A container start's id, as the engine made it: a UUID. */
+function bootOf(v: unknown): string {
+  if (typeof v !== "string" || !/^[0-9a-f-]{36}$/.test(v))
+    throw contract("boot: the container start's id");
+  return v;
+}
+
+/** POST /claude-login's body: {seed, boot}. */
+function parseLoginAsk(body: unknown): ClaudeLoginAsk {
+  return {
+    seed: seedOf(Reflect.get(Object(body), "seed")),
+    boot: bootOf(Reflect.get(Object(body), "boot")),
+  };
+}
+
+/** DELETE /claude-login/lease's body: {boot}. */
+function parseLoginRelease(body: unknown): { readonly boot: string } {
+  return { boot: bootOf(Reflect.get(Object(body), "boot")) };
+}
+
+/** PUT /claude-login's body: {seed, boot, generation, box, expiresAt}. */
+function parseLoginPut(body: unknown): ClaudeLoginPut {
+  const part = (name: string): unknown => Reflect.get(Object(body), name);
+  const [box, expiresAt] = [part("box"), part("expiresAt")];
+  if (!isBox(box) || !isTime(expiresAt))
+    throw contract(
+      "{box, expiresAt}: the refreshed pair, sealed, and when it expires",
+    );
+  return {
+    seed: seedOf(part("seed")),
+    boot: bootOf(part("boot")),
+    generation: generationOf(part("generation")),
+    box,
+    expiresAt,
+  };
+}
+
+/** POST /claude-login/lease's body: {seed, boot, generation}. */
+function parseLoginRenew(body: unknown): ClaudeLoginRenew {
+  return {
+    seed: seedOf(Reflect.get(Object(body), "seed")),
+    boot: bootOf(Reflect.get(Object(body), "boot")),
+    generation: generationOf(Reflect.get(Object(body), "generation")),
+  };
+}
+
 export type {
   ClaudeKeyAnswer as KeyAnswer,
   ClaudeKeyBody as KeyBody,
@@ -115,6 +268,13 @@ export type {
   ClaudeKeyView as KeyView,
   ClaudeSpend as Spend,
   ClaudeCall as Call,
+  ClaudeLoginAsk as LoginAsk,
+  ClaudeLoginGiven as LoginGiven,
+  ClaudeLoginHeld as LoginHeld,
+  ClaudeLoginPut as LoginPut,
+  ClaudeLoginRenew as LoginRenew,
+  ClaudeLoginRow as LoginRow,
+  ClaudeLoginSeed as LoginSeed,
 };
 export {
   ANTHROPIC,
@@ -124,5 +284,11 @@ export {
   MAX_CLAUDE_KEY,
   boxContext,
   containersOn,
+  LEASE_MS,
+  loginContext,
+  parseLoginAsk,
+  parseLoginPut,
+  parseLoginRelease,
+  parseLoginRenew,
   runsOnToken,
 };
