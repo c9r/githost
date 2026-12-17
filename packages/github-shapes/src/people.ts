@@ -24,6 +24,17 @@ export interface Shaping {
 export interface ActorFacts {
   readonly accountId: number;
   readonly ownerId: number | null;
+  /** The program a person did it through, their token's name then (githost#112). */
+  readonly via?: string | undefined;
+}
+
+/**
+ * Ours, beside `user`: the program a person did it through, their personal token's name then
+ * ("c9r via agent-programs", githost#112); null for what they did themselves, and for an agent's.
+ * A plain name, never a GitHub App object: there's no App behind it.
+ */
+export function viaOf(a: ActorFacts): string | null {
+  return a.via ?? null;
 }
 
 /** Issues.ReachMark: an agent a comment or review asked to look now. */

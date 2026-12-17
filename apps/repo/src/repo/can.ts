@@ -16,6 +16,7 @@ import {
   type Principal as ClaimsPrincipal,
   type Stopped as ClaimsStopped,
   type Token as ClaimsToken,
+  viaOf,
 } from "@githost/lib/claims";
 import { isAgentId, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
 import {
@@ -84,6 +85,11 @@ interface CanSubject {
   readonly chain: readonly Repo.AccountId[];
   /** The app a person's connection acts through, by the name they approved; null for anyone else. */
   readonly app: string | null;
+  /**
+   * The program a person acts through, their personal token's name (lib's viaOf, githost#112): what
+   * they do is shown as "c9r via agent-programs". Null for anyone else. It grants nothing.
+   */
+  readonly via: string | null;
 }
 
 /** What can() answers on success. */
@@ -192,6 +198,7 @@ const NO_ONE: CanSubject = {
   kind: "anonymous",
   chain: [],
   app: null,
+  via: null,
 };
 
 /**
@@ -217,6 +224,7 @@ function subjectOf(access: Pick<Repo.ContextAccess, "claims">): CanSubject {
         kind: c.kind,
         chain: c.chain,
         app: c.credential.kind === "connector" ? c.credential.app : null,
+        via: viaOf(c) ?? null,
       };
     case "service":
       // Acting for an id, or for a signed-out caller (a service claim on a seal was unwrapped).
@@ -1151,13 +1159,11 @@ function canStill(
       login: act.login,
       // By its id: an owner missing from a row never makes an agent a person.
       kind:
-        act.accountId === null
-          ? "anonymous"
-          : isAgentId(act.accountId) || act.ownerId !== null
-            ? "agent"
-            : "user",
-      app: Acts.appOf(act),
-      chain: act.chain,
+        isAgentId(actor.accountId) || actor.ownerId !== null ? "agent" : "user",
+      app: null,
+      // What it does now for that actor is shown as they did it, through the same program.
+      via: actor.via ?? null,
+      chain,
     },
     action,
     params,

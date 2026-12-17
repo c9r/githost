@@ -215,6 +215,8 @@ export interface Issue {
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   labels: Label[];
   assignees: User[];
   milestone: Milestone | null;
@@ -244,6 +246,8 @@ export interface IssueComment {
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   created_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   updated_at: string | null; // null: not known yet (an issue file whose commit the record hasn't found)
   reactions: Reactions;
@@ -285,6 +289,8 @@ export function heardBy(c: IssueComment, me: string | null): Mentioned[] {
 export interface IssueEvent {
   id: number;
   actor: User | null;
+  /** Ours: the program its actor did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   event: string;
   created_at: string;
   /** removed_from_merge_queue: GitHub's removal reason (CI_FAILURE, MANUAL, …); auto_merge_refused: the push hook's lines. */
@@ -362,6 +368,8 @@ export interface Pull {
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   labels: Label[];
   milestone: Milestone | null;
   assignees: User[];
@@ -485,6 +493,8 @@ export const ownersOf = (p?: PullProvenance, users: User[] = []) =>
 export interface PullReview {
   id: number;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   body: string | null;
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;
@@ -507,6 +517,8 @@ export interface ReviewComment {
   commit_id: string | null;
   original_commit_id: string | null;
   user: User;
+  /** Ours: the program its author did it through, their token's name (githost#112); null or absent for their own. */
+  via?: string | null | undefined;
   body: string;
   /** The body's Markdown as HTML, from the page bundles (gateway bodies.ts); absent where it isn't rendered. */
   body_html?: string | undefined;

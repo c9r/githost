@@ -26,6 +26,8 @@ import migration0017 from "../../migrations/issues/0017-imports.sql";
 import migration0018 from "../../migrations/issues/0018-mention-told.sql";
 import migration0019 from "../../migrations/issues/0019-import-walk.sql";
 import migration0020 from "../../migrations/issues/0020-import-tip.sql";
+import migration0021 from "../../migrations/issues/0021-via.sql";
+import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -76,6 +78,7 @@ const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 18, name: "mention-told", sql: migration0018 },
   { aspect: "issues", version: 19, name: "import-walk", sql: migration0019 },
   { aspect: "issues", version: 20, name: "import-tip", sql: migration0020 },
+  { aspect: "issues", version: 21, name: "via", sql: migration0021 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -90,6 +93,7 @@ type IssueRow = {
   readonly body: string;
   readonly authorId: number;
   readonly authorOwnerId: number | null;
+  readonly authorVia: string | null;
   readonly authorRelation: string;
   readonly state: string;
   readonly stateReason: string | null;
@@ -120,7 +124,7 @@ type IssueRow = {
 
 const ISSUE_COLUMNS =
   "i.number, i.is_pull AS isPull, i.title, i.body, i.author_id AS authorId, " +
-  "i.author_owner_id AS authorOwnerId, i.author_relation AS authorRelation, i.state, " +
+  "i.author_owner_id AS authorOwnerId, i.author_via AS authorVia, i.author_relation AS authorRelation, i.state, " +
   "i.state_reason AS stateReason, i.locked, i.lock_reason AS lockReason, i.milestone, " +
   "i.created_at AS createdAt, i.updated_at AS updatedAt, i.closed_at AS closedAt, " +
   "i.closed_by_id AS closedById, i.closed_by_owner_id AS closedByOwnerId, " +
@@ -172,6 +176,7 @@ type CommentRow = {
   readonly number: number;
   readonly authorId: number;
   readonly authorOwnerId: number | null;
+  readonly authorVia: string | null;
   readonly authorRelation: string;
   readonly body: string;
   readonly createdAt: number;
@@ -184,19 +189,21 @@ type CommentRow = {
 
 const COMMENT_COLUMNS =
   "comment_id AS commentId, number, author_id AS authorId, author_owner_id AS authorOwnerId, " +
-  "author_relation AS authorRelation, body, created_at AS createdAt, updated_at AS updatedAt, " +
+  "author_via AS authorVia, author_relation AS authorRelation, body, created_at AS createdAt, updated_at AS updatedAt, " +
   "deleted_at AS deletedAt, version, reach, " +
   "(SELECT json_object('sha', c.sha, 'identity', c.source, 'credit', c.credit, 'mappedIn', c.mapped_in) " +
   "FROM issue_import_credits c WHERE c.part = 'comment/' || comment_id) AS imported";
 
 const EVENT_COLUMNS =
-  "event_id AS eventId, number, actor_id AS actorId, actor_owner_id AS actorOwnerId, at, data";
+  "event_id AS eventId, number, actor_id AS actorId, actor_owner_id AS actorOwnerId, " +
+  "actor_via AS actorVia, at, data";
 
 type EventRow = {
   readonly eventId: number;
   readonly number: number;
   readonly actorId: number | null;
   readonly actorOwnerId: number | null;
+  readonly actorVia: string | null;
   readonly at: number;
   readonly data: string;
 };
@@ -241,8 +248,14 @@ function orNull<T extends string>(
   return values.find((x) => x === v) ?? null;
 }
 
-function actorOf(id: number, ownerId: number | null): Repo.Actor {
-  return { accountId: id, ownerId };
+function actorOf(
+  id: number,
+  ownerId: number | null,
+  via: string | null = null,
+): Repo.Actor {
+  return via === null
+    ? { accountId: id, ownerId }
+    : { accountId: id, ownerId, via };
 }
 
 function noReactions(): Issues.ReactionCounts {
@@ -301,7 +314,7 @@ function fromCommentRow(
     repoId,
     commentId: row.commentId,
     issue: row.number,
-    author: actorOf(row.authorId, row.authorOwnerId),
+    author: actorOf(row.authorId, row.authorOwnerId, row.authorVia),
     authorRelation: oneOf(RELATIONS, row.authorRelation, "none"),
     body: row.body,
     reactions,
@@ -357,7 +370,10 @@ function fromEventRow(
   return {
     eventId: row.eventId,
     issue: row.number,
-    actor: row.actorId === null ? null : actorOf(row.actorId, row.actorOwnerId),
+    actor:
+      row.actorId === null
+        ? null
+        : actorOf(row.actorId, row.actorOwnerId, row.actorVia),
     at: row.at,
     data,
     source:
@@ -525,14 +541,15 @@ type IssueInsert = Issues.Def & {
 function insertIssue(sql: SqlStorage, issue: IssueInsert): void {
   sql
     .exec(
-      "INSERT INTO issues (number, is_pull, title, body, author_id, author_owner_id, author_relation, " +
-        "milestone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
+      "INSERT INTO issues (number, is_pull, title, body, author_id, author_owner_id, author_via, " +
+        "author_relation, milestone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
       issue.number,
       issue.isPull ? 1 : 0,
       issue.title,
       issue.body,
       issue.author.accountId,
       issue.author.ownerId,
+      issue.author.via ?? null,
       issue.authorRelation,
       issue.milestone,
       issue.createdAt,
@@ -733,7 +750,7 @@ function fromIssueRow(
     number: row.number,
     title: row.title,
     body: row.body,
-    author: actorOf(row.authorId, row.authorOwnerId),
+    author: actorOf(row.authorId, row.authorOwnerId, row.authorVia),
     isPull: row.isPull !== 0,
     authorRelation: oneOf(RELATIONS, row.authorRelation, "none"),
     state: oneOf(STATES, row.state, "open"),
@@ -1807,12 +1824,13 @@ function insertComment(
 ): Issues.CommentVal {
   const row = sql
     .exec<CommentRow>(
-      "INSERT INTO issue_comments (number, author_id, author_owner_id, author_relation, body, created_at, reach) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING " +
+      "INSERT INTO issue_comments (number, author_id, author_owner_id, author_via, author_relation, body, " +
+        "created_at, reach) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         COMMENT_COLUMNS,
       comment.issue,
       comment.author.accountId,
       comment.author.ownerId,
+      comment.author.via ?? null,
       comment.authorRelation,
       comment.body,
       comment.createdAt,
@@ -2425,12 +2443,13 @@ function insertEvent(
 ): number {
   return sql
     .exec<{ eventId: number }>(
-      "INSERT INTO issue_events (number, event, actor_id, actor_owner_id, at, data) VALUES (?, ?, ?, ?, ?, ?) " +
-        "RETURNING event_id AS eventId",
+      "INSERT INTO issue_events (number, event, actor_id, actor_owner_id, actor_via, at, data) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING event_id AS eventId",
       number,
       data.event,
       actor?.accountId ?? null,
       actor?.ownerId ?? null,
+      actor?.via ?? null,
       at,
       JSON.stringify(data),
     )

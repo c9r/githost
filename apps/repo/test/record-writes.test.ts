@@ -251,6 +251,7 @@ function owner(): CanAnswer {
       kind: "user",
       chain: [],
       app: null,
+      via: null,
     },
     pushes: true,
     withheld: [],

@@ -409,6 +409,77 @@ describe("issues over HTTP", () => {
   });
 });
 
+describe("the program a person acted through (githost#112)", () => {
+  /** Headers for OWNER's personal token named "agent-programs". */
+  async function throughProgram(): Promise<Record<string, string>> {
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...user(OWNER),
+        credential: {
+          kind: "token",
+          id: "t-1",
+          expiresAt: null,
+          via: "agent-programs",
+        },
+      },
+    });
+    return {
+      Authorization: "Bearer " + seal,
+      "Content-Type": "application/json",
+    };
+  }
+
+  it("is kept on what they write and do through it, and on nothing they do themselves", async () => {
+    const f = fakes(new Map());
+    const { stub } = await repo("public", f);
+    const opened = await stub.fetch("https://repo/issues", {
+      method: "POST",
+      headers: await throughProgram(),
+      body: JSON.stringify({ title: "Keep the sandbox", body: "" }),
+    });
+    expect(opened.status).toBe(201);
+    expect((await opened.json<Issues.Val>()).author).toEqual({
+      accountId: OWNER,
+      ownerId: null,
+      via: "agent-programs",
+    });
+    const programs = await stub.fetch("https://repo/issues/1/comments", {
+      method: "POST",
+      headers: await throughProgram(),
+      body: JSON.stringify({ body: "From the program." }),
+    });
+    expect(programs.status).toBe(201);
+    await programs.body?.cancel();
+    expect(
+      (await call(stub, OWNER, "POST", "/issues/1/comments", { body: "Mine." }))
+        .status,
+    ).toBe(201);
+    const closed = await stub.fetch("https://repo/issues/1", {
+      method: "PATCH",
+      headers: await throughProgram(),
+      body: JSON.stringify({ state: "closed" }),
+    });
+    expect(closed.status).toBe(200);
+    await closed.body?.cancel();
+    const read = (await call(stub, OWNER, "GET", "/issues/1/page"))
+      .body as Issues.PageRead;
+    expect(read.issue.author.via).toBe("agent-programs");
+    expect(
+      read.timeline.head.map((item) =>
+        item.kind === "comment"
+          ? ["comment", item.comment.body, item.comment.author.via ?? null]
+          : ["event", item.event.data.event, item.event.actor?.via ?? null],
+      ),
+    ).toEqual([
+      ["comment", "From the program.", "agent-programs"],
+      ["comment", "Mine.", null],
+      ["event", "closed", "agent-programs"],
+    ]);
+  });
+});
+
 describe("cross-references over HTTP", () => {
   it("takes another Repo's cross-reference on repo's own claim only, and 404s an issue that isn't here", async () => {
     const f = fakes(new Map());

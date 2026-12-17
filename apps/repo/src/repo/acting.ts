@@ -45,6 +45,16 @@ function relationOf(
   return "none";
 }
 
+/** An account as a row's author, with the program a person acted through (githost#112). */
+function actorWithVia(
+  accountId: Repo.AccountId,
+  subject: CanAnswer["subject"],
+): Repo.Actor {
+  return subject.via === null
+    ? { accountId, ownerId: subject.ownerId }
+    : { accountId, ownerId: subject.ownerId, via: subject.via };
+}
+
 /** The Acting for a caller can() answered; refuses no one (can() already did). */
 function actingOf(
   access: Repo.ContextAccess,
@@ -73,8 +83,7 @@ function actingOf(
       message: "authentication required",
     });
   return {
-    [judged]: true,
-    actor: { accountId: id, ownerId: answer.subject.ownerId },
+    actor: actorWithVia(id, answer.subject),
     act: answer.act,
     role: answer.role,
     relation: relationOf(access, answer),
@@ -87,8 +96,8 @@ function actingOf(
  * is no account (JOB_ID). 401 for no one.
  */
 function authorOf(answer: CanAnswer): Repo.Actor {
-  const { accountId, ownerId, kind } = answer.subject;
-  if (accountId !== null) return { accountId, ownerId };
+  const { accountId, kind } = answer.subject;
+  if (accountId !== null) return actorWithVia(accountId, answer.subject);
   if (kind === "job") return { accountId: JOB_ID, ownerId: null };
   throw new HttpError({
     status: 401,
