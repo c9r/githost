@@ -384,19 +384,38 @@ const invalid = (message: string): HttpError =>
 /** Micro-dollars as US dollars. */
 const usd = (micro: number): number => micro / 1_000_000;
 
+/** GitHub's run statuses, for an agent's session (agent-life's shape, MECHANISMS.md §7). */
+const RUN_STATUS = {
+  starting: "queued",
+  running: "in_progress",
+  unheard: "in_progress",
+  stopping: "in_progress",
+  asleep: "waiting",
+  ended: "completed",
+} as const;
+
 /**
- * Where an agent's run stands, as the listing shows it: its compact state, with today's `unheard`
- * (running, nothing taking what's sent to it) as liveness.md's `unreachable` for `not-taking`.
+ * Its run in agent-life's shape, from today's compact state: an ended one's conclusion, cause and
+ * message aren't on the row yet (null), until step 5's source replaces this mapping. None: null.
  */
 function runOf(s: Agents.Listed["session"]) {
+  if (s.state === "none" || s.session === null) return null;
+  return {
+    id: s.session,
+    status: RUN_STATUS[s.state],
+    conclusion: null,
+    cause: null,
+    until: null,
+    message: null,
+    since: iso(s.since),
+  };
+}
+
+/** Whether what's sent to it is reaching it (liveness.md): today's `unheard` is `not-taking`. */
+function unreachableOf(s: Agents.Listed["session"]) {
   return s.state === "unheard"
-    ? {
-        state: "unreachable" as const,
-        cause: "not-taking" as const,
-        since: iso(s.since),
-        session: s.session,
-      }
-    : { state: s.state, cause: null, since: iso(s.since), session: s.session };
+    ? { cause: "not-taking" as const, since: iso(s.since) }
+    : null;
 }
 
 /** An agent as the listing answers it: main's list shape, and the listing row's fields. */
@@ -422,27 +441,26 @@ export function listedShape(
           }),
     depth: a.depth,
     agents_count: a.created,
-    // Suspended: a stop stands, or its budget is spent (the causes its owner can undo).
-    suspended_at: iso(a.stop?.at ?? b?.exhaustedAt ?? null),
-    suspension:
+    // Suspended for a cause (agent-life's causes): a stop stands, or its budget is spent.
+    suspended:
       a.stop !== null
         ? {
-            cause: "stopped" as const,
-            by: a.stop.by,
-            as: a.stop.rank,
-            reason: a.stop.why === "" ? null : a.stop.why,
             at: iso(a.stop.at),
+            cause: "suspended" as const,
+            by: a.stop.by,
+            reason: a.stop.why === "" ? null : a.stop.why,
           }
         : b !== null && b.exhaustedAt !== null
           ? {
-              cause: "budget" as const,
-              by: null,
-              as: null,
-              reason: null,
               at: iso(b.exhaustedAt),
+              cause: "budget-spent" as const,
+              by: null,
+              reason: null,
             }
           : null,
     run: runOf(a.session),
+    unreachable: unreachableOf(a.session),
+    machine: null,
     goal: a.goal,
     spend:
       b === null
