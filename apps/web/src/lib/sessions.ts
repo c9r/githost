@@ -352,7 +352,10 @@ export function sessionOf(s: Json): AgentSession {
 
 /** A Remote Control link as Claude Code prints it, or null: nothing else becomes a link on the page. */
 export function remoteControlUrlOf(v: unknown): string | null {
-  return typeof v === "string" && /^https:\/\/claude\.ai\/code\/[A-Za-z0-9_-]{1,200}$/.test(v) ? v : null;
+  return typeof v === "string" &&
+    /^https:\/\/claude\.ai\/code\/[A-Za-z0-9_-]{1,200}$/.test(v)
+    ? v
+    : null;
 }
 
 export function roleOf(v: unknown): Role | null {

@@ -982,6 +982,7 @@ describe("the outbox", () => {
             why: null,
             nativeId: null,
             workdir: null,
+            remoteControlUrl: null,
             kept: kept(n),
             until: null,
           });

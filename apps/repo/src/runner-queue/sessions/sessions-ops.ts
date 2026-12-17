@@ -76,7 +76,8 @@ function moveSession(
     return undefined;
   }
   if (before.state === state && o.nativeId === undefined) {
-    if (linked !== undefined && o.quiet !== true) tellOf(context, linked, o, now);
+    if (linked !== undefined && o.quiet !== true)
+      tellOf(context, linked, o, now);
     return undefined;
   }
   const after = SessionsSql.updateState(
