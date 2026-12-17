@@ -261,7 +261,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check: "Acceptance repositories stay private.",
-      system: "apps/repo/src/repo/repo-ops.ts:259",
+      system: "apps/repo/src/repo/repo-ops.ts:262",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -2503,7 +2503,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:1381",
+      system: "apps/auth/src/session/session-ops.ts:1386",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2526,7 +2526,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4259",
       check:
         "Start refuses an agent that already has a live session (409 busy); renew needs its live, non-starting session and stays on its runner (account.ts:4261-4267).",
-      system: "apps/auth/src/session/session-ops.ts:933",
+      system: "apps/auth/src/session/session-ops.ts:938",
       anchor: "if (body.fresh) {",
       status: "same",
       how: "",
@@ -2562,7 +2562,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:242",
       check:
         "goal is {repo: owner/name, number>=1} or {repo, path 1..500 chars}, else 422 (start, renew, PATCH).",
-      system: "apps/api/src/rest/sessions-ops.ts:290",
+      system: "apps/api/src/rest/sessions-ops.ts:295",
       anchor:
         "function goalOf(b: Record<string, unknown>): Session.Goal | null | undefined {",
       status: "same",
@@ -2575,7 +2575,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:269",
       check:
         "message is text of at most MAX_MESSAGE (10,000) characters, else 422 (start, renew, PATCH goal).",
-      system: "apps/api/src/rest/sessions-ops.ts:321",
+      system: "apps/api/src/rest/sessions-ops.ts:307",
       anchor: "function messageOf(b: Record<string, unknown>): string | null {",
       status: "same",
       how: "The REST start, renew and PATCH (apps/api/src/rest/sessions-ops.ts messageOf) refuse it before any call; auth refuses it again on the op (parseMessage, session-ops.ts:83).",
@@ -2754,7 +2754,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:2173",
+      system: "apps/auth/src/session/session-ops.ts:2177",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -2766,8 +2766,8 @@ export const area: Area = {
       main: "apps/gateway/src/runners/reach-routes.ts:114",
       check:
         "Reach names the goal (and reads its title) only when the goal is in ?repo, which the viewer can read; a goal elsewhere isn't named.",
-      system: "apps/api/src/rest/reach-ops.ts:196",
-      anchor: "if (g !== null && lc(g.repo) === lc(full)) {",
+      system: "apps/api/src/rest/reach-ops.ts:198",
+      anchor: 'if (g !== null && "repo" in g && lc(g.repo) === lc(full)) {',
       status: "same",
       how: "",
       owner: "plat-fetch",
@@ -4049,8 +4049,8 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:923",
       check:
         "PATCH /repos/:o/:r and DELETE /repos/:o/:r (and /api/repos/:repo PATCH/DELETE) require can(members:admin).",
-      system: "apps/repo/src/repo/repo-ops.ts:226",
-      anchor: 'const { subject } = await can(access, "members:admin");',
+      system: "apps/repo/src/repo/repo-ops.ts:229",
+      anchor: 'const { subject, act } = await can(access, "members:admin");',
       status: "same",
       how: "",
       owner: "plat-actors",
@@ -4072,7 +4072,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check:
         "Acceptance-org repositories can't be made public (PATCH repo, /api/repos/:repo PATCH, create).",
-      system: "apps/repo/src/repo/repo-ops.ts:259",
+      system: "apps/repo/src/repo/repo-ops.ts:262",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -4085,7 +4085,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:219",
       check:
         "A fork of a private repository can't be made public (its parent asked now).",
-      system: "apps/repo/src/repo/repo-ops.ts:252",
+      system: "apps/repo/src/repo/repo-ops.ts:255",
       anchor:
         'return invalid("visibility", "a fork\'s visibility can\'t be changed");',
       status: "different",
@@ -4109,7 +4109,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:257",
       check:
         "PATCH repo: default_branch must be an existing branch (not empty, not refs/...).",
-      system: "apps/repo/src/repo/repo-ops.ts:243",
+      system: "apps/repo/src/repo/repo-ops.ts:246",
       anchor: "`${edit.defaultBranch} is not a branch of this repository`,",
       status: "same",
       how: "",
@@ -4121,7 +4121,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:274",
       check:
         "DELETE repo: acceptance-org repositories can't be deleted (also api.ts:553).",
-      system: "apps/repo/src/repo/repo-ops.ts:329",
+      system: "apps/repo/src/repo/repo-ops.ts:333",
       anchor:
         'return invalid("repository", "acceptance repositories can\'t be deleted");',
       status: "same",
@@ -4782,7 +4782,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-numbers.ts:1032",
+      system: "apps/repo/src/record/record-numbers.ts:1101",
       anchor: "async function editComment(",
       status: "different",
       how: "Reachable by REST comment id: editComment and deleteComment (record-numbers.ts) ask can() for contents:write on the default branch, then commit as the caller against the blob read. Everyone who may write there has triage, so it's as strict as author-or-triage, and stricter for an author who has lost write.",
@@ -5055,7 +5055,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-numbers.ts:931",
+      system: "apps/repo/src/record/record-numbers.ts:1000",
       anchor: "if (patch.title !== undefined || patch.body !== undefined)",
       status: "same",
       how: "PATCH /issues/:n on an issue file's number refuses a title or body (422), naming the file to commit to (record-numbers.ts edit).",
@@ -6427,7 +6427,7 @@ export const area: Area = {
       main: "apps/gateway/src/conversations/routes.ts:166",
       check:
         "Every conversation, column and project commit runs the caller's path check over all edited paths: path grants (a token's, a grant's or an ancestor's paths) and, on the default branch, .githost/register.ts only for an admin (auth/can.ts:441).",
-      system: "apps/repo/src/commits/commits-ops.ts:389",
+      system: "apps/repo/src/commits/commits-ops.ts:406",
       anchor: 'code: paths.code ?? "path_limit",',
       status: "different",
       how: "commitFiles runs answer.paths.check on every edit: path-limited callers are checked exactly as in main. The hooks are no admin's: By the owner's decision (2026-12-15) a register.ts is code in the repository, anyone's to change who may push to the branch: branch protection, path limits and the hooks already registered are what hold it.",
@@ -6609,7 +6609,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5437",
       check:
         "Every conversation, column and project commit (conversationCommit to commitFiles) has at most 100 edited files and at most 1 MiB of content (repo.ts:5443).",
-      system: "apps/repo/src/commits/commits-ops.ts:188",
+      system: "apps/repo/src/commits/commits-ops.ts:205",
       anchor: "if (req.edits.length > Commits.MAX_EDITS)",
       status: "same",
       how: "",
@@ -6621,7 +6621,7 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:5458",
       check:
         "Conversation, column and project commits are judged by the repository's push hooks (writeJudged/judgeWrite) as a push of that commit would be, and refused when a hook refuses.",
-      system: "apps/repo/src/commits/commits-ops.ts:561",
+      system: "apps/repo/src/commits/commits-ops.ts:578",
       anchor: ": await PushHooksWrite.judgeWrite(access, {",
       status: "same",
       how: "Same since rev-git's hooks-wire: record, schema, column and project commits all go through CommitsOps.commitFiles, which judges each as a push of it by the caller (PushHooksWrite.judgeWrite, main's judgeWrite), refusing with a 422 and the hooks' lines when a hook refuses; the runs and any registration land in the ref's transaction (commitWrite). Merges are judged in merge-path.ts (A-473).",
@@ -8292,7 +8292,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/supervise.ts:55",
       check:
         "Supervisor tools refuse an agent argument that isn't a login (bare or owner/name, segments ≤99 chars) before any call.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:225",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:229",
       anchor: "if (given === undefined || !LOGIN.test(given))",
       status: "same",
       how: "",
@@ -8304,7 +8304,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/supervise.ts:613",
       check:
         "transcript: offset must be a non-negative integer, and a read is at most TRANSCRIPT_BYTES 40,000 bytes.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1416",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1454",
       anchor:
         'if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0)',
       status: "same",
@@ -8316,7 +8316,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/mcp/supervise.ts:522",
       check: "fund: amount_usd must be a number before the route is called.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1565",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1603",
       anchor: "const usd = a.amount_usd;",
       status: "different",
       how: "Stricter: a positive number, and at least one micro-dollar (supervisor-tools.ts:719-723).",
@@ -8496,7 +8496,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/supervise.ts:155",
       check:
         "MCP `start_agent / agents / agent / stop_agent / renew_agent / set_goal / budget / fund / retire_agent / transcript` acts as the caller through the sessions, agents, budget and retire routes (runners/sessions-routes.ts, api/agents.ts, runners/budget-routes.ts), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:698",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:735",
       anchor: 'name: "start_agent",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
