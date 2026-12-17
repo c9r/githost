@@ -42,6 +42,7 @@ import * as JobsOps from "../packs/jobs-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { holdsUnreadable } from "../packs/plan.ts";
 import * as Protection from "../protection/protection.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as ProvenanceOps from "../provenance/provenance-ops.ts";
@@ -666,6 +667,13 @@ function applyReceive(
     // gone otherwise asks the client to push again.
     const packs = PacksSql.select(sql);
     const live = new Set(packs.map((p) => p.key));
+    // Packs whose every object names only what packs a clone is given hold: unmarked or a move's,
+    // and what a repack merged into one.
+    const closed = new Set(
+      packs
+        .filter((p) => !p.hidden && !holdsUnreadable(p))
+        .flatMap((p) => [p.key, ...(p.merged ?? [])]),
+    );
     const merged = new Set(packs.flatMap((p) => p.merged ?? []));
     const repacked = PacksSql.selectRepacked(
       sql,
@@ -791,8 +799,10 @@ function applyReceive(
       // looked for the hooks there.
       choosesDefault:
         req.choosesDefault && req.refused.length + refusals.length === 0,
-      // Its check saw no hidden pack.
-      visibleOnly: true,
+      // Its check saw no hidden pack. A listed pack with a mark other than a move's (a made object's, a
+      // refused push's) may itself name what only a hidden one holds, so what it relied on there
+      // (a thin pack's base, a tip pointed at with no pack) leaves the hidden packs to be marked.
+      ...(o.used.every((k) => closed.has(k)) ? { visibleOnly: true } : {}),
     };
     const results =
       going.length === 0

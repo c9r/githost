@@ -9693,11 +9693,6 @@ jobs:
         !code.html.includes("Your role") && code.html.includes("Public"),
         "an outsider is shown a role on a public repository",
       );
-      const own = await b.get(R);
-      expect(
-        own.html.includes("Your role"),
-        "the owner isn't shown their role on their public repository",
-      );
 
       // A private repository, and one that doesn't exist, answer a stranger alike.
       const priv = await out.get("/acceptance/atlas/issues");

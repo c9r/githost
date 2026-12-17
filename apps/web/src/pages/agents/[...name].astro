@@ -12,6 +12,7 @@
 import { endDay } from "@githost/lib/end-day";
 import { HttpError } from "@githost/lib/http-error";
 import NoteBox from "../../components/agents/NoteBox.astro";
+import OnCard from "../../components/agents/OnCard.astro";
 import Stream from "../../components/agents/Stream.astro";
 import * as Inbox from "../../lib/inbox/read";
 import { longer } from "../../lib/account/ending";
@@ -39,7 +40,7 @@ import { expiresSoon } from "../../lib/tokens";
 import { ON_GITHOST, START_ON_COOKIE, claudeKeyState, startPost, type StartOutcome } from "../../lib/account/start";
 import { readOrg } from "../../lib/account/orgs";
 import StartForm from "../../components/sessions/StartForm.astro";
-import { accountTokens, actorActivity, agentAct, agentProfile, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
+import { accountTokens, actorActivity, agentAct, agentProfile, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab, type StreamEntry, type StreamStatus } from "../../lib/account/profile";
 
 const name = loginParam(Astro.params.name);
 const s = Astro.locals.services;
@@ -327,6 +328,16 @@ const agentPerson = a === null ? null : (a.chain.at(-1) ?? a.creator ?? null);
 const who = short;
 // Someone stopped it: the stop panel, at the top of every tab, with its computer's last call.
 const halt = a?.halt ?? null;
+// The "On" card (OnCard): its newest status, and the notes sent since its status before that, with
+// that status in gray under them; the stream after it leaves out what the card shows.
+const on = a === null || a.stream === null ? null : (() => {
+  const stream = a.stream;
+  const before = stream.latest === null ? null : (stream.entries.find((e): e is StreamStatus => e.kind === "status") ?? null);
+  const since = before?.at ?? stream.latest?.at ?? Infinity;
+  const notes = stream.entries.filter((e): e is Extract<StreamEntry, { kind: "note" }> => e.kind === "note" && e.at > since);
+  const shown = new Set([...notes.map((n) => n.id), ...(notes.length > 0 && before !== null ? [before.id] : [])]);
+  return { latest: stream.latest, notes, before: notes.length > 0 ? before : null, rest: { ...stream, entries: stream.entries.filter((e) => !shown.has(e.id)) } };
+})();
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
@@ -416,13 +427,14 @@ const haltRunner = live === undefined ? null : (() => {
 
   {tab === "overview" && (
     <div class="pf">
-      {a !== null && canAct && !revoked && (
-        <>
-          {noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
-          <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />
-        </>
+      {a !== null && canAct && !revoked && noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
+      {a !== null && on !== null && (
+        <OnCard status={on.latest} login={login} short={short} compact={compact} newest={sessions[0]} budget={budget} gone={retired !== null ? "Retired" : revoked ? "Revoked" : null} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} before={on.before} live={live}>
+          {canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} inCard />}
+        </OnCard>
       )}
-      {a !== null && a.stream !== null && a.stream.entries.length > 0 && <Stream stream={a.stream} login={login} short={short} viewer={me.name} />}
+      {a !== null && on === null && canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />}
+      {a !== null && on !== null && on.rest.entries.length > 0 && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
       {/* A person's profile leads with what they did, not a count of it: one tally ("10 pushes") said
           nothing the feed below doesn't say better. */}
       {a !== null && <section aria-labelledby="work-h" class="pf-sec">

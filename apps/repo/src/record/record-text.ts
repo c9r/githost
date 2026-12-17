@@ -130,7 +130,7 @@ const dateOf = (at: Date): string => at.toISOString().slice(0, 10);
 
 /**
  * The name of a file githost commits for someone who can't push: the date, then the title's slug.
- * Agents read some files as instructions by their name alone (CLAUDE.md, AGENTS.md, and the next
+ * Agents read some files as instructions by their name alone (AGENTS.md, CLAUDE.md, and the next
  * tool's), so a name its writer could choose would put their words there. None begins with a date.
  */
 const datedStem = (title: string, at: Date): string =>

@@ -58,7 +58,14 @@ interface Props {
 type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
 
 const when = (at: number) => (
-  <time dateTime={new Date(at).toISOString()} title={moment(at)}>
+  // Rendered on the server in the reader's zone, perhaps a guessed one, and written again in the
+  // browser's (lib/local-times.ts), so its title may differ at hydration: the browser's stands.
+  <time
+    dateTime={new Date(at).toISOString()}
+    title={moment(at)}
+    data-f="relative"
+    suppressHydrationWarning
+  >
     {relative(at)}
   </time>
 );
