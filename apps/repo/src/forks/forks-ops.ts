@@ -913,7 +913,8 @@ function headGone(
 ): Forks.HeadGoneAnswer {
   const { context } = access;
   // A public head's packs, listed for good: the pulls read their heads here once it's purged.
-  if (lent && packs.length > 0)
+  const listed = lent && packs.length > 0;
+  if (listed)
     context.storage.transactionSync(() => addPacks(context.sql, packs, now));
   const pulls = PullsSql.selectPullsHeadedIn(
     context.sql,
@@ -921,7 +922,8 @@ function headGone(
     HEAD_GONE_STEP + 1,
   );
   const marking = pulls.slice(0, HEAD_GONE_STEP);
-  for (const number of marking) PullsOps.markHeadGone(access, number, by, now);
+  for (const number of marking)
+    PullsOps.markHeadGone(access, number, by, now, listed);
   const more = pulls.length > HEAD_GONE_STEP;
   // A private head: once every pull from it is marked, each adopts its head from those packs.
   if (!lent && !more && packs.length > 0)
