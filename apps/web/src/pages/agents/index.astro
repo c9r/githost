@@ -25,7 +25,11 @@ import { agentsAtWork, wordKey, type AtWork, type WorkRow } from "../../lib/acco
 import { refWords } from "../../lib/feedrows";
 import { shown } from "../../lib/feed";
 import { accountPath, describeUpdate, orgPeoplePath, repoPath } from "../../lib/format";
-import { FRESH_MS, groupRows, type Grouped } from "../../lib/account/agent-order";
+import { FRESH_MS, groupOf, groupRows, type Grouped } from "../../lib/account/agent-order";
+import { flatten, prune, withoutRevoked } from "../../lib/account/agent-tree";
+import { treePage, type TreeNode } from "../../lib/account/tree";
+import AgentTeam from "../../components/AgentTeam.astro";
+import { isAgentId } from "@githost/directory/read";
 import { agentShown } from "../../lib/format";
 
 const { services } = Astro.locals;
@@ -51,11 +55,24 @@ const usersAt = keyAt(Astro.url, userKey, "u");
 const ACTS = { cursor: null, after: null, wait: 0, limit: 100 } as const;
 const reading = peopleIndex(services, owner, everyone ? agentsAt.after : byName, usersAt.after, { everyone });
 const plain = (agent: Principal): WorkRow => ({ agent, said: null, silent: false, open: [] });
-const [index, work] = await Promise.all([
+// The team (program#393 journey 9): the tree the viewer answers for, nested by who leads whom, read
+// once per owner on the first page. An agent's is those below it; a person's, theirs and the org's
+// they own. auth's tree carries each one's session, so no read more for state.
+const viewerId = services.viewerId;
+const agentViewer = viewerId !== null && isAgentId(viewerId);
+const teamOwners: readonly { readonly owner: AgentsOwner; readonly under: number | null }[] =
+  everyone || agentsAt.after !== null
+    ? []
+    : agentViewer && org === null
+      ? [{ owner, under: viewerId }]
+      : [{ owner, under: null }, ...(also === null ? [] : [{ owner: { id: also.id, login: also.org }, under: null }])];
+const teamRead = Promise.all(teamOwners.map((t) => treePage(services, t.owner, t.under, null, { goals: false })));
+const [index, work, trees] = await Promise.all([
   reading,
   everyone
     ? Promise.all([reading, eventsPage(services, ACTS).then((p) => p.events, () => [])]).then(([x, events]): AtWork => ({ events, ready: [], rest: (x.agents?.rows ?? []).map(plain), byWord: false, next: x.agents?.next ?? null, moreReady: false, alsoSessions: new Map(), alsoTotal: 0, alsoListed: 0 }))
     : agentsAtWork(services, owner, agentsAt.after, reading, readEvents(services, ACTS).then((a) => shownEvents(a, ACTS), () => []), { ofOwnerOnly: org !== null, also: also === null || everyone ? null : { id: also.id, login: also.org } }),
+  teamRead,
 ]);
 const agentLinks = keyLinks(Astro.url, agentsAt, work.next, "a");
 const usersLinks = keyLinks(Astro.url, usersAt, index.users?.next ?? null, "u");
@@ -92,10 +109,33 @@ const countOf = (n: number, exact: boolean): string => (exact ? String(n) : `${n
 const noAgents = work.ready.length === 0 && work.rest.length === 0;
 const sessionOf = (name: string) => sessionOfAgent.get(name) ?? work.alsoSessions.get(name);
 // The administrator's list of everyone is by name; every other list is by what's happening.
+const now = Date.now();
+const rowsByName = new Map([...work.ready, ...work.rest].map((r) => [r.agent.name.toLowerCase(), r]));
+const rowOf = (n: TreeNode): WorkRow =>
+  rowsByName.get(n.login.toLowerCase()) ?? { agent: { name: n.login, kind: "agent", createdAt: null }, said: null, silent: false, open: [] };
+const readyNode = (n: TreeNode): boolean => groupOf(rowOf(n), n.session, now) === "ready";
+const fullTeam = withoutRevoked(trees.flatMap((t) => t?.roots ?? []));
+const teamNodes = flatten(fullTeam);
+const inTeam = new Set(teamNodes.map((n) => n.login.toLowerCase()));
+// ?show=ready keeps what's ready for the person and the path down to each.
+const onlyReady = Astro.url.searchParams.get("show") === "ready";
+const team = onlyReady ? prune(fullTeam, readyNode) : fullTeam;
+const teamMore = trees.some((t) => t !== null && t.next !== null);
+const teamGroups = teamNodes.map((n) => groupOf(rowOf(n), n.session, now));
+// Everyone else: rows the tree doesn't hold, by what's happening.
 const grouped: Grouped<WorkRow> = everyone
   ? { ready: [], working: work.rest, asleep: [], idle: [], revoked: 0 }
-  : groupRows([...work.ready, ...work.rest], sessionOf, (name) => lastBy.get(name)?.at, Date.now());
-const total = grouped.ready.length + grouped.working.length + grouped.asleep.length + grouped.idle.length;
+  : groupRows([...work.ready, ...work.rest].filter((r) => !inTeam.has(r.agent.name.toLowerCase())), sessionOf, (name) => lastBy.get(name)?.at, now);
+const counts = {
+  ready: grouped.ready.length + teamGroups.filter((g) => g === "ready").length,
+  working: grouped.working.length + teamGroups.filter((g) => g === "working").length,
+  asleep: grouped.asleep.length + teamGroups.filter((g) => g === "asleep").length,
+  idle: grouped.idle.length + teamGroups.filter((g) => g === "idle").length,
+};
+const total = counts.ready + counts.working + counts.asleep + counts.idle;
+// Under the team, the groups of everyone else are a level down.
+const GroupH = teamNodes.length > 0 ? "h3" : "h2";
+const othersTotal = grouped.ready.length + grouped.working.length + grouped.asleep.length + grouped.idle.length;
 /** Working agents shown open; the rest fold under "N more working". */
 const WORKING_OPEN = 5;
 /** Names a folded group leads with. */
@@ -115,7 +155,6 @@ const rowOwners: readonly string[] = everyone ? [] : [owner.login, ...(also === 
 const alsoUnlisted = also === null || everyone ? 0 : Math.max(0, work.alsoTotal - work.alsoListed);
 // In a folded group, a row with something to read stays out of the fold: words in the last day, or
 // something open for you. What's said lately is never one click away.
-const now = Date.now();
 const standsOut = (r: WorkRow): boolean => r.open.length > 0 || (r.said !== null && now - r.said.at < FRESH_MS);
 ---
 <Layout title="Agents" section="agents">
@@ -130,22 +169,33 @@ const standsOut = (r: WorkRow): boolean => r.open.length > 0 || (r.said !== null
     )}
     {total > 0 && !everyone && (
       <p class="ag-lede">The {plural(total, "agent")} you answer for{also !== null && <>, yours and {also.org}'s</>}: {[
-        `${grouped.working.length} working`,
-        ...(grouped.asleep.length > 0 ? [`${grouped.asleep.length} asleep`] : []),
-        ...(grouped.idle.length > 0 ? [`${grouped.idle.length} not running`] : []),
-      ].map((part, i, all) => <>{i > 0 && (i === all.length - 1 ? (all.length > 2 ? ", and " : " and ") : ", ")}<strong>{part}</strong></>)}.{grouped.ready.length > 0 && <> <strong>{grouped.ready.length} {grouped.ready.length === 1 ? "is" : "are"} ready for you.</strong></>}</p>
+        `${counts.working} working`,
+        ...(counts.asleep > 0 ? [`${counts.asleep} asleep`] : []),
+        ...(counts.idle > 0 ? [`${counts.idle} not running`] : []),
+      ].map((part, i, all) => <>{i > 0 && (i === all.length - 1 ? (all.length > 2 ? ", and " : " and ") : ", ")}<strong>{part}</strong></>)}.{counts.ready > 0 && <> <strong>{counts.ready} {counts.ready === 1 ? "is" : "are"} ready for you.</strong></>}</p>
     )}
-    {total > 0 ? (
+    {teamNodes.length > 0 && (
+      <section aria-labelledby="team-h" class="ag-sec">
+        <div class="ag-head">
+          <h2 id="team-h" class="ag-h">{agentViewer && org === null ? "Those you lead" : "Your team"}</h2>
+          <nav class="ag-hint ink-links" aria-label="Show">{onlyReady ? <><a href="/agents">Everyone</a> · <strong>Ready for you</strong></> : <><strong>Everyone</strong>{counts.ready > 0 && <> · <a href="/agents?show=ready">Ready for you ({counts.ready})</a></>}</>}</nav>
+        </div>
+        {team.length > 0 ? <AgentTeam nodes={team} rowOf={rowOf} ready={readyNode} owners={rowOwners} actOf={actOf} /> : <p class="ag-note">Nothing in your team is ready for you.</p>}
+        {teamMore && <p class="ag-foot ink-links">Your team is larger than one page. <a href="/agents/tree">Who started whom</a> has every one.</p>}
+      </section>
+    )}
+    {teamNodes.length > 0 && othersTotal > 0 && !onlyReady && <h2 class="ag-h ag-else">Everyone else</h2>}
+    {othersTotal > 0 && !(onlyReady && teamNodes.length > 0) ? (
       <>
         {grouped.ready.length > 0 && (
           <section aria-labelledby="ready-h" class="ag-sec">
-            <h2 id="ready-h" class="ag-h">Ready for you</h2>
+            <GroupH id="ready-h" class="ag-h">Ready for you</GroupH>
             <ul class="ag-sheet">{grouped.ready.map((r) => <AgentRow row={r} owners={rowOwners} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
           </section>
         )}
         {grouped.working.length > 0 && (
           <section aria-labelledby="working-h" class="ag-sec">
-            <div class="ag-head"><h2 id="working-h" class="ag-h">Working</h2><span class="ag-hint">newest word first</span></div>
+            <div class="ag-head"><GroupH id="working-h" class="ag-h">Working</GroupH><span class="ag-hint">newest word first</span></div>
             <ul class="ag-sheet">{grouped.working.slice(0, WORKING_OPEN).map((r) => <AgentRow row={r} owners={rowOwners} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} groupState="running" />)}</ul>
             {grouped.working.length > WORKING_OPEN && (
               <details class="ag-more">
@@ -165,7 +215,7 @@ const standsOut = (r: WorkRow): boolean => r.open.length > 0 || (r.said !== null
           const shownRows = f.rows.filter((r) => !folded.includes(r));
           return (
             <section aria-labelledby={`${f.key}-h`} class="ag-sec">
-              <h2 id={`${f.key}-h`} class="ag-h">{f.title}</h2>
+              <GroupH id={`${f.key}-h`} class="ag-h">{f.title}</GroupH>
               {shownRows.length > 0 && <ul class="ag-sheet">{shownRows.map((r) => <AgentRow row={r} owners={rowOwners} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} groupState={f.state} />)}</ul>}
               {folded.length > 0 && (
                 <details class="ag-fold">
@@ -179,7 +229,7 @@ const standsOut = (r: WorkRow): boolean => r.open.length > 0 || (r.said !== null
         {work.moreReady && <p class="ag-foot ink-links">More is ready for you than this shows. <a href="/pulls">Pull requests</a> and <a href="/">Home</a> have the rest.</p>}
         <Pagination label="Agents pages" previous={agentLinks.previous} following={agentLinks.next} />
       </>
-    ) : index.agents === null && !work.byWord && noAgents ? (
+    ) : teamNodes.length > 0 ? null : index.agents === null && !work.byWord && noAgents ? (
       <p class="ag-note">Only {owner.login} sees {owner.login}'s agents.</p>
     ) : noAgents && work.next === null && agentsAt.after === null ? (
       <Blankslate icon="cpu" title="No agents yet" level={3}>An agent works in your repositories with its own name and token. Make one in <a href="/settings/agents">Settings › Agents</a>, then give it access to a repository.</Blankslate>
@@ -248,6 +298,7 @@ const standsOut = (r: WorkRow): boolean => r.open.length > 0 || (r.said !== null
     font-size: var(--text-sm);
     color: var(--fg-muted);
   }
+  .ag-else { margin-bottom: calc(-1 * var(--space-3)); }
   .ag-foot { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   /* The count of what's happening, under the page's title (j3-agents). */
   .ag-lede { margin: 0; font-size: var(--text-lg); line-height: var(--lh-normal); color: var(--fg-muted); text-wrap: pretty; }

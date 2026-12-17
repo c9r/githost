@@ -1,0 +1,64 @@
+---
+/**
+ * /agents' team (program#393 journey 9): each agent under the one that leads it, as AgentRow shows
+ * it. Two levels show open; below that a level folds with how many it holds and how many of those are
+ * ready for the person, so a fold never hides what's ready. Where the page holds none of those an
+ * agent started, "leads N" links to them in Who started whom.
+ *
+ * @example <AgentTeam nodes={roots} rowOf={rowOf} ready={ready} owners={["ines"]} actOf={actOf} />
+ */
+import type { WorkRow } from "../lib/account/at-work";
+import { countBelow, flatten } from "../lib/account/agent-tree";
+import type { TreeNode } from "../lib/account/tree";
+import AgentRow from "./AgentRow.astro";
+
+interface Props {
+  nodes: readonly TreeNode[];
+  rowOf: (node: TreeNode) => WorkRow;
+  /** Whether a node is ready for the person: it stands out wherever it is. */
+  ready: (node: TreeNode) => boolean;
+  owners: readonly string[];
+  actOf: (login: string) => { text: string; repo: string; at: number } | undefined;
+  /** How deep this list is, from the top of the page's tree. */
+  level?: number;
+}
+const { nodes, rowOf, ready, owners, actOf, level = 0 } = Astro.props;
+/** Levels shown open; deeper ones fold. */
+const OPEN_LEVELS = 2;
+const fold = level + 1 >= OPEN_LEVELS;
+const treeHref = (login: string) => `/agents/tree?${new URLSearchParams({ under: login })}`;
+---
+<ul class:list={["tm", { "tm-top": level === 0 }]}>
+  {nodes.map((n) => {
+    const held = flatten(n.below).length;
+    const readyBelow = countBelow(n, ready);
+    const leads = { count: n.started, href: n.started > held ? treeHref(n.login) : undefined };
+    return n.below.length === 0 ? (
+      <AgentRow row={rowOf(n)} owners={owners} act={actOf(n.login)} session={n.session} leads={leads} />
+    ) : fold ? (
+      <AgentRow row={rowOf(n)} owners={owners} act={actOf(n.login)} session={n.session} leads={leads}>
+        <details class="tm-fold">
+          <summary><span><strong>{held} below</strong>{readyBelow > 0 && <>, <strong class="tm-ready">{readyBelow} ready for you</strong></>}</span> <span class="tm-show" aria-hidden="true"></span></summary>
+          <Astro.self nodes={n.below} rowOf={rowOf} ready={ready} owners={owners} actOf={actOf} level={level + 1} />
+        </details>
+      </AgentRow>
+    ) : (
+      <AgentRow row={rowOf(n)} owners={owners} act={actOf(n.login)} session={n.session} leads={leads}>
+        <Astro.self nodes={n.below} rowOf={rowOf} ready={ready} owners={owners} actOf={actOf} level={level + 1} />
+      </AgentRow>
+    );
+  })}
+</ul>
+<style>
+  .tm { list-style: none; margin: 0; padding: 0; }
+  .tm-top { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); }
+  /* A folded level: one quiet line under its leader, saying what it holds; a 24px target. */
+  .tm-fold > summary { list-style: none; cursor: pointer; min-height: 24px; padding: var(--space-2) var(--card-pad); font-size: var(--text-sm); line-height: var(--lh-normal); color: var(--fg-muted); }
+  .tm-fold > summary::-webkit-details-marker { display: none; }
+  .tm-fold > summary::marker { content: ""; }
+  .tm-fold > summary strong { font-weight: var(--fw-normal); color: var(--fg-default); }
+  .tm-fold > summary .tm-ready { font-weight: var(--fw-medium); }
+  .tm-show { color: var(--fg-accent); margin-left: var(--space-2); }
+  .tm-show::after { content: "Show"; }
+  .tm-fold[open] .tm-show::after { content: "Hide"; }
+</style>

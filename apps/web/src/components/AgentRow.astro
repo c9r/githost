@@ -27,8 +27,10 @@ interface Props {
   session?: ShownCompact | undefined;
   /** The state its group's heading already says ("running" under Working): the row leaves it out. */
   groupState?: string | undefined;
+  /** In the tree: how many agents it started, and where they're listed when this page doesn't nest them. */
+  leads?: { readonly count: number; readonly href: string | undefined } | undefined;
 }
-const { row, owners, act, session, groupState } = Astro.props;
+const { row, owners, act, session, groupState, leads } = Astro.props;
 const { agent, said, open } = row;
 const [first, ...others] = open;
 const since = act !== undefined && (said === null || act.at > said.at) ? act : undefined;
@@ -71,6 +73,7 @@ const liveSession = session !== undefined && session.state !== "none" && session
       {said !== null && said.issue !== null && <span><a href={said.issue.href}>{said.issue.text}</a>{said.issue.closed && ", closed"}</span>}
       {said !== null && <Time at={said.at} />}
       {since !== undefined && <span>{said === null ? capital(since.text) : since.text} in <a href={repoPath(since.repo)}>{since.repo}</a> <Time at={since.at} /></span>}
+      {leads !== undefined && leads.count > 0 && (leads.href !== undefined ? <a href={leads.href}>leads {leads.count}</a> : <span>leads {leads.count}</span>)}
     </p>
     {first !== undefined && (
       <p class="agent-open">{READY_WORDS[first.kind]}: <a href={first.href}>{first.title}</a>{others.length > 0 && <>, and {others.map((o, i) => <>{i > 0 && ", "}<a href={o.href}>{o.title}</a></>)}</>}</p>
@@ -79,11 +82,14 @@ const liveSession = session !== undefined && session.state !== "none" && session
   <div class="agent-side">
     {out ? <Button size="sm" variant="primary" href={`${sessionsPath(agent.name, { fund: "1" })}#fund`}>Fund…</Button> : spent !== null && <p class="agent-spent">{spent}</p>}
   </div>
+  {Astro.slots.has("default") && <div class="agent-below"><slot /></div>}
 </li>
 <style>
   .agent { display: grid; grid-template-columns: 11rem minmax(0, 1fr) auto; gap: var(--space-1) var(--space-4); align-items: start; padding: var(--space-4) var(--card-pad); }
   .agent + :global(.agent) { border-top: 1px solid var(--border-muted); }
   .agent p { margin: 0; }
+  /* Those it leads, nested under it: the whole row's width, indented by a rule. */
+  .agent-below { grid-column: 1 / -1; margin: var(--space-2) calc(-1 * var(--card-pad)) calc(-1 * var(--space-4)) var(--space-3); border-left: 2px solid var(--border-muted); }
   .agent-who { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
   .agent-names { display: flex; flex-direction: column; min-width: 0; }
   /* A standalone link: a 24px line, the least target (WCAG 2.5.8). */

@@ -103,13 +103,15 @@ export function nest<T extends { readonly depth: number }>(
  * page.
  *
  * Bounds, in subrequests: the tree 1 (again from the top for a refused cursor 1), which of its goals'
- * repositories the viewer reads 1, only when any has one: 3 at most, however many agents.
+ * repositories the viewer reads 1, only when any has one and `goals`: 3 at most, however many agents.
  */
 export async function treePage(
   s: Services,
   owner: AgentsOwner,
   under: number | null,
   after: string | null,
+  // /agents reads what each said itself, so it skips the goals' repositories (one read fewer).
+  opts: { readonly goals: boolean } = { goals: true },
 ): Promise<TreePage | null> {
   const ask = (cursor: string | null) =>
     s.withSeal(async (on) => {
@@ -130,7 +132,9 @@ export async function treePage(
     throw e;
   });
   if (page === null) return null;
-  const reads = await goalsRead(s, page.agents);
+  const reads = opts.goals
+    ? await goalsRead(s, page.agents)
+    : new Set<string>();
   return {
     roots: nest(page.agents, (a: Agents.InTree, below) => ({
       login: a.key.login,
