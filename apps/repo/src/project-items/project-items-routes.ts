@@ -30,6 +30,16 @@ const PROJECT_ITEMS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "project-items",
+    method: "GET",
+    path: "/project-items/projects",
+    accepts: READ,
+    // can() 2.
+    subrequests: 2,
+    summary:
+      "Which Projects the issues ?numbers= (comma-separated, at most 20) are items of (issues:read): each Project id with the numbers it holds, most first (ProjectItemsSql.ProjectsOf). One read for Home's \"What comes first\", whatever the number of Projects; which of them the caller may see is the Projects' to say.",
+  },
+  {
+    aspect: "project-items",
     method: "PUT",
     path: "/project-items/:number(\\d+)/:projectId(\\d+)",
     accepts: [PROJECT_ITEMS],

@@ -1500,6 +1500,17 @@ describe("its items follow their issues", () => {
       total: 1,
       after: null,
     });
+    // Home's ask: which Projects a few issues are on, in one read; a number on none is left out.
+    expect(
+      await ok(
+        call<{ projects: { projectId: number; numbers: number[] }[] }>(
+          repoOf(repo.id),
+          owner,
+          "GET",
+          "/project-items/projects?numbers=" + String(opened.number) + ",9999",
+        ),
+      ),
+    ).toEqual({ projects: [{ projectId: p.id, numbers: [opened.number] }] });
 
     // Deleting the item ends the membership in the Repo.
     await ok(

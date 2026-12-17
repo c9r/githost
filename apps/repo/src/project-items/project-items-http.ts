@@ -14,6 +14,7 @@ import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { PROJECT_ITEMS_ROUTES } from "./project-items-routes.ts";
 import * as ProjectItemsGate from "./project-items-gate.ts";
 import * as ProjectItemsOps from "./project-items-ops.ts";
+import * as ProjectItemsClient from "./project-items-client.ts";
 import * as ProjectItemsSql from "./project-items-sql.ts";
 
 const json = (body: unknown): Response =>
@@ -163,6 +164,23 @@ async function routeProjectItems(
           return { issue, extras: ProjectItemsOps.extrasOf(sql, issue) };
         }),
       );
+    }
+    case "GET /project-items/projects": {
+      await can(access, "issues:read");
+      const numbers = (url.searchParams.get("numbers") ?? "")
+        .split(",")
+        .filter((n) => n !== "")
+        .map(Number);
+      if (
+        numbers.length > ProjectItemsClient.PROJECTS_OF_MAX ||
+        !numbers.every((n) => Number.isSafeInteger(n) && n > 0)
+      )
+        contract(
+          "numbers must be at most " +
+            String(ProjectItemsClient.PROJECTS_OF_MAX) +
+            " issue numbers, comma-separated",
+        );
+      return json({ projects: ProjectItemsSql.projectsOf(sql, numbers) });
     }
     case "GET /project-items/:number(\\d+)": {
       await can(
