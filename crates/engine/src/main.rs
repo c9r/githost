@@ -73,6 +73,7 @@ mod reaches;
 mod cover;
 mod flight;
 mod readable;
+mod leaked;
 mod logzip;
 mod jobs;
 mod evict;
@@ -802,6 +803,11 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 let h = tiny_http::Header::from_bytes("content-type", "application/json").unwrap();
                 let n = tiny_http::Header::from_bytes("x-githost-needs-objects", needs.to_string()).unwrap();
                 answer(req, tiny_http::Response::from_data(body).with_status_code(400).with_header(h).with_header(n));
+            }
+            Err(e) if e.downcast_ref::<leaked::TokensFound>().is_some() => {
+                // Refused, and nothing stored: Repo has them revoked and words it.
+                let (tokens, more) = e.downcast_ref::<leaked::TokensFound>().map(|t| (t.found.clone(), t.more)).unwrap_or_default();
+                respond_json(req, 200, &ReceiveRes { error: Some(e.to_string()), tokens, tokens_more: more, commands, ..Default::default() })
             }
             Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(chain(&*e)), commands, ..Default::default() }),
         }
@@ -2172,6 +2178,13 @@ struct ReceiveRes {
     sessions_truncated: bool,
     #[serde(skip_serializing_if = "is_zero")]
     sessions_ignored: usize,
+    /// A push refused for holding githost's own tokens (leaked.rs Found: account, hash, where; never a
+    /// token), at most leaked::MAX_TOKENS, and whether there were more. Nothing of it was stored; the Repo
+    /// has them revoked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tokens: Vec<leaked::Found>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    tokens_more: bool,
     /// The command list, when the engine parsed it (`parse`).
     #[serde(skip_serializing_if = "Option::is_none")]
     commands: Option<githost_wire::Commands>,
@@ -2331,6 +2344,8 @@ struct Found {
     sessions: Vec<String>,
     sessions_truncated: bool,
     sessions_ignored: usize,
+    /// githost's own tokens in any of the pack's objects (leaked.rs): by hash, bounded.
+    tokens: leaked::Seen,
 }
 
 /// Decode every object of a pack once, in parallel, walking its delta trees (each base is
@@ -2347,11 +2362,18 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     // At most MAX_DISTINCT + 1 URLs at any time (the largest is dropped past it), so memory is
     // flat in the number of commits, and which ones are kept doesn't depend on thread order.
     let sessions = Arc::new(Mutex::new((session::Distinct::default(), 0usize)));
+    let tokens = Arc::new(Mutex::new(leaked::Seen::default()));
     let processor = {
-        let (refs, links, commits, failed, sessions) = (refs.clone(), links.clone(), commits.clone(), failed.clone(), sessions.clone());
+        let (refs, links, commits, failed, sessions, tokens) =
+            (refs.clone(), links.clone(), commits.clone(), failed.clone(), sessions.clone(), tokens.clone());
         let mut local = Vec::<ObjectId>::new();
         move |kind: Kind, data: &[u8], entry: &gix_pack::index::Entry, _: &dyn gix::progress::Progress| {
             local.clear();
+            // Every object, whatever its kind: a token in a message, a file's name or its contents. The lock
+            // is taken only for a match, which almost no object has.
+            if leaked::tokens(data).next().is_some() {
+                tokens.lock().unwrap().look(data, entry.oid);
+            }
             let decoded = gix::objs::ObjectRef::from_bytes(data, kind, gix::hash::Kind::Sha1);
             match (kind, decoded) {
                 (Kind::Blob, _) => return Ok(()),
@@ -2410,7 +2432,8 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     let commits = std::mem::take(&mut *commits.lock().unwrap());
     let (sessions, sessions_ignored) = std::mem::take(&mut *sessions.lock().unwrap());
     let sessions_truncated = sessions.truncated;
-    Ok(Found { refs, links, commits, sessions: sessions.into_vec(), sessions_truncated, sessions_ignored })
+    let tokens = std::mem::take(&mut *tokens.lock().unwrap());
+    Ok(Found { refs, links, commits, sessions: sessions.into_vec(), sessions_truncated, sessions_ignored, tokens })
 }
 
 /// The indexes of every live (accepted) pack of a repository.
@@ -4358,7 +4381,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
         r2: follow,
         key: whole.then(|| flight::key(repo, &view_packs(&pack_dir), &spec.wants, &spec.tags)),
         weight: if spec.common.is_empty() { flight::build_weight(flight::objects_in(&pack_dir)) } else { flight::FETCH_WEIGHT },
-        bytes: flight::pack_bytes(&pack_dir),
+        bytes: if spec.common.is_empty() { flight::pack_bytes(&pack_dir) } else { flight::FETCH_BYTES },
         cap: cfg.wait,
         fetch: !spec.common.is_empty(),
     };
@@ -4369,8 +4392,8 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // ceiling (flight.rs part_size): a pack of any size is 40 parts at most.
     let size = flight::part_size(plan.bytes);
     // A flight's file needs its pack's bytes on the disk beside the cache: other repositories'
-    // folders go first (least recently used), so it needn't be built alone, its permit held at
-    // its client's pace.
+    // folders go first (least recently used), so it needn't be built in memory (an R2 flight, at
+    // its uploads' pace) or alone (a local one, its permit held at its client's pace).
     // One that will join a flight already held needs none (eng-load).
     if (plan.r2 || plan.key.is_some()) && !plan.key.as_deref().is_some_and(|k| flight::held(k, plan.r2)) {
         evict::make_room_to(cfg, repo, Some(flight::room_for(plan.bytes)));
@@ -4643,9 +4666,8 @@ impl GatewayParts<'_> {
 }
 
 impl flight::Parts for GatewayParts<'_> {
-    fn put(&self, repo: &str, hash: &str, part: flight::Part<'_>) -> Res<()> {
-        use std::os::unix::fs::FileExt;
-        let flight::Part { n, file, start, len, last } = part;
+    fn put(&self, repo: &str, hash: &str, part: flight::Part<'_>) -> Res<u64> {
+        let flight::Part { n, body: src, start, len, last, growing } = part;
         let base = self.url(repo, hash, &n.to_string());
         let egress = |r: ureq::RequestBuilder<ureq::typestate::WithBody>| r.header("x-githost-egress", &self.0.egress);
         // The last part says the pack's total and trailer, for its followers: on its put, or on the
@@ -4654,9 +4676,10 @@ impl flight::Parts for GatewayParts<'_> {
             Some(f) => r.header("x-githost-flight-total", &f.total.to_string()).header("x-githost-flight-trailer", &f.trailer),
             None => r,
         };
-        /// The file from `at`, `left` bytes of it: a part's or a piece's range, streamed.
+        /// The pack from `at`, `left` bytes of it: a part's or a piece's range, streamed from the
+        /// flight's file or (fileless) its spool.
         struct At<'f> {
-            file: &'f std::fs::File,
+            src: &'f flight::Body<'f>,
             at: u64,
             left: u64,
         }
@@ -4666,7 +4689,7 @@ impl flight::Parts for GatewayParts<'_> {
                 if take == 0 {
                     return Ok(0);
                 }
-                let n = self.file.read_at(&mut buf[..take], self.at)?;
+                let n = self.src.read_at(&mut buf[..take], self.at)?;
                 if n == 0 {
                     return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
@@ -4675,21 +4698,25 @@ impl flight::Parts for GatewayParts<'_> {
                 Ok(n)
             }
         }
-        // Once more on a failure that may pass: one put in forty shouldn't cost the clone.
+        // Once more, after a pause, on a failure that may pass: one put in forty shouldn't cost the
+        // clone. A fileless flight's piece is still held for it: let go only once it's stored.
         fn once_more<T>(send: impl Fn() -> Res<T>) -> Res<T> {
             match send() {
                 Err(e) if e.downcast_ref::<ureq::Error>().is_some_and(|u| matches!(u, ureq::Error::StatusCode(s) if *s < 500)) => Err(e),
-                Err(_) => send(),
+                Err(_) => {
+                    thread::sleep(std::time::Duration::from_secs(1));
+                    send()
+                }
                 Ok(t) => Ok(t),
             }
         }
         let put = |url: &str, at: u64, left: u64| -> Res<String> {
             let r = egress(gateway_http().put(url)).header("content-length", &left.to_string());
             let r = if url == base { finish(r) } else { r };
-            Ok(r.send(ureq::SendBody::from_reader(&mut At { file, at, left }))?.body_mut().read_to_string()?)
+            Ok(r.send(ureq::SendBody::from_reader(&mut At { src, at, left }))?.body_mut().read_to_string()?)
         };
-        if len <= flight::PIECE {
-            return once_more(|| put(&base, start, len)).map(|_| ());
+        if !growing && len <= flight::PIECE {
+            return once_more(|| put(&base, start, len)).map(|_| len);
         }
         // Past one request's body: one object still, a multipart upload of PIECE pieces, each read
         // from the file as it goes up (flight.rs PIECE). Aborted on a failure; R2's lifecycle rule
@@ -4701,12 +4728,28 @@ impl flight::Parts for GatewayParts<'_> {
         }
         let started: Started = serde_json::from_str(&once_more(|| Ok(finish(egress(gateway_http().post(format!("{base}/uploads")))).send_empty()?.body_mut().read_to_string()?))?)?;
         let up = format!("{base}/uploads/{}", started.upload_id);
-        let stored = (|| -> Res<()> {
-            let mut pieces: Vec<serde_json::Value> = Vec::new();
-            for (k, (off, piece)) in flight::pieces(len).enumerate() {
-                let url = format!("{up}/{}", k + 1);
-                pieces.push(serde_json::from_str(&once_more(|| put(&url, start + off, piece))?)?);
+        let stored = (|| -> Res<u64> {
+            let (mut pieces, mut off): (Vec<serde_json::Value>, u64) = (Vec::new(), 0);
+            // PIECE each, the rest last (R2's rule). Growing, each once it's built: the build's end
+            // makes the piece it's in the last, and the part that long.
+            while off < len {
+                let want = flight::PIECE.min(len - off);
+                let have = if growing { src.wait(start + off + want)? - (start + off) } else { want };
+                if have == 0 {
+                    break;
+                }
+                let url = format!("{up}/{}", pieces.len() + 1);
+                pieces.push(serde_json::from_str(&once_more(|| put(&url, start + off, have))?)?);
+                src.release(start + off + have);
+                off += have;
+                if have < want {
+                    break;
+                }
             }
+            if off == 0 {
+                return Err(format!("part {n} is empty").into());
+            }
+            let len = off;
             // With the part's length, so a retry whose first try completed but lost its answer
             // finds the stored object and succeeds (egress.ts objectCall).
             let body = serde_json::to_vec(&pieces)?;
@@ -4714,7 +4757,7 @@ impl flight::Parts for GatewayParts<'_> {
                 let r = egress(gateway_http().post(format!("{up}/complete"))).header("content-type", "application/json");
                 Ok(r.header("x-githost-length", &len.to_string()).send(&body[..])?)
             })?;
-            Ok(())
+            Ok(len)
         })();
         if stored.is_err() {
             gateway_http().delete(&up).header("x-githost-egress", &self.0.egress).call().ok();
@@ -5722,7 +5765,8 @@ pub(crate) mod upload_tests {
         let file = std::fs::File::options().read(true).write(true).create_new(true).open(&path).unwrap();
         file.set_len(PIECE + 7 + 100).unwrap();
         let last = Finish { total: PIECE + 107, trailer: "ab".repeat(20), parts: 3 };
-        let part = |len: u64| Part { n: 2, file: &file, start: 100, len, last: Some(&last) };
+        let body = crate::flight::file_body(file, PIECE + 107);
+        let part = |len: u64| Part { n: 2, body: &body, start: 100, len, last: Some(&last), growing: false };
         let hash = "c".repeat(64);
 
         let (url, seen) = serve(None);
@@ -6659,6 +6703,50 @@ mod fill_tests {
         let e = verify_filled(&cfg, "r", &keys).unwrap_err().to_string();
         assert!(e.contains("failed its checksum"), "{e}");
         assert!(!cached(&cfg, "r", &keys[0]));
+        std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[cfg(test)]
+mod leaked_tests {
+    use super::ref_delta_tests::git;
+    use super::*;
+
+    // Made up: a token's shape, no real one.
+    fn token(account: u64, fill: char) -> String {
+        format!("ghp_{}.1.{account}", fill.to_string().repeat(43))
+    }
+
+    /// A pushed pack's tokens are seen in the one pass that reads its objects: in a file, traced to its
+    /// commit and path, and in a commit's message, as that commit. Never their text in what's answered.
+    #[test]
+    fn a_push_answers_its_tokens_by_hash_commit_and_path() {
+        let root = std::env::temp_dir().join(format!("leaked-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let (in_file, in_message) = (token(101, 'A'), token(202, 'B'));
+        let blob = git(&src, &["hash-object", "-w", "--stdin"], &format!("GITHOST_TOKEN={in_file}\n"));
+        let clean = git(&src, &["hash-object", "-w", "--stdin"], "nothing here\n");
+        let sub = git(&src, &["mktree"], &format!("100644 blob {blob}\tenv.txt\n"));
+        let tree = git(&src, &["mktree"], &format!("040000 tree {sub}\tconfig\n100644 blob {clean}\tREADME\n"));
+        let commit = git(&src, &["commit-tree", &tree, "-m", &format!("oops {in_message}")], "");
+        let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
+        let pack = src.join("objects/pack");
+        let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack"))).unwrap();
+        assert!(!found.tokens.more);
+        let db = gix::odb::at(src.join("objects"), gix::hash::Kind::Sha1).unwrap();
+        let ids: Vec<ObjectId> = found.commits.iter().map(|c| ObjectId::from_hex(c.as_bytes()).unwrap()).collect();
+        let mut tokens = found.tokens.found(&db, &ids).unwrap();
+        tokens.sort_by_key(|t| t.account);
+        assert_eq!(tokens.len(), 2, "{tokens:?}");
+        assert_eq!((tokens[0].account, tokens[0].hash.as_str()), (101, leaked::hash(in_file.as_bytes()).as_str()));
+        assert_eq!((tokens[0].commit.as_deref(), tokens[0].path.as_deref()), (Some(commit.as_str()), Some("config/env.txt")));
+        assert_eq!((tokens[1].account, tokens[1].commit.as_deref(), tokens[1].path.as_deref()), (202, Some(commit.as_str()), None));
+        let answered = serde_json::to_string(&tokens).unwrap();
+        assert!(!answered.contains(&in_file[4..47]) && !answered.contains(&in_message[4..47]), "never a token's text");
+
         std::fs::remove_dir_all(&root).ok();
     }
 }

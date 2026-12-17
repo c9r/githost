@@ -64,6 +64,8 @@ export default defineConfig({
         queueProducers: {
           MemberLeftQueue: "githost-member-left",
           UsageNoticeQueue: "githost-usage-notice",
+          // githost tokens a refused push held (git-receive.ts sendLeaked), consumed in auth.
+          CredentialLeakedQueue: "githost-credential-leaked",
           // Webhook deliveries (webhooks-port.ts): webhooks.test.ts counts sends through a fake port.
           HookDeliveriesQueue: "githost-hook-deliveries",
         },
