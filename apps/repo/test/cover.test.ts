@@ -1640,9 +1640,42 @@ describe("a cover built for a tip that has since moved", () => {
       CoverSql.selectCoverBuilding(c.sql, "rest"),
     );
     expect(next).toMatchObject({ baseId: base.id });
+    // It fails: the next clone past half a stream asks for none, as a refused one still would.
+    await finish(989, next?.jobId ?? "", { ok: false, error: "no room" });
+    expect(
+      await inRepo(989, (c) =>
+        CoverSql.selectCoverByJob(c.sql, next?.jobId ?? ""),
+      ),
+    ).toMatchObject({ state: "failed" });
+    expect(await clone([MAIN, BASE, OLD, TOPIC])).toEqual([
+      base.key,
+      rest.key,
+      one.key,
+      two.key,
+    ]);
+    expect(
+      await inRepo(989, (c) => CoverSql.selectCoverBuilding(c.sql, "rest")),
+    ).toBeUndefined();
+  });
+
+  it("serves the next rest, asked while the old one served, once it's built", async () => {
+    await messy(988, []);
+    const { base, rest } = await baseAndRest(988);
+    await inRepo(988, (c) => {
+      pushed(c, 988, 3, "refs/heads/one", MAIN, OLD);
+      pushed(c, 988, 4, "refs/heads/two", MAIN, TOPIC);
+    });
+    const served = await (
+      await fetchPlan(988, cloneHead(988, [MAIN, BASE, OLD, TOPIC]), false)
+    ).json<{ concat: { packs: string[] } }>();
+    expect(served.concat.packs.slice(0, 2)).toEqual([base.key, rest.key]);
+    const next = await inRepo(988, (c) =>
+      CoverSql.selectCoverBuilding(c.sql, "rest"),
+    );
+    expect(next).toMatchObject({ baseId: base.id });
     // Once it's built, it serves, with nothing since.
-    await built(989, next?.jobId ?? "", 7, 210);
-    await inRepo(989, (c) => {
+    await built(988, next?.jobId ?? "", 7, 210);
+    await inRepo(988, (c) => {
       expect(
         CoverOps.covered(
           c.sql,

@@ -169,16 +169,22 @@ const readyOf = (c: CoverSql.Cover | undefined): Ready | undefined =>
  * its packs since are half of what a clone streams beside it, by count or by bytes. Asked only by a
  * clone refused, the next cover would make that clone wait for a build on a busy repository: here
  * it's asked while the old one still serves, and swaps in when ready (rev-eng: no clone waits on a
- * cover about to be replaced).
+ * cover about to be replaced). Not after a rest that failed (reheadWhy's way): only a clone refused
+ * asks again then, as before, so a rest that keeps failing can't keep its engine building.
  */
-function renewDue(c: Covered): boolean {
+function renewDue(sql: SqlStorage, c: Covered): boolean {
   if (c.since.length === 0) return false;
   const stored =
     (c.base === undefined ? 0 : 1) + (c.rest === undefined ? 0 : 1);
   const bytes = c.since.reduce((n, p) => n + p.bytes, 0);
+  if (
+    c.since.length + stored < MAX_STREAM_PACKS / 2 &&
+    bytes < MAX_STREAM_BYTES / 2
+  )
+    return false;
   return (
-    c.since.length + stored >= MAX_STREAM_PACKS / 2 ||
-    bytes >= MAX_STREAM_BYTES / 2
+    CoverSql.selectPrevious(sql, "rest", Number.MAX_SAFE_INTEGER)?.state !==
+    "failed"
   );
 }
 
