@@ -7,7 +7,8 @@
 // against its base (scripts/gate-reach.ts); the rest pass as skipped, saying so. tsc, fmt, lint
 // and the preflight scans run for every change. --all runs every suite whatever changed (the
 // nightly run); --only runs the suites it names. --preflight runs the preflight scans alone and stops:
-// what land.ts runs on every landing, so the two can't drift apart.
+// what land.ts runs on every landing, so the two can't drift apart. --plan prints what it would run
+// as one command per machine, for running elsewhere (the program's away.ts --gate).
 //
 // 1. Build once (scripts/build.ts, under the checkout's build lock): native engine and runner,
 //    wire.wasm, the web UI.
@@ -474,6 +475,40 @@ chosen = chosen.filter((s) => {
     });
   return why === undefined;
 });
+
+/**
+ * --plan: what this gate would run, as a JSON list of shell commands, each one machine's work, for
+ * running elsewhere: the program's away.ts runs each on a GitHub machine of its own, so a full gate
+ * costs this machine nothing. The suites are those chosen above (reach, --all, --only, --except),
+ * named explicitly (`--only`), so a machine without this checkout's base runs exactly them. Short
+ * suites share a machine; unit goes in its parts, each on its own, as CI runs it (gate.yml).
+ */
+if (args.includes("--plan")) {
+  const names = new Set(chosen.map((s) => s.name));
+  const MACHINES: readonly (readonly string[])[] = [
+    ["tsc", "fmt", "lint", "paths", "plugin", "brand", "selfhost"],
+    ["cargo"],
+    ["api/1", "api/2", "api"],
+    ["web", "battery", "gh"],
+    ["signin", "billing", "backup", "backup-scheduled", "rows"],
+    ["serve"],
+    ["ui"],
+  ];
+  const plan: string[][] = [];
+  if (names.delete("unit")) plan.push(...unitParts.map((u) => [u.name]));
+  for (const m of MACHINES) {
+    const here = m.filter((n) => names.delete(n));
+    if (here.length > 0) plan.push(here);
+  }
+  // Anything named nowhere above (a suite added later) gets a machine of its own.
+  for (const n of names) plan.push([n]);
+  console.log(
+    JSON.stringify(
+      plan.map((m) => `node scripts/gate.ts --only ${m.join(",")}`),
+    ),
+  );
+  process.exit(0);
+}
 
 // Preflight, before anything else: nothing named node_modules is tracked (a symlink by that name once was: .gitignore's
 // "node_modules" matches it, "node_modules/" only a directory).
