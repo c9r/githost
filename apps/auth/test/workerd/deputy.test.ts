@@ -520,6 +520,38 @@ describe("an organization's agent with agents: write", () => {
     ).toBe(403);
   });
 
+  it("adopting keeps the ceiling a person set on the adopted, under a wider adopter (#105)", async () => {
+    // The person gives the adopter everything, and b only B_GRANT: b's ceiling.
+    const a = await ofOrg("a", {
+      ...A_GRANT,
+      scopes: { contents: "write", issues: "write", agents: "write" },
+      repos: "all",
+    });
+    const b = await ofOrg("b", B_GRANT);
+    const aSeal = await sealOf(a);
+    expect(
+      (await send(b.id, aSeal, "PUT", "/creator", { creatorId: a.id })).status,
+    ).toBe(200);
+    const person = await principalSeal("person", "session");
+    const held = await send(b.id, person, "GET", "/grant");
+    expect([
+      field(held.body, "grant"),
+      field(held.body, "chosen", "grant"),
+      field(held.body, "chosen", "by"),
+    ]).toEqual([B_GRANT, B_GRANT, ACCOUNTS.person]);
+    // Its new creator widens it past the person's choice: refused; within it, fine.
+    const wider = await send(b.id, aSeal, "PUT", "/grant", {
+      version: 0,
+      grant: { ...B_GRANT, repos: [501, 502, 503] },
+    });
+    expect([wider.status, field(wider.body, "type")]).toEqual([403, "chosen"]);
+    const narrower = await send(b.id, aSeal, "PUT", "/grant", {
+      version: 0,
+      grant: { ...B_GRANT, repos: [501] },
+    });
+    expect(narrower.status).toBe(200);
+  });
+
   it("is one among a person's own agents too (#105)", async () => {
     const seal = await principalSeal("person", "session");
     const a = await make(ACCOUNTS.person, seal, "a", A_GRANT);
