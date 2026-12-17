@@ -243,3 +243,25 @@ void test("an outcome survives its redirect's address, Undo and all", () => {
   assert.equal(outcomeOf(new URLSearchParams("done=Saved")), undefined);
   assert.equal(outcomeOf(new URLSearchParams("")), undefined);
 });
+
+void test("a view's write is read from its form, and a bad one says why", () => {
+  assert.deepEqual(writeFormOf(form([["op", "view-new"], ["layout", "roadmap"]])), { op: "view-new", layout: "roadmap" });
+  assert.ok("bad" in writeFormOf(form([["op", "view-new"], ["layout", "gantt"]])));
+  assert.deepEqual(writeFormOf(form([["op", "view-save"]])), { op: "view-save" });
+  assert.deepEqual(writeFormOf(form([["op", "view-delete"]])), { op: "view-delete" });
+  assert.deepEqual(writeFormOf(form([["op", "view-rename"], ["name", "  Triage "]])), { op: "view-rename", name: "Triage" });
+  assert.deepEqual(writeFormOf(form([["op", "view-copy"], ["name", "Mine, changed"], ["changes", "1"]])), {
+    op: "view-copy",
+    name: "Mine, changed",
+    changes: true,
+  });
+  assert.deepEqual(writeFormOf(form([["op", "view-copy"], ["name", "Copy of Board"]])), { op: "view-copy", name: "Copy of Board", changes: false });
+  assert.ok("bad" in writeFormOf(form([["op", "view-rename"], ["name", "   "]])));
+  assert.ok("bad" in writeFormOf(form([["op", "view-rename"], ["name", "x".repeat(257)]])));
+  assert.ok("bad" in writeFormOf(form([["op", "view-move"]])));
+});
+
+void test("a view's outcome rides the address back", () => {
+  const o: Outcome = { kind: "view", item: undefined, said: "Made “View 5”.", undo: undefined };
+  assert.deepEqual(outcomeOf(new URLSearchParams({ done: outcomeParam(o) })), o);
+});

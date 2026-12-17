@@ -1,0 +1,228 @@
+---
+/**
+ * A Project's views as tabs, GitHub's: one per view, in order, each a link with its layout's icon.
+ * The current tab has a ▾ that opens its view menu (Layout, then Save, Save as a new view and
+ * Discard while the address changes it, then Rename, Duplicate, Delete), and "+ New view" ends the
+ * strip, offering GitHub's three layouts. A reader gets the tabs, the Layout choices (an unsaved
+ * change, theirs alone) and Copy link.
+ *
+ * Every write is a form posting to the view (lib/projects/project-write.ts `op=view-*`), so it
+ * works without JavaScript and lands on the view it made or kept, as saved. The strip is
+ * UnderlineNav's (it scrolls, its sides fade under a chevron); the menus are native popovers in
+ * the top layer, anchored to their buttons, so the strip's scrolling never clips them.
+ *
+ * @example <ProjectViewTabs views={p.views} view={view} tabHref={(n) => `${base}/views/${n}`} href={p.href} canWrite={p.can.write} />
+ */
+import type { ViewLayout, ViewTab, ViewVal } from "@githost/repo/projects";
+import type { IconName } from "../icons";
+import type { ViewHref } from "../../lib/projects/view-href";
+import Icon from "../Icon.astro";
+
+interface Props {
+  views: readonly ViewTab[];
+  /** The current view, as saved. */
+  view: ViewVal;
+  tabHref: (n: number) => string;
+  href: ViewHref;
+  canWrite: boolean;
+}
+const { views, view, tabHref, href, canWrite } = Astro.props;
+const ICON: Record<ViewLayout, IconName> = { table: "table", board: "project", roadmap: "milestone" };
+const LAYOUTS: readonly { layout: ViewLayout; name: string; says: string }[] = [
+  { layout: "table", name: "Table", says: "Rows and columns of fields" },
+  { layout: "board", name: "Board", says: "Cards in columns, by a field" },
+  { layout: "roadmap", name: "Roadmap", says: "Bars on a timeline, by dates" },
+];
+const changed = href.unsaved;
+const drawn: ViewLayout = href.overrides.layout ?? view.layout;
+// Where the forms post: this view, with the address's changes (Save reads them from it).
+const action = href.with({});
+const only = views.length <= 1;
+---
+<div class="vt" data-view-tabs>
+  <div class="tabstrip vt-strip">
+    <nav class="underline-nav vt-nav" aria-label="Views">
+      <ul>
+        {views.map((t) => {
+          const current = t.number === view.number;
+          const icon = current ? ICON[drawn] : ICON[t.layout];
+          return (
+            <li class:list={["vt-tab", { "vt-current": current }]}>
+              <a href={tabHref(t.number)} aria-current={current ? "page" : undefined} aria-label={current && changed ? `${t.name}, unsaved changes` : undefined}>
+                <Icon name={icon} />
+                <span class="underline-nav-label" data-text={t.name}>{t.name}</span>
+                {current && changed && <span class="vt-dot" aria-hidden="true"></span>}
+              </a>
+              {current && (
+                <button type="button" class="vt-caret" popovertarget="vt-menu" aria-label={`${t.name}: view options`} style="anchor-name: --vt-anchor">
+                  <Icon name="triangle-down" />
+                </button>
+              )}
+            </li>
+          );
+        })}
+        {canWrite && (
+          <li class="vt-new">
+            <button type="button" class="btn btn-sm btn-invisible" popovertarget="vt-new" aria-label="New view" style="anchor-name: --vt-new-anchor">
+              <Icon name="plus" /><span class="vt-new-words">New view</span>
+            </button>
+          </li>
+        )}
+      </ul>
+    </nav>
+    <button type="button" class="tabstrip-more" data-dir="start" tabindex="-1" aria-hidden="true"><Icon name="chevron-left" /></button>
+    <button type="button" class="tabstrip-more" data-dir="end" tabindex="-1" aria-hidden="true"><Icon name="chevron-right" /></button>
+  </div>
+
+  {/* New view: GitHub's layouts, each one post making "View <n>". */}
+  {canWrite && (
+    <div id="vt-new" class="pop-panel menu-panel vt-menu align-end" popover="auto" style="position-anchor: --vt-new-anchor">
+      <p class="vt-menu-head small"><strong>New view</strong></p>
+      <form method="post" action={action}>
+        <input type="hidden" name="op" value="view-new" />
+        <ul class="menu-list" role="list">
+          {LAYOUTS.map((l) => (
+            <li>
+              <button class="menu-item vt-layout" type="submit" name="layout" value={l.layout}>
+                <Icon name={ICON[l.layout]} />
+                <span><span class="vt-layout-name">{l.name}</span><span class="vt-layout-says small muted">{l.says}</span></span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </form>
+    </div>
+  )}
+
+  {/* The view menu. */}
+  <div id="vt-menu" class="pop-panel menu-panel vt-menu align-start" popover="auto" style="position-anchor: --vt-anchor">
+    <p class="vt-menu-head small"><Icon name={ICON[drawn]} /> <strong>{view.name}</strong></p>
+    <p class="vt-group small muted" id="vt-layout-head">Layout</p>
+    <ul class="menu-list" aria-labelledby="vt-layout-head">
+      {LAYOUTS.map((l) => (
+        <li>
+          <a href={href.with({ layout: l.layout === view.layout ? undefined : l.layout })} aria-current={l.layout === drawn ? "true" : undefined}>
+            <Icon name={ICON[l.layout]} />{l.name}{l.layout === drawn && <Icon name="check" class="vt-check" />}
+          </a>
+        </li>
+      ))}
+    </ul>
+    <div class="vt-sep" role="separator"></div>
+    <ul class="menu-list">
+      {changed && canWrite && (
+        <>
+          <li>
+            <form method="post" action={action}>
+              <input type="hidden" name="op" value="view-save" />
+              <button class="menu-item" type="submit"><Icon name="check" />Save changes</button>
+            </form>
+          </li>
+          <li><button type="button" class="menu-item" popovertarget="vt-save-new"><Icon name="plus" />Save as a new view…</button></li>
+        </>
+      )}
+      {changed && <li><a href={href.saved()}><Icon name="x" />{canWrite ? "Discard changes" : `Back to ${view.name} as saved`}</a></li>}
+      {changed && <li class="vt-sep" role="separator"></li>}
+      {canWrite && (
+        <>
+          <li><button type="button" class="menu-item" popovertarget="vt-rename"><Icon name="pencil" />Rename…</button></li>
+          <li><button type="button" class="menu-item" popovertarget="vt-dup"><Icon name="copy" />Duplicate…</button></li>
+          {!only && <li><button type="button" class="menu-item vt-danger" popovertarget="vt-delete"><Icon name="trash" />Delete…</button></li>}
+          <li class="vt-sep" role="separator"></li>
+        </>
+      )}
+      <li><a href={tabHref(view.number)} data-copy-link><Icon name="link" />Copy link to this view</a></li>
+    </ul>
+  </div>
+
+  {canWrite && (
+    <>
+      {([
+        ["vt-save-new", "Save as a new view", `${view.name} (changed)`, true, "Save view"],
+        ["vt-dup", "Duplicate", `Copy of ${view.name}`, false, "Duplicate view"],
+      ] as const).map(([id, title, value, changes, submit]) => (
+        <div id={id} class="pop-panel vt-form align-start" popover="auto" style="position-anchor: --vt-anchor">
+          <form method="post" action={action} class="vt-form-body">
+            <input type="hidden" name="op" value="view-copy" />
+            {changes && <input type="hidden" name="changes" value="1" />}
+            <label class="vt-label" for={`${id}-name`}>{title}</label>
+            <input id={`${id}-name`} class="input" name="name" required maxlength="256" autocomplete="off" value={value} data-focus-on-open />
+            <p class="small muted vt-note">{changes ? `A new view with your changes; ${view.name} stays as saved.` : `Its layout, filter, fields and sort, as saved.`}</p>
+            <div class="vt-acts"><button class="btn btn-sm btn-primary" type="submit">{submit}</button></div>
+          </form>
+        </div>
+      ))}
+      <div id="vt-rename" class="pop-panel vt-form align-start" popover="auto" style="position-anchor: --vt-anchor">
+        <form method="post" action={action} class="vt-form-body">
+          <input type="hidden" name="op" value="view-rename" />
+          <label class="vt-label" for="vt-rename-name">Rename view</label>
+          <input id="vt-rename-name" class="input" name="name" required maxlength="256" autocomplete="off" value={view.name} data-focus-on-open />
+          <div class="vt-acts"><button class="btn btn-sm btn-primary" type="submit">Rename</button></div>
+        </form>
+      </div>
+      {!only && (
+        <div id="vt-delete" class="pop-panel vt-form align-start" popover="auto" style="position-anchor: --vt-anchor">
+          <form method="post" action={action} class="vt-form-body">
+            <input type="hidden" name="op" value="view-delete" />
+            <p class="vt-label">Delete {view.name}?</p>
+            <p class="small muted vt-note">Only the view goes. Its items stay in the Project as they are.</p>
+            <div class="vt-acts"><button class="btn btn-sm btn-danger" type="submit">Delete view</button></div>
+          </form>
+        </div>
+      )}
+    </>
+  )}
+</div>
+<script>
+  // Copy link: this view's address, copied; the link still works without a clipboard.
+  for (const a of document.querySelectorAll<HTMLAnchorElement>("[data-view-tabs] [data-copy-link]")) {
+    a.addEventListener("click", async (e) => {
+      if (navigator.clipboard === undefined) return;
+      e.preventDefault();
+      await navigator.clipboard.writeText(new URL(a.href, location.href).toString()).catch(() => {});
+      const said = a.lastChild;
+      if (said !== null) {
+        const was = said.textContent;
+        said.textContent = "Copied";
+        setTimeout(() => (said.textContent = was), 1600);
+      }
+    });
+  }
+  // A form's field has focus, its text selected, when its popover opens.
+  for (const p of document.querySelectorAll<HTMLElement>("[data-view-tabs] [popover]")) {
+    p.addEventListener("toggle", (e) => {
+      if ((e as ToggleEvent).newState === "open") p.querySelector<HTMLInputElement>("[data-focus-on-open]")?.select();
+    });
+  }
+</script>
+<style>
+  .vt { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .vt-strip { flex: 1 1 auto; min-width: 0; }
+  .vt-nav ul { align-items: stretch; }
+  .vt-tab { display: flex; align-items: stretch; }
+  .vt-dot { display: inline-block; width: 8px; height: 8px; margin-inline-start: var(--space-1); border-radius: 50%; background: var(--fg-accent); align-self: center; flex: none; }
+  .vt-caret { display: inline-grid; place-items: center; min-width: 28px; margin-block: var(--space-1); margin-inline-start: calc(-1 * var(--space-1)); padding: 0 var(--space-1); border: 0; border-radius: var(--radius-control); background: none; color: var(--fg-muted); cursor: pointer; }
+  .vt-caret:hover { background: var(--bg-hover); color: var(--fg-default); }
+  .vt-new { display: flex; align-items: center; padding-inline-start: var(--space-1); }
+  .vt-new .btn { color: var(--fg-muted); white-space: nowrap; }
+  .vt-menu { min-width: 14rem; }
+  .vt-menu form { margin: 0; }
+  .vt-menu-head { display: flex; align-items: center; gap: var(--space-1); margin: 0 0 var(--space-1); padding: var(--space-1) var(--space-4) var(--space-2); border-bottom: 1px solid var(--border-muted); }
+  .vt-group { margin: 0; padding: var(--space-1) var(--space-4) 0; }
+  .vt-menu :global(.vt-check) { margin-inline-start: auto; color: var(--fg-muted); }
+  .vt-layout { align-items: flex-start; }
+  .vt-layout > span { display: grid; text-align: start; }
+  .vt-layout-says { font-weight: normal; }
+  .vt-sep { height: 1px; margin: var(--space-1) 0; background: var(--border-muted); list-style: none; }
+  .vt-danger { color: var(--fg-danger); }
+  .vt-danger :global(.octicon) { color: var(--fg-danger) !important; }
+  .vt-form { width: min(20rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
+  .vt-form-body { display: grid; gap: var(--space-2); margin: 0; }
+  .vt-label { margin: 0; font-weight: var(--fw-semibold); }
+  .vt-note { margin: 0; }
+  .vt-acts { display: flex; justify-content: flex-end; }
+  @media (max-width: 719.98px) {
+    .vt-new-words { display: none; }
+    .vt-caret { min-width: 44px; }
+    .vt-strip { margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); }
+  }
+</style>

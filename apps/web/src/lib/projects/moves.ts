@@ -8,7 +8,12 @@
 // milestones, types and parents (`u:`, `l:`, `r:`, `m:`, `y:`, `p:`) come from the issue itself, so
 // no Project write sets them: a lane by one of those takes no drop from another lane.
 
-import type { FieldVal, ItemVal, ValueSet } from "@githost/repo/projects";
+import type {
+  FieldVal,
+  ItemVal,
+  ValueSet,
+  ViewLayout,
+} from "@githost/repo/projects";
 
 /** One field's value a form sets, by the Grid's key for it. */
 export interface KeySet {
@@ -159,10 +164,28 @@ export interface FieldForm {
   readonly name: string;
 }
 
-export type WriteForm = MoveForm | SetForm | AddForm | FieldForm;
+/**
+ * A view's own writes (GitHub's view tabs and view menu), each through the Project's views:
+ * `view-new` a view of a layout, named "View <n>" as GitHub names one; `view-save` the address's
+ * unsaved changes into this view; `view-copy` this view, with the address's changes, as a new one by
+ * `name` (Save as a new view, Duplicate); `view-rename`; `view-delete`.
+ */
+export type ViewForm =
+  | { readonly op: "view-new"; readonly layout: ViewLayout }
+  | { readonly op: "view-save" }
+  | { readonly op: "view-copy"; readonly name: string; readonly changes: boolean }
+  | { readonly op: "view-rename"; readonly name: string }
+  | { readonly op: "view-delete" };
+
+export type WriteForm = MoveForm | SetForm | AddForm | FieldForm | ViewForm;
+
+export const isViewForm = (f: WriteForm): f is ViewForm =>
+  f.op.startsWith("view-");
 
 /** The most values one form sets: a column and a lane, or a roadmap bar's two ends. */
 const MAX_VALUES = 8;
+/** The longest view name, the Project's own (projects.ts MAX_VIEW_NAME; this file imports types only). */
+const MAX_VIEW_NAME = 256;
 /** The longest field name a form gives. */
 const MAX_FIELD_NAME = 100;
 /** GitHub's longest draft title. */
@@ -194,6 +217,27 @@ function keySetsOf(
   return [...new Map(out.map((k) => [k.fieldId, k])).values()];
 }
 
+/** A view's write, as its form posts it. */
+function viewFormOf(
+  op: string,
+  get: (k: string) => string,
+): ViewForm | { readonly bad: string } {
+  if (op === "view-save" || op === "view-delete") return { op };
+  if (op === "view-new") {
+    const layout = get("layout");
+    return layout === "table" || layout === "board" || layout === "roadmap"
+      ? { op, layout }
+      : { bad: "a view's layout is a table, a board or a roadmap" };
+  }
+  const name = get("name").trim();
+  if (name === "") return { bad: "a view needs a name" };
+  if (name.length > MAX_VIEW_NAME)
+    return { bad: `a view's name is at most ${MAX_VIEW_NAME} characters` };
+  if (op === "view-rename") return { op, name };
+  if (op === "view-copy") return { op, name, changes: get("changes") === "1" };
+  return { bad: "the form names no write" };
+}
+
 /** A posted write, or a reason it can't be read (a form this page never draws). */
 export function writeFormOf(
   form: FormData,
@@ -209,6 +253,7 @@ export function writeFormOf(
   if (values === undefined)
     return { bad: "the form's values aren't ones this page sets" };
   const field = id(get("field"));
+  if (op.startsWith("view-")) return viewFormOf(op, get);
   if (op === "field") {
     const name = get("name").trim();
     if (name === "") return { bad: "a field needs a name" };
@@ -281,7 +326,13 @@ export interface UndoState {
   readonly values: readonly KeySet[];
 }
 
-export type OutcomeKind = "moved" | "set" | "added" | "conflict" | "refused";
+export type OutcomeKind =
+  | "moved"
+  | "set"
+  | "added"
+  | "view"
+  | "conflict"
+  | "refused";
 
 export interface Outcome {
   readonly kind: OutcomeKind;
@@ -302,6 +353,7 @@ const KINDS: readonly OutcomeKind[] = [
   "moved",
   "set",
   "added",
+  "view",
   "conflict",
   "refused",
 ];

@@ -11,13 +11,17 @@
 // - `op=add`: a draft by its title, then its column's and lane's values (a second PATCH, without
 //   `expect`: nobody else has seen it yet).
 // - `op=field`: a date field by its name, as a roadmap with none offers it.
+// - `op=view-*`: the view's own writes (viewWrite), through the Project's views (GitHub's
+//   createProjectV2View and updateProjectV2View): New view, Save, Save as a new view and Duplicate,
+//   Rename, Delete. Each lands on the view it made or kept, as saved, so a reload shows it.
 //
 // A 409 (someone changed the item since the page was drawn) changes nothing, and says what the item
 // is now; the redirect's page draws it as it is.
 //
 // Bounds, in subrequests, beside the shell's: the directory's number (1), then one write (1); for
 // `op=set` the fields and the write (2); for `op=add` the draft and its values (2); for `op=field`
-// the field (1). The page the redirect lands on is a request of its own.
+// the field (1); for a view's write at most 3 (the view, then a create and its settings, or a delete
+// and the views left). The page the redirect lands on is a request of its own.
 
 import { HttpError } from "@githost/lib/http-error";
 import * as ProjectsClient from "@githost/repo/projects-client";
@@ -40,6 +44,7 @@ import {
   keyOn,
   OUTCOME_KEY,
   outcomeParam,
+  isViewForm,
   valueOfKey,
   writeFormOf,
   type AddForm,
@@ -48,7 +53,10 @@ import {
   type MoveForm,
   type Outcome,
   type SetForm,
+  type ViewForm,
 } from "./moves";
+import type { ViewCreate, ViewLayout, ViewPatch, ViewVal } from "@githost/repo/projects";
+import type { ViewHref } from "./view-href";
 
 /** A form's values as the PATCH sets them; a reason for one no Project write sets. */
 function valueSets(
@@ -375,6 +383,157 @@ function refusedBy(e: HttpError): Outcome {
   return refused(`Nothing changed: ${e.message.replace(/\.$/, "")}.`);
 }
 
+const PATCH_NONE: ViewPatch = {
+  name: null,
+  layout: null,
+  filter: null,
+  visibleFields: null,
+  sortBy: null,
+  groupBy: null,
+  verticalGroupBy: null,
+  sliceBy: null,
+  fieldSums: null,
+  roadmap: null,
+  columns: null,
+};
+
+/** The address's unsaved changes as a PATCH of the saved view `v` (Save). */
+function changesOf(href: ViewHref, v: ViewVal): ViewPatch {
+  const o = href.overrides;
+  const layout = o.layout ?? null;
+  const roadmapChanged =
+    o.zoom !== undefined ||
+    o.startField !== undefined ||
+    o.targetField !== undefined ||
+    o.markers !== undefined;
+  return {
+    ...PATCH_NONE,
+    layout,
+    // "" clears a filter; an address without one leaves it.
+    filter: o.filter ?? null,
+    sortBy: o.sortBy ?? null,
+    groupBy: o.groupBy ?? null,
+    verticalGroupBy:
+      o.verticalGroupBy !== undefined && o.verticalGroupBy.length > 0
+        ? o.verticalGroupBy
+        : null,
+    roadmap: roadmapChanged
+      ? {
+          zoom: o.zoom ?? v.roadmap.zoom,
+          startField: o.startField ?? v.roadmap.startField,
+          targetField: o.targetField ?? v.roadmap.targetField,
+          markers: o.markers ?? v.roadmap.markers,
+        }
+      : null,
+  };
+}
+
+/** A new view like `v`, with the address's changes if `changes`: what POST /views takes. */
+function copyOf(
+  v: ViewVal,
+  name: string,
+  href: ViewHref | undefined,
+): { readonly create: ViewCreate; readonly rest: ViewPatch } {
+  const p = href === undefined ? PATCH_NONE : changesOf(href, v);
+  const layout: ViewLayout = p.layout ?? v.layout;
+  const filter = p.filter === null ? v.filter : p.filter === "" ? null : p.filter;
+  return {
+    create: {
+      name,
+      layout,
+      filter,
+      // A roadmap shows no fields (GitHub refuses them for one); a table or board made from a
+      // roadmap gets its layout's own.
+      visibleFields:
+        layout === "roadmap" || v.layout === "roadmap" ? null : v.visibleFields,
+      sortBy: p.sortBy ?? v.sortBy,
+      groupBy: p.groupBy ?? v.groupBy,
+      verticalGroupBy: p.verticalGroupBy ?? v.verticalGroupBy,
+    },
+    // What POST /views doesn't take: githost's own settings, then a roadmap's.
+    rest: {
+      ...PATCH_NONE,
+      sliceBy: v.sliceBy === null ? null : { field: v.sliceBy },
+      fieldSums: v.fieldSums,
+      roadmap: p.roadmap ?? v.roadmap,
+      columns: v.columns,
+    },
+  };
+}
+
+/** A view's write, made: where it lands (a view's path), and what it says there. */
+async function viewWrite(
+  s: Services,
+  projectId: number,
+  projectPath: string,
+  n: number,
+  href: ViewHref,
+  form: ViewForm,
+): Promise<{ readonly to: string; readonly outcome: Outcome }> {
+  const at = (number: number): string => projectPath + "/views/" + String(number);
+  const said = (to: string, words: string) => ({
+    to,
+    outcome: { kind: "view" as const, item: undefined, said: words, undo: undefined },
+  });
+  if (form.op === "view-new") {
+    const { views } = await onProject(s, "project views", (a) =>
+      ProjectsClient.views(a, projectId),
+    );
+    // GitHub's name for a new view: "View <n>", n one past the views there are.
+    const name = "View " + String(views.length + 1);
+    const { view } = await onProject(s, "project view create", (a) =>
+      ProjectsClient.createView(a, projectId, {
+        name,
+        layout: form.layout,
+        filter: null,
+        visibleFields: null,
+        sortBy: [],
+        groupBy: [],
+        verticalGroupBy: [],
+      }),
+    );
+    return said(at(view.number), `Made “${view.name}”. Rename it from its tab’s menu.`);
+  }
+  if (form.op === "view-rename") {
+    const { view } = await onProject(s, "project view rename", (a) =>
+      ProjectsClient.patchView(a, projectId, n, { ...PATCH_NONE, name: form.name }),
+    );
+    return said(href.with({}), `Renamed the view “${view.name}”.`);
+  }
+  if (form.op === "view-delete") {
+    const { view } = await onProject(s, "project view delete", (a) =>
+      ProjectsClient.deleteView(a, projectId, n),
+    );
+    const { views } = await onProject(s, "project views", (a) =>
+      ProjectsClient.views(a, projectId),
+    );
+    const first = [...views].sort((a, b) => a.position - b.position)[0];
+    return said(
+      first === undefined ? projectPath : at(first.number),
+      `Deleted the view “${view.name}”. Its items are as they were.`,
+    );
+  }
+  const { view: v } = await onProject(s, "project view", (a) =>
+    ProjectsClient.view(a, projectId, n),
+  );
+  if (form.op === "view-save") {
+    const { view } = await onProject(s, "project view save", (a) =>
+      ProjectsClient.patchView(a, projectId, n, changesOf(href, v)),
+    );
+    return said(href.saved(), `Saved your changes to “${view.name}”.`);
+  }
+  const copy = copyOf(v, form.name, form.changes ? href : undefined);
+  const { view: made } = await onProject(s, "project view create", (a) =>
+    ProjectsClient.createView(a, projectId, copy.create),
+  );
+  await onProject(s, "project view settings", (a) =>
+    ProjectsClient.patchView(a, projectId, made.number, copy.rest),
+  );
+  const at0 = href.overrides.at;
+  const to = at(made.number) + (at0 === undefined ? "" : "?at=" + at0);
+  return said(to, `Made “${made.name}”${form.changes ? ", with your changes" : `, a copy of “${v.name}”`}.`);
+}
+
 /**
  * A view's write, made: where to send the person next (the view, its outcome in the address);
  * undefined when the route names no Project (or one the viewer can't see).
@@ -390,6 +549,24 @@ export async function projectWrite(
   const form = writeFormOf(
     await request.formData().catch(() => new FormData()),
   );
+  const href = viewHref(url);
+  const viewNumber = /\/views\/([1-9]\d{0,9})$/.exec(href.base)?.[1];
+  if (!("bad" in form) && isViewForm(form) && viewNumber !== undefined) {
+    const projectPath = href.base.replace(/\/views\/[^/]+$/, "");
+    let landed: { readonly to: string; readonly outcome: Outcome };
+    try {
+      landed = await viewWrite(s, found.id, projectPath, Number(viewNumber), href, form);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      landed = {
+        to: href.with({}),
+        outcome: e.status === 403 || e.status === 401
+          ? refused("You can't change this Project's views.")
+          : refused(`Nothing changed: ${e.message.replace(/\.$/, "")}.`),
+      };
+    }
+    return withOutcome(landed.to, landed.outcome);
+  }
   let outcome: Outcome;
   try {
     outcome =
@@ -401,16 +578,22 @@ export async function projectWrite(
             ? await set(s, found.id, form)
             : form.op === "field"
               ? await newField(s, found.id, form)
-              : await add(s, found.id, form);
+              : form.op === "add"
+                ? await add(s, found.id, form)
+                : refused("Nothing changed: the form names no view.");
   } catch (e) {
     if (!(e instanceof HttpError) || e.status >= 500) throw e;
     outcome = refusedBy(e);
   }
   // Back to the view as it was asked for, its overrides kept (a cell's Load more isn't: the board
   // is drawn again from its first pages).
-  const back = viewHref(url).with({});
+  return withOutcome(href.with({}), outcome);
+}
+
+/** `to`, with the outcome in its address for the page to say. */
+function withOutcome(to: string, outcome: Outcome): string {
   const q = new URLSearchParams({
     [OUTCOME_KEY]: outcomeParam(outcome),
   }).toString();
-  return back + (back.includes("?") ? "&" : "?") + q;
+  return to + (to.includes("?") ? "&" : "?") + q;
 }
