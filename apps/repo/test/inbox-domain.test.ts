@@ -182,8 +182,18 @@ const freshFake = (): Fake => ({
 
 let fake: Fake = freshFake();
 
+/**
+ * The tests' clock: fixed at a day past the wall clock when the file loads, and moved only by
+ * `fake.skew`. On the wall clock, every alarm the Inbox set was due at once, and workerd ran it
+ * beside the drain a test was running itself: on a loaded machine the two raced, and a test saw a
+ * queue half drained (program#393, plat-d1's merge queue). A day ahead, every alarm falls after
+ * the run, so only a test's own drains (runQueue) run, and what's due never depends on the machine.
+ */
+const CLOCK = Date.now() + 86_400_000;
+const now = (): number => CLOCK + fake.skew;
+
 const ports: Ctx.Ports = {
-  now: () => Date.now() + fake.skew,
+  now,
   push: {
     async send(address, push) {
       fake.calls.push("push");
@@ -306,13 +316,33 @@ async function forwardAccess(name: string): Promise<Inbox.DomainAccess> {
 }
 
 const inboxName = (as: Account): string => "i" + String(A[as]);
-const stubOf = (name: string): DurableObjectStub =>
-  env.InboxDomain.getByName(name);
+/**
+ * An Inbox's stub whose every request first gives the object the test's ports. workerd evicts an
+ * object that's been idle a while (one holding only a hibernating socket, for one), and the one it
+ * starts in its place has the real ports: the wall clock, real pushes and wakes. Alone, a test rarely
+ * waited that long; with four suites on one machine it did, and a delivery settled on the wall clock
+ * while the test moved the fake one (plat-d1's merge queue, program#393).
+ */
+const stubOf = (name: string): DurableObjectStub => {
+  const stub = env.InboxDomain.getByName(name);
+  return new Proxy(stub, {
+    get(target, key, receiver) {
+      if (key !== "fetch") return Reflect.get(target, key, receiver);
+      return async (...args: Parameters<DurableObjectStub["fetch"]>) => {
+        await withFakes(name);
+        return target.fetch(...args);
+      };
+    },
+  });
+};
 
 async function withFakes(name: string): Promise<void> {
-  await runInDurableObject(stubOf(name), (d: InboxDomain) => {
-    d.ports = ports;
-  });
+  await runInDurableObject(
+    env.InboxDomain.getByName(name),
+    (d: InboxDomain) => {
+      d.ports = ports;
+    },
+  );
 }
 
 async function call(
@@ -432,7 +462,13 @@ async function tokenGet(
 /** Run the actor queue as the alarm would, until nothing is due now. */
 async function runQueue(name: string): Promise<void> {
   for (let i = 0; i < 6; i++)
-    await runInDurableObject(stubOf(name), (d: InboxDomain) => d.alarm());
+    await runInDurableObject(
+      env.InboxDomain.getByName(name),
+      (d: InboxDomain) => {
+        d.ports = ports;
+        return d.alarm();
+      },
+    );
 }
 
 /** Move the clock past every settle window, then run the queue. */
@@ -1651,10 +1687,7 @@ describe("threads: settling, counts and reads", () => {
       (await threadsOf(name, "stranger", "?all=true")).threads,
     ).toHaveLength(2);
     fake.skew += RetentionOps.KEEP_MS + 3_600_000;
-    await deliver(
-      name,
-      delivery(3, { event: "new-3", at: Date.now() + fake.skew }),
-    );
+    await deliver(name, delivery(3, { event: "new-3", at: now() }));
     await settle(name);
     const left = (await threadsOf(name, "stranger", "?all=true")).threads;
     expect(left.map((t) => t.subject.title)).toEqual(["Issue 3"]);
@@ -2253,10 +2286,10 @@ describe("involved: what a delivery's item makes searchable", () => {
 
   it("keeps what an item is called and not its text, and forgets it after 152 days", async () => {
     const name = inboxName("person");
-    const now = Date.now();
+    const start = CLOCK;
     // A sender from before this sends the text too: it isn't kept.
     const long = {
-      ...involved("Long report", now),
+      ...involved("Long report", start),
       key: "8",
       body: "the zeppelin's password",
     };
@@ -2271,8 +2304,8 @@ describe("involved: what a delivery's item makes searchable", () => {
       name,
       delivery(7, {
         event: "inv-new",
-        at: now + fake.skew,
-        involved: involved("Fresh", now + fake.skew),
+        at: start + fake.skew,
+        involved: involved("Fresh", start + fake.skew),
       }),
     );
     await settle(name);
@@ -2368,7 +2401,7 @@ describe("mutes", () => {
       as("stranger"),
       {
         label: "Issue 1",
-        until: Date.now() + fake.skew + 60 * 60_000,
+        until: now() + 60 * 60_000,
       },
     );
     // The thread's subject, so a list names it ("Issue #1") without reading the thread.
@@ -2506,7 +2539,7 @@ describe("push: devices, the allowlist, quiet hours", () => {
 
   it("holds a push in quiet hours, and sends it when they end", async () => {
     const name = await fresh("stranger");
-    const start = Date.now() + fake.skew + 10 * 60_000;
+    const start = now() + 10 * 60_000;
     const minute = Math.floor((start % 86_400_000) / 60_000);
     await (await put(name, "loud", "https://push.example.test/loud")).text();
     await (
@@ -2657,13 +2690,22 @@ function takenOf(d: unknown): Inbox.Taken | null {
 const isThread = (v: unknown): v is Inbox.Thread =>
   typeof v === "object" && v !== null && "threadId" in v && "subject" in v;
 
+/**
+ * Wait for what a socket carries: a frame arrives on its own, after the drain that sent it. It
+ * waits only as long as that takes, up to UNTIL_MS: a second was enough alone and not with four
+ * suites at once on one machine (plat-d1's merge queue), so the bound is for a machine that's busy.
+ */
 async function until(check: () => boolean | Promise<boolean>): Promise<void> {
-  for (let i = 0; i < 100; i++) {
+  const by = Date.now() + UNTIL_MS;
+  while (Date.now() < by) {
     if (await check()) return;
     await new Promise((r) => setTimeout(r, 10));
   }
+  if (await check()) return;
   throw new Error("timed out");
 }
+
+const UNTIL_MS = 15_000;
 
 const openSockets = (name: string): Promise<number> =>
   runInDurableObject(
