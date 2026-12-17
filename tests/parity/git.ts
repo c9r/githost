@@ -3022,7 +3022,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:272",
     check:
       "a session token goes only to the runner the session is on, for a Bot whose session hasn't ended; a revoked agent gets one only for its stopping session, in the last hour.",
-    system: "apps/auth/src/session/session-ops.ts:2861",
+    system: "apps/auth/src/session/session-ops.ts:2857",
     anchor:
       "* GET /session/token?session=: a token for the session, for the runner that holds it (its runner",
     status: "same",
@@ -3168,7 +3168,7 @@ const CI: readonly Row[] = [
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, an",
     status: "different",
-    how: "[G-ci-97] SYSTEM also refuses fine-grained tokens. And one more may: an agent of the agent's organization, outside its chain, with agents: write, while this agent's grant lies within its own (DeputyOps; product-head's decision, agent-admin-1). It never starts one above it or wider than itself.",
+    how: "[G-ci-97] SYSTEM also refuses fine-grained tokens. And one more may: an agent of the agent's owner, outside its chain, with agents: write (DeputyOps; product-head's decision, agent-admin-1, widened by githost#105: whatever its own grant holds). It never starts one above it.",
     owner: "plat-md",
   },
   {
