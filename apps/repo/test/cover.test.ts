@@ -14,6 +14,7 @@ import {
   JOB_LOST,
   type JobRequest,
   type PackJobReport,
+  type TailRequest,
 } from "@githost/engine/contract";
 import type { Principal } from "@githost/lib/claims";
 import type { EnginePort } from "../src/packs/engine-port.ts";
@@ -23,6 +24,7 @@ import * as CoverOps from "../src/packs/cover-ops.ts";
 import * as CoverSql from "../src/packs/cover-sql.ts";
 import * as JobsOps from "../src/packs/jobs-ops.ts";
 import type { FetchHead } from "../src/packs/packs.ts";
+import { HttpError } from "@githost/lib/http-error";
 import type { CoverFollow } from "../src/git/git.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
@@ -586,6 +588,55 @@ describe("a clone's cover", () => {
     });
   });
 
+  it("streams base and rest with a tail the engine builds beyond them when the packs since don't stream, from the packs its own build would read", async () => {
+    await messy(977, []);
+    const { base, rest } = await baseAndRest(977);
+    // A push since with no cut (its duplicates counted, say): it can't stream beside the rest.
+    const since = pack(977, 3, null, 1);
+    await inRepo(977, (c) => {
+      c.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+        NEXT,
+      );
+      listPack(c.sql, since, 2);
+    });
+    const got = await (
+      await fetchPlan(977, cloneHead(977, [NEXT, BASE]), false)
+    ).json<{
+      concat: { packs: string[]; objects: number; scope: { keys: string[] } };
+      bytes: number;
+      tail: {
+        request: {
+          wants: string[];
+          haves: string[];
+          exclude: string[];
+          scope: { keys: string[] };
+        };
+        fallback: { engine: { scope: { keys: string[] } } };
+      };
+    }>();
+    // The covers alone; the tail brings what the push since did.
+    expect(got.concat).toMatchObject({
+      packs: [base.key, rest.key],
+      objects: 25,
+    });
+    expect(got.bytes).toBe(12 + (2000 - 32) + (150 - 32) + 20);
+    const heads = await inRepo(977, (c) =>
+      CoverSql.selectCoverHeads(c.sql, rest.id),
+    );
+    expect(got.tail.request.wants).toEqual([NEXT, BASE]);
+    expect([...got.tail.request.haves].sort()).toEqual(
+      [...new Set([...heads, base.tip ?? ""])].sort(),
+    );
+    expect(got.tail.request.exclude).toEqual([base.key, rest.key]);
+    // Read from the packs the engine's own build of this clone would read, and those alone.
+    expect(got.tail.request.scope.keys).toEqual(
+      got.tail.fallback.engine.scope.keys,
+    );
+    expect(got.tail.request.scope.keys).toContain(since.key);
+    expect(got.tail.request.scope.keys).not.toContain(base.key);
+  });
+
   it("drops the base once its own ref moves away, and the rest beside it, and asks for another base", async () => {
     await messy(956, []);
     const { base, rest } = await baseAndRest(956);
@@ -1035,7 +1086,7 @@ describe("a clone's cover", () => {
     });
   });
 
-  it("substitutes a merge in every cover built from all of it, and drops a rest built from only part", async () => {
+  it("substitutes a merge in every cover built from all of it, and keeps a rest built from only part, built from the merge's output", async () => {
     const started: JobRequest[] = [];
     await messy(983, started);
     await baseAndRest(983);
@@ -1091,7 +1142,9 @@ describe("a clone's cover", () => {
         expect(packs).toContain(pack(983, 5, null).key);
         expect(packs.some((k) => merge.includes(k))).toBe(false);
       }
-      // A merge spanning the ready rest's packs and those listed after it: only that rest drops.
+      // A merge spanning the ready rest's packs and those listed after it: both rests stay, each
+      // built from the output now. What it holds past the ready one is never a pack since beside it,
+      // so a clone of it takes a tail for that (restCovered).
       const spanning = [
         output,
         pack(983, 13, null).key,
@@ -1100,12 +1153,12 @@ describe("a clone's cover", () => {
       c.storage.transactionSync(() =>
         CoverOps.replaced(c.sql, spanning, ["r983/spanned.pack"], Date.now()),
       );
-      expect(CoverSql.selectCoverByJob(c.sql, ready.jobId)?.state).toBe(
-        "dropped",
-      );
-      expect(CoverSql.selectCoverByJob(c.sql, building.jobId)?.packs).toContain(
-        "r983/spanned.pack",
-      );
+      for (const jobId of [ready.jobId, building.jobId]) {
+        const cover = CoverSql.selectCoverByJob(c.sql, jobId);
+        expect(cover?.state).not.toBe("dropped");
+        expect(cover?.packs).toContain("r983/spanned.pack");
+        expect(cover?.packs.some((k) => spanning.includes(k))).toBe(false);
+      }
     });
   });
 
@@ -1436,6 +1489,7 @@ function concatOnly(concats: ConcatRequest[]): EnginePort {
     domain: {
       receivePack: no,
       uploadPack: no,
+      tail: no,
       follow: no,
       code: no,
       importPack: no,
@@ -1491,8 +1545,12 @@ function answerReader(res: Response): {
 }
 
 /** git's POST /git/fetch to RepoService, for a full clone of `repoId`. */
-async function relayed(repoId: number, engine: EnginePort): Promise<Response> {
-  const { body } = frame(cloneHead(repoId), streamOf("the client's request"));
+async function relayed(
+  repoId: number,
+  engine: EnginePort,
+  head = cloneHead(repoId),
+): Promise<Response> {
+  const { body } = frame(head, streamOf("the client's request"));
   return handleRepoService(
     new Request("https://repo/git/fetch", {
       method: "POST",
@@ -1719,6 +1777,7 @@ describe("a cover built for a tip that has since moved", () => {
           `b${String(i)}`.padEnd(40, "0"),
         ),
       );
+      // Never streamed beside the cover: the engine's tail beyond it brings what each holds.
       for (const p of since) {
         const want = p.cut?.heads[0] ?? "";
         expect(
@@ -1728,7 +1787,7 @@ describe("a cover built for a tip that has since moved", () => {
             [MAIN, want],
             Date.now(),
           ),
-        ).toBeUndefined();
+        ).toMatchObject({ since: [], tail: { exclude: [base.key, rest.key] } });
       }
       // Not served, but kept: the cover is still what serves main.
       expect(
@@ -1949,6 +2008,84 @@ describe("a whole cover re-headed from the stored packs", () => {
       );
       expect(CoverSql.selectCoverByJob(c.sql, w.jobId)?.state).toBe("dropped");
     });
+  });
+});
+
+describe("RepoService, a clone whose cover the packs since don't stream from", () => {
+  it("streams the cover with the engine's tail spliced after it, and the engine's build of the clone when the tail is refused", async () => {
+    await messy(978, []);
+    const { base, rest } = await baseAndRest(978);
+    await inRepo(978, (c) => {
+      c.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+        NEXT,
+      );
+      listPack(c.sql, pack(978, 3, null, 1), 2);
+    });
+    const concats: ConcatRequest[] = [];
+    const tails: (Uint8Array | undefined)[] = [];
+    const asked: TailRequest[] = [];
+    const uploads: unknown[] = [];
+    let refuse = false;
+    const TAIL = new Uint8Array(40);
+    const engine: EnginePort = {
+      ...concatOnly(concats),
+      domain: {
+        ...concatOnly(concats).domain,
+        tail: (_, req) => {
+          asked.push(req);
+          return refuse
+            ? Promise.reject(
+                new HttpError({
+                  status: 413,
+                  type: "tail-too-large",
+                  message: "the tail is past 32 MiB",
+                }),
+              )
+            : Promise.resolve(TAIL);
+        },
+        uploadPack: (_, head) => {
+          uploads.push(head);
+          return Promise.resolve({
+            kind: "stream",
+            lines: new TextEncoder().encode("000dpackfile\n"),
+            pack: streamOf("PACK the engine's"),
+            sideband: 2,
+            forgotten: [],
+          });
+        },
+      },
+      service: {
+        concat: (_, req, tail) => {
+          concats.push(req);
+          tails.push(tail);
+          return Promise.resolve(streamOf("PACK the cover and its tail"));
+        },
+      },
+    };
+    const head = cloneHead(978, [NEXT, BASE]);
+    const answer = answerReader(await relayed(978, engine, head));
+    expect(await answer.line()).toEqual({ stream: NEGOTIATED });
+    // The length grows by the tail's entries: 40 bytes less its header and trailer.
+    expect(await answer.line()).toEqual({
+      pack: true,
+      bytes: 12 + (2000 - 32) + (150 - 32) + 20 + (40 - 32),
+    });
+    expect(await answer.rest()).toBe("PACK the cover and its tail");
+    expect(concats.map((c) => c.packs)).toEqual([[base.key, rest.key]]);
+    expect(tails).toEqual([TAIL]);
+    expect(asked.map((a) => a.exclude)).toEqual([[base.key, rest.key]]);
+    expect(uploads).toEqual([]);
+
+    // Refused (too large, the engine busy or failing): nothing of the pack has gone, so the
+    // engine's build of the clone goes instead, under the negotiation already sent.
+    refuse = true;
+    const refused = answerReader(await relayed(978, engine, head));
+    expect(await refused.line()).toEqual({ stream: NEGOTIATED });
+    expect(await refused.line()).toEqual({ pack: true });
+    expect(await refused.rest()).toBe("PACK the engine's");
+    expect(uploads).toHaveLength(1);
+    expect(concats).toHaveLength(1);
   });
 });
 

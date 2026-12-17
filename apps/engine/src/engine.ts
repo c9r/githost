@@ -1924,6 +1924,14 @@ export const MAX_CONCAT = 8;
 export const MAX_CONCAT_GETS = 2 * 20 + MAX_CONCAT;
 
 /**
+ * Most bytes a clone's tail may be (POST /tail, the engine's tail.rs MAX_TAIL_BYTES): what its
+ * wants reach beyond the cover it streams, built by the engine and spliced after the cover by
+ * POST /packs/concat. Held whole in memory by RepoService and EngineService, well under a Worker's
+ * 128 MB beside the concat's 1 MiB slices; past it the clone is built by the engine instead.
+ */
+export const MAX_TAIL_BYTES = 32 * 2 ** 20;
+
+/**
  * Most bytes one POST /packs/concat carries; repo's stream plans send a larger fetch to the
  * engine (packs/plan.ts). A concat is one invocation of EngineService, of RepoService that pipes
  * it, and of git that frames it, so its CPU grows with its bytes in each, and past a Worker's CPU
@@ -2015,6 +2023,20 @@ export interface ConcatRequest extends Granted {
    */
   packs: (string | PartedPack)[];
   objects: number;
+}
+
+/**
+ * POST /tail (EngineDomain, forwarded to the Container's tail.rs): what `wants` reach beyond a
+ * cover's `haves`, less every object the covers `exclude` names hold (their stored indexes), as a
+ * whole pack of at most MAX_TAIL_BYTES: 413 `tail-too-large` past it. Built from the grant's packs,
+ * which RepoDomain chooses as an ordinary fetch's for the reader, never wider.
+ */
+export interface TailRequest extends Granted {
+  wants: string[];
+  /** The cover's heads, and its base's tip. */
+  haves: string[];
+  /** The covers it streams, base first: 1 or 2 keys under the grant's repository. */
+  exclude: string[];
 }
 
 /**
@@ -2268,6 +2290,8 @@ export interface EngineDomainClient {
     head: UploadPackHead,
     request: ReadableStream<Uint8Array>,
   ): Promise<UploadPackResult & Forgotten>;
+  /** POST /tail: a clone's tail, whole, at most MAX_TAIL_BYTES; an HttpError when the engine refused it. */
+  tail(access: DomainAccess, req: TailRequest): Promise<Uint8Array>;
   /**
    * POST /flight/follow: the flight's events as NDJSON (FlightEvent), under the same grant as the
    * upload-pack that answered it; "unknown" when the engine has no such flight (404).
@@ -2298,10 +2322,14 @@ export interface EngineDomainClient {
 
 /** EngineService. */
 export interface EngineServiceClient {
-  /** POST /packs/concat: the pack stream. */
+  /**
+   * POST /packs/concat: the pack stream; with `tail` (a whole pack from POST /tail), its entries
+   * after the packs', counted in the header: `tailBytes` longer than concatBytes says.
+   */
   concat(
     access: ServiceAccess,
     req: ConcatRequest,
+    tail?: Uint8Array,
   ): Promise<ReadableStream<Uint8Array>>;
   deleteKeys(
     access: ServiceAccess,
@@ -2365,4 +2393,9 @@ export function jobLost(error: string): boolean {
  */
 export function concatBytes(sizes: readonly number[]): number {
   return 12 + sizes.reduce((n, b) => n + b - 32, 0) + 20;
+}
+
+/** What a tail of `bytes` (a whole pack) adds to a concat's length: its entries. */
+export function tailBytes(bytes: number): number {
+  return bytes - 32;
 }

@@ -9,7 +9,12 @@
 import type { R2Bucket } from "@cloudflare/workers-types";
 import type { IssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import type { ListPage, PartedPack, Purpose } from "./engine.ts";
+import {
+  type ListPage,
+  MAX_TAIL_BYTES,
+  type PartedPack,
+  type Purpose,
+} from "./engine.ts";
 import { readFramed } from "./engine-domain.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { storeLog } from "./logs.ts";
@@ -27,7 +32,7 @@ import { MAX_CONCAT, MAX_CONCAT_GETS } from "./routes.ts";
 import { splitAt } from "./split-stream.ts";
 
 /** Most packs a streamed clone concatenates (the route table's, src/routes.ts). */
-export { MAX_CONCAT, concatenated };
+export { MAX_CONCAT, concatenated, tailOf };
 /** Most keys one delete takes (R2's own limit for a batched delete). */
 export const MAX_DELETE = 1000;
 
@@ -83,6 +88,85 @@ export async function packsRoute(
   }
 }
 
+/**
+ * POST /packs/concat, framed (its head the request, then a tail's bytes): the grant's packs, then
+ * the tail's entries, under one header and trailer. The tail is checked whole first (tailOf).
+ */
+export async function concatTailRoute(
+  body: ReadableStream<Uint8Array>,
+  ctx: { packs: R2Bucket; keys: IssuerKeys },
+): Promise<Response> {
+  const { head, rest } = await readFramed(body);
+  const v = await verifyGranted(head, ctx.keys, PURPOSES.concat ?? []);
+  const field = (name: string): unknown =>
+    typeof head === "object" && head !== null
+      ? Reflect.get(head, name)
+      : undefined;
+  const tail = await tailOf(await readAll(rest, MAX_TAIL_BYTES));
+  return concat(ctx.packs, v, field("packs"), field("objects"), tail);
+}
+
+/** At most `max` bytes of `body`, whole; a 413 past them. */
+async function readAll(
+  body: ReadableStream<Uint8Array>,
+  max: number,
+): Promise<Uint8Array> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) {
+      await reader.cancel().catch(() => undefined);
+      throw new HttpError({
+        status: 413,
+        type: "tail-too-large",
+        message: `A tail is at most ${String(max)} bytes`,
+      });
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
+/** A tail's entries and their count, once its header and trailer say it's one whole pack. */
+interface Tail {
+  readonly entries: Uint8Array;
+  readonly objects: number;
+}
+
+/**
+ * `pack` checked as one whole version 2 pack, its trailer the SHA-1 of what precedes it: its
+ * entries and count, spliced after the packs. Its entries aren't parsed: the engine wrote them
+ * (tail.rs), and git's index-pack checks each as it reads the whole.
+ */
+async function tailOf(pack: Uint8Array): Promise<Tail> {
+  const view = new DataView(pack.buffer, pack.byteOffset, pack.byteLength);
+  if (
+    pack.byteLength < 32 ||
+    view.getUint32(0) !== 0x5041434b ||
+    view.getUint32(4) !== 2
+  )
+    throw bad("The tail isn't a version 2 pack");
+  const body = pack.subarray(0, pack.byteLength - 20);
+  const sum = new Uint8Array(await crypto.subtle.digest("SHA-1", body));
+  const trailer = pack.subarray(pack.byteLength - 20);
+  if (!sum.every((b, i) => b === trailer[i]))
+    throw bad("The tail's trailer isn't its checksum");
+  return {
+    entries: pack.subarray(12, pack.byteLength - 20),
+    objects: view.getUint32(8),
+  };
+}
+
 const isStrings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((s) => typeof s === "string");
 
@@ -120,6 +204,7 @@ function concat(
   v: Verified,
   keys: unknown,
   objects: unknown,
+  tail?: Tail,
 ): Response {
   if (
     !Array.isArray(keys) ||
@@ -141,7 +226,7 @@ function concat(
     typeof objects !== "number" ||
     !Number.isSafeInteger(objects) ||
     objects < 0 ||
-    objects >= 2 ** 32
+    objects + (tail?.objects ?? 0) >= 2 ** 32
   )
     throw bad("objects isn't a pack's object count");
   const live = new Set(v.scope.keys);
@@ -151,7 +236,7 @@ function concat(
     if (!live.has(k) || !read.has(prefixOf(k)))
       throw outside(`${k} isn't one of the grant's packs`);
   }
-  return new Response(concatenated(packs, entries, objects), {
+  return new Response(concatenated(packs, entries, objects, tail), {
     headers: { "content-type": "application/x-git-packfile" },
   });
 }
@@ -167,10 +252,12 @@ function concatenated(
   packs: R2Bucket,
   keys: readonly (string | PartedPack)[],
   objects: number,
+  tail?: Tail,
 ): ReadableStream<Uint8Array> {
   const hash = new crypto.DigestStream("SHA-1");
   const hashing = hash.getWriter();
-  const header = packHeader(objects);
+  const header = packHeader(objects + (tail?.objects ?? 0));
+  let tailed = tail === undefined || tail.entries.byteLength === 0;
   let i = 0;
   let cur: ReadableStreamDefaultReader<Uint8Array> | undefined;
   return new ReadableStream<Uint8Array>(
@@ -183,6 +270,13 @@ function concatenated(
         for (;;) {
           if (cur === undefined) {
             const key = keys[i++];
+            if (key === undefined && !tailed && tail !== undefined) {
+              // The tail's entries, after every pack's: one piece, held already.
+              tailed = true;
+              await hashing.write(tail.entries);
+              c.enqueue(tail.entries);
+              return;
+            }
             if (key === undefined) {
               await hashing.close();
               c.enqueue(new Uint8Array(await hash.digest));
