@@ -251,7 +251,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
                         ) : (
                           <>
                             <a href={url} role={url === undefined ? "button" : undefined} tabindex="0"
-                              class:list={["rm-bar", stateClass(r), { "rm-one": b.has !== "both", "rm-cut-s": b.clipStart, "rm-cut-e": b.clipEnd, "rm-outside": !inside(r, b), "rm-landed": landed === r.itemId }]}
+                              class:list={["rm-bar", stateClass(r), { "rm-one": b.has !== "both", "rm-day": b.s === b.e, "rm-cut-s": b.clipStart, "rm-cut-e": b.clipEnd, "rm-outside": !inside(r, b), "rm-landed": landed === r.itemId }]}
                               style={`--s:${b.left / w.px};--n:${b.width / w.px}`}
                               aria-label={words(row)} data-bar data-item={r.itemId} data-has={b.has} data-s={b.s - w.start} data-e={b.e - w.start} data-title={r.title} data-edit={edit && b.has === "both" && r.start !== null && "date" in r.start && r.target !== null && "date" in r.target ? "" : undefined} data-pop={pop(r)}>
                               {inside(r, b) && <span class="rm-bar-t"><TitleText text={r.title} /></span>}
@@ -428,7 +428,8 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-s-done { color: var(--fg-done); }
   .rm-s-merged { color: var(--fg-done); }
   .rm-s-muted, .rm-s-draft { color: var(--fg-muted); }
-  .rm-track { position: relative; min-width: 0; }
+  /* A flex row, so an off-window chip can stick to either edge of the visible timeline. */
+  .rm-track { position: relative; min-width: 0; display: flex; align-items: flex-start; }
 
   /* Group heads: name and count, then the group's span. */
   .rm-foldbtn { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-inline-start: -4px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: inherit; cursor: pointer; }
@@ -453,8 +454,9 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-bar[data-edit] { cursor: grab; }
   .rm-bar:hover { border-color: var(--fg-muted); text-decoration: none; }
   .rm-bar:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 1px; }
-  /* One date: a single day, drawn as a short round-ended mark. */
+  /* One date: round-ended; a single day is a small filled mark, its title beside it. */
   .rm-bar.rm-one { border-radius: var(--radius-full); }
+  .rm-bar.rm-day { top: 11px; height: 14px; padding: 0; border-radius: var(--radius-full); background: color-mix(in srgb, var(--fg-muted) 35%, var(--bg-canvas)); box-shadow: none; }
   /* The title stays in view when the bar starts under the titles' column (clip, not hidden, so it can stick). */
   .rm-bar-t { position: sticky; left: calc(var(--title) + 8px); min-width: 0; max-width: var(--vis, none); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); }
   .rm-who { margin-inline-start: auto; display: inline-flex; flex: none; position: relative; }
@@ -476,10 +478,12 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-off { position: absolute; top: 9px; display: inline-flex; align-items: center; gap: 2px; max-width: 18rem; padding: 0 6px 0 2px; height: 20px; border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-xs); color: var(--fg-default); white-space: nowrap; text-decoration: none; }
   .rm-off-t { overflow: hidden; text-overflow: ellipsis; }
   .rm-off-before { position: sticky; left: calc(var(--title) + 4px); }
-  .rm-off-after { right: 4px; padding: 0 2px 0 6px; }
+  /* Sticky from the track's start to the scrollport's right edge, then back by its own width: a sticky box's
+     margin can't leave the track, so pushing it to the end with a margin would pin it there. */
+  .rm-off-after { position: sticky; left: calc(100% - 4px); translate: -100% 0; padding: 0 2px 0 6px; }
   :global(.rm-peek) { position: sticky; top: 9px; margin-top: 9px; display: inline-block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; height: 20px; border: 0; border-radius: var(--radius-full); background: var(--bg-neutral); color: var(--fg-muted); font: inherit; font-size: var(--text-xs); cursor: pointer; vertical-align: top; }
   :global(.rm-peek-before) { left: calc(var(--title) + 4px); }
-  :global(.rm-peek-after) { right: 4px; margin-inline-start: calc(100% - 16rem - 4px); width: 16rem; text-align: end; }
+  :global(.rm-peek-after) { left: calc(100% - 4px); translate: -100% 0; }
   /* An undated row: the whole track is a button; "Set dates" follows the pointer (script) or sits at today. */
   .rm-set { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; background: none; cursor: copy; text-align: start; }
   .rm-set:not([data-set]) { cursor: default; }
