@@ -7,9 +7,8 @@
 // history (1), for who put it first; which other repositories a status names the viewer may read
 // (1, only when one does); the comments of the last few days, for what the viewer asked their
 // agents (1, when signed in and some agent has said something here: ./after.ts); and everyone named
-// (1); and, for someone signed in, their marker for this page and the default branch's newest
-// updates, for what happened since they were last caught up (2: ./since.ts). At most 12, whatever
-// the repository holds.
+// (1). At most 10, whatever the repository holds. What happened since the viewer was last caught up
+// reads in an island of its own (components/standing/SinceCaughtUp.astro), from what this hands it.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
@@ -25,10 +24,8 @@ import type { FoundRepo } from "../repo/page";
 import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
 import { askedBy, type Asked, type ListedComment } from "./after";
-import { LANDED_READ, sinceOf, standingMark, type Since } from "./since";
-import { markSeen } from "../inbox/read";
-import { readLogPage } from "../repo/ref-log";
-import type * as Repo from "@githost/repo/repo";
+import { CLOSED_PASSED } from "./since";
+import type { Run } from "./run";
 import { agentsNow } from "./agents";
 import { runOf } from "./run";
 import { assumedFor, type Assumed } from "./assumed";
@@ -75,10 +72,16 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly asked: readonly Asked[];
   /** An issue of this repository's title, where the board has it as a card, open or closed. */
   readonly issueTitle: (number: number) => string | undefined;
-  /** What happened since the viewer was last caught up here; null for a stranger, or one never caught up. */
-  readonly since: Since | null;
   /** The moment this page was read: "I'm caught up" moves the marker here, not to the click. */
   readonly caughtUpAt: number;
+  /** The board's closed cards, newest change first, at most CLOSED_PASSED: what may have closed since. */
+  readonly closedRecent: readonly {
+    readonly path: string;
+    readonly title: string;
+    readonly changedAt: number | null;
+  }[];
+  /** The agents here whose session is over, and how. */
+  readonly over: readonly { readonly agentId: number; readonly run: Run }[];
   /** The board, just after a push, is still being read. */
   readonly pending: boolean;
   readonly pulls: readonly ReadyPull[];
@@ -132,8 +135,7 @@ export async function readStanding(
 ): Promise<StandingPage> {
   const { repoId } = found;
   const full = found.detail.full_name ?? `${owner}/${found.detail.name}`;
-  const branch = found.detail.defaultBranch;
-  const [board, summary, reviews, said, seen, log] = await Promise.all([
+  const [board, summary, reviews, said] = await Promise.all([
     onRepo(s, "repo board", (a) =>
       RecordClient.readBoard(a, repoId, { project: "" }),
     ).catch(none<Record_.Board | null>(null)),
@@ -151,21 +153,7 @@ export async function readStanding(
       sort: "waiting",
     }),
     agentsNow(s, repoId, found.view.repo.tenantId, full),
-    // Since you were last caught up: the viewer's marker, read without moving it (at 0), and the
-    // default branch's newest updates, for what landed since (./since.ts). Only for someone signed in.
-    s.viewerId === null ? null : markSeen(s, standingMark(repoId), 0),
-    s.viewerId === null || branch === null
-      ? []
-      : readLogPage(s, repoId, {
-          limit: LANDED_READ,
-          ref: `refs/heads/${branch}`,
-        }).then((page) => page.items, none<readonly Repo.RefUpdate[]>([])),
   ]);
-  /** When the viewer was last caught up here; null when never (a mark of 0 is none). */
-  const caught = seen !== null && seen > 0 ? seen : null;
-  const landedBy = (caught === null ? [] : log).flatMap((u) =>
-    u.by === null ? [] : [u.by.accountId],
-  );
   const open = openCards(board);
   const openPaths = new Set(open.map((c) => c.path));
   const closed = (board?.columns ?? [])
@@ -218,7 +206,6 @@ export async function readStanding(
       ...said.agents.map((a) => a.agentId),
       ...(put?.accountId == null ? [] : [put.accountId]),
       ...reviewIds(pulls),
-      ...landedBy,
       // Who has worked here: a file names an agent bare ("scout"), and whose it is comes from them.
       ...(summary === null ? [] : recordPeople(summary)),
     ],
@@ -277,23 +264,20 @@ export async function readStanding(
       },
     ),
   }));
-  const since =
-    caught === null
-      ? null
-      : sinceOf({
-          at: caught,
-          log,
-          closed,
-          runs: said.agents.flatMap((a) =>
-            a.status === null
-              ? []
-              : [{ agentId: a.agentId, run: runOf(a.status) }],
-          ),
-        });
   return {
     ...standing,
-    since,
     caughtUpAt: Date.now(),
+    // For "Since you were last caught up" (components/standing/SinceCaughtUp.astro, an island).
+    closedRecent: closed
+      .filter((c) => c.changedAt !== null)
+      .sort((x, y) => (y.changedAt ?? 0) - (x.changedAt ?? 0))
+      .slice(0, CLOSED_PASSED)
+      .map((c) => ({ path: c.path, title: c.title, changedAt: c.changedAt })),
+    over: said.agents.flatMap((a) => {
+      if (a.status === null) return [];
+      const run = runOf(a.status);
+      return run.kind === "over" ? [{ agentId: a.agentId, run }] : [];
+    }),
     putBy:
       put === null
         ? null

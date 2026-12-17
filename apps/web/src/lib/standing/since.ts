@@ -13,6 +13,9 @@ import type { Run } from "./run";
 export const standingMark = (repoId: number): string =>
   `standing:${String(repoId)}`;
 
+/** The board's closed cards the page hands the island, newest change first. */
+export const CLOSED_PASSED = 20;
+
 /** The default branch's updates read for what landed: one page, newest first. */
 export const LANDED_READ = 30;
 

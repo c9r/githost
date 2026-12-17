@@ -7,7 +7,8 @@
  * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later. Only
  * "I'm caught up" moves the viewer's marker (standing/caught-up.ts).
  *
- * Subrequests, at most 14: the repository (2), then lib/standing/read.ts (12). What agents spent
+ * Subrequests, at most 14: the shell's two, the repository (2), then lib/standing/read.ts (10). "Since you were last
+ * caught up" is a server island too (components/standing/SinceCaughtUp.astro), for someone signed in. What agents spent
  * here comes as a server island of its own (components/standing/Spent.astro), with its own budget,
  * and only for someone signed in: a stranger sees no money.
  */
@@ -236,15 +237,19 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
 
     {signedIn && (
       <SinceCaughtUp
-        since={data.since}
-        at={data.caughtUpAt}
+        server:defer
         repoId={found.repoId}
         repo={name}
         branch={found.detail.defaultBranch}
-        name={(id) => {
-          const u = who(id);
-          return u.type === "Bot" ? agentShown(u.login, u.agent_owner?.login ?? name.split("/")[0]) : u.login;
-        }}
+        at={data.caughtUpAt}
+        closed={data.closedRecent}
+        over={data.over.map((o) => {
+          const u = who(o.agentId);
+          return {
+            ...o,
+            name: agentShown(u.login, u.agent_owner?.login ?? name.split("/")[0]),
+          };
+        })}
       />
     )}
 
