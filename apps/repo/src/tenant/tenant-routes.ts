@@ -805,7 +805,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(["mcp"], "status")],
     subrequests: 0,
     summary:
-      "Where each of ?ids= (at most 100) stands now, its newest session moment or null when none is known, for whoever reads its statuses: itself, its chain, the Tenant's owners (StatusOps.requireAgent). One it may not read is in `refused`, never shown as no session.",
+      "Where each of ?ids= (at most 100) stands now, its newest session moment or null when none is known, for whoever reads its statuses: the Tenant's members and agents (isInside), or its chain (StatusOps.requireWordsOf). One it may not read is in `refused`, never shown as no session.",
   },
   // reviews
   {
@@ -924,7 +924,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "status")],
     subrequests: 1,
     summary:
-      "Statuses, newest first (?before=&limit=, at most 100): an agent's (?accountId=), for itself, its chain or the Tenant's owners; those of the agents an account made (?creatorId=), for it, whoever reads it, or the owners; or every agent's here, for the owners. 403 on a person's token narrowed to some repositories.",
+      "Statuses, newest first (?before=&limit=, at most 100): for everyone inside the Tenant, its members and its agents (isInside), #105; besides them, an agent's (?accountId=) for itself or its chain, and those of the agents an account made (?creatorId=) for it or whoever reads it. 403 on a person's token narrowed to some repositories.",
   },
   {
     aspect: "status",

@@ -5721,15 +5721,15 @@ describe("the feed and reviews, as a reader sees them", () => {
     // Saying one answers what it dropped too; reading it doesn't.
     expect(said).toMatchObject({ dropped: [], notDropped: [] });
 
-    // Anyone else: as if there were no such agent, or no such status. The agent reads its own, not
-    // everyone's under its owner.
+    // Everyone under the owner reads them, its agents too (#105).
+    expect(await texts("agent", "")).toEqual(both);
+    // Anyone else: as if there were no such agent, or no such status.
     for (const [who, path] of [
       ["stranger", "/statuses" + ofAgent],
       ["stranger", "/statuses/" + String(id)],
       ["stranger", "/statuses"],
       ["stranger", "/statuses/latest"],
       ["stranger", "/statuses?creatorId=" + String(A.person)],
-      ["agent", "/statuses"],
       ["person", "/statuses/999"],
     ] as const) {
       const refused = await call(home, "GET", path, as(who));
@@ -7211,7 +7211,8 @@ describe("the feed and reviews, as a reader sees them", () => {
       statuses: [{ text: "Newer" }, { text: "Older" }],
       next: null,
     });
-    // The agent reads what its own agents said (none yet), and not what its creator's others did.
+    // The agent reads what its own agents said (none yet), and, under the same owner, what its
+    // creator's others did (#105).
     expect(
       await ok(
         home,
@@ -7220,9 +7221,20 @@ describe("the feed and reviews, as a reader sees them", () => {
         as("agent"),
       ),
     ).toEqual({ statuses: [], next: null });
-    const up = await call(home, "GET", "/statuses?" + mine, as("agent"));
-    expect(up.status).toBe(404);
-    await up.text();
+    expect(
+      await ok(home, "GET", "/statuses?" + mine, as("agent")),
+    ).toMatchObject({
+      statuses: [{ text: "Newer" }, { text: "Older" }],
+      next: null,
+    });
+    const stranger = await call(
+      home,
+      "GET",
+      "/statuses?" + mine,
+      as("stranger"),
+    );
+    expect(stranger.status).toBe(404);
+    await stranger.text();
   });
 
   it("reads a creator's agents, and each agent's newest, by index and never by a scan", async () => {
@@ -9573,13 +9585,22 @@ describe("the feed and reviews, as a reader sees them", () => {
       agents: [{ agentId: A.orgAgent, now: null }],
       refused: [],
     });
-    // A member who isn't in its chain reads its statuses no more than this: refused, by name.
+    // A member who isn't in its chain reads where it stands too: the organization's (#105).
     expect(
       await ok(
         org,
         "GET",
         "/feed/agents/now?ids=" + String(A.orgAgent),
         as("member"),
+      ),
+    ).toEqual({ agents: [{ agentId: A.orgAgent, now: null }], refused: [] });
+    // Someone outside it, as before: refused, by name.
+    expect(
+      await ok(
+        org,
+        "GET",
+        "/feed/agents/now?ids=" + String(A.orgAgent),
+        as("stranger"),
       ),
     ).toEqual({ agents: [], refused: [A.orgAgent] });
   });

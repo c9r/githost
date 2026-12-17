@@ -1,12 +1,10 @@
 // The status aspect's ops. An agent speaks for itself, at its home; githost adds who, when and, when
 // the credential is a session's own, which session.
 //
-// Who reads: an agent's words may be about a private repository, and unlike an event a status isn't
-// tied to one, so nothing later can check it against what the reader reads. So it's for those who
-// answer for the agent: itself, its chain, and the Tenant's owners (as its activity is). Two
-// narrowings activity doesn't need, since a front re-checks each event: a person in the chain of an
-// organization's agent must still be a member, and a person's token narrowed to some repositories
-// reads none.
+// Who reads: everyone the agent works with (#105). An agent tells what it's on to the people and
+// agents of the organization, or the person, that owns it: the Tenant's members and its agents, as
+// they read its people (TenantAuth.isInside). Its chain reads it too, from wherever it's homed. A
+// token narrowed to some repositories reads none, since a status can be about any of them.
 //
 // A status that names an issue is also read by whoever reads that repository, from the copy the
 // front delivers there (said/). Removing one empties the words in both places.
@@ -191,6 +189,33 @@ function requireStillIn(access: Tenant.ContextAccess): void {
     throw notFound();
 }
 
+/**
+ * Whether the caller reads every agent's words here: inside the Tenant (its members and its agents,
+ * isInside), on a token for every repository (readsAll's 403 otherwise).
+ */
+function readsWords(access: Tenant.ContextAccess): boolean {
+  if (readsAll(access)) return true;
+  return TenantAuth.isInside(access, TenantAuth.principalOf(access));
+}
+
+/** An agent's words: whoever is inside the Tenant, or its chain. 404 for anyone else. */
+function requireWordsOf(access: Tenant.ContextAccess, agentId: number): void {
+  if (!readsWords(access)) requireAgent(access, agentId);
+}
+
+/** The words of the agents `creatorId` made: whoever is inside the Tenant, or requireCreator's. */
+function requireWordsOfMade(
+  access: Tenant.ContextAccess,
+  creatorId: number,
+): void {
+  if (!readsWords(access)) requireCreator(access, creatorId);
+}
+
+/** Every agent's words here: whoever is inside the Tenant. */
+function requireAllWords(access: Tenant.ContextAccess): void {
+  if (!readsWords(access)) throw notFound();
+}
+
 /** The agent itself, its chain, or the Tenant's owners: 404 for anyone else. */
 function requireAgent(access: Tenant.ContextAccess, agentId: number): void {
   if (!readsAll(access)) requireStillIn(access);
@@ -220,15 +245,15 @@ function requireAll(access: Tenant.ContextAccess): void {
 function get(access: Tenant.ContextAccess, id: number): Status.Val {
   const status = StatusSql.select(access.context.sql, id);
   if (status === undefined) throw notFound();
-  requireAgent(access, status.agentId);
+  requireWordsOf(access, status.agentId);
   return status;
 }
 
 /** `GET /statuses`: newest first. */
 function list(access: Tenant.ContextAccess, q: Status.ListQuery): Status.List {
-  if (q.of.kind === "agent") requireAgent(access, q.of.accountId);
-  else if (q.of.kind === "creator") requireCreator(access, q.of.accountId);
-  else requireAll(access);
+  if (q.of.kind === "agent") requireWordsOf(access, q.of.accountId);
+  else if (q.of.kind === "creator") requireWordsOfMade(access, q.of.accountId);
+  else requireAllWords(access);
   const rows = StatusSql.list(access.context.sql, q.of, q.before, q.limit + 1);
   const statuses = rows.slice(0, q.limit);
   return {
@@ -258,8 +283,8 @@ function latest(
   q: Status.LatestQuery,
   now: number,
 ): Status.LatestPage {
-  if (q.creatorId === null) requireAll(access);
-  else requireCreator(access, q.creatorId);
+  if (q.creatorId === null) requireAllWords(access);
+  else requireWordsOfMade(access, q.creatorId);
   const { sql, entity } = access.context;
   const places = DirectorySql.selectAgentIds(
     sql,
@@ -357,6 +382,7 @@ export {
   removeFrom,
   requireAgent,
   requireAll,
+  requireWordsOf,
   requireCreator,
   say,
 };
