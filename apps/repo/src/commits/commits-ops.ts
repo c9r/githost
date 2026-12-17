@@ -319,6 +319,23 @@ interface Onto {
  * 201's body, or an HttpError: 422 the request, 404 no such branch, 409 a stale tip or base (the
  * message names the files), 403 path grants or the payer's plan.
  */
+/**
+ * The caller's path grants allow writing each of `paths`, or a 403 saying which they don't. Asked by
+ * commitFiles, and earlier by a write that checks anything else first, so that one with no right to
+ * write there hears only that, never the state of what's there.
+ */
+function requirePaths(answer: CanAnswer, paths: readonly string[]): void {
+  const checked = answer.paths.check([...paths], true);
+  if (!checked.ok)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: checked.reason,
+      code: checked.code ?? "path_limit",
+      accepted: checked.accepted,
+    });
+}
+
 async function commitFiles(
   access: Repo.ContextAccess,
   answer: CanAnswer,
@@ -331,19 +348,11 @@ async function commitFiles(
   const ref = onto === null ? branchRef : onto.ref;
   const tipNow = (): Repo.Oid | null =>
     onto === null ? (RefsSql.select(sql, ref)?.oid ?? null) : onto.head(sql);
-  if (onto === null) {
-    const paths = answer.paths.check(
+  if (onto === null)
+    requirePaths(
+      answer,
       req.edits.map((e) => e.path),
-      true,
     );
-    if (!paths.ok)
-      throw new HttpError({
-        status: 403,
-        type: "forbidden",
-        message: paths.reason,
-        code: paths.code ?? "path_limit",
-      });
-  }
   // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
   const actor = authorOf(answer);
   const id = answer.subject.accountId;
@@ -468,7 +477,7 @@ async function commitFiles(
         fail(409, "changed", "changed since you read it: " + named);
       }
       if ("refused" in built) fail(422, "validation", built.refused);
-      const { out, pack } = built;
+      const { out, pack, index } = built;
       const key =
         storageKey(repo.repoId) +
         "/" +
@@ -483,6 +492,7 @@ async function commitFiles(
         await codeGrant(context, id, "push"),
         key,
         pack,
+        index,
       );
       // Judged as a push of this commit would be: the caller's role, and the
       // paths whole.
@@ -746,4 +756,5 @@ export {
   dirsOn,
   hold,
   release,
+  requirePaths,
 };

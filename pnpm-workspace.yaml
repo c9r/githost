@@ -12,6 +12,14 @@ minimumReleaseAgeExclude:
 # unresolved.
 overrides:
   '@cloudflare/workers-types': 'catalog:'
+# @astrojs/react's types import from 'astro' without declaring it a peer, so pnpm links no astro beside
+# it and they found one only through pnpm's hoisted node_modules/.pnpm/node_modules/astro, which an
+# install's history decides: a clone whose link was missing or old typed react() as any, and oxlint's
+# type-aware pass failed apps/web/astro.config.ts in some clones and not others (plat-d1, 2026-12-17).
+packageExtensions:
+  '@astrojs/react':
+    peerDependencies:
+      astro: '*'
 # Every external dependency's version, in one place; packages name it as `catalog:`.
 catalog:
   '@astrojs/check': '0.9.12'
