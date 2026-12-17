@@ -605,6 +605,13 @@ async function setRestoredGrant(
 ): Promise<Agents.GrantView> {
   const { context } = access;
   if (grant === null) throw invalid("grant: required");
+  // A retired agent stays retired: its grant is never set again, even the restore's empty one.
+  if (context.entity.retiredAt !== null)
+    throw new HttpError({
+      status: 409,
+      type: "retired",
+      message: "This agent is retired for good: make a new one",
+    });
   const creator = await creatorGrant(access);
   const current = AgentsSql.selectGrant(context.sql, context.entity.accountId);
   if (current === undefined) throw notAnAgent();

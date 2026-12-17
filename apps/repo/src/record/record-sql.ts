@@ -1166,6 +1166,34 @@ function selectSubtree(
     }));
 }
 
+/**
+ * The repository's comment files on numbered issue files, by id after `after`, changed at or after
+ * `since`, at most `limit` from `offset`, each with its issue's number: the files' part of
+ * `GET /issues/comments`. Walks record_comment_ids by its key.
+ */
+function selectCommentsById(
+  sql: SqlStorage,
+  after: number,
+  since: number,
+  limit: number,
+  offset: number,
+): (ListedRow & { readonly issue_number: number })[] {
+  return sql
+    .exec<
+      ListedRow & { issue_number: number } & Record<string, SqlStorageValue>
+    >(
+      LISTED.replace(" FROM ", ", i.number AS issue_number FROM ") +
+        " JOIN issue_numbers i ON i.kind = 'file' AND i.path = f.issue" +
+        " WHERE f.kind = 'comment' AND c.id > ? AND COALESCE(f.changed_at, f.added_at, 0) >= ?" +
+        " ORDER BY c.id LIMIT ? OFFSET ?",
+      after,
+      since,
+      limit,
+      offset,
+    )
+    .toArray();
+}
+
 /** A file's comments, oldest first (then by path), at most `limit` from `offset`. */
 function selectComments(
   sql: SqlStorage,
@@ -1625,6 +1653,7 @@ export {
   selectStaleChildren,
   selectSubtree,
   selectComments,
+  selectCommentsById,
   selectRecentIssues,
   RECENT_ISSUES,
   commentId,

@@ -92,7 +92,11 @@ async function issueOf(
   return { ...named, repoId: repo.repoId };
 }
 
-/** The question a dropped belief is asked once, as the status that dropped it is said. */
+/**
+ * The question a dropped belief is asked once, as the status that dropped it is said. `answers` is
+ * named conditionally: a session keeps the tool list it began with (this server answers JSON and can't
+ * send tools/list_changed), so an agent started before `answers` existed can't pass it.
+ */
 const askDropped = (dropped: readonly TenantClient.Status.Dropped[]): string =>
   dropped
     .map(
@@ -103,7 +107,7 @@ const askDropped = (dropped: readonly TenantClient.Status.Dropped[]): string =>
         String(d.status) +
         ", belief " +
         String(d.n) +
-        "). Was it confirmed, found wrong, or no longer relevant? If this status doesn't already say, say so in your next one, with how you know, and name it in that one's answers. If it was wrong and others' work rests on it, comment on the issue where they'll read it.",
+        "). Was it confirmed, found wrong, or no longer relevant? If this status doesn't already say, say so in your next one, with how you know; if your status tool takes `answers`, name it there too. If it was wrong and others' work rests on it, comment on the issue where they'll read it.",
     )
     .join("\n");
 

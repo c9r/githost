@@ -68,12 +68,60 @@ async function openOidcSession(
   return response.json<Credential.SessionOpened>();
 }
 
+/** `POST /browser/sessions`: auth's sign-in trades an agent's browser code for its page session. */
+async function openBrowser(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.BrowserSignInBody,
+): Promise<Credential.BrowserOpened> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/browser/sessions",
+    { json: body },
+  );
+  return response.json<Credential.BrowserOpened>();
+}
+
+/** `POST /browser/code`: the agent's own session asks for a code to sign its browser in with. */
+async function browserCode(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.BrowserCodeBody,
+): Promise<Credential.BrowserCode> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/browser/code",
+    { json: body },
+  );
+  return response.json<Credential.BrowserCode>();
+}
+
 /** `DELETE /sessions/current`: sign out: the session's own token (`access.token`) ends it. */
 async function endSession(
   access: Client.AccountAccess,
   ref: Account.Ref,
 ): Promise<void> {
   await Client.callAccount(access, ref, "DELETE", "/sessions/current", null);
+}
+
+/** `POST /credential/leaked`: end the account's live credentials these hashes name (leaked-ops.ts). */
+async function postLeaked(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.LeakedBody,
+): Promise<Credential.LeakedResult> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/credential/leaked",
+    { json: body },
+  );
+  return response.json<Credential.LeakedResult>();
 }
 
 /** `GET /tokens`: the account's live tokens. */
@@ -338,10 +386,13 @@ async function endCredentials(
 }
 
 export {
+  postLeaked,
   verifyCredential,
   verifyForFront,
   openSession,
   openOidcSession,
+  openBrowser,
+  browserCode,
   endSession,
   listTokens,
   listTokenAgents,

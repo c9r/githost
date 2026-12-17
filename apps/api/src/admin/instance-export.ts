@@ -88,6 +88,12 @@ const EXPORT_READS: readonly (readonly [string, RegExp])[] = [
         "/(objects|object|collaborators|teams|shut-out)$",
     ),
   ],
+  // The repository's saved keys (program#364, backup.ts exportKeys): each box still sealed to the
+  // instance's engine, so the backup can't open one; `users` and `used` a page at a time.
+  ["GET", new RegExp("^" + EXPORT + "/" + ID + "/keys/(keys|users|used)$")],
+  // The version the instance runs, recorded in the backup so the way back names it (backupAll).
+  // Anyone may read it; listed so the backup's own seal isn't the one caller refused it.
+  ["GET", /^\/api\/instance$/],
 ];
 
 /** Whether `method` and `path` (the URL's pathname, as sent) are a request a backup makes. */

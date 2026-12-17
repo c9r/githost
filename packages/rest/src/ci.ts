@@ -245,8 +245,11 @@ function checkWriteOf(b: Body): Ci.CheckWrite {
   };
 }
 
-/** GitHub's filters on a ref's check runs that aren't kept: refused rather than ignored. */
+/** GitHub's filters on a suite's check runs that aren't kept: refused rather than ignored. */
 const UNKEPT_FILTERS = ["check_name", "status", "app_id"] as const;
+
+/** Those on a ref's: `check_name` is kept there. */
+const UNKEPT_REF_FILTERS = ["status", "app_id"] as const;
 
 /**
  * `GET /repos/:owner/:repo/commits/:ref/check-runs`: the newest check run of each name at a commit
@@ -263,10 +266,13 @@ export async function listCheckRuns(
   filters: Readonly<Record<string, string | undefined>>,
   q: PageQuery,
 ) {
-  for (const f of UNKEPT_FILTERS)
+  for (const f of UNKEPT_REF_FILTERS)
     if (filters[f] !== undefined) throw invalid(f + " isn't supported yet");
   if (filters["filter"] !== undefined && filters["filter"] !== "latest")
     throw invalid("only filter=latest is supported");
+  // Ours: `sort=state` lists failing first, then in progress, then the rest.
+  const order = oneOf(filters, "sort", ["name", "state"] as const);
+  const checkName = filters["check_name"];
   const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "id");
   const d = await repoNamed(deps, owner, name);
@@ -278,6 +284,8 @@ export async function listCheckRuns(
     cursor,
     limit,
     skip,
+    ...(order === undefined ? {} : { order }),
+    ...(checkName === undefined ? {} : { name: checkName }),
   });
   const names = await namesOf(
     deps,

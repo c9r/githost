@@ -18,7 +18,10 @@
 // While a job runs the live list is unchanged and the output isn't listed, so reads and pushes see
 // the old packs; a push checked against them stays valid after the swap, since a repack drops only
 // duplicates.
-import type { PackJobReport, RepackResult } from "@githost/engine/contract";
+import type {
+  PackJobReport,
+  RepackResult,
+} from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -334,6 +337,33 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     MirrorOps.afterJob(sql, now);
     if (job.kind !== "repack") noteRepack(sql, now);
   });
+}
+
+/**
+ * One line for each job's swap, whatever ended it: its outcome, how long since it started, and the
+ * list it leaves, so an operator can follow a repository's storage from the log alone. A rewrite
+ * collected again, a repack refused and a merge that lands all read alike here, and nothing else
+ * said them (githost/githost, 2026-12-17: the pack count crept, and no line said which jobs swapped).
+ */
+function logSwap(
+  context: Repo.Context,
+  job: PacksSql.JobVal,
+  now: number,
+): void {
+  const { sql } = context;
+  const ended = PacksSql.selectJob(sql, job.jobId);
+  if (ended === undefined) return;
+  const packs = PacksSql.select(sql);
+  const hidden = packs.filter((p) => p.hidden).length;
+  const marked = packs.filter((p) => !p.hidden && isStray(p)).length;
+  const kept = held(sql, packs).size;
+  const outcome =
+    ended.state === "refused"
+      ? `refused: ${ended.lastError ?? "no reason recorded"}`
+      : ended.state;
+  console.info(
+    `packs: r${String(context.entity.repoId)} swap ${job.kind} ${job.jobId} ${outcome}, ${String(Math.round((now - job.startedAt) / 1000))} s after its start; ${String(packs.length)} listed (${String(hidden)} hidden, ${String(marked)} marked, ${String(kept)} held by a rewrite)`,
+  );
 }
 
 /** A repack's swap: every merged pack still listed, and the output the key it was given. */

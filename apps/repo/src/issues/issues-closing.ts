@@ -13,8 +13,9 @@
 // from the page's frontier (the parents it didn't reach, and the starts it didn't get to) with
 // `old` still hidden, so no page re-walks the ones before it. A step takes at most CLOSES_PER_STEP
 // references, closing or not, oldest commit first; the rest of the page is the next step's (the same page read
-// again, the handled commits skipped). Subrequests per step: the engine 1, and the directory 1 when
-// a commit names an `owner/name#n` (to know this repository's owner's login).
+// again, the handled commits skipped). Subrequests per step: the engine 1, the directory 1 when
+// a commit names an `owner/name#n` (to know this repository's owner's login), and canStill 2 when an
+// issue it closes is an item of a folder's Project (the path rule: heldOpen).
 //
 // Must not be lost: a failed read is counted and tried again later, backing off to hourly, and the
 // range is kept. It's dropped, logged, only when the engine says the read itself is wrong (400 or
@@ -27,6 +28,8 @@ import type { CodeEngineCommit } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
+import * as ProjectItemsSql from "../project-items/project-items-sql.ts";
+import { type PathGate } from "../repo/path-gate.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as RecordActor from "../record/record-actor.ts";
@@ -106,14 +109,7 @@ function armClosing(
   now: number,
 ): void {
   const { sql } = access.context;
-  const { id, created } = IssuesSql.putClosing(
-    sql,
-    by,
-    grantVersion,
-    chain,
-    old,
-    next,
-  );
+  const { id, created } = IssuesSql.putClosing(sql, act, old, next);
   if (created)
     QueueSql.enqueue(
       sql,
@@ -184,7 +180,8 @@ function closeOne(
 }
 
 /**
- * `commit` mentioned `number`, an issue or pull request here: its timeline says so, once. Nothing
+ * `commit` mentioned `number`, an issue or pull request here: its timeline says so, once, and why it
+ * stays open when the commit closes it by its words but the path rule held it (heldOpen). Nothing
  * for what the commit itself closed (that event names it), or for the pull request it merged.
  */
 function reference(
@@ -193,6 +190,7 @@ function reference(
   number: number,
   commitOid: Repo.Oid,
   now: number,
+  heldOpen?: string,
 ): void {
   if (
     IssuesSql.selectRow(sql, number) === undefined ||
@@ -204,9 +202,66 @@ function reference(
     sql,
     number,
     by,
-    { event: "referenced", commitOid },
+    heldOpen === undefined
+      ? { event: "referenced", commitOid }
+      : { event: "referenced", commitOid, heldOpen },
     now,
   );
+}
+
+/**
+ * The path rule on "Closes #n" (project-items-gate.ts; platform-lead's call): an open issue that's
+ * an item of a folder's Project closes only when its closer's paths cover every such folder, judged
+ * as the closer stands now, within the credential they moved or merged the branch with (canStill).
+ * A closer it refuses holds it open. Keyed `<commit>#<number>`, the reason the timeline gives. Local
+ * reads, and canStill (2) for each closer of a step, only when a folder is in it.
+ */
+async function heldOpen(
+  access: Repo.ContextAccess,
+  closes: readonly {
+    readonly oid: Repo.Oid;
+    readonly act: Acts.Def;
+    readonly numbers: readonly number[];
+  }[],
+): Promise<Map<string, string>> {
+  const { sql } = access.context;
+  const out = new Map<string, string>();
+  const judged = new Map<Acts.Def, Promise<PathGate | string>>();
+  const gateOf = (act: Acts.Def): Promise<PathGate | string> => {
+    const had = judged.get(act);
+    if (had !== undefined) return had;
+    const gate = canStill(access, act, "contents:write").then(
+      (answer) => answer.paths,
+      (error: unknown) =>
+        "its closer can't write here now (" +
+        (error instanceof Error ? error.message : String(error)) +
+        ")",
+    );
+    judged.set(act, gate);
+    return gate;
+  };
+  for (const c of closes)
+    for (const number of c.numbers) {
+      const row = IssuesSql.selectRow(sql, number);
+      if (row === undefined || row.isPull !== 0 || row.state !== "open")
+        continue;
+      const folders = ProjectItemsSql.foldersOf(sql, number);
+      if (folders.length === 0) continue;
+      const of =
+        "it's an item of the Project of " +
+        folders.map((f) => f + "/").join(", ") +
+        ", and ";
+      const gate = await gateOf(c.act);
+      const answer =
+        typeof gate === "string"
+          ? { ok: false as const, reason: gate }
+          : gate.check(
+              folders.map((f) => f + "/"),
+              true,
+            );
+      if (!answer.ok) out.set(c.oid + "#" + String(number), of + answer.reason);
+    }
+  return out;
 }
 
 /**
@@ -432,15 +487,39 @@ async function closesStep(
     sql,
     handled.flatMap((n) => n.refs.map((r) => r.number)),
   );
+  const closerOf = ({ pull, commit }: (typeof handled)[number]): Acts.Def => {
+    if (pull === undefined || pull.mergedById === moved.accountId) return moved;
+    // Merged into another branch, which this push brought: the merge's own act, where githost made it.
+    const merge = pushes.get(commit.oid)?.act;
+    return merge !== undefined && merge.accountId === pull.mergedById
+      ? merge
+      : {
+          ...Acts.nobody,
+          accountId: pull.mergedById,
+          ownerId: pull.mergedByOwnerId,
+        };
+  };
+  const held = await heldOpen(
+    access,
+    handled.map((n) => ({
+      oid: n.commit.oid,
+      act: closerOf(n),
+      numbers: n.refs
+        .filter((ref) => isLocal(ref, context, ownerLogin))
+        .map((ref) => ref.number)
+        .filter((x) => !files.has(x)),
+    })),
+  );
   context.storage.transactionSync(() => {
     for (const n of handled) {
-      const by: Repo.Actor | null =
-        n.pull === undefined
-          ? pusher
-          : { accountId: n.pull.mergedById, ownerId: n.pull.mergedByOwnerId };
+      const act = closerOf(n);
+      const by = Acts.actorOf(act);
       const local = n.refs.filter((ref) => isLocal(ref, context, ownerLogin));
-      for (const ref of local)
-        if (!files.has(ref.number))
+      for (const ref of local) {
+        const why = held.get(n.commit.oid + "#" + String(ref.number));
+        if (why !== undefined)
+          reference(sql, by, ref.number, n.commit.oid, now, why);
+        else if (!files.has(ref.number))
           closeOne(
             access,
             act,
@@ -449,6 +528,7 @@ async function closesStep(
             n.pull?.number ?? null,
             now,
           );
+      }
       for (const ref of n.mentions)
         if (isLocal(ref, context, ownerLogin) && ref.number !== n.pull?.number)
           reference(sql, by, ref.number, n.commit.oid, now);

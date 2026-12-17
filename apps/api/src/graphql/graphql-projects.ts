@@ -16,6 +16,7 @@ import {
 import {
   ownerProjects as directoryOwnerProjects,
   projectByNumber,
+  projectsByIds,
   repoProjects as directoryRepoProjects,
   type DirectoryProject,
   type ProjectsPage,
@@ -33,6 +34,7 @@ import { accountNodeId } from "@githost/github-shapes/users";
 import type { Principal } from "@githost/lib/claims";
 import * as Projects from "@githost/repo/projects";
 import * as ProjectsClient from "@githost/repo/projects-client";
+import * as ProjectItemsClient from "@githost/repo/project-items-client";
 import * as TenantClient from "@githost/repo/tenant";
 import type { Deps } from "@githost/rest/deps";
 import { GqlFail, failing } from "./graphql-data.ts";
@@ -98,15 +100,26 @@ class ProjectData {
   private readonly views = new Once<Projects.ProjectView>();
   private readonly fieldLists = new Once<readonly Projects.FieldVal[]>();
   private readonly itemPages = new Once<Projects.FramedItems>();
+  private readonly viewLists = new Once<Projects.FramedViews>();
   private readonly lists = new Once<{
     readonly page: ProjectsPage;
     readonly inside: boolean;
   }>();
   private readonly loaded = new Map<number, Projects.ProjectView>();
+  private readonly memberships = new Once<{
+    readonly page: ProjectItemsClient.ListedPage;
+    readonly shown: readonly {
+      readonly listed: ProjectItemsClient.Listed;
+      readonly row: DirectoryProject;
+    }[];
+  }>();
+  /** The caller's account id, for its own Projects; undefined for a stranger or a job. */
+  private readonly viewerId: number | undefined;
 
-  constructor(access: Projects.ProjectAccess, deps: Deps) {
+  constructor(access: Projects.ProjectAccess, deps: Deps, viewerId?: number) {
     this.access = access;
     this.deps = deps;
+    this.viewerId = viewerId;
   }
 
   /** An account by login: the directory (1). */
@@ -156,6 +169,13 @@ class ProjectData {
     return this.fieldLists.get(
       String(id),
       async () => (await ProjectsClient.fields(this.access, id)).fields,
+    );
+  }
+
+  /** Its views, every one, with its fields (1). */
+  viewList(id: number): Promise<Projects.FramedViews> {
+    return this.viewLists.get(String(id), () =>
+      ProjectsClient.views(this.access, id),
     );
   }
 
@@ -216,6 +236,65 @@ class ProjectData {
           q,
         );
         return { page, inside: await this.inside(repo.ownerId, page) };
+      },
+    );
+  }
+
+  /**
+   * The Projects an issue or pull request is an item of, a page (issueProjectItems): its Repo (1),
+   * the directory's rows for them (1), and the repository owner's Tenant for whether the caller sees
+   * that owner's private ones (1), asked only when the page holds one. Another owner's private
+   * Project is shown only to that owner: asking each owner would grow with the Projects.
+   */
+  issueItems(
+    repo: { readonly id: number; readonly ownerId: number },
+    number: number,
+    q: { readonly first: number; readonly after: number },
+  ): Promise<{
+    readonly page: ProjectItemsClient.ListedPage;
+    readonly shown: readonly {
+      readonly listed: ProjectItemsClient.Listed;
+      readonly row: DirectoryProject;
+    }[];
+  }> {
+    return this.memberships.get(
+      String(repo.id) + "#" + String(number) + JSON.stringify(q),
+      async () => {
+        const page = await ProjectItemsClient.list(
+          this.deps.collab,
+          repo.id,
+          number,
+          q,
+        );
+        const rows = await failing(
+          projectsByIds(
+            this.deps.directory,
+            page.rows.map((r) => r.projectId),
+          ),
+        );
+        const found = page.rows.flatMap((listed) => {
+          const row = rows.get(listed.projectId);
+          return row === undefined ? [] : [{ listed, row }];
+        });
+        const ownersPrivate = found.some(
+          (f) => !f.row.public && f.row.ownerId === repo.ownerId,
+        );
+        const inside =
+          ownersPrivate &&
+          this.access.token !== undefined &&
+          (await TenantClient.standing(this.deps.tenant, {
+            tenantId: repo.ownerId,
+          }).then((a) => a.standing !== "outside"));
+        const viewer = this.viewerId;
+        return {
+          page,
+          shown: found.filter(
+            (f) =>
+              f.row.public ||
+              (f.row.ownerId === repo.ownerId && inside) ||
+              (viewer !== undefined && f.row.ownerId === viewer),
+          ),
+        };
       },
     );
   }
@@ -593,6 +672,108 @@ class FieldNode {
   }
 }
 
+const LAYOUT_ENUM: Readonly<Record<Projects.ViewLayout, string>> = {
+  table: "TABLE_LAYOUT",
+  board: "BOARD_LAYOUT",
+  roadmap: "ROADMAP_LAYOUT",
+};
+
+const layoutOfEnum = (e: string): Projects.ViewLayout | undefined =>
+  Projects.LAYOUTS.find((l) => LAYOUT_ENUM[l] === e);
+
+/** A view (ProjectV2View), as its Project's views answer gives it, with the Project's fields. */
+class ViewNode {
+  readonly __typename = "ProjectV2View";
+  private readonly of: ProjectNode;
+  private readonly fieldVals: readonly Projects.FieldVal[];
+  private readonly v: Projects.ViewVal;
+  constructor(
+    project: ProjectNode,
+    fields: readonly Projects.FieldVal[],
+    v: Projects.ViewVal,
+  ) {
+    this.of = project;
+    this.fieldVals = fields;
+    this.v = v;
+  }
+  static ofFramed(ctx: ProjectsContext, f: Projects.FramedView): ViewNode {
+    return new ViewNode(ProjectNode.ofFramed(ctx, f), f.fields, f.view);
+  }
+  /** Its position among the views, for `orderBy: POSITION`. */
+  get position(): number {
+    return this.v.position;
+  }
+  get created(): number {
+    return this.v.createdAt;
+  }
+  id(): string {
+    return projectNodeId("ProjectV2View", this.of.projectId, this.v.number);
+  }
+  databaseId(): number {
+    return this.v.viewId;
+  }
+  fullDatabaseId(): string {
+    return String(this.v.viewId);
+  }
+  number(): number {
+    return this.v.number;
+  }
+  name(): string {
+    return this.v.name;
+  }
+  layout(): string {
+    return LAYOUT_ENUM[this.v.layout];
+  }
+  filter(): string | null {
+    return this.v.filter;
+  }
+  createdAt(): string | null {
+    return iso(this.v.createdAt);
+  }
+  updatedAt(): string | null {
+    return iso(this.v.updatedAt);
+  }
+  project(): ProjectNode {
+    return this.of;
+  }
+  private nodes(ids: readonly number[]): FieldNode[] {
+    return ids
+      .map((id) => this.fieldVals.find((f) => f.fieldId === id))
+      .filter((f) => f !== undefined)
+      .map((f) => new FieldNode(this.of, f));
+  }
+  /** Its visible fields, in the view's order (GitHub's `fields`). */
+  fields(a: PageArgs) {
+    return listConnection(this.nodes(this.v.visibleFields), a);
+  }
+  configuration() {
+    return {
+      visibleFields: (a: PageArgs) =>
+        listConnection(this.nodes(this.v.visibleFields), a),
+    };
+  }
+  groupByFields(a: PageArgs) {
+    return listConnection(this.nodes(this.v.groupBy), a);
+  }
+  verticalGroupByFields(a: PageArgs) {
+    return listConnection(this.nodes(this.v.verticalGroupBy), a);
+  }
+  sortByFields(a: PageArgs) {
+    const sorts = this.v.sortBy.flatMap((s) => {
+      const f = this.fieldVals.find((x) => x.fieldId === s.fieldId);
+      return f === undefined
+        ? []
+        : [
+            {
+              field: new FieldNode(this.of, f),
+              direction: s.direction === "asc" ? "ASC" : "DESC",
+            },
+          ];
+    });
+    return listConnection(sorts, a);
+  }
+}
+
 /** A Project. What it carries depends on how it was reached (graphql-sources.ts' levels). */
 class ProjectNode {
   readonly __typename = "ProjectV2";
@@ -650,7 +831,7 @@ class ProjectNode {
     });
   }
 
-  private view(): Promise<Projects.ProjectView> {
+  private whole(): Promise<Projects.ProjectView> {
     return this.ctx.projects.view(this.projectId);
   }
   /** What every way of reaching it gives: its own facts, or its directory row. */
@@ -678,7 +859,7 @@ class ProjectNode {
     throw new GqlFail("INTERNAL", "a Project reached without its facts");
   }
   private async full(): Promise<Projects.ProjectVal> {
-    return this.val ?? (await this.view()).project;
+    return this.val ?? (await this.whole()).project;
   }
   private async fieldList(): Promise<readonly Projects.FieldVal[]> {
     return this.fieldVals ?? (await this.ctx.projects.fields(this.projectId));
@@ -749,13 +930,13 @@ class ProjectNode {
     return new PersonNode(this.ctx, (await this.full()).creator);
   }
   async viewerCanUpdate(): Promise<boolean> {
-    return (await this.view()).role !== "read";
+    return (await this.whole()).role !== "read";
   }
   async viewerCanClose(): Promise<boolean> {
-    return (await this.view()).role !== "read";
+    return (await this.whole()).role !== "read";
   }
   async viewerCanReopen(): Promise<boolean> {
-    return (await this.view()).role !== "read";
+    return (await this.whole()).role !== "read";
   }
   async field(a: { readonly name: string }): Promise<FieldNode | null> {
     const f = (await this.fieldList()).find((x) => x.name === a.name);
@@ -773,6 +954,38 @@ class ProjectNode {
     }
     const all = (await this.fieldList()).map((f) => new FieldNode(this, f));
     return listConnection(all, a);
+  }
+  /** Its views (one read, every view): `orderBy` POSITION (GitHub's default), CREATED_AT or NAME. */
+  async views(
+    a: PageArgs & {
+      readonly orderBy:
+        | { readonly field: string; readonly direction: string }
+        | null
+        | undefined;
+    },
+  ) {
+    const got = await this.ctx.projects.viewList(this.projectId);
+    const order = given(a.orderBy) ?? { field: "POSITION", direction: "ASC" };
+    const nodes = got.views.map((v) => new ViewNode(this, got.fields, v));
+    const key = (n: ViewNode): number | string =>
+      order.field === "NAME"
+        ? n.name().toLowerCase()
+        : order.field === "CREATED_AT"
+          ? n.created
+          : n.position;
+    nodes.sort((x, y) => {
+      const kx = key(x);
+      const ky = key(y);
+      const c = kx < ky ? -1 : kx > ky ? 1 : x.number() - y.number();
+      return order.direction === "DESC" ? -c : c;
+    });
+    return listConnection(nodes, a);
+  }
+  /** One view by its number, from the same read as `views`. */
+  async view(a: { readonly number: number }): Promise<ViewNode | null> {
+    const got = await this.ctx.projects.viewList(this.projectId);
+    const v = got.views.find((x) => x.number === a.number);
+    return v === undefined ? null : new ViewNode(this, got.fields, v);
   }
   /** A page of items, in order: one read; `first: 0` (a count alone) from its counts. */
   async items(
@@ -1034,6 +1247,107 @@ class ItemNode {
   }
 }
 
+// ---- an issue's items: the Projects it's an item of ----
+
+/**
+ * An item as an issue's `projectItems` gives it: its id, its Project's directory row and its Status,
+ * as the issue's Repo keeps them. Anything more is its Project's, which the plan refuses under a list
+ * (graphql-sources.ts NEEDS "projectItem").
+ */
+class MemberItemNode {
+  readonly __typename = "ProjectV2Item";
+  private readonly ctx: ProjectsContext;
+  private readonly listed: ProjectItemsClient.Listed;
+  private readonly row: DirectoryProject;
+  constructor(
+    ctx: ProjectsContext,
+    listed: ProjectItemsClient.Listed,
+    row: DirectoryProject,
+  ) {
+    this.ctx = ctx;
+    this.listed = listed;
+    this.row = row;
+  }
+  id(): string {
+    return projectNodeId(
+      "ProjectV2Item",
+      this.listed.projectId,
+      this.listed.itemId,
+    );
+  }
+  databaseId(): number {
+    return this.listed.itemId;
+  }
+  fullDatabaseId(): string {
+    return String(this.listed.itemId);
+  }
+  project(): ProjectNode {
+    return new ProjectNode(this.ctx, { id: this.row.id, row: this.row });
+  }
+  /** Status alone, as the Repo keeps it (gh's `fieldValueByName(name: "Status")`). */
+  fieldValueByName(a: { readonly name: string }): object | null {
+    const s = this.listed.status;
+    if (a.name.toLowerCase() !== "status" || s === null) return null;
+    return {
+      __typename: "ProjectV2ItemFieldSingleSelectValue",
+      item: this,
+      optionId: s.optionId,
+      name: s.name,
+      nameHTML: s.name,
+    };
+  }
+}
+
+/** Issue.projectItems / PullRequest.projectItems: a page by Project, forward (cursor "M<projectId>"). */
+async function issueProjectItems(
+  ctx: ProjectsContext,
+  repo: { readonly id: number; readonly ownerId: number },
+  number: number,
+  a: PageArgs,
+) {
+  if (
+    given(a.before) !== undefined ||
+    (given(a.last) !== undefined && given(a.first) === undefined)
+  )
+    throw unprocessable(
+      "projectItems pages forward here: use first and after.",
+    );
+  const raw = given(a.after);
+  const after =
+    raw === undefined
+      ? 0
+      : Number(/^M(\d{1,15})$/.exec(unb64u(raw) ?? "")?.[1]);
+  if (!Number.isSafeInteger(after))
+    throw unprocessable(
+      "`" + String(raw) + "` does not appear to be a valid cursor.",
+    );
+  const first = Math.min(100, Math.max(1, given(a.first) ?? 100));
+  const { page, shown } = await ctx.projects.issueItems(repo, number, {
+    first,
+    after,
+  });
+  const edges = shown.map((f) => ({
+    node: new MemberItemNode(ctx, f.listed, f.row),
+    cursor: b64u("M" + String(f.listed.projectId)),
+  }));
+  const hidden = page.rows.length - shown.length;
+  return {
+    nodes: edges.map((e) => e.node),
+    edges,
+    // What the caller can't see isn't counted: on a page that hides some, the page's own count.
+    totalCount: hidden === 0 ? page.total : shown.length,
+    pageInfo: {
+      hasNextPage: page.after !== null,
+      hasPreviousPage: after > 0,
+      startCursor: edges[0]?.cursor ?? null,
+      endCursor:
+        page.after === null
+          ? (edges.at(-1)?.cursor ?? null)
+          : b64u("M" + String(page.after)),
+    },
+  };
+}
+
 // ---- owners: an account's Projects, one by number ----
 
 /** The account a login names (user and organization), or null: one directory read. */
@@ -1196,17 +1510,23 @@ function fieldIdOf(projectId: number, id: string): number {
 async function projectNode(
   ctx: ProjectsContext,
   id: string,
-): Promise<ProjectNode | ItemNode | DraftNode | FieldNode> {
+): Promise<ProjectNode | ItemNode | DraftNode | FieldNode | ViewNode> {
   const n = idOf(id, [
     "ProjectV2",
     "ProjectV2Item",
     "DraftIssue",
+    "ProjectV2View",
     ...FIELD_TYPES,
   ]);
   const access = ctx.projects.access;
   if (n.type === "ProjectV2")
     return ProjectNode.ofView(ctx, await ctx.projects.view(n.projectId));
   const key = n.key ?? 0;
+  if (n.type === "ProjectV2View")
+    return ViewNode.ofFramed(
+      ctx,
+      await failing(ProjectsClient.view(access, n.projectId, key)),
+    );
   if (n.type === "ProjectV2Item" || n.type === "DraftIssue") {
     const got = await failing(ProjectsClient.item(access, n.projectId, key));
     const item = ItemNode.ofFramed(ctx, got);
@@ -1248,6 +1568,25 @@ interface IterationInput {
     readonly duration: number;
     readonly id: string | null | undefined;
   }[];
+}
+
+interface ViewConfigurationInput {
+  readonly visibleFieldIds: readonly string[] | null | undefined;
+}
+
+const layoutInvalid = (): never => {
+  throw unprocessable(
+    "layout is one of TABLE_LAYOUT, BOARD_LAYOUT, ROADMAP_LAYOUT.",
+  );
+};
+
+/** A configuration's visible fields, as field ids of `projectId`; null leaves them (or the default). */
+function visibleOf(
+  projectId: number,
+  c: ViewConfigurationInput | undefined,
+): number[] | null {
+  const ids = given(c?.visibleFieldIds);
+  return ids === undefined ? null : ids.map((id) => fieldIdOf(projectId, id));
 }
 
 const COLORS: ReadonlySet<string> = new Set(Projects.COLORS);
@@ -1485,6 +1824,87 @@ const projectMutations = {
     return {
       clientMutationId: mutationId(i),
       projectV2Field: new FieldNode(ProjectNode.ofFramed(ctx, got), got.field),
+    };
+  },
+
+  async createProjectV2View(
+    {
+      input: i,
+    }: Mutation<{
+      readonly projectId: string;
+      readonly name: string;
+      readonly layout: string;
+      readonly configuration: ViewConfigurationInput | null | undefined;
+    }>,
+    ctx: ProjectsContext,
+  ) {
+    const { projectId } = idOf(i.projectId, ["ProjectV2"]);
+    const layout = layoutOfEnum(i.layout) ?? layoutInvalid();
+    const c = given(i.configuration);
+    const got = await failing(
+      ProjectsClient.createView(ctx.projects.access, projectId, {
+        name: i.name,
+        layout,
+        filter: null,
+        visibleFields: visibleOf(projectId, c),
+        sortBy: [],
+        groupBy: [],
+        verticalGroupBy: [],
+      }),
+    );
+    return {
+      clientMutationId: mutationId(i),
+      projectV2View: ViewNode.ofFramed(ctx, got),
+    };
+  },
+
+  async updateProjectV2View(
+    {
+      input: i,
+    }: Mutation<{
+      readonly viewId: string;
+      readonly name: string | null | undefined;
+      readonly layout: string | null | undefined;
+      readonly filter: string | null | undefined;
+      readonly configuration: ViewConfigurationInput | null | undefined;
+    }>,
+    ctx: ProjectsContext,
+  ) {
+    const n = idOf(i.viewId, ["ProjectV2View"]);
+    const raw = given(i.layout);
+    const got = await failing(
+      ProjectsClient.patchView(ctx.projects.access, n.projectId, n.key ?? 0, {
+        name: given(i.name) ?? null,
+        layout:
+          raw === undefined ? null : (layoutOfEnum(raw) ?? layoutInvalid()),
+        filter: given(i.filter) ?? null,
+        visibleFields: visibleOf(n.projectId, given(i.configuration)),
+        sortBy: null,
+        groupBy: null,
+        verticalGroupBy: null,
+        sliceBy: null,
+        fieldSums: null,
+        roadmap: null,
+        columns: null,
+      }),
+    );
+    return {
+      clientMutationId: mutationId(i),
+      projectV2View: ViewNode.ofFramed(ctx, got),
+    };
+  },
+
+  async deleteProjectV2View(
+    { input: i }: Mutation<{ readonly viewId: string }>,
+    ctx: ProjectsContext,
+  ) {
+    const n = idOf(i.viewId, ["ProjectV2View"]);
+    const got = await failing(
+      ProjectsClient.deleteView(ctx.projects.access, n.projectId, n.key ?? 0),
+    );
+    return {
+      clientMutationId: mutationId(i),
+      projectV2View: ViewNode.ofFramed(ctx, got),
     };
   },
 
@@ -1752,6 +2172,7 @@ export {
   ProjectNode,
   accountNamed,
   isProjectId,
+  issueProjectItems,
   linkRepository,
   ownerProject,
   ownerProjects,

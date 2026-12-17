@@ -1,0 +1,40 @@
+---
+/**
+ * One custom field's value on a card or in a table cell: text, a number, a date in words, an
+ * option with its color, an iteration's title (its dates as a tooltip). A value whose option or
+ * iteration the field no longer has says nothing. `named` puts the field's name before it (a card's
+ * facts), for a reader who sees the value away from its column head.
+ *
+ * @example <FieldValue value={v} field={fields.get(v.fieldId)} named />
+ */
+import type { FieldVal, ItemValue } from "@githost/repo/projects";
+import OptionDot from "./OptionDot.astro";
+import { dayWords, iterationWords } from "../../lib/projects/rows";
+
+interface Props {
+  value: ItemValue;
+  field: FieldVal | undefined;
+  named?: boolean;
+}
+const { value: v, field, named = false } = Astro.props;
+const option = v.kind === "option" ? field?.options.find((o) => o.id === v.optionId) : undefined;
+const iteration = v.kind === "iteration" ? field?.iteration?.iterations.find((i) => i.id === v.iterationId) : undefined;
+const shown = v.kind === "option" ? option !== undefined : v.kind === "iteration" ? iteration !== undefined : true;
+const number = new Intl.NumberFormat("en-US");
+---
+{field !== undefined && shown && (
+  <span class="pj-fv" title={iteration !== undefined ? `${field.name}: ${iteration.title}, ${iterationWords(iteration.startDate, iteration.duration)}` : named ? undefined : field.name}>
+    {named && <span class="pj-fv-name">{field.name}:</span>}
+    {v.kind === "text" && <span class="pj-fv-text">{v.text}</span>}
+    {v.kind === "number" && <span class="pj-fv-num">{number.format(v.number)}</span>}
+    {v.kind === "date" && <time datetime={v.date}>{dayWords(v.date)}</time>}
+    {option !== undefined && <><OptionDot color={option.color} /><span>{option.name}</span></>}
+    {iteration !== undefined && <span>{iteration.title}</span>}
+  </span>
+)}
+<style>
+  .pj-fv { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+  .pj-fv-name { color: var(--fg-muted); }
+  .pj-fv-text { overflow-wrap: anywhere; }
+  .pj-fv-num { font-variant-numeric: tabular-nums; }
+</style>

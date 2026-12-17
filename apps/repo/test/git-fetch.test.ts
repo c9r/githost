@@ -387,7 +387,7 @@ beforeAll(async () => {
       );
     },
   );
-  // Packs past what one clone streams (flight-bounds.ts): 2 GiB and 1 GiB, of no cut.
+  // Packs that sum past what one clone streams (flight-bounds.ts): 2 GiB and 1 GiB, of no cut.
   await repository(
     925,
     "huge",
@@ -856,27 +856,14 @@ describe("RepoService POST /git/fetch, with readers (design/engine-reads.md)", (
     ]);
   });
 
-  it("refuses a whole clone the engine would build past FLIGHT_MAX_BYTES at once, and builds nothing", async () => {
+  it("sends a whole clone whose packs sum past FLIGHT_MAX_BYTES to the engine: the sum double-counts, and the flight bounds it", async () => {
     const { engine, calls } = fakeEngine();
     const got = await postFetch(
       await gitClaim(true),
       fetchHead("huge", { done: false }),
       engine,
     );
-    expect(got.lines).toEqual([
-      {
-        error:
-          "githost: a whole clone of this repository would be about 3.0 GiB, past the 2.5 GiB githost streams in one clone; clone with --depth or --filter, then fetch the rest",
-      },
-    ]);
-    expect(calls.uploadPack).toEqual([]);
-    // A shallow clone sends less than the packs hold: the engine's to judge.
-    const shallowGot = await postFetch(
-      await gitClaim(true),
-      fetchHead("huge", { done: false, deepen: 1 }),
-      engine,
-    );
-    expect(shallowGot.lines).not.toContainEqual(
+    expect(got.lines).not.toContainEqual(
       expect.objectContaining({ error: expect.any(String) as unknown }),
     );
     expect(calls.uploadPack).toHaveLength(1);

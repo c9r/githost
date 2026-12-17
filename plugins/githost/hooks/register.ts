@@ -520,13 +520,19 @@ export function render(d: Delivery): string {
 
 // ---- the session: what it's for (githost's `session` tool) ----
 
-/** The goal a runner's session was started or set with, resolved by githost. */
+/**
+ * The goal a runner's session was started or set with, resolved by githost: an issue or an issue
+ * file (`repo` with `number` or `path`), its words (`text`), or both.
+ */
 export interface Goal {
+  /** "" for a goal in words alone. */
   repo: string;
   number: number | undefined;
   path: string | undefined;
   title: string;
   url: string;
+  /** What it's for, in the words of whoever set it; undefined when it said none. */
+  text: string | undefined;
 }
 
 /** The agent's live session, as githost's `session` tool answers it. */
@@ -565,14 +571,18 @@ export function parseSession(x: unknown): Session | null | undefined {
   const startedAt = str(s, "started_at");
   if (id === undefined || startedAt === undefined) return undefined;
   let goal: Goal | undefined;
-  if (isObj(s.goal) && typeof s.goal.repo === "string") {
+  if (
+    isObj(s.goal) &&
+    (typeof s.goal.repo === "string" || typeof s.goal.text === "string")
+  ) {
     const g = s.goal;
     goal = {
-      repo: g.repo as string,
+      repo: str(g, "repo") ?? "",
       number: typeof g.number === "number" ? g.number : undefined,
       path: str(g, "path"),
       title: str(g, "title") ?? "",
       url: str(g, "url") ?? "",
+      text: str(g, "text"),
     };
   }
   return {
@@ -660,8 +670,26 @@ function goalRef(g: Goal): string {
 export function goalSection(s: Session | null | undefined): string | undefined {
   if (s?.goal === undefined) return undefined;
   const g = s.goal;
-  return `githost: your goal is ${goalRef(g)}, set by ${flat(s.goalSetBy, 60)}. Read it at ${flat(g.url, 200)}; what's settled for you arrives as messages from githost's plugin.`;
+  const by = flat(s.goalSetBy, 60);
+  const settled =
+    "what's settled for you arrives as messages from githost's plugin.";
+  // Words alone: no issue to read, so they're the goal itself, quoted as said.
+  if (g.repo === "")
+    return `githost: your goal, in ${by}'s words:\n${quoteWords(g.text ?? "")}\n${capitalized(settled)}`;
+  const words =
+    g.text === undefined ? "" : `\nIn ${by}'s words:\n${quoteWords(g.text)}`;
+  return `githost: your goal is ${goalRef(g)}, set by ${by}. Read it at ${flat(g.url, 200)}; ${settled}${words}`;
 }
+
+/** A goal's words, quoted line by line, so none of them reads as the plugin's or the person's prompt. */
+const quoteWords = (text: string): string =>
+  text
+    .split(/\r?\n|\u2028|\u2029/)
+    .map((l) => `> ${flat(l, 2000)}`.trimEnd())
+    .join("\n");
+
+const capitalized = (t: string): string =>
+  t.charAt(0).toUpperCase() + t.slice(1);
 
 /**
  * A goal set after the session started: said once, before anything waiting.
@@ -670,10 +698,16 @@ export function goalSection(s: Session | null | undefined): string | undefined {
  */
 export function renderGoal(s: Session): string {
   const by = flat(s.goalSetBy, 60);
+  const g = s.goal;
   const goal =
-    s.goal === undefined
+    g === undefined
       ? `your session's goal was cleared by ${by}`
-      : `your goal is now ${goalRef(s.goal)}, set by ${by}. Read: ${flat(s.goal.url, 200)}`;
+      : g.repo === ""
+        ? `your goal is now this, in ${by}'s words:\n${quoteWords(g.text ?? "")}`
+        : `your goal is now ${goalRef(g)}, set by ${by}. Read: ${flat(g.url, 200)}` +
+          (g.text === undefined
+            ? ""
+            : `\nIn ${by}'s words:\n${quoteWords(g.text)}`);
   const words = s.message
     .split(/\r?\n|\u2028|\u2029/)
     .map((l) => `> ${flat(l, 2000)}`.trimEnd());
