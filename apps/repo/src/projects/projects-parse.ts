@@ -445,7 +445,8 @@ function idsParam(url: URL, name: string): number[] | null {
 
 /**
  * GET /views/:n/grid's query: `filter`, `sortBy` (`12:asc,13:desc`), `groupBy` and
- * `verticalGroupBy` override the saved view (empty: none); `slice` picks a slice value; `perCell`;
+ * `verticalGroupBy` override the saved view (empty: none); `layout` draws it as another layout
+ * would; `slice` picks a slice value; `perCell`;
  * `after` pages the groups, or
  * `group`, `column` and `after` together page one cell.
  */
@@ -465,7 +466,9 @@ function parseGridQuery(url: URL): Projects.GridQuery {
   const after = p.get("after");
   if ((group === null) !== (column === null))
     return contract("group and column page one cell together");
+  const layout = p.get("layout");
   return {
+    layout: layout === null ? null : layoutOf(layout),
     filter: p.get("filter"),
     sortBy:
       sort === null

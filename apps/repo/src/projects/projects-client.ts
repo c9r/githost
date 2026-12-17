@@ -344,6 +344,7 @@ function gridParams(q: Projects.GridQuery): URLSearchParams {
   if (q.verticalGroupBy !== null)
     p.set("verticalGroupBy", q.verticalGroupBy.join(","));
   p.set("perCell", String(q.perCell));
+  if (q.layout !== null) p.set("layout", q.layout);
   if (q.slice !== null) p.set("slice", q.slice);
   if ("cell" in q.page) {
     p.set("group", q.page.cell.group);

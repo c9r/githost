@@ -1115,6 +1115,19 @@ describe("a view's grid", () => {
       ],
     );
     expect(h.groups[0]?.cells).toHaveLength(3);
+    // An unsaved layout: View 1, a saved table, drawn as a board gets Status's columns.
+    const asBoard = await ok(
+      call<Projects.Grid>(
+        projectOf(p.id),
+        owner,
+        "GET",
+        "/views/1/grid?layout=board",
+      ),
+    );
+    expect([
+      asBoard.applied.layout,
+      asBoard.columns.map((c) => c.name),
+    ]).toEqual(["board", ["No Status", "Todo", "In Progress", "Done"]]);
     // GitHub's view items: the saved filter, in order.
     await ok(
       call(projectOf(p.id), owner, "PATCH", "/views/" + n, { filter: "ship" }),
