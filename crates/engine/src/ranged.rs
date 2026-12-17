@@ -646,14 +646,21 @@ pub(crate) fn open(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Vec<Pack>> {
             }
         });
     }
+    // A key a rewrite replaced, forgotten here before this request held the packs (so no in-use
+    // record of its marker): the caller's list predates the Repo DO's swap. Left out, as View::of
+    // does, never read from R2; the caller says what that costs it (receive: its duplicates).
     let packs = keys
         .iter()
-        .map(|k| match found.remove(k.as_str()) {
-            Some(i) => Ok(Pack::new(k, i, None)),
-            None => {
-                let (name, i) = listed_index(cfg, repo, k)?;
-                Ok(Pack::new(k, i, Some(objects_dir(cfg, repo).join("pack").join(format!("pack-{name}.pack")))))
-            }
+        .filter_map(|k| match found.remove(k.as_str()) {
+            Some(i) => Some(Ok(Pack::new(k, i, None))),
+            None => match listed_index(cfg, repo, k) {
+                Ok((name, i)) => Some(Ok(Pack::new(k, i, Some(objects_dir(cfg, repo).join("pack").join(format!("pack-{name}.pack")))))),
+                Err(_) if reclaim::tombstone(cfg, repo, k).exists() => {
+                    eprintln!("packs {repo}: {k} was replaced and forgotten before this request: left out");
+                    None
+                }
+                Err(e) => Some(Err(e)),
+            },
         })
         .collect();
     if !remote.is_empty() {

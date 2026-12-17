@@ -1193,6 +1193,36 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
+    /// r105, 2026-12-17: a rewrite's pack forgotten here before a push began, by a list made before
+    /// the Repo DO's swap. Opened for that push, it's left out rather than failing the push, and
+    /// never read from R2; one never forgotten that's lost still fails.
+    #[test]
+    fn a_listed_pack_forgotten_before_the_request_is_left_out_not_read() {
+        let root = std::env::temp_dir().join(format!("forgotten-listed-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (url, seen) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let blob = |s: &str| git(&src, &["hash-object", "-w", "--stdin"], s);
+        let (one, two) = (blob("one\n"), blob("two\n"));
+        let (repo, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        pack(&cfg, repo, &src, &k("old"), &[&one]);
+        pack(&cfg, repo, &src, &k("pushed"), &[&two]);
+        // No request holds the packs: the forget leaves no in-use record of the marker it drops.
+        let f = serde_json::json!({"keys": [k("old")], "packs": [k("out"), k("pushed")]});
+        forget(&cfg, repo, &serde_json::to_vec(&f).unwrap()).unwrap();
+        assert!(!marker(&cfg, repo, &k("old")).exists() && tombstone(&cfg, repo, &k("old")).exists());
+        let gets = || seen.lock().unwrap().iter().filter(|c| c.0 == "GET").count();
+        let before = gets();
+        let _using = crate::Using::new(&cfg, repo);
+        let packs = crate::ranged::open(&cfg, repo, &[k("old"), k("pushed")]).expect("the push goes on");
+        assert_eq!(packs.iter().map(|p| p.key().to_owned()).collect::<Vec<_>>(), vec![k("pushed")]);
+        assert_eq!(gets(), before, "nothing read from R2 for it");
+        std::fs::remove_dir_all(root).ok();
+    }
+
     /// rev-eng on githost#28: a collect answers for exactly the listed packs, as a clone sees them.
     /// A moved root reaching an object only an unlisted cached pack holds fails it; what a visible
     /// root newly reaches that the pick and a hidden pack hold is copied (a clone isn't given the
