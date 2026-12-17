@@ -32,6 +32,8 @@ import type { AgentsOwner } from "./agents";
 /** A compact session as a row shows it: `exhausted` when its budget is spent. */
 export type ShownCompact = Omit<Compact, "state"> & {
   readonly state: Compact["state"] | "exhausted";
+  /** What it has spent and of what budget, in dollars (null: no budget), where auth listed it. */
+  readonly spend?: { readonly spent: number; readonly budget: number | null } | undefined;
 };
 
 /** How many of each list a page shows. */
@@ -112,6 +114,14 @@ export function compactOf(a: Agents.Listed): ShownCompact {
     state: out ? "exhausted" : c.state === "ended" ? "none" : c.state,
     since: c.since,
     session: c.session,
+    // auth keeps micro-dollars.
+    spend:
+      a.budget === null
+        ? undefined
+        : {
+            spent: a.budget.spent / 1_000_000,
+            budget: a.budget.budget === null ? null : a.budget.budget / 1_000_000,
+          },
   };
 }
 

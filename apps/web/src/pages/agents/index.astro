@@ -25,7 +25,8 @@ import { agentsAtWork, wordKey, type AtWork, type WorkRow } from "../../lib/acco
 import { refWords } from "../../lib/feedrows";
 import { shown } from "../../lib/feed";
 import { accountPath, describeUpdate, orgPeoplePath, repoPath } from "../../lib/format";
-import { orderRows } from "../../lib/account/agent-order";
+import { groupRows, type Grouped } from "../../lib/account/agent-order";
+import { agentShown } from "../../lib/format";
 
 const { services } = Astro.locals;
 // The switcher: "Yours", then one item per org the viewer belongs to (none: no switcher).
@@ -89,9 +90,19 @@ const countOf = (n: number, exact: boolean): string => (exact ? String(n) : `${n
 const noAgents = work.ready.length === 0 && work.rest.length === 0;
 const sessionOf = (name: string) => sessionOfAgent.get(name) ?? work.alsoSessions.get(name);
 // The administrator's list of everyone is by name; every other list is by what's happening.
-const ordered = everyone
-  ? { live: work.rest, idle: [], idleSince: undefined, revoked: 0 }
-  : orderRows([...work.ready, ...work.rest], sessionOf, (name) => lastBy.get(name)?.at, Date.now());
+const grouped: Grouped = everyone
+  ? { needs: [], working: work.rest, asleep: [], idle: [], revoked: 0 }
+  : groupRows([...work.ready, ...work.rest], sessionOf, (name) => lastBy.get(name)?.at, Date.now());
+const total = grouped.needs.length + grouped.working.length + grouped.asleep.length + grouped.idle.length;
+/** Working agents shown open; the rest fold under "N more working". */
+const WORKING_OPEN = 5;
+/** Names a folded group leads with. */
+const NAMED = 5;
+const plural = (n: number, one: string): string => `${n} ${n === 1 ? one : `${one}s`}`;
+const namesOf = (rows: readonly WorkRow[]): string => {
+  const shown = rows.slice(0, NAMED).map((r) => agentShown(r.agent.name, owner.login));
+  return rows.length > NAMED ? `${shown.join(", ")} and ${rows.length - NAMED} more` : shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1) ?? ""}` : (shown[0] ?? "");
+};
 const otherOwned = also !== null && !everyone ? owned.slice(1) : [];
 ---
 <Layout title="Agents" section="agents">
@@ -110,19 +121,49 @@ const otherOwned = also !== null && !everyone ? owned.slice(1) : [];
         { label: "Not running", href: org !== null ? `/agents/stopped?org=${encodeURIComponent(org.org)}` : "/agents/stopped" },
       ]} />
     )}
-    {(ordered.live.length > 0 || ordered.idle.length > 0) ? (
-      <section aria-labelledby="agents-h" class="ag-sec">
-        <h2 id="agents-h" class="sr-only">Agents, by what they're doing</h2>
-        {ordered.live.length > 0 && <ul class="ag-sheet">{ordered.live.map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>}
-        {ordered.idle.length > 0 && (
-          <details class="ag-idle" open={ordered.live.length === 0}>
-            <summary>{ordered.idle.length} {ordered.idle.length === 1 ? "agent" : "agents"} {ordered.idleSince !== undefined ? <>idle since <Time at={ordered.idleSince} format="date" /></> : "that haven't done anything yet"}</summary>
-            <ul class="ag-sheet">{ordered.idle.map((r) => <AgentRow row={r} owner={owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
-          </details>
+    {total > 0 && !everyone && (
+      <p class="ag-lede">The {plural(total, "agent")} you answer for{also !== null && <> in {owner.login} and {also.org}</>}: {[
+        `${grouped.working.length} working`,
+        ...(grouped.asleep.length > 0 ? [`${grouped.asleep.length} asleep`] : []),
+        ...(grouped.idle.length > 0 ? [`${grouped.idle.length} not running`] : []),
+        ...(grouped.needs.length > 0 ? [`${grouped.needs.length} ${grouped.needs.length === 1 ? "needs" : "need"} you`] : []),
+      ].map((part, i, all) => <>{i > 0 && (i === all.length - 1 ? (all.length > 2 ? ", and " : " and ") : ", ")}<strong>{part}</strong></>)}.</p>
+    )}
+    {total > 0 ? (
+      <>
+        {grouped.needs.length > 0 && (
+          <section aria-labelledby="needs-h" class="ag-sec">
+            <h2 id="needs-h" class="ag-h">Needs you</h2>
+            <ul class="ag-sheet">{grouped.needs.map((r) => <AgentRow row={r} owner={owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
+          </section>
         )}
+        {grouped.working.length > 0 && (
+          <section aria-labelledby="working-h" class="ag-sec">
+            <div class="ag-head"><h2 id="working-h" class="ag-h">Working</h2><span class="ag-hint">newest word first</span></div>
+            <ul class="ag-sheet">{grouped.working.slice(0, WORKING_OPEN).map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
+            {grouped.working.length > WORKING_OPEN && (
+              <details class="ag-more">
+                <summary>{grouped.working.length - WORKING_OPEN} more working</summary>
+                <ul class="ag-sheet">{grouped.working.slice(WORKING_OPEN).map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
+              </details>
+            )}
+          </section>
+        )}
+        {[
+          { key: "asleep", title: "Asleep", rows: grouped.asleep, words: "finished or waiting for something" },
+          { key: "idle", title: "Not running", rows: grouped.idle, words: "with no session" },
+        ].filter((f) => f.rows.length > 0).map((f) => (
+          <section aria-labelledby={`${f.key}-h`} class="ag-sec">
+            <h2 id={`${f.key}-h`} class="ag-h">{f.title}</h2>
+            <details class="ag-fold">
+              <summary><span><strong>{plural(f.rows.length, "agent")}</strong> {f.words}: {namesOf(f.rows)}</span> <span class="ag-show">Show</span></summary>
+              <ul class="ag-sheet">{f.rows.map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
+            </details>
+          </section>
+        ))}
         {work.moreReady && <p class="ag-foot ink-links">More is waiting on you than this shows. <a href="/pulls">Pull requests</a> and <a href="/">Home</a> have the rest.</p>}
         <Pagination label="Agents pages" previous={agentLinks.previous} following={agentLinks.next} />
-      </section>
+      </>
     ) : index.agents === null && !work.byWord && noAgents ? (
       <p class="ag-note">Only {owner.login} sees {owner.login}'s agents.</p>
     ) : noAgents && work.next === null && agentsAt.after === null ? (
@@ -130,7 +171,7 @@ const otherOwned = also !== null && !everyone ? owned.slice(1) : [];
     ) : (
       <p class="ag-note">{work.next !== null ? <>None on this page. <a href={agentLinks.next}>Next</a> has more.</> : "Nobody on this page."}</p>
     )}
-    {ordered.revoked > 0 && <p class="ag-foot">{ordered.revoked === 1 ? "1 revoked agent isn't" : `${ordered.revoked} revoked agents aren't`} listed. Each one's own page still opens.</p>}
+    {grouped.revoked > 0 && <p class="ag-foot">{grouped.revoked === 1 ? "1 revoked agent isn't" : `${grouped.revoked} revoked agents aren't`} listed. Each one's own page still opens.</p>}
     {otherOwned.length > 0 && <p class="ag-foot ink-links">{also?.org}'s agents are here with yours. {otherOwned.map((o, i) => <>{i > 0 && ", "}<a href={`/agents?org=${encodeURIComponent(o.org)}`}>{o.org}</a></>)}{otherOwned.length === 1 ? " has" : " have"} a list of {otherOwned.length === 1 ? "its" : "their"} own.</p>}
     {index.moreOthers && <p class="ag-foot">Other people's agents may work in {org === null ? "your" : `${owner.login}'s`} repositories too. This page reads only some of them.</p>}
     {!everyone && <p class="ag-foot ink-links"><a href={org !== null ? `/agents/tree?org=${encodeURIComponent(org.org)}` : "/agents/tree"}>Who started whom</a>{org !== null && <> · <a href={orgPeoplePath(org.org)}>People in {org.org}</a></>}</p>}
@@ -192,10 +233,20 @@ const otherOwned = also !== null && !everyone ? owned.slice(1) : [];
     color: var(--fg-muted);
   }
   .ag-foot { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
-  /* Idle agents, folded under the list: a summary as quiet as a foot line, a 24px target. */
-  .ag-idle { display: flex; flex-direction: column; gap: var(--space-3); }
-  .ag-idle > summary { min-height: 24px; width: fit-content; cursor: pointer; padding-inline: var(--head-inset); font-size: var(--text-sm); color: var(--fg-muted); }
-  .ag-idle[open] > summary { margin-bottom: var(--space-3); }
+  /* The count of what's happening, under the page's title (j3-agents). */
+  .ag-lede { margin: 0; font-size: var(--text-lg); line-height: var(--lh-normal); color: var(--fg-muted); text-wrap: pretty; }
+  .ag-lede strong { font-weight: var(--fw-normal); color: var(--fg-default); }
+  .ag-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+  .ag-hint { font-size: var(--text-meta); color: var(--fg-muted); padding-inline: var(--head-inset); }
+  /* More working agents: a link-like summary under the sheet, a 24px target. */
+  .ag-more > summary { min-height: 24px; width: fit-content; cursor: pointer; padding-inline: var(--head-inset); font-size: var(--text-sm); color: var(--fg-accent); text-decoration: underline; }
+  .ag-more[open] > summary { margin-bottom: var(--space-3); }
+  /* A folded group: one card naming who's in it, which opens into their rows. */
+  .ag-fold > summary { list-style: none; cursor: pointer; padding: var(--space-4) var(--card-pad); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); font-size: var(--text-sm); line-height: var(--lh-normal); color: var(--fg-muted); }
+  .ag-fold > summary::-webkit-details-marker { display: none; }
+  .ag-fold > summary strong { font-weight: var(--fw-normal); color: var(--fg-default); }
+  .ag-fold .ag-show { color: var(--fg-accent); margin-left: var(--space-2); }
+  .ag-fold[open] > summary { display: none; }
   .ag-sheet {
     list-style: none;
     margin: 0;

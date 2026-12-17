@@ -1,8 +1,9 @@
-// The order of /agents (lib/account/agent-order.ts): what's happening first, idle agents folded,
-// revoked ones out, and something open for the viewer never the reason a row comes first.
+// The groups of /agents (lib/account/agent-order.ts): out of budget needs you; a live session is
+// working, newest word first; asleep and not running are apart; revoked agents are out and counted;
+// something open for the viewer never moves a row.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FRESH_MS, IDLE_MS, orderRows } from "../src/lib/account/agent-order.ts";
+import { FRESH_MS, groupRows } from "../src/lib/account/agent-order.ts";
 import type { WorkRow } from "../src/lib/account/at-work.ts";
 import type { ShownCompact } from "../src/lib/account/people-index.ts";
 
@@ -39,47 +40,67 @@ const row = (
       : [],
 });
 
-const running = { state: "running" } as const satisfies Pick<ShownCompact, "state">;
+type State = Pick<ShownCompact, "state">;
+const names = (rows: readonly WorkRow[]) => rows.map((r) => r.agent.name.slice("githost/".length));
 
-void test("fresh words first, newest first; then live sessions; then lately heard; idle folded", () => {
-  const rows = [
-    row("old", NOW - 5 * 24 * HOUR),
-    row("fresh-older", NOW - 3 * HOUR),
-    row("never", undefined),
-    row("live-quiet", NOW - 3 * 24 * HOUR),
-    row("yesterday", NOW - FRESH_MS - HOUR),
-    row("fresh-newer", NOW - HOUR),
-  ];
-  const sessions = new Map<string, Pick<ShownCompact, "state">>([["githost/live-quiet", running]]);
-  const o = orderRows(rows, (n) => sessions.get(n), () => undefined, NOW);
-  assert.deepEqual(
-    o.live.map((r) => r.agent.name),
-    ["githost/fresh-newer", "githost/fresh-older", "githost/live-quiet", "githost/yesterday"],
+void test("each agent in its group, the most recently heard first", () => {
+  const sessions = new Map<string, State>([
+    ["githost/spent", { state: "exhausted" }],
+    ["githost/running-older", { state: "running" }],
+    ["githost/running-newer", { state: "running" }],
+    ["githost/starting", { state: "starting" }],
+    ["githost/sleeper", { state: "asleep" }],
+    ["githost/stopped", { state: "none" }],
+  ]);
+  const g = groupRows(
+    [
+      row("stopped", NOW - HOUR),
+      row("running-older", NOW - 3 * HOUR),
+      row("sleeper", NOW - 2 * HOUR),
+      row("spent", NOW - 5 * HOUR),
+      row("starting", undefined),
+      row("running-newer", NOW - HOUR),
+    ],
+    (n) => sessions.get(n),
+    () => undefined,
+    NOW,
   );
-  assert.deepEqual(o.idle.map((r) => r.agent.name), ["githost/old", "githost/never"]);
-  assert.equal(o.idleSince, NOW - 5 * 24 * HOUR);
-  assert.equal(o.revoked, 0);
+  assert.deepEqual(names(g.needs), ["spent"]);
+  assert.deepEqual(names(g.working), ["running-newer", "running-older", "starting"]);
+  assert.deepEqual(names(g.asleep), ["sleeper"]);
+  assert.deepEqual(names(g.idle), ["stopped"]);
+  assert.equal(g.revoked, 0);
 });
 
-void test("something open doesn't lift a row; revoked agents are out and counted", () => {
-  const o = orderRows(
-    [row("trial", undefined, { open: true }), row("worker", NOW - HOUR), row("gone", NOW - HOUR, { revoked: true })],
+void test("another owner's agent, with no session read, works while its words are fresh", () => {
+  const g = groupRows(
+    [row("fresh", NOW - HOUR), row("stale", NOW - FRESH_MS - HOUR)],
     () => undefined,
     () => undefined,
     NOW,
   );
-  assert.deepEqual(o.live.map((r) => r.agent.name), ["githost/worker"]);
-  assert.deepEqual(o.idle.map((r) => r.agent.name), ["githost/trial"]);
-  assert.equal(o.idleSince, undefined);
-  assert.equal(o.revoked, 1);
+  assert.deepEqual(names(g.working), ["fresh"]);
+  assert.deepEqual(names(g.idle), ["stale"]);
 });
 
-void test("a push lately keeps an agent out of the fold", () => {
-  const o = orderRows(
-    [row("pusher", undefined)],
+void test("something open doesn't move a row; revoked agents are out and counted", () => {
+  const g = groupRows(
+    [row("trial", undefined, { open: true }), row("gone", NOW - HOUR, { revoked: true })],
+    () => ({ state: "none" }),
     () => undefined,
-    () => NOW - IDLE_MS + HOUR,
     NOW,
   );
-  assert.equal(o.live.length, 1);
+  assert.deepEqual(names(g.idle), ["trial"]);
+  assert.deepEqual(names(g.needs), []);
+  assert.equal(g.revoked, 1);
+});
+
+void test("a push lately counts as heard from, for the order", () => {
+  const g = groupRows(
+    [row("quiet", NOW - 5 * HOUR), row("pusher", NOW - 9 * HOUR)],
+    () => ({ state: "running" }),
+    (n) => (n === "githost/pusher" ? NOW - HOUR : undefined),
+    NOW,
+  );
+  assert.deepEqual(names(g.working), ["pusher", "quiet"]);
 });
