@@ -138,6 +138,18 @@ function sessionAccount(s: Sent): Answer | undefined {
         expiresAt: Date.UTC(2026, 11, 16, 22, 1),
       },
     };
+  // One session by id: SESSION's detail, and auth's 404 for any other.
+  if (path === "/session/" + SESSION && s.method === "GET")
+    return { status: 200, body: DETAIL };
+  if (
+    path !== undefined &&
+    /^\/session\/[0-9a-f]{20}$/.test(path) &&
+    s.method === "GET"
+  )
+    return {
+      status: 404,
+      body: { type: "no-session", message: "No such session" },
+    };
   if (path === "/session/usage")
     return {
       status: 200,

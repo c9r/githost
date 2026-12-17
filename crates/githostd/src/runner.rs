@@ -625,6 +625,18 @@ const REMOTE_URL_WAIT: Duration = Duration::from_secs(10);
 /// How often the lease is renewed; it lasts five minutes.
 const LEASE_RENEW: Duration = Duration::from_secs(60);
 
+/// How soon the lease is asked again while the file's token has expired unrefreshed.
+const LEASE_RETRY: Duration = Duration::from_secs(10);
+
+/// Why the sessions under Remote Control stopped: the store took the login back.
+const LOGIN_LOST: &str = "the owner's Claude login was taken back (Remote Control turned off, the agent \
+                          stopped, another container took it, or its lease lapsed), so its session \
+                          under Remote Control was put to sleep; its next wake starts in a new container";
+
+/// Why they stopped: the owner forgot the login.
+const LOGIN_GONE: &str = "the owner removed their Claude login from githost, so its session under \
+                          Remote Control was put to sleep; its next wake starts in a new container";
+
 /// What a session holding the owner's Claude login keeps from its Read, Edit and WebFetch tools:
 /// the login, the configuration Claude Code and githostd act on (settings, hooks, MCP configuration,
 /// a clone's git config and hooks, githostd's own files), githostd's secrets and githost's doors.
@@ -1998,62 +2010,134 @@ impl Runner {
 
     /// Each tick, in a container: a login Claude Code refreshed goes back to the store, so the next
     /// container (a wake, a renew) starts from it and not from a refresh token already spent; and
-    /// the lease is renewed each minute. Lost, the login goes (`lose_login`). The store is asked
+    /// the lease is renewed each minute, or at once when the file's token has expired unrefreshed
+    /// (Claude Code's own refresh failed: the store may have a new login for it). The answer may be
+    /// a new login (`reseed`), or that it's lost or forgotten (`lose_login`). The store is asked
     /// with no lock held: a slow answer holds up nothing else.
     fn keep_login(&self) {
         let Some(c) = &self.cfg.container else {
             return;
         };
-        let Some((known, generation, due)) = self
+        let Some((known, generation, since)) = self
             .login
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .held
             .as_ref()
-            .map(|h| (h.known, h.generation, h.renewed.elapsed() >= LEASE_RENEW))
+            .map(|h| (h.known, h.generation, h.renewed.elapsed()))
         else {
             return;
         };
+        let due = since >= LEASE_RENEW
+            || (since >= LEASE_RETRY
+                && crate::claude_login::expired(&self.person, crate::util::now() * 1000));
         let store = crate::claude_login::Store::new(c.login_door());
-        // Some(newest the store has): still held. None: lost.
-        let answer = match crate::claude_login::refreshed(&self.person, known) {
-            Some((pair, at)) => store
-                .put(&pair, generation)
-                .map(|put| (put != crate::claude_login::Put::Lost).then_some(at)),
-            None if due => store.renew(generation).map(|kept| kept.then_some(known)),
+        let (answer, at) = match crate::claude_login::refreshed(&self.person, known) {
+            Some((pair, at)) => (store.put(&pair, generation), at),
+            None if due => (store.renew(generation), known),
             None => return,
         };
+        use crate::claude_login::Answer;
         match answer {
-            Ok(Some(at)) => self.set_login(|l| {
+            Ok(Answer::Held { .. }) => self.set_login(|l| {
                 if let Some(h) = l.held.as_mut().filter(|h| h.generation == generation) {
                     h.known = h.known.max(at);
                     h.renewed = Instant::now();
                 }
             }),
-            Ok(None) => self.lose_login(),
+            Ok(Answer::Reseeded { pair, generation }) => self.reseed(&pair, generation),
+            Ok(Answer::Lost) => self.lose_login(LOGIN_LOST),
+            Ok(Answer::Gone) => self.lose_login(LOGIN_GONE),
             // Not answered: tried again next tick. Unanswered for five minutes, the lease lapses,
             // and the next answer says it's lost.
             Err(e) => record(&self.home, json!({ "warning": e })),
         }
     }
 
-    /// The store says this container no longer holds the login: re-seeded, the agent stopped or
-    /// turned Remote Control off, another container took it, or the lease lapsed. The file goes at
-    /// once, so nothing here refreshes a chain another holds, and the sessions under it end.
-    fn lose_login(&self) {
+    /// The owner set a new login, and the store gave it to this lease (claude_login.rs): the
+    /// sessions under Remote Control here are stopped, the new pair written, the lease taken on
+    /// under its generation, and the sessions brought back on it (`claude respawn`: the same
+    /// Remote Control link). Stopped first, so no Claude Code still holding the old pair refreshes
+    /// it over the new one. A session that can't be brought back sleeps, and its next wake brings it
+    /// back on the new login.
+    fn reseed(&self, pair: &serde_json::Value, generation: i64) {
+        let env = self.base_env();
+        let running: Vec<Session> = self
+            .sessions()
+            .into_iter()
+            .filter(|s| s.agent.remote_control && s.state == "running")
+            .collect();
+        for s in &running {
+            if let Err(e) = self.claude.stop(&s.native, &env) {
+                record(&self.home, json!({ "session": s.session, "warning": e }));
+            }
+        }
+        if let Err(e) = crate::claude_login::write(&self.person, pair) {
+            record(&self.home, json!({ "warning": e }));
+            self.lose_login(
+                "the owner's Claude login was set again and couldn't be written here, so its \
+                 sessions under Remote Control were put to sleep",
+            );
+            return;
+        }
+        self.set_login(|l| {
+            l.held = Some(Held {
+                known: crate::claude_login::expires_at(pair).unwrap_or(0),
+                generation,
+                renewed: Instant::now(),
+            });
+        });
+        record(
+            &self.home,
+            json!({ "login": "the owner's Claude login was set again: its sessions under Remote Control restarted on it" }),
+        );
+        for s in &running {
+            match self
+                .launch(s, String::new())
+                .and_then(|l| self.claude.wake(&s.native, &l))
+            {
+                Ok(native) => self.with_state(|st| {
+                    if let Some(x) = st.sessions.get_mut(&s.session) {
+                        x.native = native;
+                        x.launched_at = Some(now());
+                    }
+                }),
+                Err(e) => {
+                    // Asleep at the next tick, and its next wake brings it back here, on the new login.
+                    record(&self.home, json!({ "session": s.session, "warning": e }));
+                }
+            }
+        }
+    }
+
+    /// This container no longer has the login (`why`, `LOGIN_LOST` or `LOGIN_GONE`). The file goes
+    /// first, before anything is said, so nothing here refreshes a chain another holds and no
+    /// session keeps a working login. Then the sessions under it are stopped, not ended: the next
+    /// tick puts each to sleep with its conversation, the container (spent) ends once nothing runs,
+    /// and what next wakes one comes to a new container, where it goes on as its agent is now: on
+    /// the login again if it's set and Remote Control is on, on the setup-token if it's off.
+    fn lose_login(&self, why: &str) {
+        crate::claude_login::remove(&self.person);
         self.set_login(|l| {
             l.held = None;
             l.spent = true;
         });
-        crate::claude_login::remove(&self.person);
-        let why = "the owner's Claude login was taken back (Remote Control turned off, the agent \
-                   stopped, or the login seeded again), so its session under Remote Control ended";
         record(&self.home, json!({ "warning": why }));
+        self.stop_remote_control(why);
+    }
+
+    /// Stop the sessions under Remote Control here, keeping their conversations (`lose_login`).
+    fn stop_remote_control(&self, why: &str) {
+        let env = self.base_env();
         for s in self.sessions() {
-            if s.agent.remote_control
-                && let Err(e) = self.end(&s.session, why)
-            {
-                record(&self.home, json!({ "warning": e }));
+            if s.agent.remote_control && s.state == "running" {
+                record(
+                    &self.home,
+                    json!({ "session": s.session, "agent": s.agent.login, "stopping": why }),
+                );
+                if let Err(e) = self.claude.stop(&s.native, &env) {
+                    record(&self.home, json!({ "session": s.session, "warning": e }));
+                }
             }
         }
     }
@@ -4487,6 +4571,94 @@ mod tests {
                 r#"POST /claude-login/lease {"generation":3}"#,
                 r#"PUT /claude-login {"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":9},"generation":3}"#,
                 r#"POST /claude-login/lease {"generation":3}"#,
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_new_login_is_taken_on_under_its_generation_and_a_forgotten_one_goes() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let door = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let answers = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for (status, body) in [
+                (204, ""),
+                (
+                    200,
+                    r#"{"claudeAiOauth":{"accessToken":"b","refreshToken":"s","expiresAt":4102444800000},"generation":4}"#,
+                ),
+                (204, ""),
+                (410, r#"{"gone":true}"#),
+            ] {
+                let mut rq = server.recv().unwrap();
+                let mut got = String::new();
+                let _ = rq.as_reader().read_to_string(&mut got);
+                seen.push(format!("{} {} {got}", rq.method(), rq.url()));
+                rq.respond(tiny_http::Response::from_string(body).with_status_code(status))
+                    .unwrap();
+            }
+            seen
+        });
+        let d = std::env::temp_dir().join(format!("githostd-reseed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let cfg = Config {
+            container: Some(crate::config::Container {
+                gateway: "http://127.0.0.1:9".into(),
+                save_secs: 60,
+                claude_token: false,
+                login_door: door,
+            }),
+            ..Config::default()
+        };
+        std::fs::create_dir_all(d.join("githostd")).unwrap();
+        let mut r = Runner::new(d.join("githostd"), cfg, "t", None);
+        Arc::get_mut(&mut r).unwrap().person = d.join("person");
+        // A token that expired an hour ago, and Claude Code hasn't refreshed it: its own refresh
+        // failed. The store is asked within seconds, not at the minute.
+        let an_hour_ago = (crate::util::now() - 3600) * 1000;
+        let old = json!({ "claudeAiOauth": { "accessToken": "a", "refreshToken": "r", "expiresAt": an_hour_ago } });
+        crate::claude_login::write(&r.person, &old).unwrap();
+        let ago = |d: Duration| Instant::now().checked_sub(d).unwrap();
+        r.set_login(|l| {
+            l.held = Some(Held {
+                known: an_hour_ago,
+                generation: 3,
+                renewed: ago(LEASE_RETRY),
+            })
+        });
+        r.keep_login();
+        // Asked again within the retry: nothing.
+        r.keep_login();
+        // The owner set a new login: written, and the lease goes on under its generation.
+        r.login.lock().unwrap().held.as_mut().unwrap().renewed = ago(LEASE_RETRY);
+        r.keep_login();
+        let now = crate::claude_login::read(&r.person).unwrap();
+        assert_eq!(now["claudeAiOauth"]["accessToken"], "b");
+        let lease: LeaseFile =
+            serde_json::from_slice(&std::fs::read(d.join("githostd").join(LEASE_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(
+            (lease.held, lease.generation, lease.known),
+            (true, 4, 4102444800000)
+        );
+        // Not expired now: renewed at the minute, under the new generation.
+        r.keep_login();
+        r.login.lock().unwrap().held.as_mut().unwrap().renewed = ago(LEASE_RENEW);
+        r.keep_login();
+        // The owner forgot it: the file goes, and nothing is held.
+        r.login.lock().unwrap().held.as_mut().unwrap().renewed = ago(LEASE_RENEW);
+        r.keep_login();
+        assert!(!crate::claude_login::file(&r.person).exists());
+        assert!(r.login.lock().unwrap().held.is_none());
+        let seen = answers.join().unwrap();
+        assert_eq!(
+            seen,
+            [
+                r#"POST /claude-login/lease {"generation":3}"#,
+                r#"POST /claude-login/lease {"generation":3}"#,
+                r#"POST /claude-login/lease {"generation":4}"#,
+                r#"POST /claude-login/lease {"generation":4}"#,
             ]
         );
         let _ = std::fs::remove_dir_all(&d);
