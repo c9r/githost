@@ -1082,6 +1082,7 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           expiresAt: null,
           makesRepos: false,
         },
+        chosen: null,
       } satisfies Agents.GrantAnswer,
     };
   if (s.method === "GET" && s.path === "/plan/usage")

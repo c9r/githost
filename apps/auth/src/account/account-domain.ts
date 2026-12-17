@@ -700,7 +700,12 @@ class AccountDomain extends DurableObject<Env> {
                 : { placeholder: true, shownCreatedAt: entity.createdAt }),
             },
           });
-          AgentsOps.constructGrant(context, body.grant, now);
+          AgentsOps.constructGrant(
+            context,
+            body.grant,
+            body.chosen ?? null,
+            now,
+          );
         },
       );
       AgentsSql.insertTree(context.sql, entity.accountId, {
