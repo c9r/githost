@@ -7,6 +7,7 @@ import type {
   CodeEngineCommit,
   Granted,
 } from "@githost/engine/contract";
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import * as IssuesImport from "../src/issues/issues-import.ts";
 import * as IssuesImportSql from "../src/issues/issues-import-sql.ts";
@@ -325,12 +326,13 @@ describe("issues import", () => {
       expect(step.outcome).toBe("walked");
       expect(step.issue.body).toBe("What's wrong, and why.");
       expect((await walk()).outcome).toBe("done");
-      // Done: the same issue, nothing read or written.
+      // Done: the same issue, its credits read again from the pinned commit (the file's history, its
+      // comments' and the mapping's) and, all as they were, nothing written.
       const reads = calls.length;
       const again = await walk();
       expect(again.outcome).toBe("done");
       expect(again.issue.number).toBe(number);
-      expect(calls.length).toBe(reads);
+      expect(calls.length).toBe(reads + 3);
       expect(comments()).toHaveLength(1);
     });
   });
@@ -556,6 +558,143 @@ describe("issues import", () => {
         }),
       ]);
     });
+  });
+
+  it("credits a noreply address the mapping names to that account only, and finds a comment's commit the record has stale", async () => {
+    const MAP = "9".repeat(40);
+    const LEAD = 66;
+    // This deployment's own noreply address for the builder, on its commits here.
+    const host = new URL(env.PUBLIC_ORIGIN).hostname;
+    const builder = String(AGENT) + "+acme.builder@noreply." + host;
+    const own = (c: CodeEngineCommit): CodeEngineCommit => ({
+      ...c,
+      author: { ...c.author, email: builder },
+    });
+    const mapping = (text: string): Story => ({
+      ...PLAIN,
+      history: [own(closed), own(added)],
+      mapping: commit(
+        MAP,
+        String(OWNER) + "+owner@noreply.githost.test",
+        T0 - 4 * HOUR,
+        "owner",
+      ),
+      texts: new Map([...PLAIN.texts, [MAP, text]]),
+    });
+    const run = (
+      story: Story,
+      agents: Record<string, number> = {
+        "acme/builder": AGENT,
+        "acme/sweep": SWEEP,
+      },
+    ) =>
+      withCollab(async (plain) => {
+        const access = withDirectory(withEngine(plain, [], story), agents);
+        const number = seed(access);
+        const { sql } = access.context;
+        // Another of the owner's agents re-pushed the builder's commits (a history push): no
+        // verified push of the builder's own.
+        sql.exec("DELETE FROM commit_pushes WHERE oid IN (?, ?)", ADD, CLOSE);
+        ProvenanceSql.recordCommits(
+          sql,
+          [ADD, CLOSE],
+          {
+            act: actOf(LEAD, OWNER),
+            reason: "push",
+            session: null,
+          },
+          1,
+          T0,
+        );
+        ProvenanceSql.recordCommits(sql, [MAP], person(OWNER), 3, T0);
+        // The record's comment row still names the commit from before the rewrite.
+        sql.exec(
+          "UPDATE record_files SET added_sha = ? WHERE path = ?",
+          "e".repeat(40),
+          COMMENT,
+        );
+        return IssuesImport.importIssue(
+          access,
+          acting(OWNER, "admin"),
+          PATH,
+          T0,
+        ).then(
+          ({ issue }) => {
+            const id = sql
+              .exec<{ id: number }>(
+                "SELECT comment_id AS id FROM issue_comments WHERE number = ?",
+                number,
+              )
+              .one().id;
+            return { issue, comment: IssuesSql.selectComment(sql, 1, id) };
+          },
+          (x: unknown) => x,
+        );
+      });
+
+    // Unmapped: the builder's opening is ghost, and a comment the walk can't place keeps a name,
+    // never the record's raw signer.
+    await withCollab(async (plain) => {
+      const access = withDirectory(withEngine(plain, [], PLAIN), {});
+      seed(access);
+      const { sql } = access.context;
+      sql.exec(
+        "UPDATE record_files SET added_sha = ?, added_at = ? WHERE path = ?",
+        "e".repeat(40),
+        T0 - 5 * HOUR,
+        COMMENT,
+      );
+      await IssuesImport.importIssue(access, acting(OWNER, "admin"), PATH, T0);
+      const identity = sql
+        .exec<{ source: string }>(
+          "SELECT source FROM issue_import_credits WHERE part LIKE 'comment/%'",
+        )
+        .one().source;
+      expect(identity).toBe("sweep");
+    });
+
+    // Mapped by its own noreply address: the builder's parts are the builder's; the comment's
+    // commit, found by author and time, is credited by its own rules (the mapping names sweep).
+    const ok = await run(
+      mapping(
+        "identities:\n  " +
+          builder +
+          ": acme/builder\n  sweep@agents.invalid: acme/sweep\n",
+      ),
+    );
+    expect(ok).toMatchObject({
+      issue: {
+        author: { accountId: AGENT },
+        importedFrom: { sha: ADD, credit: "mapped", mappedIn: MAP },
+      },
+      comment: {
+        author: { accountId: SWEEP },
+        importedFrom: {
+          sha: NOTE,
+          identity: "sweep <sweep@agents.invalid>",
+          credit: "mapped",
+        },
+      },
+    });
+
+    // A noreply address mapped to any other account is refused, whole.
+    for (const wrong of [
+      builder + ": acme/sweep",
+      String(SWEEP) + "+acme.builder@noreply." + host + ": acme/builder",
+    ])
+      expect(
+        await run(mapping("identities:\n  " + wrong + "\n")),
+      ).toMatchObject({ status: 409 });
+    // Another host's noreply (GitHub's) is an ordinary email to map, whatever its id.
+    expect(
+      await run(
+        mapping(
+          "identities:\n  " +
+            String(SWEEP) +
+            "+builder@users.noreply.github.com: acme/builder\n",
+        ),
+      ),
+    ).toMatchObject({ issue: { importedFrom: { credit: "ghost" } } });
   });
 
   it("maps only commits githost recorded pushed by the mapping's own push", async () => {
@@ -848,6 +987,165 @@ describe("issues import", () => {
       expect(IssuesSql.selectFileNumber(sql, PATH)).toBeUndefined();
       expect(issues()).toBe(count);
       expect(IssuesSql.selectRow(sql, number)).toEqual(before);
+    });
+  });
+
+  it("credits an import again, from its pinned commit, when the mapping changes: credits only, native parts untouched", async () => {
+    const MAP = "9".repeat(40);
+    const LEAD = 66;
+    const host = new URL(env.PUBLIC_ORIGIN).hostname;
+    const builder = String(AGENT) + "+acme.builder@noreply." + host;
+    const own = (c: CodeEngineCommit): CodeEngineCommit => ({
+      ...c,
+      author: { ...c.author, email: builder },
+    });
+    const before: Story = { ...PLAIN, history: [own(closed), own(added)] };
+    const after: Story = {
+      ...before,
+      mapping: commit(
+        MAP,
+        String(OWNER) + "+owner@noreply.githost.test",
+        T0 - 4 * HOUR,
+        "owner",
+      ),
+      texts: new Map([
+        ...PLAIN.texts,
+        [
+          MAP,
+          "identities:\n  " +
+            builder +
+            ": acme/builder\n  sweep@agents.invalid: acme/sweep\n",
+        ],
+      ]),
+    };
+    await withCollab(async (plain) => {
+      const agents = { "acme/builder": AGENT, "acme/sweep": SWEEP };
+      const unmapped = withDirectory(withEngine(plain, [], before), agents);
+      const mapped = withDirectory(withEngine(plain, [], after), agents);
+      const number = seed(unmapped);
+      const { sql } = plain.context;
+      // lead's history push carried the builder's commits; the record's comment row is stale.
+      sql.exec("DELETE FROM commit_pushes WHERE oid IN (?, ?)", ADD, CLOSE);
+      ProvenanceSql.recordCommits(
+        sql,
+        [ADD, CLOSE],
+        {
+          by: { accountId: LEAD, ownerId: OWNER },
+          kind: "agent",
+          reason: "push",
+          session: null,
+          chain: [],
+          countsAs: null,
+        },
+        1,
+        T0,
+      );
+      sql.exec(
+        "UPDATE record_files SET added_sha = ? WHERE path = ?",
+        "e".repeat(40),
+        COMMENT,
+      );
+      const admin = acting(OWNER, "admin");
+      const call = (access: Repo.ContextAccess) =>
+        IssuesImport.importIssue(access, admin, PATH, T0);
+      let outcome = (await call(unmapped)).outcome;
+      while (outcome === "made" || outcome === "walked")
+        outcome = (await call(unmapped)).outcome;
+      expect(outcome).toBe("done");
+      // A native comment, written after the import, and the issue as it stands.
+      sql.exec(
+        "INSERT INTO issue_comments (number, author_id, author_owner_id, author_relation, body, created_at) VALUES (?, ?, ?, 'owner', 'Live now.', ?)",
+        number,
+        LEAD,
+        OWNER,
+        T0 + HOUR,
+      );
+      const rows = () => ({
+        issue: sql
+          .exec(
+            "SELECT number, title, body, state, created_at, updated_at, closed_at FROM issues WHERE number = ?",
+            number,
+          )
+          .toArray(),
+        comments: sql
+          .exec(
+            "SELECT comment_id, body, created_at FROM issue_comments WHERE number = ? ORDER BY comment_id",
+            number,
+          )
+          .toArray(),
+        native: sql
+          .exec(
+            "SELECT * FROM issue_comments WHERE number = ? AND body = 'Live now.'",
+            number,
+          )
+          .toArray(),
+        events: sql
+          .exec(
+            "SELECT event_id, event, at, data FROM issue_events WHERE number = ? ORDER BY event_id",
+            number,
+          )
+          .toArray(),
+        parts: sql
+          .exec(
+            "SELECT part FROM issue_import_credits WHERE number = ? ORDER BY part",
+            number,
+          )
+          .toArray(),
+      });
+      const was = rows();
+      const audits = () =>
+        sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM audit_log").one().n;
+      const ghost = IssuesSql.selectRow(sql, number);
+      expect(ghost?.authorId).toBe(0);
+
+      // The mapping as the owner now says it: the same call credits again.
+      ProvenanceSql.recordCommits(sql, [MAP], person(OWNER), 3, T0);
+      const n = audits();
+      const again = await call(mapped);
+      expect(again.outcome).toBe("recredited");
+      expect(again.issue).toMatchObject({
+        author: { accountId: AGENT },
+        closedBy: { accountId: AGENT },
+        importedFrom: { sha: ADD, credit: "mapped", mappedIn: MAP },
+      });
+      const credits = IssuesImportSql.selectCredits(sql, number);
+      expect(
+        credits.map((c) => [c.part.split("/")[0], c.credit, c.sha, c.source]),
+      ).toEqual([
+        ["comment", "mapped", NOTE, "sweep <sweep@agents.invalid>"],
+        ["event", "mapped", CLOSE, "builder <" + builder + ">"],
+        ["issue", "mapped", ADD, "builder <" + builder + ">"],
+      ]);
+      expect(
+        sql
+          .exec<{ actor: number | null }>(
+            "SELECT actor_id AS actor FROM issue_events WHERE number = ?",
+            number,
+          )
+          .toArray()
+          .map((r) => r.actor),
+      ).toEqual([AGENT]);
+      // Numbers, words, times, parts and the native comment: as they were, byte for byte.
+      expect(rows()).toEqual(was);
+      // One audit entry, saying it was a re-credit, the mapping it read, and before and after.
+      expect(audits()).toBe(n + 1);
+      const entry = sql
+        .exec<{ entry: string }>(
+          "SELECT entry FROM audit_log ORDER BY rowid DESC LIMIT 1",
+        )
+        .one().entry;
+      const parsed: unknown = JSON.parse(entry);
+      expect(parsed).toMatchObject({
+        what: "import",
+        before: { number },
+        after: { number, step: "recredited", mapping: MAP },
+      });
+      // Before, as the import credited them: ghost.
+      expect(entry).toContain('"credit":"ghost"');
+
+      // Again with nothing changed: nothing written.
+      expect((await call(mapped)).outcome).toBe("done");
+      expect(audits()).toBe(n + 1);
     });
   });
 
