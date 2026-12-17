@@ -4,9 +4,9 @@
 //   POST  /api/v3/users/:agent/sessions                 start it {runner?, goal?, message?, role?, program?, repos?, fresh?, size?, image?, remote_control?}
 //   PATCH /api/v3/users/:agent/sessions/:id             {goal, message?} or {role, program?}
 //   POST  /api/v3/users/:agent/sessions/:id/renew       a fresh session in its place {goal?, message?, role?, program?, repos?}
-//   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
-//   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
-//   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
+//   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping: that session alone
+//   POST  /api/v3/users/:agent/stop                     202, the agent suspended, session or not
+//   DELETE /api/v3/users/:agent/stop                    204, its suspension lifted
 //   POST  /api/v3/users/:agent/remove                   {path}: 202 {job}, a folder removed from its home
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
@@ -243,6 +243,9 @@ function sessionOut(
     unheard_since: iso(s.unheardAt),
     // Absent from an auth older than them: none.
     waiting_until: iso(s.waitsUntil ?? null),
+    // Whether it runs under Remote Control; its link only for the person whose login it runs on.
+    remote_control: s.remoteControl,
+    remote_control_url: s.remoteControlUrl,
     failed: failedOut(s.failed),
     role: s.guide?.role ?? null,
     guide:

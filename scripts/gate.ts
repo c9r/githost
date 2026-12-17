@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // `pnpm gate:quick`: the quick gate, its independent suites in parallel, sharing one build.
 //
-//   node scripts/gate.ts [--all | --only a,b] [--cargo-jobs N] [--list]
+//   node scripts/gate.ts [--all | --only a,b] [--cargo-jobs N] [--list | --preflight]
 //
 // By default it runs only the suites the change can make fail, judged from the files it touches
 // against its base (scripts/gate-reach.ts); the rest pass as skipped, saying so. tsc, fmt, lint
 // and the preflight scans run for every change. --all runs every suite whatever changed (the
-// nightly run); --only runs the suites it names.
+// nightly run); --only runs the suites it names. --preflight runs the preflight scans alone and stops:
+// what land.ts runs on every landing, so the two can't drift apart.
 //
 // 1. Build once (scripts/build.ts, under the checkout's build lock): native engine and runner,
 //    wire.wasm, the web UI.
@@ -301,7 +302,7 @@ const opt = (k: string): string | undefined => {
 };
 if (args.includes("--help") || args.includes("-h")) {
   console.log(
-    "usage: node scripts/gate.ts [--all | --only a,b] [--cargo-jobs N] [--no-api-shards] [--list]",
+    "usage: node scripts/gate.ts [--all | --only a,b] [--cargo-jobs N] [--no-api-shards] [--list | --preflight]",
   );
   console.log(
     "  by default, only the suites the change can reach (scripts/gate-reach.ts); --all runs every one",
@@ -310,6 +311,8 @@ if (args.includes("--help") || args.includes("-h")) {
   console.log(`suites: ${SUITES.map((s) => s.name).join(", ")}`);
   process.exit(0);
 }
+/** --preflight: the preflight scans alone (land.ts's), then stop. */
+const preflightOnly = args.includes("--preflight");
 const available = SUITES.filter((s) => s.when === undefined || s.when());
 if (args.includes("--list")) {
   for (const s of available)
@@ -419,6 +422,10 @@ chosen = chosen.filter((s) => {
       `error: not TypeScript, or TypeScript with its checks turned off (see scripts/sources.ts):\n  ${sources.slice(0, 50).join("\n  ")}`,
     );
     process.exit(1);
+  }
+  if (preflightOnly) {
+    console.log("gate: preflight clean");
+    process.exit(0);
   }
 }
 

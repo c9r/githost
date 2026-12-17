@@ -178,6 +178,22 @@ export interface ReceiveResult extends Forgotten {
   hooks?: HookChanges | undefined;
   /** Path grants: per checked branch, what it introduces outside the writer's scopes (pathgrant.rs). */
   paths_outside?: PathsOutside[] | undefined;
+  /**
+   * githost's own tokens a refused push held (leaked.rs): at most 32, never a token; `tokens_more`: there
+   * were more. Refused by their form alone, nothing stored; repo has them revoked through auth's queue.
+   */
+  tokens?: TokensFound[] | undefined;
+  tokens_more?: boolean | undefined;
+}
+
+/** One githost token found in a push (crates/engine leaked.rs Found): its holder and hash, and where; never its text. */
+export interface TokensFound {
+  account: number;
+  /** SHA-256 hex of the token's text, as auth keeps a credential's. */
+  hash: string;
+  object: string;
+  commit?: string | undefined;
+  path?: string | undefined;
 }
 
 /**
@@ -1721,6 +1737,17 @@ export interface CoverResult {
   bytes: number;
   /** A cover built as a flight: its parts, `<prefix>/<n>` for n below `parts`, `total` bytes. */
   parted?: PartedPack;
+  /** Re-headed from its sources (rehead.rs), nothing counted; absent for a counted cover. */
+  reheaded?: true;
+  /** The engine's account of its time, in ms: filling packs, waiting for the gate, building. */
+  ms?: CoverTimes;
+}
+
+/** A cover's time as the engine spent it, in ms (cover.rs). */
+export interface CoverTimes {
+  fill: number;
+  wait: number;
+  build: number;
 }
 
 /** A mirror's push (push.rs): each ref's outcome, and what it cost. */
@@ -1853,6 +1880,35 @@ export interface AdoptResult extends Forgotten {
  * until then at most (restart.ts `restartAt`).
  */
 export const JOB_DEADLINE_MS = 30 * 60_000;
+
+/** The longest any job's deadline runs: under the engine's KEPT_FOR (jobs.rs, 2 hours), so an answer still waits. */
+export const JOB_DEADLINE_MAX_MS = 110 * 60_000;
+
+/** Pack bytes a job's deadline grows a minute for, past JOB_DEADLINE_MS: about 2 MiB/s. */
+const JOB_DEADLINE_BYTES_PER_MINUTE = 128 * 1024 * 1024;
+
+/**
+ * The deadline of a job over `bytes` of packs (its Sizing): JOB_DEADLINE_MS, a minute more per
+ * JOB_DEADLINE_BYTES_PER_MINUTE, at most JOB_DEADLINE_MAX_MS. Repo and the Engine DO each work it
+ * out from the same Sizing, so neither gives up on a job the other still waits for. A flat 30
+ * minutes refused every scan of githost/githost (4.4 GiB in 2,000+ packs) 8 to 122 s before the
+ * engine finished it, every half hour, and nothing past the scan ever ran (2026-12-17).
+ */
+export function jobDeadlineMs(bytes: number): number {
+  const more =
+    Number.isFinite(bytes) && bytes > 0
+      ? Math.floor(bytes / JOB_DEADLINE_BYTES_PER_MINUTE) * 60_000
+      : 0;
+  return Math.min(JOB_DEADLINE_MS + more, JOB_DEADLINE_MAX_MS);
+}
+
+/**
+ * The largest engine disk (standard-4, a reader's too; engine-size.ts ENGINE_DISK says it from
+ * here): a repository whose packs are larger can't be filled onto any engine, so RepoDomain never
+ * sends its clone there (the engine refuses one at its first range anyway: main.rs `Room`).
+ * Program cover-flight.md, "the disk ceiling".
+ */
+export const LARGEST_ENGINE_DISK = 20e9;
 
 /**
  * Most bytes one POST /packs/concat carries; repo's stream plans send a larger fetch to the
@@ -2092,6 +2148,30 @@ export interface PackJobReport {
     | { ok: true; kind: "mirror"; value: MirrorResult }
     | { ok: false; error: string };
 }
+
+/**
+ * Most bytes of a report sent whole on githost-pack-jobs: under a Queues message's 128 KB, with room
+ * for the envelope. A scan's answer has a line per pack (about 140 bytes), so a repository past
+ * about 800 packs outgrew it, its send threw, and every scan was refused at its deadline, its answer
+ * lost (githost/githost, 2,000+ packs, 2026-12-17).
+ */
+export const REPORT_INLINE_MAX = 100 * 1024;
+
+/**
+ * A report too large to send whole (REPORT_INLINE_MAX): the whole report stored in R2 at `stored`
+ * (reportKey), which repo's consumer reads back and deletes. `tmp/` expires, so one never delivered
+ * goes in a day.
+ */
+export interface StoredPackJobReport {
+  repo: string;
+  job_id: string;
+  kind: Job["kind"];
+  stored: string;
+}
+
+/** Where job `jobId` of repository `repo` keeps a report too large to send whole. */
+export const reportKey = (repo: string, jobId: string): string =>
+  `tmp/reports/${repo}/${jobId}.json`;
 
 // --- EngineEgress (WorkerEntrypoint, props {repo}: the Container's only way out) ---
 

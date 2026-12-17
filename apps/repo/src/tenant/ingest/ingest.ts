@@ -140,6 +140,11 @@ type SessionMoment =
   | "waiting"
   /** It can't go on by itself: its last turn failed for good, its runner refused to wake it, or its start failed. */
   | "failed"
+  /**
+   * Its runner said a new Remote Control link: it runs under Remote Control, so the person whose
+   * Claude login it is can talk to it live from the Claude app. Never the link itself (session-ops.ts).
+   */
+  | "remote-control"
   | "ended";
 
 /** Why, in a fixed word: never free text (that's `detail`). */
@@ -163,6 +168,7 @@ const SESSION_MOMENTS: readonly SessionMoment[] = [
   "resumed",
   "waiting",
   "failed",
+  "remote-control",
   "ended",
 ];
 const SESSION_WHYS: readonly SessionWhy[] = [

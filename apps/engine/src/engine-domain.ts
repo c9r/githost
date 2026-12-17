@@ -32,8 +32,11 @@ import {
 } from "./egress-auth.ts";
 import { PARTS_MAX } from "./flight-bounds.ts";
 import {
-  JOB_DEADLINE_MS,
   JOB_LOST,
+  jobDeadlineMs,
+  REPORT_INLINE_MAX,
+  reportKey,
+  type StoredPackJobReport,
   LAST_CHOICE,
   SEARCH_MAX_SEGMENTS,
 } from "./engine.ts";
@@ -75,7 +78,13 @@ import {
 import { commandList, nativeHead } from "./framing.ts";
 import { BUSY_WAITS_MS, drained, restartAt, staleStop } from "./restart.ts";
 import { Ingest } from "./ingest.ts";
-import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
+import {
+  deadlineOf,
+  jobKey,
+  type JobRecord,
+  LAUNCH_MS,
+  pollDelay,
+} from "./job-poll.ts";
 import {
   PART,
   packKey,
@@ -652,8 +661,23 @@ function coverResult(value: unknown): CoverResult | undefined {
   const bytes: unknown = Reflect.get(value, "bytes");
   if (typeof key !== "string" || !count(objects) || !count(bytes))
     return undefined;
+  const reheaded = Reflect.get(value, "reheaded") === true;
+  // Its timings ride along when they're counts (the repository logs them); else they're left out.
+  const msRaw: unknown = Reflect.get(value, "ms");
+  const t = (k: string): unknown =>
+    typeof msRaw === "object" && msRaw !== null
+      ? Reflect.get(msRaw, k)
+      : undefined;
+  const fill = t("fill");
+  const wait = t("wait");
+  const build = t("build");
+  const ms =
+    count(fill) && count(wait) && count(build)
+      ? { ms: { fill, wait, build } }
+      : {};
   const parted: unknown = Reflect.get(value, "parted");
-  if (parted === undefined) return { key, objects, bytes };
+  const rh = reheaded ? { reheaded: true as const } : {};
+  if (parted === undefined) return { key, objects, bytes, ...ms, ...rh };
   const prefix: unknown =
     typeof parted === "object" && parted !== null
       ? Reflect.get(parted, "prefix")
@@ -672,7 +696,14 @@ function coverResult(value: unknown): CoverResult | undefined {
     parts > 0 &&
     count(total) &&
     total === bytes
-    ? { key, objects, bytes, parted: { prefix, parts, total } }
+    ? {
+        key,
+        objects,
+        bytes,
+        parted: { prefix, parts, total },
+        ...ms,
+        ...rh,
+      }
     : undefined;
 }
 
@@ -784,6 +815,8 @@ function errorOf(value: unknown, status: number): string {
 const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   "receive-pack": ["push"],
   "upload-pack": ["fetch"],
+  // A flight's follow: under the clone's fetch grant, or its `follow` grant, which outlives it.
+  follow: ["fetch", "follow"],
   code: ["code", "fetch", "push", "job"],
   warm: ["fetch", "push", "code"],
   import: ["push"],
@@ -1247,14 +1280,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         .map(([p, g]) => `${p}:${g}`)
         .join(","),
     });
+    /** The job's packs as RepoDomain counted them: what a cover's flight is admitted by before its fill. */
+    const counts = { objects: 0, bytes: 0 };
     for (const [name, field] of [
       [OBJECTS, "objects"],
       [BYTES, "bytes"],
     ] as const) {
       const n: unknown =
         typeof r === "object" && r !== null ? Reflect.get(r, field) : undefined;
-      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
+      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) {
         headers.set(name, String(n));
+        counts[field] = n;
+      }
     }
     // This object holds its call through the job (runJob), so a rewrite answers when it ends
     // (reclaim.rs `wait`), not after its first seconds with a 202.
@@ -1300,9 +1337,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                       ...(job.beyond === undefined
                         ? {}
                         : { haves: [job.beyond.tip], exclude: job.beyond.key }),
+                      // With the packs' counts, so the engine begins the flight (and its
+                      // followers hear it) before it fills them (cover.rs flown).
                       ...(job.flight === undefined
                         ? {}
-                        : { flight: job.flight }),
+                        : { flight: { ...job.flight, ...counts } }),
                     },
                     rootsKey: job.rootsKey,
                   }
@@ -1330,11 +1369,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     // A start repeated (repo's lost answer): the job runs once, and is answered the same.
     if (kv.get<JobRecord>(jobKey(jobId)) === undefined) {
       const now = Date.now();
+      const bytes: unknown =
+        typeof r === "object" && r !== null
+          ? Reflect.get(r, "bytes")
+          : undefined;
       const record: JobRecord = {
         jobId,
         repo: v.claim.repo,
         kind: job.kind,
         startedAt: now,
+        // From the Sizing repo worked its own deadline out from (jobDeadlineMs), so this one is no
+        // earlier: it may be later, by the time the start took to arrive.
+        deadline: now + jobDeadlineMs(typeof bytes === "number" ? bytes : 0),
         launched: false,
         polls: 0,
         due: now + LAUNCH_MS,
@@ -1480,7 +1526,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * repo's deadline; else polled again, later. A poll never starts a Container.
    */
   private async pollJob(record: JobRecord, now: number): Promise<void> {
-    if (now > record.startedAt + JOB_DEADLINE_MS) {
+    if (now > deadlineOf(record)) {
       await this.endJob(record, {
         ok: false,
         error: "past the job's deadline",
@@ -1576,7 +1622,23 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       this.ctx.storage.kv.get<JobRecord>(jobKey(record.jobId))?.door ??
       record.door;
     if (door !== undefined) await this.closeDoor(door);
-    await this.env.PackJobQueue.send(report);
+    const whole = JSON.stringify(report);
+    if (new TextEncoder().encode(whole).byteLength <= REPORT_INLINE_MAX)
+      await this.env.PackJobQueue.send(report);
+    else {
+      // Too large for a message: stored, and the message says where (repo's consumer reads it back).
+      const stored = reportKey(record.repo, record.jobId);
+      await this.env.packs.put(stored, whole, {
+        httpMetadata: { contentType: "application/json" },
+      });
+      const pointer: StoredPackJobReport = {
+        repo: record.repo,
+        job_id: record.jobId,
+        kind: record.kind,
+        stored,
+      };
+      await this.env.PackJobQueue.send(pointer);
+    }
     this.ctx.storage.kv.delete(jobKey(record.jobId));
     // The last job ended: a restart held for it goes now.
     if (this.jobRecords().length === 0 && this.restartHeld !== null) {
@@ -1880,7 +1942,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (req.body === null)
       throw new HttpError({ status: 400, message: "No body" });
     const { head, rest } = await readFramed(req.body);
-    const v = await this.verified(head, keys, "upload-pack");
+    const v = await this.verified(head, keys, "follow");
     const asked = await smallJson(rest, FOLLOW_ASK_BYTES);
     const hash: unknown = Reflect.get(Object(asked), "hash");
     const from: unknown = Reflect.get(Object(asked), "from");
@@ -2206,7 +2268,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return {
       name: "EngineDomain",
       out: {
-        host: EGRESS_HOST,
+        hosts: [EGRESS_HOST],
         // The Container's only way out: EngineEgress, with this repository in its props.
         egress: () => {
           const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");
@@ -2280,10 +2342,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * outgrown or a push refused isn't held: the job would fail there anyway, and fails fast.
    */
   private restart(c: Container): void {
-    const at = restartAt(
-      this.jobRecords().map((j) => j.startedAt),
-      Date.now(),
-    );
+    const at = restartAt(this.jobRecords().map(deadlineOf), Date.now());
     if (at === undefined) {
       if (this.restartHeld !== null) clearTimeout(this.restartHeld);
       this.restartHeld = null;

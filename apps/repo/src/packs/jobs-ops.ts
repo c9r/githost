@@ -19,7 +19,9 @@
 // the old packs; a push checked against them stays valid after the swap, since a repack drops only
 // duplicates.
 import type {
+  CoverTimes,
   PackJobReport,
+  PartedPack,
   RepackResult,
 } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
@@ -185,7 +187,11 @@ async function repack(context: Repo.Context): Promise<void> {
     // repository's pushes pile up while a rewrite of a large pack kept missing its deadline, and
     // every clone then went to the engine (githost/program, 2026-12-16: 61 packs).
     const plan = planned(sql, own);
-    if (plan === null) return undefined;
+    // Nothing to merge: a reclaim step that let this go first (ReclaimOps.reclaim) goes now.
+    if (plan === null) {
+      ReclaimOps.afterJob(sql, now);
+      return undefined;
+    }
     const merge = plan.flatMap((i) => {
       const p = own[i];
       return p === undefined ? [] : [p.key];
@@ -366,23 +372,30 @@ function swap(context: Repo.Context, message: SwapMessage): void {
 }
 
 /**
- * A job ended outside its swap (a start that failed): ended, and whatever waited
- * for it goes now, as after a swap. In the caller's transaction.
+ * One line for each job's swap, whatever ended it: its outcome, how long since it started, and the
+ * list it leaves, so an operator can follow a repository's storage from the log alone. A rewrite
+ * collected again, a repack refused and a merge that lands all read alike here, and nothing else
+ * said them (githost/githost, 2026-12-17: the pack count crept, and no line said which jobs swapped).
  */
-function close(
+function logSwap(
   context: Repo.Context,
-  jobId: string,
-  state: "swapped" | "refused",
-  reason: string | null,
+  job: PacksSql.JobVal,
   now: number,
 ): void {
   const { sql } = context;
-  const job = PacksSql.selectJob(sql, jobId);
-  if (job === undefined) return;
-  PacksSql.endJob(sql, jobId, state, reason);
-  ReclaimOps.afterJob(sql, now);
-  SearchOps.afterJob(sql, now);
-  noteRepack(sql, now);
+  const ended = PacksSql.selectJob(sql, job.jobId);
+  if (ended === undefined) return;
+  const packs = PacksSql.select(sql);
+  const hidden = packs.filter((p) => p.hidden).length;
+  const marked = packs.filter((p) => !p.hidden && isStray(p)).length;
+  const kept = held(sql, packs).size;
+  const outcome =
+    ended.state === "refused"
+      ? `refused: ${ended.lastError ?? "no reason recorded"}`
+      : ended.state;
+  console.info(
+    `packs: r${String(context.entity.repoId)} swap ${job.kind} ${job.jobId} ${outcome}, ${String(Math.round((now - job.startedAt) / 1000))} s after its start; ${String(packs.length)} listed (${String(hidden)} hidden, ${String(marked)} marked, ${String(kept)} held by a rewrite)`,
+  );
 }
 
 /** A repack's swap: every merged pack still listed, and the output the key it was given. */
@@ -736,16 +749,56 @@ function parseResult(v: unknown): JobResult {
         !count(value.bytes)
       )
         return bad("a cover names its key, and counts its objects and bytes");
-      return {
-        ok: true,
-        kind: "cover",
-        value: { key: value.key, objects: value.objects, bytes: value.bytes },
-      };
+      {
+        // Built as a flight, its parts: kept, or the cover would be served as one pack at its
+        // prefix, which holds none (cover-ops.ts partedOf checks them against key and length).
+        const parted = partedReport(value.parted);
+        const ms = msReport(value.ms);
+        if (parted === "bad" || ms === "bad")
+          return bad(
+            "a cover's parts are {prefix, parts, total}, its ms counts",
+          );
+        return {
+          ok: true,
+          kind: "cover",
+          value: {
+            key: value.key,
+            objects: value.objects,
+            bytes: value.bytes,
+            ...(parted === undefined ? {} : { parted }),
+            ...(ms === undefined ? {} : { ms }),
+          },
+        };
+      }
     default:
       return bad(
         "result.kind must be mirror, repack, scan, rewrite, index, check, reaches or cover",
       );
   }
+}
+
+/** A cover report's `parted`: absent, its shape, or "bad". */
+function partedReport(v: unknown): PartedPack | undefined | "bad" {
+  if (v === undefined) return undefined;
+  if (typeof v !== "object" || v === null) return "bad";
+  const prefix: unknown = Reflect.get(v, "prefix");
+  const parts: unknown = Reflect.get(v, "parts");
+  const total: unknown = Reflect.get(v, "total");
+  return typeof prefix === "string" && count(parts) && count(total)
+    ? { prefix, parts, total }
+    : "bad";
+}
+
+/** A cover report's `ms`, the engine's account of its time: absent, its counts, or "bad". */
+function msReport(v: unknown): CoverTimes | undefined | "bad" {
+  if (v === undefined) return undefined;
+  if (typeof v !== "object" || v === null) return "bad";
+  const fill: unknown = Reflect.get(v, "fill");
+  const wait: unknown = Reflect.get(v, "wait");
+  const build: unknown = Reflect.get(v, "build");
+  return count(fill) && count(wait) && count(build)
+    ? { fill, wait, build }
+    : "bad";
 }
 
 function messageOf(error: unknown): string {

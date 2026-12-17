@@ -274,7 +274,7 @@ async function built(
   env: Env,
   engine: EnginePort,
   repo: string,
-  plan: { engine: UploadPackHead; affinity: string },
+  plan: EnginePlan,
   rest: ReadableStream<Uint8Array>,
 ): Promise<Part[]> {
   const head: UploadPackHead = { ...plan.engine, follow: true };
@@ -292,7 +292,24 @@ async function built(
     r.lines,
   ];
   if (r.kind === "stream") return [...lines, line({ pack: true }), r.pack];
-  return [...lines, flightPack(env, engine, repo, head, b.served, r.flight)];
+  return [
+    ...lines,
+    flightPack(env, engine, repo, followHead(head, plan), b.served, r.flight),
+  ];
+}
+
+/** A plan for the engine's build, with the follow grant its flight's follow opens with, if any. */
+type EnginePlan = Extract<FetchPlan, { engine: unknown }>;
+
+/**
+ * The head a flight's follow opens with: under the plan's `follow` grant where it has one, which
+ * lasts the whole follow (FOLLOW_CAP_MS), so a reopen late in a long build is let in; else the
+ * call's own, 10 minutes (cover-flight.md, "A follow past ten minutes").
+ */
+function followHead(head: UploadPackHead, plan: EnginePlan): UploadPackHead {
+  return plan.follow === undefined
+    ? head
+    : { ...head, grant: plan.follow.grant, scope: plan.follow.scope };
 }
 
 /**
@@ -328,6 +345,7 @@ function flightPack(
     {
       progress: (text) => line({ progress: text }),
       pack: line({ pack: true }),
+      timed: true,
     },
   );
 }
@@ -361,7 +379,7 @@ async function builtPack(
   env: Env,
   engine: EnginePort,
   repo: string,
-  plan: { engine: UploadPackHead; affinity: string },
+  plan: EnginePlan,
   rest: ReadableStream<Uint8Array>,
 ): Promise<ReadableStream<Uint8Array> | { error: string }> {
   const head: UploadPackHead = { ...plan.engine, follow: true };
@@ -376,7 +394,14 @@ async function builtPack(
     };
   }
   if (r.kind === "stream") return prefixed(packLine(undefined), r.pack);
-  return flightPack(env, engine, repo, head, b.served, r.flight);
+  return flightPack(
+    env,
+    engine,
+    repo,
+    followHead(head, plan),
+    b.served,
+    r.flight,
+  );
 }
 
 /**
@@ -412,7 +437,7 @@ function cutHead(e: unknown): boolean {
 async function build(
   env: Env,
   engine: EnginePort,
-  plan: { engine: UploadPackHead; affinity: string },
+  plan: EnginePlan,
   rest: ReadableStream<Uint8Array>,
 ): Promise<
   { result: UploadPackResult & Forgotten; served: string | null } | "busy"
@@ -971,6 +996,8 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     sessionsTruncated: a.sessions_truncated ?? false,
     sessionsIgnored: a.sessions_ignored ?? 0,
     githost: a.hooks?.githost?.ref ?? null,
+    tokens: a.tokens ?? [],
+    tokensMore: a.tokens_more ?? false,
   };
 }
 

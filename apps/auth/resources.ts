@@ -107,6 +107,17 @@ export const resources: ResourcesOf = (mode) => ({
         DEAD,
         perMessage("githost-mod-start"),
       ),
+      // githost tokens a refused push held: retried as the others are, and dead-lettered past the
+      // limit, where githost-dead logs it for an operator; a lost one is a live token someone handled.
+      consumer(
+        mode,
+        "githost-credential-leaked",
+        batch("githost-credential-leaked"),
+        batch("githost-credential-leaked"),
+        10,
+        DEAD,
+        perMessage("githost-credential-leaked"),
+      ),
       // A payer's plan limit crossed: retried as the others are; a lost one is a warning never given.
       consumer(
         mode,
@@ -149,6 +160,8 @@ export const resources: ResourcesOf = (mode) => ({
     CLAUDE_API: "https://api.anthropic.com",
     // The operator's own account, when its agents run on the engine's CLAUDE_TOKEN; the engine's too.
     CLAUDE_TOKEN_ACCOUNT: "",
+    // The account whose opted-in agents may hold the engine's CLAUDE_LOGIN under Remote Control; the engine's too.
+    CLAUDE_LOGIN_ACCOUNT: "",
     // mcp's origin: connector tokens are for exactly `<MCP_ORIGIN>/mcp`, the resource mcp serves.
     // In an instance it is mcp's host, set for auth and mcp alike (config/worker-config.ts).
     MCP_ORIGIN: LOCAL_ORIGIN,

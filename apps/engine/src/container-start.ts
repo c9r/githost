@@ -22,8 +22,8 @@ export interface Startable<Egress> {
 export interface StartPlan<Egress> {
   /** For errors: "Engine", "Runner". */
   name: string;
-  /** Its calls to `host`, answered by `egress`: its only way out, unless it has the internet. */
-  out: { host: string; egress: () => Egress };
+  /** Its calls to each of `hosts`, answered by `egress`: its only way out, unless it has the internet. */
+  out: { hosts: readonly string[]; egress: () => Egress };
   /**
    * Whether it reaches the internet. The engine doesn't: it parses bytes anyone may have sent, and
    * needs nothing there. A CI runner does, as GitHub's do (runner-start.ts).
@@ -105,7 +105,11 @@ export async function startContainer<Egress>(
   // Read afresh each time: the Container's state moves while this awaits.
   const running = (): boolean => c.running;
   if (!running()) {
-    await c.interceptOutboundHttp(plan.out.host, plan.out.egress());
+    // One egress for every host, made only when the Container isn't running: whatever it holds for this start
+    // (an agent's boot id) stays the start's, however often this object is rebuilt while it runs.
+    const egress = plan.out.egress();
+    for (const host of plan.out.hosts)
+      await c.interceptOutboundHttp(host, egress);
     const options = await plan.options();
     options.enableInternet = plan.internet;
     if (!running()) {

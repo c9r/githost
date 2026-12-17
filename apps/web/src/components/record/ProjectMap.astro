@@ -8,7 +8,7 @@
  */
 import Icon from "../Icon.astro";
 import { branchesPath, comparePath } from "../../lib/format";
-import { boardPath, plain, projectAheadCapped, projectLine, projectsPath, recordPath, shortRef, type RecordProject } from "../../lib/record";
+import { boardPath, plain, projectAheadCapped, projectLine, recordPath, shortRef, type RecordProject } from "../../lib/record";
 interface Props {
   repo: string;
   projects: RecordProject[];
@@ -23,7 +23,7 @@ const { repo: name, projects, base: ref, board, id } = Astro.props;
 ---
 {/* Not a landmark: the page draws it twice (beside, or after the status) and shows one. */}
 <div class="panel panel-pad stack map">
-  <div class="section-head"><h2 id={id}>Projects</h2><a class="small" href={projectsPath(name)}>All projects</a></div>
+  <div class="section-head"><h2 id={id}>Projects</h2><a class="small" href={boardPath(name)}>All projects</a></div>
   <ul class="map-list">
     {projects.slice(0, 8).map((p) => {
       const line = projectLine(p);

@@ -60,14 +60,26 @@ import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import type { Ingest } from "@githost/repo/tenant";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
-import * as TreeOps from "../tree/tree-ops.ts";
-import * as UsageSql from "../usage/usage-sql.ts";
+import * as UsageOps from "../usage/usage-ops.ts";
 import * as Session from "./session.ts";
 import * as SessionClient from "./session-client.ts";
 import * as SessionSql from "./session-sql.ts";
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+
+/** A suspended agent's start: lifting the suspension is its own act. */
+const suspended = (mark: Stop.Mark): HttpError =>
+  new HttpError({
+    status: 409,
+    type: "suspended",
+    message:
+      "Suspended by " +
+      mark.by.login +
+      " at " +
+      new Date(mark.at).toISOString() +
+      ": lift it first, then start it",
+  });
 
 const noSession = (): HttpError =>
   new HttpError({
@@ -861,6 +873,19 @@ const guideUnseen = (role: SessionRoleAsk): HttpError =>
   });
 
 /**
+ * The starter's owner, an agent's, where the Repo finds its grant to judge the guide read made for it
+ * by id from its queue; null for a person, or a starter that isn't the caller (the caller is the
+ * starter wherever a guide is asked for).
+ */
+function ownerOfStarter(
+  access: Account.ContextAccess,
+  starter: number,
+): number | null {
+  const p = AccountOps.principalOf(access);
+  return p === undefined || p.id !== starter ? null : p.owner;
+}
+
+/**
  * A guide's read or check refused, as the starter hears it: 422 no-role when the role isn't there
  * for them (they can't read its program, or it names no such role), saying which: an agent never
  * starts without the instructions it was given. 503 when the repository doesn't answer.
@@ -920,6 +945,8 @@ async function readGuide(
   rid: string,
   acting: Acting,
   role: SessionRoleAsk,
+  /** The starter's owner when it's an agent, as the Repo judges the read by (RecordClient.readGuide). */
+  owner: number | null,
 ): Promise<SessionGuideKit> {
   const repo = await guideRepo(context, rid, acting, role);
   try {
@@ -927,6 +954,7 @@ async function readGuide(
       repo.access,
       repo.repoId,
       role.role,
+      owner,
     );
     return { ...read, kit: read.kit ?? null, program: role.program };
   } catch (error) {
@@ -989,9 +1017,9 @@ function resumable(
  * The same start asked again by the same caller while its session is live answers that session
  * (200), so a client that lost the answer can ask again; another start is busy (409).
  *
- * A stopped agent is started by whoever may undo its stop (StopOps.requireMayLift), which lifts it
- * for every token of its own; its home hears before its runner does (1). A stop that comes while
- * this waits isn't undone by it.
+ * A suspended agent isn't started (409 `suspended`, naming who suspended it and when): its
+ * suspension is lifted first (DELETE /stop), as its own act. A suspension that comes while this
+ * waits refuses it too.
  */
 async function startSession(
   access: Account.ContextAccess,
@@ -1001,7 +1029,7 @@ async function startSession(
   const { context } = access;
   const mark = StopOps.markOf(context);
   const by = await StopOps.standingOf(access, "start", now);
-  if (mark !== undefined) StopOps.requireMayLift(context, by, mark);
+  if (mark !== undefined) throw suspended(mark);
   if (body.remoteControl !== undefined)
     requireMaySetRemoteControl(access, by, body.remoteControl);
   // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
@@ -1271,6 +1299,7 @@ async function startAs(
       session: ref.id,
       byId: by.id,
       byLogin: by.login,
+      byOwner: ownerOfStarter(access, by.id),
       role:
         role === null ? undefined : { program: role.program, role: role.role },
       job: JSON.stringify(job),
@@ -1356,6 +1385,7 @@ async function tellPrepare(
         access.rid,
         { for: p.byId },
         p.role,
+        p.byOwner,
       );
       // After the await: a recast asked meanwhile is read next; this one is let go.
       const now = Date.now();
@@ -1878,7 +1908,7 @@ async function pickRunner(
  * asked again, since the first may never have reached the runner. A runner with nothing
  * to stop ends it here; any other refusal is said, and the session stays stopping. A delivery that
  * failed is queued, and said (503) after the job is queued. A retired agent is refused (422). The
- * agents it made pass up to its creator, from its queue (TreeOps.startPass).
+ * agents it made stay its own: a lift gives it back whole (retiring is what passes them up).
  */
 async function stopAgent(
   access: Account.ContextAccess,
@@ -1898,7 +1928,6 @@ async function stopAgent(
         "This agent is retired, so there's nothing to stop. CI runs it started before that finish; to cut them off from githost, revoke it, and to end one, cancel it",
     });
   const open = SessionSql.selectOpen(context.sql, agent.accountId);
-  if (open === undefined && params.sessionOnly) throw noSession();
   // Past the hour (its tokens are done), it's ended here, as when the runner has nothing to stop.
   const overdue = open !== undefined && isOverdue(open, now);
   const changed = AuditActs.byCaller(access, now, () => {
@@ -1907,9 +1936,6 @@ async function stopAgent(
     if (stopping)
       SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
     if (stopped || stopping) AgentsOps.bumpGrantVersion(context, now);
-    // Its agents answer to whoever answers for it now, from its queue; starting it again doesn't
-    // bring them back.
-    TreeOps.startPass(context, by.id, now);
     if (overdue) endOverdue(context, open, now);
     recompact(context);
     return stopped || stopping;
@@ -1966,12 +1992,42 @@ function endGrant(context: Account.Context, now: number): void {
     StreamOps.scheduleDelivery(context, now, 0);
 }
 
-/** PUT /stop and DELETE /session: whether a session is what's to stop (404 `no-session` without one). */
+/** PUT /stop's: when, and why in the suspender's words. */
 interface SessionStopParams {
   readonly now: number;
-  readonly sessionOnly: boolean;
   /** In the stopper's words: '' when they gave none. */
   readonly why: string;
+}
+
+/**
+ * DELETE /session: end the agent's open session, and only that (404 `no-session` without one). Its
+ * runner pushes what's unpushed and ends it (the stop job, 1), as a suspension's does; past its hour
+ * it's ended here. The agent isn't suspended: its other tokens, wherever it runs, go on as before,
+ * and the agents it made stay its own. Whoever may suspend it may (StopOps.standingOf). A retired
+ * agent is refused (422), as a suspension is.
+ */
+async function endSession(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<void> {
+  const by = await StopOps.standingOf(access, "stop", now);
+  const { context } = access;
+  const agent = refreshAgent(context);
+  requireNotRetired(agent);
+  const open = SessionSql.selectOpen(context.sql, agent.accountId);
+  if (open === undefined) throw noSession();
+  const overdue = isOverdue(open, now);
+  const changed = AuditActs.byCaller(access, now, () => {
+    const stopping = open.state !== "stopping";
+    if (stopping)
+      SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
+    if (overdue) endOverdue(context, open, now);
+    recompact(context);
+    return stopping || overdue;
+  });
+  // Its owner's list hears the session's state (1); a failure stays queued, and the end stands.
+  if (changed) await StreamOps.deliverNow(context, access.rid);
+  if (!overdue) await queueStop(access, open, by.login);
 }
 
 /** PUT /stop's body: none, or `{why}` (a string of at most Stop.MAX_WHY characters, or null). */
@@ -2351,6 +2407,7 @@ async function setRole(
         session: live.id,
         byId: by.id,
         byLogin: by.login,
+        byOwner: ownerOfStarter(access, by.id),
         role: { program: role.program, role: role.role },
         job: p?.job,
         recast: { at: now, was: p?.recast?.was ?? live.guide?.role ?? "" },
@@ -2544,7 +2601,25 @@ async function getSession(
       type: "no-session",
       message: "No session",
     });
-  return Session.viewOf(newest);
+  return withLink(access, Session.viewOf(newest), newest);
+}
+
+/**
+ * The view with its Remote Control link, for the one person it opens for: the person whose Claude
+ * login it runs on (loginPersonOf). Anyone else reads `remoteControl` alone, so the link of a
+ * session of that person's own claude.ai account goes no further than them.
+ */
+function withLink<V extends Session.View>(
+  access: Account.ContextAccess,
+  view: V,
+  session: Session.Val,
+): V {
+  if (session.link === null) return view;
+  const principal = AccountOps.principalOf(access);
+  const theirs =
+    principal?.kind === "user" &&
+    principal.id === loginPersonOf(access.context);
+  return theirs ? { ...view, remoteControlUrl: session.link } : view;
 }
 
 /**
@@ -2623,7 +2698,10 @@ async function listSessions(
   const page = rows.slice(0, limit);
   const details = await detailsOf(access, page);
   return {
-    sessions: page.map((row) => detailOf(context, row)),
+    sessions: page.flatMap((row, i) => {
+      const detail = details[i];
+      return detail === undefined ? [] : [withLink(access, detail, row)];
+    }),
     next: rows.length > limit ? (page.at(-1)?.startedAt ?? null) : null,
     prunedBefore:
       SessionSql.selectState(context.sql, context.entity.accountId)
@@ -2684,7 +2762,9 @@ async function sessionById(
       type: "no-session",
       message: "No such session",
     });
-  return detailOf(context, session);
+  const [detail] = await detailsOf(access, [session]);
+  if (detail === undefined) throw noSession();
+  return withLink(access, detail, session);
 }
 
 /**
@@ -3326,6 +3406,26 @@ async function sessionMoved(
         },
         now,
       );
+    // A new link, even on a move that changed nothing else: a moment for its timeline, without the
+    // link, which only the login's person reads (withLink). A respawn's same link changes nothing.
+    const linked =
+      typeof body.remoteControlUrl === "string" &&
+      SessionSql.setRemoteControlUrl(context.sql, ref, body.remoteControlUrl);
+    if (linked)
+      StreamOps.record(
+        context,
+        {
+          type: "account/session",
+          accountId: ref.accountId,
+          session: ref.id,
+          moment: "remote-control",
+          why: null,
+          until: null,
+          detail: null,
+          by: null,
+        },
+        now,
+      );
     // Delivered to its home off this request (1, from the queue): recorded alone, a moment waited for
     // whatever else of the agent's was next delivered, and most never reached its timeline. Any move
     // sends what's still waiting, so one kept before that was fixed goes at the session's next turn.
@@ -3727,6 +3827,7 @@ export {
   setRole,
   startSession,
   liftStop,
+  endSession,
   stopAgent,
   reclaimFolder,
   stopEnded,
