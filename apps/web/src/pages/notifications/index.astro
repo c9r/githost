@@ -285,7 +285,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
               <li class:list={["thread", { unread: t.unread }]}>
                 <span class="nt-kind" title="Account notice"><Icon name="alert" /></span>
                 <div class="nt-body">
-                  <a class="title" href={t.subject.url.startsWith("http") ? new URL(t.subject.url).pathname + new URL(t.subject.url).hash : t.subject.url}>
+                  <a class="title" href={t.subject.url === null ? "/notifications" : t.subject.url.startsWith("http") ? new URL(t.subject.url).pathname + new URL(t.subject.url).hash : t.subject.url}>
                     {t.unread && <span class="sr-only">Unread: </span>}{t.subject.title}
                   </a>
                   <p class="meta">

@@ -776,6 +776,59 @@ function selectLogSeq(sql: SqlStorage): number {
  * update (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
  * cover holds (packs/cover-ops.ts) may be unreachable then. A range of the primary key.
  */
+/** A ref_log row a ref moved away by: its seq, the ref, the tip it left, and how. */
+interface MovedAway {
+  readonly seq: number;
+  readonly ref: string;
+  readonly old: string;
+  readonly how: string;
+}
+
+/**
+ * The first `limit` ref_log rows after `seq` that moved a ref under `prefixes` away from its tip
+ * (movedAwaySince's), oldest first.
+ */
+function movedAwayRows(
+  sql: SqlStorage,
+  seq: number,
+  prefixes: readonly string[],
+  limit: number,
+): MovedAway[] {
+  const within = prefixes
+    .map(
+      (_, i) =>
+        `(ref >= ?${String(5 + 2 * i)} AND ref < ?${String(6 + 2 * i)})`,
+    )
+    .join(" OR ");
+  return sql
+    .exec<{
+      seq: number;
+      ref: string;
+      old: string;
+      new: string;
+      replaced: number;
+    }>(
+      `SELECT seq, ref, old, new, replaced FROM ref_log WHERE seq > ?1 AND (replaced = 1 OR (ref LIKE ?2 AND old != ?3)) AND (${within}) ORDER BY seq LIMIT ?4`,
+      seq,
+      QUEUE_REFS + "%",
+      ZERO_OID,
+      limit,
+      ...prefixes.flatMap((p) => [p, p + TOP]),
+    )
+    .toArray()
+    .map((row) => ({
+      seq: row.seq,
+      ref: row.ref,
+      old: row.old,
+      how:
+        row.new === ZERO_OID
+          ? "deleted"
+          : row.replaced === 1
+            ? "forced"
+            : "moved (a queue ref)",
+    }));
+}
+
 function movedAwaySince(
   sql: SqlStorage,
   seq: number,
@@ -942,6 +995,8 @@ export type {
   RefLogRow as LogRow,
   KeptRow,
   AcceptanceLogRow,
+  LastMove,
+  MovedAway,
 };
 /**
  * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
@@ -980,10 +1035,52 @@ function selectPusherLogin(
   );
 }
 
+/** A ref's last move, when it moved to `oid`: when, its place in the log, and who (undefined for githost). */
+interface LastMove {
+  readonly at: number;
+  readonly seq: number;
+  readonly by: Repo.Actor | undefined;
+  readonly act: Acts.Id;
+}
+
+/** `ref`'s last logged move, if it moved to `oid`; undefined when the log ends elsewhere or is empty. */
+function selectLastMove(
+  sql: SqlStorage,
+  ref: string,
+  oid: string,
+): LastMove | undefined {
+  const row = sql
+    .exec<{
+      seq: number;
+      new: string;
+      at: number;
+      agentId: number | null;
+      agentOwnerId: number | null;
+      act: number;
+    }>(
+      "SELECT seq, new, at, agent_id AS agentId, agent_owner_id AS agentOwnerId, act FROM ref_log " +
+        "WHERE ref = ? ORDER BY seq DESC LIMIT 1",
+      ref,
+    )
+    .toArray()[0];
+  if (row === undefined || row.new !== oid) return undefined;
+  return {
+    at: row.at,
+    seq: row.seq,
+    act: row.act,
+    by:
+      row.agentId === null
+        ? undefined
+        : { accountId: row.agentId, ownerId: row.agentOwnerId },
+  };
+}
+
 export {
+  selectLastMove,
   selectPusherLogin,
   iterateBranches,
   selectLogSeq,
+  movedAwayRows,
   movedAwaySince,
   ROOTS,
   REF_ROOTS,

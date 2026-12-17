@@ -25,6 +25,7 @@ import * as AuditActs from "../audit/audit-acts.ts";
 import * as Account from "../account/account.ts";
 import {
   ACCEPTANCE_AGENTS,
+  reservedAgentName,
   validAcceptanceLogin,
   validAgentName,
 } from "../account/names.ts";
@@ -604,6 +605,13 @@ async function setRestoredGrant(
 ): Promise<Agents.GrantView> {
   const { context } = access;
   if (grant === null) throw invalid("grant: required");
+  // A retired agent stays retired: its grant is never set again, even the restore's empty one.
+  if (context.entity.retiredAt !== null)
+    throw new HttpError({
+      status: 409,
+      type: "retired",
+      message: "This agent is retired for good: make a new one",
+    });
   const creator = await creatorGrant(access);
   const current = AgentsSql.selectGrant(context.sql, context.entity.accountId);
   if (current === undefined) throw notAnAgent();
@@ -924,6 +932,8 @@ const FIRST_TOKEN: Omit<Credential.TokenCreateBody, "expires"> = {
 function parseAgentCreateBody(body: unknown, now: number): Agents.CreateBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, displayName, budget, grant } = body;
+  if (typeof name === "string" && reservedAgentName(name))
+    throw invalid(`invalid login: "${name}" is reserved`);
   if (typeof name !== "string" || !validAgentName(name))
     throw invalid(
       "name: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
@@ -1604,6 +1614,8 @@ async function makeOwned(
 function parseRestoreBody(body: unknown): Agents.RebuildBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, displayName, creator, grant, token } = body;
+  if (typeof name === "string" && reservedAgentName(name))
+    throw invalid(`invalid login: "${name}" is reserved`);
   if (typeof name !== "string" || !validAgentName(name))
     throw invalid(
       "name: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",

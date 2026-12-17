@@ -3,7 +3,11 @@
 // agent's own container; and the engine's claim, which opens that one agent's runner and no other's.
 import { importIssuerKeys, getAuthClaims } from "@githost/lib/claims";
 import { openBox } from "@githost/lib/sealed-box";
-import { env, runInDurableObject } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
@@ -350,7 +354,9 @@ describe("a start's pick", () => {
         resume: false,
       },
     );
-    expect(started.status).toBe(201);
+    expect(started.status).toBe(202);
+    // Its job is queued from the agent's own queue (session/prepare).
+    await runDurableObjectAlarm(stubOf("agent"));
     const runnerId = String(field(started.body, "runner"));
     // Its calls to Claude are counted at the engine's door: that's its spend.
     await runInDurableObject(stubOf("agent"), (_i, state) => {
@@ -415,7 +421,9 @@ describe("a start's pick", () => {
       "/session",
       body,
     );
-    expect(started.status).toBe(201);
+    expect(started.status).toBe(202);
+    // Its job is queued from the agent's own queue (session/prepare).
+    await runDurableObjectAlarm(stubOf("agent"));
     const runnerId = String(field(started.body, "runner"));
     expect(await sentTo(env.RunnerQueueDomain, "r" + runnerId)).toMatchObject([
       { body: { container: { runnerId, size: "standard-4" } } },
@@ -459,7 +467,9 @@ describe("a start's pick", () => {
       "/session",
       body,
     );
-    expect(started.status).toBe(201);
+    expect(started.status).toBe(202);
+    // Its job is queued from the agent's own queue (session/prepare).
+    await runDurableObjectAlarm(stubOf("agent"));
     const runnerId = String(field(started.body, "runner"));
     expect(await sentTo(env.RunnerQueueDomain, "r" + runnerId)).toMatchObject([
       { body: { container: { runnerId, image: "web" } } },

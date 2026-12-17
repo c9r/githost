@@ -60,6 +60,17 @@ const STOPPED = "its container stopped";
  * (bounded at ten minutes), before its first report.
  */
 const SILENT_MS = 20 * 60_000;
+/**
+ * How long githostd may go without asking for work, while githost has work open for it, once it has
+ * asked since this start. Its main loop asks every 25 s or so and never waits on a save, a clone or a
+ * job (a report can wait minutes behind a save), so silence this long means it's gone. Longer than a
+ * save on its way out after a stop nothing here asked for, which githostd bounds at eight minutes, and
+ * than a deploy's changeover, which has failed githost's answers to runners for about five minutes while the
+ * engine's own read went on; short enough that a wake it took and never answered is offered again
+ * (the queue, on the end) before the job's bounds fail it: its boot ask gives up ten minutes after
+ * the lease lapsed, two minutes after the take, and the end comes at most a check after this.
+ */
+const SILENT_BUSY_MS = 10 * 60_000;
 /** How it ended, when githostd went silent. */
 const SILENT = "githostd stopped reporting, and its container was ended";
 
@@ -129,8 +140,10 @@ interface LifeView {
   readonly retiredAt: number | null;
   readonly stoppedAt: number | null;
   readonly spentAt: number | null;
-  /** When githostd last reported, ms; null when it never has. */
+  /** When githostd was last heard, reporting or asking for work, ms; null when it never has been. */
   readonly seenAt: number | null;
+  /** When it last asked for work, ms; null when it never has. */
+  readonly askedAt: number | null;
 }
 
 const NO_WORK: LifeView = {
@@ -140,6 +153,7 @@ const NO_WORK: LifeView = {
   stoppedAt: null,
   spentAt: null,
   seenAt: null,
+  askedAt: null,
 };
 
 /**
@@ -426,21 +440,23 @@ class ContainerLife {
       ...read,
       reachedSince: reached ? (read.reachedSince ?? ports.now()) : undefined,
     };
-    // Running to the platform, but githostd hasn't reported for SILENT_MS while githost could hear
-    // it (counted from githost's return after an outage, which silences every runner): whatever runs there, it
-    // isn't githostd taking jobs (seen when everything in it was killed but the platform's view). Its
-    // session would be held for its longest stretch, a day, so it's ended, and its session woken.
+    // Running to the platform, but githostd hasn't been heard for SILENT_MS while githost could hear
+    // it (counted from githost's return after an outage, which silences every runner), or hasn't asked
+    // for work open for it for SILENT_BUSY_MS: whatever runs there, it isn't githostd taking jobs (seen
+    // when everything in it was killed but the platform's view). Its session would be held for its
+    // longest stretch, a day, so it's ended, and its session woken.
+    const since = (at: number | null): number =>
+      ports.now() -
+      Math.max(at ?? now.at, now.at, now.reachedSince ?? ports.now());
     if (
       seen !== undefined &&
       seen !== "refused" &&
       now.stopping === null &&
-      ports.now() -
-        Math.max(
-          seen.seenAt ?? now.at,
-          now.at,
-          now.reachedSince ?? ports.now(),
-        ) >=
-        SILENT_MS
+      (since(seen.seenAt) >= SILENT_MS ||
+        (seen.busy &&
+          seen.askedAt !== null &&
+          seen.askedAt >= now.at &&
+          since(seen.askedAt) >= SILENT_BUSY_MS))
     ) {
       console.log(
         JSON.stringify({ event: "container-silent", agent: now.of.agentId }),
@@ -519,6 +535,10 @@ class ContainerLife {
       const at: unknown = Reflect.get(Object(ends), name);
       return typeof at === "number" ? at : null;
     };
+    const at = (name: string): number | null => {
+      const ms: unknown = Reflect.get(Object(view), name);
+      return typeof ms === "number" ? ms : null;
+    };
     return {
       busy:
         jobs !== 0 ||
@@ -530,9 +550,8 @@ class ContainerLife {
       retiredAt: since("retired_at"),
       stoppedAt: since("stopped_at"),
       spentAt: since("spent_at"),
-      seenAt: ((at: unknown) => (typeof at === "number" ? at : null))(
-        Reflect.get(Object(view), "seen_at"),
-      ),
+      seenAt: at("seen_at"),
+      askedAt: at("asked_at"),
     };
   }
 }
@@ -547,6 +566,7 @@ export {
   INACTIVE_MS,
   REFUSED_CALLS,
   REVOKED_STOP_CHECKS,
+  SILENT_BUSY_MS,
   SILENT_MS,
   SPENT_MS,
   STOP_CHECKS,

@@ -54,11 +54,16 @@ async function read(
 }
 
 const noConcat = () => Promise.reject(new Error("no concat expected"));
+const noBuild = () => Promise.reject(new Error("no build expected"));
 
 describe("RepoService's relay of a clone's wait", () => {
   it("ends in an error when RepoDomain's lines end before the plan", async () => {
     const got = await read(
-      waited(linesOf({ progress: "githost: building one pack" }), noConcat),
+      waited(
+        linesOf({ progress: "githost: building one pack" }),
+        noConcat,
+        noBuild,
+      ),
     );
     expect(got).toEqual({
       error: "repo's fetch answer ended while the clone waited",
@@ -67,7 +72,7 @@ describe("RepoService's relay of a clone's wait", () => {
 
   it("ends in an error when the line after the wait isn't a pack", async () => {
     const got = await read(
-      waited(linesOf({ stream: STREAM, concat: null }), noConcat),
+      waited(linesOf({ stream: STREAM, concat: null }), noConcat, noBuild),
     );
     expect(got).toEqual({
       error: "repo's fetch answer after the wait isn't a pack",
@@ -82,8 +87,10 @@ describe("RepoService's relay of a clone's wait", () => {
       grant: "g",
     };
     const got = await read(
-      waited(linesOf({ stream: STREAM, concat, bytes: 40 }), () =>
-        Promise.reject(new Error("the engine refused the key")),
+      waited(
+        linesOf({ stream: STREAM, concat, bytes: 40 }),
+        () => Promise.reject(new Error("the engine refused the key")),
+        noBuild,
       ),
     );
     expect(got).toEqual({ error: "the engine refused the key" });
@@ -97,6 +104,7 @@ describe("RepoService's relay of a clone's wait", () => {
           { error: "githost: couldn't be built; try again" },
         ),
         noConcat,
+        noBuild,
       ),
     );
     expect(got).toEqual({
@@ -116,12 +124,69 @@ describe("RepoService's relay of a clone's wait", () => {
       grant: "g",
     };
     const got = await read(
-      waited(linesOf({ stream: STREAM, concat, bytes: 14 }), () =>
-        Promise.resolve(streamOf("PACK the cover")),
+      waited(
+        linesOf({ stream: STREAM, concat, bytes: 14 }),
+        () => Promise.resolve(streamOf("PACK the cover")),
+        noBuild,
       ),
     );
     expect(got).toEqual({
       text: JSON.stringify({ pack: true, bytes: 14 }) + "\nPACK the cover",
     });
+  });
+
+  const ENGINE = {
+    engine: { repo: "r1" },
+    affinity: "r1",
+  };
+
+  it("relays the engine's pack, with its own pack line, when the plan after the wait is the engine's", async () => {
+    const got = await read(
+      waited(
+        linesOf(
+          { progress: "githost: building this clone's pack instead" },
+          ENGINE,
+        ),
+        noConcat,
+        // builtPack's answer carries its pack line: a flight's follow says it after its count.
+        () =>
+          Promise.resolve(
+            streamOf(JSON.stringify({ pack: true }) + "\nPACK this clone's"),
+          ),
+      ),
+    );
+    expect(got).toEqual({
+      text:
+        JSON.stringify({
+          progress: "githost: building this clone's pack instead",
+        }) +
+        "\n" +
+        JSON.stringify({ pack: true }) +
+        "\nPACK this clone's",
+    });
+  });
+
+  it("says why when the engine's pack can't follow the wait", async () => {
+    const got = await read(
+      waited(linesOf(ENGINE), noConcat, () =>
+        Promise.resolve({ error: "githost: the readers are full" }),
+      ),
+    );
+    expect(got).toEqual({
+      text: JSON.stringify({ error: "githost: the readers are full" }) + "\n",
+    });
+  });
+
+  it("ends in an error, not a short pack, when the engine's pack is cut after the pack line", async () => {
+    const cut = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(encoder.encode("PACK half"));
+        c.error(new Error("the engine's stream was cut"));
+      },
+    });
+    const got = await read(
+      waited(linesOf(ENGINE), noConcat, () => Promise.resolve(cut)),
+    );
+    expect(got).toEqual({ error: "the engine's stream was cut" });
   });
 });

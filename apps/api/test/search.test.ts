@@ -97,6 +97,27 @@ describe("GET /api/v3/search/code", () => {
       params.get("type"),
     ]).toEqual(["issue", "1", "Bug"]);
     expect(params.get("repoId")).not.toBeNull();
+    // has: and no: parent-issue, type and sub-issues go along.
+    await call(
+      w,
+      "GET",
+      "/api/v3/search/issues?q=" +
+        encodeURIComponent(
+          "no:parent-issue has:sub-issues no:type repo:acceptance/pin",
+        ),
+      { auth },
+    );
+    const more = new URL(
+      "http://x" +
+        (w.sent.filter((s) => s.path.startsWith("/reads/reviews?"))[1]?.path ??
+          ""),
+    ).searchParams;
+    expect([
+      more.get("kind"),
+      more.get("hasParent"),
+      more.get("subIssues"),
+      more.get("typed"),
+    ]).toEqual(["issue", "false", "true", "false"]);
     // Another repo: beside it matches nothing, and reads nothing.
     const other = await call(
       w,
@@ -110,7 +131,7 @@ describe("GET /api/v3/search/code", () => {
     expect(other.body).toMatchObject({ total_count: 0 });
     expect(
       w.sent.filter((s) => s.path.startsWith("/reads/reviews?")),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
   });
 
   it("says which permission an issue search lacked, and nothing when it lacked none", async () => {

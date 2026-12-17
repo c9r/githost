@@ -7,7 +7,7 @@
 // (plat-retire removes auth's when auth imports this one). Pure: no Env and no I/O.
 //
 // The producers' contract: repo's Inbox puts `WakeMessage` and `TookMessage` on `githost-wake`,
-// repo's RunnerQueue puts `SessionMovedMessage` on `githost-session-moved`, and repo's Tenant puts
+// repo's RunnerQueue puts `SessionMovedMessage` and `RunnerDiskMessage` on `githost-session-moved`, and repo's Tenant puts
 // `MemberLeftMessage` on `githost-member-left` and `UsageNoticeMessage` on `githost-usage-notice`.
 // repo's push hooks put `ModStartMessage` on `githost-mod-start`, and auth answers each on the
 // repository's `POST /push-hooks/start-answer`.
@@ -110,6 +110,47 @@ interface InboundSessionMovedMessage {
    * its wakes until then, and wakes it then. Absent from a RunnerQueue older than it.
    */
   readonly until?: number | null | undefined;
+}
+
+/**
+ * A container's disk has dropped past a mark (RunnerQueue's disk-ops.ts): told once on the way down
+ * past each, so a disk that fills is heard about while there's room to act. Account tells the agent and
+ * whoever made it.
+ */
+interface InboundRunnerDiskMessage {
+  readonly kind: "runner/disk";
+  readonly agentId: number;
+  readonly runner: string;
+  /** Bytes free to githostd in the agent's home, as it last reported. */
+  readonly free: number;
+  /** Bytes of the container's disk. */
+  readonly total: number;
+  /** When it reported, ms. */
+  readonly at: number;
+}
+
+/**
+ * A remove job's answer (RunnerQueue's answer-actor.ts): a folder in the agent's home removed, or
+ * not. Account tells whoever asked (`by`) and the agent.
+ */
+interface InboundRunnerRemovedMessage {
+  readonly kind: "runner/removed";
+  readonly agentId: number;
+  readonly runner: string;
+  /** The job's id: a message told twice is one answer. */
+  readonly job: string;
+  /** Whoever asked; null when it isn't known. */
+  readonly by: number | null;
+  /** The path asked for, relative to the agent's folder. */
+  readonly path: string;
+  readonly ok: boolean;
+  /** Bytes freed; null when it failed. */
+  readonly bytes: number | null;
+  /** Whether the saved home no longer has it; null when it failed. */
+  readonly saved: boolean | null;
+  /** Why the save didn't, or why it failed, in the runner's words. */
+  readonly why: string | null;
+  readonly at: number;
 }
 
 /** Someone who answers for a mod's code: a person, or an agent (one with an owner). */
@@ -318,6 +359,41 @@ function isModStartMessage(v: unknown): v is InboundModStartMessage {
   );
 }
 
+const isBytes = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+/** Is `v` a runner's disk message, which auth's `githost-session-moved` consumer accepts too? */
+function isRunnerDiskMessage(v: unknown): v is InboundRunnerDiskMessage {
+  return (
+    isRecord(v) &&
+    v["kind"] === "runner/disk" &&
+    isId(v["agentId"]) &&
+    typeof v["runner"] === "string" &&
+    isBytes(v["free"]) &&
+    isBytes(v["total"]) &&
+    v["total"] > 0 &&
+    isBytes(v["at"])
+  );
+}
+
+/** Is `v` a remove job's answer, which auth's `githost-session-moved` consumer accepts too? */
+function isRunnerRemovedMessage(v: unknown): v is InboundRunnerRemovedMessage {
+  return (
+    isRecord(v) &&
+    v["kind"] === "runner/removed" &&
+    isId(v["agentId"]) &&
+    typeof v["runner"] === "string" &&
+    typeof v["job"] === "string" &&
+    (v["by"] === null || isId(v["by"])) &&
+    typeof v["path"] === "string" &&
+    typeof v["ok"] === "boolean" &&
+    (v["bytes"] === null || isBytes(v["bytes"])) &&
+    (v["saved"] === null || typeof v["saved"] === "boolean") &&
+    isNullableString(v["why"]) &&
+    isBytes(v["at"])
+  );
+}
+
 /** Is `v` a message auth's `githost-session-moved` consumer accepts? */
 function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
   return (
@@ -347,6 +423,8 @@ export type {
   InboundWakeQueueMessage as WakeQueueMessage,
   InboundSessionState as SessionState,
   InboundKeptWork as KeptWork,
+  InboundRunnerDiskMessage as RunnerDiskMessage,
+  InboundRunnerRemovedMessage as RunnerRemovedMessage,
   InboundSessionMovedMessage as SessionMovedMessage,
   InboundMemberLeftMessage as MemberLeftMessage,
   InboundUsageMetric as UsageMetric,
@@ -365,6 +443,8 @@ export {
   WAKE_AUTHORS,
   SESSION_STATES,
   isWakeQueueMessage,
+  isRunnerDiskMessage,
+  isRunnerRemovedMessage,
   isSessionMovedMessage,
   isMemberLeftMessage,
   isUsageNoticeMessage,

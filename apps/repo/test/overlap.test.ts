@@ -552,7 +552,12 @@ describe("overlap: reads", () => {
 /** `access` answering mergeability's paths with `paths` (or failing), recording calls. */
 function measuring(
   access: Repo.ContextAccess,
-  paths: string[] | "fail" | "refused" | { truncated: string[] },
+  paths:
+    | string[]
+    | "fail"
+    | "refused"
+    | { truncated: string[] }
+    | { unrelated: string[] },
   calls: EngineCall[],
 ): Repo.ContextAccess {
   const engine =
@@ -571,13 +576,27 @@ function measuring(
               { ok: true, value: { paths: { paths, truncated: false } } },
               calls,
             )
-          : engineAnswering(
-              {
-                ok: true,
-                value: { paths: { paths: paths.truncated, truncated: true } },
-              },
-              calls,
-            );
+          : "unrelated" in paths
+            ? engineAnswering(
+                {
+                  ok: true,
+                  value: {
+                    paths: {
+                      paths: paths.unrelated,
+                      truncated: false,
+                      unrelated: true,
+                    },
+                  },
+                },
+                calls,
+              )
+            : engineAnswering(
+                {
+                  ok: true,
+                  value: { paths: { paths: paths.truncated, truncated: true } },
+                },
+                calls,
+              );
   return {
     ...access,
     context: { ...access.context, ports: { ...access.context.ports, engine } },
@@ -766,6 +785,27 @@ describe("overlap: review round 1", () => {
       await foldAll(access, T0);
       expect(calls).toHaveLength(5);
       expect(rowsOf(access, "feature")).toEqual(["new.ts", "old.ts"]);
+    });
+  });
+
+  it("a branch of another history (no merge base with the default branch) holds no paths and tells no one", async () => {
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      push(plain, agent2, "project", B, changed("PRINCIPLES.md"));
+      await foldAll(plain);
+      const calls: EngineCall[] = [];
+      // Another history: the engine finds no merge base, so its paths are every file it has.
+      const access = measuring(
+        plain,
+        { unrelated: ["PRINCIPLES.md", "a.md", "b.md"] },
+        calls,
+      );
+      push(access, agent, "orphan", C, changed("PRINCIPLES.md"));
+      await foldAll(access);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(rowsOf(access, "orphan")).toEqual([]);
+      expect(notices(access, AGENT2)).toEqual([]);
+      expect(notices(access, AGENT)).toEqual([]);
     });
   });
 

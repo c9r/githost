@@ -115,6 +115,22 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.openOidcSession(access, ref);
   },
+  "POST /browser/code": (
+    f: Fixture<Credential.BrowserCodeBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.browserCode(access, ref, f.body);
+  },
+  "POST /browser/sessions": (
+    f: Fixture<Credential.BrowserSignInBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.openBrowser(access, ref, f.body);
+  },
   "DELETE /sessions/current": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
@@ -248,6 +264,14 @@ const CALLS = {
       arg(f, 0),
       f.body.repository,
     );
+  },
+  "POST /credential/leaked": (
+    f: Fixture<Credential.LeakedBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.postLeaked(access, ref, f.body);
   },
   "POST /tokens/made-by": (
     f: Fixture<{ readonly memberId: number }, unknown>,
@@ -652,6 +676,18 @@ const CALLS = {
     const ref = refOf(f);
     return SessionClient.sessionMoved(access, ref, f.body);
   },
+  "POST /session/removed": (
+    f: Fixture<Inbound.RunnerRemovedMessage, unknown>,
+    sent: Sent[],
+  ) => SessionClient.runnerRemoved(account(f, sent), refOf(f), f.body),
+  "POST /remove": (
+    f: Fixture<{ readonly path: string }, unknown>,
+    sent: Sent[],
+  ) => SessionClient.removeFolder(account(f, sent), refOf(f), f.body),
+  "POST /session/disk": (
+    f: Fixture<Inbound.RunnerDiskMessage, unknown>,
+    sent: Sent[],
+  ) => SessionClient.runnerDisk(account(f, sent), refOf(f), f.body),
   "POST /session/wake-check": (
     f: Fixture<Session.WakeCheckBody, unknown>,
     sent: Sent[],
@@ -719,6 +755,19 @@ const CALLS = {
       from: num1(params, "from"),
     });
   },
+  "GET /transcripts/:session/whole": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    const key = paramsOf(f).get("key");
+    return SessionClient.getWholeTranscript(
+      access,
+      ref,
+      arg(f, 0),
+      key === null ? undefined : key,
+    );
+  },
+  "POST /transcripts/:session/whole/link": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.linkWholeTranscript(account(f, sent), refOf(f), arg(f, 0)),
   "PUT /transcripts/:session": (
     f: Fixture<Session.TranscriptCheckBody, unknown>,
     sent: Sent[],
@@ -748,6 +797,14 @@ const CALLS = {
       limit: num(params, "limit"),
     });
   },
+  "GET /budget/reader": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getReader(account(f, sent), refOf(f)),
+  "GET /budget/readers": (f: AnyFixture, sent: Sent[]) =>
+    BudgetClient.getReaders(
+      account(f, sent),
+      refOf(f),
+      (paramsOf(f).get("ids") ?? "").split(",").map(Number),
+    ),
   "GET /budget/spare": (f: AnyFixture, sent: Sent[]) =>
     BudgetClient.getSpare(account(f, sent), refOf(f)),
   "PUT /budget/children/:id": (
@@ -782,6 +839,18 @@ const CALLS = {
       sessions: params.get("sessions"),
     });
   },
+  "POST /budget/fundable": (
+    f: Fixture<Budget.FundableBody, Budget.Fundable>,
+    sent: Sent[],
+  ) => BudgetClient.fundable(account(f, sent), refOf(f), f.body),
+  "POST /budget/give": (
+    f: Fixture<Budget.GiveBody, Budget.Given>,
+    sent: Sent[],
+  ) => BudgetClient.give(account(f, sent), refOf(f), f.body),
+  "POST /budget/land": (
+    f: Fixture<Budget.LandBody, Budget.Landed>,
+    sent: Sent[],
+  ) => BudgetClient.land(account(f, sent), refOf(f), f.body),
   "PUT /budget": (
     f: Fixture<Budget.SetBody, Budget.SetAnswer>,
     sent: Sent[],
@@ -857,6 +926,13 @@ const CALLS = {
   ) => {
     const access = service(f, sent);
     return ServiceClient.chargeSeal(access, f.body);
+  },
+  "POST /service/credential/leaked": (
+    f: Fixture<Credential.LeakedBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.endLeaked(access, f.body);
   },
   "POST /service/credentials/verify": (
     f: Fixture<Credential.ServiceVerifyBody, unknown>,

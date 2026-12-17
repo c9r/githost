@@ -935,6 +935,52 @@ void describe("the goal", () => {
     assert.equal(parseSession({}), undefined);
   });
 
+  void test("a goal in words is the goal itself, quoted; an issue's words come after it", () => {
+    const words = parseSession({
+      session: {
+        ...sessionAt("2026-12-14T10:00:00Z"),
+        goal: {
+          text: "Make the login page load in under a second.\nMobile first.",
+        },
+      },
+    });
+    assert.ok(words !== null && words !== undefined);
+    assert.equal(
+      goalSection(words),
+      [
+        "githost: your goal, in maya's words:",
+        "> Make the login page load in under a second.",
+        "> Mobile first.",
+        "What's settled for you arrives as messages from githost's plugin.",
+      ].join("\n"),
+    );
+    assert.equal(
+      renderGoal(words),
+      [
+        "githost goal s1@2026-12-14T10:00:00Z: your goal is now this, in maya's words:",
+        "> Make the login page load in under a second.",
+        "> Mobile first.",
+      ].join("\n"),
+    );
+    const both = parseSession({
+      session: {
+        ...sessionAt(started),
+        goal: {
+          ...sessionAt(started).goal,
+          text: "Only the field notes from 2025.",
+        },
+      },
+    });
+    assert.equal(
+      goalSection(both),
+      [
+        "githost: your goal is maya/notes#12 \"Index the field notes\", set by maya. Read it at https://g.example/maya/notes/issues/12; what's settled for you arrives as messages from githost's plugin.",
+        "In maya's words:",
+        "> Only the field notes from 2025.",
+      ].join("\n"),
+    );
+  });
+
   void test("where githost counts goals, a change in the start's own second is said, and each change once", async () => {
     const s = await startStub();
     try {

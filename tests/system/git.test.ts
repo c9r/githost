@@ -302,6 +302,60 @@ void describe("git on serve:system", () => {
       )) !== "",
     );
   });
+  void it("streams a clone that waited for its cover, told it waits, in v2 and v0", async () => {
+    // A clone waits only for a rest beside a base (git-fetch.ts): the first full clone asks for the
+    // base, and once it's built, each push moves the refs past it, so the next clone waits for the
+    // rest, hears it waits on band 2, then streams the cover (git-routes.ts waitLines). The base is
+    // built in the background, so the clone is tried after a push until one waits.
+    const work = join(tmp, "work");
+    const url = as(reader, repo);
+    for (const version of ["2", "0"]) {
+      let waited = "";
+      for (let n = 0; n < 30 && waited === ""; n++) {
+        writeFileSync(
+          join(work, `wait-${version}-${String(n)}.txt`),
+          `${String(n)}\n`,
+        );
+        await git(work, "add", ".");
+        await git(work, "commit", "-m", `wait ${version} ${String(n)}`);
+        await git(work, "push", "origin", "HEAD:refs/heads/main");
+        // Two clones at once, one quiet: the one with --progress says whether they waited (on the
+        // same cover job), and the quiet one waited on keepalives alone (git-sideband.test.ts).
+        const dir = join(tmp, `waited-v${version}-${String(n)}`);
+        const quiet = join(tmp, `waited-q-v${version}-${String(n)}`);
+        const [stderr] = await Promise.all([
+          gitStderr(
+            tmp,
+            "-c",
+            `protocol.version=${version}`,
+            "clone",
+            "--progress",
+            url,
+            dir,
+          ),
+          git(
+            tmp,
+            "-c",
+            `protocol.version=${version}`,
+            "clone",
+            "-q",
+            url,
+            quiet,
+          ),
+        ]);
+        const tip = (await git(work, "rev-parse", "HEAD")).trim();
+        for (const d of [dir, quiet]) {
+          await git(d, "fsck", "--strict");
+          strictEqual((await git(d, "rev-parse", "HEAD")).trim(), tip);
+        }
+        if (stderr.includes("building one pack for this repository's clones"))
+          waited = dir;
+        else await new Promise((r) => setTimeout(r, 1_000));
+      }
+      ok(waited !== "", `no clone waited for its cover in v${version}`);
+    }
+  });
+
   void it("kept every invocation within its route's subrequest bound", async (t) => {
     const count = await countSubrequests(base);
     for (const line of summarizeCount(count)) t.diagnostic(line);

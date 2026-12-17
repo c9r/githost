@@ -13,7 +13,14 @@
 // - admission by each build's estimated memory (reader-admission.ts), as a fast pre-check before
 //   the client's request is read. A full reader answers 503 `reader-busy` at once to a try that
 //   has a second choice; a last choice (`x-githost-last-choice: 1`) waits for room until shortly
-//   before its grant expires.
+//   before its grant expires. A build that goes to R2 as a flight (program clone-via-r2.md) holds
+//   its room until the flight ends, as a follow through this reader sees it (`done`, `inline` or
+//   `failed`), or FOLLOW_CAP_MS after its head at most: its head answers at once, and releasing
+//   there would admit every build and never spill. A second build of a flight already held takes
+//   no room of its own: the engine builds it once. Held rooms live in memory only, as the
+//   admission does: a reset forgets both together, so nothing waits on a release that can't come;
+// - its Container starts in reader mode (`GITHOST_ENGINE_READER=1`, eng-flight): the engine
+//   serves upload-pack and flights only.
 //
 // Calls: as EngineDomain's upload-pack, 1 (2 with packs to forget).
 import { importIssuerKeys, sealExpiry } from "@githost/lib/claims";
@@ -21,11 +28,14 @@ import { HttpError } from "@githost/lib/http-error";
 import type { EgressProps } from "./egress.ts";
 import { LAST_CHOICE, READER_BUSY, type UploadPackHead } from "./engine.ts";
 import { EngineDomain } from "./engine-domain.ts";
+import { FOLLOW_CAP_MS } from "./flight-bounds.ts";
 import type { EngineSize } from "./engine-size.ts";
 import type { Verified } from "./grants.ts";
 import {
   Admission,
   buildWeight,
+  FlightHolds,
+  watchingFollow,
   QUEUE_MS,
   READER_MEMORY,
   readerBudget,
@@ -48,8 +58,13 @@ function lastChoiceUntil(grant: string): number {
 /** A reader's size: past every class's limits, so it's always the largest (classFor) and never outgrown. */
 const READER_SIZE: EngineSize = { objects: Number.MAX_SAFE_INTEGER };
 
+/** A flight's hash, from its head's answer (`x-githost-flight`). */
+const FLIGHT = "x-githost-flight";
+
 export class EngineReader extends EngineDomain {
   private admission: Admission | undefined;
+  /** Rooms held for flights this reader built, until each ends. */
+  private readonly holds = new FlightHolds(FOLLOW_CAP_MS);
 
   /** Two routes: POST /upload-pack, and POST /flight/follow for the flights it builds. */
   protected override async route(req: Request): Promise<Response> {
@@ -84,6 +99,27 @@ export class EngineReader extends EngineDomain {
 
   protected override size(): EngineSize {
     return READER_SIZE;
+  }
+
+  /** Reader mode (eng-flight): the engine serves upload-pack and flights, nothing else. */
+  protected override containerEnv(): Record<string, string> {
+    return { GITHOST_ENGINE_READER: "1" };
+  }
+
+  /** The follow's events as they pass, and the flight's room released when one says it ended. */
+  protected override async followVerified(
+    v: Verified,
+    hash: string,
+    from: number,
+  ): Promise<Response> {
+    const res = await super.followVerified(v, hash, from);
+    if (!res.ok || res.body === null) return res;
+    return new Response(
+      watchingFollow(res.body, () => {
+        this.holds.end(hash);
+      }),
+      res,
+    );
   }
 
   /**
@@ -147,11 +183,21 @@ export class EngineReader extends EngineDomain {
       release();
       throw e;
     }
+    const flight = res.headers.get(FLIGHT);
+    if (flight !== null && res.ok) {
+      this.holds.hold(flight, release);
+      return res;
+    }
     if (res.body === null) {
       release();
       return res;
     }
     return new Response(releasing(res.body, release), res);
+  }
+
+  /** Flights holding room (tests). */
+  heldFlights(): string[] {
+    return this.holds.flights();
   }
 
   private admitter(): Admission {

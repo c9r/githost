@@ -5,11 +5,15 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/transcript/0001-initial.sql";
+import migration0002 from "../../migrations/transcript/0002-whole.sql";
+import migration0003 from "../../migrations/transcript/0003-tail.sql";
 import * as Transcript from "./transcript.ts";
 
 /** The transcript aspect's migrations, spread into the Domain's list. Append only. */
 const transcriptMigrations: readonly Migration[] = [
   { aspect: "transcript", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "transcript", version: 2, name: "whole", sql: migration0002 },
+  { aspect: "transcript", version: 3, name: "tail", sql: migration0003 },
 ];
 
 const COLUMNS =
@@ -210,7 +214,7 @@ function dropTranscript(
         ref.session,
       )
       .toArray();
-  else
+  else {
     sql
       .exec(
         "DELETE FROM Transcript WHERE accountId = ? AND session = ? RETURNING session",
@@ -218,7 +222,253 @@ function dropTranscript(
         ref.session,
       )
       .toArray();
+    sql
+      .exec(
+        "DELETE FROM TranscriptTail WHERE accountId = ? AND session = ? RETURNING session",
+        ref.accountId,
+        ref.session,
+      )
+      .toArray();
+    // Its whole object goes with it, a grace later like its parts.
+    dropWhole(sql, ref, after);
+  }
   return page.n;
+}
+
+/** The transcript's last bytes as stored, if they end at `at`; empty otherwise. */
+function selectTail(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  at: number,
+): Uint8Array {
+  const row = sql
+    .exec<{ tail: ArrayBuffer }>(
+      "SELECT tail FROM TranscriptTail WHERE accountId = ? AND session = ? AND endsAt = ?",
+      ref.accountId,
+      ref.session,
+      at,
+    )
+    .toArray()[0];
+  return row === undefined ? new Uint8Array(0) : new Uint8Array(row.tail);
+}
+
+/** Keep the transcript's last bytes as stored, ending at `endsAt`. */
+function upsertTail(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  endsAt: number,
+  tail: Uint8Array,
+): void {
+  sql
+    .exec(
+      "INSERT INTO TranscriptTail (accountId, session, endsAt, tail) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT (accountId, session) DO UPDATE SET endsAt = excluded.endsAt, tail = excluded.tail " +
+        "RETURNING session",
+      ref.accountId,
+      ref.session,
+      endsAt,
+      tail,
+    )
+    .toArray();
+}
+
+// ---- The whole transcript (program#390)
+
+const WHOLE_COLUMNS =
+  "accountId, session, keptFrom, upTo, objectKey, uploadId, done, etags, askedAt, readyAt, failed, " +
+  "linkHash, linkUntil";
+
+function selectWhole(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+): Transcript.Whole | undefined {
+  return sql
+    .exec<Transcript.Whole>(
+      "SELECT " +
+        WHOLE_COLUMNS +
+        " FROM TranscriptWhole WHERE accountId = ? AND session = ?",
+      ref.accountId,
+      ref.session,
+    )
+    .toArray()[0];
+}
+
+/** One whole being assembled, the oldest asked; undefined when none is. */
+function selectWholeDue(
+  sql: SqlStorage,
+  accountId: number,
+): Transcript.Whole | undefined {
+  return sql
+    .exec<Transcript.Whole>(
+      "SELECT " +
+        WHOLE_COLUMNS +
+        " FROM TranscriptWhole WHERE accountId = ? AND readyAt IS NULL AND failed IS NULL " +
+        "ORDER BY askedAt LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+}
+
+/** Let go of the session's whole, if it has one: its object to the gone list after `after`. */
+function dropWhole(sql: SqlStorage, ref: Transcript.Ref, after: number): void {
+  sql
+    .exec(
+      "INSERT INTO TranscriptGone (accountId, objectKey, after) SELECT accountId, objectKey, ? " +
+        "FROM TranscriptWhole WHERE accountId = ? AND session = ? " +
+        "ON CONFLICT (accountId, objectKey) DO NOTHING RETURNING objectKey",
+      after,
+      ref.accountId,
+      ref.session,
+    )
+    .toArray();
+  sql
+    .exec(
+      "DELETE FROM TranscriptWhole WHERE accountId = ? AND session = ? RETURNING session",
+      ref.accountId,
+      ref.session,
+    )
+    .toArray();
+}
+
+/**
+ * A new assembly of the session's whole, in place of any it had (let go after `after`); a download
+ * link the old one had still opens the new one.
+ */
+function startWhole(
+  sql: SqlStorage,
+  whole: Pick<
+    Transcript.Whole,
+    "accountId" | "session" | "keptFrom" | "upTo" | "objectKey" | "askedAt"
+  >,
+  after: number,
+): void {
+  const was = selectWhole(sql, whole);
+  dropWhole(sql, whole, after);
+  sql.exec(
+    "INSERT INTO TranscriptWhole (accountId, session, keptFrom, upTo, objectKey, askedAt, " +
+      "linkHash, linkUntil) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    whole.accountId,
+    whole.session,
+    whole.keptFrom,
+    whole.upTo,
+    whole.objectKey,
+    whole.askedAt,
+    was?.linkHash ?? null,
+    was?.linkUntil ?? null,
+  );
+}
+
+/** The whole's download link: its key's hash, open until `until`. */
+function linkWhole(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  hash: string,
+  until: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE TranscriptWhole SET linkHash = ?, linkUntil = ? WHERE accountId = ? AND session = ? " +
+          "RETURNING session",
+        hash,
+        until,
+        ref.accountId,
+        ref.session,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** A step put: how far it's done, its upload and etags, and when it was complete (or null). */
+function stepWhole(
+  sql: SqlStorage,
+  w: Pick<Transcript.Whole, "accountId" | "session" | "objectKey">,
+  step: {
+    readonly done: number;
+    readonly uploadId: string | null;
+    readonly etags: string;
+    readonly readyAt: number | null;
+  },
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE TranscriptWhole SET done = ?, uploadId = ?, etags = ?, readyAt = ? " +
+          "WHERE accountId = ? AND session = ? AND objectKey = ? RETURNING session",
+        step.done,
+        step.uploadId,
+        step.etags,
+        step.readyAt,
+        w.accountId,
+        w.session,
+        w.objectKey,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** It can't be assembled: `why`. */
+function failWhole(
+  sql: SqlStorage,
+  w: Pick<Transcript.Whole, "accountId" | "session" | "objectKey">,
+  why: string,
+): void {
+  sql
+    .exec(
+      "UPDATE TranscriptWhole SET failed = ? WHERE accountId = ? AND session = ? AND objectKey = ? " +
+        "RETURNING session",
+      why,
+      w.accountId,
+      w.session,
+      w.objectKey,
+    )
+    .toArray();
+}
+
+/** The parts holding bytes `from` to `to`, in order, `limit` at most. */
+function selectPartsIn(
+  sql: SqlStorage,
+  ref: Transcript.Ref,
+  from: number,
+  to: number,
+  limit: number,
+): Transcript.Part[] {
+  return sql
+    .exec<Transcript.Part>(
+      "SELECT " +
+        PART_COLUMNS +
+        " FROM TranscriptPart WHERE accountId = ? AND session = ? AND start < ? " +
+        "AND start + length > ? ORDER BY start LIMIT ?",
+      ref.accountId,
+      ref.session,
+      to,
+      from,
+      limit,
+    )
+    .toArray();
+}
+
+/** Set the assembly's mark; true when it wasn't set, so the caller queues the one message. */
+function markWhole(sql: SqlStorage, accountId: number, now: number): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT INTO TranscriptWholeMark (accountId, markedAt) VALUES (?, ?) " +
+          "ON CONFLICT (accountId) DO NOTHING RETURNING accountId",
+        accountId,
+        now,
+      )
+      .toArray().length > 0
+  );
+}
+
+function clearWholeMark(sql: SqlStorage, accountId: number): void {
+  sql
+    .exec(
+      "DELETE FROM TranscriptWholeMark WHERE accountId = ? RETURNING accountId",
+      accountId,
+    )
+    .toArray();
 }
 
 // ---- Merging
@@ -525,6 +775,18 @@ function deleteRetention(sql: SqlStorage, accountId: number): void {
 }
 
 export {
+  selectTail,
+  upsertTail,
+  clearWholeMark,
+  linkWhole,
+  dropWhole,
+  failWhole,
+  markWhole,
+  selectPartsIn,
+  selectWhole,
+  selectWholeDue,
+  startWhole,
+  stepWhole,
   transcriptMigrations as migrations,
   appendPart,
   insertKept,
