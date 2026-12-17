@@ -25,27 +25,45 @@ const item = (over: Partial<RowFacts>): RowFacts => ({
   dates: {},
   ...over,
 });
-const read = (rows: RowFacts[], over: Partial<ReadOf<RowFacts>> = {}): ReadOf<RowFacts> => ({
-  groups: [{ key: "all", name: "", count: rows.length, span: null, rows, after: null }],
+const read = (
+  rows: RowFacts[],
+  over: Partial<ReadOf<RowFacts>> = {},
+): ReadOf<RowFacts> => ({
+  groups: [
+    { key: "all", name: "", count: rows.length, span: null, rows, after: null },
+  ],
   manualOrder: true,
   groupsMore: 0,
   iterations: [],
   milestones: [],
   ...over,
 });
-const settings: RoadmapSettings = { startField: 1, targetField: 2, zoom: "month", markers: [] };
-const sprint: Iteration = { id: "a", title: "Sprint 4", startDate: "2026-12-07", duration: 14 };
+const settings: RoadmapSettings = {
+  startField: 1,
+  targetField: 2,
+  zoom: "month",
+  markers: [],
+};
+const sprint: Iteration = {
+  id: "a",
+  title: "Sprint 4",
+  startDate: "2026-12-07",
+  duration: 14,
+};
 
-test("a bar runs from start to target, both days included; reversed dates read the other way", () => {
+void test("a bar runs from start to target, both days included; reversed dates read the other way", () => {
   assert.deepEqual(daysOf({ date: "2026-12-03" }, { date: "2026-12-21" }), {
     s: dayOf("2026-12-03"),
     e: dayOf("2026-12-21"),
     has: "both",
   });
-  assert.deepEqual(daysOf({ date: "2026-12-21" }, { date: "2026-12-03" })?.s, dayOf("2026-12-03"));
+  assert.deepEqual(
+    daysOf({ date: "2026-12-21" }, { date: "2026-12-03" })?.s,
+    dayOf("2026-12-03"),
+  );
 });
 
-test("an iteration as a date spans the iteration; one date alone is a single day", () => {
+void test("an iteration as a date spans the iteration; one date alone is a single day", () => {
   assert.deepEqual(daysOf({ iteration: sprint }, null), {
     s: dayOf("2026-12-07"),
     e: dayOf("2026-12-20"),
@@ -57,12 +75,24 @@ test("an iteration as a date spans the iteration; one date alone is a single day
   assert.equal(daysOf(null, null), undefined);
 });
 
-test("bars are placed in the window and clipped at its edges", () => {
+void test("bars are placed in the window and clipped at its edges", () => {
   const m = roadmapOf(
     read([
-      item({ itemId: 1, start: { date: "2026-12-14" }, target: { date: "2026-12-15" } }),
-      item({ itemId: 2, start: { date: "2025-01-01" }, target: { date: "2026-12-16" } }),
-      item({ itemId: 3, start: { date: "2030-01-01" }, target: { date: "2030-02-01" } }),
+      item({
+        itemId: 1,
+        start: { date: "2026-12-14" },
+        target: { date: "2026-12-15" },
+      }),
+      item({
+        itemId: 2,
+        start: { date: "2025-01-01" },
+        target: { date: "2026-12-16" },
+      }),
+      item({
+        itemId: 3,
+        start: { date: "2030-01-01" },
+        target: { date: "2030-02-01" },
+      }),
       item({ itemId: 4 }),
     ]),
     settings,
@@ -79,7 +109,7 @@ test("bars are placed in the window and clipped at its edges", () => {
   assert.equal(d!.label, "Warm the tile cache: no dates");
 });
 
-test("a row's name says its dates in words", () => {
+void test("a row's name says its dates in words", () => {
   assert.equal(
     labelOf(item({}), daysOf({ date: "2026-12-03" }, { date: "2026-12-21" })),
     "Warm the tile cache: Dec 3, 2026 to Dec 21, 2026, 19 days",
@@ -90,18 +120,31 @@ test("a row's name says its dates in words", () => {
   );
 });
 
-test("markers: the view's milestones, iterations and item dates in the window, with today", () => {
+void test("markers: the view's milestones, iterations and item dates in the window, with today", () => {
   const w = windowOf("month", dayOf("2026-12-16"));
-  const r = read([item({ dates: { "9": "2027-01-20" } }), item({ itemId: 2, dates: { "9": "2027-01-20" } })], {
-    milestones: [
-      { title: "GA release", dueOn: "2027-01-05", repo: "acme/plans" },
-      { title: "Long ago", dueOn: "2020-01-01", repo: "acme/plans" },
+  const r = read(
+    [
+      item({ dates: { "9": "2027-01-20" } }),
+      item({ itemId: 2, dates: { "9": "2027-01-20" } }),
     ],
-    iterations: [{ fieldId: 5, name: "Sprint", iterations: [sprint] }],
-  });
+    {
+      milestones: [
+        { title: "GA release", dueOn: "2027-01-05", repo: "acme/plans" },
+        { title: "Long ago", dueOn: "2020-01-01", repo: "acme/plans" },
+      ],
+      iterations: [{ fieldId: 5, name: "Sprint", iterations: [sprint] }],
+    },
+  );
   const ms = markersOf(
     r,
-    { ...settings, markers: [{ kind: "milestone" }, { kind: "iteration", fieldId: 5 }, { kind: "date", fieldId: 9 }] },
+    {
+      ...settings,
+      markers: [
+        { kind: "milestone" },
+        { kind: "iteration", fieldId: 5 },
+        { kind: "date", fieldId: 9 },
+      ],
+    },
     w,
     dayOf("2026-12-16"),
   );
@@ -117,7 +160,7 @@ test("markers: the view's milestones, iterations and item dates in the window, w
   assert.equal(ms[0]!.width, 14 * w.px);
 });
 
-test("markers within a label's width share one flag; today keeps its own", () => {
+void test("markers within a label's width share one flag; today keeps its own", () => {
   const w = windowOf("year", dayOf("2026-12-16"));
   const ms = markersOf(
     read([], {
@@ -131,7 +174,9 @@ test("markers within a label's width share one flag; today keeps its own", () =>
     w,
     dayOf("2027-01-06"),
   );
-  const flags = ms.filter((m) => m.kind === "milestone").map((m) => [m.label, m.stack]);
+  const flags = ms
+    .filter((m) => m.kind === "milestone")
+    .map((m) => [m.label, m.stack]);
   assert.deepEqual(flags, [
     ["Beta", 2],
     ["GA", 0],
@@ -140,25 +185,41 @@ test("markers within a label's width share one flag; today keeps its own", () =>
   assert.equal(ms.find((m) => m.kind === "today")?.stack, 1);
 });
 
-test("a view with no date fields asks for them", () => {
-  const m = roadmapOf(read([]), { ...settings, startField: null, targetField: null }, {
-    zoom: "quarter",
-    at: "2027-03-01",
-    today: "2026-12-16",
-  });
+void test("a view with no date fields asks for them", () => {
+  const m = roadmapOf(
+    read([]),
+    { ...settings, startField: null, targetField: null },
+    {
+      zoom: "quarter",
+      at: "2027-03-01",
+      today: "2026-12-16",
+    },
+  );
   assert.equal(m.unset, true);
   assert.equal(m.window.at, dayOf("2027-03-01"));
 });
 
-test("a drag writes both dates, an end writes one, and they never cross", () => {
+void test("a drag writes both dates, an end writes one, and they never cross", () => {
   const d = { s: dayOf("2026-12-03"), e: dayOf("2026-12-21") };
-  assert.deepEqual(moved(d, "move", 7), { start: "2026-12-10", target: "2026-12-28" });
-  assert.deepEqual(moved(d, "end", -3), { start: "2026-12-03", target: "2026-12-18" });
-  assert.deepEqual(moved(d, "start", 30), { start: "2026-12-21", target: "2027-01-02" });
+  assert.deepEqual(moved(d, "move", 7), {
+    start: "2026-12-10",
+    target: "2026-12-28",
+  });
+  assert.deepEqual(moved(d, "end", -3), {
+    start: "2026-12-03",
+    target: "2026-12-18",
+  });
+  assert.deepEqual(moved(d, "start", 30), {
+    start: "2026-12-21",
+    target: "2027-01-02",
+  });
 });
 
-test("a click on an empty track schedules a week from that day", () => {
+void test("a click on an empty track schedules a week from that day", () => {
   const w = windowOf("month", dayOf("2026-12-16"));
   const x = (dayOf("2026-12-21") - w.start) * w.px + 3;
-  assert.deepEqual(scheduledAt(x, w), { start: "2026-12-21", target: "2026-12-27" });
+  assert.deepEqual(scheduledAt(x, w), {
+    start: "2026-12-21",
+    target: "2026-12-27",
+  });
 });

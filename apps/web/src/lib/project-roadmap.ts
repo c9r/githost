@@ -12,7 +12,14 @@
  *   m.groups[0].rows[0].bar // { s, e, left, width, clipStart, clipEnd, ... }
  */
 import type * as Projects from "@githost/repo/projects";
-import { dayOf, isDate, isoOf, windowOf, type Window, type Zoom } from "./roadmap.ts";
+import {
+  dayOf,
+  isDate,
+  isoOf,
+  windowOf,
+  type Window,
+  type Zoom,
+} from "./roadmap.ts";
 
 // ---- the read: idb-projects' Roadmap (GET /views/:n/roadmap). It's JSON from the Project, so absence is
 // its null; the model below speaks undefined. The model takes only the parts it reads, so a test can hand
@@ -21,11 +28,20 @@ import { dayOf, isDate, isoOf, windowOf, type Window, type Zoom } from "./roadma
 export type Iteration = Projects.FieldIteration;
 export type DateValue = Projects.RoadmapEnd;
 /** What the model reads of a row; the layout's rows are whole RoadmapRows. */
-export type RowFacts = Pick<Projects.RoadmapRow, "itemId" | "title" | "start" | "target" | "dates">;
-export type GroupOf<R extends RowFacts> = Pick<Projects.RoadmapGroup, "key" | "name" | "count" | "span" | "after"> & {
+export type RowFacts = Pick<
+  Projects.RoadmapRow,
+  "itemId" | "title" | "start" | "target" | "dates"
+>;
+export type GroupOf<R extends RowFacts> = Pick<
+  Projects.RoadmapGroup,
+  "key" | "name" | "count" | "span" | "after"
+> & {
   readonly rows: readonly R[];
 };
-export type ReadOf<R extends RowFacts> = Pick<Projects.Roadmap, "iterations" | "milestones" | "manualOrder" | "groupsMore"> & {
+export type ReadOf<R extends RowFacts> = Pick<
+  Projects.Roadmap,
+  "iterations" | "milestones" | "manualOrder" | "groupsMore"
+> & {
   readonly groups: readonly GroupOf<R>[];
 };
 export type RoadmapSettings = Projects.RoadmapSettings;
@@ -100,7 +116,10 @@ const DAY_MS = 86_400_000;
 export type Days = { s: number; e: number; has: Bar["has"] };
 
 /** A value's first or last day: a date is itself, an iteration its first or last day. */
-export function dayOfValue(v: DateValue, end: "first" | "last"): number | undefined {
+export function dayOfValue(
+  v: DateValue,
+  end: "first" | "last",
+): number | undefined {
   if (v === null) return undefined;
   if ("date" in v) return isDate(v.date) ? dayOf(v.date) : undefined;
   const s = dayOf(v.iteration.startDate);
@@ -108,10 +127,7 @@ export function dayOfValue(v: DateValue, end: "first" | "last"): number | undefi
 }
 
 /** An item's days, or undefined without either date. A target before the start reads the other way round. */
-export function daysOf(
-  start: DateValue,
-  target: DateValue,
-): Days | undefined {
+export function daysOf(start: DateValue, target: DateValue): Days | undefined {
   const s = dayOfValue(start, "first");
   const e = dayOfValue(target, "last");
   if (s !== undefined && e !== undefined)
@@ -129,10 +145,7 @@ export function daysOf(
 }
 
 /** Days placed in the window: pixels, clipped at its edges. */
-export function place(
-  d: Days,
-  w: Window,
-): Bar {
+export function place(d: Days, w: Window): Bar {
   const a = Math.max(d.s, w.start);
   const b = Math.min(d.e, w.end - 1);
   const outside = d.e < w.start ? "before" : d.s >= w.end ? "after" : undefined;
@@ -146,17 +159,35 @@ export function place(
   };
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 const said = (d: number): string => {
   const t = new Date(d * DAY_MS);
   return `${MONTHS[t.getUTCMonth()]} ${t.getUTCDate()}, ${t.getUTCFullYear()}`;
 };
 
 /** A row's accessible name: its title, then its dates and length in words. */
-export function labelOf(item: Pick<RowFacts, "title">, d: Days | undefined): string {
+export function labelOf(
+  item: Pick<RowFacts, "title">,
+  d: Days | undefined,
+): string {
   if (d === undefined) return `${item.title}: no dates`;
-  if (d.has === "start") return `${item.title}: starts ${said(d.s)}, no target date`;
-  if (d.has === "target") return `${item.title}: target ${said(d.e)}, no start date`;
+  if (d.has === "start")
+    return `${item.title}: starts ${said(d.s)}, no target date`;
+  if (d.has === "target")
+    return `${item.title}: target ${said(d.e)}, no start date`;
   const n = d.e - d.s + 1;
   return `${item.title}: ${said(d.s)} to ${said(d.e)}, ${n} ${n === 1 ? "day" : "days"}`;
 }
@@ -177,7 +208,14 @@ export function markersOf(
     if (m.kind === "milestone") {
       for (const ms of read.milestones) {
         const d = dayOf(ms.dueOn);
-        if (inside(d)) out.push({ kind: "milestone", label: ms.title, d, x: (d - w.start) * w.px, stack: 1 });
+        if (inside(d))
+          out.push({
+            kind: "milestone",
+            label: ms.title,
+            d,
+            x: (d - w.start) * w.px,
+            stack: 1,
+          });
       }
     } else if (m.kind === "iteration") {
       const f = read.iterations.find((x) => x.fieldId === m.fieldId);
@@ -187,7 +225,15 @@ export function markersOf(
         if (e < w.start || s >= w.end) continue;
         const a = Math.max(s, w.start);
         const b = Math.min(e, w.end - 1);
-        out.push({ kind: "iteration", label: it.title, d: s, x: (a - w.start) * w.px, e, width: (b - a + 1) * w.px, stack: 1 });
+        out.push({
+          kind: "iteration",
+          label: it.title,
+          d: s,
+          x: (a - w.start) * w.px,
+          e,
+          width: (b - a + 1) * w.px,
+          stack: 1,
+        });
       }
     } else {
       // Item dates: one line per distinct date of that field among the items read.
@@ -199,12 +245,27 @@ export function markersOf(
           const d = dayOf(v);
           if (!inside(d) || seen.has(d)) continue;
           seen.add(d);
-          out.push({ kind: "date", label: it.title, d, x: (d - w.start) * w.px, stack: 1 });
+          out.push({
+            kind: "date",
+            label: it.title,
+            d,
+            x: (d - w.start) * w.px,
+            stack: 1,
+          });
         }
     }
   }
-  if (inside(today)) out.push({ kind: "today", label: "Today", d: today, x: (today - w.start) * w.px, stack: 1 });
-  out.sort((a, b) => a.d - b.d || (a.kind === "today" ? -1 : b.kind === "today" ? 1 : 0));
+  if (inside(today))
+    out.push({
+      kind: "today",
+      label: "Today",
+      d: today,
+      x: (today - w.start) * w.px,
+      stack: 1,
+    });
+  // By day; on one day, today comes first.
+  const first = (m: Marker): number => (m.kind === "today" ? 0 : 1);
+  out.sort((a, b) => (a.d !== b.d ? a.d - b.d : first(a) - first(b)));
   // Point markers within a label's width of the one before share its flag. Iterations are bands, and today
   // always has its own.
   const gap = LABEL_PX;
@@ -243,7 +304,11 @@ export function roadmapOf<R extends RowFacts>(
       span: span === undefined ? undefined : place(span, w),
       rows: g.rows.map((item): Row<R> => {
         const d = daysOf(item.start, item.target);
-        return { item, bar: d === undefined ? undefined : place(d, w), label: labelOf(item, d) };
+        return {
+          item,
+          bar: d === undefined ? undefined : place(d, w),
+          label: labelOf(item, d),
+        };
       }),
       after: g.after ?? undefined,
     };
@@ -271,7 +336,10 @@ export function moved(
 }
 
 /** Where an empty track was clicked, as the dates a new bar takes: that day and the week after it. */
-export function scheduledAt(x: number, w: Window): { start: string; target: string } {
+export function scheduledAt(
+  x: number,
+  w: Window,
+): { start: string; target: string } {
   const d = w.start + Math.max(0, Math.floor(x / w.px));
   return { start: isoOf(d), target: isoOf(d + 6) };
 }
