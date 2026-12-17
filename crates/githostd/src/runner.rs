@@ -517,6 +517,11 @@ struct Held {
 struct Login {
     held: Option<Held>,
     spent: bool,
+    /// A session not under Remote Control was launched in this container start: unsandboxed, it
+    /// could leave something asking the login door before githostd does, so the login isn't asked
+    /// for here (rev-auth's condition on #56) and a launch under Remote Control needs a new
+    /// container, as when spent.
+    others: bool,
 }
 
 /// What githostd keeps of the lease (never the pair) so that, started again in the same container,
@@ -530,13 +535,16 @@ struct LeaseFile {
     generation: i64,
     known: i64,
     spent: bool,
+    #[serde(default)]
+    others: bool,
 }
 
 const LEASE_FILE: &str = "claude-login-lease.json";
 
 /// A launch under Remote Control in a container whose login is spent (`Login`).
-const SPENT: &str = "this container already gave back the owner's Claude login, which githost gives \
-                     once per container start: the session starts in a new container";
+const SPENT: &str = "this container start already gave back the owner's Claude login, or ran a session \
+                     not under Remote Control first, and githost gives the login once per container \
+                     start, before anything else asks: the session starts in a new container";
 
 /// This container start: the kernel's boot id, new with each container (each its own VM).
 fn boot_id() -> String {
@@ -566,11 +574,13 @@ fn adopt_login(home: &Path, person: &Path) -> Login {
                     .unwrap_or_else(Instant::now),
             }),
             spent: false,
+            others: f.others,
         }
     } else {
         Login {
             held: None,
             spent: f.spent || f.held,
+            others: f.others,
         }
     }
 }
@@ -1638,6 +1648,14 @@ impl Runner {
     fn launch(&self, s: &Session, prompt: String) -> Res<Launch> {
         if s.agent.remote_control {
             self.ready_for_remote_control(s)?;
+        } else if self.cfg.container.is_some()
+            && !self
+                .login
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .others
+        {
+            self.set_login(|l| l.others = true);
         }
         let (settings, mcp) = self.files(s)?;
         // Trusting the agents' root covers a folder only while it isn't a git repository: one that
@@ -1686,7 +1704,7 @@ impl Runner {
         // lease and the file it has; once given back or lost, a new container start is needed.
         {
             let login = self.login.lock().unwrap_or_else(PoisonError::into_inner);
-            if login.spent {
+            if login.spent || login.others {
                 return Err(SPENT.into());
             }
             if login.held.is_some() && crate::claude_login::read(&self.person).is_some() {
@@ -1715,6 +1733,7 @@ impl Runner {
             generation: l.held.as_ref().map_or(0, |h| h.generation),
             known: l.held.as_ref().map_or(0, |h| h.known),
             spent: l.spent,
+            others: l.others,
         };
         if let Err(e) = crate::util::write_private(
             &self.home.join(LEASE_FILE),
@@ -1758,14 +1777,22 @@ impl Runner {
     /// spent. It isn't answered: githostd ends the container (`run`), and the job, unheard, comes
     /// to a new one, whose start the store gives the login to.
     fn needs_new_container(&self, job: &Job) -> bool {
-        self.cfg.container.is_some()
-            && job.agent.remote_control
-            && matches!(job.kind.as_str(), "start" | "resume" | "wake" | "fresh")
-            && self
-                .login
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .spent
+        if self.cfg.container.is_none()
+            || !job.agent.remote_control
+            || !matches!(job.kind.as_str(), "start" | "resume" | "wake" | "fresh")
+        {
+            return false;
+        }
+        let (spent, others) = {
+            let l = self.login.lock().unwrap_or_else(PoisonError::into_inner);
+            (l.spent, l.others)
+        };
+        // After a session not under Remote Control, it's spent from here: the container ends
+        // once nothing runs (`run`), and the job comes to a new one.
+        if others && !spent {
+            self.set_login(|l| l.spent = true);
+        }
+        spent || others
     }
 
     /// Each tick, in a container: a login Claude Code refreshed goes back to the store, so the next
@@ -4197,6 +4224,52 @@ mod tests {
                 r#"POST /claude-login/lease {"generation":3}"#,
             ]
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_session_not_under_remote_control_spends_the_login_for_the_container_start() {
+        let d = std::env::temp_dir().join(format!("githostd-others-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("githostd")).unwrap();
+        std::fs::create_dir_all(d.join("work")).unwrap();
+        let cfg = Config {
+            container: Some(crate::config::Container {
+                // Nothing answers here: the login is never asked for.
+                gateway: "http://127.0.0.1:9".into(),
+                save_secs: 60,
+                claude_token: false,
+                login_door: String::new(),
+            }),
+            ..Config::default()
+        };
+        let mut r = Runner::new(d.join("githostd"), cfg, "t", None);
+        Arc::get_mut(&mut r).unwrap().person = d.join("person");
+        let session = |rc: bool| -> Session {
+            serde_json::from_value(json!({
+                "session": "s1", "agent": { "login": "o/lead", "remote_control": rc },
+                "native": { "id": "", "session_id": "n1" }, "nonce": "n",
+                "workdir": d.join("work"), "state": "asleep", "started": 0, "plugin": true
+            }))
+            .unwrap()
+        };
+        // A session not under Remote Control runs first in this container start.
+        let _ = r.launch(&session(false), String::new());
+        assert!(r.login.lock().unwrap().others);
+        // Then its owner turns Remote Control on: refused here, down the spent path.
+        assert_eq!(
+            r.launch(&session(true), String::new()).err(),
+            Some(SPENT.to_string())
+        );
+        let job: Job = serde_json::from_value(json!({
+            "id": "j", "kind": "wake", "agent": { "login": "o/lead", "remote_control": true }
+        }))
+        .unwrap();
+        assert!(r.needs_new_container(&job));
+        assert!(r.login.lock().unwrap().spent);
+        // Kept for a githostd started again in this container start.
+        let again = adopt_login(&d.join("githostd"), &r.person);
+        assert!(again.others && again.held.is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 
