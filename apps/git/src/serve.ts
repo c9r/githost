@@ -27,7 +27,7 @@ import {
   type Service,
   type Slicer,
 } from "./protocol.ts";
-import { reportStatus, WireError } from "./wire/wire.ts";
+import { pkt, reportStatus, WireError } from "./wire/wire.ts";
 import {
   VERIFY_PERIOD_S,
   CREDENTIAL_PERIOD_S,
@@ -398,6 +398,10 @@ export async function serveGit(
     await req.body?.cancel();
     return caller;
   }
+  if ("limited" in caller)
+    return route.rest === "info/refs"
+      ? (await req.body?.cancel(), tooMany(caller.retryAfter, caller.message))
+      : await limitedPost(req, deps, route.repo, service, caller);
   noteCaller(req, caller);
   // A push is always someone's: git asks for credentials before anything else.
   if (service === "receive-pack" && caller.kind === "anonymous") {
@@ -601,7 +605,7 @@ async function identify(
   deps: GitDeps,
   rid: string,
   start: boolean,
-): Promise<Caller | Response> {
+): Promise<Caller | Limited | Response> {
   const credential = basicCredential(req);
   if (credential === MALFORMED) return challenge();
   const ip = req.headers.get("cf-connecting-ip");
@@ -618,7 +622,7 @@ async function identify(
   if (credential === null)
     return (await deps.admitAnonymous(ip, start))
       ? { kind: "anonymous" }
-      : tooMany(
+      : limited(
           GIT_PERIOD_S,
           start
             ? "This host begins at most " +
@@ -644,29 +648,98 @@ async function identify(
       ? challenge()
       : (await deps.admitCredential(credential))
         ? { kind: "credential", credential, seal: credential }
-        : tooMany(CREDENTIAL_PERIOD_S);
+        : limited(CREDENTIAL_PERIOD_S, CREDENTIAL_SPENT);
   const cached = await deps.cachedSeal(credential);
   if (cached !== undefined) {
     if (!(await deps.admitCredential(credential)))
-      return tooMany(CREDENTIAL_PERIOD_S);
+      return limited(CREDENTIAL_PERIOD_S, CREDENTIAL_SPENT);
     const charged = await deps.chargeSeal(credential, cached, rid);
     if ("charged" in charged)
       return { kind: "credential", credential, seal: cached };
-    if (charged.refused === "rate") return tooMany(charged.retryAfter);
+    if (charged.refused === "rate")
+      return limited(charged.retryAfter, ACCOUNT_SPENT);
     await deps.dropSeal(credential);
     // The credential no longer stands: it's refused as a wrong one is. A challenge has git forget
     // the password it holds, so one that may still stand never gets it: an agent whose grant changed
     // since its seal was cached goes on with a fresh seal, if auth gives one. It verified within the
     // minute, so its address isn't charged again.
     if (charged.refused === "credential") return challenge();
-  } else if (!(await deps.admitVerify(ip))) return tooMany(VERIFY_PERIOD_S);
+  } else if (!(await deps.admitVerify(ip)))
+    return limited(
+      VERIFY_PERIOD_S,
+      "Too many new credentials were checked from this address in the last minute.",
+    );
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {
     await deps.cacheSeal(credential, v.seal, v.exp);
     return { kind: "credential", credential, seal: v.seal };
   }
-  if (v.refused === "rate") return tooMany(v.retryAfter);
+  if (v.refused === "rate") return limited(v.retryAfter, ACCOUNT_SPENT);
   return v.refused === "ended" ? challenge(v.message) : challenge();
+}
+
+/**
+ * A caller a rate limit refused: how long until it may try again, and which limit, in words git
+ * prints. Where it's said depends on where in git's conversation the request falls (serveGit).
+ */
+interface Limited {
+  readonly limited: true;
+  readonly retryAfter: number;
+  readonly message: string;
+}
+
+function limited(retryAfter: number, message: string): Limited {
+  return { limited: true, retryAfter, message };
+}
+
+const CREDENTIAL_SPENT =
+  "This credential has made too many git requests in the last " +
+  String(CREDENTIAL_PERIOD_S) +
+  " s.";
+const ACCOUNT_SPENT = "This account's rate limit (or its owner's) is spent.";
+
+/**
+ * A POST a rate limit refused, in git's own words. Its conversation's GET was let through, and git
+ * prints nothing of a refused POST but its status: a fetch would die on "expected flush after ref
+ * listing", a push on "the remote end hung up". So a fetch gets an ERR line, which git prints as
+ * "remote error:" and stops, and a push gets its report-status, once git has sent the whole request,
+ * since it reads nothing before. Without report-status there's no way to say it: a 429. Either way
+ * git doesn't retry on its own, so the words say when to.
+ */
+async function limitedPost(
+  req: Request,
+  deps: GitDeps,
+  repo: RepoName,
+  service: Service,
+  l: Limited,
+): Promise<Response> {
+  const line = `${l.message} Try again in ${String(l.retryAfter)} s.`;
+  const headers = { "retry-after": String(l.retryAfter) };
+  if (service === "upload-pack") {
+    await req.body?.cancel();
+    return result(service, pkt(`ERR ${line}\n`), headers);
+  }
+  const counted = countedBody(req, deps.slices);
+  let push: ReceiveCall | null = null;
+  try {
+    push = await readReceive(repo, new Framed(counted.body), null);
+  } catch {
+    // An unreadable command list can't carry the refusal: the 429 below.
+  }
+  await counted.drain();
+  if (push === null || !push.reports) return tooMany(l.retryAfter, line);
+  return result(
+    "receive-pack",
+    reportStatus({
+      unpack_error: line,
+      results: push.head.commands.map((c) => ({
+        ref: c.ref,
+        error: "rate limited",
+      })),
+      sideband: push.max,
+    }),
+    headers,
+  );
 }
 
 function tooMany(
@@ -679,11 +752,16 @@ function tooMany(
   });
 }
 
-function result(service: Service, body: BodyInit): Response {
+function result(
+  service: Service,
+  body: BodyInit,
+  extra: Record<string, string> = {},
+): Response {
   return new Response(body, {
     headers: {
       "content-type": `application/x-git-${service}-result`,
       ...NO_CACHE,
+      ...extra,
     },
   });
 }
