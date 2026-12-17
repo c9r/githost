@@ -1,4 +1,4 @@
-// The groups of /agents (lib/account/agent-order.ts): out of budget needs you; a live session is
+// The groups of /agents (lib/account/agent-order.ts): out of budget is ready for you; a live session is
 // working, newest word first; asleep and not running are apart; revoked agents are out and counted;
 // something open for the viewer never moves a row.
 import { test } from "node:test";
@@ -65,7 +65,7 @@ void test("each agent in its group, the most recently heard first", () => {
     () => undefined,
     NOW,
   );
-  assert.deepEqual(names(g.needs), ["spent"]);
+  assert.deepEqual(names(g.ready), ["spent"]);
   assert.deepEqual(names(g.working), ["running-newer", "running-older", "starting"]);
   assert.deepEqual(names(g.asleep), ["sleeper"]);
   assert.deepEqual(names(g.idle), ["stopped"]);
@@ -91,7 +91,7 @@ void test("something open doesn't move a row; revoked agents are out and counted
     NOW,
   );
   assert.deepEqual(names(g.idle), ["trial"]);
-  assert.deepEqual(names(g.needs), []);
+  assert.deepEqual(names(g.ready), []);
   assert.equal(g.revoked, 1);
 });
 

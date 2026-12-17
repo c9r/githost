@@ -1,5 +1,5 @@
 // The groups of /agents, by what's happening (program projects/design/journeys, j3-agents):
-// - **Needs you:** out of budget, so nothing moves until someone funds it.
+// - **Ready for you:** out of budget, so it waits until you choose to fund it.
 // - **Working:** a live session, or words in the last day where no session was read (another
 //   owner's agent); the newest word first.
 // - **Asleep:** a session waiting for its next message.
@@ -13,7 +13,7 @@ import type { ShownCompact } from "./people-index";
 export const FRESH_MS = 24 * 60 * 60 * 1000;
 
 export interface Grouped {
-  readonly needs: readonly WorkRow[];
+  readonly ready: readonly WorkRow[];
   readonly working: readonly WorkRow[];
   readonly asleep: readonly WorkRow[];
   readonly idle: readonly WorkRow[];
@@ -22,12 +22,12 @@ export interface Grouped {
 }
 
 type Session = Pick<ShownCompact, "state"> | undefined;
-type Group = "needs" | "working" | "asleep" | "idle";
+type Group = "ready" | "working" | "asleep" | "idle";
 
 /** Which group a row is in, by its session (where read) and its words. */
 export function groupOf(r: WorkRow, session: Session, now: number): Group {
   const state = session?.state;
-  if (state === "exhausted") return "needs";
+  if (state === "exhausted") return "ready";
   if (state === "asleep") return "asleep";
   if (state !== undefined && state !== "none") return "working";
   if (state === undefined && r.said !== null && now - r.said.at < FRESH_MS)
@@ -55,7 +55,7 @@ export function groupRows(
   const of = (g: Group): WorkRow[] =>
     sorted.filter((x) => x.g === g).map((x) => x.r);
   return {
-    needs: of("needs"),
+    ready: of("ready"),
     working: of("working"),
     asleep: of("asleep"),
     idle: of("idle"),

@@ -91,9 +91,9 @@ const noAgents = work.ready.length === 0 && work.rest.length === 0;
 const sessionOf = (name: string) => sessionOfAgent.get(name) ?? work.alsoSessions.get(name);
 // The administrator's list of everyone is by name; every other list is by what's happening.
 const grouped: Grouped = everyone
-  ? { needs: [], working: work.rest, asleep: [], idle: [], revoked: 0 }
+  ? { ready: [], working: work.rest, asleep: [], idle: [], revoked: 0 }
   : groupRows([...work.ready, ...work.rest], sessionOf, (name) => lastBy.get(name)?.at, Date.now());
-const total = grouped.needs.length + grouped.working.length + grouped.asleep.length + grouped.idle.length;
+const total = grouped.ready.length + grouped.working.length + grouped.asleep.length + grouped.idle.length;
 /** Working agents shown open; the rest fold under "N more working". */
 const WORKING_OPEN = 5;
 /** Names a folded group leads with. */
@@ -126,15 +126,15 @@ const otherOwned = also !== null && !everyone ? owned.slice(1) : [];
         `${grouped.working.length} working`,
         ...(grouped.asleep.length > 0 ? [`${grouped.asleep.length} asleep`] : []),
         ...(grouped.idle.length > 0 ? [`${grouped.idle.length} not running`] : []),
-        ...(grouped.needs.length > 0 ? [`${grouped.needs.length} ${grouped.needs.length === 1 ? "needs" : "need"} you`] : []),
+        ...(grouped.ready.length > 0 ? [`${grouped.ready.length} ready for you`] : []),
       ].map((part, i, all) => <>{i > 0 && (i === all.length - 1 ? (all.length > 2 ? ", and " : " and ") : ", ")}<strong>{part}</strong></>)}.</p>
     )}
     {total > 0 ? (
       <>
-        {grouped.needs.length > 0 && (
-          <section aria-labelledby="needs-h" class="ag-sec">
-            <h2 id="needs-h" class="ag-h">Needs you</h2>
-            <ul class="ag-sheet">{grouped.needs.map((r) => <AgentRow row={r} owner={owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
+        {grouped.ready.length > 0 && (
+          <section aria-labelledby="ready-h" class="ag-sec">
+            <h2 id="ready-h" class="ag-h">Ready for you</h2>
+            <ul class="ag-sheet">{grouped.ready.map((r) => <AgentRow row={r} owner={owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
           </section>
         )}
         {grouped.working.length > 0 && (
@@ -161,7 +161,7 @@ const otherOwned = also !== null && !everyone ? owned.slice(1) : [];
             </details>
           </section>
         ))}
-        {work.moreReady && <p class="ag-foot ink-links">More is waiting on you than this shows. <a href="/pulls">Pull requests</a> and <a href="/">Home</a> have the rest.</p>}
+        {work.moreReady && <p class="ag-foot ink-links">More is ready for you than this shows. <a href="/pulls">Pull requests</a> and <a href="/">Home</a> have the rest.</p>}
         <Pagination label="Agents pages" previous={agentLinks.previous} following={agentLinks.next} />
       </>
     ) : index.agents === null && !work.byWord && noAgents ? (
