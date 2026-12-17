@@ -1517,6 +1517,41 @@ describe("a stop nobody answers", () => {
       why: "stopped, not confirmed: its runner didn't answer within 25 minutes",
     });
   });
+
+  it("never runs a renewal whose session ended past its bound, nor ends the live one for it", async () => {
+    // brand-lead, 17 Dec: its container took a renewal and went away; the renewal's session was
+    // stopped and ended past its bound; the next container took the renewal again, ended the live
+    // session for it and couldn't start the one that had ended.
+    const f = await fresh(RN1);
+    await running();
+    await ok(RN1, "POST", "/jobs", session("session"), {
+      ...start("a-2", 901, "ann"),
+      spec: { kind: "fresh", agent, session: "a-2", ends: "a-1" },
+    });
+    // (This file's take() names every kind but start and stop a wake.)
+    expect(await take()).toMatchObject({ session: "a-2" });
+    await ok(RN1, "POST", "/jobs", session("session"), stopOf("a-2"));
+    await later(JobsOps.STOP_BOUND_MS);
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({ session: "a-2", state: "ended" });
+    // What the container held goes back in line, as when it ends (JobsSql.releaseHeld).
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_instance: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE jobs SET state = 'queued', lease_until = NULL WHERE state = 'leased'",
+        );
+      },
+    );
+    const told = f.sent.length;
+    let next = await take();
+    while (next !== null && next.kind === "stop") next = await take();
+    expect(next).toBeNull();
+    await drain();
+    expect(f.sent.slice(told)).not.toContainEqual(
+      expect.objectContaining({ session: "a-1", state: "ended" }),
+    );
+  });
 });
 
 describe("a remove", () => {

@@ -36,6 +36,9 @@ function full(
  */
 const STOP_BOUND_MS = 25 * 60_000;
 
+/** The jobs that open a session. */
+const OPENS: ReadonlySet<RunnerQueue.JobKind> = new Set(["start", "resume", "fresh"]);
+
 /** A stop or retire not done STOP_BOUND_MS after it was queued fails, as an unanswered one (1 move). */
 function settleOverdue(
   context: Ctx.Context,
@@ -267,7 +270,24 @@ function take(context: Ctx.Context, now: number): RunnerQueue.TakeAnswer {
       now,
     );
   const room = context.entity.capacity - JobsSql.busy(sql);
-  const next = JobsSql.selectNext(sql, now, room);
+  let next = JobsSql.selectNext(sql, now, room);
+  // A start, resume or renewal whose session has ended meanwhile (stopped past its bound while its
+  // container held the job, which then went back in line when that container ended) is never run:
+  // run, a renewal would end the agent's live session for one that can't start, with its failure
+  // told to a session already over (brand-lead, 17 Dec). Done quietly, as its session's end was told.
+  while (
+    next !== undefined &&
+    OPENS.has(next.kind) &&
+    SessionsSql.selectSession(sql, next.session)?.state === "ended"
+  ) {
+    JobsSql.markDone(
+      sql,
+      next.id,
+      { ok: false, error: "its session ended before a runner ran it" },
+      now,
+    );
+    next = JobsSql.selectNext(sql, now, room);
+  }
   if (next === undefined) return { job: null };
   const leased = JobsSql.lease(sql, next.seq, now + JobsSql.LEASE_MS);
   // A wake takes its place now: the runner is starting it.
