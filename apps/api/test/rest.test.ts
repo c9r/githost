@@ -482,7 +482,7 @@ describe("rate limits", () => {
     expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
   });
 
-  it("answers GET /meta as GitHub Enterprise Server does: the installed version, and no passwords", async () => {
+  it("answers GET /meta in GitHub's shape: no passwords, and githost's own version, never GHES's installed_version", async () => {
     const w = fakeWorld({
       version: {
         id: "0b5e6f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
@@ -494,14 +494,14 @@ describe("rate limits", () => {
       200,
       {
         verifiable_password_authentication: false,
-        installed_version: "3ab1d77fd34f",
+        githost_version: "3ab1d77fd34f",
       },
     ]);
     // Where no deploy tagged the version (development), null.
     const bare = await call(fakeWorld(), "GET", "/api/v3/meta");
     expect([bare.status, bare.body]).toEqual([
       200,
-      { verifiable_password_authentication: false, installed_version: null },
+      { verifiable_password_authentication: false, githost_version: null },
     ]);
   });
 
