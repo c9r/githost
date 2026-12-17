@@ -173,6 +173,44 @@ describe("GET /api/events", () => {
     );
   });
 
+  it("gives a stranger following a public repository a session's attachment as a commit's provenance shows it, no more", async () => {
+    // A commit's provenance (docs/api/provenance.md) shows its sessions' URLs to whoever reads the
+    // repository, signed in or not: the feed's event carries the same URL and commits, and only them.
+    const { w } = feedWorld(
+      page([
+        event(
+          1,
+          "provenance.session_attached",
+          {
+            session: "https://claude.ai/code/s-1",
+            commits: ["b".repeat(40)],
+            delegated_by: "someone",
+            on_behalf_of: "someone",
+          },
+          { kind: "commit", id: "b".repeat(40) },
+        ),
+      ]),
+    );
+    const r = await call(
+      w,
+      "GET",
+      "/api/events?repo=acceptance/pin&after=c1.here",
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      events: [
+        {
+          type: "provenance.session_attached",
+          payload: {
+            session: "https://claude.ai/code/s-1",
+            commits: ["b".repeat(40)],
+          },
+        },
+      ],
+    });
+    expect(JSON.stringify(r.body)).not.toMatch(/someone/);
+  });
+
   it("says what it left out: owners, permissions it lacks, and what came before it followed one", async () => {
     const { w, auth } = feedWorld(
       page([], {
