@@ -2489,6 +2489,8 @@ describe("a call to Claude in githost's container", () => {
       budgetId: ACCOUNTS.agent,
     });
     await inAgent(ACCOUNTS.agent, (context) => {
+    });
+    await inAgent(ACCOUNTS.agent, (context) => {
       context.storage.transactionSync(() =>
         BudgetOps.spend(context, 4_000, [], "s1", Date.now()),
       );
