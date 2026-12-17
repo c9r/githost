@@ -31,6 +31,74 @@ function boxContext(accountId: number): string {
   return "claude-key a" + String(accountId);
 }
 
+/** What a login's box is bound to: the owner's claude.ai sign-in, at this account, never a key. */
+function loginContext(accountId: number): string {
+  return "claude-login a" + String(accountId);
+}
+
+/** How long a lease on the login lasts without renewal: githostd renews it each minute while its session lives. */
+const LEASE_MS = 5 * 60_000;
+
+/**
+ * What the engine sends with every login call (claude-login.md): CLAUDE_LOGIN's digest, its `claudeAiOauth` sealed,
+ * and when that expires. Another digest than the row's re-seeds.
+ */
+interface ClaudeLoginSeed {
+  readonly seed: string;
+  readonly box: string;
+  readonly expiresAt: number;
+}
+
+/** POST /claude-login: the pair for a container start that hasn't had it, and the lease. */
+interface ClaudeLoginAsk {
+  readonly seed: ClaudeLoginSeed;
+  readonly boot: string;
+}
+
+/** PUT /claude-login: a refreshed pair, sealed, from the holder of `generation`. */
+interface ClaudeLoginPut {
+  readonly seed: ClaudeLoginSeed;
+  readonly generation: number;
+  readonly box: string;
+  readonly expiresAt: number;
+}
+
+/** POST /claude-login/lease: the holder of `generation`, still there. */
+interface ClaudeLoginRenew {
+  readonly seed: ClaudeLoginSeed;
+  readonly generation: number;
+}
+
+/** POST /claude-login's answer. `held`: someone else has it, until when (never who). */
+type ClaudeLoginGiven =
+  | {
+      readonly kind: "given";
+      readonly box: string;
+      readonly generation: number;
+      readonly until: number;
+    }
+  | { readonly kind: "held"; readonly until: number }
+  | { readonly kind: "refused" };
+
+/** A lease call's answer: `lost` when the caller no longer holds it (another generation, or another holder). */
+type ClaudeLoginHeld =
+  | { readonly kind: "held"; readonly until: number; readonly kept: boolean }
+  | { readonly kind: "lost" }
+  | { readonly kind: "refused" };
+
+/** ClaudeLogin's row (a type, so it's a SQL row). */
+type ClaudeLoginRow = {
+  readonly accountId: number;
+  readonly box: string;
+  readonly expiresAt: number;
+  readonly seed: string;
+  readonly generation: number;
+  readonly givenBoot: string | null;
+  readonly holder: number | null;
+  readonly leaseUntil: number | null;
+  readonly updatedAt: number;
+};
+
 /**
  * Whether `accountId` is the one whose agents run on the operator's own Claude sign-in token: an
  * operator running their own agents on their own deployment (CLAUDE_TOKEN_ACCOUNT, unset otherwise).
@@ -115,6 +183,13 @@ export type {
   ClaudeKeyView as KeyView,
   ClaudeSpend as Spend,
   ClaudeCall as Call,
+  ClaudeLoginAsk as LoginAsk,
+  ClaudeLoginGiven as LoginGiven,
+  ClaudeLoginHeld as LoginHeld,
+  ClaudeLoginPut as LoginPut,
+  ClaudeLoginRenew as LoginRenew,
+  ClaudeLoginRow as LoginRow,
+  ClaudeLoginSeed as LoginSeed,
 };
 export {
   ANTHROPIC,
@@ -124,5 +199,7 @@ export {
   MAX_CLAUDE_KEY,
   boxContext,
   containersOn,
+  LEASE_MS,
+  loginContext,
   runsOnToken,
 };

@@ -3,12 +3,14 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/claude/0001-initial.sql";
 import migration0002 from "../../migrations/claude/0002-token.sql";
+import migration0003 from "../../migrations/claude/0003-login.sql";
 import type * as Claude from "./claude.ts";
 
 /** The claude aspect's migrations, spread into the Domain's list. Append only. */
 const claudeMigrations: readonly Migration[] = [
   { aspect: "claude", version: 1, name: "initial", sql: migration0001 },
   { aspect: "claude", version: 2, name: "token", sql: migration0002 },
+  { aspect: "claude", version: 3, name: "login", sql: migration0003 },
 ];
 
 const COLUMNS = "accountId, box, kind, addedBy, addedAt";
@@ -57,4 +59,50 @@ function deleteKey(
     .toArray()[0];
 }
 
-export { claudeMigrations as migrations, deleteKey, selectKey, upsertKey };
+const LOGIN_COLUMNS =
+  "accountId, box, expiresAt, seed, generation, givenBoot, holder, leaseUntil, updatedAt";
+
+/** The owner's sign-in as kept, sealed (claude-login.md). */
+function selectLogin(
+  sql: SqlStorage,
+  accountId: number,
+): Claude.LoginRow | undefined {
+  return sql
+    .exec<Claude.LoginRow>(
+      "SELECT " + LOGIN_COLUMNS + " FROM ClaudeLogin WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+}
+
+/** Keep the row as `row` says, whole: a seeding, a refresh, a lease taken, renewed or let go. */
+function putLogin(sql: SqlStorage, row: Claude.LoginRow): void {
+  sql
+    .exec(
+      "INSERT INTO ClaudeLogin (" +
+        LOGIN_COLUMNS +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (accountId) DO UPDATE SET " +
+        "box = excluded.box, expiresAt = excluded.expiresAt, seed = excluded.seed, " +
+        "generation = excluded.generation, givenBoot = excluded.givenBoot, holder = excluded.holder, " +
+        "leaseUntil = excluded.leaseUntil, updatedAt = excluded.updatedAt RETURNING accountId",
+      row.accountId,
+      row.box,
+      row.expiresAt,
+      row.seed,
+      row.generation,
+      row.givenBoot,
+      row.holder,
+      row.leaseUntil,
+      row.updatedAt,
+    )
+    .toArray();
+}
+
+export {
+  claudeMigrations as migrations,
+  deleteKey,
+  putLogin,
+  selectKey,
+  selectLogin,
+  upsertKey,
+};

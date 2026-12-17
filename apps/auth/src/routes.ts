@@ -727,6 +727,42 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       "May the agent the engine's claim names call Claude now, and with what key (sealed to the engine). Read at the agent (GET /session/ends, 1). With a message call in the body ({call}), the agent asks the budget it spends from instead (POST /budget/ask, 1): `ended` once it was stopped or retired, `budget` when nothing is left, else `budgetId`, the budget that takes what the call costs (POST /usage/claude).",
   },
   {
+    aspect: "claude",
+    method: "POST",
+    path: "/claude-login",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "The owner's claude.ai sign-in (sealed to the engine), for the engine's claim for one opted-in agent's container, once per container start ({seed, boot}), with a 5-minute lease: {kind: given, box, generation, until}. The agent's standing is read at it (GET /session/ends, 1): its own account's, live, a container runner, not stopped or retired, Remote Control on. {kind: held, until} while another agent holds it (never who); {kind: refused} otherwise, or for a boot given it already. A new CLAUDE_LOGIN (seed's digest) re-seeds first: the pair replaced, a new generation, the lease let go.",
+  },
+  {
+    aspect: "claude",
+    method: "PUT",
+    path: "/claude-login",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "A refreshed pair from the holder of `generation` ({seed, generation, box, expiresAt}), kept only if it expires later; the lease renewed: {kind: held, until, kept}. Standing as POST /claude-login (GET /session/ends, 1). {kind: lost} when the caller doesn't hold that generation's lease; {kind: refused} when it may not hold the sign-in, which lets its lease go.",
+  },
+  {
+    aspect: "claude",
+    method: "POST",
+    path: "/claude-login/lease",
+    accepts: [service(["engine"], "container")],
+    subrequests: 1,
+    summary:
+      "The holder of `generation`, still there ({seed, generation}): its lease renewed, {kind: held, until, kept: false}. Standing as POST /claude-login (GET /session/ends, 1), so a stop or Remote Control turned off cuts the holder here: {kind: refused}, its lease let go. {kind: lost} after a re-seed or once another agent took the lapsed lease.",
+  },
+  {
+    aspect: "claude",
+    method: "DELETE",
+    path: "/claude-login/lease",
+    accepts: [service(["engine"], "container")],
+    subrequests: 0,
+    summary:
+      "The agent the engine's claim names lets go of the sign-in's lease, if it held it; 204 either way.",
+  },
+  {
     aspect: "runner",
     method: "POST",
     path: "/runners/pick",
