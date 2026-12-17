@@ -38,6 +38,7 @@ import {
   reportKey,
   type StoredPackJobReport,
   LAST_CHOICE,
+  MAX_ROOTS_DELTA,
   SEARCH_MAX_SEGMENTS,
 } from "./engine.ts";
 import type {
@@ -53,6 +54,7 @@ import type {
   CoverResult,
   RepackResult,
   RewriteResult,
+  RootsDelta,
   Split,
   ScanResult,
   SearchSegment,
@@ -302,6 +304,33 @@ function jobOf(raw: unknown, v: Verified): Job {
       ? key
       : bad("rootsKey isn't a job's roots in this repository");
   };
+  // A job's roots as a change from its roots object (engine.ts RootsDelta), when it has one.
+  const delta = (): { delta?: RootsDelta } => {
+    const d = get("delta");
+    if (d === undefined) return {};
+    const ids = (x: unknown): x is string[] =>
+      Array.isArray(x) && x.every((o) => typeof o === "string" && OID.test(o));
+    if (typeof d !== "object" || d === null)
+      return bad("A job's delta is an object");
+    const base: unknown = Reflect.get(d, "base");
+    const visible: unknown = Reflect.get(d, "visible");
+    const kept: unknown = Reflect.get(d, "kept");
+    const removed: unknown = Reflect.get(d, "removed");
+    if (
+      typeof base !== "number" ||
+      !Number.isSafeInteger(base) ||
+      base < 0 ||
+      !ids(visible) ||
+      !ids(kept) ||
+      !ids(removed)
+    )
+      return bad("A job's delta is a count and three lists of object ids");
+    if (visible.length + kept.length + removed.length > MAX_ROOTS_DELTA)
+      return bad(
+        `A job's delta carries at most ${String(MAX_ROOTS_DELTA)} ids`,
+      );
+    return { delta: { base, visible, kept, removed } };
+  };
   // A reclaim job's split (engine.ts Split): a count of roots, and hidden packs among the live.
   const split = (): Split => {
     const visible = get("visible");
@@ -347,12 +376,13 @@ function jobOf(raw: unknown, v: Verified): Job {
       return {
         kind,
         rootsKey: rootsKey(),
+        ...delta(),
         ...split(),
         ...(reach === undefined ? {} : { reach }),
       };
     }
     case "check":
-      return { kind, rootsKey: rootsKey(), ...split() };
+      return { kind, rootsKey: rootsKey(), ...delta(), ...split() };
     case "reaches": {
       const commit = get("commit");
       const files = get("files");
@@ -457,7 +487,16 @@ function jobOf(raw: unknown, v: Verified): Job {
       }
       const more = extraKept === undefined ? {} : { extraKept };
       if (get("kept") === undefined)
-        return { kind, pack, rootsKey: rootsKey(), key, extra, ...more, ...s };
+        return {
+          kind,
+          pack,
+          rootsKey: rootsKey(),
+          ...delta(),
+          key,
+          extra,
+          ...more,
+          ...s,
+        };
       const kept = newKey("kept");
       if (kept === key || kept === extra || s.visible === undefined)
         return bad("A rewrite's kept key is a third, with visible roots");
@@ -465,6 +504,7 @@ function jobOf(raw: unknown, v: Verified): Job {
         kind,
         pack,
         rootsKey: rootsKey(),
+        ...delta(),
         key,
         extra,
         kept,
@@ -574,12 +614,16 @@ const isObject = (v: unknown): v is object =>
 /**
  * The engine's JSON body for a reclaim job: `body`'s fields and `roots`, the object ids stored at
  * `rootsKey`, streamed from R2 into the body a line at a time, so this object never holds the list.
- * A line that isn't an object id fails the body, and with it the job.
+ * With a `delta` (engine.ts RootsDelta), the stored ids it removes are left out, its visible ids
+ * follow the object's first `delta.base` lines, and its kept ids follow the rest: only the delta is
+ * held. A line that isn't an object id, or an object shorter than `delta.base`, fails the body, and
+ * with it the job.
  */
 async function withRoots(
   packs: R2Bucket,
   body: Record<string, unknown>,
   rootsKey: string,
+  delta?: RootsDelta,
 ): Promise<ReadableStream<Uint8Array>> {
   const stored = await packs.get(packKey(rootsKey));
   if (stored === null)
@@ -587,8 +631,26 @@ async function withRoots(
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const head = JSON.stringify(body);
+  const removed = new Set(delta?.removed ?? []);
+  const shownAt = delta?.base ?? 0;
   let partial = "";
   let first = true;
+  let line = 0;
+  let shown = delta === undefined;
+  const ids = (list: readonly string[]): string => {
+    let out = "";
+    for (const id of list) {
+      out += (first ? '"' : ',"') + id + '"';
+      first = false;
+    }
+    return out;
+  };
+  // The delta's visible ids, once, where the object's visible part ends.
+  const showAdded = (): string => {
+    if (shown) return "";
+    shown = true;
+    return ids(delta?.visible ?? []);
+  };
   const roots = new TransformStream<Uint8Array, Uint8Array>({
     start(c) {
       c.enqueue(encoder.encode(head.slice(0, -1) + ',"roots":['));
@@ -599,17 +661,22 @@ async function withRoots(
       );
       partial = lines.pop() ?? "";
       let out = "";
-      for (const line of lines) {
-        if (!OID.test(line)) throw new Error(`Not an object id in ${rootsKey}`);
-        out += (first ? '"' : ',"') + line + '"';
-        first = false;
+      for (const id of lines) {
+        if (!OID.test(id)) throw new Error(`Not an object id in ${rootsKey}`);
+        if (line === shownAt) out += showAdded();
+        line++;
+        if (!removed.has(id)) out += ids([id]);
       }
       if (out !== "") c.enqueue(encoder.encode(out));
     },
     flush(c) {
       if (partial + decoder.decode() !== "")
         throw new Error(`${rootsKey} ends inside a line`);
-      c.enqueue(encoder.encode("]}"));
+      if (line < shownAt)
+        throw new Error(
+          `${rootsKey} lists ${String(line)} roots, fewer than its ${String(shownAt)} visible`,
+        );
+      c.enqueue(encoder.encode(showAdded() + ids(delta?.kept ?? []) + "]}"));
     },
   });
   return stored.body.pipeThrough(roots);
@@ -1330,6 +1397,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                     : {}),
                 },
                 rootsKey: job.rootsKey,
+                delta: job.delta,
               }
             : job.kind === "reaches"
               ? {
@@ -1376,6 +1444,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                         wait: true,
                       },
                       rootsKey: job.rootsKey,
+                      delta: job.delta,
                     };
     const kv = this.ctx.storage.kv;
     // A start repeated (repo's lost answer): the job runs once, and is answered the same.
@@ -1420,6 +1489,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     native: {
       body: Record<string, unknown>;
       rootsKey?: string | undefined;
+      delta?: RootsDelta | undefined;
       mirror?: Extract<Job, { kind: "mirror" }> | undefined;
     },
   ): Promise<void> {
@@ -1433,7 +1503,12 @@ export class EngineDomain extends DurableObject<EngineEnv> {
             })
           : native.rootsKey === undefined
             ? JSON.stringify(native.body)
-            : await withRoots(this.env.packs, native.body, native.rootsKey);
+            : await withRoots(
+                this.env.packs,
+                native.body,
+                native.rootsKey,
+                native.delta,
+              );
       // The index build is the engine's search route (search.rs), the others its own.
       const path = kind === "index" ? "/search/index" : `/${kind}`;
       headers.set("x-githost-job", record.jobId);

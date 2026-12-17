@@ -16,7 +16,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { grantFor, storageKey } from "../git/git-fetch.ts";
+import { grantFor } from "../git/git-fetch.ts";
 import type * as Repo from "../repo/repo.ts";
 import { JOB_DEADLINE_MS, type SwapMessage } from "./jobs.ts";
 import type * as Packs from "./packs.ts";
@@ -91,12 +91,19 @@ async function start(
   const asked = PacksSql.selectJob(sql, message.jobId);
   if (asked?.kind !== "check" || asked.state !== "running") return;
   // The roots first, then the packs, so every root's objects are in a pack the check is given.
-  await ReclaimOps.copyRoots(context);
-  const now = Date.now();
+  await ReclaimOps.copyRoots(context, ReclaimOps.ROOT_QUERIES, {
+    self: message.jobId,
+  });
   const started = context.storage.transactionSync(() => {
     const job = PacksSql.selectJob(sql, message.jobId);
     if (job?.kind !== "check" || job.state !== "running") return undefined;
-    const { count } = PacksSql.countJobRoots(sql);
+    // The roots object in force and the change since (reclaim-ops.ts syncRoots).
+    const roots = ReclaimOps.jobRoots(sql, context.entity.repoId);
+    if (roots === undefined) {
+      end(context, job.jobId, "no roots object to start from");
+      return undefined;
+    }
+    const { count } = roots;
     if (count > ReclaimOps.MAX_ROOTS) {
       end(
         context,
@@ -105,34 +112,21 @@ async function start(
       );
       return undefined;
     }
-    const rootsKey = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.roots`;
-    PacksSql.insertGarbage(
-      sql,
-      rootsKey,
-      "a job's roots",
-      now + JOB_DEADLINE_MS,
-    );
     const packs = PacksSql.select(sql);
     // The roots a clone may reach are copied first (copyRoots): what they reach in a hidden pack
     // alone, the check says is set apart.
     const job2: Job = {
       kind: "check",
-      rootsKey,
-      visible: PacksSql.countJobRoots(sql).visible,
+      ...roots.job,
+      visible: roots.visible,
       hidden: packs.filter((p) => p.hidden).map((p) => p.key),
     };
-    return { job: job2, packs, count };
+    return { job: job2, packs };
   });
   if (started === undefined) return;
-  const { job, packs, count } = started;
+  const { job, packs } = started;
   try {
     const granted = await grantFor(context, "job", null, packs);
-    await context.ports.engine.putRoots(
-      granted,
-      job.rootsKey,
-      ReclaimOps.rootsBody(sql),
-      count * ReclaimOps.ROOT_LINE,
-    );
     const accepted = await context.ports.engine.startJob({
       ...granted,
       objects: objectsOf(packs),

@@ -123,6 +123,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...RepoSql.migrations,
   ...ActsSql.migrations,
   ...EventsSql.migrations,
+  ...PacksSql.rootsLogMigrations,
   ...RefsSql.migrations,
   ...ProtectionSql.migrations,
   ...IssuesSql.migrations,

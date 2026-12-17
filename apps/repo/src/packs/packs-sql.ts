@@ -27,6 +27,8 @@ import migration0016 from "../../migrations/packs/0016-cover-flight.sql";
 import migration0017 from "../../migrations/packs/0017-cover-rehead.sql";
 import migration0018 from "../../migrations/packs/0018-jobs-started.sql";
 import migration0019 from "../../migrations/packs/0019-job-roots-kept.sql";
+import migration0020 from "../../migrations/packs/0020-roots-log.sql";
+import rootsLog0001 from "../../migrations/roots-log/0001-roots-log.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -60,6 +62,15 @@ const packsMigrations: readonly Migration[] = [
   { aspect: "packs", version: 17, name: "cover-rehead", sql: migration0017 },
   { aspect: "packs", version: 18, name: "jobs-started", sql: migration0018 },
   { aspect: "packs", version: 19, name: "job-roots-kept", sql: migration0019 },
+  { aspect: "packs", version: 20, name: "roots-log", sql: migration0020 },
+];
+
+/**
+ * The roots log's migrations (migrations/roots-log): an aspect of its own, applied before any
+ * aspect whose tables log into it (repo-domain.ts MIGRATIONS), and never exported.
+ */
+const rootsLogMigrations: readonly Migration[] = [
+  { aspect: "roots-log", version: 1, name: "roots-log", sql: rootsLog0001 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -916,11 +927,12 @@ function selectJob(sql: SqlStorage, jobId: string): PackJobVal | undefined {
  * the repository's one job until its packs/swap: a second started in between would plan against
  * the list before the swap (rev-engine's E1).
  */
-function selectJobRunning(sql: SqlStorage): boolean {
+function selectJobRunning(sql: SqlStorage, except?: string): boolean {
   return (
     sql
       .exec(
-        "SELECT 1 FROM pack_jobs WHERE state IN ('running', 'reported') LIMIT 1",
+        "SELECT 1 FROM pack_jobs WHERE state IN ('running', 'reported') AND job_id IS NOT ? LIMIT 1",
+        except ?? null,
       )
       .toArray().length > 0
   );
@@ -1205,6 +1217,230 @@ function copyRootsPage(
     last,
   );
   return last;
+}
+
+/** The rows of pack_roots a job's delta lists (pack_roots_delta's condition). */
+const DELTA = "(base IS NULL OR live = 0 OR base != visible)";
+
+/** The roots object in force, as pack_roots_base has it; undefined before the log was seeded. */
+interface RootsBase {
+  /** Null: seeded, no object stored yet. */
+  readonly key: string | null;
+  readonly count: number;
+  readonly visible: number;
+}
+
+function selectRootsBase(sql: SqlStorage): RootsBase | undefined {
+  const [row] = sql
+    .exec<{ key: string | null; count: number; visible: number }>(
+      "SELECT key, count, visible FROM pack_roots_base WHERE id = 1",
+    )
+    .toArray();
+  return row;
+}
+
+function setRootsBase(sql: SqlStorage, base: RootsBase): void {
+  sql.exec(
+    "INSERT INTO pack_roots_base (id, key, count, visible) VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET key = excluded.key, count = excluded.count, visible = excluded.visible",
+    base.key,
+    base.count,
+    base.visible,
+  );
+}
+
+/**
+ * One page of `query`'s roots into the log, as if each had just changed: how the log is seeded,
+ * once, for roots that predate it. → the last row's `k`, or undefined past the last.
+ */
+function seedRootsPage(
+  sql: SqlStorage,
+  query: string,
+  after: number,
+  limit: number,
+): number | undefined {
+  const [row] = sql
+    .exec<{ k: number | null }>(
+      `SELECT MAX(k) AS k FROM (SELECT k FROM (${query}) WHERE k > ? ORDER BY k LIMIT ?)`,
+      after,
+      limit,
+    )
+    .toArray();
+  const last = row?.k ?? undefined;
+  if (last === undefined) return undefined;
+  sql.exec(
+    `INSERT INTO pack_roots_changed (oid) SELECT oid FROM (${query}) WHERE k > ? AND k <= ? AND ${IS_OID}`,
+    after,
+    last,
+  );
+  return last;
+}
+
+/** The oldest `limit` changes logged: what the next fold takes. */
+function selectChanged(
+  sql: SqlStorage,
+  limit: number,
+): { seq: number; oid: string }[] {
+  return sql
+    .exec<{
+      seq: number;
+      oid: string;
+    }>("SELECT seq, oid FROM pack_roots_changed ORDER BY seq LIMIT ?", limit)
+    .toArray();
+}
+
+/**
+ * Fold changes up to `upTo` into pack_roots: of the ids they name, `roots` are roots now (`shown`
+ * of them visible), and the rest aren't. Only rows whose state changes are written. A root gone is
+ * deleted, unless the base lists it: then it's kept, not live, for the delta's `removed`.
+ */
+function foldChanged(
+  sql: SqlStorage,
+  roots: readonly string[],
+  shown: ReadonlySet<string>,
+  gone: readonly string[],
+  upTo: number,
+): void {
+  if (roots.length > 0)
+    sql.exec(
+      "INSERT INTO pack_roots (oid, visible, live, base) SELECT j.value, j.value IN (SELECT value FROM json_each(?2)), 1, NULL FROM json_each(?1) j WHERE true ON CONFLICT (oid) DO UPDATE SET live = 1, visible = excluded.visible WHERE live = 0 OR visible != excluded.visible",
+      JSON.stringify(roots),
+      JSON.stringify(roots.filter((o) => shown.has(o))),
+    );
+  if (gone.length > 0) {
+    const ids = JSON.stringify(gone);
+    sql.exec(
+      "DELETE FROM pack_roots WHERE oid IN (SELECT value FROM json_each(?)) AND base IS NULL",
+      ids,
+    );
+    sql.exec(
+      "UPDATE pack_roots SET live = 0 WHERE oid IN (SELECT value FROM json_each(?)) AND live = 1",
+      ids,
+    );
+  }
+  sql.exec("DELETE FROM pack_roots_changed WHERE seq <= ?", upTo);
+}
+
+/** How many rows a delta from the base would list now: read by its index, so as many as it lists. */
+function countRootsDelta(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM pack_roots WHERE ${DELTA}`)
+    .toArray();
+  return row?.n ?? 0;
+}
+
+/**
+ * What a job is sent beside the base object: its key, the roots it lists in all and of those the
+ * visible (as the job's split counts them), and the change: roots to add on each side, and roots
+ * the base lists that are to go (gone, or moved to the other side). Undefined: no base stored.
+ */
+interface JobRoots {
+  readonly key: string;
+  readonly count: number;
+  readonly visible: number;
+  readonly delta: {
+    readonly base: number;
+    readonly visible: string[];
+    readonly kept: string[];
+    readonly removed: string[];
+  };
+}
+
+function selectJobRoots(sql: SqlStorage): JobRoots | undefined {
+  const base = selectRootsBase(sql);
+  if (base?.key === undefined || base.key === null) return undefined;
+  const rows = sql
+    .exec<{
+      oid: string;
+      visible: number;
+      live: number;
+      base: number | null;
+    }>(`SELECT oid, visible, live, base FROM pack_roots WHERE ${DELTA}`)
+    .toArray();
+  const removed = rows.filter((r) => r.base !== null);
+  const added = rows.filter((r) => r.live === 1);
+  const visible = added.filter((r) => r.visible === 1).map((r) => r.oid);
+  const kept = added.filter((r) => r.visible === 0).map((r) => r.oid);
+  return {
+    key: base.key,
+    count: base.count - removed.length + added.length,
+    visible:
+      base.visible -
+      removed.filter((r) => r.base === 1).length +
+      visible.length,
+    delta: {
+      base: base.visible,
+      visible,
+      kept,
+      removed: removed.map((r) => r.oid),
+    },
+  };
+}
+
+/** How many roots are live now, and how many of them visible: a rebase's count, one read of each. */
+function countLiveRoots(sql: SqlStorage): { count: number; visible: number } {
+  const [row] = sql
+    .exec<{
+      n: number;
+      v: number | null;
+    }>("SELECT COUNT(*) AS n, SUM(visible) AS v FROM pack_roots WHERE live = 1")
+    .toArray();
+  return { count: row?.n ?? 0, visible: row?.v ?? 0 };
+}
+
+/** A page of the live roots after `after`, the visible first, each part by oid: a new base's lines. */
+function selectLiveRootsPage(
+  sql: SqlStorage,
+  after: { readonly oid: string; readonly visible: boolean },
+  limit: number,
+): { oid: string; visible: boolean }[] {
+  const part = (
+    visible: boolean,
+    from: string,
+    n: number,
+  ): { oid: string; visible: boolean }[] =>
+    sql
+      .exec<{ oid: string }>(
+        "SELECT oid FROM pack_roots WHERE live = 1 AND visible = ? AND oid > ? ORDER BY oid LIMIT ?",
+        visible ? 1 : 0,
+        from,
+        n,
+      )
+      .toArray()
+      .map((r) => ({ oid: r.oid, visible }));
+  const page = part(after.visible, after.oid, limit);
+  return after.visible && page.length < limit
+    ? [...page, ...part(false, "", limit - page.length)]
+    : page;
+}
+
+/**
+ * A new base object, `base`, lists every live root as pack_roots has it: the gone go, and each row
+ * records the side the base lists it on. Writes as many rows as the delta held.
+ */
+function settleRootsBase(sql: SqlStorage, base: RootsBase): void {
+  sql.exec("DELETE FROM pack_roots WHERE live = 0");
+  sql.exec(`UPDATE pack_roots SET base = visible WHERE ${DELTA}`);
+  setRootsBase(sql, base);
+}
+
+/**
+ * Whether a root moved since the last sync: an id logged since that is a root of `queries` now and
+ * isn't live in pack_roots (what the running job was given). Reads the log, a probe per query each.
+ */
+function selectRootsChanged(
+  sql: SqlStorage,
+  queries: readonly string[],
+): boolean {
+  if (queries.length === 0) return false;
+  return (
+    sql
+      .exec(
+        `SELECT 1 FROM pack_roots_changed c WHERE NOT EXISTS (SELECT 1 FROM pack_roots p WHERE p.oid = c.oid AND p.live = 1) AND (${queries
+          .map((q) => `EXISTS (SELECT 1 FROM (${q}) r WHERE r.oid = c.oid)`)
+          .join(" OR ")}) LIMIT 1`,
+      )
+      .toArray().length > 0
+  );
 }
 
 /** How many roots the job has, without repeats, and how many of them a clone may reach: one read. */
@@ -1725,6 +1961,8 @@ function setRemovalState(
 
 export type {
   Reach,
+  RootsBase,
+  JobRoots,
   RemovalVal as Removal,
   RemovalRowState as RemovalState,
   CollectVal as Collect,
@@ -1808,6 +2046,18 @@ export {
   replaceLive,
   selectUnsettled,
   pruneRootsPage,
+  rootsLogMigrations,
+  selectRootsBase,
+  setRootsBase,
+  seedRootsPage,
+  selectChanged,
+  foldChanged,
+  countRootsDelta,
+  selectJobRoots,
+  countLiveRoots,
+  selectLiveRootsPage,
+  settleRootsBase,
+  selectRootsChanged,
   copyRootsPage,
   countJobRoots,
   selectRootMoved,

@@ -54,14 +54,32 @@ async function inRepo<T>(
 /** Each job's roots object as the fake engine stored it, by key. */
 const stored = new Map<string, string[]>();
 
-/** The roots a job was started with: its roots object, as stored before the start. */
-function rootsOf(job: Job): string[] {
+/**
+ * A job's roots as the engine is given them: its roots object, as stored before the start, with
+ * its delta applied as EngineDomain's withRoots does (the visible first).
+ */
+function linesOf(job: Job): string[] {
   if (job.kind === "repack" || job.kind === "index" || job.kind === "mirror")
     throw new Error(`a ${job.kind} has no roots`);
   const roots = stored.get(job.rootsKey);
   if (roots === undefined) throw new Error(`${job.rootsKey} not stored`);
-  // The visible first (rootsBody), each part in order: as a set here.
-  return [...roots].sort();
+  const delta =
+    job.kind === "scan" || job.kind === "rewrite" || job.kind === "check"
+      ? job.delta
+      : undefined;
+  if (delta === undefined) return roots;
+  const removed = new Set(delta.removed);
+  return [
+    ...roots.slice(0, delta.base).filter((o) => !removed.has(o)),
+    ...delta.visible,
+    ...roots.slice(delta.base).filter((o) => !removed.has(o)),
+    ...delta.kept,
+  ];
+}
+
+/** The roots a job was started with, as a set. */
+function rootsOf(job: Job): string[] {
+  return [...linesOf(job)].sort();
 }
 
 /** An object id from a small number: distinct, and sorted as the number is. */
@@ -1263,9 +1281,9 @@ describe("reclaim", () => {
     });
     const parts = (req: JobRequest | undefined): [string[], string[]] => {
       if (req?.job.kind !== "scan") throw new Error("no scan started");
-      const lines = stored.get(req.job.rootsKey) ?? [];
+      const lines = linesOf(req.job);
       const shown = req.job.visible ?? 0;
-      return [lines.slice(0, shown), lines.slice(shown)];
+      return [lines.slice(0, shown).sort(), lines.slice(shown)];
     };
     await step(9271);
     const [shown, rest] = parts(started[0]);

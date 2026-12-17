@@ -5,12 +5,14 @@ import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/decisions-repo/0001-decisions.sql";
 import migration0002 from "../../migrations/decisions-repo/0002-feed.sql";
+import migration0003 from "../../migrations/decisions-repo/0003-roots-log.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Decisions from "./decisions.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "decisions", version: 1, name: "decisions", sql: migration0001 },
   { aspect: "decisions", version: 2, name: "feed", sql: migration0002 },
+  { aspect: "decisions", version: 3, name: "roots-log", sql: migration0003 },
 ];
 
 const VERSIONS_TABLE = "decisions_versions";

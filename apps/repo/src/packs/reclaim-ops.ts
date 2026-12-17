@@ -25,7 +25,12 @@
 // lists that pack, and collect (collect-ops.ts) deletes the owner's garbage only once the ledger
 // says no member borrows it, so what a fork reaches stays stored. The cost is storage: an old pack
 // lives as long as a fork lists it, as GitHub keeps what any fork in a network reaches.
-import type { Job, RewriteResult, ScanResult } from "@githost/engine/contract";
+import {
+  type Job,
+  MAX_ROOTS_DELTA,
+  type RewriteResult,
+  type ScanResult,
+} from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -110,6 +115,179 @@ const ROOT_QUERIES: readonly string[] = [
 /** Rows a page of the copy into pack_job_roots reads: what a request may wait behind. */
 const COPY_PAGE = 4_096;
 
+/** Changes a fold of the roots log takes at once (syncRoots). */
+const FOLD_PAGE = 512;
+
+/**
+ * A new roots object is stored once a job's delta from the one in force would list more than an
+ * eighth of the roots, at least ROOTS_DELTA_MIN and at most ROOTS_DELTA_MAX ids (under the engine's
+ * MAX_ROOTS_DELTA): each root read to write one is paid for by that many changes.
+ */
+const ROOTS_DELTA_MIN = 512;
+const ROOTS_DELTA_MAX = 4_096;
+
+const isOid = (o: string): boolean => /^[0-9a-f]{40}$/.test(o);
+
+/**
+ * Bring reclaim's roots up to date for a job about to start that walks every root (a scan, a
+ * rewrite, a check): from what changed, never by reading every root
+ * (program projects/platform/notebooks/pack-upkeep.md, step 2b).
+ *
+ * 1. Each table the root queries read logs its changes (pack_roots_changed, by trigger). They're
+ *    folded into pack_roots a page at a time: each id logged is asked of the root queries (an index
+ *    probe each), and only rows whose state changes are written.
+ * 2. The engine walks from a roots object in R2 (the base) and the job's delta from it
+ *    (PacksSql.selectJobRoots; EngineDomain applies it). A new base is stored once the delta
+ *    outgrows its bound, or when `full` asks for one that is exactly the roots.
+ * 3. A job's swap asks the log what changed since this fold (PacksSql.selectRootsChanged). So no
+ *    fold runs while a job other than `self` (the caller's own) runs: the caller's start finds that
+ *    job and waits for it.
+ *
+ * The log is seeded once with every root, the first time. Never throws: a base that couldn't be
+ * stored leaves the one in force, and the start finds the delta too long, or no base, and says so.
+ */
+async function syncRoots(
+  context: Repo.Context,
+  full: boolean,
+  self: string | undefined,
+): Promise<Copied> {
+  const { sql } = context;
+  const asked = askedOf(sql);
+  // Before the first change: a deletion or a move during the fold marks packs this scan can't vouch for.
+  const marked = PacksSql.selectWorkCursor(sql, MARKED);
+  if (PacksSql.selectJobRunning(sql, self)) return { asked, marked };
+  if (PacksSql.selectRootsBase(sql) === undefined) {
+    for (const query of ROOT_QUERIES) {
+      let after: number | undefined = Number.MIN_SAFE_INTEGER;
+      while (after !== undefined) {
+        after = PacksSql.seedRootsPage(sql, query, after, COPY_PAGE);
+        if (after !== undefined) await scheduler.wait(0);
+      }
+    }
+    PacksSql.setRootsBase(sql, { key: null, count: 0, visible: 0 });
+  }
+  const shown = visibleQueries(context.entity.repoId);
+  for (;;) {
+    const more = context.storage.transactionSync(() => {
+      const page = PacksSql.selectChanged(sql, FOLD_PAGE);
+      const last = page.at(-1);
+      if (last === undefined) return false;
+      const ids = [...new Set(page.map((r) => r.oid))].filter(isOid);
+      const roots = [...PacksSql.selectRootsAmong(sql, ROOT_QUERIES, ids)];
+      const rooted = new Set(roots);
+      PacksSql.foldChanged(
+        sql,
+        roots,
+        PacksSql.selectRootsAmong(sql, shown, roots),
+        ids.filter((o) => !rooted.has(o)),
+        last.seq,
+      );
+      return page.length === FOLD_PAGE;
+    });
+    if (!more) break;
+    await scheduler.wait(0);
+  }
+  const base = PacksSql.selectRootsBase(sql);
+  const delta = PacksSql.countRootsDelta(sql);
+  const bound = Math.min(
+    ROOTS_DELTA_MAX,
+    Math.max(ROOTS_DELTA_MIN, Math.floor((base?.count ?? 0) / 8)),
+  );
+  if (
+    base?.key === null ||
+    base?.key === undefined ||
+    delta > bound ||
+    (full && delta > 0)
+  )
+    await rebase(context);
+  return { asked, marked };
+}
+
+/**
+ * Store a new base: every live root, the visible first, as a roots object in R2 (one put), and the
+ * one it replaces garbage. Reads every root once; ROOTS_DELTA_MIN changes or more pay for it.
+ */
+async function rebase(context: Repo.Context): Promise<void> {
+  const { sql } = context;
+  const { count, visible } = PacksSql.countLiveRoots(sql);
+  if (count > MAX_ROOTS) return;
+  const now = Date.now();
+  const key = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.roots`;
+  // Garbage until it's in force: a put that fails, or a object stored as the DO restarts, goes.
+  context.storage.transactionSync(() => {
+    PacksSql.insertGarbage(sql, key, "a roots object being stored", now);
+  });
+  try {
+    const granted = await grantFor(context, "job", null, PacksSql.select(sql));
+    await context.ports.engine.putRoots(
+      granted,
+      key,
+      liveRootsBody(sql),
+      count * ROOT_LINE,
+    );
+  } catch (error) {
+    console.warn(
+      `packs: r${String(context.entity.repoId)}'s roots object not stored: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return;
+  }
+  context.storage.transactionSync(() => {
+    const old = PacksSql.selectRootsBase(sql);
+    PacksSql.deleteGarbage(sql, [key]);
+    PacksSql.settleRootsBase(sql, { key, count, visible });
+    if (old?.key !== undefined && old.key !== null)
+      PacksSql.insertGarbage(sql, old.key, "a roots object replaced", now);
+  });
+}
+
+/** pack_roots' live roots, the visible first, as a roots object's bytes, a page at a time. */
+function liveRootsBody(sql: SqlStorage): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let after = { oid: "", visible: true };
+  return new ReadableStream<Uint8Array>({
+    pull(c) {
+      const page = PacksSql.selectLiveRootsPage(sql, after, ROOTS_PAGE);
+      const last = page[page.length - 1];
+      if (last === undefined) {
+        c.close();
+        return;
+      }
+      after = last;
+      c.enqueue(encoder.encode(page.map((r) => r.oid).join("\n") + "\n"));
+    },
+  });
+}
+
+/**
+ * A job's roots from the base and its delta (syncRoots): undefined, said in the log, when there's
+ * no base to send, or the delta outgrew what a job carries (a new base couldn't be stored).
+ */
+function jobRoots(
+  sql: SqlStorage,
+  repoId: number,
+):
+  | (PacksSql.JobRoots & {
+      readonly job: Pick<Extract<Job, { kind: "scan" }>, "rootsKey" | "delta">;
+    })
+  | undefined {
+  const roots = PacksSql.selectJobRoots(sql);
+  const { delta } = roots ?? { delta: undefined };
+  const ids =
+    delta === undefined
+      ? 0
+      : delta.visible.length + delta.kept.length + delta.removed.length;
+  if (roots === undefined || ids > MAX_ROOTS_DELTA) {
+    console.warn(
+      `packs: r${String(repoId)} has ${roots === undefined ? "no roots object" : `a roots delta of ${String(ids)}`}: not started`,
+    );
+    return undefined;
+  }
+  return {
+    ...roots,
+    job: { rootsKey: roots.key, ...(ids === 0 ? {} : { delta: roots.delta }) },
+  };
+}
+
 /**
  * Bring pack_job_roots to every root now, for the job about to start, a page at a time, letting the
  * requests that arrived meanwhile run between pages: copied in one statement, 200,000 roots held
@@ -140,7 +318,21 @@ const COPY_PAGE = 4_096;
 function copyRoots(
   context: Repo.Context,
   queries: readonly string[] = ROOT_QUERIES,
+  how: { readonly full?: boolean; readonly self?: string } = {},
 ): Promise<Copied> {
+  if (queries === ROOT_QUERIES) {
+    const full = how.full === true;
+    const under = syncs.get(context);
+    if (under !== undefined)
+      return under.full || !full
+        ? under.sync
+        : under.sync.then(() => copyRoots(context, queries, how));
+    const sync = syncRoots(context, full, how.self).finally(() => {
+      if (syncs.get(context)?.sync === sync) syncs.delete(context);
+    });
+    syncs.set(context, { full, sync });
+    return sync;
+  }
   const under = copies.get(context);
   if (under !== undefined)
     return under.queries === queries
@@ -154,6 +346,12 @@ function copyRoots(
   copies.set(context, { queries, copy });
   return copy;
 }
+
+/** The sync of every root under way for each object, if one is (syncRoots). */
+const syncs = new WeakMap<
+  Repo.Context,
+  { readonly full: boolean; readonly sync: Promise<Copied> }
+>();
 
 /** The copy under way for each object, if one is, and of which roots. */
 const copies = new WeakMap<
@@ -538,22 +736,24 @@ async function reclaim(context: Repo.Context): Promise<void> {
     if (PacksSql.selectJobRunning(sql)) return undefined;
     PacksSql.clearWork(sql, "reclaim");
     if (context.entity.state !== "live") return undefined;
-    const { count, visible } = PacksSql.countJobRoots(sql);
+    // The roots object in force and the change since (syncRoots): what the engine walks from.
+    const roots = jobRoots(sql, context.entity.repoId);
+    if (roots === undefined) {
+      markReclaim(sql, now + RECLAIM_RETRY_MS);
+      return undefined;
+    }
+    const { count, visible } = roots;
     if (count > MAX_ROOTS) {
       console.warn(
         `packs: r${String(context.entity.repoId)} has ${String(count)} roots, more than a job takes (${String(MAX_ROOTS)}): not reclaimed`,
       );
       return undefined;
     }
-    // The job's roots, an object of their own (engine.ts Job), garbage once the job can't run any
-    // more: collect deletes it a grace after the deadline.
-    const rootsKey = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.roots`;
     const packs = PacksSql.select(sql);
     // Grown with what the job reads, as the Engine DO works it out from the same Sizing (startJob's
     // bytes): a flat 30 minutes refused every scan of githost/githost just before it ended.
     const deadline =
       now + jobDeadlineMs(packs.reduce((n, p) => n + p.bytes, 0));
-    PacksSql.insertGarbage(sql, rootsKey, "a job's roots", deadline);
     let collect = PacksSql.selectCollect(sql);
     const stale = collect === undefined ? undefined : staleOf(packs, collect);
     if (collect !== undefined && stale !== undefined) {
@@ -599,14 +799,14 @@ async function reclaim(context: Repo.Context): Promise<void> {
       pick === undefined
         ? {
             kind: "scan",
-            rootsKey,
+            ...roots.job,
             ...split,
             ...(reach === null ? {} : { reach: reach.key }),
           }
         : {
             kind: "rewrite",
             pack: pick,
-            rootsKey,
+            ...roots.job,
             key: collect?.key ?? newKey(context.entity.repoId, now),
             extra: newKey(context.entity.repoId, now),
             extraKept: newKey(context.entity.repoId, now),
@@ -650,18 +850,12 @@ async function reclaim(context: Repo.Context): Promise<void> {
       { type: "packs/swap", jobId: def.jobId },
       { priority: stepPriority(sql), scheduled: def.deadline },
     );
-    return { def, job, packs, rootsKey, count };
+    return { def, job, packs };
   });
   if (started === undefined) return;
-  const { def, job, packs, rootsKey, count } = started;
+  const { def, job, packs } = started;
   try {
     const granted = await grantFor(context, "job", null, packs);
-    await context.ports.engine.putRoots(
-      granted,
-      rootsKey,
-      rootsBody(sql),
-      count * ROOT_LINE,
-    );
     const accepted = await context.ports.engine.startJob({
       ...granted,
       objects: objectsOf(packs),
@@ -798,7 +992,7 @@ function swapRewrite(
     markReclaim(sql, now + RECLAIM_RETRY_MS);
     return false;
   }
-  if (PacksSql.selectRootMoved(sql, ROOT_QUERIES)) {
+  if (PacksSql.selectRootsChanged(sql, ROOT_QUERIES)) {
     PacksSql.setCollect(sql, {
       pick,
       key: value.key,
@@ -941,6 +1135,7 @@ export {
   settled,
   stepPriority,
   copyRoots,
+  jobRoots,
   markReclaim,
   noteHidden,
   noteExpired,

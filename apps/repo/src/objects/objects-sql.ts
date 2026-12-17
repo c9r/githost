@@ -1,6 +1,7 @@
 // The objects aspect's SQL: made objects nothing else keeps yet, and the mark of their expiry pass.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/objects/0001-made-objects.sql";
+import migration0002 from "../../migrations/objects/0002-roots-log.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -14,6 +15,7 @@ const objectsMigrations: readonly Migration[] = [
     name: "made-objects",
     sql: migration0001,
   },
+  { aspect: "objects", version: 2, name: "roots-log", sql: migration0002 },
 ];
 
 /** Rows one expiry pass takes. */

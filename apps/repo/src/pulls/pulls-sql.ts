@@ -25,6 +25,7 @@ import migration0012 from "../../migrations/pulls/0012-merged-into.sql";
 import migration0013 from "../../migrations/pulls/0013-let-go.sql";
 import migration0014 from "../../migrations/pulls/0014-head-kept.sql";
 import migration0015 from "../../migrations/pulls/0015-base-oid.sql";
+import migration0016 from "../../migrations/pulls/0016-roots-log.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -54,6 +55,7 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 13, name: "let-go", sql: migration0013 },
   { aspect: "pulls", version: 14, name: "head-kept", sql: migration0014 },
   { aspect: "pulls", version: 15, name: "base-oid", sql: migration0015 },
+  { aspect: "pulls", version: 16, name: "roots-log", sql: migration0016 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */

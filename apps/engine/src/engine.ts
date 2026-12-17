@@ -1532,6 +1532,24 @@ export interface CodeStreams {
  * What a clone may be given, of a reclaim job's roots and packs (program design/clone-carries.md,
  * step 2). Absent: every root is visible and no pack hidden, as before it.
  */
+/**
+ * A job's roots as a change from the roots object at its `rootsKey` (repo's reclaim-ops.ts
+ * syncRoots): the object lists `base` visible roots first, then the rest; the job's roots are the
+ * object's less `removed`, with `visible` added after the visible part and `kept` after the rest.
+ * EngineDomain applies it as it streams the object into the engine's body, so the engine sees one
+ * list, visible first, as without it. Repo stores a new object once the change outgrows
+ * MAX_ROOTS_DELTA, so a job never carries more ids than that.
+ */
+export interface RootsDelta {
+  base: number;
+  visible: string[];
+  kept: string[];
+  removed: string[];
+}
+
+/** The most ids a job's RootsDelta carries, its three lists together. */
+export const MAX_ROOTS_DELTA = 8192;
+
 export interface Split {
   /**
    * How many of the roots, from the first, a clone or fetch may reach (refs, pull request heads);
@@ -1557,6 +1575,7 @@ export type Job =
   | ({
       kind: "scan";
       rootsKey: string;
+      delta?: RootsDelta;
       /**
        * Key for the reachable set the engine stores (`<repo>/<id>.reach`, packstore.ts
        * validReachKey): what a read by id may be given (readable.rs). Absent: not stored.
@@ -1573,6 +1592,7 @@ export type Job =
       kind: "rewrite";
       pack: string;
       rootsKey: string;
+      delta?: RootsDelta;
       key: string;
       extra: string;
       /**
@@ -1593,7 +1613,7 @@ export type Job =
    * every object a visible root reaches that only a hidden pack holds (set apart), each named with
    * its root. Writes nothing; an administrator's, to say of a repository which objects it lost.
    */
-  | ({ kind: "check"; rootsKey: string } & Split)
+  | ({ kind: "check"; rootsKey: string; delta?: RootsDelta } & Split)
   /**
    * What still holds `commit`, of the roots stored at `rootsKey` (reaches.rs): read-only, for
    * removing a commit for good. With `files`, also exact copies of the files it brought in, held by

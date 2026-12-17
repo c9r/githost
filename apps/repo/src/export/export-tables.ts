@@ -287,6 +287,11 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   imports: "imports in flight",
   receives: "pushes in flight",
   pack_jobs: "pack jobs in flight",
+  pack_roots:
+    "reclaim's roots as of its last sync: derived from the roots, and a restored repository seeds its own",
+  pack_roots_base: "the roots object in force: a restored repository stores its own",
+  pack_roots_changed:
+    "changes to roots reclaim hasn't folded in yet: derived, and a restored repository seeds its own",
   pack_job_roots:
     "the roots the last pack job was given, kept for the next: derived, and a restored repository's first job copies its own",
   pack_work: "the pack aspect's marks and cursors: restore arms its own",
