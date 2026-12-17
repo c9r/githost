@@ -2028,9 +2028,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/logs",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "A job's whole log as text/plain, piped with its Content-Length and never buffered (GitHub redirects to a download; the bytes come at once): directory repoByName (1), RepoService GET /ci/:repoId/jobs/:jobId/log (1), whose Repo decides who reads it (actions:read). 404 no repository, job or log; 410 expired.",
+      "A job's whole log as text/plain, piped with its Content-Length and never buffered (GitHub redirects to a download; the bytes come at once): directory repoByName (1), RepoService GET /ci/:repoId/jobs/:jobId/log (1), whose Repo decides who reads it (actions:read), with x-githost-log-complete: true. A running job: its first live page instead (the Repo's GET /ci/jobs/:id/log/live, 1, whose engine call reads the parts, 1), x-githost-log-complete: false and Link on to logs/live. 404 no repository or job; 410 expired.",
   },
   {
     aspect: "rest",
@@ -2120,7 +2120,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "GitHub's {repo_cache_size_limit_in_gb}, the cap past which the oldest entries are evicted (actions:read): directory repoByName (1), the Repo's GET /ci/caches/policy (1).",
+      "GitHub's {repo_cache_size_limit_in_gb} and our {repo_cache_size_limit_in_bytes}, the cap past which the oldest entries are evicted (actions:read): directory repoByName (1), the Repo's GET /ci/caches/policy (1).",
   },
   {
     aspect: "rest",
@@ -2129,7 +2129,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Set {repo_cache_size_limit_in_gb} (settings:write; 1 to 10): directory repoByName (1), the Repo's PUT /ci/caches/policy (1). 204.",
+      "Set {repo_cache_size_limit_in_gb} (1 to 10) or our {repo_cache_size_limit_in_bytes} (1 to 10 GiB), one of them (settings:write): directory repoByName (1), the Repo's PUT /ci/caches/policy (1). 204.",
   },
   {
     aspect: "rest",
@@ -4673,6 +4673,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "?offset=N[&limit=B]: a page of the session's transcript, Link to the next: the agent (1), auth's GET /transcripts/:session (1), which bounds the page.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/sessions/:session_id/transcript.jsonl",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The session's whole transcript as a download, byte for byte, streamed from one R2 object: the agent (1), auth's GET /transcripts/:session/whole (1), which assembles it on its queue first (202 with Retry-After until then).",
   },
   {
     aspect: "principals",

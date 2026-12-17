@@ -59,9 +59,20 @@ export interface MilestoneFacts {
 }
 
 /** Issues.Val: an issue, or a pull request's issue part. */
+/** Where an imported issue or comment came from (Issues.ImportedFrom). */
+export interface ImportedFromFacts {
+  readonly path?: string | undefined;
+  readonly sha: string | null;
+  readonly identity: string;
+  readonly credit: "push" | "mapped" | "placeholder" | "ghost";
+  readonly mappedIn: string | null;
+}
+
 export interface IssueFacts {
   /** The file it is, for an issue file (docs/api/issues.md, "Numbers for issue files"). */
   readonly file?: FileFacts | undefined;
+  /** Where it was imported from; absent when it wasn't. */
+  readonly importedFrom?: ImportedFromFacts | undefined;
   readonly number: number;
   readonly title: string;
   readonly body: string;
@@ -161,6 +172,7 @@ export const mentionedShape = (
 /** Issues.CommentVal. */
 export interface CommentFacts {
   readonly file?: FileFacts | undefined;
+  readonly importedFrom?: ImportedFromFacts | undefined;
   readonly commentId: number;
   readonly issue: number;
   readonly author: ActorFacts;
@@ -238,6 +250,23 @@ const githostFile = (f: FileFacts | undefined) =>
         },
       };
 
+/**
+ * githost's `imported_from` on an imported issue or comment (docs/api/issues.md, "Importing an issue
+ * file"): the commit it came from, the identity that commit named, and how githost credited it.
+ */
+const importedFromShape = (f: ImportedFromFacts | undefined) =>
+  f === undefined
+    ? {}
+    : {
+        imported_from: {
+          ...(f.path === undefined ? {} : { path: f.path }),
+          sha: f.sha,
+          identity: f.identity,
+          credit: f.credit,
+          mapped_in: f.mappedIn,
+        },
+      };
+
 /** GitHub's sub_issues_summary: the sub-issues, those closed, and the share closed, in whole percent. */
 export function subIssuesSummary(c: {
   readonly total: number;
@@ -312,6 +341,7 @@ export function issueShape(
             i.parent === null ? null : `${api}/issues/${i.parent}`,
         }),
     ...githostFile(i.file),
+    ...importedFromShape(i.importedFrom),
   };
 }
 
@@ -331,6 +361,7 @@ export function commentShape(s: Shaping, m: CommentFacts) {
     author_association: "COLLABORATOR",
     reactions: reactionsShape(url, m.reactions),
     ...githostFile(m.file),
+    ...importedFromShape(m.importedFrom),
     ...reachShape(s, m.reach),
     ...mentionedShape(s, m.mentioned),
   };

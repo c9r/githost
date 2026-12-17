@@ -156,6 +156,7 @@ async function getCachePolicy(
   const p = await cachePolicy(deps.collab, await repoIdOf(deps, owner, name));
   return json({
     repo_cache_size_limit_in_gb: Math.max(1, Math.round(p.maxBytes / GIB)),
+    repo_cache_size_limit_in_bytes: p.maxBytes,
   });
 }
 
@@ -167,10 +168,31 @@ async function patchCachePolicy(
 ): Promise<Response> {
   const deps = await writer(call);
   const body = await bodyOf(call.request);
+  // GitHub's limit in GB, or ours in bytes, for limits under a GB: one of them.
   const gb = body["repo_cache_size_limit_in_gb"];
-  if (typeof gb !== "number" || !Number.isInteger(gb) || gb < 1)
-    return invalid("repo_cache_size_limit_in_gb is a whole number of GB");
-  await cachePolicy(deps.collab, await repoIdOf(deps, owner, name), gb * GIB);
+  const bytes = body["repo_cache_size_limit_in_bytes"];
+  if ((gb === undefined) === (bytes === undefined))
+    return invalid(
+      "give repo_cache_size_limit_in_gb or repo_cache_size_limit_in_bytes",
+    );
+  const max =
+    gb !== undefined
+      ? typeof gb === "number" && Number.isInteger(gb) && gb >= 1 && gb <= 10
+        ? gb * GIB
+        : undefined
+      : typeof bytes === "number" &&
+          Number.isSafeInteger(bytes) &&
+          bytes >= 1 &&
+          bytes <= 10 * GIB
+        ? bytes
+        : undefined;
+  if (max === undefined)
+    return invalid(
+      gb !== undefined
+        ? "repo_cache_size_limit_in_gb is a whole number of GB, 1 to 10"
+        : "repo_cache_size_limit_in_bytes is a whole number of bytes, 1 to 10 GiB",
+    );
+  await cachePolicy(deps.collab, await repoIdOf(deps, owner, name), max);
   return new Response(null, { status: 204 });
 }
 
