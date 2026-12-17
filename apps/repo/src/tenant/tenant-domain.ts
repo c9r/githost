@@ -1482,6 +1482,8 @@ class TenantDomain extends DurableObject<Env> {
       case "GET /views/invitations": {
         // The principal's own, or with ?accountId= an agent's homed here, to whoever answers for
         // it (its person, an owner of its organization); anyone else gets the 404 of no such list.
+        // A person's own, at their home, holds their agents' too: they answer for them, as
+        // GitHub's list holds what its reader may accept.
         const url = new URL(request.url);
         const p = TenantAuth.principalOf(access);
         const asked = url.searchParams.has("accountId")
@@ -1489,10 +1491,15 @@ class TenantDomain extends DurableObject<Env> {
           : p.id;
         if (asked !== p.id && !(await ReachOps.answersFor(access, p, asked)))
           return notFound();
+        const theirHome =
+          asked === p.id &&
+          p.kind === "user" &&
+          context.entity.kind === "User" &&
+          context.entity.tenantId === p.id;
         return json(
           ViewsOps.received(
             context,
-            asked,
+            theirHome ? null : asked,
             url.searchParams.get("cursor"),
             Date.now(),
           ),

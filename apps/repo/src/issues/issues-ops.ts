@@ -2290,6 +2290,7 @@ export type {
   StateChange,
 };
 export {
+  keep,
   happened,
   setAssignees,
   placeOnBoard,

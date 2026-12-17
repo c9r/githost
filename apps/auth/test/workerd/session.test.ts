@@ -3325,7 +3325,9 @@ describe("an agent's browser session (docs/api/runners.md)", () => {
     );
     expect(page.status).toBe(200);
     expect(page.headers.get("Cache-Control")).toBe("no-store");
-    expect(page.headers.get("Referrer-Policy")).toBe("no-referrer");
+    // same-origin, not no-referrer: under no-referrer browsers post the form with `Origin: null`,
+    // which the Origin check refuses (browser-signin.ts `guarded`).
+    expect(page.headers.get("Referrer-Policy")).toBe("same-origin");
     const csp = page.headers.get("Content-Security-Policy") ?? "";
     expect(csp).toMatch(
       /default-src 'none'; script-src 'nonce-[^']+'; form-action 'self'/,
@@ -3349,6 +3351,10 @@ describe("an agent's browser session (docs/api/runners.md)", () => {
     expect(elsewhere.status).toBe(303);
     expect(elsewhere.headers.get("Location")).toBe("/signin?error=cross_site");
     expect(elsewhere.headers.getSetCookie()).toEqual([]);
+    // What a no-referrer page's own post carries: refused, which is why the page isn't no-referrer.
+    const opaque = await post("null");
+    expect(opaque.headers.get("Location")).toBe("/signin?error=cross_site");
+    expect(opaque.headers.getSetCookie()).toEqual([]);
     const done = await post(origin);
     expect(done.status).toBe(303);
     expect(done.headers.get("Location")).toBe("/mona/kiosk");

@@ -478,6 +478,10 @@ const iconNames = Object.keys(ICONS) as IconName[];
         <Comment id="ui-approve" user={rhea} at={new Date(now - 2 * H).toISOString()} verb="approved these changes at 7a8b7a8" body="Thanks: the example with ocean coordinates covers it." variant="success" />
         <Comment id="ui-changes" user={sam} at={new Date(now - H).toISOString()} verb="requested changes at 7a8b7a8" body="Say which normalization form, so a client can match it." variant="danger" />
       </Specimen>
+      <Specimen title="Comment, imported" note="an issue file's comment brought in by an import: whose commit it was, and why it names whom it does" wide>
+        <Comment id="ui-imported" user={sam} at={new Date(now - 30 * H).toISOString()} body="Swept: it's still there." imported={{ from: { sha: "7a8b7a8c0ffee", identity: "sweep <sweep@agents.invalid>", credit: "mapped", mapped_in: "c9d0e1f2a3b4" }, commits: "/acme/atlas/commit/" }} />
+        <Comment id="ui-imported-ghost" user={{ login: "ghost", type: "User" }} at={new Date(now - 29 * H).toISOString()} body="Seen again on the second run." imported={{ from: { sha: "1b2c3d4e5f6a", identity: "scout <scout@agents.invalid>", credit: "ghost", mapped_in: null }, commits: "/acme/atlas/commit/" }} />
+      </Specimen>
       <Specimen title="EventRow" note="a quiet line of the same document, its icon on the rail" wide>
         <ol class="ui-events">{events().map((e) => <EventRow repo={repo} e={e} pull />)}</ol>
       </Specimen>
