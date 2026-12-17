@@ -139,6 +139,7 @@ function shapeThread(
   return threadShape(t, {
     origin: deps.origin,
     repository,
+    fullName: repository === null ? null : repository.full_name,
     people: (id) => names.accounts.get(id),
   });
 }
