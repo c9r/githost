@@ -258,7 +258,9 @@ urllib's User-Agent reaches `/api/instance`. Turning it back on in the dashboard
 ## Sign-in, guarded
 
 A deploy run where git holds a credential for the instance (the deploying agent's own) asks
-`GET /api/v3/user` with that token after each Worker's upload. Then it asks every 15 seconds for
+`GET /api/v3/user` with that token after each Worker's upload, and then three sealed calls, each through a Worker that checks
+seals: MCP `whoami`, MCP `read_file` of githost/program and `git ls-remote` of it. A Worker given another key set refuses seals
+("The seal's signature doesn't verify") while `/api/v3/user` still answers, as one deploy did on 2026-12-17. Then it asks every 15 seconds for
 six minutes, the time Durable Objects take to adopt new code. If two asks in a row fail, every
 Worker it uploaded goes back to the version it served before, the last uploaded first, with its
 objects reset at once. The deploy then stops and says why. It never runs a release that locks
