@@ -701,7 +701,7 @@ await api(
 for (const [name, color, description] of [
   ["bug", "d73a4a", "Something isn't working"],
   ["geocoding", "0e8a16", "Forward and reverse lookups"],
-  ["needs-human", "fbca04", "An agent is blocked on a person"],
+  ["for-a-person", "fbca04", "Ready for a person to decide; the agent carries on meanwhile"],
   ["docs", "0075ca", null],
 ] as [string, string, string | null][])
   await api(
@@ -790,7 +790,7 @@ const i2 = await api(
 await api(
   "PATCH",
   `${AT}/issues/${i2.number}`,
-  { labels: ["needs-human"], assignees: ["ines"] },
+  { labels: ["for-a-person"], assignees: ["ines"] },
   human.token,
 );
 const i3 = await api(

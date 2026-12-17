@@ -74,7 +74,7 @@ export interface AtWork {
   readonly byWord: boolean;
   /** The next page's key; null on the last. */
   readonly next: string | null;
-  /** More is waiting on the viewer than was read, so `ready` may not hold everyone. */
+  /** More is ready for the viewer than was read, so `ready` may not hold everyone. */
   readonly moreReady: boolean;
   /** The latest events these agents and people are in, for what each did last. */
   readonly events: readonly GitEvent[];
