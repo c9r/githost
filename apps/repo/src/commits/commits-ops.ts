@@ -83,6 +83,23 @@ const OID = /^[0-9a-f]{40}$/;
 
 let committer: Committer | undefined;
 
+/**
+ * What a server-side commit changes, as a ref update says it (Refs.Changed): every edited path,
+ * sorted, each with its blob before and after (the commit's `changed`), so readers compare files as
+ * they do a push's.
+ */
+function changedOf(
+  edits: readonly (readonly [path: string, before: string, after: string])[],
+): Refs.Changed {
+  const sorted = edits.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return {
+    paths: sorted.map(([path]) => path),
+    reverted: [],
+    oids: sorted.map(([, before, after]) => [before, after] as const),
+    truncated: false,
+  };
+}
+
 /** How one try's transaction ended. */
 type TryEnd =
   | { readonly end: "committed"; readonly committed: Commits.Committed }
@@ -551,13 +568,9 @@ async function commitFiles(
               new: out.commit,
               forced: false,
               skipped: answer.skipped,
-              // The edited paths, whole (≤ MAX_EDITS); their blob ids aren't kept here.
-              changed: {
-                paths: req.edits.map((e) => e.path).toSorted(),
-                reverted: [],
-                oids: null,
-                truncated: false,
-              },
+              // The edited paths, whole (≤ MAX_EDITS), each with its blob before and after, so a
+              // watch hears an edit set back as nothing, as it does a push's (watches-ops facets).
+              changed: changedOf(out.changed),
             },
           ],
           write,

@@ -12,10 +12,7 @@
       "kind": "runner",
       "runner": "0123456789abcdef",
       "owner": 5,
-      "queues": [
-        "default",
-        "gpu"
-      ]
+      "queues": ["default", "gpu"]
     }
   }
 }
