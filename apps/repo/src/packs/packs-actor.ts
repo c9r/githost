@@ -60,6 +60,7 @@ type PacksMessage =
   | CheckOps.CheckMessage
   | CoverOps.CoverMessage
   | CoverOps.CoverSwapMessage
+  | CoverOps.CoverReachMessage
   | RemovalOps.RemovalMessage
   | Mirror.MirrorMessage
   | CollectOps.CollectMessage
@@ -192,6 +193,8 @@ async function receivePacksMessage(
     case "packs/cover-swap":
       CoverOps.swap(access.context, message);
       return;
+    case "packs/cover-reach":
+      return CoverOps.reach(access.context, message);
     case "packs/removal":
       return RemovalOps.look(access.context, message);
     case "packs/mirror":
@@ -395,6 +398,11 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     kind: "must-not-be-lost",
     why: "A cover's report made the ready cover, or its deadline: lost, the cover stays building and clones wait on it until the next ask finds it past its deadline. No call: one transaction.",
     cost: 0,
+  },
+  "packs/cover-reach": {
+    kind: "must-not-be-lost",
+    why: "A suspended rest's reach check, after a clone ref moved away from a tip it holds: lost, the rest stays suspended, never served, and full clones wait on it and then have the engine build theirs. At most MAX_REACH (8) engine reach calls, one per tip that moved away; an error drops the rest, never thrown.",
+    cost: 8,
   },
   "packs/check": {
     kind: "must-not-be-lost",
