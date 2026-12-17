@@ -57,10 +57,14 @@ describe("work asked for while it waits", () => {
       expect(waiting(sql, "test/a")).toEqual([now]);
       ask("test/b", now - 1);
       expect(waiting(sql, "test/b")).toEqual([now - 1]);
-      // One that's running has read what it covers: an ask since then needs another.
-      expect(QueueSql.claim(sql, now)?.type).toBe("test/b");
+      // One that's running has read what it covers: an ask since then runs it again.
+      const { claimed } = QueueSql.claim(sql, now);
+      expect(claimed?.type).toBe("test/b");
+      if (claimed === undefined) throw new Error("nothing claimed");
       ask("test/b", now + 3);
-      expect(waiting(sql, "test/b")).toEqual([now - 1, now + 3]);
+      expect(waiting(sql, "test/b")).toEqual([now - 1]);
+      QueueSql.ack(sql, claimed);
+      expect(waiting(sql, "test/b")).toEqual([now + 3]);
     });
   });
 
@@ -132,22 +136,71 @@ describe("work asked for while it waits", () => {
     });
   });
 
-  it("doesn't join one that threw", async () => {
+  it("joins one that threw, which runs once more for those asks if it's dropped", async () => {
     await withSql("queue-piles-held", (sql) => {
       const now = Date.now() + HOUR_MS;
-      const ask = () =>
+      const ask = (at: number) =>
         QueueSql.ensure(
           sql,
           { type: "test/a" },
-          { priority: 1, scheduled: now },
+          { priority: 1, scheduled: at },
         );
-      ask();
-      const claimed = QueueSql.claim(sql, now);
-      if (claimed === undefined) throw new Error("nothing claimed");
-      QueueSql.release(sql, claimed, { heldUntil: now + 1, ran: true });
-      ask();
-      ask();
-      expect(waiting(sql, "test/a")).toEqual([now, now]);
+      ask(now);
+      const first = QueueSql.claim(sql, now).claimed;
+      if (first === undefined) throw new Error("nothing claimed");
+      QueueSql.hold(sql, first, { until: now + 1, attempts: 6 });
+      ask(now);
+      ask(now);
+      expect(waiting(sql, "test/a")).toEqual([now + 1]);
+      // Its hold ends, it fails its last attempt, and it runs once more for the asks it swallowed.
+      const last = QueueSql.claim(sql, now + 1).claimed;
+      if (last === undefined) throw new Error("nothing claimed");
+      expect(QueueSql.drop(sql, last, now + 1)).toBe(false);
+      expect(
+        sql
+          .exec<{ scheduled: number; attempts: number; heldUntil: number | null }>(
+            "SELECT scheduled, attempts, heldUntil FROM actor_queue WHERE type = 'test/a'",
+          )
+          .toArray(),
+      ).toEqual([{ scheduled: now + 1, attempts: 0, heldUntil: null }]);
+      // Dropped with nothing asked since, it's gone.
+      const again = QueueSql.claim(sql, now + 1).claimed;
+      if (again === undefined) throw new Error("nothing claimed");
+      expect(QueueSql.drop(sql, again, now + 1)).toBe(true);
+      expect(waiting(sql, "test/a")).toEqual([]);
+    });
+  });
+
+  it("is one row for a trigger repeated with the same payload, and runs by the latest time asked", async () => {
+    await withSql("queue-piles-enqueue", (sql) => {
+      const now = Date.now() + HOUR_MS;
+      const ask = (at: number) =>
+        QueueSql.enqueue(sql, { type: "test/t" }, { priority: 1, scheduled: at });
+      ask(now + 10);
+      ask(now + 10);
+      ask(now + 30);
+      ask(now + 20);
+      ask(now + 5);
+      expect(
+        sql
+          .exec<{ scheduled: number; latest: number | null }>(
+            "SELECT scheduled, latest FROM actor_queue WHERE type = 'test/t'",
+          )
+          .toArray(),
+      ).toEqual([{ scheduled: now + 5, latest: now + 30 }]);
+      // It runs by the earliest, and again by the latest, which every ask is then followed by.
+      const first = QueueSql.claim(sql, now + 5).claimed;
+      if (first === undefined) throw new Error("nothing claimed");
+      QueueSql.ack(sql, first);
+      expect(waiting(sql, "test/t")).toEqual([now + 30]);
+      const second = QueueSql.claim(sql, now + 30).claimed;
+      if (second === undefined) throw new Error("nothing claimed");
+      QueueSql.ack(sql, second);
+      expect(waiting(sql, "test/t")).toEqual([]);
+      // Different payloads are different messages: nothing a trigger carries is lost.
+      QueueSql.enqueue(sql, { type: "test/t", n: 1 } as never, { priority: 1, scheduled: now });
+      QueueSql.enqueue(sql, { type: "test/t", n: 2 } as never, { priority: 1, scheduled: now });
+      expect(waiting(sql, "test/t")).toEqual([now, now]);
     });
   });
 

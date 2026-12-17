@@ -1401,11 +1401,11 @@ describe("an agent revoked or retired while its session runs", () => {
         },
         { priority: Queue.PRIORITY_FOREGROUND },
       );
-      const held = QueueSql.claim(c.sql, Date.now());
+      const held = QueueSql.claim(c.sql, Date.now()).claimed;
       if (held?.type !== "billing/stripe") throw new Error("not claimed");
-      QueueSql.release(c.sql, held, {
-        heldUntil: Date.now() + 6 * HOUR_MS,
-        ran: true,
+      QueueSql.hold(c.sql, held, {
+        until: Date.now() + 6 * HOUR_MS,
+        attempts: 12,
       });
     });
     const answer = await call(
@@ -1430,7 +1430,7 @@ describe("an agent revoked or retired while its session runs", () => {
           .map((r) => [r.type, r.heldUntil !== null, r.scheduled > now]),
       ),
     ).toEqual([
-      ["billing/stripe", true, false],
+      ["billing/stripe", true, true],
       ["session/stop", false, true],
     ]);
   });
