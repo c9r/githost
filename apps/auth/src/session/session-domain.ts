@@ -152,6 +152,22 @@ async function postMoved(
   return new Response(null, { status: 204 });
 }
 
+/** POST /session/disk: a runner/disk message, as the githost-session-moved consumer passes it on. */
+async function postDisk(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!Inbound.isRunnerDiskMessage(body))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "A runner/disk message",
+    });
+  await SessionOps.runnerDisk(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
 /** POST /session/mod: a mod's start, answered as {key, session, why}. */
 async function postMod(
   access: Account.ContextAccess,
@@ -209,6 +225,7 @@ export {
   getToken,
   postHeard,
   postMod,
+  postDisk,
   postMoved,
   postSession,
   postUndo,
