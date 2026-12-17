@@ -7,6 +7,7 @@
 //   node scripts/selfhost-system.ts --host githost.ai --prefix gh [--env prod] [--plan]
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
 //          [--check-repo OWNER/NAME] [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
+//   node scripts/selfhost-system.ts --resume --host githost.ai --prefix gh [--account ID --zone-id ID]
 //   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
 //
 // In order:
@@ -44,6 +45,8 @@
 // and --zone-id name the account and zone, for a token that can't look them up (a container's deploy
 // token); the zone's settings are then left unchecked, and what else the token can't read is answered
 // from what's live (scripts/selfhost/api-gaps.ts).
+// --resume finishes the guard of a deploy whose machine was cut, from what Cloudflare says each Worker
+// serves (scripts/selfhost/resume.ts), from a checkout of the commit that was being deployed.
 // --remove lists the instance's Workers and resources, and with --confirm <prefix> deletes them
 // (scripts/selfhost/remove.ts).
 // Secret values are never printed. Node built-ins and the repository's own modules only.
@@ -108,6 +111,11 @@ import {
   type Before,
 } from "./selfhost/token-guard.ts";
 import {
+  resumePlan,
+  standingOf,
+  type PastDeployment,
+} from "./selfhost/resume.ts";
+import {
   builtShape,
   readLive,
   uploadProblems,
@@ -138,6 +146,7 @@ import { takeCheckout } from "./selfhost/one-at-a-time.ts";
 import {
   ageOf,
   BACKUP_BUCKET,
+  countOf,
   indexKey,
   localBackupProblems,
   recentBackup,
@@ -182,6 +191,7 @@ const { values: flags } = parseArgs({
     account: { type: "string" },
     "zone-id": { type: "string" },
     "check-repo": { type: "string" },
+    resume: { type: "boolean", default: false },
   },
 });
 
@@ -293,7 +303,30 @@ if (!Number.isInteger(nsBase) || nsBase < 1)
 /** githost's resource names are `githost-<x>`; this instance's are `<prefix>-<x>`. */
 const rn = (name: string): string =>
   name.startsWith("githost-") ? `${prefix}-${name.slice(8)}` : name;
+/** A bucket's name here: the account's own (the backups') as it is, the instance's under its prefix. */
+const bucketName = (b: { name: string; account?: true | undefined }): string =>
+  b.account === true ? b.name : rn(b.name);
 const workerName = (role: Role) => `${prefix}-${role}`;
+/** Leaves first: each Worker after every Worker it binds in production. */
+function deployOrder(): Role[] {
+  const order: Role[] = [];
+  const visit = (role: Role, path: Role[]) => {
+    if (order.includes(role)) return;
+    if (path.includes(role))
+      fail(`binding cycle: ${[...path, role].join(" → ")}`);
+    const spec = WORKERS.find((w) => w.role === role)!;
+    for (const e of edgesIn(spec, "production")) visit(e.to, [...path, role]);
+    order.push(role);
+  };
+  for (const w of WORKERS) visit(w.role, []);
+  return order;
+}
+/** This checkout's commit, as each uploaded version's tag carries it. */
+function headCommit(): string {
+  const at = (args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
+}
 const HOSTS: Partial<Record<Role, string>> = {
   web: host,
   api: `api.${host}`,
@@ -381,6 +414,10 @@ if (cfg.accountId !== undefined && cfg.accountId !== accountId)
     `${relative(root, flags.config)} names another account than the one holding ${zoneName}.`,
   );
 cf.setAccount(accountId);
+if (flags.resume) {
+  await resume();
+  process.exit(0);
+}
 say(
   `  ${zone !== undefined ? `the account holding ${zoneName}` : `account ${accountId} (--account; its zones unread)`}; instance ${host}, prefix ${prefix}${plan ? " (plan: nothing is created or uploaded)" : ""}`,
 );
@@ -561,7 +598,7 @@ for (const d of d1s) {
 
 step("R2 buckets");
 const buckets = [
-  ...new Set(WORKERS.flatMap((w) => prod[w.role].r2.map((b) => rn(b.name)))),
+  ...new Set(WORKERS.flatMap((w) => prod[w.role].r2.map(bucketName))),
 ];
 const newBuckets = new Set<string>();
 for (const b of buckets) {
@@ -1089,7 +1126,7 @@ for (const w of WORKERS) {
   const resources: WorkerResources = {
     ...r,
     d1: r.d1.map((d) => ({ ...d, name: rn(d.name), id: d1Ids[rn(d.name)] })),
-    r2: r.r2.map((b) => ({ ...b, name: rn(b.name) })),
+    r2: r.r2.map((b) => ({ ...b, name: bucketName(b) })),
     kv: r.kv.map((k) => ({ ...k, name: rn(k.name), id: kvIds[rn(k.name)] })),
     queues: {
       producers: r.queues.producers.map((p) => ({ ...p, queue: rn(p.queue) })),
@@ -1152,17 +1189,7 @@ for (const w of WORKERS) {
   );
 }
 
-// Leaves first: each Worker after every Worker it binds in production.
-const order: Role[] = [];
-const visit = (role: Role, path: Role[]) => {
-  if (order.includes(role)) return;
-  if (path.includes(role))
-    fail(`binding cycle: ${[...path, role].join(" → ")}`);
-  const spec = WORKERS.find((w) => w.role === role)!;
-  for (const e of edgesIn(spec, "production")) visit(e.to, [...path, role]);
-  order.push(role);
-};
-for (const w of WORKERS) visit(w.role, []);
+const order = deployOrder();
 say(`  order: ${order.map(workerName).join(" → ")}`);
 
 // ---- 5. Migrations and deploy ----
@@ -1172,11 +1199,7 @@ say(`  order: ${order.map(workerName).join(" → ")}`);
 step("Build every Worker for the instance");
 // Each version carries the commit it's from (its tag, and COMMIT_VAR, which a secret's change keeps),
 // so what serves afterwards can be checked against it. Taken before the build, which bakes in the var.
-const commit = ((): string => {
-  const at = (args: string[]) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
-})();
+const commit = headCommit();
 // The wasm git and repo load is staged output that `cf build` bundles as it finds it: left from an
 // earlier checkout, its answers don't fit this one's TypeScript, and every push is refused.
 const unlock = await lock();
@@ -1273,8 +1296,13 @@ else {
           broken.push(`${name}: ${p}`);
       problems.push(...broken);
       if (broken.length === 0) {
-        backupNote = `${dir}, taken ${ageOf({ at: sum.at }, now)} ago (${sum.at})${sum.version !== undefined ? ` on ${sum.version}` : ", on a version it doesn't record"}, ${sum.done.length} repositories, verified now`;
+        const failed = (summary as { failed: unknown[] }).failed.length;
+        backupNote = `${dir}, taken ${ageOf({ at: sum.at }, now)} ago (${sum.at})${sum.version !== undefined ? ` on ${sum.version}` : ", on a version it doesn't record"}, ${countOf({ repositories: sum.done.length, failed })}, verified now`;
         say(`  the way back: ${backupNote}`);
+        if (failed > 0)
+          say(
+            `  !! ${failed} failed in it, named in ${join(dir, "backup.json")}: they have no way back from this backup`,
+          );
       }
     }
     if (problems.length > 0)
@@ -1296,8 +1324,12 @@ else {
     }
     const backup = recentBackup(index, now);
     if (backup !== undefined) {
-      backupNote = `${BACKUP_BUCKET}/${host}/${backup.dir}, taken ${ageOf(backup, now)} ago (${backup.at}) on ${backup.sha}, ${backup.repositories} repositories`;
+      backupNote = `${BACKUP_BUCKET}/${host}/${backup.dir}, taken ${ageOf(backup, now)} ago (${backup.at}) on ${backup.sha}, ${countOf(backup)}`;
       say(`  the way back: ${backupNote}`);
+      if (backup.failed > 0)
+        say(
+          `  !! ${backup.failed} failed in it, named in ${BACKUP_BUCKET}/${host}/${backup.dir}/backup.json: they have no way back from this backup`,
+        );
     } else
       missing = `no backup named (--backup <dir>), and no verified one from the last 24 hours in ${BACKUP_BUCKET}/${indexKey(host)}`;
   }
@@ -1616,3 +1648,108 @@ say(
       ? `  ${claimPage} isn't claimed yet; its link is in the secrets folder`
       : `\n  Claim the first administrator account (one use; anyone with this link can claim it). A new hostname\n  can take some minutes to answer, while Cloudflare makes its certificate:\n  ${claimPage}?code=${own.ADMIN_CLAIM}`,
 );
+
+/**
+ * --resume (scripts/selfhost/resume.ts): the guard of a deploy whose machine was cut, from what
+ * Cloudflare says each Worker serves. Uploads nothing; rolls back only if sign-in fails.
+ */
+async function resume(): Promise<void> {
+  const target = headCommit();
+  step(`Resuming the deploy of ${target}`);
+  const order = deployOrder();
+  const standings = await Promise.all(
+    order.map(async (role) => {
+      const worker = workerName(role);
+      const list = await mustJson<{
+        deployments?: {
+          created_on: string;
+          versions: { version_id: string; percentage: number }[];
+        }[];
+      }>(["workers", "deployments", "list", "--worker", worker]);
+      // Newest first; the tags of the newest few, until one is on another commit (the way back).
+      const sorted = [...(list.deployments ?? [])].sort(
+        (a, b) => Date.parse(b.created_on) - Date.parse(a.created_on),
+      );
+      const past: PastDeployment[] = [];
+      for (const d of sorted.slice(0, 5)) {
+        const one =
+          d.versions.length === 1 && d.versions[0]!.percentage === 100
+            ? d.versions[0]!.version_id
+            : undefined;
+        const tag =
+          one === undefined
+            ? undefined
+            : ((
+                await mustJson<{ annotations?: Record<string, string> }>([
+                  "workers",
+                  "versions",
+                  "get",
+                  one,
+                  "--worker",
+                  worker,
+                ])
+              ).annotations?.["workers/tag"] ?? undefined);
+        past.push({ createdOn: d.created_on, version: one, tag });
+        if (tag !== undefined && tag !== target) break;
+      }
+      return standingOf(worker, past, target);
+    }),
+  );
+  const plan = resumePlan(standings, Date.now(), CHANGEOVER_MS);
+  for (const s of standings)
+    say(
+      `  ${s.worker}: ${s.uploaded ? `on ${target} since ${new Date(s.at!).toISOString()}` : `not on ${target}`}; before it, ${s.previous ?? "no version on another commit"}`,
+    );
+  const token = gitToken(host);
+  if (token === undefined)
+    fail(
+      `git has no credential for https://${host}, so sign-in can't be asked; check it by hand`,
+    );
+  const rollBackUploaded = () =>
+    rollBack(plan.uploaded, async (args) => {
+      const r = await run(args);
+      return { code: r.code, said: said(r) };
+    });
+  if (plan.missing.length > 0) {
+    // A deploy cut partway: what it uploaded is live beside what it didn't. Sign-in is asked once;
+    // finishing is the deploy's own work, which uploads every Worker and guards from the start.
+    const failing = await guardSignIn(
+      { probe: () => checkUser(host, token), say },
+      { forMs: 0, everyMs: GUARD_EVERY_MS },
+    );
+    if (failing !== undefined) {
+      const back = await rollBackUploaded();
+      fail(
+        [
+          `sign-in fails with the deploy cut partway: ${failing.name}, ${failing.detail}`,
+          "Rolled back, the last uploaded first:",
+          ...back.map((l) => `  ${l}`),
+        ].join("\n"),
+      );
+    }
+    fail(
+      `sign-in works, but ${plan.missing.join(", ")} ${plan.missing.length === 1 ? "isn't" : "aren't"} on ${target}: run the same deploy again, without --resume, to finish it`,
+    );
+  }
+  say(
+    `  sign-in for the rest of the changeover: GET /api/v3/user every ${GUARD_EVERY_MS / 1000} s for ${Math.ceil(plan.guardForMs / 1000)} s more`,
+  );
+  const failing = await guardSignIn(
+    { probe: () => checkUser(host, token), say },
+    { forMs: plan.guardForMs, everyMs: GUARD_EVERY_MS },
+  );
+  if (failing !== undefined) {
+    const back = await rollBackUploaded();
+    fail(
+      [
+        `sign-in stopped working during the changeover: ${failing.name}, ${failing.detail}`,
+        "Rolled back, the last uploaded first:",
+        ...back.map((l) => `  ${l}`),
+        "Find why this commit refuses tokens before deploying it again.",
+      ].join("\n"),
+    );
+  }
+  say(
+    `  sign-in held: every Worker is on ${target}. The end check (--check-repo) isn't run by --resume: push to the check repository by hand.`,
+  );
+}

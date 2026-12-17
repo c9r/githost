@@ -418,7 +418,11 @@ function swapRepack(
     return;
   }
   const inputs = new Set(job.inputs);
-  const cut = mergedCut(live, inputs);
+  const cut = mergedCut(
+    live,
+    inputs,
+    new Set(PacksSql.selectLive(sql).map((p) => p.key)),
+  );
   // A merge drops no object, so it holds every stray tip its inputs did.
   const stray = live.flatMap((p) => (inputs.has(p.key) ? (p.stray ?? []) : []));
   // Nor anything the reachable set in force judged unreachable: listed now, the output would vouch

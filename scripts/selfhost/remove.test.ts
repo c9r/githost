@@ -101,3 +101,23 @@ void test("removing deletes this release's names and leaves a longer prefix's al
   assert.ok(deleted.includes("walk-events"));
   assert.ok(!deleted.includes("walk-test-dead"));
 });
+
+void test("removing an instance never touches the account's backups, even under the prefix `githost`", async () => {
+  assert.ok(!instanceNames("githost").bucket.includes("githost-backups"));
+  assert.ok(!instanceNames("walk").bucket.includes("walk-backups"));
+  const a = account({
+    bucket: ["githost-packs", "githost-backups", "gh-packs"],
+  });
+  const r = await removeInstance("githost", true, {
+    run: a.run,
+    say: () => {},
+  });
+  assert.deepEqual(r.left, []);
+  const touched = a.calls
+    .filter((c) => c.includes("githost-backups"))
+    .map((c) => c.join(" "));
+  assert.deepEqual(touched, []);
+  assert.ok(
+    a.calls.some((c) => c.includes("delete") && c.includes("githost-packs")),
+  );
+});
