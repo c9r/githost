@@ -46,13 +46,61 @@ pub fn trust(file: &Path, root: &Path) -> Result<Outcome, String> {
     trust_with(file, root, || {})
 }
 
-fn trust_with(
+fn trust_with(file: &Path, root: &Path, before_rename: impl FnMut()) -> Result<Outcome, String> {
+    let key = root.display().to_string();
+    merge_with(
+        file,
+        |v| {
+            if v["projects"][&key]["hasTrustDialogAccepted"] == json!(true) {
+                return Ok(false);
+            }
+            let obj = v
+                .as_object_mut()
+                .ok_or("the state file isn't a JSON object")?;
+            let projects = obj.entry("projects").or_insert_with(|| json!({}));
+            let p = projects
+                .as_object_mut()
+                .ok_or("its `projects` isn't an object")?
+                .entry(key.clone())
+                .or_insert_with(|| json!({}));
+            p.as_object_mut()
+                .ok_or("its entry for the folder isn't an object")?
+                .insert("hasTrustDialogAccepted".into(), json!(true));
+            Ok(true)
+        },
+        before_rename,
+    )
+}
+
+/// The one-time "Enable Remote Control? (y/n)" answered yes, as a person answers it once at a
+/// terminal: `remoteDialogSeen` in the state file. A session `claude --bg` starts has no terminal
+/// to ask at, so it can't be asked there. Only for a session the owner opted in to Remote Control.
+pub fn consent_to_remote_control(file: &Path) -> Result<Outcome, String> {
+    merge_with(
+        file,
+        |v| {
+            if v[REMOTE_DIALOG_SEEN] == json!(true) {
+                return Ok(false);
+            }
+            v.as_object_mut()
+                .ok_or("the state file isn't a JSON object")?
+                .insert(REMOTE_DIALOG_SEEN.into(), json!(true));
+            Ok(true)
+        },
+        || {},
+    )
+}
+
+/// Claude Code's key for having answered "Enable Remote Control?".
+pub const REMOTE_DIALOG_SEEN: &str = "remoteDialogSeen";
+
+/// Change the state file with `apply` (false: nothing to change), as a merge.
+fn merge_with(
     file: &Path,
-    root: &Path,
+    apply: impl Fn(&mut Value) -> Result<bool, String>,
     mut before_rename: impl FnMut(),
 ) -> Result<Outcome, String> {
     const TRIES: usize = 8;
-    let key = root.display().to_string();
     for _ in 0..TRIES {
         let raw = std::fs::read(file).map_err(|e| {
             format!(
@@ -62,21 +110,9 @@ fn trust_with(
         })?;
         let mut v: Value = serde_json::from_slice(&raw)
             .map_err(|e| format!("{} isn't JSON ({e}); not changing it", file.display()))?;
-        if v["projects"][&key]["hasTrustDialogAccepted"] == json!(true) {
+        if !apply(&mut v)? {
             return Ok(Outcome::Already);
         }
-        let obj = v
-            .as_object_mut()
-            .ok_or("the state file isn't a JSON object")?;
-        let projects = obj.entry("projects").or_insert_with(|| json!({}));
-        let p = projects
-            .as_object_mut()
-            .ok_or("its `projects` isn't an object")?
-            .entry(key.clone())
-            .or_insert_with(|| json!({}));
-        p.as_object_mut()
-            .ok_or("its entry for the folder isn't an object")?
-            .insert("hasTrustDialogAccepted".into(), json!(true));
         let mut out = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
         out.push(b'\n');
         let mode = {
@@ -104,7 +140,7 @@ fn trust_with(
         return Ok(Outcome::Trusted { backup });
     }
     Err(format!(
-        "{} kept changing while githostd merged its trust in ({TRIES} tries); not changing it. Try `githostd trust` again when fewer sessions are running",
+        "{} kept changing while githostd merged its change in ({TRIES} tries); not changing it. Try `githostd trust` again when fewer sessions are running",
         file.display()
     ))
 }
@@ -201,6 +237,28 @@ mod tests {
             !d.join(".claude.githostd".to_string() + &std::process::id().to_string())
                 .exists()
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn remote_control_is_consented_to_once_and_nothing_else_changes() {
+        let d = std::env::temp_dir().join(format!("githostd-trust-rc-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join(".claude.json");
+        assert!(consent_to_remote_control(&f).is_err(), "no file: refused");
+        std::fs::write(&f, r#"{"numStartups": 3, "projects": {"/x": {"a": 1}}}"#).unwrap();
+        assert!(matches!(
+            consent_to_remote_control(&f).unwrap(),
+            Outcome::Trusted { .. }
+        ));
+        let v: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+        assert_eq!(v[REMOTE_DIALOG_SEEN], true);
+        assert_eq!(v["numStartups"], 3);
+        assert_eq!(v["projects"]["/x"]["a"], 1);
+        assert!(matches!(
+            consent_to_remote_control(&f).unwrap(),
+            Outcome::Already
+        ));
         let _ = std::fs::remove_dir_all(&d);
     }
 }
