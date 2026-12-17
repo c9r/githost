@@ -500,7 +500,7 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * GET /views/:n/page's query: the grid's (parseGridQuery), with a roadmap's `startField` and
- * `targetField` overrides and `from`/`to` (YYYY-MM-DD, together) for its milestones' window, unused
+ * `targetField` overrides, `markers` (`milestone,iteration:12,date:13`; empty: none) and `from`/`to` (YYYY-MM-DD, together) for its milestones' window, unused
  * by a board or a table.
  */
 function parseViewPageQuery(url: URL): Projects.RoadmapQuery {
@@ -515,8 +515,23 @@ function parseViewPageQuery(url: URL): Projects.RoadmapQuery {
     return contract("from and to give the window together");
   if (from !== null && to !== null && (!DAY_RE.test(from) || !DAY_RE.test(to)))
     return contract("from and to are YYYY-MM-DD");
+  const m = p.get("markers");
   return {
     ...parseGridQuery(url),
+    markers:
+      m === null
+        ? null
+        : m === ""
+          ? []
+          : m.split(",").map((x): Projects.RoadmapMarker => {
+              if (x === "milestone") return { kind: "milestone" };
+              const [kind, f] = x.split(":");
+              if (kind === "iteration" || kind === "date")
+                return { kind, fieldId: id(Number(f), "markers") };
+              return contract(
+                "markers are milestone, iteration:<fieldId> or date:<fieldId>, comma-separated",
+              );
+            }),
     startField: field("startField"),
     targetField: field("targetField"),
     window: from !== null && to !== null ? { from, to } : null,
