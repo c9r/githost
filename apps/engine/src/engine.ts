@@ -2240,6 +2240,20 @@ export interface EngineServiceClient {
 }
 
 /**
+ * How a job its engine lost ends: the container stopped under it, or restarted and forgot it. Not the
+ * job's own failure, so a caller may ask for it again (RepoDomain's covers do, once: cover-ops.ts).
+ */
+export const JOB_LOST = {
+  stopped: "the engine stopped: the job was lost",
+  restarted: "the engine doesn't know the job: it restarted",
+} as const;
+
+/** Whether a job's `error` (or a message quoting it) says its engine lost it: JOB_LOST's words. */
+export function jobLost(error: string): boolean {
+  return Object.values(JOB_LOST).some((words) => error.includes(words));
+}
+
+/**
  * The length of POST /packs/concat's answer over packs of these stored sizes: one 12-byte header for
  * all, each pack's entries (its own header and 20-byte trailer left out), one new 20-byte trailer.
  * repo sends it to git as the pack's `bytes`, which git counts what it relays against, so it must be
