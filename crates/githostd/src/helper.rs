@@ -110,8 +110,7 @@ pub fn ask(addr: &str, nonce: &str) -> Result<(String, String), String> {
     let mut line = String::new();
     let t = Some(Duration::from_secs(8));
     if let Some(a) = addr.strip_prefix("tcp:") {
-        let s = std::net::TcpStream::connect(a)
-            .map_err(|e| format!("githostd isn't answering at {a}: {e}"))?;
+        let s = connect_tcp(a)?;
         s.set_read_timeout(t).ok();
         (&s).write_all(req.as_bytes()).map_err(|e| e.to_string())?;
         BufReader::new(&s)
@@ -131,6 +130,91 @@ pub fn ask(addr: &str, nonce: &str) -> Result<(String, String), String> {
         (Some(l), Some(t)) => Ok((l.to_string(), t.to_string())),
         _ => Err(v["error"].as_str().unwrap_or("no answer").to_string()),
     }
+}
+
+/// The runner's helpers on loopback TCP: directly, or, from inside a sandbox whose only way out is
+/// its network proxy (Claude Code's on Linux, where the sandbox has a network of its own), through
+/// that proxy with CONNECT. The proxy runs outside, so it reaches the runner's loopback, and lets
+/// through only the hosts the session's settings allow.
+fn connect_tcp(a: &str) -> Result<std::net::TcpStream, String> {
+    let direct = std::net::TcpStream::connect(a);
+    let e = match direct {
+        Ok(s) => return Ok(s),
+        Err(e) => e,
+    };
+    let proxy = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()));
+    let Some(proxy) = proxy else {
+        return Err(format!("githostd isn't answering at {a}: {e}"));
+    };
+    through_proxy(&proxy, a).map_err(|p| {
+        format!("githostd isn't answering at {a}: {e}; nor through the sandbox's proxy: {p}")
+    })
+}
+
+/// A tunnel to `a` through the HTTP proxy at `proxy` (`http://[user:pass@]host:port`).
+fn through_proxy(proxy: &str, a: &str) -> Result<std::net::TcpStream, String> {
+    let rest = proxy
+        .strip_prefix("http://")
+        .ok_or("not an http:// proxy")?
+        .trim_end_matches('/');
+    let (auth, at) = match rest.rsplit_once('@') {
+        Some((u, h)) => (Some(u), h),
+        None => (None, rest),
+    };
+    let s = std::net::TcpStream::connect(at).map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(Duration::from_secs(8))).ok();
+    let mut req = format!("CONNECT {a} HTTP/1.1\r\nHost: {a}\r\n");
+    if let Some(u) = auth {
+        use base64::Engine;
+        let plain = percent_decode(u);
+        req.push_str(&format!(
+            "Proxy-Authorization: Basic {}\r\n",
+            base64::engine::general_purpose::STANDARD.encode(plain)
+        ));
+    }
+    req.push_str("\r\n");
+    (&s).write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    // The answer's head, byte by byte, so nothing after it is read from the tunnel.
+    let mut head = Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() > 8192 {
+            return Err("the proxy's answer is too long".into());
+        }
+        match std::io::Read::read(&mut &s, &mut b) {
+            Ok(1) => head.push(b[0]),
+            Ok(_) => return Err("the proxy closed the connection".into()),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let status = String::from_utf8_lossy(&head);
+    let first = status.lines().next().unwrap_or("");
+    if first.split_whitespace().nth(1) != Some("200") {
+        return Err(first.to_string());
+    }
+    Ok(s)
+}
+
+/// `%XX` in a URL's user part, as the proxy's credentials are written there.
+fn percent_decode(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len() + 0
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 /// `githostd credential <get|store|erase>`: git's credential helper protocol on stdin/stdout.

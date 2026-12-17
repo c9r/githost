@@ -97,9 +97,25 @@ fn start_runner_in(
         String::from_utf8_lossy(&t.stdout),
         String::from_utf8_lossy(&t.stderr)
     );
+    // The sandbox's programs, which githostd looks for before a launch outside a container: the
+    // fake Claude Code runs no sandbox, so stand-ins do, where the machine has neither.
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for p in ["bwrap", "socat"] {
+        let f = bin.join(p);
+        std::fs::write(&f, "#!/bin/sh\nexit 0\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     let child = Command::new(env!("CARGO_BIN_EXE_githostd"))
         .args(["run", "--home"])
         .arg(&home)
+        .env("PATH", path)
         .env("CLAUDE_CONFIG_DIR", home.join("claude"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
