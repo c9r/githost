@@ -64,6 +64,9 @@ const ref = repo.defaultBranch ?? "";
 const side = { name, repo, refs: data.refs, capped: data.capped, log: data.log, openPulls: data.openPulls, added: data.added, description: repo.description ?? null, url: noBranch ? undefined : url, pulls: false };
 // "Compare & pull request" for the viewer's own recent pushes, as on Code.
 const pushes = viewerCan(repo, "contents:write") ? recentPushes(Astro.locals.me?.name, data.log, proposedTips(data.refs, data.log), data.openPulls.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
+// Where the record has no status, the README says what the repository is: it leads, ahead of the
+// latest changes, as a repository's front page does everywhere. With a status, the status leads.
+const leading = own !== null && own.record.status === null ? readme : null;
 // Just after a push the status and projects may still be being read: the rest of the page doesn't wait.
 const reading = !noBranch && summary !== null && summary.pending;
 ---
@@ -73,10 +76,11 @@ const reading = !noBranch && summary !== null && summary.pending;
       <Fragment slot="before">
         {Astro.locals.me !== null && <p class="stands small ink-links"><a href={`${repoPath(name)}/standing`}>Where the work stands</a>: what comes first, who's on it and what's open.</p>}
         <RecentPushes repo={name} base={repo.defaultBranch} pushes={pushes} />
+        {leading !== null && <RepoReadme name={name} ref={ref} readme={leading} />}
       </Fragment>
       <RepoSide slot="side" {...side} />
       <Fragment slot="after">
-        {readme !== null && <RepoReadme name={name} ref={ref} readme={readme} />}
+        {readme !== null && leading === null && <RepoReadme name={name} ref={ref} readme={readme} />}
         <RepoPulls name={name} openPulls={data.openPulls} />
       </Fragment>
     </RecordHome>
