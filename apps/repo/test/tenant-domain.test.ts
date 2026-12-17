@@ -4909,6 +4909,35 @@ describe("a site administrator's grant restored from a backup", () => {
   });
 });
 
+describe("the acceptance interface's grants (POST /reach/access/:repoId)", () => {
+  beforeEach(buildWorld);
+
+  it("learns another owner's agent's home first, so the grant reaches its lists, as restoreAccess does", async () => {
+    const t = tenantName("org");
+    await ownedBy(A.agent, A.person);
+    await ok(
+      t,
+      "POST",
+      "/reach/access/" + String(REPOS.orgRepo),
+      { kind: "service", iss: "api", purpose: "acceptance", for: null },
+      { grants: [{ id: A.agent, role: "read" }] },
+    );
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_instance: unknown, state: DurableObjectState) => {
+        const home = state.storage.sql
+          .exec<{ homeId: number }>(
+            "SELECT home_id AS homeId FROM agent_homes WHERE account_id = ?",
+            A.agent,
+          )
+          .toArray();
+        // Without it, ViewsOps found no home and told no one: /user/repos never listed the grant.
+        expect(home).toEqual([{ homeId: A.person }]);
+      },
+    );
+  });
+});
+
 describe("a repository's grants read for its export", () => {
   beforeEach(buildWorld);
   const api: Caller = {
