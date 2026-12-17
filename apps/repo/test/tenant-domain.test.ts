@@ -996,9 +996,21 @@ describe("ingest", () => {
       ],
       next: null,
     });
-    const again = await ok(t, "POST", "/ingest/replay", ADMIN, {
+    // A newer name has applied since: replaying the old one would set it back, so it's refused.
+    const stale = await call(t, "POST", "/ingest/replay", ADMIN, {
       stream,
       seq: 2,
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ type: "superseded" });
+    // The newest name refused: replayed while its cause stands, it's kept; once it's gone, it applies.
+    expect(await deliver(t, stream, [renamed(4, "bad")])).toEqual({
+      acked: 4,
+      refused: [4],
+    });
+    const again = await ok(t, "POST", "/ingest/replay", ADMIN, {
+      stream,
+      seq: 4,
     });
     expect(again).toMatchObject({
       applied: false,
@@ -1011,14 +1023,14 @@ describe("ingest", () => {
       },
     );
     expect(
-      await ok(t, "POST", "/ingest/replay", ADMIN, { stream, seq: 2 }),
+      await ok(t, "POST", "/ingest/replay", ADMIN, { stream, seq: 4 }),
     ).toEqual({
       applied: true,
       stream,
-      seq: 2,
+      seq: 4,
     });
-    expect(await ok(t, "GET", "/ingest/refused", ADMIN)).toEqual({
-      refused: [],
+    expect(await ok(t, "GET", "/ingest/refused", ADMIN)).toMatchObject({
+      refused: [{ seq: 2 }],
       next: null,
     });
     expect(
@@ -1026,7 +1038,7 @@ describe("ingest", () => {
     ).toMatchObject({ repos: [{ name: "bad" }] });
     const none = await call(t, "POST", "/ingest/replay", ADMIN, {
       stream,
-      seq: 2,
+      seq: 4,
     });
     expect(none.status).toBe(404);
     await none.text();

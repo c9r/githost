@@ -807,7 +807,8 @@ function applied(context: Tenant.Context, apply: () => boolean): Applied {
  * - `deny`: an agent's grant, revoke, retire or delete. The agent is denied here (its grant reads as
  *   none, so every Domain refuses it no-grant) until a grant applies again: its next one, or this
  *   event replayed. Only an agent has a grant here; a person's event stalls.
- * - `stall`: the batch fails and its sender retries it, as every throw did before: an agent's chain
+ * - `stall`: the batch fails and its sender retries it, as every throw did before: a repository cap
+ *   an administrator lowered, an agent's chain
  *   (who reads and steers it), a repository made private, deleted or removed. Loud, and nothing
  *   narrower to fall back to here.
  */
@@ -818,6 +819,7 @@ const AUTHORITY: Readonly<
   "account/revoked": "deny",
   "account/retired": "deny",
   "account/deleted": "deny",
+  "account/caps": "stall",
   "account/chain": "stall",
   "repo/visibility": "stall",
   "repo/deleted": "stall",
@@ -893,6 +895,23 @@ function deliver(context: Tenant.Context, body: unknown): DeliverAnswer {
   }
 }
 
+/**
+ * The events that say what something is now, each replacing the one before on its stream: a name, a
+ * profile, a plan, a cap, a chain, a visibility, a repository's facts. A refused one replayed after a
+ * newer one applied would set it back (rev-auth's: an old visibility or chain re-widening), so replay
+ * refuses it. A grant carries its own version; the rest add (a moment, a feed event) or end.
+ */
+const STATES: ReadonlySet<StreamEvent["type"]> = new Set<StreamEvent["type"]>([
+  "account/renamed",
+  "account/profile",
+  "account/plan",
+  "account/caps",
+  "account/chain",
+  "repo/renamed",
+  "repo/visibility",
+  "repo/facts",
+]);
+
 /** Apply one readable event: undefined when it applied, else why it's refused (or it throws: AUTHORITY). */
 function refusal(
   context: Tenant.Context,
@@ -903,6 +922,8 @@ function refusal(
 ): string | undefined {
   const done = applied(context, () => {
     if (!applyEvent(context, stream, event)) return false;
+    if (STATES.has(event.type))
+      IngestSql.setLatest(context.sql, stream, event.type, event.seq);
     // Search's facts follow what this changed (facts-ops.ts), from this Tenant's queue.
     if (stream.kind === "repo")
       FactsOps.changed(context, event.type, stream.id, epoch, event.seq, now);
@@ -1043,9 +1064,9 @@ function cursorOf(v: string | null) {
  * (AUTHORITY), and an agent denied for it applies its grant. Applied, it's forgotten; refused
  * again, it's kept, and the answer says why. 404 when no such event is kept.
  *
- * Applied out of order, after what its stream delivered since: a grant older than the agent's
- * changes nothing (its version), and a state event (a name, a description, a visibility) sets what it
- * says over anything newer, so read `GET /ingest/refused` first and replay what's still meant.
+ * Applied after what its stream delivered since: a grant older than the agent's changes nothing (its
+ * version), and a state event a newer one of its type has replaced is refused 409 superseded (STATES):
+ * it stays kept, for whoever looks into it, and pruned with the rest.
  */
 function replay(context: Tenant.Context, body: unknown) {
   const ask = isObject(body) ? body : {};
@@ -1067,6 +1088,21 @@ function replay(context: Tenant.Context, body: unknown) {
   const event = parseEvent(JSON.parse(row.event));
   const epoch = IngestSql.selectStream(context.sql, stream).epoch;
   const now = Date.now();
+  const newer =
+    event !== null && STATES.has(event.type)
+      ? IngestSql.selectLatest(context.sql, stream, event.type)
+      : 0;
+  if (event !== null && newer > event.seq)
+    throw new HttpError({
+      status: 409,
+      type: "superseded",
+      message:
+        "seq " +
+        String(newer) +
+        " of this stream, a newer " +
+        event.type +
+        ", has applied since: replaying this one would set it back",
+    });
   const why =
     event === null
       ? "unreadable"

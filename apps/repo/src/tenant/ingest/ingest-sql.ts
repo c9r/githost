@@ -4,6 +4,7 @@ import migration0001 from "../../../migrations/ingest/0001-ingest.sql";
 import migration0002 from "../../../migrations/ingest/0002-epoch.sql";
 import migration0003 from "../../../migrations/ingest/0003-rejected.sql";
 import migration0004 from "../../../migrations/ingest/0004-words.sql";
+import migration0005 from "../../../migrations/ingest/0005-latest.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Ingest from "./ingest.ts";
 
@@ -12,6 +13,7 @@ const ingestMigrations: readonly Migration[] = [
   { aspect: "ingest", version: 2, name: "epoch", sql: migration0002 },
   { aspect: "ingest", version: 3, name: "rejected", sql: migration0003 },
   { aspect: "ingest", version: 4, name: "words", sql: migration0004 },
+  { aspect: "ingest", version: 5, name: "latest", sql: migration0005 },
 ];
 
 type StreamRow = { readonly ackedSeq: number; readonly epoch: number };
@@ -163,6 +165,41 @@ function deleteRejected(
   );
 }
 
+/** A state event of `type` applied at `seq`: kept as the stream's newest of it, if it is. */
+function setLatest(
+  sql: SqlStorage,
+  stream: Ingest.StreamRef,
+  type: string,
+  seq: number,
+): void {
+  sql.exec(
+    "INSERT INTO latest (stream_kind, stream_id, type, seq) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT DO UPDATE SET seq = excluded.seq WHERE excluded.seq > latest.seq",
+    stream.kind,
+    stream.id,
+    type,
+    seq,
+  );
+}
+
+/** The newest seq of a state event of `type` the stream applied here; 0 when none. */
+function selectLatest(
+  sql: SqlStorage,
+  stream: Ingest.StreamRef,
+  type: string,
+): number {
+  return (
+    sql
+      .exec<{ seq: number }>(
+        "SELECT seq FROM latest WHERE stream_kind = ? AND stream_id = ? AND type = ?",
+        stream.kind,
+        stream.id,
+        type,
+      )
+      .toArray()[0]?.seq ?? 0
+  );
+}
+
 function anyRejected(sql: SqlStorage): boolean {
   return sql.exec("SELECT 1 FROM rejected LIMIT 1").toArray().length > 0;
 }
@@ -174,7 +211,9 @@ export {
   insertRejected,
   pruneRejected,
   selectOneRejected,
+  selectLatest,
   selectRejected,
   selectStream,
+  setLatest,
   setAckedSeq,
 };
