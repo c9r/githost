@@ -1126,6 +1126,11 @@ interface FileTells {
   readonly look: boolean;
   /** A decision's answer changed: kept for its page once the rows are in (AnswersOps.answered). */
   readonly answer: Omit<AnswersOps.Answered, "path" | "toldIds"> | null;
+  /**
+   * The agents each of its comments told of a mention, by the comment file's path: kept on the
+   * comment, by this event's seq, until their Inboxes say they heard it (program#379).
+   */
+  readonly mentioned: ReadonlyMap<string, readonly Repo.AccountId[]>;
 }
 
 /** The most accounts one file's event tells (notify reads no more of a `tell`). */
@@ -1173,6 +1178,8 @@ function tellsOf(
     mine: boolean;
     /** Whom a connected app answered as: told, though the answer is theirs. */
     through: Repo.AccountId | null;
+    /** The agents a comment of it told of a mention, by the comment's path. */
+    readonly mentioned: Map<string, Repo.AccountId[]>;
   }
   const out = new Map<string, Entry>();
   const entryOf = (path: string, actor: Repo.AccountId | null): Entry => {
@@ -1189,6 +1196,7 @@ function tellsOf(
       answer: null,
       mine: false,
       through: null,
+      mentioned: new Map(),
     };
     out.set(path, entry);
     return entry;
@@ -1368,7 +1376,14 @@ function tellsOf(
     };
     const was = prior(f.path);
     const before = new Set(mentionsOf(was?.body ?? ""));
-    tell(accounts(mentionsOf(f.body).filter((n) => !before.has(n))), "mention");
+    const named = accounts(mentionsOf(f.body).filter((n) => !before.has(n)));
+    tell(named, "mention");
+    if (f.kind === "comment") {
+      const agents = named.filter(
+        (id) => isAgentId(id) && entry.tell.get(id) === "mention",
+      );
+      if (agents.length > 0) entry.mentioned.set(f.path, agents);
+    }
     const issueRow = f.kind === "issue" ? was : live(subject);
     const issueFront = f.kind === "issue" ? f.front : frontOf(issueRow?.front);
     const filer = parseWho(issueRow?.added_by ?? null)?.accountId ?? null;
@@ -1477,6 +1492,7 @@ function tellsOf(
         own: e.own,
         look,
         answer: e.answer,
+        mentioned: e.mentioned,
       });
   }
   return result;
@@ -1527,6 +1543,7 @@ function nextTells(
       own: new Map(),
       look: false,
       answer: null,
+      mentioned: new Map(),
     };
     const own = new Map(e.own);
     // A card that led one column and leads another now led all along.
@@ -1693,7 +1710,7 @@ function applyIssues(
         );
         if (told.size === 0 && !t.look) continue;
       }
-      RecordEvent.event(
+      const seq = RecordEvent.event(
         context,
         {
           type: "record.file_changed",
@@ -1726,6 +1743,17 @@ function applyIssues(
         now,
         { act: Acts.NOBODY },
       );
+      // Its comments' agents, each not heard yet until its Inbox says it heard this event.
+      for (const [comment, agents] of t.mentioned) {
+        const id = RecordSql.selectListed(sql, comment)?.comment_id ?? null;
+        if (id !== null)
+          IssuesSql.insertMentioned(
+            sql,
+            { kind: "issue-comment", id: String(id) },
+            agents,
+            seq,
+          );
+      }
     }
     RecordEvents.queue(sql, happened(), now);
     RecordSql.clearNoted(

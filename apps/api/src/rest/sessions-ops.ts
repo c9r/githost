@@ -10,6 +10,7 @@
 //   POST  /api/v3/users/:agent/remove                   {path}: 202 {job}, a folder removed from its home
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
+//   GET   /api/v3/users/:agent/sessions/:id/transcript.jsonl: all of it, a download (202 until assembled)
 //   POST  /api/v3/users/:agent/sessions/:id/usage       {turns}: the agent's own report
 //   POST  /api/v3/user/sessions/:id/usage               the same, for the caller itself
 //
@@ -48,6 +49,7 @@ import {
   type AgentSize,
 } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
+import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
@@ -676,6 +678,98 @@ async function transcript(
   return new Response(page.text, { headers });
 }
 
+/**
+ * The session's whole transcript, as its harness wrote it, as a download: streamed from the one R2
+ * object auth assembles it into (program#390), never held here. Until it's assembled, 202 with
+ * Retry-After and how far it is. Headers say which bytes it holds (past 512 MiB the oldest go) and
+ * whether the session had closed.
+ */
+async function wholeTranscript(
+  call: RestCall,
+  login: string,
+  id: string,
+): Promise<Response> {
+  const key = call.url.searchParams.get("key");
+  const whole =
+    key === null
+      ? await (async () => {
+          const r = await resolve(call, login, false);
+          return await SessionClient.getWholeTranscript(
+            access(call, r),
+            ref(r),
+            id,
+          );
+        })()
+      : await linkedTranscript(call, login, id, key);
+  if (!whole.ready)
+    return json(
+      {
+        message:
+          "The transcript is being put together whole; try again shortly",
+        done: whole.done,
+        of: whole.of,
+        ...(whole.failed === null ? {} : { retried: whole.failed }),
+      },
+      202,
+      { "Retry-After": String(WHOLE_RETRY_S) },
+    );
+  const from = whole.response.headers;
+  const headers = new Headers({
+    "content-type": "application/x-ndjson",
+    "content-disposition": `attachment; filename="${id}.jsonl"`,
+    "cache-control": "private, no-store",
+  });
+  for (const name of [
+    "content-length",
+    "x-githost-transcript-from",
+    "x-githost-transcript-to",
+    "x-githost-transcript-complete",
+  ]) {
+    const v = from.get(name);
+    if (v !== null) headers.set(name, v);
+  }
+  return new Response(whole.response.body, { headers });
+}
+
+/**
+ * `?key=`: a download link MCP's transcript made (auth's POST /transcripts/:session/whole/link),
+ * the authority in place of a caller: the agent by its login (1), then auth's whole read on
+ * S(api, transcript-link), which checks the key (1). A wrong or stale key is 404, as no session.
+ */
+async function linkedTranscript(
+  call: RestCall,
+  login: string,
+  id: string,
+  key: string,
+): Promise<Awaited<ReturnType<typeof SessionClient.getWholeTranscript>>> {
+  const caller = await callerOf(call, READ_METER);
+  const found = [
+    ...(
+      await agentsByLogins(reads(call.env.directory), [login], "retired-too")
+    ).values(),
+  ][0];
+  if (found === undefined) throw notFound();
+  const token = await serviceClaim(
+    call.env.SERVICE_KEYS,
+    {
+      callee: "auth",
+      purpose: "transcript-link",
+      acting: { kind: "anonymous" },
+      rid: caller.rid,
+    },
+    caller.now,
+  );
+  return await SessionClient.getWholeTranscript(
+    { AccountDomain: call.env.AccountDomain, token },
+    { accountId: found.id },
+    id,
+    key,
+  );
+}
+
+/** How long a whole transcript's downloader waits before asking again, in seconds. */
+const WHOLE_RETRY_S = 3;
+
 /** A count main's report took, 0 when left out. */
 function countOf(m: object, k: string): number {
   const v: unknown = Reflect.get(m, k);
@@ -1057,6 +1151,7 @@ const notAllowed = (): HttpError =>
  * @route POST /api/v3/users/:agent/sessions/:session_id/stop
  * @route POST /api/v3/users/:agent/sessions/:session_id/wake
  * @route GET /api/v3/users/:agent/sessions/:session_id/transcript
+ * @route GET /api/v3/users/:agent/sessions/:session_id/transcript.jsonl
  * @route POST /api/v3/users/:agent/sessions/:session_id/usage
  */
 async function sessionsRoute(
@@ -1079,6 +1174,10 @@ async function sessionsRoute(
   }
   if (act === "transcript") {
     if (m === "GET") return await transcript(call, agent, id);
+    throw notAllowed();
+  }
+  if (act === "transcript.jsonl") {
+    if (m === "GET") return await wholeTranscript(call, agent, id);
     throw notAllowed();
   }
   if (m !== "POST") throw notAllowed();

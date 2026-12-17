@@ -309,7 +309,12 @@ class RunnerQueueDomain extends DurableObject<Env> {
         if (context.entity.kind === "container")
           await BootActor.renewPlace(context, now);
         if (report.disk_free !== undefined)
-          await DiskOps.noteFree(context, report.disk_free, now);
+          await DiskOps.noteFree(
+            context,
+            report.disk_free,
+            report.disk_total,
+            now,
+          );
         return json(out.answer);
       }
       case "POST /ran": {
