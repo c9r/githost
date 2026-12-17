@@ -8,6 +8,8 @@
 // title (Settings › Actions, keys); this is the shape for every page that doesn't. No grant text,
 // no "reloading": reloading won't change a refusal.
 //
+// A deploy's changeover isn't an error either: githost is updating, and the page reloads itself.
+//
 // Asked for directly there is no error, so there is no such page.
 import { HttpError } from "@githost/lib/http-error";
 import Button from "../components/Button.astro";
@@ -16,14 +18,23 @@ import Layout from "../layouts/Layout.astro";
 import { COPY } from "../lib/brand-copy";
 import { dashboardPath } from "../lib/format";
 import { TOP_LEVEL } from "../lib/nav";
+import { UPDATING_RELOAD_S, isChangeover } from "../lib/changeover";
 interface Props { error?: unknown }
 const { error } = Astro.props;
-if (error === undefined) return Astro.rewrite("/404");
+if (error === undefined && Astro.locals.changeover !== true) return Astro.rewrite("/404");
 const signedIn = Astro.locals.me !== null;
 const agent = Astro.locals.me?.kind === "agent";
 const here = Astro.url.pathname + Astro.url.search;
-const status = error instanceof HttpError && (error.status === 403 || error.status === 404) ? error.status : 500;
+// A deploy reaching every Worker (lib/changeover.ts): githost is updating, which isn't anyone's
+// error. Said calmly, and the page reloads itself; the call already waited once (lib/grant.ts).
+const updating = Astro.locals.changeover === true || isChangeover(error);
+const status = updating ? 503 : error instanceof HttpError && (error.status === 403 || error.status === 404) ? error.status : 500;
 Astro.response.status = status;
+if (updating) {
+  Astro.response.headers.set("retry-after", String(UPDATING_RELOAD_S));
+  Astro.response.headers.set("refresh", String(UPDATING_RELOAD_S));
+  Astro.response.headers.set("cache-control", "no-store");
+}
 const message = status === 500 && error instanceof Error && error.message !== "" ? error.message : undefined;
 // The repository, or the owner, in the address: where to go back to from a refusal.
 const [owner, repo] = Astro.url.pathname.split("/").slice(1);
@@ -32,7 +43,14 @@ const ownerOk = owner !== undefined && NAME.test(owner) && !new Set<string>(TOP_
 const within = !ownerOk ? undefined : repo !== undefined && NAME.test(repo) ? `${owner}/${repo}` : owner;
 const backHref = within === undefined || `/${within}` === Astro.url.pathname ? undefined : `/${within}`;
 ---
-{status === 403 ? (
+{updating ? (
+<Layout title="Updating">
+  <ErrorState status={503} title="githost is updating" icon="history">
+    <p>A new version of githost is reaching every server, which takes a minute or two. This page will open by itself in a moment: there’s nothing you need to do.</p>
+    <Fragment slot="actions"><Button href={here}>Reload now</Button></Fragment>
+  </ErrorState>
+</Layout>
+) : status === 403 ? (
 <Layout title="Not yours to see">
   <ErrorState status={403} title="Not yours to see" icon="lock">
     <p>{agent
