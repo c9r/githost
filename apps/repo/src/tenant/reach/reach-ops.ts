@@ -520,13 +520,16 @@ function requireOwnRole(access: Tenant.ContextAccess, accountId: number): void {
 /**
  * `POST /reach/access/:repoId`: each grant written as a direct grant, unrestricted, in one
  * transaction with one epoch bump. The repository needn't be listed here yet: its `repo/created`
- * may still be on its way, and a grant waits for it as any row keyed by its id does.
+ * may still be on its way, and a grant waits for it as any row keyed by its id does. Another
+ * owner's agent (the acceptance interface's are acceptance-agents', not this Tenant's) has its home
+ * learned first, as restoreAccess does, so the grant reaches its lists (/user/repos, search): one
+ * directory read, only for agents not known here.
  */
-function bulkAccess(
+async function bulkAccess(
   access: Tenant.ContextAccess,
   repoId: number,
   grants: BulkAccessBody["grants"],
-): void {
+): Promise<void> {
   const { context } = access;
   if (grants.length > MAX_BULK_GRANTS)
     refuse(
@@ -534,8 +537,19 @@ function bulkAccess(
       "too-many-grants",
       "At most " + String(MAX_BULK_GRANTS) + " grants",
     );
+  const unknown = grants
+    .map((g) => g.id)
+    .filter(
+      (id) =>
+        isAgentId(id) &&
+        DirectorySql.selectAccount(context.sql, id) === undefined &&
+        ReachSql.selectAgentHome(context.sql, id) === null,
+    );
+  const homes = await ownersOf(context, unknown);
   const now = Date.now();
   AuditActs.byCaller(access, now, () => {
+    for (const [id, home] of homes)
+      ReachSql.putAgentHome(context.sql, id, home);
     grantWhole(context, repoId, grants, now);
   });
 }
