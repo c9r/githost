@@ -128,6 +128,9 @@ interface PlanStep {
   readonly jobs: readonly PlanJobNow[];
 }
 
+/** A Container size a job's `runs-on` may name (crates/workflow runs_on.rs SIZES). */
+type PlanInstance = "standard-1" | "standard-2" | "standard-3" | "standard-4";
+
 interface PlanReady {
   readonly key: string;
   readonly needs: JsonObject;
@@ -137,6 +140,8 @@ interface PlanReady {
   readonly secrets: readonly string[];
   /** It reads them in a way that names none, so it needs every one its run may have. */
   readonly allSecrets: boolean;
+  /** The size its `runs-on` names; absent for the default (runner-start.ts DEFAULT_INSTANCE). */
+  readonly instance?: PlanInstance | undefined;
 }
 
 /** In the order repo applies them. */
@@ -164,6 +169,7 @@ export type {
   JsonObject,
   PlanEvent as Event,
   PlanGroup as Group,
+  PlanInstance as Instance,
   PlanJob as Job,
   PlanJobNow as JobNow,
   PlanPull as Pull,

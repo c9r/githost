@@ -16,7 +16,7 @@
  */
 import type { Can } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
-import { plural } from "../../lib/format";
+import { moment, plural } from "../../lib/format";
 import { hasSuggestion } from "../../lib/markdown";
 import { parsePatch, type DiffLine, type Tokens } from "../../lib/diff";
 import Hl from "../Hl.astro";
@@ -102,7 +102,7 @@ const replyId = `reply-${t.id}`;
           <div class:list={["tc-head", { "tc-menu-only": rootNamed && i === 0 && !isDraft(c) }]}>
             <p class="tc-who">
               {!(rootNamed && i === 0) && <><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} />{!isDraft(c) && <> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a></>}</>}
-              {edited(c) && !(rootNamed && i === 0) && <span class="tc-edited muted" title={`Edited ${new Date(ms(c.updated_at ?? c.created_at)).toISOString().slice(0, 16).replace("T", " ")} UTC`}> · edited</span>}
+              {edited(c) && !(rootNamed && i === 0) && <span class="tc-edited muted" title={`Edited ${moment(ms(c.updated_at ?? c.created_at))}`}> · edited</span>}
               {author === c.user.login && !(rootNamed && i === 0) && <> <Label size="sm">Author</Label></>}{isDraft(c) && <> <Label size="sm" variant="attention">Pending</Label></>}
             </p>
             {mayChange(c) && change !== undefined && change.editing !== String(c.id) && (
