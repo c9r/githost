@@ -41,7 +41,8 @@ export function waitWord(w: Wait): string {
     case "jobs":
       return "waits for other jobs";
     case "group":
-      return "waits for its concurrency group";
+      // Said by what ends it: a workflow's `concurrency` lets one run at a time, and another holds it.
+      return "waits for another run to finish";
     case "place":
       return "waits for a place";
     case "start":
