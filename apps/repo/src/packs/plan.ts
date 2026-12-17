@@ -237,21 +237,38 @@ function repackPlan(
 
 /**
  * The cut of a repack's output (the gateway's fetch/plan.ts): the merged packs' bottoms, less the
- * heads among them, and their heads. Only when nothing is dropped from the merge (no live pack
- * holds duplicates, so no object of the merge is in a kept pack) and every merged pack has a cut;
- * else none.
+ * heads among them, and their heads. Only when the merge dropped nothing, since it leaves out what
+ * a kept pack holds, and a head with an object left out isn't whole beside a cover; and every merged
+ * pack has a cut. Else none.
+ *
+ * Nothing is dropped when no visible pack it kept shares an object with a merged one (hidden packs
+ * aren't given to a merge: jobs-ops start). A pair of packs that share one has `duplicates > 0` on
+ * one side (insertPack counts a new pack against all listed, a merge's and a rewrite's output hold
+ * none an older pack does): on the newer, in `packs` order, once a scan has settled both
+ * (`settled`, pack_live's keys; replaceLive), and on either before, as a push listed while a merge
+ * ran sits before the merge's output. So none is dropped when every merged pack has none, and
+ * every kept visible pack with some is settled and older than every merged pack: its overlap is
+ * then with a pack older still. An old pack full of duplicates no longer denies every merge a cut.
  */
 function mergedCut(
   packs: readonly PacksSql.Val[],
   merge: ReadonlySet<string>,
+  settled: ReadonlySet<string>,
 ): PacksSql.Cut | null {
-  if (packs.some((p) => p.duplicates > 0)) return null;
+  const first = packs.findIndex((p) => merge.has(p.key));
   const cuts: PacksSql.Cut[] = [];
-  for (const p of packs) {
-    if (!merge.has(p.key)) continue;
-    if (p.cut === null) return null;
-    cuts.push(p.cut);
+  for (const [i, p] of packs.entries()) {
+    if (merge.has(p.key)) {
+      if (p.cut === null || p.duplicates > 0) return null;
+      cuts.push(p.cut);
+    } else if (
+      !p.hidden &&
+      p.duplicates > 0 &&
+      (i > first || !settled.has(p.key))
+    )
+      return null;
   }
+  if (cuts.length === 0) return null;
   const heads = new Set(cuts.flatMap((c) => c.heads));
   const bottom = new Set(
     cuts.flatMap((c) => c.bottom).filter((b) => !heads.has(b)),
