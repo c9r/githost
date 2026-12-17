@@ -711,7 +711,11 @@ export function renderReceive(
         const messages = [
           ...(line.report.messages ?? []),
           ...(line.report.links ?? []).map(
-            (l) => l.text + ": " + call.site + l.path,
+            (l) =>
+              l.text +
+              ": " +
+              (l.root === true ? new URL(call.site).origin : call.site) +
+              l.path,
           ),
           ...(link === undefined
             ? []
@@ -1009,7 +1013,8 @@ export function isReceiveLine(v: unknown): v is ReceiveLine {
             isRecord(l) &&
             typeof l.text === "string" &&
             typeof l.path === "string" &&
-            l.path.startsWith("/"),
+            l.path.startsWith("/") &&
+            (l.root === undefined || l.root === true),
         ))) &&
     (r.messages === undefined ||
       (Array.isArray(r.messages) &&
