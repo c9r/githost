@@ -477,9 +477,21 @@ void describe("server rendering", () => {
     // beside its activity (program#379).
     assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 18);
     const page = await res.text();
-    // Its stream under the note box, newest first (program#384): ada's note it hasn't
-    // heard, its answer to her, her earlier note heard in its session; its status on atlas#3 with
-    // what it assumed; back at work after its limit; an older status.
+    // First, what it's on: its newest status as it wrote it, when and on which issue, and its
+    // session's state beside it, before the note box and the stream.
+    const on = page.slice(
+      page.indexOf('id="on-h"'),
+      page.indexOf('id="stream-h"'),
+    );
+    assert.ok(page.indexOf('id="on-h"') < page.indexOf('id="note-to-h"'));
+    assert.match(
+      on,
+      /Running[\s\S]*?Making a note\u2019s link open the file it names, at its line[\s\S]*?on <a[^>]*>[\w-]+\/atlas#3<\/a>/,
+    );
+    assert.doesNotMatch(on, /Assuming/);
+    // Then its stream under the note box, newest first (program#384): ada's note it hasn't
+    // heard, its answer to her, her earlier note heard in its session; back at work after its
+    // limit; the status before; and s2's start. The newest status is the card's, not the stream's.
     const stream = page.slice(page.indexOf('id="stream-h"'));
     assert.match(stream, /1 note not heard yet/);
     // It agrees with its card: s2 runs, after s1 was renewed into it.
@@ -497,14 +509,12 @@ void describe("server rendering", () => {
       stream,
       /Is the index still slow to load\?[\s\S]*?Heard <a href="\/agents\/ada\/builder-1\/sessions\/s2"[^>]*>in its session<\/a> <time/,
     );
-    assert.match(
-      stream,
-      /Status<\/strong> on <a[^>]*>[\w-]+\/atlas#3<\/a>[\s\S]*?Latest[\s\S]*?Assuming[\s\S]*?A note links to one file, never a folder/,
-    );
+    assert.doesNotMatch(stream, /open the file it names/);
+    assert.doesNotMatch(stream, /Assuming/);
     assert.match(stream, /Waiting for its Claude usage limit to reset/);
     assert.match(stream, /Making the index load faster/);
-    // s2's start is the ninth: the overview shows the newest eight (STREAM_SHOWN).
-    assert.doesNotMatch(stream, /Started a session/);
+    // With the newest status on the card, s2's start is the eighth (STREAM_SHOWN).
+    assert.match(stream, /Started a session/);
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
     // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
     assert.match(

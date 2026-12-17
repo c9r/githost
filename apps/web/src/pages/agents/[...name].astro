@@ -12,6 +12,7 @@
 import { endDay } from "@githost/lib/end-day";
 import { HttpError } from "@githost/lib/http-error";
 import NoteBox from "../../components/agents/NoteBox.astro";
+import OnCard from "../../components/agents/OnCard.astro";
 import Stream from "../../components/agents/Stream.astro";
 import * as Inbox from "../../lib/inbox/read";
 import { longer } from "../../lib/account/ending";
@@ -413,6 +414,7 @@ const haltRunner = live === undefined ? null : (() => {
 
   {tab === "overview" && (
     <div class="pf">
+      {a !== null && a.stream !== null && <OnCard status={a.stream.latest} login={login} short={short} compact={compact} newest={sessions[0]} budget={budget} gone={retired !== null ? "Retired" : revoked ? "Revoked" : null} viewer={me.name} />}
       {a !== null && canAct && !revoked && (
         <>
           {noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}

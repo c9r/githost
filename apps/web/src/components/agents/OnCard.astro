@@ -1,0 +1,99 @@
+---
+/**
+ * What an agent is on, first on its overview: its newest status as it wrote it, in ink, with when
+ * and the issue it named, and its session's state (running, asleep, stopped, failed) beside it. The
+ * stream of what came before follows it (Stream), so the page answers "what is it doing, and is it
+ * working" before anything else.
+ *
+ * Its data is what the page already read (lib/account/profile.ts): the status from the stream's own
+ * read (AgentStream.latest), the state from its sessions, so it costs the page no call.
+ *
+ * @example <OnCard status={a.stream.latest} short="builder-7" compact={c} newest={sessions[0]} budget={b} />
+ */
+import { issuePath, sessionPath } from "../../lib/format";
+import type { StreamStatus } from "../../lib/account/profile";
+import { issueFilePath } from "../../lib/record";
+import { failedWhy, type AgentSession, type Budget, type Compact } from "../../lib/sessions";
+import StateLabel from "../StateLabel.astro";
+import Time from "../Time.astro";
+
+interface Props {
+  /** Its newest status the viewer may read; null where it hasn't said one. */
+  status: StreamStatus | null;
+  /** The agent, `owner/name`, for its sessions' addresses. */
+  login: string;
+  /** How it goes by in sentences. */
+  short: string;
+  compact: Compact;
+  /** Its newest session, live or ended; undefined where it never had one on githost. */
+  newest?: AgentSession | undefined;
+  budget?: Budget | null | undefined;
+  /** Retired or revoked: what it is now, whatever its last session was. */
+  gone?: "Retired" | "Revoked" | null | undefined;
+  /** Who's reading, so a stop of theirs reads "you". */
+  viewer: string;
+}
+const { status, login, short, compact, newest, budget = null, gone = null, viewer } = Astro.props;
+
+/** Its state as a label (a StateLabel's state and word), when since, and who, for a stop someone chose. */
+interface Shown {
+  readonly state: string;
+  readonly label?: string | undefined;
+  readonly at: number | null;
+  readonly by: string | null;
+  readonly why: string | null;
+  readonly session: string | null;
+}
+const shown = ((): Shown => {
+  if (gone !== null) return { state: "none", label: gone, at: null, by: null, why: null, session: null };
+  if (compact.state !== "none") {
+    // Out of budget is seen through its live session, as the session card says it.
+    const out = budget?.exhausted === true && compact.state !== "stopping";
+    return { state: out ? "exhausted" : compact.state, at: out ? (budget.exhaustedAt ?? compact.since) : compact.since, by: null, why: null, session: compact.session };
+  }
+  if (newest === undefined) return { state: "none", at: null, by: null, why: null, session: null };
+  const failed = newest.endedWhy?.startsWith("failed") === true;
+  return failed
+    ? { state: "failed", label: "Failed", at: newest.endedAt, by: null, why: failedWhy(newest), session: newest.id }
+    : { state: "none", label: "Stopped", at: newest.endedAt, by: newest.endedWhy === "stopped" ? newest.endedBy : null, why: null, session: newest.id };
+})();
+const href = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
+const named = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
+const running = compact.state !== "none" && gone === null;
+---
+<section class="on" aria-labelledby="on-h">
+  <header class="on-head">
+    <h2 id="on-h">On</h2>
+    <p class="on-state">
+      {shown.session !== null ? <a class="on-state-link" href={sessionPath(login, shown.session)}><StateLabel kind="session" state={shown.state} label={shown.label} size="sm" /></a> : <StateLabel kind="session" state={shown.state} label={shown.label} size="sm" />}
+      {shown.at !== null && <span class="on-since">{running ? "since " : ""}{shown.by !== null && <>by {shown.by === viewer ? "you" : shown.by} </>}<Time at={shown.at} /></span>}
+    </p>
+  </header>
+  {status !== null ? (
+    <>
+      <p class="on-text">{status.text}</p>
+      <p class="on-meta">
+        <Time at={status.at} />
+        {status.issue !== null && <> · on <a class="on-issue" href={href(status.issue)}>{named(status.issue)}</a></>}
+      </p>
+    </>
+  ) : (
+    <p class="on-none">{short} hasn't said what it's on yet.</p>
+  )}
+  {shown.why !== null && <p class="on-why">{shown.why}</p>}
+</section>
+<style>
+  .on { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); padding: var(--space-3) var(--card-pad) var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
+  /* The heading and the state on one line, the state never pushed under a short heading. */
+  .on-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+  .on-head h2 { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
+  .on-state { margin: 0; display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+  .on-state-link { text-decoration: none; }
+  .on-since { font-size: var(--text-meta); color: var(--fg-muted); }
+  /* The status as it wrote it: in ink, a size up, its line breaks kept. */
+  .on-text { margin: 0; font-size: var(--text-md); line-height: 1.5; color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .on-meta { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
+  .on-issue { font-weight: var(--fw-medium); color: var(--fg-default); overflow-wrap: anywhere; }
+  .on-none { margin: 0; color: var(--fg-muted); }
+  .on-why { margin: 0; font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-default); }
+</style>
