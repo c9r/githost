@@ -2240,8 +2240,7 @@ async function invitations(
     if (r.repoId === null) return false;
     return adminOf(r.repoId);
   };
-  const administers =
-    owner || (q.repoId !== undefined && adminOf(q.repoId));
+  const administers = owner || (q.repoId !== undefined && adminOf(q.repoId));
   const out: InvitationListed[] = [];
   const omitted = answered.omitted || asked.length < agents.length;
   // The org's own list (to join it) is its people's: to anyone outside with none of their own, 404.
