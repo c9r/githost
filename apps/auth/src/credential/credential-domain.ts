@@ -223,13 +223,19 @@ async function postTokens(
     );
     const madeBy = issued.acting.kind === "for" ? issued.acting.id : null;
     return AccountOps.json(
-      await CredentialOps.createToken(access.context, first, now, {
-        madeBy,
-        madeWith,
-        // As its body says: whoever asked has worked it out from the token they're on.
-        end: null,
-        actor: AuditActs.actorOf(access),
-      }),
+      await CredentialOps.createToken(
+        access.context,
+        first,
+        now,
+        {
+          madeBy,
+          madeWith,
+          // As its body says: whoever asked has worked it out from the token they're on.
+          end: null,
+          actor: AuditActs.actorOf(access),
+        },
+        false,
+      ),
       201,
     );
   }
@@ -244,6 +250,7 @@ async function postTokens(
       body,
       now,
       CredentialOps.giverOf(access),
+      false,
     ),
     201,
   );

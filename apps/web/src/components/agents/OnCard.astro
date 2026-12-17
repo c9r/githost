@@ -116,7 +116,7 @@ const next =
       {notes.map((n) => (
         <li class="on-note">
           <IdentityMark name={n.from} kind={n.from.includes("/") ? "Bot" : "User"} size={20} />
-          <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />: {n.text} <span class:list={["on-heard", { "is-not": n.heard === null }]}>{n.heard === null ? "Not heard yet" : <>Heard <Time at={n.heard.at} /></>}</span></p>
+          <p><strong>{n.from === viewer ? "You" : n.from}</strong>{n.via !== null && <> <span class="on-via">via {n.via}</span></>}, <Time at={n.at} />: {n.text} <span class:list={["on-heard", { "is-not": n.heard === null }]}>{n.heard === null ? "Not heard yet" : <>Heard <Time at={n.heard.at} /></>}</span></p>
         </li>
       ))}
     </ul>
@@ -157,4 +157,6 @@ const next =
   .on-remote { font-size: var(--text-meta); color: var(--fg-muted); }
   @media (max-width: 47.99rem) { .on-text { font-size: var(--text-md); line-height: 1.5; } }
   .on-why { margin: 0; font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-default); }
+  /* The program a person wrote through (githost#112): a quiet note after them. */
+  .on-via { color: var(--fg-muted); }
 </style>
