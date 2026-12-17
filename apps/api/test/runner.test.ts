@@ -408,6 +408,7 @@ describe("the runner protocol's calls", () => {
       stoppedAt: 4,
       spentAt: 5,
       remoteControl: false,
+      remoteControlBy: null,
     };
     const w = fakeWorld({
       account: account((s) =>

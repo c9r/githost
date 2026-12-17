@@ -721,13 +721,21 @@ function selectStartKey(sql: SqlStorage, ref: Session.Ref): string | undefined {
   );
 }
 
-/** Whether the agent's sessions run under Remote Control (migrations/session/0009). */
+/** Who turned the agent's Remote Control on (migrations/session/0009); undefined while it's off. */
+function selectRemoteControlBy(
+  sql: SqlStorage,
+  accountId: number,
+): number | undefined {
+  return sql
+    .exec<{
+      setBy: number;
+    }>("SELECT setBy FROM RemoteControl WHERE accountId = ?", accountId)
+    .toArray()[0]?.setBy;
+}
+
+/** Whether the agent's sessions run under Remote Control. */
 function selectRemoteControl(sql: SqlStorage, accountId: number): boolean {
-  return (
-    sql
-      .exec("SELECT 1 FROM RemoteControl WHERE accountId = ?", accountId)
-      .toArray().length > 0
-  );
+  return selectRemoteControlBy(sql, accountId) !== undefined;
 }
 
 /** Turn the agent's Remote Control on (by a person, at a time) or off. */
@@ -1073,6 +1081,7 @@ export {
   selectStartKey,
   setStartKey,
   selectRemoteControl,
+  selectRemoteControlBy,
   setRemoteControl,
   upsertPrepare,
   selectRenewedBy,

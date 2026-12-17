@@ -13,12 +13,14 @@ import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as Money from "./money.ts";
 import * as Claude from "../../src/claude/claude.ts";
+import * as RunnerSql from "../../src/runner/runner-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS, type Account as Named } from "../fixtures/fixture.ts";
 import {
   construct,
   makeWorld,
   principalSeal,
+  runnerSeal,
   sentTo,
   serviceSeal,
   storeRunner,
@@ -476,9 +478,23 @@ describe("a start's pick", () => {
     ]);
   });
 
-  it("runs an agent under Remote Control only at its owner's word, and keeps it until they say otherwise", async () => {
+  it("runs an agent under Remote Control only at the word of the person whose login it is, until a person turns it off", async () => {
     await world();
     await storeRunner("person", false);
+    // The login's person may start agents on the person's laptop, as the person would allow.
+    await runInDurableObject(stubOf("person"), (_i, state) => {
+      RunnerSql.changeAllowed(
+        state.storage.sql,
+        { accountId: ACCOUNTS.person, id: "r1" },
+        {
+          allowedId: ACCOUNTS.admin,
+          change: "added",
+          changedBy: ACCOUNTS.person,
+          through: "session",
+          at: Date.now(),
+        },
+      );
+    });
     const body = {
       goal: null,
       message: null,
@@ -488,17 +504,19 @@ describe("a start's pick", () => {
       resume: false,
       remoteControl: true,
     };
-    // A site administrator may start the agent, but its sessions would run on the owner's login.
-    const byAdmin = await call(
+    // The agent answers to its owner, so the login is theirs. The administrator
+    const byOwner = await call(
       "agent",
-      await seal("admin"),
+      await seal("person"),
       "POST",
       "/session",
       body,
     );
-    expect(byAdmin.status).toBe(403);
-    expect(field(byAdmin.body, "type")).toBe("remote-control-owner-only");
-    const bad = await call("agent", await seal("person"), "POST", "/session", {
+    expect(byOwner.status).toBe(403);
+    expect(field(byOwner.body, "type")).toBe(
+      "remote-control-login-person-only",
+    );
+    const bad = await call("agent", await seal("admin"), "POST", "/session", {
       ...body,
       remoteControl: "yes",
     });
@@ -514,9 +532,18 @@ describe("a start's pick", () => {
         return spec;
       });
     };
+    const ends = async (): Promise<unknown> =>
+      (
+        await call(
+          "agent",
+          await runnerSeal("r1", "person"),
+          "GET",
+          "/session/ends",
+        )
+      ).body;
     const started = await call(
       "agent",
-      await seal("person"),
+      await seal("admin"),
       "POST",
       "/session",
       body,
@@ -525,7 +552,12 @@ describe("a start's pick", () => {
     expect(await jobs()).toMatchObject([
       { kind: "start", agent: { login: "mona/scout", remote_control: true } },
     ]);
-    // A renew that says nothing keeps it; one that says false turns it off.
+    // Who turned it on, for the Claude login store's check on every call.
+    expect(await ends()).toMatchObject({
+      remoteControl: true,
+      remoteControlBy: ACCOUNTS.admin,
+    });
+    // A renew that says nothing keeps it, whoever asks.
     const kept = await call("agent", await seal("person"), "POST", "/session", {
       ...body,
       fresh: true,
@@ -536,6 +568,7 @@ describe("a start's pick", () => {
       kind: "fresh",
       agent: { remote_control: true },
     });
+    // Off spends nothing: the owner turns it off.
     const off = await call("agent", await seal("person"), "POST", "/session", {
       ...body,
       fresh: true,
@@ -550,6 +583,10 @@ describe("a start's pick", () => {
         "remote_control",
       ),
     ).toBe(undefined);
+    expect(await ends()).toMatchObject({
+      remoteControl: false,
+      remoteControlBy: null,
+    });
   });
 
   it("says what to do when there's neither", async () => {

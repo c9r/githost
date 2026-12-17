@@ -1673,16 +1673,23 @@ describe("when an agent's run ends", () => {
       stoppedAt: null,
       spentAt: null,
       remoteControl: false,
+      remoteControlBy: null,
     });
-    // Whether its owner runs it under Remote Control, as of now (the Claude login store asks).
+    // Whether it runs under Remote Control and who turned it on, as of now (the login store asks).
     await inAccount(AGENT, (c) => {
-      SessionSql.setRemoteControl(c.sql, ACCOUNTS.agent, { by: 1, at: 1 });
+      SessionSql.setRemoteControl(c.sql, ACCOUNTS.agent, { by: 7, at: 1 });
     });
-    expect((await ask(mine)).body).toMatchObject({ remoteControl: true });
+    expect((await ask(mine)).body).toMatchObject({
+      remoteControl: true,
+      remoteControlBy: 7,
+    });
     await inAccount(AGENT, (c) => {
       SessionSql.setRemoteControl(c.sql, ACCOUNTS.agent, undefined);
     });
-    expect((await ask(mine)).body).toMatchObject({ remoteControl: false });
+    expect((await ask(mine)).body).toMatchObject({
+      remoteControl: false,
+      remoteControlBy: null,
+    });
     await call(AGENT, await seal("person"), "PUT", "/stop", null);
     expect((await ask(mine)).body).toMatchObject({ stoppedAt: anyNumber });
     await inAccount(AGENT, (c) => {

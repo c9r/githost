@@ -257,9 +257,10 @@ interface SessionStartBody {
   /**
    * Whether the agent's sessions run under Remote Control, so its owner can talk to it live from the
    * Claude app, from this start on: true turns it on, false off. Left out, it keeps what it has (off
-   * for a new one). Only the agent's owner, a person, may say either. Such a session runs on the
-   * owner's Claude login rather than through githost's door, so its spend is counted from its usage
-   * reports, after the fact: a turn can go past the budget before it's stopped.
+   * for a new one). Only the person whose Claude login it runs on turns it on; any person who may start
+   * the agent turns it off. Such a session runs on that login rather than through githost's door, so
+   * its spend is counted from its usage reports, after the fact: a turn can go past the budget before
+   * it's stopped.
    */
   readonly remoteControl?: boolean | undefined;
 }
@@ -398,9 +399,12 @@ interface SessionEnds {
   /** Its budget ran out, and hasn't been added to since. */
   readonly spentAt: number | null;
   /**
-   * Its owner runs its sessions under Remote Control (SessionStartBody.remoteControl), as of now: the
-   * Claude login store asks on every call, so turning it off cuts the login at once.
+   * Who turned its Remote Control on (SessionStartBody.remoteControl), as of now; null while it's off.
+   * The Claude login store asks on every call and gives the login only when this is the login's own
+   * person, so turning it off, or a login seeded by someone else, cuts it at once.
    */
+  readonly remoteControlBy: number | null;
+  /** Whether its Remote Control is on: `remoteControlBy !== null`. */
   readonly remoteControl: boolean;
 }
 

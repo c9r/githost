@@ -379,8 +379,16 @@ const ends = {
     stoppedAt: null,
     spentAt: null,
     remoteControl: false,
+    remoteControlBy: null,
   },
-  match: ["revokedAt", "retiredAt", "stoppedAt", "spentAt", "remoteControl"],
+  match: [
+    "revokedAt",
+    "retiredAt",
+    "stoppedAt",
+    "spentAt",
+    "remoteControl",
+    "remoteControlBy",
+  ],
 } satisfies Fixture<null, Session.Ends>;
 
 const usage = {

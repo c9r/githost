@@ -451,22 +451,26 @@ function loginPersonOf(context: Account.Context): number | undefined {
 }
 
 /**
- * Whether this caller may turn the agent's Remote Control on or off: only its owner, a person, by
- * their own hand. Its sessions then run on the owner's Claude login, so it's the owner's to give: not
- * an agent's (its lead's included), not a connector's acting for them, and not another administrator's.
+ * Whether this caller may turn the agent's Remote Control on or off. On, its sessions run on the
+ * Claude login of the person it answers to (EndingOps.personOf), so only that person turns it on, by
+ * their own hand, never an agent, a connector or another owner. Off spends nothing, so any person who
+ * may start the agent turns it off.
  */
 function requireMaySetRemoteControl(
   access: Account.ContextAccess,
   by: Stop.Standing,
+  on: boolean,
 ): void {
   const principal = AccountOps.principalOf(access);
-  const owner = by.rank === "owner" || by.id === access.context.entity.ownerId;
-  if (principal?.kind === "user" && by.rank !== "agent" && owner) return;
+  const person = principal?.kind === "user" && by.rank !== "agent";
+  const theirs = by.id === loginPersonOf(access.context);
+  if (person && (!on || theirs)) return;
   throw new HttpError({
     status: 403,
-    type: "remote-control-owner-only",
-    message:
-      "Only the agent's owner, a person, turns its Remote Control on or off: its sessions would run on the owner's Claude login",
+    type: "remote-control-login-person-only",
+    message: on
+      ? "Only the person whose Claude login it would run on turns an agent's Remote Control on"
+      : "Only a person turns an agent's Remote Control off",
   });
 }
 
@@ -998,7 +1002,8 @@ async function startSession(
   const mark = StopOps.markOf(context);
   const by = await StopOps.standingOf(access, "start", now);
   if (mark !== undefined) StopOps.requireMayLift(context, by, mark);
-  if (body.remoteControl !== undefined) requireMaySetRemoteControl(access, by);
+  if (body.remoteControl !== undefined)
+    requireMaySetRemoteControl(access, by, body.remoteControl);
   // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.
   if (by.rank === "agent") await AgentsOps.requireStartsAgents(access, by, now);
   const key = await startKey(by, body);
@@ -2717,8 +2722,9 @@ async function sessionToken(
  * engine asks of a container's agent each minute and ends the container itself, since nothing inside
  * one can be relied on to stop. Its own rows: a revoke reaches each agent below at its own object.
  * Also auth's own, for its owner (`budget`), which asks before every call a container makes to Claude.
- * Spent: its own budget, or the one above it that it spends from. And whether its owner runs it
- * under Remote Control, for the Claude login store's check on every call.
+ * Spent: the budget it spends from, its own or one above it (1 call, and 1 for each it's passed on to),
+ * asked only when nothing else ends it: a stop holds whether or not that can be reached. And who turned its Remote Control
+ * on, for the Claude login store's check on every call.
  */
 async function endsOf(access: Account.ContextAccess): Promise<Session.Ends> {
   const { context } = access;
@@ -2764,6 +2770,15 @@ function endedOf(
     retiredAt: agent.retiredAt,
     stoppedAt: StopSql.selectMark(context.sql, agent.accountId)?.at ?? null,
   };
+}
+
+/** Whether the agent runs under Remote Control, and who turned it on, as /session/ends says them. */
+function remoteControlOf(
+  sql: SqlStorage,
+  accountId: number,
+): Pick<Session.Ends, "remoteControl" | "remoteControlBy"> {
+  const by = SessionSql.selectRemoteControlBy(sql, accountId) ?? null;
+  return { remoteControl: by !== null, remoteControlBy: by };
 }
 
 /**
