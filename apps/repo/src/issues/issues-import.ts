@@ -30,7 +30,6 @@ import type { CodeActions, CodeEngineCommit } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { codeGrant } from "../code/code-ops.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
-import * as RecordFeed from "../record/record-feed.ts";
 import * as RecordOps from "../record/record-ops.ts";
 import * as RecordPeople from "../record/record-people.ts";
 import * as RecordSql from "../record/record-sql.ts";
@@ -244,7 +243,7 @@ async function importIssue(
       path + " has more than " + String(MAX_IMPORT_COMMENTS) + " comments",
     );
   const read = await readFile(context, path, row.title, comments.length);
-  const front = RecordFeed.frontOf(row.front);
+  const front = RecordSql.frontOf(row.front);
   const keys = RecordOps.issueKeysOf(
     sql,
     row.project,
