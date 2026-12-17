@@ -772,8 +772,6 @@ const CALLS = {
       { start: num1(params, "start"), final: params.get("final") === "true" },
     );
   },
-  "GET /budget/reader": (f: AnyFixture, sent: Sent[]) =>
-    BudgetClient.getReader(account(f, sent), refOf(f)),
   "GET /budget": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);
