@@ -270,6 +270,12 @@ const back = "/";
         </section>
       )}
 
+      {home.orders.length === 0 && shown.length > 0 && (
+        <section aria-labelledby="order-none" class="hm-sec">
+          <div class="sec-head"><h2 id="order-none">What comes first</h2></div>
+          <p class="hint">None of the issues your agents are on is in a Project yet. Put them in one, in the order they come, and the top of it shows here.</p>
+        </section>
+      )}
       {home.orders.map((o) => (
         <section aria-labelledby={`order-${o.key}`} class="hm-sec">
           <div class="sec-head"><h2 id={`order-${o.key}`}>What comes first{home.orders.length > 1 && <span class="hm-in"> in {o.name}</span>}</h2><a class="see-all" href={o.href}>{home.orders.length > 1 ? "The whole order" : `The whole order in ${o.name}`}</a></div>
