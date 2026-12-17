@@ -43,7 +43,7 @@ const page = await readMembers(services, owner, { under, after: at.after });
 const spent = (page?.agents ?? []).reduce((n, a) => n + (a.spent ?? 0), 0);
 const stopped = (page?.agents ?? []).filter((a) => a.standing.why !== null).length;
 const links = keyLinks(Astro.url, at, page?.next ?? null);
-const whose = org !== null ? `${org.org}'s agents` : "Your agents";
+const whose = org !== null ? `${org.org}'s agents` : "Agents you started";
 const belowShort = below !== null ? agentShown(below.login, Astro.locals.me?.name) : null;
 const description = belowShort !== null ? `The agents ${belowShort} started, and those they started.` : `${whose}, each under the agent that started it.`;
 ---

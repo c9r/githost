@@ -16,7 +16,7 @@ export interface SeenWindow {
   readonly since: number;
   /** "day" or "week" where asked; null: since the last look. */
   readonly param: "day" | "week" | null;
-  /** The window in words, for a heading: "Since you looked", "Today", "This week". */
+  /** The window in words, for a heading: "Since your last visit", "Today", "This week". */
   readonly label: string;
 }
 
@@ -48,5 +48,5 @@ export function seenWindow(
   // Never looked (or a look of just now): the last day.
   return looked === null || looked >= now
     ? { since: now - DAY, param: null, label: "Today" }
-    : { since: looked, param: null, label: "Since you looked" };
+    : { since: looked, param: null, label: "Since your last visit" };
 }
