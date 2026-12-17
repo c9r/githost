@@ -9,6 +9,7 @@
 //   agent could aim its goal at a stranger's issue and write its spend onto their board. A row refused
 //   is answered `accepted: false`, and auth counts that money as not said.
 // - Never exported (export-tables.ts), and read only through the budget-read filter.
+import { MAX_CLAIMS_CHAIN } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Acts from "../acts/acts.ts";
 import * as ActsSql from "../acts/acts-sql.ts";
@@ -50,17 +51,17 @@ function parseOn(
 ): Pick<Spend.GoalBody, "issue" | "chain"> | null {
   const number = field(field(body, "issue"), "number");
   const path = field(field(body, "issue"), "path");
+  const chain = field(body, "chain");
   if (
-    !isCount(ownerId) ||
-    !isCount(microUsd) ||
-    !isCount(turns) ||
-    !isCount(lastAt)
+    !Array.isArray(chain) ||
+    chain.length > MAX_CLAIMS_CHAIN ||
+    !chain.every(isCount)
   )
     return null;
   if (isCount(number) && number >= 1 && path === undefined)
-    return { ownerId, issue: { number }, microUsd, turns, lastAt };
+    return { chain, issue: { number } };
   if (typeof path === "string" && path !== "" && number === undefined)
-    return { ownerId, issue: { path }, microUsd, turns, lastAt };
+    return { chain, issue: { path } };
   return null;
 }
 
@@ -122,6 +123,7 @@ async function reader(
   access: Repo.ContextAccess,
   agentId: number,
   ownerId: number,
+  chain: readonly number[],
 ): Promise<Acts.Def | undefined> {
   try {
     const answer = await Can.canNow(
@@ -129,7 +131,7 @@ async function reader(
       { accountId: agentId, ownerId },
       "issues:read",
       {},
-      [],
+      chain,
     );
     return answer.act;
   } catch (error) {

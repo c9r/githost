@@ -1435,6 +1435,7 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
     issue: { number: number } | { path: string },
     microUsd: number,
     purpose = "usage/goal",
+    chain: readonly number[] = [],
   ): Promise<{ status: number; accepted?: boolean }> => {
     const seal = await testSeal({
       iss: "auth",
@@ -1447,7 +1448,14 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
         Authorization: "Bearer " + seal,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ ownerId, issue, microUsd, turns: 2, lastAt: 5 }),
+      body: JSON.stringify({
+        ownerId,
+        chain,
+        issue,
+        microUsd,
+        turns: 2,
+        lastAt: 5,
+      }),
     });
     return res.status === 200
       ? { status: 200, ...(await res.json<{ accepted: boolean }>()) }
@@ -1543,6 +1551,52 @@ describe("what an agent spent on an issue here (POST /spend/goal, program #389)"
     expect(
       (await tell(stub, MINE, OWNER, { number: 1 }, 300, "retire")).status,
     ).toBe(401);
+  });
+
+  it("reaches the repository as the agent's own seal would: through its chain", async () => {
+    // An agent another agent made, its reach here through its maker's: asked with no chain, it
+    // read as a stranger and its spend went to "Not said" for good.
+    const MAKER = 1_099_511_700_012;
+    const base = fakes();
+    const f: Fakes = {
+      ...base,
+      ports: {
+        ...base.ports,
+        tenant: {
+          ...base.ports.tenant,
+          role: async (t, q) => {
+            const answer = await base.ports.tenant.role(t, q);
+            return q.chain.includes(MAKER)
+              ? { ...answer, role: "read", inside: true }
+              : answer;
+          },
+        },
+      },
+    };
+    const { stub } = await repo("private", f);
+    await unrestricted(stub, f);
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        sql.exec(
+          "INSERT INTO issue_numbers (number, kind, at) VALUES (1, 'issue', 1)",
+        );
+        sql.exec(
+          "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (1, 0, 't', 11, 'owner', 'open', 1, 1)",
+        );
+      },
+    );
+    expect(
+      await tell(stub, MINE, OWNER, { number: 1 }, 300, "usage/goal", [
+        MAKER,
+        OWNER,
+      ]),
+    ).toEqual({ status: 200, accepted: true });
+    expect(await tell(stub, MINE, OWNER, { number: 1 }, 300)).toEqual({
+      status: 200,
+      accepted: false,
+    });
   });
 
   it("answers what was spent here to a reader, largest first, and one issue's by number (GET /spend)", async () => {
