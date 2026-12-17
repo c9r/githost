@@ -4,12 +4,8 @@
 // by tests/api/run.ts in the collab part, on an organization of its own.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Helpers } from "./types.ts";
+import type { Helpers, Principal } from "./types.ts";
 
-interface Account {
-  name: string;
-  token: string;
-}
 interface Protection {
   required_pull_request_reviews?: {
     bypass_pull_request_allowances: { teams: { slug: string; id: number }[] };
@@ -19,36 +15,45 @@ interface Protection {
 export async function bypassTeams(t: Helpers) {
   const { check, ok, call, git, eq, bearer, remote, sh, tmp, R } = t;
   const expect: Helpers["expect"] = t.expect;
-  const mk = (login: string) =>
-    ok<Account>("POST", "/api/users", { body: { login: `${login}-${R}` } });
-  const uma = await mk("bt-uma");
-  const mo = await mk("bt-mo");
-  const ned = await mk("bt-ned");
+  const uma = await t.mk("bt-uma", "user", true);
+  const mo = await t.mk("bt-mo", "user");
+  const ned = await t.mk("bt-ned", "user");
   const org = `btorg-${R}`;
-  await ok("POST", "/api/orgs", {
+  await ok("POST", "/api/v3/admin/organizations", {
     auth: bearer(uma),
-    body: { login: org, baseRole: "write" },
+    body: { login: org },
+  });
+  // The org's members write to its repositories (GitHub's default_repository_permission).
+  await ok("PATCH", `/api/v3/orgs/${org}`, {
+    auth: bearer(uma),
+    body: { default_repository_permission: "write" },
   });
   for (const m of [mo, ned]) {
-    await ok("PUT", `/api/orgs/${org}/members/${m.name}`, {
-      auth: bearer(uma),
-      body: { role: "member" },
-    });
+    await ok(
+      "PUT",
+      `/api/v3/orgs/${org}/memberships/${encodeURIComponent(m.name)}`,
+      {
+        auth: bearer(uma),
+        body: { role: "member" },
+      },
+    );
     await ok("PATCH", `/api/v3/user/memberships/orgs/${org}`, {
       auth: bearer(m),
       body: { state: "active" },
     });
   }
-  await ok("POST", `/api/orgs/${org}/teams`, {
+  await ok("POST", `/api/v3/orgs/${org}/teams`, {
     auth: bearer(uma),
     body: { name: "Release" },
   });
-  await ok("PUT", `/api/orgs/${org}/teams/release/members/${mo.name}`, {
+  await ok(
+    "PUT",
+    `/api/v3/orgs/${org}/teams/release/memberships/${encodeURIComponent(mo.name)}`,
+    { auth: bearer(uma) },
+  );
+  await ok("POST", `/api/v3/orgs/${org}/repos`, {
     auth: bearer(uma),
-  });
-  await ok("POST", "/api/repos", {
-    auth: bearer(uma),
-    body: { owner: org, name: "svc" },
+    body: { name: "svc" },
   });
   const full = `${org}/svc`;
   const va = (p: string) => `/api/v3/repos/${full}${p}`;
@@ -68,7 +73,7 @@ export async function bypassTeams(t: Helpers) {
     await git(work, "commit", "-qm", `n${k}`);
     return (await git(work, "rev-parse", "HEAD")).trim();
   };
-  const push = async (who: Account, spec: string) => {
+  const push = async (who: Principal, spec: string) => {
     const r = await sh("git", ["push", remote(full, who), spec], work);
     return r.code === 0 ? "ok" : r.stderr;
   };
@@ -143,7 +148,7 @@ export async function bypassTeams(t: Helpers) {
 
       await ok(
         "DELETE",
-        `/api/v3/orgs/${org}/teams/release/memberships/${mo.name}`,
+        `/api/v3/orgs/${org}/teams/release/memberships/${encodeURIComponent(mo.name)}`,
         {
           auth: bearer(uma),
         },
@@ -159,14 +164,10 @@ export async function bypassTeams(t: Helpers) {
         auth: bearer(uma),
         body: { title: "f2", head: "f2", base: "main" },
       });
-      const m2 = await call(
-        "PUT",
-        `/api/repos/${encodeURIComponent(full)}/pulls/${pr2.number}/merge`,
-        {
-          auth: bearer(mo),
-          body: {},
-        },
-      );
+      const m2 = await call("PUT", va(`/pulls/${pr2.number}/merge`), {
+        auth: bearer(mo),
+        body: {},
+      });
       eq(
         m2.status,
         405,

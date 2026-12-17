@@ -33,13 +33,9 @@ export const WASM_FILES: readonly string[] = Object.keys(CRATES);
 /** Where each module is staged: [cargo's output name, the staged file, the app]. */
 const STAGED: readonly (readonly [built: string, file: string, app: string])[] =
   [
-    // The gateway's protocol and pack reads.
-    ["githost_wire.wasm", "wire.wasm", "gateway"],
     // The git Worker's protocol (apps/git/src/wire/wire.ts).
     ["githost_wire.wasm", "wire.wasm", "git"],
     // (The engine Worker's concat hashes natively, apps/engine/src/service.ts, with no wasm.)
-    // The gateway's server-side commits (apps/gateway/src/commitwasm.ts).
-    ["githost_commit.wasm", "commit.wasm", "gateway"],
     // repo's RepoDomain makes the commits now (apps/repo/src/commits/commit-wasm.ts).
     ["githost_commit.wasm", "commit.wasm", "repo"],
     // The engine Worker plans workflow runs (apps/engine/src/plan).

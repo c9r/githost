@@ -286,6 +286,23 @@ async function rechainAgent(
   });
 }
 
+/** `POST /tree/children/:id/reassign`: a creator hands a child to another of its own (202). */
+async function reassignAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  childId: number,
+  body: Agents.ReassignBody,
+): Promise<Agents.Reassigned> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tree/children/" + segment(childId) + "/reassign",
+    { json: body },
+  );
+  return response.json<Agents.Reassigned>();
+}
+
 /** `DELETE /tree/children/:id`: a creator drops a child (auth `tree`). */
 async function dropChild(
   access: Client.AccountAccess,
@@ -313,6 +330,7 @@ async function memberLeft(
 }
 
 export {
+  reassignAgent,
   restoreOwnedAgent,
   memberLeft,
   getTree,

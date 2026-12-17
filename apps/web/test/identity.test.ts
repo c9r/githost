@@ -135,7 +135,12 @@ void test("a session: one verify at its account, for repo and auth, charging a p
   assert.deepEqual(w.verifies[0], {
     object: "a101",
     bearer: session,
-    body: { aud: ["repo", "auth"], rid: "rid-1", meter: pageMeter("GET") },
+    body: {
+      aud: ["repo", "auth"],
+      rid: "rid-1",
+      meter: pageMeter("GET"),
+      page: true,
+    },
   });
   assert.deepEqual(w.charged, []);
   assert.deepEqual(w.spent, ["auth verify"]);
@@ -165,15 +170,51 @@ void test("the administrator hint shows; an agent is an agent", async () => {
       Response.json({
         ...bot,
         principal: { ...bot.principal, type: "Bot", ownerId: 101 },
-      }),
+      } satisfies Credential.Verified),
     ).deps,
   );
   assert.ok(agent.kind === "viewer" && agent.viewer.kind === "agent");
 });
 
+void test("an agent's browser session (docs/api/runners.md): a page's viewer as the agent, verified as a page's", async () => {
+  const browser = mint("w", 202);
+  const w = world(() =>
+    Response.json({
+      ...sessionAnswer(false),
+      principal: { accountId: 202, login: "scout", type: "Bot", ownerId: 101 },
+      kind: "w",
+      viewer: null,
+    } satisfies Credential.Verified),
+  );
+  assert.deepEqual(await identify(page(browser), w.deps), {
+    kind: "viewer",
+    seal: "v2.seal",
+    viewer: {
+      name: "scout",
+      kind: "agent",
+      admin: false,
+      signedIn: false,
+      accountId: 202,
+    },
+  });
+  // auth passes one only to a page's verify; a download's Authorization never says it's a page.
+  const pageOf = (v: { body: unknown } | undefined): unknown =>
+    v !== undefined && typeof v.body === "object" && v.body !== null
+      ? Reflect.get(v.body, "page")
+      : "no verify";
+  assert.equal(pageOf(w.verifies[0]), true);
+  const download = world(refuse);
+  await identify(page(browser, undefined, "GET", true), download.deps);
+  assert.equal(pageOf(download.verifies[0]), undefined);
+});
+
 void test("a cookie holding a token that isn't a session is dropped", async () => {
   const w = world(() =>
-    Response.json({ ...sessionAnswer(false), kind: "p", viewer: null }),
+    Response.json({
+      ...sessionAnswer(false),
+      kind: "p",
+      viewer: null,
+    } satisfies Credential.Verified),
   );
   assert.deepEqual(await identify(page(mint("p", 101)), w.deps), {
     kind: "anonymous",
@@ -309,7 +350,12 @@ void test("a download's token is read from Authorization as the API and git pres
 
 void test("a download's token: any credential the API takes, charged to core; refused, a 401", async () => {
   const token = mint("p", 101);
-  const w = world(() => Response.json({ ...sessionAnswer(false), kind: "p" }));
+  const w = world(() =>
+    Response.json({
+      ...sessionAnswer(false),
+      kind: "p",
+    } satisfies Credential.Verified),
+  );
   assert.deepEqual(
     await identify(page(token, undefined, "GET", true), w.deps),
     {
@@ -331,7 +377,10 @@ void test("a download's token: any credential the API takes, charged to core; re
   });
   // The same token as a page's cookie is dropped: a page takes only a session.
   const asCookie = world(() =>
-    Response.json({ ...sessionAnswer(false), kind: "p" }),
+    Response.json({
+      ...sessionAnswer(false),
+      kind: "p",
+    } satisfies Credential.Verified),
   );
   assert.deepEqual(await identify(page(token), asCookie.deps), {
     kind: "anonymous",

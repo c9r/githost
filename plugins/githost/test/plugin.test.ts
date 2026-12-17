@@ -30,6 +30,8 @@ import {
   guideSection,
   parseBudget,
   parseSession,
+  renderLow,
+  renderSpent,
   renderGoal,
   mark,
   parseDelivery,
@@ -399,7 +401,7 @@ void describe("the message", () => {
     );
   });
 
-  void test("an issue file is named by its path; a goal closed asks you to confirm it", () => {
+  void test("an issue file is named by its path; a goal closed says so", () => {
     const d = parseDelivery({
       delivery: {
         id: "f",
@@ -423,7 +425,7 @@ void describe("the message", () => {
     assert.ok(d !== null && d !== undefined);
     assert.equal(
       render(d).split("\n")[1],
-      `- acme/web:issues/tabs.md "Tabs": a goal you set was closed: confirm it; closed by ana. Read: https://git.example.com/acme/web/blob?path=issues%2Ftabs.md`,
+      `- acme/web:issues/tabs.md "Tabs": a goal you set was closed; closed by ana. Read: https://git.example.com/acme/web/blob?path=issues%2Ftabs.md`,
     );
   });
 
@@ -931,6 +933,52 @@ void describe("the goal", () => {
     assert.equal(goalSection(null), undefined);
     assert.equal(parseSession({ session: null }), null);
     assert.equal(parseSession({}), undefined);
+  });
+
+  void test("a goal in words is the goal itself, quoted; an issue's words come after it", () => {
+    const words = parseSession({
+      session: {
+        ...sessionAt("2026-12-14T10:00:00Z"),
+        goal: {
+          text: "Make the login page load in under a second.\nMobile first.",
+        },
+      },
+    });
+    assert.ok(words !== null && words !== undefined);
+    assert.equal(
+      goalSection(words),
+      [
+        "githost: your goal, in maya's words:",
+        "> Make the login page load in under a second.",
+        "> Mobile first.",
+        "What's settled for you arrives as messages from githost's plugin.",
+      ].join("\n"),
+    );
+    assert.equal(
+      renderGoal(words),
+      [
+        "githost goal s1@2026-12-14T10:00:00Z: your goal is now this, in maya's words:",
+        "> Make the login page load in under a second.",
+        "> Mobile first.",
+      ].join("\n"),
+    );
+    const both = parseSession({
+      session: {
+        ...sessionAt(started),
+        goal: {
+          ...sessionAt(started).goal,
+          text: "Only the field notes from 2025.",
+        },
+      },
+    });
+    assert.equal(
+      goalSection(both),
+      [
+        "githost: your goal is maya/notes#12 \"Index the field notes\", set by maya. Read it at https://g.example/maya/notes/issues/12; what's settled for you arrives as messages from githost's plugin.",
+        "In maya's words:",
+        "> Only the field notes from 2025.",
+      ].join("\n"),
+    );
   });
 
   void test("where githost counts goals, a change in the start's own second is said, and each change once", async () => {
@@ -1565,7 +1613,9 @@ void describe("the budget", () => {
     assert.equal(await ask(false), SPENT);
     assert.equal(said.length, 1);
     assert.match(said[0] ?? "", /about \$2\.00 of your \$10\.00 is left/);
-    assert.match(said[0] ?? "", /commit and push what you have/);
+    assert.match(said[0] ?? "", /Commit and push as you go/);
+    // Never "stop": agents do as it says (sh-sysdog's run 3 stopped with a third left).
+    assert.doesNotMatch(said[0] ?? "", /end your turn/i);
   });
 
   void test("githost away for the rest of it: the session's own count still stops it", async () => {
@@ -1602,48 +1652,42 @@ void describe("the budget", () => {
     assert.ok(g.spent <= 12, `spent ${g.spent}`);
   });
 
-  void test("a crowd that starts together takes its share before it's sent, and leaves enough to save with", async () => {
-    const { g, ask, done, run } = purse(12);
-    await ask(false);
-    done(false, 0.25);
-    const went = (
-      await Promise.all(Array.from({ length: 500 }, () => ask(true)))
-    ).filter((no) => no === undefined).length;
-    assert.ok(went > 0);
-    // Four times what the session's own requests cost: as dear as the guess allows for.
-    for (let i = 0; i < went; i++) done(true, 1);
+  void test("helpers go while anything is left and stop once it's spent, as the session does", async () => {
+    const { g, ask, done } = purse(2);
+    let went = 0;
+    for (; went < 100 && (await ask(true)) === undefined; went++)
+      done(true, 0.5);
+    assert.equal(went, 4);
+    assert.equal(g.spent, 2);
     assert.equal(await ask(true), HELPER_STOPPED);
-    await run(0.25);
-    assert.ok(g.spent <= 12, `spent ${g.spent}`);
+    assert.equal(await ask(false), SPENT);
+  });
+
+  void test("a crowd that starts together with something left all goes: it passes the number by what's out", async () => {
+    const { g, ask, done } = purse(12);
+    await ask(false);
+    done(false, 11.5);
+    const crowd = await Promise.all(Array.from({ length: 4 }, () => ask(true)));
+    assert.ok(crowd.every((no) => no === undefined));
+    for (const _ of crowd) done(true, 0.25);
+    assert.equal(await ask(true), HELPER_STOPPED);
+    assert.equal(g.spent, 12.5);
   });
 
   void test("helpers that start before the request that asked for them has ended wait for its price", async () => {
-    const { g, ask, done } = purse(12);
+    const { ask, done } = purse(12);
     await ask(false);
-    const crowd = Promise.all(Array.from({ length: 100 }, () => ask(true)));
+    let answered = false;
+    const crowd = Promise.all(Array.from({ length: 3 }, () => ask(true))).then(
+      (r) => {
+        answered = true;
+        return r;
+      },
+    );
     await sleep(1);
+    assert.equal(answered, false);
     done(false, 1);
-    const went = (await crowd).filter((no) => no === undefined).length;
-    for (let i = 0; i < went; i++) done(true, 1);
-    await ask(false);
-    assert.ok(g.spent <= 12, `spent ${g.spent}`);
-  });
-
-  void test("a helper priced before the session's own request ends still leaves room for that one", async () => {
-    const { g, ask, done } = purse(12);
-    await ask(false);
-    // Nothing ends for longer than anyone waits: only a few go.
-    const first = (
-      await Promise.all(Array.from({ length: 100 }, () => ask(true)))
-    ).filter((no) => no === undefined).length;
-    assert.equal(first, 3);
-    done(true, 0.5);
-    let out = first - 1;
-    for (let i = 0; i < 100; i++) if ((await ask(true)) === undefined) out++;
-    for (; out > 0; out--) done(true, 0.5);
-    done(false, 2);
-    await ask(false);
-    assert.ok(g.spent <= 12, `spent ${g.spent}`);
+    assert.ok((await crowd).every((no) => no === undefined));
   });
 
   void test("no budget, no limit: nothing is refused, held or said", async () => {
@@ -1664,16 +1708,37 @@ void describe("the budget", () => {
     assert.equal(await run(0.5), 16);
   });
 
-  void test("stops under its number, not over, when its requests don't divide it", async () => {
-    // $0.40 at 3 cents a request: 13 go ($0.39), and the 14th, which would pass it, doesn't.
+  void test("goes while anything is left, so the last request may take it a little over", async () => {
+    // $0.40 at 3 cents a request: 14 go, the last with a cent left, and it ends at $0.42.
     const { g, ask, run } = purse(0.4);
-    assert.equal(await run(0.03), 13);
-    assert.ok(g.spent <= 0.4, `spent $${String(g.spent)}`);
+    assert.equal(await run(0.03), 14);
+    assert.ok(Math.abs(g.spent - 0.42) < 1e-9, `spent $${String(g.spent)}`);
     assert.equal(await ask(false), SPENT);
-    // Raised while it waits with a few cents left, which githost never counted as spent: the next
-    // request hears it before it's refused, and goes.
+    // Raised while it waits: the next request hears it before it's refused, and goes.
     g.budget = 1;
     assert.equal(await ask(false), undefined);
+  });
+
+  void test("refused at its number, githost has already counted it spent, though a report was left over from a blip", async () => {
+    // sh-sysdog's break-it run: an agent on $0.15, held by its plugin for 92 s while githost
+    // showed it running with $0.023 left, because what took it over was never sent.
+    const { g, p, ask, done } = purse(0.15);
+    for (let i = 0; i < 3; i++) {
+      assert.equal(await ask(false), undefined);
+      done(false, 0.03);
+    }
+    // githost misses two reports: the first turn waits, and the next request's use stays open.
+    g.down = true;
+    assert.equal(await ask(false), undefined);
+    done(false, 0.03);
+    assert.equal(await ask(false), undefined);
+    done(false, 0.03);
+    // Back, with $0.06 it hasn't heard of: the waiting turn goes, and the open one must go too.
+    g.down = false;
+    assert.equal(await ask(false), SPENT);
+    // The refusal came after githost heard all of it: spent, so it says so and tells the funder.
+    assert.ok(g.spent >= 0.15 - 1e-9, `githost counted $${String(g.spent)}`);
+    assert.equal(p.meter.unreported, 0);
   });
 
   void test("by its own count too, the last cent is the last: what rounding leaves over buys nothing", async () => {
@@ -1712,6 +1777,39 @@ void describe("the budget", () => {
       null,
     );
     assert.equal(parseBudget({ recorded: 1 }), undefined);
+  });
+
+  void test("names who lowered the budget in its warning, while that's recent", () => {
+    const at = Date.parse("2026-12-15T10:00:00Z");
+    const b = parseBudget({
+      budget: {
+        budget_usd: 1.6,
+        spent_usd: 1.2,
+        headroom_usd: 0.4,
+        lowered_by: "ines",
+        lowered_at: new Date(at).toISOString(),
+      },
+    });
+    assert.deepEqual(b, {
+      budget: 1.6,
+      spent: 1.2,
+      headroom: 0.4,
+      lowered: { by: "ines", at },
+    });
+    assert.match(
+      renderLow(b, 0.4, at + 5_000),
+      /^githost budget: ines lowered your budget to \$1\.60\. About \$0\.40 of your \$1\.60 is left/,
+    );
+    assert.equal(
+      renderSpent(b, at + 5_000),
+      SPENT + " ines lowered its budget to $1.60.",
+    );
+    assert.equal(renderSpent(b, at + 3_600_000), SPENT);
+    // An hour on, the end is near for the spending, not the lowering.
+    assert.match(
+      renderLow(b, 0.4, at + 3_600_000),
+      /^githost budget: about \$0\.40 of your \$1\.60 is left/,
+    );
   });
 });
 

@@ -55,6 +55,7 @@ import {
   siteAdmin,
   type AdminCall,
 } from "./admin-ops.ts";
+import { ownSeal } from "./instance-export.ts";
 
 /** The sign-in providers an identity may be from: auth's. */
 const PROVIDERS = ["github", "google", "oidc"] as const;
@@ -163,7 +164,7 @@ async function deletePrincipalToken(
   const { caller } = await siteAdmin(call);
   const accountId = await liveAccountId(call, name);
   await revokeAccount(
-    { AccountDomain: call.env.AccountDomain, token: caller.seal },
+    { AccountDomain: call.env.AccountDomain, token: ownSeal(caller) },
     { accountId },
   );
   return new Response(null, { status: 204 });

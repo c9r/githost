@@ -121,7 +121,6 @@ function answer(
     branches: [],
     branches_total: 0,
     activity: [],
-    for_you: [],
     issues:
       history === undefined
         ? { ...base, mode: "page", next: null, truncated: false }

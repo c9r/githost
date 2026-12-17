@@ -40,6 +40,7 @@ import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import * as AuditActs from "./audit-acts.ts";
 import * as AuditCopies from "./audit-copies.ts";
+import * as AuditRead from "./audit-read.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import {
   actingAgent,
@@ -54,6 +55,7 @@ import { MAX_LIST_REPOS } from "./directory/directory.ts";
 import * as FeedSql from "./feed/feed-sql.ts";
 import * as IngestOps from "./ingest/ingest-ops.ts";
 import * as FeedOps from "./feed/feed-ops.ts";
+import type * as Feed from "./feed/feed.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
 import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachKeysOps from "./reach/reach-keys-ops.ts";
@@ -110,6 +112,10 @@ import * as Messages from "./tenant-messages.ts";
 import { TENANT_ROUTES } from "./tenant-routes.ts";
 import * as TenantSql from "./tenant-sql.ts";
 import * as Tenant from "./tenant.ts";
+import * as IssueTypes from "./issue-types/issue-types.ts";
+import * as TenantProjectsOps from "./projects/tenant-projects-ops.ts";
+import * as IssueTypesOps from "./issue-types/issue-types-ops.ts";
+import * as IssueTypesSql from "./issue-types/issue-types-sql.ts";
 import * as PlacesOps from "./places/places-ops.ts";
 import * as PlacesSql from "./places/places-sql.ts";
 import type * as Places from "./places/places.ts";
@@ -142,6 +148,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ViewsSql.migrations,
   ...FactsSql.migrations,
   ...PlacesSql.migrations,
+  ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
   ...TimelineSql.migrations,
 ];
@@ -351,7 +358,7 @@ function receiveOf(body: Json): Views.ReceiveBody {
   const items = body.items.map(
     (v: unknown): Views.Item =>
       ViewsOps.parseItem(v) ??
-      contract("an item is a source, an unsource, an invited or an uninvited"),
+      contract("an item isn't one a Tenant's outbox sends"),
   );
   return { from: body.from, first: body.first, items };
 }
@@ -430,6 +437,21 @@ function placesAskOf(body: Json): Places.Ask {
         " together",
     );
   return { kind, holder, holds, wants };
+}
+
+/** POST /projects's body: {title, ownerLogin}. */
+function projectMakeOf(body: Json): TenantProjectsOps.ProjectMake {
+  const { title, ownerLogin } = body;
+  if (typeof title !== "string") return contract("title must be a string");
+  if (typeof ownerLogin !== "string")
+    return contract("ownerLogin must be a string");
+  return { title, ownerLogin };
+}
+
+/** An issue type's body, GitHub's: {name, is_enabled, description?, color?}. */
+function issueTypeOf(body: Json): IssueTypes.Save {
+  const save = IssueTypes.saveOf(body);
+  return "wrong" in save ? contract(save.wrong) : save;
 }
 
 function placesSetOf(body: Json): Places.Set {
@@ -616,7 +638,8 @@ class TenantDomain extends DurableObject<Env> {
     requireAccepted(route, opened);
     const key = route.method + " " + route.path;
     // Which code answers (serving.ts), before anything is read or migrated.
-    if (key === "GET /version") return json(codeVersionOf(this.env.VERSION));
+    if (key === "GET /version")
+      return json(codeVersionOf(this.env.VERSION, this.env.GITHOST_COMMIT));
     if (key === "POST /") return this.construct(request);
     if (key === "DELETE /") {
       await this.ctx.storage.deleteAlarm();
@@ -645,7 +668,8 @@ class TenantDomain extends DurableObject<Env> {
       case "ingest":
         return json(IngestOps.deliver(context, await readObject(request)));
       case "audit":
-        AuditCopies.keep(context, await readObject(request), Date.now());
+        if (request.method === "GET") return json(AuditRead.list(access, url));
+        AuditCopies.keep(access, await readObject(request), Date.now());
         return noContent();
       case "directory":
         return this.directory(access, key, url, params, request);
@@ -665,6 +689,18 @@ class TenantDomain extends DurableObject<Env> {
         return this.usage(access, key, request);
       case "places":
         return this.places(access, key, request);
+      case "issue-types":
+        return this.issueTypes(access, key, params, request);
+      case "projects":
+        return key === "GET /projects/standing"
+          ? json({ standing: TenantProjectsOps.standing(access) })
+          : json(
+              await TenantProjectsOps.create(
+                access,
+                projectMakeOf(await readObject(request)),
+              ),
+              201,
+            );
       case "feed":
         return this.feed(access, key, url);
       case "stops":
@@ -920,6 +956,13 @@ class TenantDomain extends DurableObject<Env> {
         return json(ReachOps.grantOf(context, param(params, "accountId")));
       case "GET /reach/key-standing":
         return json(await ReachKeysOps.keyStanding(context, keyQueryOf(url)));
+      case "GET /reach/key-saver":
+        return json(
+          ReachKeysOps.keySaver(context, {
+            accountId: requiredIntParam(url, "accountId"),
+            above: requiredIntParam(url, "above"),
+          }),
+        );
       case "GET /reach/key-grant": {
         const q = keyQueryOf(url);
         return json(
@@ -1439,6 +1482,8 @@ class TenantDomain extends DurableObject<Env> {
       case "GET /views/invitations": {
         // The principal's own, or with ?accountId= an agent's homed here, to whoever answers for
         // it (its person, an owner of its organization); anyone else gets the 404 of no such list.
+        // A person's own, at their home, holds their agents' too: they answer for them, as
+        // GitHub's list holds what its reader may accept.
         const url = new URL(request.url);
         const p = TenantAuth.principalOf(access);
         const asked = url.searchParams.has("accountId")
@@ -1446,10 +1491,15 @@ class TenantDomain extends DurableObject<Env> {
           : p.id;
         if (asked !== p.id && !(await ReachOps.answersFor(access, p, asked)))
           return notFound();
+        const theirHome =
+          asked === p.id &&
+          p.kind === "user" &&
+          context.entity.kind === "User" &&
+          context.entity.tenantId === p.id;
         return json(
           ViewsOps.received(
             context,
-            asked,
+            theirHome ? null : asked,
             url.searchParams.get("cursor"),
             Date.now(),
           ),
@@ -1544,6 +1594,9 @@ class TenantDomain extends DurableObject<Env> {
     );
     if (known.length !== kinds.length)
       return contract("kinds are " + Timeline.KINDS.join(", "));
+    const told = url.searchParams.get("told");
+    if (told !== null && told !== "steering")
+      return contract("told is steering, or not given");
     return json(
       TimelineOps.list(
         access,
@@ -1558,6 +1611,7 @@ class TenantDomain extends DurableObject<Env> {
                   : { kind: "all" },
           with: id("with"),
           kinds: known,
+          steering: told === "steering",
           before: url.searchParams.get("before"),
           limit: limitParam(url, Timeline.MAX_PAGE),
         },
@@ -1726,6 +1780,28 @@ class TenantDomain extends DurableObject<Env> {
         // When the Tenant last acted: repo's merge, or someone inside it, never a stranger.
         if (TenantAuth.isPrincipal(access)) TenantAuth.requireInside(access);
         return json(FeedOps.head(context));
+      case "GET /feed/agents/now": {
+        // Not the whole feed (counts, repositories): only where each stands, as its statuses say.
+        const ids = agentIdsOf(url);
+        if (ids === null) contract("ids is required");
+        const agents: { agentId: number; now: Status.AgentNow | null }[] = [];
+        const refused: number[] = [];
+        for (const agentId of ids) {
+          try {
+            StatusOps.requireAgent(access, agentId);
+          } catch (error) {
+            if (!(error instanceof HttpError) || error.status !== 404)
+              throw error;
+            refused.push(agentId);
+            continue;
+          }
+          agents.push({
+            agentId,
+            now: TimelineSql.selectAgentNow(context.sql, agentId),
+          });
+        }
+        return json({ agents, refused } satisfies Feed.AgentsNowAnswer);
+      }
       case "GET /feed/agents":
         // Read-only, so whoever reads the Tenant's people reads it: an org's members too.
         TenantAuth.requireInside(access);
@@ -1739,6 +1815,36 @@ class TenantDomain extends DurableObject<Env> {
         );
       default:
         return notYet();
+    }
+  }
+
+  async issueTypes(
+    access: Tenant.ContextAccess,
+    key: string,
+    params: Readonly<Record<string, string>>,
+    request: Request,
+  ): Promise<Response> {
+    switch (key) {
+      case "GET /issue-types":
+        return json(IssueTypesOps.list(access.context));
+      case "POST /issue-types":
+        return json(
+          IssueTypesOps.create(access, issueTypeOf(await readObject(request))),
+          201,
+        );
+      case "PUT /issue-types/:typeId":
+        return json(
+          IssueTypesOps.replace(
+            access,
+            param(params, "typeId"),
+            issueTypeOf(await readObject(request)),
+          ),
+        );
+      case "DELETE /issue-types/:typeId":
+        IssueTypesOps.remove(access, param(params, "typeId"));
+        return noContent();
+      default:
+        return notFound();
     }
   }
 

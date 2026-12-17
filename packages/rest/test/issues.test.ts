@@ -9,9 +9,20 @@ import {
   createMilestone,
   createReaction,
   editIssue,
+  getComment,
   getIssue,
 } from "../src/issues.ts";
-import { AGENT, KIOSK, MONA, ORIGIN, mona, within, world } from "./fakes.ts";
+import {
+  AGENT,
+  HUBBER,
+  KIOSK,
+  MONA,
+  ORIGIN,
+  STRANGER,
+  mona,
+  within,
+  world,
+} from "./fakes.ts";
 
 const status = (n: number) => (e: unknown) =>
   e instanceof HttpError && e.status === n;
@@ -85,6 +96,42 @@ void describe("issues", () => {
     );
   });
 
+  void it("shows whom a comment mentioned and whether each heard it to its author, each agent to its owner, and none to anyone else", async () => {
+    const heard = {
+      login: "mona/helper",
+      type: "Bot",
+      read_at: "2023-11-14T22:14:20Z",
+      read_in: { session: "s-1", at: "2023-11-14T22:14:20Z" },
+    };
+    const author = await getComment(
+      world({ accountId: HUBBER }).deps,
+      "mona",
+      "kiosk",
+      5,
+    );
+    const { mentioned: told = [] } = author;
+    assert.deepEqual(told[0], heard);
+    assert.deepEqual(
+      told.map((m) => [m.login, m.read_at]),
+      [
+        ["mona/helper", heard.read_at],
+        [told[1]?.login, null],
+      ],
+    );
+    // Mona owns both agents, though she didn't write the comment.
+    const owner = await getComment(world(mona).deps, "mona", "kiosk", 5);
+    const { mentioned: own = [] } = owner;
+    assert.equal(own.length, 2);
+    const stranger = await getComment(
+      world({ accountId: STRANGER }).deps,
+      "mona",
+      "kiosk",
+      5,
+    );
+    assert.equal("mentioned" in stranger, false);
+    assert.equal(MONA, mona.accountId);
+  });
+
   void it("comments, and reacts to an issue and a comment", async () => {
     const { deps, collabCalls } = world(mona);
     const c = await createComment(deps, "mona", "kiosk", 1, {
@@ -128,24 +175,15 @@ void describe("issues", () => {
     assert.deepEqual(collabCalls.at(-1)?.body, { title: "t", body: "Plain." });
   });
 
-  void it("sends how each agent a comment mentions hears it, by id; a login it doesn't mention is ignored", async () => {
+  void it("sends whom a comment mentions, by id, and no say in how they hear it: the Repo judges that from who wrote it", async () => {
     const { deps, counts, collabCalls } = world(mona);
     const body = "@helper, please look.";
     await createComment(deps, "mona", "kiosk", 1, {
       body,
-      reach: { "@Mona/helper": "now", Mona: "send", nobody: "now" },
+      reach: { "@Mona/helper": "send" },
     });
-    assert.deepEqual(collabCalls.at(-1)?.body, {
-      body,
-      mentions: [AGENT],
-      reach: { [String(AGENT)]: "now" },
-    });
+    assert.deepEqual(collabCalls.at(-1)?.body, { body, mentions: [AGENT] });
     within(counts, BOUNDS.createComment, 3);
-    for (const reach of ["now", { helper: "soon" }, ["helper"]])
-      await assert.rejects(
-        createComment(deps, "mona", "kiosk", 1, { body, reach }),
-        status(422),
-      );
   });
 
   void it("makes a label and a milestone", async () => {

@@ -137,6 +137,80 @@ fn unpushed_commits_branches_and_worktree_are_kept() {
 }
 
 #[test]
+fn a_refused_push_keeps_just_the_unpushed_work_as_a_bundle_in_the_folder() {
+    let fake = Fake::start();
+    fake.agent("alice", "t1");
+    let url = fake.repo("r413");
+    let wd = tmp("wd");
+    let repo = clone(&fake, &url, &wd, "alice", "t1");
+    let pushed = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("README.md"), "committed\n").unwrap();
+    git(&repo, &["commit", "-qam", "committed"]);
+    let tip = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("notes.md"), "not committed\n").unwrap();
+    fake.refuse_pushes("r413");
+
+    let branch = "ended/alice/20261216T232453Z";
+    let k = ended::keep(&wd, &repo, &ctx(&fake, "t1", branch), &http());
+    assert_eq!(k.result, "failed", "{k:?}");
+    assert_eq!(
+        k.bundle.as_deref(),
+        Some(".githost-kept/20261216T232453Z-work.bundle"),
+        "{k:?}"
+    );
+    let file = wd.join(k.bundle.as_deref().unwrap());
+    assert_eq!(
+        Some(std::fs::metadata(&file).unwrap().len()),
+        k.bundle_bytes
+    );
+    assert!(
+        k.notes.iter().any(|n| n.contains("413"))
+            && k.notes
+                .iter()
+                .any(|n| n.contains("git fetch .githost-kept/")),
+        "{k:?}"
+    );
+    // Not on githost; nothing half-written beside the bundle.
+    let bare = fake.bare("r413");
+    assert_eq!(git(&bare, &["branch", "--list", "ended/*"]), "");
+    let names: Vec<String> = std::fs::read_dir(wd.join(".githost-kept"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, vec!["20261216T232453Z-work.bundle"]);
+    // Just the unpushed work: it needs what githost has, and a clone of githost's takes it back.
+    let f = file.to_str().unwrap();
+    let heads = git(&repo, &["bundle", "list-heads", f]);
+    assert!(heads.ends_with(&format!(" refs/heads/{branch}")), "{heads}");
+    let other = tmp("other");
+    git(&other, &["init", "-q", "--bare", "x.git"]);
+    let other = other.join("x.git");
+    let lacking = std::process::Command::new("git")
+        .current_dir(&other)
+        .args(["bundle", "verify", f])
+        .output()
+        .unwrap();
+    assert!(!lacking.status.success(), "a bundle of all history");
+    let fresh = tmp("fresh");
+    let fresh = clone(&fake, &url, &fresh, "alice", "t1");
+    assert_eq!(git(&fresh, &["rev-parse", "HEAD"]), pushed);
+    git(
+        &fresh,
+        &[
+            "fetch",
+            "-q",
+            f,
+            &format!("refs/heads/{branch}:refs/heads/kept"),
+        ],
+    );
+    assert_eq!(git(&fresh, &["log", "-1", "--format=%P", "kept"]), tip);
+    assert_eq!(git(&fresh, &["show", "kept:notes.md"]), "not committed");
+    assert_eq!(git(&fresh, &["show", "kept~1:README.md"]), "committed");
+    git(&fresh, &["fsck", "--strict", "--no-dangling"]);
+    let _ = std::fs::remove_dir_all(&wd);
+}
+
+#[test]
 fn clean_worktree_with_one_unpushed_tip_points_at_it() {
     let fake = Fake::start();
     fake.agent("alice", "t1");
@@ -397,4 +471,113 @@ fn a_repository_the_agent_may_only_read_is_skipped_with_githosts_reason() {
         "githost's reason: {note}"
     );
     let _ = std::fs::remove_dir_all(&wd);
+}
+
+/// Agents make linked worktrees, to work on several branches at once: beside the clone, or inside
+/// it. Each is found from the repository it shares, and keeps its own work on an ended branch named
+/// for its folder; one whose git folder is outside the agent's is refused. (githost.ai, prod-status:
+/// four worktrees kept nothing, ".git is a file or symlink".)
+#[test]
+fn linked_worktrees_are_found_and_keep_their_own_work() {
+    let fake = Fake::start();
+    fake.agent("alice", "t1");
+    let url = fake.repo("r-wt");
+    let wd = tmp("wd");
+    let repo = clone(&fake, &url, &wd, "alice", "t1");
+    let beside = wd.join("gh-fix");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "fix",
+            beside.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(beside.join("fix.txt"), "fixed\n").unwrap();
+    git(&beside, &["add", "fix.txt"]);
+    git(&beside, &["commit", "-qm", "fix"]);
+    let fix_tip = git(&beside, &["rev-parse", "HEAD"]);
+    // Uncommitted work: a change to a committed file, and an untracked one.
+    std::fs::write(beside.join("fix.txt"), "fixed, then changed\n").unwrap();
+    std::fs::write(beside.join("wip.txt"), "not committed\n").unwrap();
+    let inside = repo.join(".wt/words");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "words",
+            inside.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(inside.join("words.md"), "draft\n").unwrap();
+
+    let found: Vec<String> = ended::find_repos(&wd)
+        .iter()
+        .map(|p| p.strip_prefix(&wd).unwrap().display().to_string())
+        .collect();
+    assert_eq!(found, vec!["gh-fix", "work", "work/.wt/words"]);
+
+    let branch = "ended/alice/20261216T150000Z";
+    let bare = fake.bare("r-wt");
+    let k = ended::keep(&wd, &beside, &ctx(&fake, "t1", branch), &http());
+    assert_eq!(k.result, "kept", "{k:?}");
+    assert_eq!(
+        k.ref_name.as_deref(),
+        Some("ended/alice/20261216T150000Z-gh-fix")
+    );
+    let sha = k.sha.clone().unwrap();
+    assert_eq!(
+        git(&bare, &["show", &format!("{sha}:wip.txt")]),
+        "not committed"
+    );
+    assert_eq!(
+        git(&bare, &["show", &format!("{sha}:fix.txt")]),
+        "fixed, then changed"
+    );
+    assert_eq!(git(&bare, &["log", "-1", "--format=%P", &sha]), fix_tip);
+    assert_eq!(
+        git(&bare, &["show", &format!("{fix_tip}:fix.txt")]),
+        "fixed"
+    );
+    let k = ended::keep(&wd, &inside, &ctx(&fake, "t1", branch), &http());
+    assert_eq!(k.result, "kept", "{k:?}");
+    assert_eq!(
+        k.ref_name.as_deref(),
+        Some("ended/alice/20261216T150000Z-words")
+    );
+    assert_eq!(
+        git(&bare, &["show", &format!("{}:words.md", k.sha.unwrap())]),
+        "draft"
+    );
+    // The clone itself keeps its own branch, as ever.
+    let k = ended::keep(&wd, &repo, &ctx(&fake, "t1", branch), &http());
+    assert!(k.result == "kept", "{k:?}");
+    assert_eq!(k.ref_name.as_deref(), Some(branch));
+
+    // A worktree whose git folder is elsewhere is refused before anything is read.
+    let other = tmp("other-wt");
+    let theirs = clone(&fake, &url, &other, "alice", "t1");
+    let planted = wd.join("planted");
+    git(
+        &theirs,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "planted",
+            planted.to_str().unwrap(),
+        ],
+    );
+    let k = ended::keep(&wd, &planted, &ctx(&fake, "t1", branch), &http());
+    assert_eq!(k.result, "skipped", "{k:?}");
+    assert!(k.notes[0].contains("outside the agent's folder"), "{k:?}");
+    let _ = std::fs::remove_dir_all(&wd);
+    let _ = std::fs::remove_dir_all(&other);
 }

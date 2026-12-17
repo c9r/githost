@@ -133,7 +133,22 @@ interface DoneFacet {
   readonly why: string;
 }
 
+/**
+ * Another issue or pull request named this one (issues-xref.ts): this repository's own (`here`) or
+ * a public one's, by its number and title then, with the sentence that named it; or a private
+ * repository's, whose words stay in it, so only that it was named.
+ */
+type Referenced =
+  | {
+      readonly from: "here" | "public";
+      readonly number: number;
+      readonly title: string;
+      readonly words: string;
+    }
+  | { readonly from: "private" };
+
 type Change =
+  | ({ readonly kind: "referenced" } & Referenced)
   | { readonly kind: "assigned"; readonly on: boolean }
   | { readonly kind: "review_requested"; readonly on: boolean }
   | { readonly kind: "comments"; readonly count: number }
@@ -717,6 +732,7 @@ interface RetiredBody {
 }
 
 export type {
+  Referenced,
   Quiet,
   Subscription,
   MarkBody,

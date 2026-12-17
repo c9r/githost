@@ -13,15 +13,23 @@ import * as DirectoryRead from "@githost/directory/read";
 import { moveRepo, renameRepo } from "@githost/directory/repos";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type * as Engine from "./engine-port.ts";
+import { within } from "./engine-deadline.ts";
 import * as InboxClient from "../inbox/inbox-client.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
 import type * as BeaconPort from "./beacon-port.ts";
 import type * as CrossRefsPort from "./cross-refs-port.ts";
+import type * as ProjectFactsPort from "./project-facts-port.ts";
+import { projectName } from "../projects/projects.ts";
+import type * as Projects from "../projects/projects.ts";
 import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import { engineDomain, engineService } from "@githost/engine/client";
-import type { CodeAction, Granted, GrantScope } from "@githost/engine/contract";
+import type {
+  CodeAction,
+  CodeGranted,
+  GrantScope,
+} from "@githost/engine/contract";
 import * as PlanClient from "@githost/engine/plan-client";
 import type * as JobsPort from "./jobs-port.ts";
 import { mintPacksGrant, mintRepoSeal } from "./mint.ts";
@@ -224,6 +232,13 @@ function tenantPort(env: Env): Tenant.Port {
         { ids: [accountId] },
       );
       return which.owners.includes(accountId);
+    },
+    async issueTypes(tenantId) {
+      const ref = { tenantId };
+      return TenantClient.issueTypes(
+        await tenantAccess(env, ref, "issue-types"),
+        ref,
+      );
     },
   };
 }
@@ -474,11 +489,12 @@ function enginePort(env: Env): Engine.Port {
         new Response(EMPTY_PACK).body,
       );
     },
-    async putPack(granted, key, pack) {
+    async putPack(granted, key, pack, index) {
       await engineService.put(
         { EngineService: env.EngineService },
         { ...granted, key },
         pack,
+        index,
       );
     },
     async putRoots(granted, key, roots, bytes) {
@@ -495,7 +511,10 @@ function enginePort(env: Env): Engine.Port {
       return engineDomain.adopt({ EngineDomain: env.EngineDomain }, req);
     },
     async searchCode(req) {
-      return engineDomain.searchCode({ EngineDomain: env.EngineDomain }, req);
+      return within(
+        "search",
+        engineDomain.searchCode({ EngineDomain: env.EngineDomain }, req),
+      );
     },
     async logRange(granted, key, from, length) {
       return engineService.logRange(
@@ -518,13 +537,16 @@ function enginePort(env: Env): Engine.Port {
       return deleted;
     },
     async code<T>(
-      granted: Granted,
+      granted: CodeGranted,
       action: CodeAction,
       params: Engine.Params,
     ): Promise<Engine.Answer<T>> {
-      const res = await engineDomain.code(
-        { EngineDomain: env.EngineDomain },
-        { ...granted, action, params: { ...params } },
+      const res = await within(
+        action,
+        engineDomain.code(
+          { EngineDomain: env.EngineDomain },
+          { ...granted, action, params: { ...params } },
+        ),
       );
       if (res.kind !== "json")
         throw new HttpError({
@@ -891,11 +913,43 @@ function crossRefsPort(env: Env): CrossRefsPort.Port {
   };
 }
 
+/**
+ * Project items (project-items-ops.ts): a Project's PUT /items/facts on repo's own claim, S(repo,
+ * project-facts). 404, the Project or its item gone, is the end of that membership.
+ */
+function projectFactsPort(env: Env): ProjectFactsPort.Port {
+  return {
+    async tell(projectId, told) {
+      const token = await mintRepoSeal(env.SERVICE_KEYS, {
+        sub: { kind: "service", purpose: "project-facts", anonymous: true },
+        rid: crypto.randomUUID(),
+      });
+      const res = await env.ProjectDomain.getByName(
+        projectName(projectId),
+      ).fetch("https://project/items/facts", {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(told),
+      });
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      return res.json<Projects.FactsAnswer>();
+    },
+  };
+}
+
 /** The ports from env, and the Beacon from `exports` (the Domain's ctx.exports). */
 function portsFromEnv(env: Env, exports?: unknown): Repo.Ports {
   return {
     beacon: beaconPort(exports),
     crossRefs: crossRefsPort(env),
+    projectFacts: projectFactsPort(env),
     webhooks: WebhooksPort.portFromEnv(env),
     forks: forksPort(env),
     tenant: tenantPort(env),

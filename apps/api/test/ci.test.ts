@@ -278,6 +278,30 @@ describe("check suites", () => {
   });
 });
 
+describe("a repository's workflow runs", () => {
+  it("filters by an agent's owner/name login as well as a person's, and finds none for a stranger without asking the Repo", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.method === "GET" && s.path.startsWith("/ci/runs?")
+          ? { status: 200, body: { items: [], total: 0, cursor: null } }
+          : undefined,
+    });
+    const auth = "Bearer " + w.accounts.person.token;
+    const P = "/api/v3/repos/acceptance/pin/actions/runs?actor=";
+    for (const login of ["mona/scout", "Mona", "mona/nobody"]) {
+      const r = await call(w, "GET", P + encodeURIComponent(login), { auth });
+      expect([r.status, r.body]).toEqual([
+        200,
+        { total_count: 0, workflow_runs: [] },
+      ]);
+    }
+    const actors = w.sent
+      .filter((s) => s.to === "repo" && s.path.startsWith("/ci/runs?"))
+      .map((s) => new URLSearchParams(s.path.split("?")[1]).get("actor"));
+    expect(actors).toEqual([String(2 ** 40 + 1025), "101"]);
+  });
+});
+
 describe("a workflow job and its live log", () => {
   it("reads a job in GitHub's shape with ours, and its live log a page at a time", async () => {
     const w = fakeWorld();
@@ -438,7 +462,7 @@ describe("a running job's calls about itself", () => {
       raw: "log\n",
     });
     expect(log.status).toBe(200);
-    expect(log.body).toEqual({ id: 7, log: "stored" });
+    expect(log.body).toMatchObject({ checkId: 7, kind: "job", log: "stored" });
     expect(
       w.sent.map((s) => [s.to, s.method, s.path, s.authorization]),
     ).toEqual([
@@ -518,12 +542,34 @@ describe("a job's log download", () => {
     expect(r.headers.get("content-length")).toBe("6");
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     expect(r.headers.get("cache-control")).toBe("private, no-store");
+    expect(r.headers.get("x-githost-log-complete")).toBe("true");
     expect(await r.text()).toBe("job 7\n");
     const read = w.sent.filter((s) => s.to === "repo-service");
     expect(read.map((s) => [s.method, s.path])).toEqual([
       ["GET", "/ci/" + "501" + "/jobs/7/log"],
     ]);
     expect(read[0]?.authorization).toMatch(/^Bearer /);
+  });
+
+  it("answers a running job with what it has written so far, marked incomplete, linked on", async () => {
+    const w = fakeWorld();
+    const r = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/actions/jobs/9/logs",
+      {
+        auth: "Bearer " + w.accounts.person.token,
+      },
+    );
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(r.headers.get("x-githost-log-complete")).toBe("false");
+    expect(r.headers.get("link")).toBe(
+      "<" +
+        ORIGIN +
+        '/api/v3/repos/acceptance/pin/actions/jobs/9/logs/live?after=3>; rel="next"',
+    );
+    expect(r.body).toBe("one\ntwo\nthree\n");
   });
 
   it("is 404 for a job id that isn't one, or a repository that isn't, before RepoService", async () => {

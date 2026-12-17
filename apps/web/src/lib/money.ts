@@ -22,3 +22,12 @@ export function usdExact(n: number): string {
   const d = whole(100) ? 2 : whole(1000) ? 3 : 4;
   return `$${r.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
 }
+
+/**
+ * Spent or left, in cents rounded down, never up: an agent shown "$0.10 left" has at least that.
+ * (A budget is shown as it was set, with `usdExact`.)
+ */
+export function usdDown(n: number): string {
+  // To the micro-dollar first, so a float a hair under a cent doesn't lose it.
+  return usd(Math.floor(Math.round(n * 1_000_000) / 10_000) / 100);
+}

@@ -561,6 +561,7 @@ dependencies = [
 name = "githost-commit"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "gix-actor",
  "gix-date",
  "gix-hash",

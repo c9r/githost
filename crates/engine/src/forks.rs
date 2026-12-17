@@ -27,7 +27,7 @@ use gix::objs::{Find, FindExt, FindHeader, Kind};
 use gix_pack::data::output::{Count, count::PackLocation};
 use serde_json::{Value, json};
 
-use super::{Cfg, RemoveOnDrop, Res, Using, Written, adopt_local, index_into, marker, new_objects, objects_dir, odb, parse_oids, record, upload, valid_key, valid_repo, write_counts};
+use super::{Cfg, RemoveOnDrop, Res, Using, Written, adopt_local, delete_object, index_into, marker, new_objects, objects_dir, odb, parse_oids, record, upload, valid_key, valid_repo, write_counts};
 use crate::protect::Both;
 use crate::ranged::{self, Live};
 
@@ -112,6 +112,10 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     let (_source, _using) = (Using::new(cfg, &r.source), Using::new(cfg, repo));
     adopt_local(cfg, &r.source, &r.from)?;
     adopt_local(cfg, repo, &r.packs)?;
+    // Copied as stored into the fork's own pack, which it keeps once the base lets go: a cached
+    // pack a fill took by ranges is read through first (main.rs `verify_filled`).
+    crate::verify_filled(cfg, &r.source, &r.from)?;
+    crate::verify_filled(cfg, repo, &r.packs)?;
     let mut packs = ranged::open(cfg, &r.source, &r.from)?;
     packs.extend(ranged::open(cfg, repo, &r.packs)?);
     let gateway = ranged::Gateway(cfg);
@@ -168,8 +172,12 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     let bytes = std::fs::metadata(&path)?.len();
     upload(cfg, &r.key, &path)?;
     let o = index_into(cfg, repo, &mut BufReader::with_capacity(1 << 20, std::fs::File::open(&path)?))?;
-    if let Some(i) = &o.index_path {
-        ranged::store_index(cfg, &r.key, i);
+    // Stored with its index, or not at all (the delete takes both).
+    if let Some(i) = &o.index_path
+        && let Err(e) = ranged::store_index(cfg, &r.key, i)
+    {
+        delete_object(cfg, &r.key);
+        return Err(e);
     }
     record(cfg, repo, &r.key, &o)?;
     let idx = gix_pack::index::File::at(o.index_path.as_ref().ok_or("no index path")?, gix::hash::Kind::Sha1)?;

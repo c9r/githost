@@ -1,16 +1,14 @@
-// The reach line's words and parsing (lib/reach.ts): which mentions read, what each state says, what
-// the button names, and what a submitted form carries.
+// The reach line's words (lib/reach.ts): which mentions read, what each state says, and when the
+// agent reads the comment, which who writes it decides; there's no choice to make.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  buttonWords,
   markWords,
   goalIsHere,
+  mentionIds,
   mentions,
   moreWords,
   nowWords,
-  reachChoices,
-  reachByIds,
   statePieces,
   type ReachHere,
   type ReachRead,
@@ -21,14 +19,13 @@ const read = (over: Partial<ReachRead> = {}): ReachRead => ({
   goal: null,
   owner: "ines",
   funder: "ines",
-  may_now: true,
-  default: "now",
+  may_now: false,
   manage: false,
   ...over,
 });
 const words = (login: string, r: ReachRead, here: ReachHere | null) =>
   login +
-  statePieces(login, r, here)
+  statePieces(login, r, here, "ines")
     .map((p) => p.text)
     .join("");
 const file: ReachHere = {
@@ -70,7 +67,7 @@ void test("the goal is 'this issue' only on its own issue, never on a pull reque
   assert.equal(goalIsHere(g, file), true);
   assert.equal(
     words("builder-7", read({ goal: g }), file),
-    "builder-7 is working on this issue.",
+    "builder-7 is working on this issue. It reads this at its next pause.",
   );
   const six = {
     repo: "acme/atlas",
@@ -80,67 +77,60 @@ void test("the goal is 'this issue' only on its own issue, never on a pull reque
   assert.equal(goalIsHere(six, { ...pull, number: 6 }), false);
   assert.equal(
     words("builder-7", read({ goal: six }), pull),
-    "builder-7 is working on Queries with diacritics return 404 atlas#6.",
+    "builder-7 is working on Queries with diacritics return 404 atlas#6. It reads this at its next pause.",
   );
-  assert.equal(words("builder-7", read(), pull), "builder-7 is working.");
+  assert.equal(
+    words("builder-7", read(), pull),
+    "builder-7 is working. It reads this at its next pause.",
+  );
 });
 
 void test("without the role: the state and when it reads it", () => {
   assert.equal(
-    words("builder-7", read({ may_now: false, default: "send" }), null),
-    "builder-7 is working. It reads this at its next pause.",
+    words("scout", read({ state: "asleep" }), null),
+    "scout is asleep. It reads this when it next wakes.",
+  );
+});
+
+void test("with the role: the mention asks it to look now, and says what that does", () => {
+  assert.equal(
+    words("builder-7", read({ may_now: true }), null),
+    "builder-7 is working. It reads this after the step it's on.",
   );
   assert.equal(
-    words(
-      "scout",
-      read({ state: "asleep", may_now: false, default: "send" }),
-      null,
-    ),
-    "scout is asleep. It reads this when it next wakes.",
+    words("scout", read({ state: "asleep", may_now: true }), null),
+    "scout is asleep. It starts on its runner and reads this first.",
+  );
+  // Stopped or out of budget, a mention can't reach it now, whoever writes it.
+  assert.equal(
+    words("planner", read({ state: "stopped", may_now: true }), null),
+    "planner is stopped. It reads this when ines starts it again.",
   );
 });
 
 void test("stopped and out of budget: Start it… and Fund it… only for its person or chain", () => {
   assert.equal(
-    words(
-      "planner",
-      read({ state: "stopped", may_now: false, manage: true }),
-      null,
-    ),
+    words("planner", read({ state: "stopped", manage: true }), null),
     "planner is stopped. It reads this when ines starts it again. Start it…",
   );
   assert.equal(
-    words("planner", read({ state: "stopped", may_now: false }), null),
+    words("planner", read({ state: "stopped" }), null),
     "planner is stopped. It reads this when ines starts it again.",
   );
   assert.equal(
-    words(
-      "ledger-bot",
-      read({ state: "exhausted", funder: "pat", may_now: false }),
-      null,
-    ),
+    words("ledger-bot", read({ state: "exhausted", funder: "pat" }), null),
     "ledger-bot is out of budget. It reads this once pat funds it.",
   );
 });
 
-void test("elsewhere is working, its goal unnamed: the same box, the same button", () => {
+void test("elsewhere is working, its goal unnamed: a mention reaches it as it would here", () => {
+  assert.equal(
+    words("builder-7", read({ state: "elsewhere", may_now: true }), file),
+    "builder-7 is working elsewhere. It reads this after the step it's on.",
+  );
   assert.equal(
     words("builder-7", read({ state: "elsewhere" }), file),
-    "builder-7 is working elsewhere.",
-  );
-  assert.equal(
-    words(
-      "builder-7",
-      read({ state: "elsewhere", may_now: false, default: "send" }),
-      file,
-    ),
     "builder-7 is working elsewhere. It reads this at its next pause.",
-  );
-  assert.equal(
-    buttonWords("Comment", [
-      { login: "builder-7", state: "elsewhere", choice: "now" },
-    ]),
-    "Comment and interrupt builder-7",
   );
 });
 
@@ -163,7 +153,7 @@ void test("a goal in the same repository is 'this issue' whether named bare or i
 void test("a wake says whose budget it spends", () => {
   assert.equal(
     nowWords({ state: "asleep", funder: "rhea" }, "ines"),
-    "Waking it spends the budget rhea gave it.",
+    "It wakes, on the budget rhea gave it, and reads this first.",
   );
   assert.equal(
     nowWords({ state: "asleep", funder: "ines" }, "ines"),
@@ -175,47 +165,11 @@ void test("a wake says whose budget it spends", () => {
   );
 });
 
-void test("the button names the act", () => {
-  assert.equal(buttonWords("Comment", []), "Comment");
-  assert.equal(
-    buttonWords("Comment", [
-      { login: "scout", state: "asleep", choice: "send" },
-    ]),
-    "Comment",
-  );
-  assert.equal(
-    buttonWords("Comment", [
-      { login: "builder-7", state: "working", choice: "now" },
-    ]),
-    "Comment and interrupt builder-7",
-  );
-  assert.equal(
-    buttonWords("Comment", [
-      { login: "scout", state: "asleep", choice: "now" },
-    ]),
-    "Comment and wake scout",
-  );
-  assert.equal(
-    buttonWords("Comment", [
-      { login: "builder-7", state: "working", choice: "now" },
-      { login: "scout", state: "asleep", choice: "now" },
-    ]),
-    "Comment and reach 2 agents now",
-  );
+void test("past the rows, a count", () => {
   assert.equal(
     moreWords(1),
     "…and 1 more agent, who reads it at their next pause.",
   );
-});
-
-void test("a submitted form: a ticked box wins over its hidden send; nothing else counts", () => {
-  const f = new FormData();
-  f.append("body", "hi");
-  f.append("reach[builder-7]", "send");
-  f.append("reach[builder-7]", "now");
-  f.append("reach[Scout]", "send");
-  f.append("reach[x]", "loud");
-  assert.deepEqual(reachChoices(f), { "builder-7": "now", scout: "send" });
 });
 
 void test("the mark: what its author did, the same words for a working or an asleep agent", () => {
@@ -235,7 +189,7 @@ void test("an untitled goal: its reference, or its file's name, is the link", ()
   };
   assert.equal(
     words("builder-7", read({ goal: untitled }), pull),
-    "builder-7 is working on duplicates.",
+    "builder-7 is working on duplicates. It reads this at its next pause.",
   );
   assert.equal(
     words(
@@ -243,23 +197,19 @@ void test("an untitled goal: its reference, or its file's name, is the link", ()
       read({ goal: { repo: "acme/atlas", number: 6, title: null } }),
       pull,
     ),
-    "builder-7 is working on atlas#6.",
+    "builder-7 is working on atlas#6. It reads this at its next pause.",
   );
 });
 
-void test("reachByIds: the mentions and the reach line's choices as the account ids repo's comment write takes", () => {
+void test("mentionIds: the mentions as the account ids repo's comment write takes, once each", () => {
   const found = new Map([
     ["Builder-7", 41],
     ["scout", 42],
     ["ines", 7],
   ]);
   assert.deepEqual(
-    reachByIds(
-      ["builder-7", "scout", "ines", "nobody", "Scout"],
-      { "builder-7": "now", scout: "send", ghost: "now" },
-      found,
-    ),
-    { mentions: [41, 42, 7], reach: { "41": "now", "42": "send" } },
+    mentionIds(["builder-7", "scout", "ines", "nobody", "Scout"], found),
+    [41, 42, 7],
   );
-  assert.deepEqual(reachByIds([], {}, new Map()), { mentions: [], reach: {} });
+  assert.deepEqual(mentionIds([], new Map()), []);
 });

@@ -96,16 +96,6 @@ interface Branch {
   readonly last: RecordCommit;
 }
 
-/** A line under a "For you" heading in a status or plan file. */
-interface ForYou {
-  readonly path: string;
-  readonly branch: string;
-  readonly project: string | null;
-  readonly line: number;
-  readonly text: string;
-  readonly last: RecordCommit | null;
-}
-
 /**
  * `.githost/config` as the pass read it: the status and plan file names, the projects' include and
  * exclude patterns, the project branch pattern (null: off) and the issue and decision folders.
@@ -145,7 +135,6 @@ interface Stored {
   readonly branches: readonly Branch[];
   readonly branchesTotal: number;
   readonly activity: readonly Activity[];
-  readonly forYou: readonly ForYou[];
 }
 
 /** GET /record/guide?role=: a role's guide, read at `commit` from `files`, in order. */
@@ -212,10 +201,10 @@ interface Decisions {
 
 /**
  * The viewer's open issues: `assignees:` names their login (case aside, an "@" allowed) and
- * `state:` isn't the closed value. Newest first, at most ASSIGNED; `forYouMore` past them.
+ * `state:` isn't the closed value. Newest first, at most ASSIGNED; `assignedMore` past them.
  */
 /** An issue file the viewer is assigned, with where its project's schema puts it. */
-interface ForYouIssue extends RecordFile {
+interface AssignedIssue extends RecordFile {
   /** Its state value (its board column); null without one. */
   readonly column: string | null;
   /** Its due date (YYYY-MM-DD, the schema's due key); null without one. */
@@ -229,8 +218,8 @@ interface ForYouIssue extends RecordFile {
 }
 
 interface Issues {
-  readonly forYou: readonly ForYouIssue[];
-  readonly forYouMore: boolean;
+  readonly assigned: readonly AssignedIssue[];
+  readonly assignedMore: boolean;
 }
 
 /** A project on a page: with how many projects are below it, at any depth. */
@@ -673,8 +662,6 @@ interface NewComment {
   readonly body: string;
   /** The accounts its text mentions, in order, as the caller resolved them. */
   readonly mentions: readonly Repo.AccountId[];
-  /** How mentioned agents hear it, as asked: judged by the write (issues-reach.ts). */
-  readonly reach: Issues.ReachChoices;
 }
 
 /** PATCH /record/file: front-matter keys set (a value) or removed (null), and the body after the title. */
@@ -1004,7 +991,7 @@ export type {
   ValueType,
   KeyCounts,
   ValueCounts,
-  ForYouIssue,
+  AssignedIssue,
   IssueKeys,
   Decided,
   ParentRef,
@@ -1022,7 +1009,6 @@ export type {
   Project,
   ProjectBranch,
   Branch,
-  ForYou,
   Config,
   Stored,
   Transcripts,

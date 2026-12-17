@@ -8,9 +8,11 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { excerptIn } from "../../events/excerpt.ts";
 import { mintRepoSeal } from "../../repo/mint.ts";
+import * as AuditActs from "../audit-acts.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as MadeOps from "../reach/made-ops.ts";
 import * as MadeRepos from "../reach/made-repos.ts";
+import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import type * as Feed from "../feed/feed.ts";
 import type * as Ingest from "../ingest/ingest.ts";
@@ -77,6 +79,39 @@ function standingChanged(
   ViewsSql.append(context.sql, home, item);
   scheduleDelivery(context, home, now, 0);
   return home;
+}
+
+/**
+ * An agent homed here retired: each organization it's a member of is told, in the caller's
+ * transaction, so none of them lists it any more. Only its home hears of a retirement itself.
+ */
+function retired(
+  context: Tenant.Context,
+  accountId: number,
+  now: number,
+): void {
+  for (const org of ViewsSql.selectMemberSources(context.sql, accountId)) {
+    ViewsSql.append(context.sql, org, { kind: "retired", accountId });
+    scheduleDelivery(context, org, now, 0);
+  }
+}
+
+/** A member agent's home says it retired: it leaves the members and teams here. */
+function leftByRetiring(
+  context: Tenant.Context,
+  accountId: number,
+  from: number,
+): void {
+  if (!isAgentId(accountId) || homeOf(context, accountId) !== from) return;
+  const now = Date.now();
+  // As its home's own leaving is (ingest's account/retired): in an act, which reach's triggers ask of
+  // every write to members.
+  const left = AuditActs.following(context, now, "agent-retired", () =>
+    ReachSql.removeMember(context.sql, accountId),
+  );
+  if (left === undefined) return;
+  ReachAskersOps.changed(context);
+  standingChanged(context, accountId, now);
 }
 
 /**
@@ -293,6 +328,7 @@ function parseItem(v: unknown): Views.Item | null {
   if (!isInt(accountId)) return null;
   switch (kind) {
     case "unsource":
+    case "retired":
       return { kind, accountId };
     case "source": {
       const role: unknown = Reflect.get(v, "role");
@@ -487,6 +523,21 @@ async function deliver(
   return acked < cursor.lastSeq ? "more" : "done";
 }
 
+/**
+ * What `accountId`'s home hasn't acked, delivered within the request that changed it, so its next
+ * read there sees the change (an invitation made, answered or withdrawn): one call. The delivery
+ * queued with the change still runs and finds nothing left; one that fails here is left to it. Safe
+ * beside it: the home applies each item once, and the ack only moves forward.
+ */
+async function deliverNow(
+  context: Tenant.Context,
+  accountId: number,
+): Promise<void> {
+  const home = homeOf(context, accountId);
+  if (home === null || home === context.entity.tenantId) return;
+  await deliver(context, home);
+}
+
 /** Queue `home`'s delivery for `dueAt`, unless one is queued for no later (due_at is the mark). */
 function scheduleDelivery(
   context: Tenant.Context,
@@ -553,6 +604,9 @@ function receive(
           // No reach there at all: no grant there either.
           ViewsSql.removeGrantsFrom(sql, item.accountId, body.from);
           break;
+        case "retired":
+          leftByRetiring(context, item.accountId, body.from);
+          break;
         case "invited":
           ViewsSql.putReceived(sql, item.accountId, body.from, item.invitation);
           break;
@@ -617,11 +671,12 @@ const RECEIVED_PAGE = 100;
 
 /**
  * `GET /views/invitations`: the account's unexpired received invitations, oldest first, a page of
- * at most RECEIVED_PAGE after `cursor` (`<createdAt>.<tenantId>.<inviteId>`).
+ * at most RECEIVED_PAGE after `cursor` (`<createdAt>.<tenantId>.<inviteId>`). Null: every account's
+ * this home holds (a person's home holds only theirs and their agents').
  */
 function received(
   context: Tenant.Context,
-  accountId: number,
+  accountId: number | null,
   cursor: string | null,
   now: number,
 ): Views.ReceivedAnswer {
@@ -913,6 +968,7 @@ export {
   activity,
   agentRepos,
   deliver,
+  deliverNow,
   deliverQueued,
   grantChanged,
   invited,
@@ -922,6 +978,7 @@ export {
   repoGone,
   requireAgentReader,
   sources,
+  retired,
   standingChanged,
   uninvited,
   visibilityChanged,

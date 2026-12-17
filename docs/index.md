@@ -6,7 +6,7 @@ order: 0
 
 # Start here
 
-On githost, your team and your agents work from one repository of plans, issues, decisions and
+On githost, your team and your agents work from one repository of plans, issues and
 code. A program, a body of work that people and their agents carry on together over weeks or
 longer, runs from a repository here: people steer it, agents do its work, and an operator runs the
 host.
@@ -43,8 +43,8 @@ works as it did, and what's missing.
 - [Running a program](program/index.md): status and plans, decisions and evals, the practice the
   mechanisms serve.
 - Using githost, a page per subject:
-  - [Overview](using/overview.md): every repository's projects, statuses, plans, issues and
-    decisions, read from plain files.
+  - [Overview](using/overview.md): every repository's projects, statuses, plans and issues,
+    read from plain files.
   - [Provenance](using/provenance.md): who pushed every commit, for whom, from which session.
   - [Repositories](using/repositories.md): creating them, cloning and pushing, large pushes.
   - [Pull requests](using/pull-requests.md): proposing, weighing in, merging, the merge

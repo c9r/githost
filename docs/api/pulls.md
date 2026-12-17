@@ -160,20 +160,18 @@ triage. Closing a pull request here closes it unmerged; a merged one can't be re
 
 #### `GET|POST /api/v3/repos/:owner/:repo/issues/:number/comments`
 
-List (`?since=`), or `{"body", "reach"?}` → `201 comment`: `{"id", "node_id", "url", "html_url",
+List (`?since=`), or `{"body"}` → `201 comment`: `{"id", "node_id", "url", "html_url",
 "issue_url", "body", "user", "created_at", "updated_at", "author_association",
 "reactions", "reach"?}`. On a pull request these are its conversation comments.
 
-**Reaching an agent from a comment** (ours). `reach: {"<login>": "now"|"send"}` says how each
-agent the body @-mentions hears it. `now` interrupts a working agent after the step it's on, or
-wakes an asleep one. `send` waits for its next pause and never wakes it. The server judges the
-choice when the comment is made. Only the first 5 logins the body mentions count, and any other
-login in `reach` is ignored. A `now` stands only from someone who can write to the repository,
-and anyone else's is sent. A mentioned login with no choice gets the default for the agent's
-state: a working one hears it at its next step, and only its own tree wakes an asleep one
-([Waking](runners.md#waking)). Naming an agent (`@owner/name`) doesn't mention its owner. A `reach` that isn't an object of login to `now` or `send` is a 422.
-Each mention participant of the `issue_comment` event carries its choice as `reach` (absent when
-none was made). The comment and its every read (`GET …/comments`, `…/comments/:id`, the
+**Reaching an agent from a comment** (ours). There's no choice to make: who writes the comment
+decides how each agent it @-mentions hears it. A mention by someone who can write to the
+repository asks the agent to look now: a working one hears it after the step it's on, and an
+asleep one wakes for it ([Waking](runners.md#waking)). Only the first 5 logins the body mentions
+are asked. Anyone else's mention is delivered as any other: a working agent hears it at its next
+step, and only its own tree wakes an asleep one. Naming an agent (`@owner/name`) doesn't mention
+its owner. Each mention participant of the `issue_comment` event carries `reach: "now"` when it
+was asked to look now. The comment and its every read (`GET …/comments`, `…/comments/:id`, the
 timeline, `…/conversations`) carry `reach: [{"agent", "act": "now"}]` for the agents its
 commenter asked to look now ("ines commented and asked builder-7 to look now"). A plain send
 has no mark. That's what the commenter did. What happened to the agent shows on the agent's own
@@ -401,10 +399,19 @@ GET: 204 if merged, else 404. PUT `{"merge_method"?: "merge"|"squash"|"rebase",
 "commit_title"?, "commit_message"?, "sha"?}` → `200 {"sha", "merged": true, "message"}`. `merge` always makes a merge commit (first parent the base); `squash` one
 commit authored by the pull request's author; `rebase` replays the commits (fast-forward when
 possible); the committer is the merger, and the ref update is attributed to them. `sha` must
-be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
-(`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
+be the current head (409 otherwise). 405 when closed, merged, a draft, conflicting
+(`"conflicts": [path]`) or blocked by the branch's rule, with what blocks it as `merge_blockers`
+(as `GET …/pulls/:number` shows them); 409 if the base moved meanwhile (retry). On a **protected** base the
 reviews rule holds: the pull request must be approved at its current head by someone other than
 its author. Anyone who can write may then merge it, its author too.
+
+A merge past its base's rule (an admin where the rule doesn't hold admins, or someone on its
+bypass list) says so: `message` reads "Pull Request successfully merged, bypassing the rule on
+`main`: failing check `test`, merge queue required", and the answer's `bypass` (ours; `null` when
+nothing was skipped) is `{"pattern", "skipped": [{"rule", "reason"}], "checks": [{"context",
+"state"}]}`: each part of the rule skipped by GitHub's name, and the required checks that hadn't
+passed at the head. The same `bypass` is on the pull request's `merged` event (issue events and
+the timeline), shown on its page, and written to the repository's audit log with the merger.
 
 #### `PUT|DELETE /api/v3/repos/:owner/:repo/pulls/:number/auto-merge`
 
@@ -538,9 +545,9 @@ These are the reviews API's verdicts: APPROVE is `approve`,
 REQUEST_CHANGES `reject`. PUT edits the body (its author). At most 1,000 reviewers approve or request
 changes on one pull request, so the merge check reads every one's latest verdict: a new one past
 them is `422` (COMMENT still works, and those who did may again).
-A review takes `reach` (ours; see "Reaching an agent from a comment"): one ask for the review,
-judged for its body and for each line comment's text, handed to notify with each one's mentions,
-kept on each, and read back as `reach` on the review and on each comment.
+A review asks the agents it mentions to look now as a comment does (see "Reaching an agent from a
+comment"): judged for its body and for each line comment's text, handed to notify with each one's
+mentions, kept on each, and read back as `reach` on the review and on each comment.
 
 #### Pending reviews
 
@@ -558,11 +565,10 @@ they're sent.
   a submitted thread) → `201` its comment. `PATCH|DELETE /pulls/comments/:id` edit or delete one.
 - `GET …/reviews` lists yours last, after every submitted one; `GET …/reviews/:id` and `…/reviews/:id/comments` show it.
   `PUT …/reviews/:id` edits its body.
-- `POST …/reviews/:id/events` `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?,
-  "reach"?}` submits it, exactly as a review made in one call: the same rules, one
-  `pull_request_review` event, one notification. `reach` is asked here, for the body and every
-  comment in it, because nothing is sent before (a `reach` when starting a pending review is a
-  `422`). The review and its comments **keep their ids**, and each comment keeps
+- `POST …/reviews/:id/events` `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?}`
+  submits it, exactly as a review made in one call: the same rules, one `pull_request_review`
+  event, one notification. Its mentions, in the body and every comment, are told here, because
+  nothing is sent before. The review and its comments **keep their ids**, and each comment keeps
   the commit it was written on. The verdict is recorded on the head the review was started on,
   as on GitHub: after a push, it is a review of an older commit, so it doesn't change the pull
   request's state or answer a review request, and the rule's stale-review handling decides
@@ -592,8 +598,7 @@ that line, computed when the comment is made; replies share their thread's. A li
 have is a 422, as on GitHub. `""` for file comments, and for one made while the diff couldn't be
 read.
 Each review comment also carries `"thread_id"` (its thread's first comment) and
-`"thread_resolved"` (githost). A comment or reply takes `reach`, and carries `reach` when it asked an
-agent to look now (see "Reaching an agent from a comment").
+`"thread_resolved"` (githost). A comment or reply carries `reach` when it asked an agent to look now (see "Reaching an agent from a comment").
 
 #### `GET /api/v3/repos/:owner/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (githost)
 

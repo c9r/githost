@@ -36,6 +36,7 @@ import {
 } from "../rest/rest-ops.ts";
 import { GqlFail, GraphqlData } from "./graphql-data.ts";
 import { planOf } from "./graphql-plan.ts";
+import { ProjectData } from "./graphql-projects.ts";
 import { rootValue, type GraphqlContext } from "./graphql-resolvers.ts";
 import { schema } from "./graphql-schema.ts";
 
@@ -228,6 +229,15 @@ async function postGraphql(call: RestCall): Promise<Response> {
     data,
     plan,
     createRepo: creatorOf(call, seal, principal, caller.rid, caller.now),
+    // A CI job's token reaches its own repository alone: its Projects reads are a stranger's.
+    projects: new ProjectData(
+      {
+        ProjectDomain: call.env.ProjectDomain,
+        token: job === undefined ? seal : undefined,
+      },
+      deps,
+      principal?.id,
+    ),
   };
   const single: DocumentNode = {
     ...doc,

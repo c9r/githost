@@ -63,6 +63,12 @@ export interface ContainerResource {
   readonly buildContext: string;
   /** A registry reference by digest; absent, the image is built from `dockerfile`. */
   readonly image?: string | undefined;
+  /**
+   * Its Container's stdout and stderr go to Workers Logs. Only for an image whose output never holds
+   * a secret: the engine's does not (lines of repository names, counts and timings), while an
+   * agent's session or a CI job prints whatever it runs.
+   */
+  readonly logs?: true | undefined;
 }
 
 export interface RateLimitResource {

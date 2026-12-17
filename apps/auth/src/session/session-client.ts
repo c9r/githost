@@ -2,6 +2,7 @@
 // One function per route in routes.ts, each one subrequest. The caller passes the credential the
 // route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
 
+import type { Response as WorkersResponse } from "@cloudflare/workers-types";
 import type * as Inbound from "@githost/lib/inbound";
 import * as Client from "../client.ts";
 import { query, segment } from "../client.ts";
@@ -32,8 +33,11 @@ async function stopSession(
 async function stopAgent(
   access: Client.AccountAccess,
   ref: Account.Ref,
+  body: { readonly why: string | null },
 ): Promise<Session.Stopped> {
-  const response = await Client.callAccount(access, ref, "PUT", "/stop", null);
+  const response = await Client.callAccount(access, ref, "PUT", "/stop", {
+    json: body,
+  });
   return response.json<Session.Stopped>();
 }
 
@@ -200,6 +204,17 @@ async function sessionMoved(
   });
 }
 
+/** `POST /session/disk`: the agent's container's disk dropped past a mark (auth `runner-queue/moved`). */
+async function runnerDisk(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Inbound.RunnerDiskMessage,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/session/disk", {
+    json: body,
+  });
+}
+
 /** `POST /session/mod`: a repository's mod asked to start the agent (auth `mod-start`). */
 async function startByMod(
   access: Client.AccountAccess,
@@ -286,6 +301,22 @@ async function claudeUsed(
   });
 }
 
+/** `GET /usage/goals`: the agent's spend by goal, the top `limit` and the rest summed. */
+async function getUsageGoals(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: { readonly limit: number | null },
+): Promise<Session.Goals> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/usage/goals" + query(q),
+    null,
+  );
+  return response.json<Session.Goals>();
+}
+
 /** `GET /usage/days`: what the agent used and spent by day. */
 async function getUsageDays(
   access: Client.AccountAccess,
@@ -342,6 +373,57 @@ async function checkTranscript(
   return response.json<Session.TranscriptCheck>();
 }
 
+/**
+ * `GET /transcripts/:session/whole`: the session's whole transcript, its body a stream of the one R2
+ * object (program#390), or how far it's assembled while it isn't yet.
+ */
+async function getWholeTranscript(
+  access: Client.AccountStreamAccess,
+  ref: Account.Ref,
+  session: string,
+  /** A download link's key (POST …/whole/link), the authority in place of the caller. */
+  key?: string,
+): Promise<
+  | {
+      readonly ready: true;
+      readonly response: WorkersResponse;
+    }
+  | Extract<Session.TranscriptWholeState, { readonly ready: false }>
+> {
+  const response = await Client.callAccountStream(
+    access,
+    ref,
+    "/transcripts/" +
+      segment(session) +
+      "/whole" +
+      (key === undefined ? "" : query({ key })),
+  );
+  if (response.status === 202)
+    return await response.json<
+      Extract<Session.TranscriptWholeState, { readonly ready: false }>
+    >();
+  return { ready: true, response };
+}
+
+/**
+ * `POST /transcripts/:session/whole/link`: a key that opens the session's whole transcript, for a
+ * while, to whoever holds it (program#390).
+ */
+async function linkWholeTranscript(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  session: string,
+): Promise<Session.TranscriptWholeLink> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/transcripts/" + segment(session) + "/whole/link",
+    null,
+  );
+  return response.json<Session.TranscriptWholeLink>();
+}
+
 /** `POST /transcripts/:session`: append a transcript part, its bytes the body (its runner). */
 async function appendTranscript(
   access: Client.AccountStreamAccess,
@@ -361,6 +443,8 @@ async function appendTranscript(
 }
 
 export {
+  getWholeTranscript,
+  linkWholeTranscript,
   getSessionById,
   startSession,
   liftStop,
@@ -375,6 +459,7 @@ export {
   listSessions,
   getSessionToken,
   getEnds,
+  runnerDisk,
   sessionMoved,
   startByMod,
   wakeCheck,
@@ -382,6 +467,7 @@ export {
   putSessionListed,
   reportUsage,
   claudeUsed,
+  getUsageGoals,
   getUsageDays,
   getTranscript,
   checkTranscript,

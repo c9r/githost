@@ -30,7 +30,7 @@ import * as Web from "../apps/web/src/routes.ts";
 import { hiddenRoutes } from "../packages/lib/src/route-table.ts";
 import { readInstance, type Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
-import { mcpOriginOf } from "./worker-config.ts";
+import { mcpOriginOf, OWN_HOSTS, ownHostsOf } from "./worker-config.ts";
 import { cfBuild } from "./cf-build.ts";
 import {
   directoryImportProblems,
@@ -54,6 +54,7 @@ import {
   WORKERS,
   edgesIn,
   serviceBinding,
+  COMMIT_VAR,
   VERSION_BINDING,
   type Mode,
   type Role,
@@ -108,11 +109,19 @@ function isBuilt(v: unknown): v is RawBuilt {
   );
 }
 
+/** The commit an instance's build is given, as a deploy gives it (scripts/selfhost/cf.ts deployArgs). */
+const TEST_COMMIT = "0123456789ab";
+
 /** Builds `spec`'s package in `mode` (with GITHOST_INSTANCE when given) and reads its config. */
 function build(spec: WorkerSpec, mode: Mode, instance?: string): Built {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  if (instance !== undefined) env.GITHOST_INSTANCE = instance;
-  else delete env.GITHOST_INSTANCE;
+  if (instance !== undefined) {
+    env.GITHOST_INSTANCE = instance;
+    env[COMMIT_VAR] = TEST_COMMIT;
+  } else {
+    delete env.GITHOST_INSTANCE;
+    delete env[COMMIT_VAR];
+  }
   const dir = join(ROOT, spec.dir);
   cfBuild(spec.role, dir, mode, env);
   const parsed: unknown = JSON.parse(
@@ -282,6 +291,11 @@ for (const c of CASES) {
         deepStrictEqual(edgesOf(self, b, roleOf), want);
         for (const e of edgesIn(spec, c.mode))
           strictEqual(b.env[serviceBinding(e.to)]?.type, "worker");
+        // The deploy's commit, as a var a secret's change keeps (config/workers.ts COMMIT_VAR).
+        strictEqual(
+          b.env[COMMIT_VAR]?.value,
+          c.mode === "production" ? TEST_COMMIT : undefined,
+        );
         deepStrictEqual(
           Object.keys(b.exports).sort(),
           [...spec.defines, ...(spec.cached ?? [])].sort(),
@@ -626,6 +640,37 @@ void it("MCP_ORIGIN is the instance's own host, and an instance can't set it for
     /comes from the instance's host/,
   );
   throws(() => mcpOriginOf("mcp", undefined), /has none/);
+});
+
+void it("OWN_HOSTS, which keys never go to, names every host the instance answers on, and only config sets it", () => {
+  const base = readInstance({ GITHOST_INSTANCE: instanceFile() });
+  ok(base !== undefined);
+  // KeysDomain is repo's: it reads the set.
+  ok(OWN_HOSTS in RESOURCES.repo("production").vars);
+  const own = new Set(ownHostsOf("repo", base).split(","));
+  ok(own.has(base.host), base.host);
+  for (const w of WORKERS) {
+    const host = base.workers?.[w.role]?.host;
+    if (host !== undefined) ok(own.has(host), `${w.role}'s host ${host}`);
+    if (w.www === true)
+      ok(own.has("www." + (host ?? base.host)), `${w.role}'s www`);
+  }
+  // A sibling under its domain is another instance, not this one (#378).
+  ok(!own.has("try." + base.host));
+  const repo = base.workers?.repo;
+  ok(repo !== undefined);
+  throws(
+    () =>
+      ownHostsOf("repo", {
+        ...base,
+        workers: {
+          ...base.workers,
+          repo: { ...repo, vars: { OWN_HOSTS: "" } },
+        },
+      }),
+    /comes from the instance's hosts/,
+  );
+  throws(() => ownHostsOf("repo", undefined), /has none/);
 });
 
 void it("no route is hidden by an earlier one of the same shape", () => {

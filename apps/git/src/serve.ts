@@ -135,25 +135,50 @@ function text(status: number, body: string): Response {
 const RATE_RETRY_S = 60;
 
 /** Seconds git is told to wait on a 503 that names none. */
-const UNAVAILABLE_RETRY_S = 5;
+export const UNAVAILABLE_RETRY_S = 5;
+
+/** A Durable Object error the runtime marks as worth retrying: an overloaded or resetting object. */
+function retryableObjectError(e: Error): boolean {
+  return (
+    ("overloaded" in e && e.overloaded === true) ||
+    ("retryable" in e && e.retryable === true)
+  );
+}
+
+/** git's 503: try again in `wait` seconds, with words git prints. */
+function unavailable(message: string, wait: number): Response {
+  return new Response(`${message}\n`, {
+    status: 503,
+    headers: {
+      "retry-after": String(wait),
+      "content-type": "text/plain; charset=utf-8",
+      ...NO_CACHE,
+    },
+  });
+}
+
+const BUSY =
+  "githost is busy with this repository just now. Try again shortly.";
 
 /**
  * What git answers for an error a call threw. A refusal keeps its status and says why, so git
  * prints the reason rather than "500": a 4xx from auth or repo (403 agent-stopped, say) as given,
- * 429 with its Retry-After, and 401 as git's challenge with auth's words. A 503 (a seal a Worker
- * can't open while a deploy changes over) stays a 503 with Retry-After, so the client can try again
- * once it's over. Anything else is a 500.
+ * 429 with its Retry-After, and 401 as git's challenge with auth's words. A repository that is busy
+ * rather than broken is a 503 with Retry-After, so the client can try again: a 503 (a seal a Worker
+ * can't open while a deploy changes over, or lib's domain-fetch finding an object overloaded), a
+ * 502 or 504 (a hop that failed or timed out), or a Durable Object error the runtime marks
+ * overloaded or retryable. Anything else is a 500.
  */
 export function failedResponse(e: unknown): Response {
-  if (!(e instanceof HttpError)) return text(500, "internal error");
+  if (!(e instanceof Error)) return text(500, "internal error");
+  if (!(e instanceof HttpError))
+    return retryableObjectError(e)
+      ? unavailable(BUSY, UNAVAILABLE_RETRY_S)
+      : text(500, "internal error");
   if (e.status === 503)
-    return new Response(`${e.message}\n`, {
-      status: 503,
-      headers: {
-        "retry-after": String(e.retryAfter ?? UNAVAILABLE_RETRY_S),
-        ...NO_CACHE,
-      },
-    });
+    return unavailable(e.message, e.retryAfter ?? UNAVAILABLE_RETRY_S);
+  if (e.status === 502 || e.status === 504)
+    return unavailable(BUSY, e.retryAfter ?? UNAVAILABLE_RETRY_S);
   if (e.status === 401) return challenge(e.message);
   if (e.status === 429) return tooMany(e.retryAfter ?? RATE_RETRY_S, e.message);
   if (e.status >= 400 && e.status < 500) return text(e.status, e.message);
@@ -357,8 +382,19 @@ export async function serveGit(
     await req.body?.cancel();
     return challenge();
   }
-  const caller = await identify(req, deps, rid, route.rest === "info/refs");
+  let caller;
+  try {
+    caller = await identify(req, deps, rid, route.rest === "info/refs");
+  } catch (e) {
+    // A push refused at the charge (an agent stopped, say): told in its report, as below.
+    const failed = failedResponse(e);
+    if (route.rest !== "git-receive-pack" || failed.status === 401) throw e;
+    if (failed.status >= 500) console.error(`git: a push failed (${rid}):`, e);
+    return await refusedPushBefore(req, deps.slices, route.repo, failed);
+  }
   if (caller instanceof Response) {
+    if (route.rest === "git-receive-pack" && caller.status !== 401)
+      return await refusedPushBefore(req, deps.slices, route.repo, caller);
     await req.body?.cancel();
     return caller;
   }
@@ -516,7 +552,10 @@ export async function serveGit(
     );
   } catch (e) {
     if (counted.over()) return await pushTooLarge(counted, push);
-    throw e;
+    const failed = failedResponse(e);
+    if (failed.status === 401) throw e;
+    console.error(`git: a push failed (${rid}):`, e);
+    return await toldInReport(failed, counted, push);
   }
   // An answer that came before the pack was read (over the plan's storage, a refused session) waits
   // for the rest of it: git reads nothing until it has sent the whole request, so a reply sent
@@ -528,7 +567,12 @@ export async function serveGit(
   )
     await replay.drain();
   if (counted.over()) return await pushTooLarge(counted, push);
-  if (isRefusedLine(answer)) return refusedResponse(answer, caller);
+  if (isRefusedLine(answer)) {
+    const refused = refusedResponse(answer, caller);
+    return refused.status === 401
+      ? refused
+      : await toldInReport(refused, counted, push);
+  }
   return result(
     service,
     renderReceive(answer.rest, {
@@ -862,13 +906,84 @@ async function pushTooLarge(
   );
 }
 
+/**
+ * The most of a push read to tell its pusher, in the report, why it was refused for something other
+ * than its size (a limit, a refusal, a failure): past it, git gets the bare status. Bounded well
+ * below MAX_DRAIN, so a refused caller can't keep the Worker reading.
+ */
+const MAX_REFUSAL_DRAIN = 16 * 1024 * 1024;
+
+/**
+ * A push refused before its request was read (`res`: the limit's 429, say): its command list read,
+ * so the refusal can be told in its report (toldInReport). A request that doesn't read as a push
+ * gets `res` as it was.
+ */
+async function refusedPushBefore(
+  req: Request,
+  slices: Slicer,
+  repo: RepoName,
+  res: Response,
+): Promise<Response> {
+  const counted = countedBody(req, slices);
+  let push: ReceiveCall;
+  try {
+    push = await readReceive(repo, new Framed(counted.body));
+  } catch {
+    await counted.drain(0);
+    return res;
+  }
+  return await toldInReport(res, counted, push);
+}
+
+/**
+ * A push refused or failed once git has sent it: git reads nothing of a POST's answer but its
+ * status, so it prints "RPC failed; HTTP 429" and "the remote end hung up", never why. When git
+ * asked for report-status, the reason goes there instead: once the request is read whole (at most
+ * MAX_REFUSAL_DRAIN; past that, `res` as it was), unpack fails with it and each ref is refused with
+ * it, so git prints it. After a failure (a 5xx other than 503), whether the push landed isn't known
+ * here: git is told to fetch and see.
+ */
+async function toldInReport(
+  res: Response,
+  counted: Counted,
+  push: ReceiveCall | null,
+): Promise<Response> {
+  const said = (await res.text()).trim().replace(/\s+/g, " ");
+  const whole =
+    push !== null && push.reports && (await counted.drain(MAX_REFUSAL_DRAIN));
+  if (push === null || !whole)
+    return new Response(said === "" ? null : said + "\n", {
+      status: res.status,
+      headers: res.headers,
+    });
+  const why = said === "" ? "HTTP " + String(res.status) : said;
+  const after = res.headers.get("retry-after");
+  const message =
+    res.status >= 500 && res.status !== 503
+      ? `githost couldn't finish the push (${why}); fetch to see whether it landed, then push again`
+      : after === null
+        ? `githost: ${why}`
+        : `githost: ${why}; push again in ${after} s`;
+  return result(
+    "receive-pack",
+    reportStatus({
+      unpack_error: message,
+      results: push.head.commands.map((c) => ({ ref: c.ref, error: message })),
+      sideband: push.max,
+    }),
+  );
+}
+
 /** A request's body, counted as it's read. */
 interface Counted {
   body: ReadableStream<Uint8Array>;
   /** The count passed MAX_PUSH_BODY. */
   over: () => boolean;
-  /** Read what's left of the request and drop it, up to MAX_DRAIN in all, then cancel it. */
-  drain: () => Promise<void>;
+  /**
+   * Read what's left of the request and drop it, up to `limit` (MAX_DRAIN) in all, then cancel it.
+   * → whether the request was read to its end.
+   */
+  drain: (limit?: number) => Promise<boolean>;
 }
 
 /**
@@ -908,17 +1023,18 @@ function countedBody(req: Request, slices: Slicer): Counted {
   return {
     body: decoded(req, body),
     over: () => over,
-    drain: async () => {
+    drain: async (limit = MAX_DRAIN) => {
       try {
-        while (n <= MAX_DRAIN) {
+        while (n <= limit) {
           const r = await reader.read();
-          if (r.done) return;
+          if (r.done) return true;
           n += r.value.byteLength;
         }
         await reader.cancel("push over the cap");
+        return false;
       } catch {
         // A client that goes away mid-body has nothing left to hear.
-        return;
+        return false;
       }
     },
   };

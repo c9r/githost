@@ -34,6 +34,8 @@ export interface Token {
   id: string;
   name: string;
   fullAccess: boolean;
+  /** A backup job's token (program#375): reads the instance's export, and nothing else. */
+  instanceExport: boolean;
   permissions: Partial<Record<TokenPermission, Access>>;
   /** "all", or the `owner/name`s the directory names. */
   repositories: "all" | string[];

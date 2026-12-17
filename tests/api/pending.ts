@@ -33,12 +33,9 @@ export async function pendingReviews(t: Helpers) {
   const rev = await mk("pnrev", "user");
   const other = await mk("pnother");
   const reader = await mk("pnreader");
-  await ok("POST", "/api/repos", {
-    body: {
-      name: R,
-      writers: [author.name, rev.name, other.name],
-      readers: [reader.name],
-    },
+  await t.mkRepo(R, {
+    writers: [author.name, rev.name, other.name],
+    readers: [reader.name],
   });
   const v3 = (p: string) => `/api/v3/repos/acceptance/${R}${p}`;
   const as = (a: { token: string }) => ({ auth: bearer(a) });
@@ -174,6 +171,12 @@ export async function pendingReviews(t: Helpers) {
         422,
         "one pending review per person",
       );
+    },
+  );
+
+  await check(
+    "pending review: a reader may start one with comments, as on GitHub, but can't approve; discarding is theirs",
+    async () => {
       // A reader may review with comments, as on GitHub, but not approve.
       const rd = await ok<Review>("POST", P("/reviews"), {
         ...as(reader),

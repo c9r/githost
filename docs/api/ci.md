@@ -23,7 +23,7 @@ statuses too.
 
 ### Workflow runs
 
-- `GET …/actions/runs?actor=&branch=&event=&status=&head_sha=` → `{"total_count", "workflow_runs": [run]}`, newest first. `status` takes a status (`queued`, `in_progress`, `completed`) or a conclusion (`success`, `failure`, `cancelled`, `skipped`, `timed_out`).
+- `GET …/actions/runs?actor=&branch=&event=&status=&head_sha=` → `{"total_count", "workflow_runs": [run]}`, newest first. `actor` takes a person's login or an agent's `owner/name`. `status` takes a status (`queued`, `in_progress`, `completed`) or a conclusion (`success`, `failure`, `cancelled`, `skipped`, `timed_out`).
 - `GET …/actions/workflows/:workflow_id/runs` the same, for one workflow (`:workflow_id` is the id or the file name, `ci.yml`).
 - `GET …/actions/runs/:run_id` → run: `id, name, head_branch, head_sha, path, run_number, run_attempt, event, status, conclusion, workflow_id, check_suite_id, actor, triggering_actor, created_at, updated_at, run_started_at, jobs_url, logs_url, cancel_url, rerun_url, previous_attempt_url, …`, plus ours: `cancel_requested`, `approved_by`, `approved_at`, and `no_secrets`: why the run has no secrets and a read-only token, as a sentence, or null when it has them ([Secrets](../using/ci.md#secrets)).
 - `POST …/actions/runs/:run_id/rerun` → 201. A new attempt of every job. Only completed runs (else 403). Re-runs are refused 30 days after the run was made (403), and while its workflow is disabled (422).
@@ -73,7 +73,7 @@ statuses too.
 - `GET …/check-runs/:check_run_id`.
 - `GET …/check-runs/:check_run_id/annotations?per_page=&page=` → `[{"path", "blob_href", "start_line", "start_column", "end_line", "end_column", "annotation_level", "title", "message", "raw_details"}]`, in the order they were made, paged with a `Link` header (GitHub's shape: a plain array).
 - **Ours:** `GET …/commits/:ref/check-annotations?path=` → `{"total_count", "dropped", "annotations": [annotation + "check_run": {"id", "name", "conclusion", "html_url"}]}`. This is not a GitHub route: it reads a commit's annotations in one call, for review (the pull request's Files tab uses it). It covers the newest check run per name and only the current attempt's jobs, sorted by path, then line. `path` narrows it to one file. It isn't paged: one answer holds at most 500. `total_count` is every annotation those check runs store, on any path, so more than the answer holds means some were left out. `dropped` counts those the check runs didn't store.
-- `GET …/commits/:ref/check-runs` → `{"total_count", "check_runs": [check run]}`. `:ref` is a branch, tag or commit id. It lists the newest check run of each name. `check_name`, `status`, `app_id` and `filter=all` aren't supported yet, and answer 422.
+- `GET …/commits/:ref/check-runs` → `{"total_count", "check_runs": [check run]}`. `:ref` is a branch, tag or commit id. It lists the newest check run of each name, by name. `check_name` narrows it to that name's newest run. Ours: `sort=state` lists failing runs first, then those still going, then the rest, each by name. `status`, `app_id` and `filter=all` aren't supported yet, and answer 422.
 - `GET …/commits/:ref/check-suites` → `{"total_count", "check_suites": [{id, head_sha, head_branch, status, conclusion, app, latest_check_runs_count, …}]}`, plus ours: `workflow_run_id`.
 - `GET …/check-suites/:id`.
 - `GET …/check-suites/:id/check-runs?filter=latest|all` → `{"total_count", "check_runs": [check run]}`, oldest first. `latest` (default) keeps the suite's check runs that are still the newest of their name at the commit.

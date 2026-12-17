@@ -1,17 +1,11 @@
-// Push hooks (apps/gateway/src/pushhooks/; program project/hooks) end to end with plain git on a
+// Push hooks (docs/using/mods.md) end to end with plain git on a
 // real serve: an admin commits .githost/register.ts and .githost/config; the owner's keep-comments
 // example refuses deleting an issue and lets an edit through; a content hook sees old and new
-// text; a throwing hook refuses naming itself; a non-admin can't change .githost/; a broken
+// text; a throwing hook refuses naming itself; a writer may change .githost/ but a path grant to
+// other folders may not; a broken
 // register.ts refuses the push that brings it; an admin's .githost/-only push gets past a broken
-// hook; `-o githost.hooks=skip` is an admin's; every run is on GET …/push-hooks. Subrequests: a push
-// nothing matches makes exactly a push's without hooks (no Loader call); one that matches, one more.
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+// hook; `-o githost.hooks=skip` is an admin's; every run is on GET …/push-hooks.
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Helpers } from "./types.ts";
 
@@ -35,28 +29,28 @@ interface Push { ref: string; changes: Change[] }
 type Verdict = { refuse: string } | null | undefined;
 type Next = (e: Push) => Promise<Verdict>;
 
-export function register(on: (event: "push", m: object, hook: Function) => { catch(h: Function): void }): void {
+export function register(on: (event: "pre-receive", m: object, hook: Function) => { catch(h: Function): void }): void {
   // Notes start with who wrote them and when.
-  on("push", { paths: ["notes/**"], content: true }, function noteDated(_$: unknown, e: Push, next: Next) {
+  on("pre-receive", { paths: ["notes/**"], content: true }, function noteDated(_$: unknown, e: Push, next: Next) {
     for (const c of e.changes)
       if (c.new !== undefined && !c.new.startsWith("*("))
         return { refuse: \`\${c.path}: start a note with *(author, date)*\` };
     return next(e);
   });
   // Shows what a content hook sees.
-  on("push", { paths: ["echo/**"], content: true }, function echo(_$: unknown, e: Push) {
+  on("pre-receive", { paths: ["echo/**"], content: true }, function echo(_$: unknown, e: Push) {
     const c = e.changes[0]!;
     return { refuse: \`old=\${JSON.stringify(c.old)} new=\${JSON.stringify(c.new)}\` };
   });
-  on("push", { paths: ["boom/**"] }, function thrower(): never {
+  on("pre-receive", { paths: ["boom/**"] }, function thrower(): never {
     throw new Error("kaboom");
   });
   // Release branches stay (a deletion carries no changes: a hook without paths sees it).
-  on("push", { ref: ["refs/heads/release-*"] }, function keepReleases(_$: unknown, e: Push & { new: string }) {
+  on("pre-receive", { ref: ["refs/heads/release-*"] }, function keepReleases(_$: unknown, e: Push & { new: string }) {
     return /^0+$/.test(e.new) ? { refuse: \`\${e.ref} is a release: it stays\` } : undefined;
   });
   // A new issue says when it's done (githost-product's use pass: MCP open_issue went around this).
-  on("push", { paths: ["issues/**"], content: true }, function doneWhen(_$: unknown, e: Push, next: Next) {
+  on("pre-receive", { paths: ["issues/**"], content: true }, function doneWhen(_$: unknown, e: Push, next: Next) {
     for (const c of e.changes)
       if (c.status === "A" && c.new !== undefined && !c.new.includes("Done when"))
         return { refuse: \`\${c.path}: say when it's done (a "Done when:" line)\` };
@@ -72,21 +66,7 @@ builtins:
 `;
 
 export async function pushHooks(t: Helpers) {
-  const {
-    check,
-    ok,
-    call,
-    git,
-    sh,
-    eq,
-    bearer,
-    remote,
-    mk,
-    tmp,
-    R: base,
-    BASE,
-    basic,
-  } = t;
+  const { check, ok, call, git, sh, eq, bearer, remote, mk, tmp, R: base } = t;
   const expect: Helpers["expect"] = t.expect;
   const R = `ph-${base}`;
   const C = `ph-control-${base}`;
@@ -94,23 +74,17 @@ export async function pushHooks(t: Helpers) {
   const writer = await mk("ph-writer");
   // A writer whose path grant names .githost/: may change the hooks wherever its paths are checked.
   const granted = await mk("ph-granted");
-  await ok("POST", "/api/repos", {
-    body: {
-      name: R,
-      writers: [
-        admin.name,
-        writer.name,
-        { name: granted.name, paths: [".githost/"] },
-      ],
-      readers: [],
-    },
+  // A writer whose path grant takes in only src/: never the hooks.
+  const narrow = await mk("ph-narrow");
+  await t.mkRepo(R, {
+    admins: [admin.name],
+    writers: [
+      writer.name,
+      { name: granted.name, paths: [".githost/"] },
+      { name: narrow.name, paths: ["src/"] },
+    ],
   });
-  await ok("POST", "/api/repos", {
-    body: { name: C, writers: [writer.name], readers: [] },
-  });
-  await ok("PUT", `/api/repos/${R}/grants/${admin.name}`, {
-    body: { role: "admin" },
-  });
+  await t.mkRepo(C, { writers: [writer.name] });
 
   const dir = (who: string) => join(tmp, `ph-${who}`);
   const write = (d: string, path: string, text: string) => {
@@ -156,17 +130,32 @@ export async function pushHooks(t: Helpers) {
   const ad = await clone("admin", admin);
 
   await check(
-    "push hooks: a non-admin's change to .githost/ is refused",
+    "push hooks: a writer changes .githost/ as any code; a path grant to other folders can't",
     async () => {
-      write(wd, ".githost/register.ts", REGISTER);
-      const r = await push(wd, "hooks by a writer");
-      expect(!r.ok, "refused");
+      // docs/using/mods.md, "Who may change hooks": anyone who may push to the default branch, as
+      // with the rest of its code (GitHub's rule for workflows), narrowed by a path grant that doesn't
+      // take in .githost/, a token without workflows: write, or a CI job's token (path-gate.ts).
+      // Its own repository, so the hooks it lands don't stand in the way of the checks after this one.
+      const G = `ph-writer-${base}`;
+      await t.mkRepo(G, {
+        admins: [admin.name],
+        writers: [writer.name, { name: narrow.name, paths: ["src/"] }],
+      });
+      const gd = await clone("gap", writer, G);
+      write(gd, "README.md", "x\n");
+      await git(gd, "add", "-A");
+      await git(gd, "commit", "-qm", "seed");
+      await git(gd, "push", "-q", "origin", "HEAD:main");
+      const nd = await clone("narrow", narrow, G);
+      write(nd, ".githost/config", "status: STATUS.md\n");
+      const n = await push(nd, "hooks by a src/-only grant");
       expect(
-        /githost refused refs\/heads\/main:\s+remote:\s+only a repository admin, or a grant naming \.githost\/, can change the hooks/.test(
-          r.err,
-        ),
-        r.err,
+        !n.ok,
+        `a src/-only grant changing .githost/ is refused: ${n.err}`,
       );
+      write(gd, ".githost/register.ts", REGISTER);
+      const r = await push(gd, "hooks by a writer");
+      expect(r.ok, `a writer's change to .githost/ lands: ${r.err}`);
     },
   );
 
@@ -300,7 +289,7 @@ export async function pushHooks(t: Helpers) {
       write(
         ad,
         ".githost/register.ts",
-        `export function register(on) { on("push", function broken() { throw new Error("oops"); }); }\n`,
+        `export function register(on) { on("pre-receive", function broken() { throw new Error("oops"); }); }\n`,
       );
       const r = await push(ad, "a hook that refuses everything");
       expect(r.ok, r.err);
@@ -315,7 +304,7 @@ export async function pushHooks(t: Helpers) {
       const fixed = await push(ad, "fix the hooks");
       expect(fixed.ok, fixed.err);
       expect(
-        /hooks skipped for refs\/heads\/main: an admin's push that changes only \.githost\//.test(
+        /hooks skipped for refs\/heads\/main: a push that changes only \.githost\//.test(
           fixed.err,
         ),
         fixed.err,
@@ -485,19 +474,19 @@ export async function pushHooks(t: Helpers) {
     },
   );
   await check(
-    "push hooks judge write routes: .githost/register.ts through the files API is an admin's",
+    "push hooks judge write routes: .githost/register.ts through the files API: a writer's and an admin's, never a src/-only grant's",
     async () => {
+      const n = await files(narrow, [
+        {
+          path: ".githost/register.ts",
+          content: `${REGISTER}// a src/-only grant's\n`,
+        },
+      ]);
+      eq(n.status, 403, n.text);
       const w = await files(writer, [
         { path: ".githost/register.ts", content: `${REGISTER}// a writer's\n` },
       ]);
-      // Refused before the hooks see it, by the repository's access paths (code/files.ts).
-      eq(w.status, 403, w.text);
-      expect(
-        /only a repository admin, or a grant naming \.githost\/, can change the hooks/.test(
-          w.json.message ?? "",
-        ),
-        w.text,
-      );
+      eq(w.status, 201, w.text);
       const a = await files(admin, [
         { path: ".githost/register.ts", content: `${REGISTER}// an admin's\n` },
       ]);
@@ -656,7 +645,7 @@ export async function pushHooks(t: Helpers) {
       );
       const r = await call<{ message?: string }>(
         "POST",
-        `/api/repos/${R}/pulls/${pr.number}/suggestions`,
+        `${V3}/pulls/${pr.number}/suggestions`,
         { auth: bearer(writer), body: { comments: [cm.id] } },
       );
       eq(r.status, 422, r.text);
@@ -705,6 +694,11 @@ export async function pushHooks(t: Helpers) {
         m.text,
       );
       eq(await tipOf(), before, "main didn't move");
+      // Auto-merge is off by default here: an admin turns it on (docs: PATCH allow_auto_merge).
+      await ok("PATCH", V3, {
+        auth: bearer(admin),
+        body: { allow_auto_merge: true },
+      });
       await ok("PUT", `${V3}/pulls/${pr.number}/auto-merge`, {
         auth: bearer(writer),
         body: { merge_method: "merge" },
@@ -735,80 +729,10 @@ export async function pushHooks(t: Helpers) {
     },
   );
 
-  // Subrequests, read off raw receive-pack requests (git doesn't show the header): a push of one
-  // new file outside every matcher costs what the same push costs in a repository without hooks.
-  const raw = async (
-    d: string,
-    repo: string,
-    who: { name: string; token: string },
-    path = `src/raw-${Date.now()}.ts`,
-    accepted = true,
-  ) => {
-    const old = await git(d, "rev-parse", "HEAD");
-    write(d, path, "x\n");
-    await git(d, "add", "-A");
-    await git(d, "commit", "-qm", "raw");
-    const neu = await git(d, "rev-parse", "HEAD");
-    const pack = (
-      await sh(
-        "sh",
-        [
-          "-c",
-          `git rev-list --objects ${neu} ^${old} | git pack-objects --stdout -q | base64`,
-        ],
-        d,
-      )
-    ).stdout;
-    const line = `${old} ${neu} refs/heads/main\0report-status\n`;
-    const cmds =
-      (line.length + 4).toString(16).padStart(4, "0") + line + "0000";
-    const res = await fetch(`${BASE}/${repo}.git/git-receive-pack`, {
-      method: "POST",
-      headers: {
-        authorization: basic(who),
-        "content-type": "application/x-git-receive-pack-request",
-      },
-      body: Buffer.concat([Buffer.from(cmds), Buffer.from(pack, "base64")]),
-    });
-    const text = await res.text();
-    const want = accepted
-      ? /ok refs\/heads\/main/
-      : /ng refs\/heads\/main refused by hook/;
-    expect(
-      res.status === 200 && want.test(text),
-      `raw push to ${repo}: ${text.slice(0, 300)}`,
-    );
-    if (accepted) await git(d, "fetch", "-q", "origin");
-    else await git(d, "reset", "-q", "--hard", old);
-    return Number(res.headers.get("x-githost-subrequests"));
-  };
-  await check(
-    "push hooks: a push nothing matches makes no Loader call (subrequests as without hooks)",
-    async () => {
-      const cd = await clone("control", writer, C);
-      await git(wd, "pull", "-q", "--rebase", "origin", "main");
-      const plain = await raw(cd, C, writer);
-      const hooked = await raw(wd, R, writer);
-      eq(
-        hooked,
-        plain,
-        `an unmatched push's subrequests (without hooks: ${plain})`,
-      );
-      // One that matches and is refused: the Loader call, plus the code from the Repo DO when the
-      // isolate is cold; a refused push deletes its pack where an accepted one tells search (±0).
-      const matched = await raw(
-        wd,
-        R,
-        writer,
-        `notes/raw-${Date.now()}.md`,
-        false,
-      );
-      expect(
-        matched === plain + 1 || matched === plain + 2,
-        `a matched, refused push's subrequests: ${matched} (without hooks: ${plain}; want +1, +2 on a cold isolate)`,
-      );
-    },
-  );
+  // Retired: "a push nothing matches makes exactly a push's without hooks (no Loader call)". It read
+  // the old gateway's x-githost-subrequests header off a raw receive-pack, and the system sends none;
+  // subrequest budgets are counted by tests/system/subrequests.ts.
+
   // The merge queue (pulls/consumer.ts build): a group whose move of the base a hook refuses leaves
   // the queue with GitHub's BRANCH_PROTECTIONS and the hook's lines. On a repository of its own,
   // since a queue's base takes no direct merges.
@@ -816,12 +740,7 @@ export async function pushHooks(t: Helpers) {
     "push hooks judge the merge queue: a refused group leaves with BRANCH_PROTECTIONS and the hook's lines",
     async () => {
       const Q = `ph-queue-${base}`;
-      await ok("POST", "/api/repos", {
-        body: { name: Q, writers: [admin.name, writer.name], readers: [] },
-      });
-      await ok("PUT", `/api/repos/${Q}/grants/${admin.name}`, {
-        body: { role: "admin" },
-      });
+      await t.mkRepo(Q, { admins: [admin.name], writers: [writer.name] });
       const qd = await clone("queue-admin", admin, Q);
       write(qd, "README.md", "queue\n");
       write(qd, ".githost/register.ts", REGISTER);
@@ -845,27 +764,24 @@ export async function pushHooks(t: Helpers) {
         auth: bearer(writer),
         body: { title: "queued, undated", head: "undated", base: "main" },
       });
-      const prot = await call(
-        "PUT",
-        `/api/repos/${Q}/branches/main/protection`,
-        {
-          body: {
-            required_status_checks: { strict: true, contexts: ["ci"] },
-            required_pull_request_reviews: null,
-            enforce_admins: true,
-            restrictions: null,
-            merge_queue: {
-              check_response_timeout_minutes: 30,
-              grouping_strategy: "ALLGREEN",
-              max_entries_to_build: 5,
-              max_entries_to_merge: 5,
-              min_entries_to_merge: 1,
-              min_entries_to_merge_wait_minutes: 0,
-              merge_method: "MERGE",
-            },
+      const prot = await call("PUT", `${QV3}/branches/main/protection`, {
+        auth: bearer(admin),
+        body: {
+          required_status_checks: { strict: true, contexts: ["ci"] },
+          required_pull_request_reviews: null,
+          enforce_admins: true,
+          restrictions: null,
+          merge_queue: {
+            check_response_timeout_minutes: 30,
+            grouping_strategy: "ALLGREEN",
+            max_entries_to_build: 5,
+            max_entries_to_merge: 5,
+            min_entries_to_merge: 1,
+            min_entries_to_merge_wait_minutes: 0,
+            merge_method: "MERGE",
           },
         },
-      );
+      });
       eq(prot.status, 200, prot.text);
       // The queue takes a pull request whose required check passed at its head.
       await ok(
@@ -928,15 +844,10 @@ export async function pushHooks(t: Helpers) {
   // the queue; past a cap it fails, naming the cap; every reaction is on the runs as `pushed`; the
   // job stays within its 4 subrequests.
   await check(
-    "pushed hooks react after a push: a notice named for the hook, a comment as register.ts[hook], caps as errors",
+    "pushed hooks react after a push: a notice named for the hook, a comment as whoever landed register.ts, caps as errors",
     async () => {
       const P = `ph-pushed-${base}`;
-      await ok("POST", "/api/repos", {
-        body: { name: P, writers: [admin.name, writer.name], readers: [] },
-      });
-      await ok("PUT", `/api/repos/${P}/grants/${admin.name}`, {
-        body: { role: "admin" },
-      });
+      await t.mkRepo(P, { admins: [admin.name], writers: [writer.name] });
       const PV3 = `/api/v3/repos/acceptance/${P}`;
       const pd = await clone("pushed-admin", admin, P);
       write(pd, "README.md", "pushed\n");
@@ -963,14 +874,14 @@ export async function pushHooks(t: Helpers) {
         pd,
         ".githost/register.ts",
         `export function register(on: Function): void {
-  on("pushed", { ref: "refs/heads/main", paths: ["docs/**"], content: true }, function docsChanged($: any, e: any) {
+  on("push", { ref: "refs/heads/main", paths: ["docs/**"], content: true }, function docsChanged($: any, e: any) {
     $.log("docs:", e.changes.map((c: any) => c.path).join(" "));
     $.notify("${admin.name}", e.pusher.name + " changed the docs", { key: "docs" });
     // The pull request from feature into main: found in e.pulls, not hardcoded.
     const pr = e.pulls.find((p: any) => p.head === "feature");
-    $.comment({ pull: pr.number }, "The docs moved to " + e.new.slice(0, 7) + ": " + e.changes[0].new.trim());
+    $.comment({ pull: pr.number }, "The docs moved to " + e.after.slice(0, 7) + ": " + e.changes[0].new.trim());
   });
-  on("pushed", { paths: ["docs/**"] }, function crowd($: any) {
+  on("push", { paths: ["docs/**"] }, function crowd($: any) {
     $.notify(Array.from({ length: 51 }, (_: unknown, i: number) => "u" + i), "too many");
   });
 }
@@ -995,7 +906,7 @@ export async function pushHooks(t: Helpers) {
           await ok<{ runs: Run[] }>("GET", `${PV3}/push-hooks?per_page=30`, {
             auth: bearer(admin),
           })
-        ).runs.filter((r) => r.event === "pushed" && r.after === head);
+        ).runs.filter((r) => r.event === "push" && r.after === head);
         if (runs.length >= 2) break;
         await new Promise((r) => setTimeout(r, 250));
       }
@@ -1017,23 +928,44 @@ export async function pushHooks(t: Helpers) {
         JSON.stringify(runs),
       );
       eq(runs.length, 2, `each hook reacts once: ${JSON.stringify(runs)}`);
-      // The comment, once, as the hooks' identity, naming the hook and the push.
+      // The comment, once, as whoever landed register.ts (the admin), under a first line naming the
+      // hook and the push (docs/using/mods.md, "Who it acts as").
       type Comment = { body: string; user: { login: string } };
-      const comments = (
-        await ok<Comment[]>("GET", `${PV3}/issues/${pr.number}/comments`, {
-          auth: bearer(admin),
-        })
-      ).filter((c) => c.body.startsWith("The docs moved"));
-      eq(comments.length, 1, JSON.stringify(comments));
-      eq(comments[0]?.user.login, "register.ts[hook]", "the comment's author");
+      // What a hook asked for is done just after its run records (docs/using/mods.md).
+      let comments: Comment[] = [];
+      for (let i = 0; i < 120 && comments.length === 0; i++) {
+        comments = (
+          await ok<Comment[]>("GET", `${PV3}/issues/${pr.number}/comments`, {
+            auth: bearer(admin),
+          })
+        ).filter((c) => c.body.includes("The docs moved"));
+        if (comments.length === 0) await new Promise((r) => setTimeout(r, 250));
+      }
+      eq(
+        comments.length,
+        1,
+        `${JSON.stringify(comments)} runs: ${JSON.stringify(
+          (
+            await ok<{ runs: unknown[] }>(
+              "GET",
+              `${PV3}/push-hooks?per_page=30`,
+              {
+                auth: bearer(admin),
+              },
+            )
+          ).runs,
+        )}`,
+      );
+      eq(comments[0]?.user.login, admin.name, "the comment's author");
       eq(
         comments[0]?.body,
-        `The docs moved to ${head.slice(0, 7)}: how to use it\n\n<sub>register.ts's hook docsChanged, on ${writer.name}'s push</sub>`,
+        `<sub>register.ts's hook docsChanged, on ${writer.name}'s push</sub>\n\nThe docs moved to ${head.slice(0, 7)}: how to use it`,
         "the comment's body",
       );
       // The notice: the admin's inbox, reason hook, titled with what the hook said.
       type Thread = {
         reason: string;
+        repository: { full_name: string } | null;
         subject: { title: string; type: string; url: string };
       };
       let notice: Thread | undefined;
@@ -1042,7 +974,11 @@ export async function pushHooks(t: Helpers) {
           await ok<Thread[]>("GET", "/api/v3/notifications?all=true", {
             auth: bearer(admin),
           })
-        ).find((x) => x.reason === "hook");
+        ).find(
+          (x) =>
+            x.reason === "hook" &&
+            x.repository?.full_name === `acceptance/${P}`,
+        );
         if (notice === undefined) await new Promise((r) => setTimeout(r, 250));
       }
       expect(notice !== undefined, "no notice with reason hook");
@@ -1051,42 +987,24 @@ export async function pushHooks(t: Helpers) {
         `${writer.name} changed the docs`,
         JSON.stringify(notice),
       );
+      // The repository's API path by id, as every notice of the system's links (watches, overlaps);
+      // the web opens it as the commit's page (apps/web/src/lib/inbox/read.ts hookPage).
       expect(
-        notice.subject.url.endsWith(`/acceptance/${P}/commit/${head}`),
+        new RegExp(`/repos/\\d+/commits/${head}$`).test(notice.subject.url),
         `the notice links the push's commit: ${notice.subject.url}`,
       );
-      // The job's subrequests, from serve's log (a host this run started).
-      const log = join(tmp, "serve.log");
-      if (existsSync(log)) {
-        const costs = [
-          ...readFileSync(log, "utf8").matchAll(
-            /audit queue githost-pushed(?:-\d+)?(?:-preview)? (\S+) (\d+)/g,
-          ),
-        ].map((m) => Number(m[2]));
-        expect(
-          costs.length > 0,
-          "no githost-pushed invocations in serve's log",
-        );
-        expect(
-          costs.every((n) => n <= 4),
-          `a pushed job: ${Math.max(...costs)} subrequests, ceiling 4`,
-        );
-      }
+      // Retired: the pushed job's subrequest ceiling, read from the old gateway's queue audit lines in
+      // serve's log; the system logs none, and tests/system/subrequests.ts counts them.
     },
   );
 
-  // A `pushed` hook's comment on an issue file is a commit as register.ts[hook], with the pusher's
+  // A `pushed` hook's comment on an issue file is a commit as whoever landed register.ts, with their
   // authority; that commit sets off no `pushed` hook (by_hook), so a hook can't loop on itself.
   await check(
     "pushed hooks comment on an issue file, as a commit that sets off no reaction",
     async () => {
       const F = `ph-files-${base}`;
-      await ok("POST", "/api/repos", {
-        body: { name: F, writers: [admin.name, writer.name], readers: [] },
-      });
-      await ok("PUT", `/api/repos/${F}/grants/${admin.name}`, {
-        body: { role: "admin" },
-      });
+      await t.mkRepo(F, { admins: [admin.name], writers: [writer.name] });
       const FV3 = `/api/v3/repos/acceptance/${F}`;
       const fd = await clone("files-admin", admin, F);
       write(fd, ".githost/config", "status: STATUS.md\nissues: issues/\n");
@@ -1100,12 +1018,16 @@ export async function pushHooks(t: Helpers) {
       );
       let n: number | null = null;
       for (let i = 0; i < 120 && n === null; i++) {
-        const r = await call<{ subject: { number: number | null } }>(
+        const r = await call<{ number: number; title: string }[]>(
           "GET",
-          `/api/repos/${F}/conversations/${encodeURIComponent("file:issues/watch.md")}`,
+          `${FV3}/issues?state=all`,
           { auth: bearer(admin) },
         );
-        n = r.status === 200 ? r.json.subject.number : null;
+        n =
+          r.status === 200
+            ? (r.json.find((x) => x.title === "Watch the builds")?.number ??
+              null)
+            : null;
         if (n === null) await new Promise((r) => setTimeout(r, 250));
       }
       expect(n !== null, "the issue file has no number");
@@ -1113,11 +1035,11 @@ export async function pushHooks(t: Helpers) {
         fd,
         ".githost/register.ts",
         `export function register(on: Function): void {
-  on("pushed", { paths: ["src/**"] }, function built($: any, e: any) {
-    $.comment({ issue: ${n} }, "built " + e.new.slice(0, 7));
+  on("push", { paths: ["src/**"] }, function built($: any, e: any) {
+    $.comment({ issue: ${n} }, "built " + e.after.slice(0, 7));
   });
   // Runs on every push it sees: it would see the hook's own commit, were there a loop.
-  on("pushed", function every($: any, e: any) {
+  on("push", function every($: any, e: any) {
     $.log(e.pusher.name);
   });
 }
@@ -1141,24 +1063,37 @@ export async function pushHooks(t: Helpers) {
           await ok<Comment[]>("GET", `${FV3}/issues/${n}/comments`, {
             auth: bearer(admin),
           })
-        ).find((c) => c.body.startsWith("built "));
+        ).find((c) => c.body.includes("\n\nbuilt "));
         if (said === undefined) await new Promise((r) => setTimeout(r, 250));
       }
-      expect(said !== undefined, "no comment file from the hook");
+      expect(
+        said !== undefined,
+        `no comment file from the hook: ${JSON.stringify(
+          (
+            await ok<{ runs: unknown[] }>(
+              "GET",
+              `${FV3}/push-hooks?per_page=30`,
+              {
+                auth: bearer(admin),
+              },
+            )
+          ).runs,
+        )}`,
+      );
       eq(
         said.body,
-        `built ${head.slice(0, 7)}\n\n<sub>register.ts's hook built, on ${writer.name}'s push</sub>`,
+        `<sub>register.ts's hook built, on ${writer.name}'s push</sub>\n\nbuilt ${head.slice(0, 7)}`,
         "the comment file's text",
       );
-      eq(said.user?.login, "register.ts[hook]", "the comment file's author");
-      // The hook's commit is on main, by the hooks' identity.
+      eq(said.user?.login, admin.name, "the comment file's author");
+      // The hook's commit is on main, as whoever landed register.ts.
       await git(wf, "fetch", "-q", "origin");
       const [author, mine] = (
         await git(wf, "log", "-1", "--format=%an %H", "origin/main")
       )
         .trim()
         .split(" ");
-      eq(author, "register.ts[hook]", "the comment commit's author");
+      eq(author, admin.name, "the comment commit's author");
       // No loop: give the hook's own push time to reach the queue, then count the reactions.
       await new Promise((r) => setTimeout(r, 3000));
       type Run = {
@@ -1171,7 +1106,7 @@ export async function pushHooks(t: Helpers) {
         await ok<{ runs: Run[] }>("GET", `${FV3}/push-hooks?per_page=30`, {
           auth: bearer(admin),
         })
-      ).runs.filter((r) => r.event === "pushed");
+      ).runs.filter((r) => r.event === "push");
       eq(
         [
           runs
@@ -1189,21 +1124,8 @@ export async function pushHooks(t: Helpers) {
         ],
         `one reaction each to the writer's push, none to the hook's own commit: ${JSON.stringify(runs)}`,
       );
-      // A job with comments on issue files: ≤ 4 + the pusher's authority 3 + a commit a branch
-      // (pushhooks/consumer.ts), from serve's log (a host this run started).
-      const log = join(tmp, "serve.log");
-      if (existsSync(log)) {
-        const costs = [
-          ...readFileSync(log, "utf8").matchAll(
-            /audit queue githost-pushed(?:-\d+)?(?:-preview)? (\S+) (\d+)/g,
-          ),
-        ].map((m) => Number(m[2]));
-        console.log(`  pushed jobs' subrequests, most: ${Math.max(...costs)}`);
-        expect(
-          costs.every((x) => x <= 13),
-          `a pushed job: ${Math.max(...costs)} subrequests, ceiling 13`,
-        );
-      }
+      // Retired: the job's subrequest ceiling (13), from the old gateway's queue audit lines;
+      // tests/system/subrequests.ts counts the system's.
     },
   );
 }

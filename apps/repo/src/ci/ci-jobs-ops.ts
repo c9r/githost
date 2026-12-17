@@ -55,6 +55,13 @@ interface Failure {
   readonly cancelled?: true | undefined;
 }
 
+/** Why a job cancelled before it started ended so, when whoever ended it gave no reason of its own. */
+const CANCELLED_UNSTARTED: Failure = {
+  title: "Not started",
+  why: "This job was cancelled before it started, so none of it ran.",
+  cancelled: true,
+};
+
 /** Text only people read (a title, a name): cut to MAX_NAME, never a reason to refuse a run. */
 const clip = (text: string): string => text.slice(0, MAX_NAME);
 
@@ -294,6 +301,7 @@ function writeJob(
   run: Ci.RunVal,
   report: Ci.JobReport,
   now: number,
+  said?: Failure,
 ): Ci.CheckVal {
   const { context } = access;
   const { sql } = context;
@@ -301,10 +309,18 @@ function writeJob(
   const runId = run.runId;
   const jobId = before.checkId;
   const completed = report.status === "completed";
+  // A job that never started has no start time, as GitHub leaves it: only a job running now gets one.
   const started =
     report.startedAt ??
     before.startedAt ??
-    (report.status === "queued" ? null : now);
+    (report.status === "in_progress" ? now : null);
+  // Ending before it started, it says why on its check run, as the person reads it: the caller's
+  // words, or that its run was stopped first. A job that ran keeps what its own run wrote there.
+  const unstarted = completed && started === null;
+  const output = unstarted
+    ? (said ??
+      (report.conclusion === "cancelled" ? CANCELLED_UNSTARTED : undefined))
+    : undefined;
   const after = CiRunsSql.updateJob(
     sql,
     repoId,
@@ -315,6 +331,14 @@ function writeJob(
       steps: report.steps ?? before.steps,
       startedAt: started,
       completedAt: completed ? (report.completedAt ?? now) : null,
+      ...(output === undefined
+        ? {}
+        : {
+            output: {
+              title: clip(output.title),
+              summary: output.why.slice(0, MAX_REASON),
+            },
+          }),
     },
     now,
   );
@@ -443,6 +467,7 @@ function failJob(
       ],
     },
     now,
+    failure,
   );
 }
 

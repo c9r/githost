@@ -1,0 +1,448 @@
+// follow.ts: a clone's pack followed from R2 (program clone-via-r2.md), against the test's own R2.
+// The engine's follow is faked as NDJSON streams; the parts are real objects in the packs bucket.
+import { env } from "cloudflare:workers";
+import type { ReadableStream as CfReadableStream } from "@cloudflare/workers-types";
+import { describe, expect, it, onTestFinished } from "vitest";
+import type { FlightPlan } from "@githost/engine/contract";
+import { FOLLOW_OPENS, PART_LOOKS, PARTS_MAX } from "@githost/engine/flights";
+import { followAnswer, followPack } from "../src/git/follow.ts";
+
+const encoder = new TextEncoder();
+
+/** Part 0 of 8 bytes, then parts of 16, three planned. */
+const PLAN = { part0: 8, size: 16, count: 3 };
+
+let flights = 0;
+
+/** A pack of `n` bytes, its parts stored as the plan cuts them, and its trailer. */
+async function stored(
+  n: number,
+  opts: { meta?: boolean; skip?: number; short?: number } = {},
+): Promise<{
+  pack: Uint8Array;
+  plan: FlightPlan;
+  repo: string;
+  trailer: string;
+  parts: number;
+}> {
+  flights++;
+  const repo = `r${String(9000 + flights)}`;
+  const hash = flights.toString(16).padStart(64, "0");
+  const pack = Uint8Array.from({ length: n }, (_, i) => (i * 7 + 3) % 251);
+  const trailer = [...pack.slice(n - 20)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  const cuts: number[] = [];
+  let at = 0;
+  for (let p = 0; at < n; p++) {
+    const size = p === 0 ? PLAN.part0 : PLAN.size;
+    cuts.push(at);
+    at += size;
+  }
+  const keys: string[] = [];
+  for (const [p, from] of cuts.entries()) {
+    if (p === opts.skip) continue;
+    const last = p === cuts.length - 1;
+    let to = Math.min(n, from + (p === 0 ? PLAN.part0 : PLAN.size));
+    if (p === opts.short) to -= 3;
+    const key = `flights/${repo}/${hash}/${String(p)}`;
+    keys.push(key);
+    await env.packs.put(
+      key,
+      pack.slice(from, to),
+      last && opts.meta === true
+        ? { customMetadata: { total: String(n), trailer } }
+        : {},
+    );
+  }
+  onTestFinished(async () => {
+    await env.packs.delete(keys);
+  });
+  return {
+    pack,
+    plan: { hash, ...PLAN },
+    repo,
+    trailer,
+    parts: cuts.length,
+  };
+}
+
+/** A follow answer: these events as NDJSON, then an end, a cut, or silence. */
+function events(
+  lines: readonly unknown[],
+  then: "end" | "cut" | "silent" = "end",
+): CfReadableStream<Uint8Array> {
+  // One line a pull, then the end: an error in start would drop what was queued before it.
+  const queue = lines.map((l) => encoder.encode(JSON.stringify(l) + "\n"));
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(c) {
+      const next = queue.shift();
+      if (next !== undefined) c.enqueue(next);
+      else if (then === "end") c.close();
+      else if (then === "cut") c.error(new Error("Network connection lost"));
+      // Silent: a pull that never answers.
+      else await new Promise<void>(() => undefined);
+    },
+  });
+  return stream;
+}
+
+/** Waits that pass at once, after whatever is already readable. */
+const soon = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+async function read(s: ReadableStream<Uint8Array>): Promise<Uint8Array> {
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+
+describe("followPack", () => {
+  it("relays the parts in order as the follow says they're stored, and checks the end", async () => {
+    const f = await stored(34);
+    const opens: number[] = [];
+    const out = await read(
+      followPack({
+        bucket: env.packs,
+        repo: f.repo,
+        plan: f.plan,
+        sleep: soon,
+        open: async (from) => {
+          opens.push(from);
+          return events([
+            { stored: 0 },
+            {},
+            { progress: { written: 30 } },
+            { stored: 1 },
+            { stored: 2 },
+            { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+          ]);
+        },
+      }),
+    );
+    expect(out).toEqual(f.pack);
+    expect(opens).toEqual([0]);
+  });
+
+  it("opens a cut follow again from the first part not seen stored", async () => {
+    const f = await stored(34);
+    const opens: number[] = [];
+    const out = await read(
+      followPack({
+        bucket: env.packs,
+        repo: f.repo,
+        plan: f.plan,
+        sleep: soon,
+        open: async (from) => {
+          opens.push(from);
+          if (opens.length === 1) return events([{ stored: 0 }], "cut");
+          if (opens.length === 2) throw new Error("the object was reset");
+          if (opens.length === 3) return events([{ stored: 1 }], "silent");
+          return events([
+            { stored: 2 },
+            { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+          ]);
+        },
+      }),
+    );
+    expect(out).toEqual(f.pack);
+    expect(opens).toEqual([0, 1, 1, 2]);
+  });
+
+  it("gives up after FOLLOW_OPENS opens, with an error, not a short pack", async () => {
+    const f = await stored(34);
+    let opens = 0;
+    await expect(
+      read(
+        followPack({
+          bucket: env.packs,
+          repo: f.repo,
+          plan: f.plan,
+          sleep: soon,
+          open: async () => {
+            opens++;
+            return events([], "silent");
+          },
+        }),
+      ),
+    ).rejects.toThrow(/lost the engine's word/);
+    expect(opens).toBe(FOLLOW_OPENS);
+  });
+
+  it("reads R2 itself when the engine no longer knows the flight, within PART_LOOKS", async () => {
+    const f = await stored(34, { meta: true });
+    const out = await read(
+      followPack({
+        bucket: env.packs,
+        repo: f.repo,
+        plan: f.plan,
+        sleep: soon,
+        open: async () => "unknown",
+      }),
+    );
+    expect(out).toEqual(f.pack);
+
+    const gone = await stored(34, { skip: 1 });
+    await expect(
+      read(
+        followPack({
+          bucket: env.packs,
+          repo: gone.repo,
+          plan: gone.plan,
+          sleep: soon,
+          open: async () => "unknown",
+        }),
+      ),
+    ).rejects.toThrow(/no longer has this pack's build/);
+  });
+
+  it("relays a finished flight the engine forgot whole from R2, however many parts are left, within PARTS_MAX + PART_LOOKS GETs", async () => {
+    const f = await stored(8 + 21 * 16, { meta: true });
+    expect(f.parts).toBe(22);
+    let gets = 0;
+    const bucket = {
+      get: (key: string) => {
+        gets++;
+        return env.packs.get(key);
+      },
+    };
+    let opens = 0;
+    const out = await read(
+      followPack({
+        bucket,
+        repo: f.repo,
+        plan: { ...f.plan, count: 22 },
+        sleep: soon,
+        open: async () => {
+          opens++;
+          return opens === 1
+            ? events([{ stored: 0 }, { stored: 1 }], "cut")
+            : "unknown";
+        },
+      }),
+    );
+    expect(out).toEqual(f.pack);
+    expect(gets).toBeLessThanOrEqual(PARTS_MAX + PART_LOOKS);
+  });
+
+  it("ends a broken flight the engine forgot (a short part that isn't the last) at once, within its stated reads", async () => {
+    const f = await stored(8 + 21 * 16, { meta: true, short: 1 });
+    let gets = 0;
+    const bucket = {
+      get: (key: string) => {
+        gets++;
+        return env.packs.get(key);
+      },
+    };
+    await expect(
+      read(
+        followPack({
+          bucket,
+          repo: f.repo,
+          plan: { ...f.plan, count: 22 },
+          sleep: soon,
+          open: async () => "unknown",
+        }),
+      ),
+    ).rejects.toThrow(/part 1 holds 13 bytes, not the 16/);
+    expect(gets).toBeLessThanOrEqual(PARTS_MAX + PART_LOOKS);
+  });
+
+  it("refuses a part shorter than planned, a missing one, a wrong total or trailer, and a failed build", async () => {
+    const follow = (
+      f: Awaited<ReturnType<typeof stored>>,
+      lines: readonly unknown[],
+    ) =>
+      read(
+        followPack({
+          bucket: env.packs,
+          repo: f.repo,
+          plan: f.plan,
+          sleep: soon,
+          open: async () => events(lines),
+        }),
+      );
+    const short = await stored(34, { short: 1 });
+    await expect(
+      follow(short, [
+        { stored: 0 },
+        { stored: 1 },
+        { stored: 2 },
+        { done: true, total: 34, trailer: short.trailer, parts: 3 },
+      ]),
+    ).rejects.toThrow(/part 1 holds 13 bytes/);
+
+    const missing = await stored(34, { skip: 1 });
+    await expect(
+      follow(missing, [{ stored: 0 }, { stored: 1 }]),
+    ).rejects.toThrow(/part 1 of the pack is missing/);
+
+    const f = await stored(34);
+    await expect(
+      follow(f, [
+        { stored: 0 },
+        { stored: 1 },
+        { stored: 2 },
+        { done: true, total: 34, trailer: "0".repeat(40), parts: 3 },
+      ]),
+    ).rejects.toThrow(/trailer/);
+    await expect(
+      follow(f, [
+        { stored: 0 },
+        { failed: true, reason: "no disk for the flight" },
+      ]),
+    ).rejects.toThrow(/couldn't build the pack: no disk for the flight/);
+  });
+
+  it("takes a small pack inline, and checks it as a whole one", async () => {
+    const pack = Uint8Array.from({ length: 30 }, (_, i) => i);
+    const trailer = [...pack.slice(10)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const inline = btoa(String.fromCharCode(...pack));
+    const plan = { hash: "f".repeat(64), ...PLAN };
+    const follow = (t: string) =>
+      read(
+        followPack({
+          bucket: env.packs,
+          repo: "r1",
+          plan,
+          sleep: soon,
+          open: async () => events([{}, { inline, total: 30, trailer: t }]),
+        }),
+      );
+    expect(await follow(trailer)).toEqual(pack);
+    await expect(follow("1".repeat(40))).rejects.toThrow(/trailer/);
+  });
+});
+
+describe("followAnswer", () => {
+  const framing = {
+    progress: (text: string) => encoder.encode(`P:${text}`),
+    pack: encoder.encode("PACK:"),
+  };
+
+  it("says the engine's count while it writes nothing, closes it, then the pack line and the pack", async () => {
+    const f = await stored(34);
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          plan: f.plan,
+          sleep: soon,
+          open: async () =>
+            events([
+              { progress: { counted: 120, written: 0 } },
+              { progress: { counted: 120, written: 0 } },
+              { progress: { written: 0 } },
+              { progress: { counted: 4000, written: 0 } },
+              { stored: 0 },
+              // Past the first byte, a count is the pack's business no more.
+              { progress: { counted: 5000, written: 30 } },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        framing,
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    const head = text.slice(0, text.indexOf("PACK:") + "PACK:".length);
+    expect(head).toBe(
+      "P:Counting objects: 120\r" +
+        "P:Counting objects: 4000\r" +
+        "P:Counting objects: 4000, done.\n" +
+        "PACK:",
+    );
+    expect(out.slice(head.length)).toEqual(f.pack);
+  });
+
+  it("is in pack mode before a build that failed after its count errors, so git hears why on band 3", async () => {
+    const f = await stored(34);
+    const reader = followAnswer(
+      {
+        bucket: env.packs,
+        repo: f.repo,
+        plan: f.plan,
+        sleep: soon,
+        open: async () =>
+          events([
+            { progress: { counted: 9, written: 0 } },
+            { failed: true, reason: "out of disk" },
+          ]),
+      },
+      framing,
+    ).getReader();
+    const got: string[] = [];
+    let error: unknown;
+    try {
+      for (;;) {
+        const r = await reader.read();
+        if (r.done) break;
+        got.push(new TextDecoder().decode(r.value));
+      }
+    } catch (e) {
+      error = e;
+    }
+    expect(got).toEqual(["P:Counting objects: 9\r", "PACK:"]);
+    expect(String(error)).toContain(
+      "the engine couldn't build the pack: out of disk",
+    );
+  });
+
+  it("says it's alive after KEEPALIVE_MS of nothing new, until the pack's first byte", async () => {
+    const f = await stored(34);
+    // A clock that moves a second each time it's read: the quiet lines are seconds apart.
+    let t = 0;
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          plan: f.plan,
+          sleep: soon,
+          now: () => (t += 1_000),
+          open: async () =>
+            events([
+              ...Array.from({ length: 12 }, () => ({})),
+              { stored: 0 },
+              // Once the pack's bytes go, they keep git's line alive themselves.
+              ...Array.from({ length: 12 }, () => ({})),
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        framing,
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    const head = text.slice(0, text.indexOf("PACK:"));
+    expect(head.length).toBeGreaterThan(0);
+    expect(head.replaceAll("P:", "")).toBe("");
+    expect(out.slice(head.length + "PACK:".length)).toEqual(f.pack);
+  });
+
+  it("gives the pack line alone when the engine counted nothing it said", async () => {
+    const f = await stored(34);
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          plan: f.plan,
+          sleep: soon,
+          open: async () =>
+            events([
+              { stored: 0 },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        framing,
+      ),
+    );
+    expect(new TextDecoder("latin1").decode(out.slice(0, 5))).toBe("PACK:");
+    expect(out.slice(5)).toEqual(f.pack);
+  });
+});

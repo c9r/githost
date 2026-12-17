@@ -53,6 +53,17 @@ function countSources(sql: SqlStorage, accountId: number): number {
     .one().n;
 }
 
+/** The Tenants that count this account among their members. */
+function selectMemberSources(sql: SqlStorage, accountId: number): number[] {
+  return sql
+    .exec<{ readonly sourceId: number }>(
+      "SELECT source_id AS sourceId FROM sources WHERE account_id = ? AND role IS NOT NULL",
+      accountId,
+    )
+    .toArray()
+    .map((r) => r.sourceId);
+}
+
 function selectSources(
   sql: SqlStorage,
   accountId: number,
@@ -334,12 +345,13 @@ type ReceivedRow = {
  */
 function selectReceived(
   sql: SqlStorage,
-  accountId: number,
+  /** Null: every account's this home holds. */
+  accountId: number | null,
   now: number,
   after: readonly [number, number, number] | null,
   limit: number,
 ): ReceivedRow[] {
-  const args: number[] = [accountId, now];
+  const args: number[] = accountId === null ? [now] : [accountId, now];
   let keyset = "";
   if (after !== null) {
     keyset = " AND (created_at, tenant_id, invite_id) > (?, ?, ?)";
@@ -349,7 +361,9 @@ function selectReceived(
     .exec<ReceivedRow>(
       "SELECT tenant_id AS tenantId, invite_id AS inviteId, kind, repo_id AS repoId, " +
         "account_id AS inviteeId, role, invited_by AS invitedBy, created_at AS createdAt, " +
-        "expires_at AS expiresAt, refs, paths FROM received_invitations WHERE account_id = ? AND expires_at > ?" +
+        "expires_at AS expiresAt, refs, paths FROM received_invitations WHERE " +
+        (accountId === null ? "" : "account_id = ? AND ") +
+        "expires_at > ?" +
         keyset +
         " ORDER BY created_at, tenant_id, invite_id LIMIT ?",
       ...args,
@@ -718,6 +732,7 @@ export {
   selectCursor,
   selectPending,
   selectReceived,
+  selectMemberSources,
   selectSources,
   setApplied,
   setDue,

@@ -7,7 +7,7 @@
 // (plat-retire removes auth's when auth imports this one). Pure: no Env and no I/O.
 //
 // The producers' contract: repo's Inbox puts `WakeMessage` and `TookMessage` on `githost-wake`,
-// repo's RunnerQueue puts `SessionMovedMessage` on `githost-session-moved`, and repo's Tenant puts
+// repo's RunnerQueue puts `SessionMovedMessage` and `RunnerDiskMessage` on `githost-session-moved`, and repo's Tenant puts
 // `MemberLeftMessage` on `githost-member-left` and `UsageNoticeMessage` on `githost-usage-notice`.
 // repo's push hooks put `ModStartMessage` on `githost-mod-start`, and auth answers each on the
 // repository's `POST /push-hooks/start-answer`.
@@ -105,6 +105,28 @@ interface InboundSessionMovedMessage {
   readonly nativeId: string | null;
   readonly workdir: string | null;
   readonly kept: readonly InboundKeptWork[] | null;
+  /**
+   * Asleep on its owner's Claude limit until then (ms, the limit's reset), with no why: githost holds
+   * its wakes until then, and wakes it then. Absent from a RunnerQueue older than it.
+   */
+  readonly until?: number | null | undefined;
+}
+
+/**
+ * A container's disk has dropped past a mark (RunnerQueue's disk-ops.ts): told once on the way down
+ * past each, so a disk that fills is heard about while there's room to act. Account tells the agent and
+ * whoever made it.
+ */
+interface InboundRunnerDiskMessage {
+  readonly kind: "runner/disk";
+  readonly agentId: number;
+  readonly runner: string;
+  /** Bytes free to githostd in the agent's home, as it last reported. */
+  readonly free: number;
+  /** Bytes of the container's disk. */
+  readonly total: number;
+  /** When it reported, ms. */
+  readonly at: number;
 }
 
 /** Someone who answers for a mod's code: a person, or an agent (one with an owner). */
@@ -313,6 +335,23 @@ function isModStartMessage(v: unknown): v is InboundModStartMessage {
   );
 }
 
+const isBytes = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+/** Is `v` a runner's disk message, which auth's `githost-session-moved` consumer accepts too? */
+function isRunnerDiskMessage(v: unknown): v is InboundRunnerDiskMessage {
+  return (
+    isRecord(v) &&
+    v["kind"] === "runner/disk" &&
+    isId(v["agentId"]) &&
+    typeof v["runner"] === "string" &&
+    isBytes(v["free"]) &&
+    isBytes(v["total"]) &&
+    v["total"] > 0 &&
+    isBytes(v["at"])
+  );
+}
+
 /** Is `v` a message auth's `githost-session-moved` consumer accepts? */
 function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
   return (
@@ -329,7 +368,10 @@ function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
     isNullableString(v["nativeId"]) &&
     isNullableString(v["workdir"]) &&
     (v["kept"] === null ||
-      (Array.isArray(v["kept"]) && v["kept"].every(isKeptWork)))
+      (Array.isArray(v["kept"]) && v["kept"].every(isKeptWork))) &&
+    (v["until"] === undefined ||
+      v["until"] === null ||
+      (typeof v["until"] === "number" && Number.isSafeInteger(v["until"])))
   );
 }
 
@@ -339,6 +381,7 @@ export type {
   InboundWakeQueueMessage as WakeQueueMessage,
   InboundSessionState as SessionState,
   InboundKeptWork as KeptWork,
+  InboundRunnerDiskMessage as RunnerDiskMessage,
   InboundSessionMovedMessage as SessionMovedMessage,
   InboundMemberLeftMessage as MemberLeftMessage,
   InboundUsageMetric as UsageMetric,
@@ -357,6 +400,7 @@ export {
   WAKE_AUTHORS,
   SESSION_STATES,
   isWakeQueueMessage,
+  isRunnerDiskMessage,
   isSessionMovedMessage,
   isMemberLeftMessage,
   isUsageNoticeMessage,

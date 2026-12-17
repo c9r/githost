@@ -9,7 +9,11 @@ import type {
 } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import { engineDomain, engineService } from "../../src/engine-client.ts";
+import {
+  engineDomain,
+  engineReader,
+  engineService,
+} from "../../src/engine-client.ts";
 import type {
   AdoptRequest,
   CodeRequest,
@@ -26,6 +30,7 @@ import type {
 
 interface Env {
   EngineDomain: DurableObjectNamespace;
+  EngineReader: DurableObjectNamespace;
   EngineService: Fetcher;
 }
 
@@ -44,19 +49,39 @@ export default {
               req.body,
             ),
           );
-        case "uploadPack": {
+        case "uploadPack":
+        case "readerUploadPack": {
           const body: ReadableStream<Uint8Array> | null = req.body;
           if (body === null)
             throw new HttpError({ status: 400, message: "no body" });
-          const r = await engineDomain.uploadPack(
-            domain,
-            head as UploadPackHead,
-            body,
-          );
+          const r =
+            req.headers.get("x-call") === "readerUploadPack"
+              ? await engineReader.uploadPack(
+                  { EngineReader: env.EngineReader },
+                  req.headers.get("x-reader") ?? "reader-0",
+                  head as UploadPackHead,
+                  body,
+                  req.headers.get("x-last") === "1",
+                )
+              : await engineDomain.uploadPack(
+                  domain,
+                  head as UploadPackHead,
+                  body,
+                );
           if (r.kind === "whole")
             return new Response(r.body, {
               headers: {
                 "x-kind": "whole",
+                "x-forgotten": JSON.stringify(r.forgotten),
+              },
+            });
+          if (r.kind === "flight")
+            return new Response(null, {
+              headers: {
+                "x-kind": "flight",
+                "x-lines": JSON.stringify([...r.lines]),
+                "x-sideband": String(r.sideband),
+                "x-flight": JSON.stringify(r.flight),
                 "x-forgotten": JSON.stringify(r.forgotten),
               },
             });
@@ -117,14 +142,19 @@ export default {
           return Response.json(
             await engineService.list(service, head as ListRequest),
           );
-        case "put":
+        case "put": {
+          // `x-index`: the body's first that many bytes are the pack's index, the rest the pack.
+          const body = new Uint8Array(await req.arrayBuffer());
+          const n = Number(req.headers.get("x-index") ?? "0");
           return Response.json(
             await engineService.put(
               service,
-              head as Omit<PutRequest, "bytes">,
-              new Uint8Array(await req.arrayBuffer()),
+              head as Omit<PutRequest, "bytes" | "index">,
+              body.subarray(n),
+              n > 0 ? body.subarray(0, n) : undefined,
             ),
           );
+        }
         case "deleteKeys":
           return Response.json(
             await engineService.deleteKeys(service, head as DeleteRequest),

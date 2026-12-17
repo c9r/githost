@@ -11,25 +11,35 @@ import {
 } from "@githost/directory/read";
 import type { Edit as RepoEdit, View as RepoView } from "@githost/repo/repo";
 import * as RepoClient from "@githost/repo/repo-client";
+import { HttpError } from "@githost/lib/http-error";
 import { flag, invalid, oneOf, text, type Body } from "./body.ts";
 import { repoShape } from "@githost/github-shapes/repos";
 import { homeOf, type Deps } from "./deps.ts";
 import { cloneUrl, notFound, orgNamed, signedIn } from "./names.ts";
 
+/** What a fork's `parent` and `source` cost (withNetwork): their directory rows (1), each Repo (2). */
+export const NETWORK_CALLS = 3;
+
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  getRepo: 2,
-  getRepoById: 2,
+  getRepo: 2 + NETWORK_CALLS,
+  getRepoById: 2 + NETWORK_CALLS,
   createUserRepo: 4,
   createOrgRepo: 5,
-  editRepo: 4,
+  editRepo: 4 + NETWORK_CALLS,
   deleteRepo: 2,
 } as const;
+
+type RepoShape = ReturnType<typeof repoShape>;
 
 /** The repository, and the version api derives its ETag from. */
 export interface RepoFound {
   readonly redirected: false;
-  readonly repository: ReturnType<typeof repoShape>;
+  /** GitHub's repository; a fork's has `parent` and `source`, each where the caller reads it. */
+  readonly repository: RepoShape & {
+    readonly parent?: RepoShape;
+    readonly source?: RepoShape;
+  };
   readonly version: string;
 }
 
@@ -49,7 +59,7 @@ export interface RepoMoved {
  * `GET /repos/:owner/:repo`. A name that redirects answers RepoMoved, but only once the Repo has
  * answered too, so an old name never reveals the new one to a caller who can't read it. An empty
  * repository's default branch is null, as GitHub's; its protected ref patterns are ours.
- * Calls: directory repoByName, then the Repo's GET / (2).
+ * Calls: directory repoByName, then the Repo's GET / (2); a fork's parent and source (NETWORK_CALLS).
  */
 export async function getRepo(
   deps: Deps,
@@ -66,7 +76,7 @@ export async function getRepo(
       fullName: d.owner + "/" + d.name,
       url: deps.origin + "/api/v3/repositories/" + String(d.id),
     };
-  return found(deps, d, view);
+  return await withNetwork(deps, d, view);
 }
 
 /** The repository as GitHub shapes it, from its directory row and the Repo's answer. */
@@ -88,13 +98,73 @@ export function found(deps: Deps, d: DirectoryRepo, view: RepoView): RepoFound {
 }
 
 /**
+ * `found`, with a fork's `parent` and `source` as GitHub's full repositories, each shaped for the
+ * caller and left out where the caller can't read it. `source` is the repository the network grew
+ * from, the parent itself for a fork of an original. Calls: none for a repository that isn't a
+ * fork; else the directory rows (1) and each one's Repo (1 or 2): NETWORK_CALLS.
+ */
+export async function withNetwork(
+  deps: Deps,
+  d: DirectoryRepo,
+  view: RepoView,
+): Promise<RepoFound> {
+  const own = found(deps, d, view);
+  const parentId = view.repo.parentId;
+  if (parentId === null) return own;
+  const sourceId = view.sourceId ?? parentId;
+  const ids = [...new Set([parentId, sourceId])];
+  const [rows, views] = await Promise.all([
+    reposByIds(deps.directory, ids),
+    Promise.all(ids.map((id) => readable(deps, id))),
+  ]);
+  const shaped = (id: number): RepoShape | undefined => {
+    const row = rows.get(id);
+    const v = views[ids.indexOf(id)];
+    return row === undefined || v === undefined
+      ? undefined
+      : found(deps, row, v).repository;
+  };
+  return related(own, shaped(parentId), shaped(sourceId));
+}
+
+/** The Repo's view of `id` for the caller, or undefined where the caller can't read it. 1 call. */
+export async function readable(
+  deps: Deps,
+  id: number,
+): Promise<RepoView | undefined> {
+  try {
+    return await deps.repo.get({ repoId: id });
+  } catch (error) {
+    // One the caller can't read is left out, as GitHub leaves out what it doesn't show.
+    if (error instanceof HttpError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+
+/** `own` with a fork's `parent` and `source`, each where there is one. */
+export function related(
+  own: RepoFound,
+  parent: RepoShape | undefined,
+  source: RepoShape | undefined,
+): RepoFound {
+  return {
+    ...own,
+    repository: {
+      ...own.repository,
+      ...(parent === undefined ? {} : { parent }),
+      ...(source === undefined ? {} : { source }),
+    },
+  };
+}
+
+/**
  * `GET /repositories/:id`, where a moved repository's 301 points. Calls: directory reposByIds,
  * then the Repo's GET / (2); its not-found covers one the caller can't read.
  */
 export async function getRepoById(deps: Deps, id: number): Promise<RepoFound> {
   const d = (await reposByIds(deps.directory, [id])).get(id);
   if (d === undefined) throw notFound();
-  return found(deps, d, await deps.repo.get({ repoId: d.id }));
+  return await withNetwork(deps, d, await deps.repo.get({ repoId: d.id }));
 }
 
 /**
@@ -327,7 +397,7 @@ function editOf(b: Body): RepoEdit {
  * `PATCH /repos/:owner/:repo {name?, description?, homepage?, private?, visibility?,
  * default_branch?, and GitHub's settings: has_issues?, allow_auto_merge?, delete_branch_on_merge?, …}`: the Repo edits it on the caller's seal, holding members:admin, an existing
  * default branch, a fork's visibility and the acceptance org's privacy; the repository answered as
- * GitHub's. Calls: directory repoByName (1), the Repo's PATCH / (2), its GET / (1).
+ * GitHub's. Calls: directory repoByName (1), the Repo's PATCH / (1), its GET / (1).
  */
 export async function editRepo(
   deps: Deps,
@@ -341,7 +411,11 @@ export async function editRepo(
   if (d === undefined) throw notFound();
   const after = await RepoClient.edit(deps.collab, d.id, edit);
   const view = await deps.repo.get({ repoId: d.id });
-  return found(deps, { ...d, name: after.name, redirected: false }, view);
+  return await withNetwork(
+    deps,
+    { ...d, name: after.name, redirected: false },
+    view,
+  );
 }
 
 /**
