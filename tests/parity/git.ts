@@ -716,7 +716,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:202",
     check:
       "v2 upload-pack takes only `ls-refs` or `fetch`; anything else is 400.",
-    system: "apps/git/src/protocol.ts:179",
+    system: "apps/git/src/protocol.ts:192",
     anchor: "throw new WireError(`unknown command ${cmd.command}`);",
     status: "same",
     how: "[G-git-60] ",
