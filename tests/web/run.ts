@@ -1147,7 +1147,8 @@ jobs:
     ["/agents", [">Agents</h1>", "Everyone here"]],
     // Every agent on the instance, for its administrator.
     ["/agents?everyone=1", ["builder", "critic"]],
-    ["/agents/acceptance-agents/builder", ['opened <a class="fe-title"']],
+    // Its work in people's terms (journey 3): the pull request it opened, as a row of Its work.
+    ["/agents/acceptance-agents/builder", ['id="work-h"', ">Opened<"]],
     ["/activity", ["builder"]],
     [
       "/acceptance/atlas",
@@ -2693,7 +2694,10 @@ jobs:
       // The creating push counts as one of the three: the page's feed makes every push a row of its
       // own, where REST's events give the first as a CreateEvent.
       const textOf = (html: string): string => html.replace(/<!-- -->/g, "");
-      for (const path of ["/activity", "/agents/acceptance-agents/builder"]) {
+      for (const path of [
+        "/activity",
+        "/agents/acceptance-agents/builder?tab=activity",
+      ]) {
         const r = await until(
           () => b.get(path),
           (p) => textOf(p.html).includes("3 times in"),
@@ -2998,7 +3002,8 @@ jobs:
       const r = await b.get("/agents/acceptance-agents/idle");
       expect(r.status === 200, `status ${r.status}`);
       expect(
-        r.html.includes("No activity yet") && !/latest 0 events/.test(r.html),
+        r.html.includes("Nothing yet in a repository you can see.") &&
+          !/latest 0 events/.test(r.html),
         "no empty-activity blank slate",
       );
       const v = await audit("/agents/acceptance-agents/idle", r.html);
@@ -3016,10 +3021,10 @@ jobs:
       });
       const r = await b.get("/agents/ada/ada-bot");
       expect(r.status === 200, `/agents/ada/ada-bot: ${r.status}`);
-      const owned =
-        r.html.split('class="profile-owner"')[1]?.split("</p>")[0] ?? "";
+      // Its header's line says whose it is: ada, signed in, reads "started by you", linked to her.
+      const owned = r.html.split('class="ah-line"')[1]?.split("</p>")[0] ?? "";
       expect(
-        owned.includes('href="/ada"') && owned.includes(">ada<"),
+        owned.includes('href="/ada"') && owned.includes(">you<"),
         `no owner on the bot's profile: ${owned.slice(0, 200)}`,
       );
       // An agent's name is its owner's to give: alone, it names no account.
@@ -9979,15 +9984,15 @@ jobs:
       );
       r = await b.get(tab);
       expect(
-        r.html.includes("$0.00 spent of $25.00") &&
-          r.html.includes("$25.00 left") &&
+        // The header's spend against its budget (AgentHeader), and the Sessions tab's ledger.
+        /\$0\.00<\/span><span class="ah-of"[^>]*> of \$25\.00/.test(r.html) &&
           r.html.includes('id="ledger-h"'),
         "the funded budget doesn't show",
       );
       v = await audit(`${tab}&fund=1`, (await b.get(`${tab}&fund=1`)).html);
       expect(v.length === 0, `${tab}&fund=1: ${v.join("\n    ")}`);
-      // Stop is one press, and ends the session alone: it lands on the agent's page with a flash that
-      // says so, and the agent isn't suspended (no panel).
+      // End session is one press, and ends the session alone: it lands on the agent's page with a
+      // flash that says so, and the agent isn't stopped (no panel; githost#146).
       const home = tab.slice(0, tab.indexOf("?"));
       const pressed = await b.post(tab, { action: "stop", session: sid });
       expect(
@@ -9998,7 +10003,7 @@ jobs:
       r = await b.get(pressed.location ?? home);
       expect(
         r.html.includes("Its session is ending") &&
-          r.html.includes("suspended.") &&
+          r.html.includes("isn&#39;t stopped") &&
           !r.html.includes('id="halt-h"'),
         `${home}: the page doesn't say what Stop did`,
       );
@@ -10014,18 +10019,19 @@ jobs:
         r.html.includes("Stopped by ada"),
         `${tab}: the session doesn't say who stopped it`,
       );
-      // Its session ended, it can be started again, and suspended: Suspend… asks why first.
+      // Its session ended, and it can be stopped: Stop… asks why first.
       r = await b.get(home);
       expect(
-        !r.html.includes('id="halt-h"') && r.html.includes("Suspend…"),
-        `${home}: the agent whose session stopped offers no Suspend…`,
+        !r.html.includes('id="halt-h"') && r.html.includes("Stop…"),
+        `${home}: the agent whose session ended offers no Stop…`,
       );
       v = await audit(
-        `${home}?confirm=suspend`,
-        (await b.get(`${home}?confirm=suspend`)).html,
+        `${home}?confirm=stop`,
+        (await b.get(`${home}?confirm=stop`)).html,
       );
-      expect(v.length === 0, `${home}?confirm=suspend: ${v.join("\n    ")}`);
-      // Suspended, its page says by whom and why, with Lift… beside it; lifted, it's as it was.
+      expect(v.length === 0, `${home}?confirm=stop: ${v.join("\n    ")}`);
+      // Stopped, its page says by whom and why, with Start it again beside it, which lifts the stop
+      // and nothing else; then it's as it was.
       const suspended = await b.post(home, {
         action: "suspend",
         why: "a web check",
@@ -10037,24 +10043,22 @@ jobs:
       r = await b.get(home);
       expect(
         r.html.includes('id="halt-h"') &&
-          r.html.includes("Suspended") &&
+          r.html.includes("Stopped") &&
           r.html.includes("a web check") &&
-          r.html.includes("Lift…"),
-        `${home}: the suspended agent's page doesn't say so, with Lift…`,
+          r.html.includes('value="again"') &&
+          r.html.includes("Start it again"),
+        `${home}: the stopped agent's page doesn't say so, with Start it again`,
       );
-      v = await audit(
-        `${home}?confirm=again`,
-        (await b.get(`${home}?confirm=again`)).html,
-      );
-      expect(v.length === 0, `${home}?confirm=again: ${v.join("\n    ")}`);
-      const lifted = await b.post(home, { action: "again", how: "lift" });
+      v = await audit(home, r.html);
+      expect(v.length === 0, `${home} (stopped): ${v.join("\n    ")}`);
+      const lifted = await b.post(home, { action: "again" });
       expect(
         lifted.status === 303 && (lifted.location ?? "").includes("done="),
         `lift: ${lifted.status} ${lifted.location}`,
       );
       expect(
         !(await b.get(home)).html.includes('id="halt-h"'),
-        `${home}: still suspended after Lift`,
+        `${home}: still stopped after Start it again`,
       );
 
       const one = `${list}/${id}`;

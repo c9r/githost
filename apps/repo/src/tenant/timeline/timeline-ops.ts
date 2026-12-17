@@ -336,6 +336,9 @@ function readersOf(
 }
 
 /** `GET /timeline`: newest first. */
+/** How many of the agents it made a whole read says the newest words of. */
+const MADE_SAID = 20;
+
 function list(
   access: Tenant.ContextAccess,
   q: Timeline.Query,
@@ -461,6 +464,7 @@ function list(
     retainedSince,
     unheard: whole === null ? null : TimelineSql.countUnheard(sql, whole),
     latest: whole === null ? null : StatusSql.selectNow(sql, whole),
+    made: whole === null ? [] : StatusSql.selectMadeNow(sql, whole, MADE_SAID),
   };
 }
 

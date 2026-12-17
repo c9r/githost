@@ -30,11 +30,13 @@ const ISLAND_FILE = "../components/docs/DocsHeader.astro";
 const SPENT_FILE = "../components/standing/Spent.astro";
 const ISSUE_SPENT_FILE = "../components/standing/IssueSpent.astro";
 const SINCE_FILE = "../components/standing/SinceCaughtUp.astro";
+const ORDER_LINE_FILE = "../components/record/OrderLine.astro";
 const ISLANDS = new Map([
   ["/_server-islands/DocsHeader", ISLAND_FILE],
   ["/_server-islands/Spent", SPENT_FILE],
   ["/_server-islands/IssueSpent", ISSUE_SPENT_FILE],
   ["/_server-islands/SinceCaughtUp", SINCE_FILE],
+  ["/_server-islands/OrderLine", ORDER_LINE_FILE],
 ]);
 
 /**
@@ -153,7 +155,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/watch.ts": 6,
   "[owner]/[repo]/tree.astro": 14, // the root lists who is added directly (+1); at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, each entry's last commit (one tree/commits walk), README, plus the shell's; below it repo, refs (the branch picker), the tree, each entry's last commit (which names the folder's latest too) and the viewer's watches, plus the shell's
   "activity.astro": 5,
-  "agents/[...name].astro": 18, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger; on the overview what a stop put down, and, stopped, the agents it started (+2)
+  "agents/[...name].astro": 20, // what it may use, its keys and its owner's Claude login (+2); the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger; on the overview what a stop put down, and, stopped, the agents it started (+2)
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners,
   // then its goal's repository, its words rendered (3) and its goal's title.
   "agents/[...name]/sessions/[id].astro": 14,
@@ -248,7 +250,10 @@ export const CEILINGS: Record<string, number> = {
   // The docs' header, a server island the prerendered pages ask for: signed in, the shell's two
   // calls (who, the unread dot); signed out, none.
   [ISLAND_FILE]: 2,
-  // What agents spent on a repository's issues, Standing's island (program #389): the shell's two,
+  // Who put a project's first issue first, its page's island: the shell's two, the issue's history
+  // (1), and who that was (1).
+  [ORDER_LINE_FILE]: 4,
+  // What agents spent on a repository's issues, under a project's views (program #389): the shell's two,
   // the Repo's rows (1), one readers ask per owner, at most 2, and the agents' names (2).
   [SPENT_FILE]: 7,
   // "Spent on this" in an issue's sidebar, the same reads for one issue: the shell's two, its rows

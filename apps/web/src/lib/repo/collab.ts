@@ -118,12 +118,21 @@ export async function peopleAndNames(
   const bare = [...new Set(names.map(key))]
     .filter((n) => n !== "" && !n.includes("/"))
     .slice(0, PEOPLE_NAMED);
+  // Agents named whole ("owner/name"): looked up too, in the same batch, only for whether each is
+  // revoked, which a page says beside the name (a revoked agent still assigned does nothing).
+  const whole = [...new Set(names.map(key))]
+    .filter((n) => n.includes("/"))
+    .slice(0, PEOPLE_NAMED);
   const accountsNamed = new Map<string, Account>();
+  const wholeNamed = new Map<string, Account>();
   const named: Named = (n) =>
     n.includes("/")
-      ? { login: n.replace(/^@/, ""), kind: "agent" }
+      ? (wholeNamed.get(key(n)) ?? {
+          login: n.replace(/^@/, ""),
+          kind: "agent",
+        })
       : accountsNamed.get(key(n));
-  if (unique.length === 0 && bare.length === 0)
+  if (unique.length === 0 && bare.length === 0 && whole.length === 0)
     return {
       who: (id) => userOf({ accounts: new Map(), agents: new Map() }, id),
       named,
@@ -136,6 +145,7 @@ export async function peopleAndNames(
   const accountChunks = chunks(unique.filter((id) => !isAgentId(id)));
   const agentChunks = chunks(unique.filter(isAgentId));
   const nameChunks = chunks(bare);
+  const wholeChunks = chunks(whole);
   s.budget.spend("directory people by id");
   const all = await batch(await s.directory(), [
     ...accountChunks.map((c) => accountsByIdsQuery(c)),
@@ -144,19 +154,29 @@ export async function peopleAndNames(
     ...nameChunks.map((c) =>
       agentsByLoginsQuery(c.map((n) => `${owner}/${n}`)),
     ),
+    ...wholeChunks.map((c) => agentsByLoginsQuery(c)),
   ]);
   const rows = all.slice(0, accountChunks.length + agentChunks.length);
+  const byName = all.slice(rows.length, all.length - wholeChunks.length);
   // The people first, then the owner's agents over them.
-  for (const x of all.slice(rows.length).flat())
+  for (const x of byName.flat())
     if ("asked" in x && typeof x.asked === "string") {
       if ("owner_id" in x)
         accountsNamed.set(x.asked.slice(x.asked.indexOf("/") + 1), {
           login: `${x.owner}/${x.name}`,
           kind: "agent",
+          ...(x.revoked === 1 ? { revoked: true } : {}),
         });
       else if (x.type === "User")
         accountsNamed.set(x.asked, { login: x.login, kind: "user" });
     }
+  for (const x of all.slice(all.length - wholeChunks.length).flat())
+    if ("asked" in x && typeof x.asked === "string" && "owner_id" in x)
+      wholeNamed.set(x.asked, {
+        login: `${x.owner}/${x.name}`,
+        kind: "agent",
+        ...(x.revoked === 1 ? { revoked: true } : {}),
+      });
   const accounts = new Map<number, NamedAccount>();
   const agents = new Map<number, NamedAgent>();
   const revoked = new Set<number>();
