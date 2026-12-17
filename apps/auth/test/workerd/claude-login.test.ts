@@ -150,6 +150,36 @@ describe("the owner's Claude sign-in", () => {
     ).toBe(403);
   });
 
+  it("tells the owner's own people which agent holds the lease, and nobody else", async () => {
+    await world();
+    const holding = async (bearer: string) =>
+      await call(bearer, "GET", "/claude-login");
+    const person = await principalSeal("person", "session");
+    // Nothing kept yet: no holder.
+    expect((await holding(person)).body).toEqual({ kept: false, holder: null });
+    await remoteControl(true);
+    expect(await ask(BOOT_1)).toMatchObject({ kind: "given" });
+    const held = (await holding(person)).body;
+    expect(held).toMatchObject({
+      kept: true,
+      holder: { agentId: ACCOUNTS.agent },
+    });
+    // Never anything of the pair.
+    expect(JSON.stringify(held)).not.toContain(SEED_A.box);
+    // Not the agent itself, nor a stranger.
+    expect(
+      (await holding(await principalSeal("agent", "session"))).status,
+    ).toBe(403);
+    expect(
+      (await holding(await principalSeal("stranger", "session"))).status,
+    ).toBe(403);
+    // A lapsed lease is no holder.
+    await runInDurableObject(stubOf("person"), (_i, state) => {
+      state.storage.sql.exec("UPDATE ClaudeLogin SET leaseUntil = 1");
+    });
+    expect((await holding(person)).body).toEqual({ kept: true, holder: null });
+  });
+
   it("has one holder: another hears only until when, and takes it once the lease lapses", async () => {
     await world();
     await remoteControl(true);
