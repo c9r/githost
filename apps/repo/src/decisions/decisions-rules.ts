@@ -10,7 +10,6 @@ const DECISION_ROLE: Readonly<Record<Decisions.Kind, Role | null>> = {
   review: "write",
   merge: "write",
   run_approval: "write",
-  ask: null,
 };
 
 /**

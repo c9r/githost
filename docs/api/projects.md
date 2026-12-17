@@ -119,7 +119,7 @@ type Project = {
 type ProjectPage = Omit<Record, "branches" | "branches_total" | "branches_truncated">;
 type Record = {
   config: { status: string[]; plan: string[]; include: string[]; exclude: string[]; branch: string | null;
-            issues: string | null; decisions: string | null };  // the places read: the convention, overridden by .githost/config (issues: the folder, slashes trimmed; null where turned off; decisions: left from decision files, which githost no longer offers)
+            issues: string | null };  // the places read: the convention, overridden by .githost/config (issues: the folder, slashes trimmed; null where turned off)
   config_error: string | null;
   config_warnings: string[];
   pending: boolean;            // true while a pass is due and hasn't run (everything else is empty), and while a summary from before activity rows had `project` is computed again
@@ -143,7 +143,6 @@ type Record = {
   // Both pages, for the page's project and everything below it:
   notes: { path: string; project: string | null; heading: string; last: Commit }[];   // ≤ 20 *.md changed in the default branch's last 20 commits, status files left out
   activity: (Commit & { branch: string; project: string })[];   // ≤ 30, newest first; `activity_more` (a project page) says it has more, in its git log. `project`: the deepest project holding all its work, "" the root (Activity's project). The root: across branches (gh-readonly-queue/* left out). A project: its commits and its sub-projects', on any branch
-  decisions: unknown | null;     // left from decision files, which githost no longer offers: don't rely on it
   issues: { assigned: AssignedIssue[]; assigned_more: boolean } | null;   // open issues assigned to this viewer, the page's project and below; null where `issues: []` turns them off (see the board)
 };
 ```

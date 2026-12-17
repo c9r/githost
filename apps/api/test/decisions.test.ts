@@ -17,7 +17,7 @@ const bound = (method: string, path: string): number =>
 /** A decision as the Repo answers it: asked of mona by mona, on pull 3. */
 const decision = (over: Record<string, unknown> = {}) => ({
   id: 7,
-  kind: "ask",
+  kind: "merge",
   subject: 3,
   ref: "main",
   title: "Ship it",
@@ -64,7 +64,7 @@ describe("/repos/:owner/:repo/decisions", () => {
     expect(r.body).toMatchObject([
       {
         id: 7,
-        kind: "ask",
+        kind: "merge",
         subject: { type: "PullRequest", number: 3, title: "Ship it" },
         asked_of: { login: "mona", id: MONA },
         holder: { login: "mona" },
@@ -93,13 +93,13 @@ describe("/repos/:owner/:repo/decisions", () => {
     const w = fakeWorld({ repo });
     const auth = "Bearer " + w.accounts.person.token;
     const anon = await call(w, "POST", PIN, {
-      body: { kind: "ask", subject: 3, asked_of: "mona", question: "?" },
+      body: { kind: "merge", subject: 3, asked_of: "mona", question: "?" },
     });
     expect(anon.status).toBe(401);
     for (const body of [
       { kind: "review", subject: 3, asked_of: "mona" },
-      { kind: "ask", subject: 3, asked_of: "mona" },
-      { kind: "ask", subject: 0, asked_of: "mona", question: "?" },
+      { kind: "ask", subject: 3, asked_of: "mona", question: "?" },
+      { kind: "merge", subject: 0, asked_of: "mona", question: "?" },
       { kind: "merge", subject: 3 },
     ]) {
       const bad = await call(w, "POST", PIN, { auth, body });
@@ -115,11 +115,16 @@ describe("/repos/:owner/:repo/decisions", () => {
     const before = w.subrequests();
     const made = await call(w, "POST", PIN, {
       auth,
-      body: { kind: "ask", subject: 3, asked_of: "mona", question: "Ship it?" },
+      body: {
+        kind: "merge",
+        subject: 3,
+        asked_of: "mona",
+        question: "Ship it?",
+      },
     });
     expect(made.status).toBe(201);
     expect(repoCalls(w.sent).at(-1)?.body).toEqual({
-      kind: "ask",
+      kind: "merge",
       subject: 3,
       askedOf: MONA,
       question: "Ship it?",
@@ -186,11 +191,15 @@ describe("GET /api/user/decisions", () => {
           decisions: [
             {
               repoId: 501,
-              path: "projects/p/decisions/ship.md",
+              path: "decision/7",
               v: 1,
               open: true,
               askedAt: 1,
-              card: { kind: "file", title: "Ship?" },
+              card: {
+                kind: "merge",
+                title: "Ship?",
+                subject: { kind: "pull", number: 3 },
+              },
             },
           ],
           total: 1,
@@ -208,18 +217,16 @@ describe("GET /api/user/decisions", () => {
     expect(r.body).toMatchObject({
       items: [
         {
-          kind: "file",
+          kind: "merge",
           title: "Ship?",
           repo: "acceptance/pin",
-          path: "projects/p/decisions/ship.md",
+          path: "decision/7",
         },
       ],
       total: 1,
       incomplete_results: true,
     });
-    expect(JSON.stringify(r.body)).toContain(
-      '/acceptance/pin/decisions/projects/p/decisions/ship.md"',
-    );
+    expect(JSON.stringify(r.body)).toContain('/acceptance/pin/pull/3"');
     const page = w.sent.find(
       (s) =>
         s.to === "inbox" &&

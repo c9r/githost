@@ -18,7 +18,6 @@ import type * as Agents from "@githost/auth/agents";
 import type * as Budget from "@githost/auth/budget";
 import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
 import type * as Session from "@githost/auth/session";
-import type * as Answers from "@githost/repo/answers";
 import type * as Commits from "@githost/repo/commits";
 import type * as Inbox from "@githost/repo/inbox";
 import type * as Issues from "@githost/repo/issues";
@@ -34,10 +33,7 @@ import type * as Repo from "@githost/repo/repo";
 import type * as Said from "@githost/repo/said";
 import type * as Tenant from "@githost/repo/tenant";
 import type * as Watches from "@githost/repo/watches";
-import {
-  parseDelivery,
-  render,
-} from "../../../plugins/githost/hooks/register.ts";
+import { parseDelivery } from "../../../plugins/githost/hooks/register.ts";
 import {
   AGENT,
   claimAt,
@@ -234,13 +230,8 @@ const recordFile = (
 });
 
 /** The record's read of `file`: no comments, history, parent or children; a viewer who may do all. */
-const conversation = (
-  file: Record_.FileFull,
-  decision: Record_.DecisionFacts | null,
-): Record_.Conversation => ({
+const conversation = (file: Record_.FileFull): Record_.Conversation => ({
   file,
-  decision,
-  after: null,
   comments: [],
   commentsMore: false,
   commentsTotal: 0,
@@ -250,34 +241,6 @@ const conversation = (
   schema: null,
   viewer: { admin: true, write: true, comment: true, triage: true },
 });
-
-/** The record's read of a decision file, as correct_assumption reads its answer back. */
-function decisionConversation(path: string): Record_.Conversation {
-  return conversation(
-    {
-      ...recordFile({
-        path,
-        oid: "d".repeat(40),
-        kind: "decision",
-        title: "Ship it?",
-        front: { options: ["yes", "no"], recommend: "yes" },
-        added: {
-          sha: HEAD,
-          at: Date.UTC(2026, 11, 3),
-          author: { accountId: 101, name: "Mona" },
-        },
-      }),
-      body: "# Ship it?\n\nWhy.\n",
-      bodyTruncated: false,
-    },
-    {
-      oid: "d".repeat(40),
-      decided: null,
-      known: true,
-      feedback: null,
-    },
-  );
-}
 
 /** Issue 7 of mona/kiosk, as the Repo answers it: by mona, assigned to her agent scout. */
 const ISSUE: Issues.Val = {
@@ -826,7 +789,6 @@ const RECORD: Record_.Summary = {
     exclude: [],
     branch: "project/{name}",
     issues: "issues",
-    decisions: "decisions",
   },
   ref: "refs/heads/main",
   builtFrom: HEAD,
@@ -857,28 +819,6 @@ const RECORD: Record_.Summary = {
   projectActivity: [],
   activityMore: false,
   workers: [],
-  decisions: {
-    open: [
-      {
-        ...recordFile({
-          path: "decisions/width.md",
-          kind: "decision",
-          title: "Header width",
-          front: { for: "@mona", options: ["wrap", "clip"] },
-          added: {
-            sha: HEAD,
-            at: RECORD_COMMIT.at,
-            author: RECORD_COMMIT.author,
-          },
-        }),
-        decision: { oid: null, decided: null, known: true, feedback: null },
-      },
-    ],
-    openTotal: 1,
-    forYou: [],
-    decided: [],
-    decidedMore: false,
-  },
   issues: { assigned: [], assignedMore: false },
 };
 
@@ -951,7 +891,6 @@ const SCOUT_STATUS: Said.Val = {
   text: "Moving the carriers",
   issue: { number: 7 },
   assuming: ["One server runs it; I haven't checked."],
-  answered: [],
   removed: null,
 };
 
@@ -1032,8 +971,6 @@ function repoAnswer(s: Sent): Answer {
         };
   if (s.path === "/statuses/101/4" && s.method === "GET")
     return { status: 200, body: SCOUT_STATUS };
-  if (s.path.startsWith("/answers/beliefs"))
-    return { status: 200, body: [] satisfies readonly Answers.About[] };
   if (s.path.startsWith("/statuses"))
     return s.method === "POST"
       ? {
@@ -1046,14 +983,6 @@ function repoAnswer(s: Sent): Answer {
             status: 200,
             body: { statuses: [], next: null } satisfies Said.List,
           };
-  if (s.path.startsWith("/record/file?path=decisions"))
-    return {
-      status: 200,
-      body: decisionConversation(
-        new URLSearchParams(s.path.slice(s.path.indexOf("?"))).get("path") ??
-          "",
-      ),
-    };
   if (s.path === "/record/board?project=app")
     return {
       status: 200,
@@ -1192,19 +1121,16 @@ function repoAnswer(s: Sent): Answer {
   if (s.path.startsWith("/record/file?"))
     return {
       status: 200,
-      body: conversation(
-        {
-          ...recordFile({
-            path: "issues/a.md",
-            oid: "f".repeat(40),
-            kind: "issue",
-            title: "A",
-          }),
-          body: "",
-          bodyTruncated: false,
-        },
-        null,
-      ),
+      body: conversation({
+        ...recordFile({
+          path: "issues/a.md",
+          oid: "f".repeat(40),
+          kind: "issue",
+          title: "A",
+        }),
+        body: "",
+        bodyTruncated: false,
+      }),
     };
   if (s.path === "/issues/7/promote")
     return {
@@ -1549,15 +1475,6 @@ const SAID: Tenant.Status.Val = {
   text: "Moving the carriers",
   issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
   assuming: ["One server runs it; I haven't checked."],
-  answered: [
-    {
-      n: 1,
-      belief: { status: 4, n: 1 },
-      at: Date.UTC(2026, 11, 4),
-      repoId: 501,
-      byId: 101,
-    },
-  ],
   removed: null,
   sessionNow: null,
   agentNow: null,
@@ -2320,13 +2237,6 @@ describe("each tool", () => {
           text: "Moving the carriers",
           issue: "mona/kiosk#7",
           assuming: ["One server runs it; I haven't checked."],
-          // The home keeps which repository answered, never the decision file's path.
-          answered: [
-            {
-              assuming: "One server runs it; I haven't checked.",
-              at: "2026-12-04T00:00:00.000Z",
-            },
-          ],
           session: null,
           session_now: null,
         },
@@ -2407,7 +2317,6 @@ describe("each tool", () => {
                     text: "Moving the carriers",
                     issue: { number: 7 },
                     assuming: ["One server; not checked."],
-                    answered: [],
                     removed: null,
                   },
                 ],
@@ -2536,155 +2445,6 @@ describe("each tool", () => {
     expect(at(bad.body, "result", "structuredContent", "error")).toBe(
       "id is required: the thread's id",
     );
-  });
-
-  it("an answer reaches the session as the person's words first, what's asked, and who passed it on apart", async () => {
-    const answered = (
-      item: Inbox.Change,
-      threadId: number,
-    ): NonNullable<Inbox.TakeAnswer["delivery"]>["threads"][number] => ({
-      threadId,
-      repo: { repoId: 501, tenantId: 1, visibility: "private" },
-      subject: {
-        type: "File",
-        path: "api/decisions/where.md",
-        title: "Where do results live?",
-        url: "/repos/501/record/file?path=x",
-      },
-      reason: "answer",
-      unread: true,
-      updatedAt: 0,
-      lastReadAt: null,
-      actor: { accountId: SCOUT, kind: "Bot", ownerId: PERSON.id },
-      relation: "tree",
-      role: null,
-      retiredMentionId: null,
-      watch: null,
-      reach: "now",
-      change: { by: [SCOUT], items: [item], text: "answered" },
-      text: null,
-    });
-    const said = {
-      choice: "postgres",
-      words: "We run several servers.\nOne file won't do.",
-      byId: PERSON.id,
-      belief: false,
-    };
-    const taken: Inbox.TakeAnswer = {
-      delivery: {
-        deliveryId: "0123456789abcdef",
-        more: 0,
-        leaseUntil: 0,
-        threads: [
-          answered({ kind: "answered", was: "sqlite", ...said }, 4),
-          answered(
-            {
-              kind: "told",
-              number: 9,
-              repo: null,
-              why: "It opens the file.",
-              ...said,
-            },
-            5,
-          ),
-        ],
-      },
-    };
-    const w = fakeWorld({ inbox: () => ({ status: 200, body: taken }) });
-    const r = await callTool(w, w.accounts.agent.token, "take_delivery", {});
-    const d = parseDelivery(at(r.body, "result", "structuredContent"));
-    const text = d === null || d === undefined ? "" : render(d);
-    const page = /Read: (\S+)/.exec(text)?.[1] ?? "";
-    expect(page).toMatch(
-      /\/mona\/kiosk\/decisions\/api\/decisions\/where\.md$/,
-    );
-    const lines = text.split("\n");
-    expect(lines[1]).toBe(
-      '- mona/kiosk:api/decisions/where.md "Where do results live?":',
-    );
-    expect(lines.slice(2, 4)).toEqual([
-      "  mona changed the answer from sqlite to postgres",
-      "  > We run several servers. One file won't do.",
-    ]);
-    expect(lines[4]).toContain("tell each one yourself");
-    expect(lines[4]).not.toMatch(/wrong|incorrect|your guess/i);
-    expect(lines.slice(7, 11)).toEqual([
-      "  mona answered: postgres",
-      "  > We run several servers. One file won't do.",
-      "  mona/scout thinks it may reach #9:",
-      "  > It opens the file.",
-    ]);
-    expect(lines[11]).toContain("on your pull request or issue");
-  });
-
-  it("what a person says to an assumption reaches the agent as theirs, beside the assumption", async () => {
-    const line = (
-      item: Inbox.Change,
-      threadId: number,
-    ): NonNullable<Inbox.TakeAnswer["delivery"]>["threads"][number] => ({
-      threadId,
-      repo: { repoId: 501, tenantId: 1, visibility: "private" },
-      subject: {
-        type: "File",
-        path: "decisions/nobody-calls-v1-scout-41-2.md",
-        title: "Nobody outside calls v1",
-        url: "/repos/501/record/file?path=x",
-      },
-      reason: "answer",
-      unread: true,
-      updatedAt: 0,
-      lastReadAt: null,
-      actor: { accountId: PERSON.id, kind: "User", ownerId: null },
-      relation: "tree",
-      role: null,
-      retiredMentionId: null,
-      watch: null,
-      reach: "now",
-      change: { by: [PERSON.id], items: [item], text: "answered" },
-      text: null,
-    });
-    const said = {
-      choice: "Our phone app calls v1.",
-      words: null,
-      byId: PERSON.id,
-      belief: true,
-    };
-    const taken: Inbox.TakeAnswer = {
-      delivery: {
-        deliveryId: "0123456789abcdef",
-        more: 0,
-        leaseUntil: 0,
-        threads: [
-          line({ kind: "answered", was: null, ...said }, 4),
-          line(
-            {
-              kind: "told",
-              number: 9,
-              repo: "mona/code",
-              why: "It drops v1.",
-              ...said,
-            },
-            5,
-          ),
-        ],
-      },
-    };
-    const w = fakeWorld({ inbox: () => ({ status: 200, body: taken }) });
-    const r = await callTool(w, w.accounts.agent.token, "take_delivery", {});
-    const d = parseDelivery(at(r.body, "result", "structuredContent"));
-    const lines = (d === null || d === undefined ? "" : render(d)).split("\n");
-    expect(lines[1]).toContain('"Nobody outside calls v1":');
-    expect(lines.slice(2, 4)).toEqual([
-      "  You were assuming this. mona says:",
-      "  > Our phone app calls v1.",
-    ]);
-    expect(lines[4]).toContain("tell each one yourself");
-    expect(lines.slice(7, 11)).toEqual([
-      "  Another agent was assuming this. mona says:",
-      "  > Our phone app calls v1.",
-      "  mona thinks it may reach mona/code#9:",
-      "  > It drops v1.",
-    ]);
   });
 
   it("take_delivery hands githost's plugin a delivery it reads, a message whole with its sender", async () => {
@@ -3095,13 +2855,6 @@ describe("the issue tools", () => {
       text,
       issue: { number: 7 },
       assuming,
-      answered: assuming.map((_, i) => ({
-        n: i + 1,
-        belief: { status: statusId, n: i + 1 },
-        at: Date.UTC(2026, 11, 9),
-        path: null,
-        byId: null,
-      })),
       removed: null,
     });
     const read = async (
@@ -3138,12 +2891,6 @@ describe("the issue tools", () => {
         at: "2026-12-03T00:00:00.000Z",
         text: "Starting",
         assuming: ["One server; not checked."],
-        answered: [
-          {
-            assuming: "One server; not checked.",
-            at: "2026-12-09T00:00:00.000Z",
-          },
-        ],
       },
     ]);
     // It says they couldn't be read, so it doesn't look as if nobody said anything.
@@ -4168,7 +3915,7 @@ describe("the merge tools", () => {
     expect(at(r.body, "result", "isError")).toBeUndefined();
     expect(at(r.body, "result", "structuredContent")).toMatchObject({
       pending: false,
-      config: { decisions: "decisions" },
+      config: { issues: "issues" },
       status: { path: "STATUS.md", markdown: "# Kiosk" },
       branches: [
         { name: "refs/heads/wrap", ahead_capped: false, behind_capped: true },
@@ -4185,22 +3932,6 @@ describe("the merge tools", () => {
       ],
       activity: [{ sha: HEAD, author: { login: "mona" }, project: "web" }],
       activity_more: false,
-      decisions: {
-        open: [
-          {
-            path: "decisions/width.md",
-            options: ["wrap", "clip"],
-            for: ["@mona"],
-            decided: null,
-            decided_by: null,
-            known: true,
-            asked_by: { login: "mona", name: "Mona", pushed_by: null },
-            feedback: null,
-          },
-        ],
-        open_total: 1,
-        decided_more: false,
-      },
       issues: { assigned: [], assigned_more: false },
     });
     expect(
@@ -5462,15 +5193,8 @@ describe("whoami", () => {
     expect(at(out, "status")).toMatchObject({
       text: "Moving the carriers",
       assuming: SAID.assuming,
-      // Each with what someone has answered since.
-      answered: [
-        { assuming: SAID.assuming[0], at: "2026-12-04T00:00:00.000Z" },
-      ],
       earlier: {
         assuming: SAID.assuming,
-        answered: [
-          { assuming: SAID.assuming[0], at: "2026-12-04T00:00:00.000Z" },
-        ],
       },
     });
     expect(at(out, "answers_to")).toEqual({ login: "mona", text: null });

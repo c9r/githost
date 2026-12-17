@@ -1,6 +1,5 @@
 // The record aspect's actor messages (queue.ts's conventions): record/compute, one record pass;
-// record/feed, one step of the decision feed (record-feed.ts); and record/close, "Closes #n" for
-// issue files (issues-closing.ts queues it, RecordWrites.closeFiles commits it).
+// record/events, what a push did to issue files; and record/close, "Closes #n" for issue files (issues-closing.ts queues it, RecordWrites.closeFiles commits it).
 // Armed by a branch update (RecordOps.refsMoved) through the aspect's mark, so a burst of pushes is
 // one pass, and by a pass that leaves work (a rebuild's next page, the first build's catch-up diff,
 // refs that moved meanwhile).
@@ -12,17 +11,12 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { canStill } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordEvents from "./record-events.ts";
-import * as RecordFeed from "./record-feed.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordWrites from "./record-writes.ts";
 import type * as Record_ from "./record.ts";
 
 interface RecordComputeMessage {
   readonly type: "record/compute";
-}
-
-interface RecordFeedMessage {
-  readonly type: "record/feed";
 }
 
 /** Issue files a push or a merge closes, at most CLOSE_BATCH, as whoever pushed or merged. */
@@ -36,7 +30,6 @@ interface RecordCloseMessage extends Record_.CloseFiles {
 
 type RecordMessage =
   | RecordComputeMessage
-  | RecordFeedMessage
   | RecordEvents.Message
   | RecordCloseMessage;
 
@@ -98,8 +91,6 @@ function receiveRecordMessage(
   switch (message.type) {
     case "record/compute":
       return RecordOps.compute(access, Date.now());
-    case "record/feed":
-      return RecordFeed.step(access, Date.now());
     case "record/events":
       return RecordEvents.receive(receive.context, message);
     case "record/close":
@@ -112,11 +103,6 @@ const recordPolicies: Queue.Policies<RecordMessage> = {
     kind: "may-be-dropped",
     why: "A derived index, rebuilt from git: a lost pass leaves the record at its last tip until the next branch update arms another (a mark older than a minute is taken as lost and replaced). The engine's record pass 1; a directory batch for the logins authors and @names name 1, and for the owner's agents of bare @names 1.",
     cost: 3,
-  },
-  "record/feed": {
-    kind: "may-be-dropped",
-    why: "The marks it reads stay until a step tells them: a lost step leaves them for the next pass that marks a decision to arm again (a mark older than a minute is taken as lost and replaced). One directory batch for the `for:` names of at most FEED_PATHS decisions 1, and for the owner's agents of bare names 1; the Inbox deliveries go through the outbox.",
-    cost: 2,
   },
   "record/events": {
     kind: "must-not-be-lost",

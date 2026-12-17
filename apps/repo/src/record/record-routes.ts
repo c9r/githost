@@ -12,8 +12,8 @@ import {
 /** The fronts' reads (api's REST record, mcp's `record` tool, web's pages) on the caller's seal. */
 const read = [anonymous, principal, job, service(FRONTS, "collab")];
 /**
- * The writes: the caller's own credential, or a front's call on the caller's seal (mcp's promote and
- * decision tools), as POST /commits takes. can() checks the caller either way.
+ * The writes: the caller's own credential, or a front's call on the caller's seal (mcp's promote),
+ * as POST /commits takes. can() checks the caller either way.
  */
 const write = [principal, service(FRONTS, "collab")];
 /** can() 1 or 2 (one who can't push is asked about again, as an issue's writer), the caller's login ≤ 1, the engine's blobs ≤ 1, commitFiles ≤ 11 but for its login (record-writes.ts). */
@@ -63,7 +63,7 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "Issue or decision files (contents:read): ?kind=issue|decision (issue), project=<path> (the root: all), state, is=open|closed (closed: `state:` is the closed state), after=<path>, per_page (≤100); by path, `next` the cursor, with the open and closed counts. Record.FilesPage.",
+      "Issue files (contents:read): ?kind=issue, project=<path> (the root: all), state, is=open|closed (closed: `state:` is the closed state), after=<path>, per_page (≤100); by path, `next` the cursor, with the open and closed counts. Record.FilesPage.",
   },
   {
     aspect: "record",
@@ -91,7 +91,7 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "One record file (contents:read), ?path=: its body, and an issue's comments (oldest first, ≤100) and history (the last 50 changes), or a decision's facts; an issue's parent (as `parent:` names it) and children (≤50 direct, the subtree's states counted over ≤1000, open ones due after it ≤20); what the reader may write. 404 when the index has no such file. Record.Conversation.",
+      "One record file (contents:read), ?path=: its body, and an issue's comments (oldest first, ≤100) and history (the last 50 changes); an issue's parent (as `parent:` names it) and children (≤50 direct, the subtree's states counted over ≤1000, open ones due after it ≤20); what the reader may write. 404 when the index has no such file. Record.Conversation.",
   },
   {
     aspect: "record",
@@ -137,15 +137,6 @@ const RECORD_ROUTES: readonly Route[] = [
     subrequests: WRITE_SUBREQUESTS,
     summary:
       "Open an issue file (contents:write), {project, title, body?, state?, assignees?, labels?}: one commit writing <project>/<issues>/<slug>.md, a free name (-2, -3 …). In the index at once. 201 with Record.Written (its number). Or {project, issues: [{title, body?, state?, parent?, assignees?, labels?}]}, 1 to 20 (the gateway's POST /conversations with issues[]): each named apart from the others, all in one commit, the same calls as one. 201 with Record.IssuesWritten; 422 past 20.",
-  },
-  {
-    aspect: "record",
-    method: "POST",
-    path: "/record/decisions",
-    accepts: write,
-    subrequests: WRITE_SUBREQUESTS,
-    summary:
-      "Ask for a decision, {path, title, question, options (2 to 20), recommend?, for?, means?, message?}: one commit adding the decision file, written whole by githost (record-ask.ts). By one who may push it, or for anyone with a role here and issues: write, in a repository with a .githost/ directory, at a project's decisions folder. 201 with Record.Asked; 409 where a file is there already; 422 what isn't a question.",
   },
   {
     aspect: "record",
