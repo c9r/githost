@@ -86,7 +86,7 @@ const next =
   {status !== null ? (
     <>
       <p class="on-text">{status.text}</p>
-      <p class="on-meta">
+      <p class="on-meta" data-at={status.at} data-new-kind="status" data-new-here>
         <Time at={status.at} />
         {status.issue !== null && <> · on <a class="on-issue" href={href(status.issue)}>{named(status.issue)}</a></>}
       </p>

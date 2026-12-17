@@ -21,6 +21,7 @@ import { asksOf, workOf } from "../../lib/account/work";
 import Stream from "../../components/agents/Stream.astro";
 import PullRows from "../../components/agents/PullRows.astro";
 import SaidToNote from "../../components/agents/SaidToNote.astro";
+import SinceLooked from "../../components/agents/SinceLooked.astro";
 import { pullsShown } from "../../lib/account/agent-pulls";
 import * as Inbox from "../../lib/inbox/read";
 import { longer } from "../../lib/account/ending";
@@ -441,6 +442,7 @@ const haltRunner = live === undefined ? null : (() => {
 
   {tab === "overview" && a !== null && (
     <div class="pf">
+      <SinceLooked agent={login} />
       {confirm === "revoke" && !isSelf && !gone && (
         <Confirm id="revoke" level={2} title={revokeTitle} action={here} value="revoke" confirm={madeCount === null ? `Revoke ${short} and its agents` : madeCount === 0 ? `Revoke ${short}` : `Revoke all ${madeCount + 1}`} cancel={here}>
           {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
@@ -490,7 +492,7 @@ const haltRunner = live === undefined ? null : (() => {
         ) : (
           <ul class="sheet sheet-rows work-list">
             {work.map((w) => (
-              <li class="item-row work-row">
+              <li class="item-row work-row" data-at={w.at} data-new-kind="work">
                 <span class:list={["work-kind", { "is-done": w.tone === "done" }]}>{w.kind}</span>
                 <span class="work-what">{w.said !== undefined && (w.whole !== undefined ? (
                   <details class="work-whole"><summary><span class="work-said">“{w.said}”</span> <span class="work-show">Show all</span><span class="work-less">Show less</span></summary><p class="work-all">{w.whole}</p></details>
