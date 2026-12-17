@@ -635,29 +635,16 @@ describe("an administrator's restored grant (PUT /api/admin/repos/:r/grants/:log
     );
   });
 
-  it("shuts an agent out again with a null role, and no person", async () => {
+  it("refuses a null role: no list keeps an agent out any more", async () => {
     const w = fakeWorld();
-    const auth = "Bearer " + w.accounts.admin.token;
-    const put = (who: string, body: object) =>
-      call(w, "PUT", PIN + "/grants/" + encodeURIComponent(who), {
-        auth,
-        body,
-      });
-    expect(await put("acceptance-agents/w", { role: null })).toMatchObject({
-      status: 200,
-      body: { name: "acceptance-agents/w", role: null, restore: true },
-    });
-    expect(w.sent.at(-1)).toMatchObject({
-      to: "tenant",
-      path: "/reach/restore/501/" + String(2 ** 40 + 1),
-      body: { role: null },
-    });
-    const sent = w.sent.filter((s) => s.to === "tenant").length;
-    expect((await put("mona", { role: null })).status).toBe(400);
-    expect(
-      (await put("acceptance-agents/w", { role: null, refs: ["main"] })).status,
-    ).toBe(400);
-    expect(w.sent.filter((s) => s.to === "tenant")).toHaveLength(sent);
+    const r = await call(
+      w,
+      "PUT",
+      PIN + "/grants/" + encodeURIComponent("acceptance-agents/w"),
+      { auth: "Bearer " + w.accounts.admin.token, body: { role: null } },
+    );
+    expect(r.status).toBe(400);
+    expect(w.sent.some((s) => s.to === "tenant")).toBe(false);
   });
 
   it("refuses a field it would ignore, and grants nothing", async () => {

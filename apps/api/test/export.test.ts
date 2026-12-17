@@ -137,13 +137,8 @@ describe("export", () => {
         teams: [{ slug: "docs", role: "read" }],
         next: null,
       });
-      expect((await get("/shut-out")).body).toEqual({
-        agents: ["mona/scout"],
-        unnamed: [2 ** 40 + 999_999],
-        next: null,
-      });
       const asked = w.sent.filter((s) => s.to === "tenant");
-      expect(asked).toHaveLength(5);
+      expect(asked).toHaveLength(4);
       for (const s of asked) expect(await claimAt(s, "repo")).toEqual(claim);
       expect((await get("/teams?after=x")).status).toBe(400);
     }

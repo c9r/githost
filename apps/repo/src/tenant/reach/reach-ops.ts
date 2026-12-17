@@ -53,7 +53,6 @@ import {
   type GrantPut,
   type GrantScope,
   type GrantsAnswer,
-  type ShutOutAnswer,
   type Invitation,
   type InvitationAsk,
   type InvitationCreate,
@@ -1321,49 +1320,6 @@ function grants(
 }
 
 /**
- * `GET /reach/repos/:repoId/shut-out`: a page of the agents kept out of it, by account id, for its
- * export: a repository admin's, or a site administrator's backup.
- */
-function shutOutOf(
-  access: Tenant.ContextAccess,
-  repoId: number,
-  after: number,
-  limit: number,
-): ShutOutAnswer {
-  const { context } = access;
-  requireRepo(context, repoId);
-  TenantAuth.requireRepoAdminOrSite(access, repoId);
-  const accountIds = ReachSql.listShutOut(context.sql, repoId, after, limit);
-  return {
-    accountIds,
-    next: accountIds.length === limit ? (accountIds.at(-1) ?? null) : null,
-  };
-}
-
-/**
- * The same route with a null role: an agent shut out again as it was. One given a role here since
- * stays in: a grant is what lets an agent back in.
- */
-function restoreShutOut(
-  access: Tenant.ContextAccess,
-  repoId: number,
-  accountId: number,
-  now: number,
-): void {
-  const { context } = access;
-  requireRepo(context, repoId);
-  if (!isAgentId(accountId))
-    refuse(400, "contract", "Only an agent is shut out: role can't be null");
-  const change = () => {
-    if (ReachSql.selectAccess(context.sql, repoId, accountId) !== undefined)
-      return;
-    if (ReachSql.shutOut(context.sql, repoId, accountId))
-      ReachAskersOps.changed(context);
-  };
-  AuditActs.byCaller(access, now, change, "restored");
-}
-
-/**
  * `PUT /reach/restore/:repoId/:accountId` (S(api, admin), a site administrator's restore from a
  * backup): the grant written as it was, without the invitation a person new to the repository or
  * another owner's agent would otherwise need. An agent's home is learned as putAccess learns it (1).
@@ -1454,8 +1410,8 @@ async function agentHomeToLearn(
 
 /**
  * `DELETE /reach/access/:repoId/:accountId`: a direct grant withdrawn, and an invitation they have
- * waiting here, as on GitHub, so they can't accept their way back in. An agent isn't shut out any
- * more (#105, program projects/platform/notebooks/shut-out.md): one that reaches the repository
+ * waiting here, as on GitHub, so they can't accept their way back in. An agent loses only its
+ * direct role (#105, program projects/platform/notebooks/shut-out.md): one that reaches the repository
  * through its maker's role, or by its organization's grant, still does, and the answer says so. The
  * grantee's home the change goes to (null: none), which the route delivers to before it answers, so
  * the home stops listing the repository at once (main's hideRemoved).
@@ -1569,8 +1525,8 @@ const keyAfter = (a: ReachSql.LoginKey, b: ReachSql.LoginKey): boolean =>
  * write sees only direct grants and the owner (`trimmed`), and may not list outside collaborators.
  * Each person carries every source of its role, a team by slug, and an agent what its owner takes
  * away (`limitedBy`). An agent another agent made is listed wherever its maker's grant is, with its
- * maker as its source, and an administrator is also told which are shut out. The page reads one
- * window of PEOPLE_WINDOW logins, so it may be short, even empty, with `next` to follow. Calls: at most one, the directory's owners of the page's agents
+ * maker as its source. The page reads one window of PEOPLE_WINDOW logins, so it may be short, even
+ * empty, with `next` to follow. Calls: at most one, the directory's owners of the page's agents
  * this Tenant holds no row for.
  */
 async function people(
@@ -1672,20 +1628,12 @@ async function people(
         ? null
         : cursorOf(through);
   const isOwner = new Set(owners.map((o) => o.accountId));
-  const administers = !trimmed && own >= ReachSql.rankOf("admin");
-  const shutOut: { accountId: number; maker: number }[] = [];
   const out: Person[] = [];
   for (const k of page) {
     const sources: Source[] = [];
     // An organization's agent here holds its grant's role, and nothing else gives it one.
     const granted = ReachSql.grantRankOn(sql, q.repoId, k.accountId);
     if (granted !== undefined) {
-      if (ReachSql.isShutOut(sql, q.repoId, k.accountId)) {
-        const maker = MadeOps.of(context, k.accountId)?.chain[0];
-        if (administers && maker !== undefined)
-          shutOut.push({ accountId: k.accountId, maker });
-        continue;
-      }
       const role = ReachSql.roleAt(granted);
       if (role === null) continue;
       out.push({
@@ -1718,10 +1666,6 @@ async function people(
     const made = MadeOps.of(context, k.accountId);
     const maker = made?.chain[0];
     if (made !== undefined && maker !== undefined) {
-      if (ReachSql.isShutOut(sql, q.repoId, k.accountId)) {
-        if (administers) shutOut.push({ accountId: k.accountId, maker });
-        continue;
-      }
       // Outside its own grant it reaches nothing here, whatever it or its maker holds.
       if (made.repos !== null && !made.repos.includes(q.repoId)) continue;
       const above = ReachSql.chainRankOn(sql, q.repoId, made.links.slice(1), {
@@ -1751,7 +1695,7 @@ async function people(
     });
   }
   // Trimmed, the org's roles are hidden, and with them an owner's: no limits show.
-  if (trimmed) return { people: out, shutOut, next, trimmed };
+  if (trimmed) return { people: out, next, trimmed };
   const agentOwners = await ownersOf(
     context,
     out
@@ -1773,7 +1717,7 @@ async function people(
       ? capped(p, { accountId: ownerId, role: ReachSql.roleAt(rank) })
       : p;
   });
-  return { people: limited, shutOut, next, trimmed };
+  return { people: limited, next, trimmed };
 }
 
 /**
@@ -2575,8 +2519,6 @@ export {
   putTeamMember,
   removeAccess,
   restoreAccess,
-  restoreShutOut,
-  shutOutOf,
   grants,
   restoreBase,
   mayCreate,

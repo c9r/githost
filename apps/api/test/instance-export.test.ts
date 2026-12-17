@@ -130,14 +130,14 @@ describe("the scheduled backup's reads", () => {
       204,
     );
     const at = `/api/repos/acceptance%2Fpin/export/${ID}`;
-    for (const what of ["collaborators", "teams", "shut-out"])
+    for (const what of ["collaborators", "teams"])
       expect((await call(w, "GET", `${at}/${what}`, { auth })).status).toBe(
         200,
       );
     const sent = w.sent.filter(
       (s) => s.to === "repo-service" || s.to === "tenant",
     );
-    expect(sent).toHaveLength(9);
+    expect(sent).toHaveLength(8);
     for (const s of sent) {
       expect(await claimAt(s, "repo")).toEqual({
         iss: "api",
@@ -148,7 +148,7 @@ describe("the scheduled backup's reads", () => {
     }
     // Her standing was never asked of a repository or a Tenant: auth's word, once a request.
     expect(w.sent.filter((s) => s.path === "/service/site-admin")).toHaveLength(
-      9,
+      8,
     );
   });
 

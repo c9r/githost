@@ -60,11 +60,6 @@ export interface AccessInvite {
 /** Everything the page reads. `hidden`: the repository's teams, which the Tenant shows its admins only. */
 export interface AccessView {
   readonly collaborators: Collaborator[];
-  /** Agents of this page that would act with their maker's role here, but are shut out. */
-  readonly shutOut: readonly {
-    readonly login: string;
-    readonly maker: string;
-  }[];
   /** The Tenant's cursor the next page of direct grants starts after; null on the last. */
   readonly next: string | null;
   readonly invites: AccessInvite[];
@@ -146,7 +141,6 @@ export async function accessView(
         ...(p.limitedBy === null ? [] : [p.limitedBy.accountId]),
         ...p.sources.flatMap((x) => (x.maker === undefined ? [] : [x.maker])),
       ]),
-      ...people.shutOut.flatMap((a) => [a.accountId, a.maker]),
       ...invites.flatMap((i) => [i.inviteeId, i.invitedBy]),
     ]),
   ]);
@@ -199,17 +193,6 @@ export async function accessView(
                           ? null
                           : PERMISSION[p.limitedBy.role],
                     },
-            },
-          ];
-    }),
-    shutOut: people.shutOut.flatMap((a) => {
-      const who = named(a.accountId);
-      return who === undefined || retired(a.accountId)
-        ? []
-        : [
-            {
-              login: who.login,
-              maker: named(a.maker)?.login ?? `account ${String(a.maker)}`,
             },
           ];
     }),

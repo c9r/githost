@@ -3984,9 +3984,8 @@ const atlasRelease02 = {
 
 /** An agent of the acceptance org (directory id, past AGENT_IDS): acceptance/scout. */
 const SCOUT = 2 ** 40 + 2;
-/** Made by scout: lookout acts with its role on atlas, and courier is shut out of it. */
+/** Made by scout: lookout acts with its role on atlas. */
 const LOOKOUT = 2 ** 40 + 14;
-const COURIER = 2 ** 40 + 15;
 
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
@@ -4289,7 +4288,6 @@ const TENANTS: Record<
                     (x) => x.kind === "direct" || x.kind === "maker",
                   ),
               ),
-            shutOut: [{ accountId: COURIER, maker: SCOUT }],
             next: null,
             trimmed: false,
           });

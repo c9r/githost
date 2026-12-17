@@ -61,15 +61,5 @@ function prune(sql: SqlStorage, cutoff: number, limit: number): void {
     .toArray();
 }
 
-/** Where `left` was shut out, `accountId`, which it made or which was made below it, is too. */
-function keepShutOut(sql: SqlStorage, left: number, accountId: number): void {
-  sql.exec(
-    "INSERT INTO shut_out (repo_id, account_id) SELECT repo_id, ? FROM shut_out WHERE account_id = ? " +
-      "ON CONFLICT DO NOTHING",
-    accountId,
-    left,
-  );
-}
-
 export type { MadeRow };
-export { keepShutOut, prune, put, remove, select };
+export { prune, put, remove, select };

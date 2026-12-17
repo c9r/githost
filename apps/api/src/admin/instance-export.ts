@@ -81,11 +81,7 @@ const EXPORT_READS: readonly (readonly [string, RegExp])[] = [
   [
     "GET",
     new RegExp(
-      "^" +
-        EXPORT +
-        "/" +
-        ID +
-        "/(objects|object|collaborators|teams|shut-out)$",
+      "^" + EXPORT + "/" + ID + "/(objects|object|collaborators|teams)$",
     ),
   ],
   // The repository's saved keys (program#364, backup.ts exportKeys): each box still sealed to the

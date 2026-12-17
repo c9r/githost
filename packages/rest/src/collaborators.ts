@@ -279,7 +279,7 @@ export async function listCollaborators(
 /**
  * `DELETE /repos/:owner/:repo/collaborators/:username`: the direct grant withdrawn by the owner's
  * Tenant on the caller's seal (a repository admin), at once; an agent that acts with its maker's
- * role is shut out of the repository, until PUT gives it one. Calls: the repository and the login in
+ * role still does, as on GitHub: only its direct role goes. Calls: the repository and the login in
  * one directory batch (1), the Tenant (1).
  */
 export async function deleteCollaborator(

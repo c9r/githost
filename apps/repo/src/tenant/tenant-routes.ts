@@ -483,16 +483,6 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
-    method: "GET",
-    path: "/reach/repos/:repoId/shut-out",
-    // api asks for its caller on their seal (reach), or for a site administrator's backup (admin).
-    accepts: [principal, service(["api"], "reach"), service(["api"], "admin")],
-    subrequests: 1,
-    summary:
-      "A page of the agents shut out of a repository, by account id (?after, ?limit ≤100): {accountIds, next}, for its export (a repository admin, or a site administrator's backup through api).",
-  },
-  {
-    aspect: "reach",
     method: "POST",
     path: "/reach/access/:repoId",
     accepts: [service(["api"], "acceptance")],
@@ -525,7 +515,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["api"], "admin")],
     subrequests: 1 + TOLD_AT_ONCE,
     summary:
-      "A direct grant restored from a backup (a site administrator, whom api has asked auth about): written as it was, with no invitation for a person new to the repository or another owner's agent. An agent's home is read from the directory once (1). With `role: null`, an agent shut out again, unless it has a grant here now; 400 for a person.",
+      "A direct grant restored from a backup (a site administrator, whom api has asked auth about): written as it was, with no invitation for a person new to the repository or another owner's agent. An agent's home is read from the directory once (1). A null role is refused (400): a grant is a role.",
   },
   {
     aspect: "reach",
@@ -534,7 +524,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2 + TOLD_AT_ONCE,
     summary:
-      "Withdraw a direct grant and an invitation waiting here; a non-member's home is told in the request (1), so it's gone at once. An agent isn't shut out (#105): 200 {stillReaches}, what it still holds here through its maker's role or its organization's grant (`role` null when its chain isn't known here), or null.",
+      "Withdraw a direct grant and an invitation waiting here; a non-member's home is told in the request (1), so it's gone at once. An agent loses only its direct role (#105): 200 {stillReaches}, what it still holds here through its maker's role or its organization's grant (`role` null when its chain isn't known here), or null.",
   },
   {
     aspect: "reach",

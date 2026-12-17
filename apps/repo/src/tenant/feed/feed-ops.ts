@@ -267,7 +267,7 @@ function agents(
           : its.filter((id) => granted.includes(id)),
       SHARED_LISTED + 1,
     );
-    // An agent another agent made holds what's above it there, less where it's lowered or shut out.
+    // An agent another agent made holds what's above it there, less where it's lowered.
     const levelOf = (r: FeedSql.SharedRepoRow): number => {
       if (made === undefined) return r.level;
       const held = MadeOps.rankOn(context, r.repoId, agentId, {
@@ -357,8 +357,6 @@ async function signature(
     const teams = ReachSql.teamsOf(sql, accountId);
     if (teams.length >= SIG_TEAMS) return NO_SIG;
     const maker = ReachSql.inherits(reader.accounts, i);
-    // Shut out of a repository here: a fact about that one, as a direct grant is.
-    if (maker && ReachSql.isShutOutAnywhere(sql, accountId)) return NO_SIG;
     links.push({
       ...(maker ? { maker } : {}),
       m: ReachSql.selectMember(sql, accountId)?.role ?? null,

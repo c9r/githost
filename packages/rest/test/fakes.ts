@@ -662,7 +662,6 @@ function tenantHandler(
     const page = all.slice(from, from + limit);
     return {
       people: page,
-      shutOut: [],
       next: from + limit < all.length ? String(from + limit) : null,
       trimmed: url.searchParams.get("affiliation") === "direct",
     } satisfies Reach.PeopleAnswer;

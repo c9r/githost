@@ -30,6 +30,8 @@ import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
 import MAKER_ONLY from "../migrations/reach/0019-maker-only.sql";
+import SHUT_OUT_GONE from "../migrations/reach/0020-shut-out-gone.sql";
+import SHUT_OUT_TABLE_GONE from "../migrations/views/0013-shut-out-gone.sql";
 import * as Reach from "../src/tenant/reach/reach.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import type * as Usage from "../src/tenant/usage/usage.ts";
@@ -823,8 +825,9 @@ describe("the one rule", () => {
     expect(removed).toMatchObject({
       stillReaches: { maker: null },
     });
-    const still = Reflect.get(Object(removed), "stillReaches");
-    expect(Reflect.get(Object(still), "role")).not.toBeNull();
+    const still: unknown = Reflect.get(Object(removed), "stillReaches");
+    const stillRole: unknown = Reflect.get(Object(still), "role");
+    expect(stillRole).not.toBeNull();
     // And /reach/role, which can() and the permission endpoint read, says the same.
     expect(
       await ok(
@@ -840,7 +843,7 @@ describe("the one rule", () => {
           String(A.org),
         repoSvc("authorize"),
       ),
-    ).toMatchObject({ role: Reflect.get(Object(still), "role") });
+    ).toMatchObject({ role: stillRole });
   });
 
   it("gives an org's agent its grant as its role in the org's repositories, whatever the base or a direct role says", async () => {
@@ -2943,7 +2946,6 @@ describe("lists", () => {
           limitedBy: null,
         },
       ],
-      shutOut: [],
       next: null,
       trimmed: false,
     });
@@ -5036,49 +5038,8 @@ describe("a repository's grants read for its export", () => {
     });
   });
 
-  it("gives the agents shut out, in pages, and a restore shuts one out again unless it has a grant", async () => {
-    const t = tenantName("org");
-    const shut = "/reach/repos/" + repo + "/shut-out";
-    const [first, second] = [A.orgAgent, A.orgAgent + 50];
-    const put = (id: number, body: unknown) =>
-      call(t, "PUT", "/reach/restore/" + repo + "/" + String(id), api, body);
-    expect(await ok(t, "GET", shut, api)).toEqual({
-      accountIds: [],
-      next: null,
-    });
-    for (const id of [second, first, first])
-      expect((await put(id, { role: null })).status).toBe(204);
-    expect(await ok(t, "GET", shut, api)).toEqual({
-      accountIds: [first, second],
-      next: null,
-    });
-    expect(await ok(t, "GET", shut + "?limit=1", api)).toEqual({
-      accountIds: [first],
-      next: first,
-    });
-    expect(
-      await ok(t, "GET", shut + "?limit=1&after=" + String(first), api),
-    ).toEqual({ accountIds: [second], next: second });
-    // A grant lets it back in, and a shut-out restored after doesn't undo it.
-    const grant = { role: "read", refs: null, paths: null };
-    expect((await put(first, grant)).status).toBe(204);
-    expect((await put(first, { role: null })).status).toBe(204);
-    expect(await ok(t, "GET", shut, api)).toEqual({
-      accountIds: [second],
-      next: null,
-    });
-    expect(await ok(t, "GET", grants, api)).toMatchObject({
-      grants: [{ accountId: first, role: "read" }],
-    });
-    expect((await put(A.stranger, { role: null })).status).toBe(400);
-    expect((await call(t, "GET", shut, as("person"))).status).toBe(200);
-    expect((await call(t, "GET", shut, as("member"))).status).toBe(403);
-    expect((await call(t, "GET", shut, as("stranger"))).status).toBe(404);
-  });
-
   it("answers api asking for its caller, with that caller's role", async () => {
     const t = tenantName("org");
-    const shut = "/reach/repos/" + repo + "/shut-out";
     // api's S(api, reach) on the caller's seal: how it asks for anyone but a site administrator.
     const status = async (path: string, on: Account): Promise<number> => {
       const r = await call(t, "GET", path, {
@@ -5091,7 +5052,7 @@ describe("a repository's grants read for its export", () => {
       await r.text();
       return r.status;
     };
-    for (const path of [teams, grants, shut]) {
+    for (const path of [teams, grants]) {
       expect(await status(path, "person")).toBe(200);
       expect(await status(path, "member")).toBe(403);
       expect(await status(path, "stranger")).toBe(404);
@@ -10887,31 +10848,20 @@ describe("an agent an agent made", () => {
       as("person"),
       { role, refs: null, paths: null },
     );
-  /**
-   * A shut-out row as one already kept is read (#105): nothing writes a new one but a restore, which
-   * is how this puts it, until the rows are settled and the list goes (shut-out.md).
-   */
-  const takeOff = async (
+  /** A direct role removed, as a repository admin removes it. */
+  const takeOff = (
     object: string,
     repoId: number,
     id: number,
-  ): Promise<unknown> => {
-    await ok(
+  ): Promise<unknown> =>
+    ok(
       object,
       "DELETE",
       "/reach/access/" + String(repoId) + "/" + String(id),
       as("person"),
     );
-    return ok(
-      object,
-      "PUT",
-      "/reach/restore/" + String(repoId) + "/" + String(id),
-      { kind: "service", iss: "api", purpose: "admin", for: "person" },
-      { role: null },
-    );
-  };
 
-  it("isn't shut out by removing it: told it still reaches through its maker, and through whom (#105)", async () => {
+  it("keeps its maker's role once its own is removed: told it still reaches through its maker, and through whom (#105)", async () => {
     await desk();
     await made(WORKER, [A.agent, A.person]);
     await give(home, DESK, A.agent, "write");
@@ -10929,7 +10879,9 @@ describe("an agent an agent made", () => {
       },
     });
     expect(await role(home, DESK)).toBe("write");
-    expect(await people(home, DESK)).toMatchObject({ shutOut: [] });
+    expect(await rowOf(home, DESK)).toMatchObject({
+      sources: [{ kind: "maker", maker: A.agent, role: "write" }],
+    });
     // Its maker's taken away too: the worker is out. The maker's own chain isn't kept here, so it
     // isn't told it's out, only that it may reach this through an agent that made it.
     expect(
@@ -11057,7 +11009,7 @@ describe("an agent an agent made", () => {
     });
   });
 
-  it("is listed with its maker, shut out without touching it, and let back in", async () => {
+  it("is listed with its maker as its source", async () => {
     await desk();
     await made(WORKER, [A.agent, A.person]);
     await give(home, DESK, A.agent, "write");
@@ -11067,31 +11019,12 @@ describe("an agent an agent made", () => {
       sources: [{ kind: "maker", maker: A.agent, role: "write" }],
       limitedBy: null,
     });
-    await takeOff(home, DESK, WORKER);
-    expect(await role(home, DESK)).toBe(null);
-    expect(await listed(home, DESK)).toBe(null);
-    expect(await role(home, DESK, A.agent, [A.person])).toBe("write");
-    const after = await people(home, DESK);
-    expect(after).toMatchObject({
-      shutOut: [{ accountId: WORKER, maker: A.agent }],
-    });
-    expect(JSON.stringify(Reflect.get(Object(after), "people"))).not.toContain(
-      String(WORKER),
-    );
-    // What the shut-out one made is out with it.
-    await made(WORKER + 1, [WORKER, A.agent, A.person]);
-    expect(
-      await role(home, DESK, WORKER + 1, [WORKER, A.agent, A.person]),
-    ).toBe(null);
-    await give(home, DESK, WORKER, "admin");
-    expect(await role(home, DESK)).toBe("write");
   });
 
-  it("is kept out by a restored shut-out, with its maker still in", async () => {
+  it("refuses a restore with a null role: nothing keeps it out but the role it holds", async () => {
     await desk();
     await made(WORKER, [A.agent, A.person]);
     await give(home, DESK, A.agent, "write");
-    expect(await role(home, DESK)).toBe("write");
     const r = await call(
       home,
       "PUT",
@@ -11099,27 +11032,9 @@ describe("an agent an agent made", () => {
       { kind: "service", iss: "api", purpose: "admin", for: "person" },
       { role: null },
     );
-    expect(r.status).toBe(204);
-    expect(await role(home, DESK)).toBe(null);
-    expect(await role(home, DESK, A.agent, [A.person])).toBe("write");
-  });
-
-  it("tells only an administrator who is shut out", async () => {
-    await made(WORKER, [A.agent, A.person]);
-    await give(org, REPOS.orgRepo, A.agent, "write");
-    await role(org, REPOS.orgRepo);
-    await takeOff(org, REPOS.orgRepo, WORKER);
-    expect(await people(org, REPOS.orgRepo)).toMatchObject({
-      shutOut: [{ accountId: WORKER, maker: A.agent }],
-    });
-    expect(
-      await ok(
-        org,
-        "GET",
-        "/reach/people?affiliation=direct&repoId=" + String(REPOS.orgRepo),
-        as("member"),
-      ),
-    ).toMatchObject({ shutOut: [] });
+    expect(r.status).toBe(400);
+    await r.text();
+    expect(await role(home, DESK)).toBe("write");
   });
 
   it("is known away from its home once it has been there, within its grant", async () => {
@@ -11151,7 +11066,7 @@ describe("an agent an agent made", () => {
     );
   });
 
-  it("lists what it really reaches: its maker's repositories, within its grant, less where it's shut out", async () => {
+  it("lists what it really reaches: its maker's repositories, within its grant", async () => {
     await desk();
     await give(home, DESK, A.agent, "write");
     await give(home, REPOS.personRepo, A.agent, "write");
@@ -11180,8 +11095,6 @@ describe("an agent an agent made", () => {
       sources: [{ sourceId: A.org }],
       total: 1,
     });
-    await takeOff(home, DESK, WORKER);
-    expect(await repos()).toEqual(all.filter(([id]) => id !== DESK));
     await deliver(home, { kind: "account", id: WORKER }, [
       grantEvent(4, WORKER, 1, { ...AGENT_GRANT, repos: [REPOS.orgRepo] }),
     ]);
@@ -11195,7 +11108,7 @@ describe("an agent an agent made", () => {
     ).toMatchObject({ repos: [{ repoId: REPOS.orgRepo, role: "read" }] });
   });
 
-  it("keeps what it made shut out once it retires, and leaves it no role of its own", async () => {
+  it("leaves what it made no role of its own once it retires: it acts with what's still above it", async () => {
     await desk();
     await made(WORKER, [A.agent, A.person]);
     const CHILD = WORKER + 1;
@@ -11203,7 +11116,6 @@ describe("an agent an agent made", () => {
     await give(home, DESK, A.agent, "write");
     await give(home, REPOS.personRepo, A.agent, "write");
     await give(home, REPOS.personRepo, WORKER, "read");
-    await takeOff(home, DESK, WORKER);
     const up = [A.agent, A.person];
     expect(
       await role(home, REPOS.personRepo, CHILD, [WORKER, A.agent, A.person]),
@@ -11213,7 +11125,7 @@ describe("an agent an agent made", () => {
         { type: "account/chain", seq, at: 0, accountId: CHILD, chain },
       ]);
     await moved(4, up);
-    expect(await role(home, DESK, CHILD, up)).toBe(null);
+    expect(await role(home, DESK, CHILD, up)).toBe("write");
     // The departed one's role limits it no more: it has its maker's, for as long as its maker does.
     expect(await role(home, REPOS.personRepo, CHILD, up)).toBe("write");
     await takeOff(home, REPOS.personRepo, A.agent);
@@ -11293,7 +11205,7 @@ describe("an agent an agent made", () => {
         expect.anything(),
       ]);
     }
-    await takeOff(home, DESK, between[3] ?? 0);
+    await takeOff(home, DESK, A.agent);
     expect(await role(home, DESK, WORKER, chain)).toBe(null);
   });
 });
@@ -11641,12 +11553,6 @@ describe("a role change holds on the next read of every repository that held the
 
 describe("the record of who was given access", () => {
   beforeEach(buildWorld);
-  const api: Caller = {
-    kind: "service",
-    iss: "api",
-    purpose: "admin",
-    for: "stranger",
-  };
   const t = (): string => tenantName("org");
   const log = async (object: string): Promise<Audit.Entry[]> =>
     runInDurableObject(
@@ -12061,22 +11967,80 @@ describe("the record of who was given access", () => {
     );
   });
 
-  it("says who shut an agent out again in a restore", async () => {
-    const id = A.orgAgent + 50;
-    const path = "/reach/restore/" + String(REPOS.orgRepo) + "/" + String(id);
-    const shut = await added(() => ok(t(), "PUT", path, api, { role: null }));
-    expect(shut).toMatchObject([
-      {
-        what: "shut-out",
-        who: { kind: "account", id },
-        on: { kind: "repository", id: REPOS.orgRepo },
-        from: { act: null, why: "restored" },
+  it("deletes the shut-out list's rows in one act of its own, and drops the table", async () => {
+    const [first, second] = [A.orgAgent + 60, A.orgAgent + 61];
+    await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const { sql } = state.storage;
+        const epoch = (): number =>
+          sql.exec<{ epoch: number }>("SELECT epoch FROM tenant").one().epoch;
+        // The list as reach 0013, 0016 and views 0009 left it, with two agents kept out.
+        sql.exec(
+          "CREATE TABLE shut_out (repo_id INTEGER NOT NULL, account_id INTEGER NOT NULL, " +
+            "PRIMARY KEY (repo_id, account_id))",
+        );
+        sql.exec(
+          "CREATE INDEX shut_out_account ON shut_out (account_id, repo_id)",
+        );
+        sql.exec(
+          "INSERT INTO shut_out (repo_id, account_id) VALUES (?, ?), (?, ?)",
+          REPOS.orgRepo,
+          first,
+          REPOS.orgRepo,
+          second,
+        );
+        sql.exec(
+          "CREATE TRIGGER audit_shut_out_ai AFTER INSERT ON shut_out BEGIN " +
+            "INSERT INTO audit_entry VALUES ('shut-out', 'account', new.account_id, 'repository', " +
+            "new.repo_id, NULL, json_object('shutOut', json('true'))); END",
+        );
+        sql.exec(
+          "CREATE TRIGGER audit_shut_out_ad AFTER DELETE ON shut_out BEGIN " +
+            "INSERT INTO audit_entry VALUES ('shut-out', 'account', old.account_id, 'repository', " +
+            "old.repo_id, json_object('shutOut', json('true')), NULL); END",
+        );
+        for (const [name, when, row] of [
+          ["agent_reach_shut_out_ai", "INSERT", "new"],
+          ["agent_reach_shut_out_ad", "DELETE", "old"],
+        ] as const)
+          sql.exec(
+            `CREATE TRIGGER ${name} AFTER ${when} ON shut_out BEGIN ` +
+              "INSERT INTO agent_reach_marks (account_id) SELECT account_id FROM made_agents " +
+              `WHERE account_id = ${row}.account_id AND NOT EXISTS ` +
+              `(SELECT 1 FROM agent_reach_marks WHERE account_id = ${row}.account_id); END`,
+          );
+        const before = epoch();
+        sql.exec(SHUT_OUT_GONE);
+        sql.exec(SHUT_OUT_TABLE_GONE);
+        expect(
+          sql
+            .exec(
+              "SELECT name FROM sqlite_master WHERE name LIKE '%shut_out%' OR sql LIKE '%shut_out%'",
+            )
+            .toArray(),
+        ).toEqual([]);
+        expect(epoch()).toBe(before + 1);
+        const gone = AuditSql.selectAfter(sql, 0, 1000)
+          .map((r) => r.entry)
+          .filter((e) => e.from?.why === "shut-out-removed");
+        expect(
+          gone.map((e) => [
+            e.what,
+            e.who?.id,
+            e.on.id,
+            e.before,
+            e.after,
+            e.by,
+          ]),
+        ).toEqual([
+          ["shut-out", first, REPOS.orgRepo, { shutOut: true }, null, null],
+          ["shut-out", second, REPOS.orgRepo, { shutOut: true }, null, null],
+        ]);
+        expect(new Set(gone.map((e) => e.act)).size).toBe(1);
+        expect(sql.exec("SELECT 1 FROM audit_act").toArray()).toEqual([]);
       },
-    ]);
-    expect(shut[0]?.by).not.toBeNull();
-    expect(
-      await added(() => ok(t(), "PUT", path, api, { role: null })),
-    ).toEqual([]);
+    );
   });
 
   it("drops a person's name once the directory no longer has them, not before it first did", async () => {

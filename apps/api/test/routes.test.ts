@@ -2003,7 +2003,6 @@ const CASES: readonly Case[] = [
         ["GET", "/:id/keys/:part"],
         ["GET", "/:id/collaborators"],
         ["GET", "/:id/teams"],
-        ["GET", "/:id/shut-out"],
         ["GET", "/:id/objects"],
         ["GET", "/:id/object"],
       ] as const
@@ -4788,7 +4787,6 @@ describe("each route's subrequest bound", () => {
             ["GET " + p + "/:id/keys/:part", 3 + 2],
             ["GET " + p + "/:id/collaborators", 3 + 4],
             ["GET " + p + "/:id/teams", 3 + 3],
-            ["GET " + p + "/:id/shut-out", 3 + 4],
             ["GET " + p + "/:id/objects", 3 + 2],
             ["GET " + p + "/:id/object", 3 + 2],
           ],

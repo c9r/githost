@@ -87,8 +87,6 @@ function answer(method: string, url: URL): Response | undefined {
       return json({ collaborators: [], unnamed: [], next: null });
     case `${at}/teams`:
       return json({ teams: [], next: null });
-    case `${at}/shut-out`:
-      return json({ agents: [], unnamed: [], next: null });
     case `${at}/keys/keys`:
       return json({ keys: [] });
     case `${at}/keys/users`:

@@ -450,7 +450,7 @@ void describe("an agent makes, runs and retires another", () => {
     await refused(worker, "stop_agent", { agent: LEAD });
   });
 
-  void it("a repository's administrator sees it there, shuts it out, and lets it back in", async () => {
+  void it("a repository's administrator sees it there, and removing it leaves it its maker's role (#105)", async () => {
     const path = `/api/v3/repos/${SHOP}/collaborators`;
     const row = async (): Promise<unknown> => {
       const all = await rest("GET", path, person);
@@ -463,12 +463,12 @@ void describe("an agent makes, runs and retires another", () => {
     strictEqual(field(list(seen, "sources")[0], "maker"), LEAD);
     const its = `${path}/${encodeURIComponent(WORKER)}`;
     await rest("DELETE", its, person);
-    strictEqual(await row(), undefined);
-    await refused(worker, "open_issue", { repo: SHOP, title: "Shut out" });
-    // Its maker keeps its own.
-    await tool(lead, "read_file", { repo: SHOP, path: "README.md" });
-    await rest("PUT", its, person, { permission: "push" });
+    // Only a role of its own would go: it still acts with its maker's, as on GitHub.
+    const after = await row();
+    strictEqual(field(after, "role_name"), "write", JSON.stringify(after));
+    strictEqual(field(list(after, "sources")[0], "kind"), "maker");
     await tool(worker, "read_file", { repo: SHOP, path: "README.md" });
+    await tool(lead, "read_file", { repo: SHOP, path: "README.md" });
   });
 
   void it("the lead funds it from its own headroom, and no further", async () => {

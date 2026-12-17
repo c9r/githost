@@ -40,8 +40,10 @@ type AuditWhy =
   /** A deleted repository's window ended; `act` is the deletion's. */
   | "window-ended"
   | "key-deleted"
-  /** An agent whose maker was shut out, and is gone. */
+  /** An agent whose maker was shut out, and is gone (no longer written: reach 0020). */
   | "maker-shut-out"
+  /** The shut-out list's rows, deleted as the list was retired (reach 0020). */
+  | "shut-out-removed"
   /** A token whose maker left the organization that owns the agent it was made for. */
   | "maker-left"
   /** A retired agent, leaving an organization's members. */

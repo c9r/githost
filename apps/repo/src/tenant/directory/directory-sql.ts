@@ -161,9 +161,6 @@ function removeRepo(sql: SqlStorage, repoId: number): RepoRow | undefined {
     .exec("DELETE FROM access WHERE repo_id = ? RETURNING repo_id", repoId)
     .toArray();
   sql
-    .exec("DELETE FROM shut_out WHERE repo_id = ? RETURNING repo_id", repoId)
-    .toArray();
-  sql
     .exec(
       "DELETE FROM invitations WHERE repo_id = ? RETURNING invite_id",
       repoId,

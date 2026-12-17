@@ -4981,17 +4981,12 @@ void describe("server rendering", () => {
       /label-attention[^>]*>no access<\/span> <a href="\/hopper"[^>]*>hopper<\/a> has none here/,
     );
     assert.doesNotMatch(page, /Limited to what/);
-    // An agent scout made acts with scout's role, and says so; another is shut out, to let back in.
+    // An agent scout made acts with scout's role, and says so.
     assert.match(
       page,
       /Through <a href="[^"]*scout"[^>]*>acceptance\/scout<\/a>, which made it/,
     );
     assert.match(page, /aria-label="Keep acceptance\/lookout out"/);
-    // The visible words lead the name (WCAG 2.5.3); whose is said to screen readers after them.
-    assert.match(
-      page,
-      /Let back in…<span class="sr-only"[^>]*> acceptance\/courier<\/span>/,
-    );
     const shutting = await get(
       "/acceptance/atlas/settings/access?confirm=remove&login=acceptance%2Flookout",
     );
@@ -5012,10 +5007,6 @@ void describe("server rendering", () => {
         where(await post({ action: "remove", login: "acceptance/lookout" })),
       ).replaceAll("+", " "),
       /acceptance\/lookout no longer has direct access, but it still reaches this repository as Write through acceptance\/scout's Write role/,
-    );
-    assert.match(
-      await get("/acceptance/atlas/settings/access?edit=acceptance%2Fcourier"),
-      /Let acceptance\/courier back in<\/h2>/,
     );
     assert.doesNotMatch(page, /grace<\/a>/);
     assert.match(page, /2 waiting to accept/);

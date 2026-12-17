@@ -255,8 +255,8 @@ repositories work differently (below).
 A repository an agent makes is the exception. There the agent that made it has its role, and the
 agents above it in its chain neither cap it nor reach the repository through it. Only the person at
 the chain's root still caps it, and if that person leaves, the maker loses the repository too. So
-shutting out an agent higher in the chain doesn't cut off a repository its descendant made: to do
-that, shut out the maker.
+taking away the role of an agent higher in the chain doesn't cut off a repository its descendant
+made: to do that, take away the maker's.
 
 In an organization's repositories, an organization's agent's **grant is its role**: write where
 its grant writes, admin with administration, read otherwise, and nothing where its grant doesn't
@@ -269,8 +269,9 @@ role here").
 In other repositories, an agent you make needs a role on each repository before it can work there, as a person
 does. One that an agent makes doesn't: it acts with its maker's role, capped by its chain and within
 its own grant, and follows it when that role changes. The repository's **Access** settings list it as reaching the repository
-through its maker. An administrator can **Shut out…** that one agent, and let it back in, without
-touching its maker. If it's also given a role of its own, the lower of the two counts.
+through its maker. Removing it there removes only a role of its own: to keep that one agent out
+without touching its maker, narrow its grant. If it's also given a role of its own, the lower of
+the two counts.
 
 The chain is also what provenance
 reports as "for whom" ([Provenance](provenance.md)).

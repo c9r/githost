@@ -61,7 +61,6 @@ async function write(context: Tenant.Context, now: number): Promise<void> {
         id: a.accountId,
         repos: AgentReachSql.countReach(
           sql,
-          a.accountId,
           made?.anchorId ?? a.accountId,
           made?.repos ?? null,
         ),

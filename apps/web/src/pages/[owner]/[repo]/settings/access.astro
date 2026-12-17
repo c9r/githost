@@ -100,11 +100,7 @@ const directCount = at.after === null && view.next === null ? exactly(collaborat
 
 const q = Astro.url.searchParams;
 const editLogin = formError && failed === "change" ? typed.login : q.get("edit");
-// One shut out is let back in with a role, so it opens the same form.
-const readmit = view.shutOut.find((a) => a.login === editLogin);
-const editing = !manage
-  ? undefined
-  : (collaborators.find((c) => c.login === editLogin) ?? (readmit && { login: readmit.login, permission: "push" as Permission, refPatterns: null, paths: null }));
+const editing = !manage ? undefined : collaborators.find((c) => c.login === editLogin);
 const adding = manage && !editing && (q.get("add") === "1" || (formError !== null && failed === "add"));
 const removing = manage && q.get("confirm") === "remove" ? collaborators.find((c) => c.login === q.get("login")) : undefined;
 const canceling = manage && q.get("confirm") === "cancel-invite" ? invites.find((i) => String(i.id) === q.get("id")) : undefined;
@@ -123,11 +119,10 @@ const writes = (p: Permission) => order[p] <= order.push;
 
     {formFor !== undefined && (
       <section class="set-sec" aria-labelledby="grant-h" id="grant">
-        <h2 id="grant-h">{readmit ? `Let ${readmit.login} back in` : editing ? `Change ${editing.login}'s access` : "Add users or agents"}</h2>
+        <h2 id="grant-h">{editing ? `Change ${editing.login}'s access` : "Add users or agents"}</h2>
         <form method="post" action={here} class="set-sheet">
           <div class="set-body">
             {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
-            {readmit && <p class="set-row-d">Whatever role you give it, it can do no more here than <a href={accountPath(readmit.maker, "Bot")}>{readmit.maker}</a>, which made it.</p>}
             {editing ? (
               <input type="hidden" name="login" value={editing.login} />
             ) : (
@@ -230,33 +225,6 @@ const writes = (p: Permission) => order[p] <= order.push;
       </div>
         <Pagination label="Pages of users and agents" previous={links.previous} following={links.next} />
     </section>
-
-    {view.shutOut.length > 0 && (
-      <section aria-labelledby="shut-h" class="set-sec">
-        <div class="set-head">
-          <h2 id="shut-h">Shut out</h2>
-          <p class="set-count">{view.shutOut.length === 1 ? "1 agent kept out, whatever its maker can do here" : `${view.shutOut.length} agents kept out, whatever their makers can do here`}</p>
-        </div>
-        <div class="set-sheet">
-          <ul class="set-rows" aria-labelledby="shut-h">
-            {view.shutOut.map((a) => (
-              <li>
-                <div class="set-row">
-                  <div class="set-who">
-                    <IdentityMark name={a.login} kind="Bot" size={32} />
-                    <div class="set-row-main">
-                      <p class="set-row-h"><a href={accountPath(a.login, "Bot")} class="set-name">{a.login}</a> <span class="set-kind">agent</span></p>
-                      <p class="set-row-d">Made by <a href={accountPath(a.maker, "Bot")}>{a.maker}</a>, which keeps its access.</p>
-                    </div>
-                  </div>
-                  {manage && <div class="set-row-side"><Button size="sm" href={`${withQ({ edit: a.login })}#grant`} ><span>Let back in…<span class="sr-only"> {a.login}</span></span></Button></div>}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
-    )}
 
     {invites.length > 0 && (
       <section aria-labelledby="invited-h" class="set-sec">

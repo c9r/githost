@@ -669,16 +669,13 @@ async function restoreTenantBase(
   await callTenant(access, ref, "PUT", "/reach/restore/base", body);
 }
 
-/**
- * `PUT /reach/restore/:repoId/:accountId` (S(api, admin)): a grant restored from a backup, or with a
- * null role an agent shut out again.
- */
+/** `PUT /reach/restore/:repoId/:accountId` (S(api, admin)): a grant restored from a backup. */
 async function restoreTenantAccess(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   repoId: number,
   accountId: number,
-  body: Reach.RestorePut,
+  body: Reach.GrantPut,
 ): Promise<void> {
   await callTenant(
     access,
@@ -1592,26 +1589,6 @@ async function listTenantGrants(
   ).json<Reach.GrantsAnswer>();
 }
 
-/** `GET /reach/repos/:repoId/shut-out` (a repository admin, or S(api, admin)): a page by account id. */
-async function listTenantShutOut(
-  access: Tenant.DomainAccess,
-  ref: Tenant.Ref,
-  repoId: number,
-  q?: Reach.PageQuery,
-): Promise<Reach.ShutOutAnswer> {
-  return (
-    await callTenant(
-      access,
-      ref,
-      "GET",
-      "/reach/repos/" +
-        seg(repoId) +
-        "/shut-out" +
-        query({ after: q?.after ?? null, limit: q?.limit ?? null }),
-    )
-  ).json<Reach.ShutOutAnswer>();
-}
-
 export {
   getStanding as standing,
   postStanding as standingWith,
@@ -1621,7 +1598,6 @@ export {
   putIssueType,
   deleteIssueType,
   listTenantGrants as grants,
-  listTenantShutOut as shutOut,
   createTenantTeam as createTeam,
   listTenantTeamMembers as teamMembers,
   tenantTeamNamed as teamNamed,

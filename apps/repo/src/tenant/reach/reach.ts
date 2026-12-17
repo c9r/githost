@@ -533,14 +533,6 @@ interface AssignableAnswer {
 /** `GET /reach/people`: a page by login, case-insensitive. */
 interface PeopleAnswer {
   readonly people: readonly Person[];
-  /**
-   * For the repository's administrators, the agents of this page that would act with their maker's
-   * role here but are shut out (DELETE /reach/access), with who made each: PUT lets one back in.
-   */
-  readonly shutOut: readonly {
-    readonly accountId: number;
-    readonly maker: number;
-  }[];
   /** The cursor after this page; null at the end. A page may be short, or empty, with more to come. */
   readonly next: string | null;
   /**
@@ -714,16 +706,6 @@ interface GrantsAnswer {
   readonly next: number | null;
 }
 
-/** `GET /reach/repos/:repoId/shut-out`: the agents kept out of a repository, for its export. */
-interface ShutOutAnswer {
-  readonly accountIds: readonly number[];
-  /** The last account's id when another page may follow (`after`), else null. */
-  readonly next: number | null;
-}
-
-/** `PUT /reach/restore/:repoId/:accountId`: a grant as it was, or a null role for an agent shut out. */
-type RestorePut = GrantPut | { readonly role: null };
-
 /** `GET /reach/repos/:repoId/teams`: the teams granted a repository, and their roles. */
 interface RepoTeamsAnswer {
   readonly teams: readonly (Team & { readonly role: Role })[];
@@ -827,8 +809,6 @@ export type {
   Team,
   GrantPut,
   GrantsAnswer,
-  RestorePut,
-  ShutOutAnswer,
   GrantChange,
   InvitationKind,
   InvitationAsk,

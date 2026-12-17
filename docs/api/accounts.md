@@ -186,14 +186,13 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   repository, within its grant, read live, so removing or lowering the maker reaches it at its next
   request. If it's given a role itself, the lower counts. When an agent retires, what it made moves
   up to its maker and is limited by the retired agent's roles no more, so it may reach more than
-  before, up to what the agents still above it reach: to keep it lower, give it a role itself. It
-  stays shut out where the retired agent was. (Only in its owner's repositories: in another
-  owner's, shut the moved agent out itself.)
+  before, up to what the agents still above it reach: to keep it lower, give it a role itself.
   An agent a user made holds only the roles
   it's given, so when a maker retires and a user takes its place in the chain, the agent needs its
   own. The collaborators list shows such an agent with `sources` `[{"kind": "maker", "maker":
-  <login>, "role_name"}]`. `DELETE` of it there shuts it out of that repository, and any agent it
-  made with it, whatever its maker's role; `PUT` with a role lets it back in. (In a repository of
+  <login>, "role_name"}]`. `DELETE` of it there removes only a role of its own, as on GitHub: it
+  still acts with its maker's role, and the answer says so. To keep it out while its maker stays,
+  narrow its grant. (In a repository of
   another owner's than the agent's, the list knows it once it has been there, for 30 days after.)
 - **Roles narrow, never widen.** On every request an agent acts with the lowest of its own role and
   each of its chain's roles on that repository (a site administrator's reach doesn't count for

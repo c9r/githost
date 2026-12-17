@@ -76,6 +76,7 @@ const WHY: Readonly<Record<string, string>> = {
   "window-ended": "as a deleted repository's 90 days ended",
   "key-deleted": "as the key was deleted",
   "maker-shut-out": "as its maker was shut out",
+  "shut-out-removed": "as the repository's shut-out list was retired",
   "maker-left": "as its maker left the organization",
   "agent-retired": "as the agent was retired",
   "revoked-above": "as an agent above it was revoked",

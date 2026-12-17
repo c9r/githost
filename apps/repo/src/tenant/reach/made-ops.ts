@@ -1,10 +1,9 @@
 // An agent an agent made, between its requests. can() ranks one from the chain its request carries;
 // a list, an inbox's settle turn or a collaborators page has only its id, so this keeps its chain
 // (made_agents) and ranks it by the same rule: its maker's role, within its grant, less where it
-// holds a lower role itself or was shut out.
+// holds a lower role itself.
 import { isAgentId } from "@githost/directory/read";
 import type * as Tenant from "../tenant.ts";
-import * as AuditActs from "../audit-acts.ts";
 import * as MadeSql from "./made-sql.ts";
 import { storedGrant } from "./reach-grant.ts";
 import * as ReachAskersOps from "./reach-askers-ops.ts";
@@ -115,10 +114,10 @@ function rankOn(
 }
 
 /**
- * account/chain at its home: kept when an agent made it, and forgotten otherwise. Where an agent
- * that left the chain (it retired, and what it made moved up) was shut out, this one stays out. The
- * departed one's roles limit it no more: copied here they'd be roles of its own, and could outlast
- * its makers'. So it may reach more than before, never more than what's still above it allows.
+ * account/chain at its home: kept when an agent made it, and forgotten otherwise. An agent that
+ * left the chain (it retired, and what it made moved up) limits it no more: its roles copied here
+ * would be roles of its own, and could outlast its makers'. So it may reach more than before, never
+ * more than what's still above it allows.
  */
 function chained(
   context: Tenant.Context,
@@ -131,10 +130,6 @@ function chained(
     const left = agentsAbove(ids(kept.chain)).filter(
       (id) => !chain.includes(id),
     );
-    if (left.length > 0)
-      AuditActs.following(context, Date.now(), "maker-shut-out", () => {
-        for (const id of left) MadeSql.keepShutOut(context.sql, id, accountId);
-      });
     if (left.length > 0) ReachAskersOps.changed(context);
   }
   if (chain === null || anchorId === undefined) {
@@ -157,8 +152,9 @@ function gone(context: Tenant.Context, accountId: number): void {
 
 /**
  * A request of another home's agent asked its role on `repoId`: kept, so this repository's
- * administrator sees it and can shut it out. Only where the agent above it holds a role (a public
- * repository is anyone's to read), and written only when what it says is new or a day old.
+ * administrator sees it and can give it a lower role of its own. Only where the agent above it
+ * holds a role (a public repository is anyone's to read), and written only when what it says is
+ * new or a day old.
  */
 function visited(
   context: Tenant.Context,

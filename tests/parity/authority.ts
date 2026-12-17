@@ -4149,7 +4149,7 @@ export const area: Area = {
       system: "apps/repo/src/tenant/tenant-auth.ts:328",
       anchor: "const rank = ReachSql.chainRankOn(",
       status: "different",
-      how: "An agent another agent made needs no role of its own: that link takes nothing away unless the agent holds a role itself (the lower counts) or was shut out of the repository (reach-sql.ts linkRank). Main refused it until someone gave it one. It's still never above any link of its chain, read live.",
+      how: "An agent another agent made needs no role of its own: that link takes nothing away unless the agent holds a role itself (the lower counts) (reach-sql.ts linkRank). Main refused it until someone gave it one. It's still never above any link of its chain, read live.",
       owner: "plat-git",
     },
     {
