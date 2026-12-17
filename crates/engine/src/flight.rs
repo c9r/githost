@@ -706,12 +706,46 @@ impl std::fmt::Debug for Start {
 /// Admit a pack request: join the flight already building its pack, or lead a new one, or build
 /// alone; each waiting at most its plan's cap for the gate.
 pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
+    start(plan, || Ok::<(), std::convert::Infallible>(())).map_err(|e| match e {
+        Refused::Busy(b) => b,
+        Refused::Prepare(never) => match never {},
+    })
+}
+
+/// [`begin`], with `prepare` run before the gate: a leader's flight is known first (a follow finds
+/// it and hears it's alive), then prepared, then admitted. For work a pack needs that holds no
+/// memory of its own worth a permit, and that may take permits of its own: a cover's fill, whose
+/// packs that come without a stored index are indexed under an index permit in the builds' lane.
+/// Run after the admission, that would be a second permit taken while the first is held, in one
+/// lane: a request queued between them, waiting for the first's room, holds up the second, and
+/// nothing moves until the cap (rev-eng, platform-lead on plat-pack's flight-first). A failed
+/// `prepare` fails the flight, as a busy gate does, and its followers hear why. A joiner runs no
+/// `prepare`: the flight it joins was prepared by its leader. A joiner's wait for the admission
+/// (its plan's cap, and 5 s) counts the leader's `prepare` too.
+#[cfg_attr(not(test), expect(dead_code, reason = "plat-pack's flight-first calls it for a cover's fill; drop this then"))]
+pub(crate) fn begin_after(plan: Plan, prepare: impl FnOnce() -> Res<()>) -> Res<Start> {
+    start(plan, prepare).map_err(|e| match e {
+        Refused::Busy(b) => b.into(),
+        Refused::Prepare(e) => e,
+    })
+}
+
+/// Why [`start`] admitted nothing: the gate, or the work before it.
+enum Refused<E> {
+    Busy(Busy),
+    Prepare(E),
+}
+
+fn start<E: std::fmt::Display>(plan: Plan, prepare: impl FnOnce() -> Result<(), E>) -> Result<Start, Refused<E>> {
     let lane = if plan.fetch { fetches() } else { builds() };
-    let built_alone = |why: Alone| lane.admit(plan.weight, plan.cap).map(|p| Start::Alone(p, why));
+    let built_alone = |why: Alone, prepare: Box<dyn FnOnce() -> Result<(), E> + '_>| {
+        prepare().map_err(Refused::Prepare)?;
+        lane.admit(plan.weight, plan.cap).map(|p| Start::Alone(p, why)).map_err(Refused::Busy)
+    };
     let own = plan.r2 && plan.key.is_none();
     let key = match (plan.key, plan.r2) {
         (Some(k), false) => k,
-        (None, false) => return built_alone(Alone::Unshared),
+        (None, false) => return built_alone(Alone::Unshared, Box::new(prepare)),
         // R2 flights are apart from local ones: a local reader tails the file, which an R2 flight
         // drops once its parts are stored.
         (Some(k), true) => format!("{k}\nr2"),
@@ -728,7 +762,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
             drop(s);
             drop(map);
             f.joined.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return follow(flight, plan.cap);
+            return follow(flight, plan.cap).map_err(Refused::Busy);
         }
         drop(s);
         map.remove(&key);
@@ -747,7 +781,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
         // Built alone, an R2 one too: streamed in its answer, with its permit held while the
         // client reads it. Slower to free than a flight, and rare (main.rs made room first), but
         // a slow clone beats a refused one.
-        return built_alone(Alone::Disk);
+        return built_alone(Alone::Disk, Box::new(prepare));
     }
     // At most one finished flight a repository: an older one nobody reads goes. The plan's repo, not
     // the key's first line, which for a cover's flight is its parts' prefix (`<repo>/cover-…`): find
@@ -757,23 +791,30 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
     let path = dir.join(format!("{}.pack", crate::unique_id()));
     if std::fs::File::create(&path).is_err() {
         drop(map);
-        return built_alone(Alone::File);
+        return built_alone(Alone::File, Box::new(prepare));
     }
     let hash = sha256_hex(&key);
     let flight = Arc::new(Flight { repo, hash, r2: plan.r2, alone: own, path, bytes: plan.bytes, counted: Arc::default(), state: Mutex::new(FlightState { readers: 1, ..FlightState::default() }), grew: Condvar::new() });
     map.insert(key.clone(), flight.clone());
     drop(map);
     f.led.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    match lane.admit(plan.weight, plan.cap) {
+    let admitted = match prepare() {
+        Ok(()) => lane.admit(plan.weight, plan.cap).map_err(Refused::Busy),
+        Err(e) => Err(Refused::Prepare(e)),
+    };
+    match admitted {
         Ok(p) => {
             lock(&flight.state).started = true;
             flight.grew.notify_all();
             Ok(Start::Lead(flight, p))
         }
-        Err(busy) => {
+        Err(refused) => {
             {
                 let mut s = lock(&flight.state);
-                s.done = Some(Err(busy.to_string()));
+                s.done = Some(Err(match &refused {
+                    Refused::Busy(b) => b.to_string(),
+                    Refused::Prepare(e) => e.to_string(),
+                }));
                 s.readers -= 1;
             }
             flight.grew.notify_all();
@@ -782,7 +823,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
                 map.remove(&key);
             }
             std::fs::remove_file(&flight.path).ok();
-            Err(busy)
+            Err(refused)
         }
     }
 }
@@ -1610,6 +1651,49 @@ mod tests {
         assert!(held(&key, true));
         assert!(!held(&key, false), "a keyed flight and an R2 one of the same key are two");
         drop(lead);
+    }
+
+    /// A prepared flight is known before its admission, prepared with no permit held, then admitted;
+    /// a failed `prepare` fails it, and a follower hears why (rev-eng, platform-lead: a cover's fill).
+    #[test]
+    fn a_flight_is_known_while_it_prepares_and_a_failed_prepare_fails_it() {
+        let repo = format!("prep-{}", crate::unique_id());
+        let key = format!("{repo}/cover-1\n");
+        let hash = sha256_hex(&format!("{key}\nr2"));
+        let lead = begin_after(r2_plan(&repo, Some(key.clone()), 1), || {
+            let flight = find(&repo, &hash).expect("known while it prepares");
+            assert!(!lock(&flight.state).started, "admitted only after prepare");
+            Ok(())
+        })
+        .expect("led");
+        assert!(matches!(lead, Start::Lead(..)), "{lead:?}");
+        drop(lead);
+
+        let repo = format!("prep-{}", crate::unique_id());
+        let key = format!("{repo}/cover-2\n");
+        let hash = sha256_hex(&format!("{key}\nr2"));
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (seen, saw) = std::sync::mpsc::channel::<Arc<Flight>>();
+        std::thread::scope(|s| {
+            let (repo, hash) = (&repo, &hash);
+            let follower = s.spawn(move || {
+                let flight = saw.recv().unwrap();
+                go.send(()).unwrap();
+                events(&flight, 0)
+            });
+            let e = begin_after(r2_plan(repo, Some(key.clone()), 1), || {
+                seen.send(find(repo, hash).expect("known")).unwrap();
+                wait.recv().unwrap();
+                Err("fill: r/p.pack is missing".into())
+            })
+            .expect_err("a failed prepare fails the flight");
+            assert!(e.to_string().contains("r/p.pack is missing"), "{e}");
+            let ev = follower.join().unwrap();
+            let end = ev.last().expect("an end");
+            assert_eq!(end["failed"], true, "{ev:?}");
+            assert!(end["reason"].as_str().is_some_and(|r| r.contains("r/p.pack is missing")), "{ev:?}");
+        });
+        assert!(find(&repo, &hash).is_none(), "a failed flight leaves the map");
     }
 
     fn r2_plan(repo: &str, key: Option<String>, bytes: u64) -> Plan {

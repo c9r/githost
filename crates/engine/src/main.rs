@@ -6417,7 +6417,9 @@ mod fill_tests {
             std::fs::copy(pack.with_extension("pack"), remote.join(format!("r_p{i}.pack"))).unwrap();
             std::fs::copy(pack.with_extension("idx"), remote.join(format!("r_p{i}.idx"))).unwrap();
         }
-        let rtt = std::time::Duration::from_millis(200);
+        // A long round trip, so the bound measures the round trips and not the work beside them:
+        // at 200 ms, a loaded test machine's own time passed the bound once (platform-lead).
+        let rtt = std::time::Duration::from_millis(500);
         let url = gateway(remote, Net { rtt, mbps: None }, Arc::default());
         let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
         let keys: Vec<String> = (0..n).map(|i| format!("r/p{i}.pack")).collect();
@@ -6425,7 +6427,7 @@ mod fill_tests {
         drop(ensure_packs_counted(&cfg, "r", &keys, &mut filled).unwrap());
         let took = t.elapsed();
         assert_eq!(filled.fetched, n, "{filled}");
-        // Four at a time, index then range, was 4 waves of 2 round trips: 1.6 s here.
+        // Four at a time, index then range, was 4 waves of 2 round trips: 8 of them, 4 s here.
         assert!(took < rtt * 4, "{took:?} for {n} packs at {rtt:?} a get");
         std::fs::remove_dir_all(&root).ok();
     }
