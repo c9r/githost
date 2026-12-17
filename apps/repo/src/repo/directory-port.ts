@@ -31,7 +31,9 @@ type DirectoryWikiClaim =
       };
     }
   /** The repository isn't ready in the directory (being made, or deleted). */
-  | { readonly notReady: true };
+  | { readonly notReady: true }
+  /** `<name>.wiki` is an ordinary repository's, made before the suffix was refused. */
+  | { readonly taken: true };
 
 interface DirectoryPort {
   /**

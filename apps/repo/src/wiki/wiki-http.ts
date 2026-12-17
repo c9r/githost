@@ -48,7 +48,16 @@ function parseSave(body: unknown): Wiki.Save {
 /** POST /wiki/sync's body, or 422. */
 function parseSync(body: unknown): Wiki.Sync {
   const b = Parse.record(body);
-  const { parentId, version, name, ownerId, tenantId, visibility, state } = b;
+  const {
+    parentId,
+    version,
+    name,
+    ownerId,
+    tenantId,
+    visibility,
+    state,
+    archived,
+  } = b;
   if (
     !isId(parentId) ||
     typeof version !== "number" ||
@@ -57,12 +66,22 @@ function parseSync(body: unknown): Wiki.Sync {
     !isId(ownerId) ||
     !isId(tenantId) ||
     !isVisibility(visibility) ||
-    !isState(state)
+    !isState(state) ||
+    typeof archived !== "boolean"
   )
     return invalid(
-      "a sync is {parentId, version, name, ownerId, tenantId, visibility, state}",
+      "a sync is {parentId, version, name, ownerId, tenantId, visibility, state, archived}",
     );
-  return { parentId, version, name, ownerId, tenantId, visibility, state };
+  return {
+    parentId,
+    version,
+    name,
+    ownerId,
+    tenantId,
+    visibility,
+    state,
+    archived,
+  };
 }
 
 async function routeWiki(

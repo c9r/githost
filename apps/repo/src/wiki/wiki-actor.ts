@@ -5,14 +5,12 @@ import * as WikiOps from "./wiki-ops.ts";
 
 type WikiMessage = WikiOps.SyncMessage;
 
+// One message type: `wiki/sync`, the row as it is when it runs.
 async function receiveWikiMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
-  message: WikiMessage,
+  _message: WikiMessage,
 ): Promise<void> {
-  switch (message.type) {
-    case "wiki/sync":
-      return WikiOps.syncStep(access.context);
-  }
+  await WikiOps.syncStep(access.context);
 }
 
 const wikiPolicies: Queue.Policies<WikiMessage> = {

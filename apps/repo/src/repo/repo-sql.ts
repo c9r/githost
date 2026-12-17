@@ -224,6 +224,7 @@ function syncRepoWiki(
     readonly tenantId: number;
     readonly visibility: Repo.Visibility;
     readonly state: Repo.State;
+    readonly archived: boolean;
   },
   now: number,
 ): boolean {
@@ -231,13 +232,14 @@ function syncRepoWiki(
     sql
       .exec(
         "UPDATE repo SET name = ?, owner_id = ?, tenant_id = ?, visibility = ?, state = ?, " +
-          "wiki_synced = ?, version = version + 1, updated_at = ? " +
+          "settings = json_set(settings, '$.archived', json(?)), wiki_synced = ?, version = version + 1, updated_at = ? " +
           "WHERE wiki_of IS NOT NULL AND (wiki_synced IS NULL OR wiki_synced < ?) RETURNING repo_id",
         sync.name,
         sync.ownerId,
         sync.tenantId,
         sync.visibility,
         sync.state,
+        sync.archived ? "true" : "false",
         sync.version,
         now,
         sync.version,

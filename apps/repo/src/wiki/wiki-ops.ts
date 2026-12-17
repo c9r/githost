@@ -18,6 +18,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import { enqueueBeaconPurge } from "../repo/repo-ops.ts";
 import { wikiPort, type Port as WikiPort } from "./wiki-port.ts";
+import * as WikiTell from "./wiki-tell.ts";
 import * as Wiki from "./wiki.ts";
 
 /** wiki/sync: tell the wiki what changed in its parent's row, after the change commits. */
@@ -70,6 +71,12 @@ async function make(access: Repo.ContextAccess): Promise<Wiki.Made> {
   const claim = await context.ports.directory.claimWiki(parent.repoId);
   if ("notReady" in claim)
     return refuse(409, "conflict", "the repository isn't ready: try again");
+  if ("taken" in claim)
+    return refuse(
+      409,
+      "conflict",
+      `a repository by the name ${name} exists: rename it to give this one a wiki`,
+    );
   let wikiId: number;
   let created: boolean;
   if ("held" in claim) {
@@ -108,17 +115,7 @@ function enqueueSync(context: Repo.Context, now: number): void {
 
 /** wiki/sync: the parent's row as it is now, to its wiki. One call. */
 async function syncStep(context: Repo.Context): Promise<void> {
-  const row = RepoSql.select(context.sql);
-  if (row === undefined || row.wikiId === null) return;
-  await portOf(context).sync(row.wikiId, {
-    parentId: row.repoId,
-    version: Number(row.version),
-    name: Wiki.wikiName(row.name),
-    ownerId: row.ownerId,
-    tenantId: row.tenantId,
-    visibility: row.visibility,
-    state: row.state,
-  });
+  await WikiTell.tell(context);
 }
 
 /** `POST /wiki/sync` in a wiki: its parent's row applied, unless older than the last. */

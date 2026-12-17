@@ -37,6 +37,7 @@ import * as Can from "./can.ts";
 import { can } from "./can.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";
+import * as WikiTell from "../wiki/wiki-tell.ts";
 import { overLimit } from "./over-limit.ts";
 
 /** A repository's name: no leading dot (so not `.` or `..`) and no `.git` suffix, which git URLs strip. */
@@ -288,7 +289,8 @@ async function editRepo(
         "the owner already has a repository named " + edit.name,
       );
   }
-  return AuditActs.byCaller(access, { now }, () => {
+  const before = context.entity.visibility;
+  const edited = AuditActs.byCaller(access, { now }, () => {
     const current = liveRow(context);
     if (hooks !== null) PushHooksWrite.commitSwitch(access, hooks, act, now);
     const after = RepoSql.update(context.sql, current, edit, now);
@@ -323,7 +325,15 @@ async function editRepo(
     context.entity = after;
     return after;
   });
+  // Fewer readers now (made private or internal): its wiki hears before the answer (1).
+  if (narrows(before, edited.visibility))
+    await WikiTell.tellBeforeAnswer(context);
+  return edited;
 }
+
+/** Whether going from `from` to `to` leaves fewer readers. */
+const narrows = (from: Repo.Visibility, to: Repo.Visibility): boolean =>
+  from === "public" ? to !== "public" : from === "internal" && to === "private";
 
 /**
 /**
@@ -382,6 +392,8 @@ async function removeRepo(
     const after = RepoSql.select(context.sql);
     if (after !== undefined) context.entity = after;
   });
+  // Deleted: its wiki hears before the answer (1), and is read by no one from then.
+  await WikiTell.tellBeforeAnswer(context);
 }
 
 const actorOf = (subject: Can.Subject): Repo.Actor | null =>

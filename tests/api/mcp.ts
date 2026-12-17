@@ -1961,7 +1961,12 @@ export async function run(t: Helpers): Promise<void> {
     const viewer = await mk("mv", "user");
     const granted = new Set<string>();
     for (const page of pages.keys()) {
-      const rp = new URL(page).pathname.split("/").slice(1, 3).join("/");
+      // A wiki's reader is its repository's (program#395): the grant is the parent's.
+      const rp = new URL(page).pathname
+        .split("/")
+        .slice(1, 3)
+        .join("/")
+        .replace(/\.wiki$/i, "");
       // The battery's repositories, and its agents' (a fork an agent made is acceptance-agents/…).
       if (
         !(
@@ -1979,6 +1984,9 @@ export async function run(t: Helpers): Promise<void> {
     }
     for (const page of pages.keys()) {
       const u = new URL(page);
+      // A wiki's page on the web is githost/wiki's, landing after the API (program#395): checked here
+      // once it has.
+      if (/^\/[^/]+\/[^/]+\/wiki\//.test(u.pathname)) continue;
       expect(u.origin === new URL(BASE).origin, `a link off githost: ${page}`);
       const r = await call("GET", `${u.pathname}${u.search}`, {
         auth: null,

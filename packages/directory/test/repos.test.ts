@@ -388,8 +388,8 @@ void describe("deleted repositories (the restore window)", () => {
   });
 });
 
-describe("wikis (program#395)", () => {
-  it("claims a repository's wiki as <name>.wiki, its owner's and payer's, found by name once settled", async () => {
+void describe("wikis (program#395)", () => {
+  void it("claims a repository's wiki as <name>.wiki, its owner's and payer's, found by name once settled", async () => {
     const { d1, w, octo } = await fresh();
     const parent = await ready(w, octo, "notes");
     const wiki = await claimWiki(w, parent);
@@ -414,7 +414,7 @@ describe("wikis (program#395)", () => {
     assert.equal(await claimWiki(w, wiki.id), undefined);
   });
 
-  it("renames and moves the wiki with its parent, in the same batch", async () => {
+  void it("renames and moves the wiki with its parent, in the same batch", async () => {
     const { w, octo } = await fresh();
     const { id: hubot } = await createAccount(w, {
       login: "hubot",

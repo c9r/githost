@@ -277,8 +277,9 @@ function directoryPort(env: Env): Directory.Port {
           });
         if (!(e instanceof Conflict)) throw e;
         const held = await wikiOf(w.reads, parentId);
-        // The name is held by a row that isn't this repository's wiki: a fault, never a wiki.
-        if (held === undefined) throw e;
+        // The name is held by an ordinary repository, made before `.wiki` was refused (validName):
+        // never this repository's wiki.
+        if (held === undefined) return { taken: true };
         return { held };
       }
     },

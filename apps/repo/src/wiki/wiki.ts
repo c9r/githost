@@ -73,6 +73,8 @@ interface WikiSync {
   readonly tenantId: Repo.AccountId;
   readonly visibility: Repo.Visibility;
   readonly state: Repo.State;
+  /** The parent's `settings.archived`: an archived repository's wiki is read-only too (can()). */
+  readonly archived: boolean;
 }
 
 /** The name a repository's wiki takes. */
