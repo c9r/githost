@@ -31,7 +31,10 @@ export type DeployEnd =
 
 /** What's deployed: the commit, and how it was asked for. */
 export interface Deploying {
+  /** The whole commit id: GitHub's Deployments take and filter by whole shas. */
   readonly commit: string;
+  /** The checkout had changes no commit holds: what went up isn't quite the commit. */
+  readonly dirty?: boolean | undefined;
   /** --ref as it was named: a branch, or a commit. */
   readonly ref?: string | undefined;
   /** --only's Worker. */
@@ -180,6 +183,7 @@ export async function startDeployment(
       tool: "pnpm selfhost",
       ...(d.ref !== undefined && d.ref !== "" ? { ref: d.ref } : {}),
       ...(d.only !== undefined ? { only: d.only } : {}),
+      ...(d.dirty === true ? { dirty: true } : {}),
     },
   });
   const id = made.status === 201 ? idOf(made.text) : undefined;

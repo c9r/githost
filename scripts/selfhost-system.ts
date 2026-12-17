@@ -404,6 +404,27 @@ function headCommit(): string {
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   return `${at(["rev-parse", "--short=12", "HEAD"])}${at(["status", "--porcelain"]) !== "" ? "-dirty" : ""}`;
 }
+/**
+ * The whole commit id a version's tag (headCommit's 12, maybe `-dirty`) is short for, as the deploy's
+ * record names it: GitHub's Deployments take and filter by whole shas. Undefined when this clone
+ * doesn't have it.
+ */
+function wholeCommit(tag: string): string | undefined {
+  try {
+    return execFileSync(
+      "git",
+      [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `${tag.replace(/-dirty$/, "")}^{commit}`,
+      ],
+      { cwd: root, encoding: "utf8" },
+    ).trim();
+  } catch {
+    return undefined;
+  }
+}
 const HOSTS: Partial<Record<Role, string>> = {
   web: host,
   api: `api.${host}`,
@@ -1574,7 +1595,8 @@ const recording =
   record === undefined
     ? undefined
     : await startDeployment(record, {
-        commit,
+        commit: wholeCommit(commit) ?? commit,
+        dirty: commit.endsWith("-dirty"),
         ref: fromRef,
         only: only === undefined ? undefined : workerName(only),
       });
@@ -1939,7 +1961,7 @@ async function resume(): Promise<void> {
         ? ""
         : (liveApi.vars["DEPLOYMENTS_REPO"] ?? "")),
   };
-  const recordId = await findDeployment(record, target);
+  const recordId = await findDeployment(record, wholeCommit(target) ?? target);
   say(
     recordId === undefined
       ? "  the record: no deployment of this commit to end (not recorded)"
