@@ -14,8 +14,10 @@
 //! waits ([`Gate::admit_job`]). A second check backs the estimates: while the
 //! container's anonymous memory (cgroup `memory.stat` anon; the page cache, mapped packs among it,
 //! is reclaimable and doesn't count) is past [`PRESSURE`] of its limit, nothing more is admitted
-//! unless nothing is held. A permit is never taken while another is held, so the queue can't
-//! deadlock: a cover or repack takes its own after its fill has given its back.
+//! unless nothing is held. A permit is never taken while another in the same lane is held, so the
+//! queue can't deadlock: a cover or repack takes its own after its fill has given its back. The one
+//! permit taken while another is held is a fetch's top-up ([`top_up`]), in the builds' lane while it
+//! holds its fetch permit; nothing in the builds' lane waits for a fetch permit, so no cycle forms.
 //!
 //! Three lanes, each its own gate: builds (clones, fills, covers, repacks, large reads) with
 //! [`BUILD_SHARE`] of the memory, fetches with haves with [`FETCH_SHARE`], and pushes with
@@ -99,6 +101,18 @@ pub(crate) fn build_weight(objects: u64) -> u64 {
 }
 
 /// An index's weight: a pack of `objects`.
+/// The rest of a build's weight once its count is known, for a task admitted at less before it (a
+/// fetch with haves, at [`FETCH_WEIGHT`]): once `objects` at [`BUILD_PER_OBJECT`] each pass
+/// `held`, a permit in the builds' lane for the rest of [`build_weight`]`(objects)`, waiting at most
+/// `cap`; none when `held` covers them. A fetch permit held while this waits
+/// can't deadlock: nothing in the builds' lane ever waits for a fetch permit. Its cost: while the
+/// top-up waits, the fetch's own permit is held and idle, for up to `cap`. The top-up is the
+/// caller's local, dropped when its write ends, as the fetch's own permit is; it never travels
+/// with the answer.
+pub(crate) fn top_up(held: u64, objects: u64, cap: Duration) -> Result<Option<Permit>, Busy> {
+    builds().top_up(held, objects, cap)
+}
+
 pub(crate) fn index_weight(objects: u64) -> u64 {
     INDEX_BASE + INDEX_PER_OBJECT * objects
 }
@@ -256,6 +270,18 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Gate {
     pub(crate) fn new(name: &'static str, budget: u64, limit: u64) -> Gate {
         Gate { name, budget, limit, state: Mutex::default(), turn: Condvar::new() }
+    }
+
+    /// [`top_up`], in this gate.
+    fn top_up(&'static self, held: u64, objects: u64, cap: Duration) -> Result<Option<Permit>, Busy> {
+        // The trigger is the count's own share, without build_weight's base: that base (100 MiB) is
+        // past FETCH_WEIGHT itself, so with it every fetch would top up, and wait in the builds' lane
+        // its own lane exists to keep it out of. Once it fires, the fetch is a clone's work (caches,
+        // the delta window), and is weighed as a clone of its count is (rev-eng).
+        if BUILD_PER_OBJECT * objects <= held {
+            return Ok(None);
+        }
+        self.admit(build_weight(objects).saturating_sub(held), cap).map(Some)
     }
 
     /// Wait for a request's `weight` to be admitted, at most `cap`.
@@ -1263,6 +1289,25 @@ mod tests {
         assert_eq!((g.status().queued, g.status().busy), (0, 1));
         drop(held);
         g.admit(1, Duration::from_millis(50)).expect("the line moves on");
+    }
+
+    /// A fetch admitted at FETCH_WEIGHT whose count brings deep history takes the rest of its weight
+    /// in the builds' lane; one its permit covers takes nothing more (rev-eng, platform-lead).
+    #[test]
+    fn a_fetch_that_counts_deep_history_tops_up_in_the_builds_lane() {
+        let g = leak(Gate::new("t", 1 << 30, 0));
+        let small = g.top_up(FETCH_WEIGHT, 1_000, Duration::ZERO).expect("covered");
+        assert!(small.is_none(), "a fetch its permit covers takes nothing more");
+        let objects = 200_000;
+        let more = g.top_up(FETCH_WEIGHT, objects, Duration::ZERO).expect("admitted").expect("a top-up");
+        assert_eq!(more.weight, build_weight(objects) - FETCH_WEIGHT);
+        // A fetch's own weight covers what a usual one counts: no top-up below about 32,000 objects.
+        assert!(g.top_up(FETCH_WEIGHT, FETCH_WEIGHT / BUILD_PER_OBJECT, Duration::ZERO).expect("covered").is_none());
+        assert_eq!(g.status().held, more.weight);
+        // While it's held, a second deep fetch's top-up waits its turn, then is busy.
+        assert!(g.top_up(FETCH_WEIGHT, 500_000, Duration::from_millis(50)).is_err());
+        drop(more);
+        assert_eq!(g.status().held, 0);
     }
 
     /// A queued job never holds up a request (rev-eng, platform-lead): a request that fits passes a
