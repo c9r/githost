@@ -5,16 +5,21 @@
 // Where /<name> names no account, it's the acceptance repository of that name, for its readers.
 //
 // Calls: the login (lib/account/orgs.ts readLogin: an org's 3, 4 with a member's base role), then
-// a page of its repositories from its Tenant (1). A name that's no account reads the acceptance
-// repository (2).
+// a page of its repositories from its Tenant (1). To a member, the team too (journey 9: an org's page
+// is where a person sees their team): its members and their names (2) and its agents (1), each one
+// page, so the count stays fixed however large the team. A name that's no account reads the
+// acceptance repository (2).
 import { HttpError } from "@githost/lib/http-error";
 import AccountRepos from "../components/AccountRepos.astro";
+import Box from "../components/Box.astro";
+import IdentityMark from "../components/IdentityMark.astro";
 import Flash from "../components/Flash.astro";
 import Time from "../components/Time.astro";
 import ProfileLayout from "../layouts/ProfileLayout.astro";
-import { agentPath, loginParam, orgSettingsPath, profilePath, repoPath } from "../lib/format";
+import { accountPath, agentPath, agentsPath, loginParam, orgAgentsPath, orgPeoplePath, orgSettingsPath, plural, profilePath, repoPath } from "../lib/format";
 import { orgTabs } from "../lib/nav";
-import { orgRepos, readLogin } from "../lib/account/orgs";
+import { orgMembers, orgRepos, readLogin } from "../lib/account/orgs";
+import { listOwned } from "../lib/account/agents";
 import { load } from "../lib/page";
 import { exactly, withParam, type Paged } from "../lib/paging";
 import { readRepo } from "../lib/repo/read";
@@ -26,8 +31,13 @@ const asked = Astro.url.searchParams.get("cursor");
 const cursor = asked !== null && asked !== "" ? asked : null;
 const found = await load(Astro, async () => {
   const named = await readLogin(s, login, { base: true });
-  if (named === undefined || named.org === null) return { named, repoPage: null };
+  if (named === undefined || named.org === null) return { named, repoPage: null, team: null };
   const org = named.org;
+  // The team, to those inside it: who's in it, people and agents (an outsider reads no membership).
+  const team =
+    org.viewerRole === null || cursor !== null
+      ? null
+      : await Promise.all([orgMembers(s, org, null), listOwned(s, org, null)]).then(([members, agents]) => ({ members, agents }));
   // A cursor the Tenant refuses (edited, or stale) reads as the first page.
   const repoPage =
     cursor === null
@@ -36,7 +46,7 @@ const found = await load(Astro, async () => {
           if (e instanceof HttpError && e.status === 400) return orgRepos(s, org, null);
           throw e;
         });
-  return { named, repoPage };
+  return { named, repoPage, team };
 });
 if (found instanceof Response) return found;
 const named = found.named;
@@ -83,6 +93,14 @@ const tabs = orgTabs(o.login, o.viewerRole).filter((t) => Astro.locals.me !== nu
 const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" } as const;
 // The Tenant's count, where it's every repository the viewer reaches: a public count can be smaller
 // than what someone with outside grants lists.
+// The team: its people (members who aren't agents) and its agents (the ones it started, still able to
+// work). Each is a first page, so a large team shows its first faces and says how many in all.
+const team = found.team;
+const people = team === null ? [] : team.members.items.filter((m) => m.type !== "Bot");
+const agents = team === null ? [] : team.agents.items.filter((a) => !a.revoked);
+const peopleCount = team === null ? 0 : team.members.next === null ? people.length : team.members.total;
+const agentCount = team === null ? 0 : team.agents.next === null ? agents.length : team.agents.total;
+const FACES = 12;
 const total = repos?.count?.of === "all" ? exactly(repos.count.n) : exactly(0);
 const repoPage: Paged<AccountRepo> | null =
   repos === null
@@ -106,10 +124,53 @@ const repoPage: Paged<AccountRepo> | null =
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" bio={o.description} tabs={tabs}>
   <Fragment slot="facts">
-    {o.createdAt && <><dt>Since</dt><dd><Time at={o.createdAt} /></dd></>}
+    {o.createdAt && <><dt>Created</dt><dd><Time at={o.createdAt} format="long" /></dd></>}
     {o.viewerRole && <><dt>You</dt><dd>{o.viewerRole === "owner" ? "Owner" : "Member"}</dd></>}
     {o.baseRole && <><dt>Members' base role</dt><dd>{roles[o.baseRole]}</dd></>}
   </Fragment>
+  {o.viewerRole === "owner" && !o.description && <p slot="aside" class="org-describe ink-links"><a href={`${orgSettingsPath(o.login)}#desc-h`}>Say what {o.login} is</a></p>}
   {madeBaseRead && <Flash variant="success" title={`${o.name ?? o.login} is made.`} focus>Its base role is still Read; change it in <a href={orgSettingsPath(o.login)}>settings</a>.</Flash>}
+  <div class="stack-lg">
+  {team !== null && (
+    <section aria-labelledby="org-team-h" class="stack-sm">
+      <div class="sec-head"><h2 id="org-team-h">Team</h2></div>
+      <Box flush class="ink-links">
+        <ul class="box-rows">
+          <li class="box-row org-team-row">
+            <span class="org-team-what"><a href={orgPeoplePath(o.login)}>{plural(peopleCount, "person", "people")}</a></span>
+            <span class="org-faces">
+              {people.slice(0, FACES).map((m) => <a href={accountPath(m.login, m.type)} title={m.login} aria-label={m.login}><IdentityMark name={m.login} kind={m.type} size={24} /></a>)}
+              {peopleCount > FACES && <span class="org-more">+{peopleCount - Math.min(FACES, people.length)}</span>}
+            </span>
+          </li>
+          <li class="box-row org-team-row">
+            <span class="org-team-what"><a href={orgAgentsPath(o.login)}>{plural(agentCount, "agent")}</a></span>
+            {agentCount === 0 ? (
+              <span class="org-team-none">None started in {o.login} yet.</span>
+            ) : (
+              <span class="org-faces">
+                {agents.slice(0, FACES).map((a) => <a href={agentPath(a.login)} title={a.login} aria-label={a.login}><IdentityMark name={a.login} kind="Bot" size={24} /></a>)}
+                {agentCount > FACES && <span class="org-more">+{agentCount - Math.min(FACES, agents.length)}</span>}
+              </span>
+            )}
+            {agentCount > 0 && <a class="org-team-on" href={`${agentsPath()}?org=${encodeURIComponent(o.login)}`}>What they’re on</a>}
+          </li>
+        </ul>
+      </Box>
+    </section>
+  )}
   <AccountRepos login={o.login} page={repoPage} cursor={{ newest: cursor !== null ? withParam(Astro.url, "cursor", null, "org-repos-h") : undefined, older: repos !== null && repos.next !== null ? withParam(Astro.url, "cursor", repos.next, "org-repos-h") : undefined }} />
+  </div>
 </ProfileLayout>
+<style>
+  .org-describe { margin: 0; font-size: var(--text-sm); }
+  /* A row of the team: its count, which leads to the list, then the faces, then what they're on. */
+  .org-team-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+  .org-team-what { min-width: 7rem; }
+  .org-team-what a { font-weight: var(--fw-medium); }
+  .org-faces { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); flex: 1 1 12rem; min-width: 0; }
+  .org-faces a { display: inline-flex; border-radius: var(--radius-sm); }
+  .org-more { font-size: var(--text-sm); padding-inline-start: var(--space-1); }
+  .org-team-none { flex: 1 1 12rem; font-size: var(--text-sm); color: var(--fg-muted); }
+  .org-team-on { font-size: var(--text-sm); margin-inline-start: auto; }
+</style>

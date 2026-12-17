@@ -1,6 +1,6 @@
 ---
 /**
- * A profile's repositories: a page of them, each with its visibility and when it was last pushed,
+ * A profile's repositories: a page of them, each with when it was last pushed (and its visibility, where they differ),
  * and the pages after it. An organization's profile and the profile a stranger sees share it.
  *
  * A list read by cursor (an org's, from its Tenant) passes `cursor` instead: Newest and Older, and
@@ -29,6 +29,9 @@ interface Props {
 const { login, page, cursor } = Astro.props;
 const repos = page?.items ?? null;
 /** Repository pages route acceptance's repositories by name, the rest by owner/name. */
+// A visibility every row shares says nothing about any one of them: the label marks a row only where
+// the list mixes them (a public org's one private repository), and each row's title says it anyway.
+const mixed = repos !== null && repos.some((r) => r.private) && repos.some((r) => !r.private);
 const href = (fullName: string, name: string) => repoPath(fullName.startsWith("acceptance/") ? name : fullName);
 ---
 <section aria-labelledby="org-repos-h" class="stack-sm">
@@ -45,7 +48,7 @@ const href = (fullName: string, name: string) => repoPath(fullName.startsWith("a
               {r.description && <span class="muted small org-repo-desc">{r.description}</span>}
             </span>
             <span class="box-row-side org-repo-side">
-              <Label size="sm">{r.private ? "Private" : "Public"}</Label>
+              {mixed && <Label size="sm">{r.private ? "Private" : "Public"}</Label>}
               {r.pushedAt && <span class="muted small">Updated <Time at={r.pushedAt} /></span>}
             </span>
           </li>
