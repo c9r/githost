@@ -7,6 +7,7 @@ import migration0004 from "../../migrations/runner-queue/runner/0004-size.sql";
 import migration0005 from "../../migrations/runner-queue/runner/0005-image.sql";
 import migration0006 from "../../migrations/runner-queue/runner/0006-asked.sql";
 import migration0007 from "../../migrations/runner-queue/runner/0007-ended.sql";
+import migration0008 from "../../migrations/runner-queue/runner/0008-disk.sql";
 import type { AgentImage } from "@githost/lib/agent-image";
 import type { AgentSize } from "@githost/lib/agent-size";
 import type { Migration } from "@githost/lib/migrate";
@@ -20,6 +21,7 @@ const runnerMigrations: readonly Migration[] = [
   { aspect: "runner-queue", version: 5, name: "image", sql: migration0005 },
   { aspect: "runner-queue", version: 6, name: "asked", sql: migration0006 },
   { aspect: "runner-queue", version: 7, name: "ended", sql: migration0007 },
+  { aspect: "runner-queue", version: 8, name: "disk", sql: migration0008 },
 ];
 
 type RunnerRow = {
@@ -163,10 +165,27 @@ function endedFirst(sql: SqlStorage, start: number): boolean {
   );
 }
 
+/** The mark its container's free disk was last told past (0008-disk.sql). */
+function selectDiskTold(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ readonly told: number }>(
+        "SELECT disk_told AS told FROM runner WHERE k = 1",
+      )
+      .toArray()[0]?.told ?? 0
+  );
+}
+
+function setDiskTold(sql: SqlStorage, told: number): void {
+  sql.exec("UPDATE runner SET disk_told = ? WHERE k = 1", told);
+}
+
 export {
   runnerMigrations as migrations,
   asked,
   endedFirst,
+  selectDiskTold,
+  setDiskTold,
   insertRunner as insert,
   revokeRunner as revoke,
   seen,

@@ -1262,7 +1262,15 @@ export interface CodeActions {
       squash?: CodeMergeMethodState;
       rebase?: CodeMergeMethodState;
       owners?: CodeOwners;
-      paths?: { paths: string[]; truncated: boolean };
+      /**
+       * `unrelated`: `theirs` shares no commit with `ours`, so `paths` are every file of it, which
+       * says nothing of what it changes.
+       */
+      paths?: {
+        paths: string[];
+        truncated: boolean;
+        unrelated?: true | undefined;
+      };
       /** `partial` only when the sums don't cover the whole change (past the list or the read budget). */
       size?: {
         /** The commits of `theirs` that `ours` lacks; absent when the count stopped at a cap. */

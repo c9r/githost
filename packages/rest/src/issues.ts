@@ -60,6 +60,7 @@ export const BOUNDS = {
   addSubIssue: 3,
   removeSubIssue: 3,
   reprioritizeSubIssue: 3,
+  importIssue: 3,
   lockIssue: 2,
   listEvents: 3,
   listTimeline: 3,
@@ -853,6 +854,29 @@ export async function addSubIssue(
       replaceParent,
     }),
   );
+}
+
+/**
+ * `POST /repos/:owner/:repo/issues/import {path}` (githost's): the issue file at `path` made a
+ * numbered issue, by a repository admin; the issue, and whether this call made it. 3 calls.
+ */
+export async function importIssue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  b: Body,
+) {
+  const path = text(b, "path");
+  if (path === undefined || path === "") throw invalid("path is required");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const { issue, made } = await IssuesClient.importIssue(
+    collab(deps),
+    repo.id,
+    path,
+    flag(b, "partial") ?? false,
+  );
+  return { issue: await shapedIssue(deps, repo, issue), made };
 }
 
 /** `DELETE /repos/:owner/:repo/issues/:number/sub_issue {sub_issue_id}`: the parent after. 3 calls. */
