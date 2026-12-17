@@ -55,16 +55,16 @@ interface CiDispatchState {
   readonly error: string | null;
 }
 
-/** Who approved a run that needed approval (a first-time contributor's pull), and when. */
 /**
  * Why a run was canceled: someone asked (`by`, null for a workflow's token), a newer run of its
  * concurrency group took its place (`run`), or the merge group it ran for went.
  */
 type CiCancelWhy =
-  | { readonly kind: "person"; readonly by: Repo.Actor | null }
+  | { readonly kind: "asked"; readonly by: Repo.Actor | null }
   | { readonly kind: "replaced"; readonly run: number }
   | { readonly kind: "group" };
 
+/** Who approved a run that needed approval (a first-time contributor's pull), and when. */
 interface CiApproval {
   readonly by: Repo.Actor;
   readonly at: Repo.Millis;

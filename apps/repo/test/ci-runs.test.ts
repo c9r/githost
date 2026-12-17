@@ -495,7 +495,7 @@ describe("stopping", () => {
     await withAccess(w, (x) =>
       x.context.storage.transactionSync(() => {
         CiCancelOps.cancelRun(x, runId, Date.now(), {
-          kind: "person",
+          kind: "asked",
           by: null,
         });
       }),
@@ -624,7 +624,7 @@ describe("containers that don't come", () => {
           { context: c, claims: undefined, iss: undefined },
           Number(job.github["run_id"]),
           Date.now(),
-          { kind: "person", by: null },
+          { kind: "asked", by: null },
         );
       });
       return Promise.resolve({ kind: "taken", handed: true });

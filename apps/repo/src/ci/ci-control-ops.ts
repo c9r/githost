@@ -388,7 +388,7 @@ function cancel(
       WatchesOnceArm.dispatchMoved(sql, waiting.body);
     } else if (run.status === "completed")
       fail(409, "conflict", "the run has finished: there's nothing to cancel");
-    CiCancelOps.cancelRun(access, runId, now, { kind: "person", by });
+    CiCancelOps.cancelRun(access, runId, now, { kind: "asked", by });
     return CiRunsSql.selectRun(sql, repoId, runId) ?? run;
   });
 }

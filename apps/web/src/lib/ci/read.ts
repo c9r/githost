@@ -109,9 +109,9 @@ export function runOf(r: Ci.RunVal, who: People): CiRun {
     canceled:
       r.canceled === null
         ? null
-        : r.canceled.kind === "person"
+        : r.canceled.kind === "asked"
           ? {
-              kind: "person",
+              kind: "asked",
               by:
                 r.canceled.by === null
                   ? null
@@ -172,7 +172,7 @@ const runIds = (r: Ci.RunVal): number[] => [
   r.actor.accountId,
   r.triggeringActor.accountId,
   ...(r.approved === null ? [] : [r.approved.by.accountId]),
-  ...(r.canceled?.kind === "person" && r.canceled.by !== null
+  ...(r.canceled?.kind === "asked" && r.canceled.by !== null
     ? [r.canceled.by.accountId]
     : []),
 ];
