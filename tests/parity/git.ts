@@ -752,7 +752,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:231",
     check:
       "Streamed clone or fetch only with ≤8 packs, no duplicates, under 2^32 objects, and ≤4 MiB redundant.",
-    system: "apps/repo/src/packs/plan.ts:57",
+    system: "apps/repo/src/packs/plan.ts:72",
     anchor: "if (packs.length > MAX_STREAM_PACKS)",
     status: "same",
     how: "[G-git-63] ",
@@ -2730,7 +2730,7 @@ const CI: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/runners/runner-api.ts:51",
     check: "runner calls need a `ghn_` runner credential, else 401.",
-    system: "apps/api/src/runner/runner-protocol.ts:222",
+    system: "apps/api/src/runner/runner-protocol.ts:274",
     anchor: "const v = await RunnerClient.verifyRunner(",
     status: "same",
     how: "[G-ci-60] The runner protocol asks auth's verifyRunner, which takes only a runner's credential of this version and account; 401 otherwise.",

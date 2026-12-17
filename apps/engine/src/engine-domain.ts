@@ -2268,7 +2268,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return {
       name: "EngineDomain",
       out: {
-        host: EGRESS_HOST,
+        hosts: [EGRESS_HOST],
         // The Container's only way out: EngineEgress, with this repository in its props.
         egress: () => {
           const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");

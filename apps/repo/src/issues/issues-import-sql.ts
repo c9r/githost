@@ -140,14 +140,16 @@ function insertImport(
   path: string,
   by: Repo.AccountId,
   at: number,
+  tip: string,
 ): void {
   sql
     .exec(
-      "INSERT INTO issue_imports (number, path, by_id, at) VALUES (?, ?, ?, ?) RETURNING number",
+      "INSERT INTO issue_imports (number, path, by_id, at, tip) VALUES (?, ?, ?, ?, ?) RETURNING number",
       number,
       path,
       by,
       at,
+      tip,
     )
     .toArray();
 }
@@ -208,6 +210,8 @@ interface ImportWalk {
   readonly peeled: readonly string[];
   /** When the import made the issue. */
   readonly at: number;
+  /** The commit it pinned: the walk reads history from it. Null for an import made before 0020. */
+  readonly tip: string | null;
 }
 
 function selectWalk(sql: SqlStorage, path: string): ImportWalk | undefined {
@@ -218,8 +222,9 @@ function selectWalk(sql: SqlStorage, path: string): ImportWalk | undefined {
       done: number;
       peeled: string;
       at: number;
+      tip: string | null;
     }>(
-      "SELECT number, walked, done, peeled, at FROM issue_imports WHERE path = ?",
+      "SELECT number, walked, done, peeled, at, tip FROM issue_imports WHERE path = ?",
       path,
     )
     .toArray()[0];
@@ -230,6 +235,7 @@ function selectWalk(sql: SqlStorage, path: string): ImportWalk | undefined {
     walked: r.walked,
     done: r.done !== 0,
     at: r.at,
+    tip: r.tip,
     peeled: Array.isArray(peeled)
       ? peeled.filter((x): x is string => typeof x === "string")
       : [],
