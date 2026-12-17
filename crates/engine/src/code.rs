@@ -830,6 +830,9 @@ impl DiffHl {
         for _ in 0..workers {
             let (todo, done, cache) = (todo.clone(), done.clone(), self.cache.clone());
             std::thread::spawn(move || {
+                // Gives the slot back however the thread ends: a highlight that panics on odd input
+                // would otherwise hold it for the process's life.
+                let _slot = HlSlot;
                 loop {
                     let next = todo.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
                     let Some((path, id, data)) = next else { break };
@@ -838,7 +841,6 @@ impl DiffHl {
                     // goes into the cache.
                     done.send(()).ok();
                 }
-                HL_RUNNING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             });
         }
         drop(done);
@@ -878,6 +880,15 @@ const HL_THREADS: usize = 4;
 /// Threads highlighting at once across the engine, for every response (`DiffHl::prewarm`).
 const HL_RUNNING_MOST: usize = 8;
 static HL_RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One of HL_RUNNING's slots, given back when its thread ends.
+struct HlSlot;
+
+impl Drop for HlSlot {
+    fn drop(&mut self) {
+        HL_RUNNING.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
 /// How long a response waits for its highlighting (`DiffHl::prewarm`).
 const HL_WAIT: std::time::Duration = std::time::Duration::from_millis(1_000);
 
