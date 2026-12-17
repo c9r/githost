@@ -269,6 +269,7 @@ export function roadmapSample(today: string): {
       verticalGroupBy: [],
       startField: START,
       targetField: TARGET,
+      markers: settings.markers,
     },
     filterErrors: [],
     slice: null,

@@ -150,7 +150,7 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
         </ul>
       </Menu>
       <Menu label={`Zoom: ${ZL[zoom]}`} caret summaryClass="btn btn-sm" align="end" panelClass="rm-menu">
-        <span slot="summary"><Icon name="search" /> {ZL[zoom]}</span>
+        <span slot="summary">{ZL[zoom]}</span>
         <ul class="menu-list">
           {ZOOMS.map((z) => <li><a href={go({ zoom: z })} aria-current={z === zoom ? "true" : undefined}><span class="rm-check" aria-hidden="true">{z === zoom && <Icon name="check" />}</span>{ZL[z]}</a></li>)}
         </ul>
@@ -445,8 +445,10 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-gcount { flex: none; padding: 0 6px; border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--fg-default); }
   :global(.rm-fold) { flex: none; color: var(--fg-muted); transition: rotate .12s; }
   details[open] > summary :global(.rm-fold) { rotate: 90deg; }
-  .rm-gspan { position: absolute; top: 9px; height: 22px; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); border: 1px solid var(--border-control, var(--border-default)); border-radius: var(--radius-full); background: var(--bg-canvas); display: flex; align-items: center; overflow: visible; }
-  .rm-gspan-t { position: sticky; left: calc(var(--title) + var(--space-2)); padding: 0 var(--space-2); font-size: var(--text-meta); white-space: nowrap; color: var(--fg-default); }
+  /* A group's span is a quiet rule across its dates, never a pill: the bars below are the work. */
+  .rm-gspan { position: absolute; top: 9px; height: 22px; left: calc(var(--s) * var(--day)); width: calc(var(--n) * var(--day)); display: flex; align-items: center; overflow: visible; }
+  .rm-gspan::before { content: ""; position: absolute; inset-inline: 0; top: 50%; border-top: 1px solid var(--border-default); }
+  .rm-gspan-t { position: sticky; left: calc(var(--title) + var(--space-2)); padding: 0 var(--space-2); font-size: var(--text-meta); white-space: nowrap; color: var(--fg-muted); background: var(--bg-canvas); }
   .rm-more { margin: 0; padding: var(--space-1) var(--space-3); }
 
   /* A bar: a sheet, as a card is, with the item's state as a thin rule at its start. */
@@ -456,7 +458,8 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
   .rm-bar:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 1px; }
   /* One date: round-ended; a single day is a small filled mark, its title beside it. */
   .rm-bar.rm-one { border-radius: var(--radius-full); }
-  .rm-bar.rm-day { top: 11px; height: 14px; padding: 0; border-radius: var(--radius-full); background: color-mix(in srgb, var(--fg-muted) 35%, var(--bg-canvas)); box-shadow: none; }
+  /* A one-date item is a dot at its day (its title sits beside it), not a lozenge that reads as a switch. */
+  .rm-bar.rm-day { top: 13px; width: 10px; height: 10px; left: calc((var(--s) + 0.5) * var(--day) - 5px); padding: 0; border: 0; border-radius: 50%; background: var(--fg-muted); box-shadow: none; }
   /* The title stays in view when the bar starts under the titles' column (clip, not hidden, so it can stick). */
   .rm-bar-t { position: sticky; left: calc(var(--title) + 8px); min-width: 0; max-width: var(--vis, none); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-medium); }
   .rm-who { margin-inline-start: auto; display: inline-flex; flex: none; position: relative; }
