@@ -53,7 +53,7 @@ import * as CoverSql from "./cover-sql.ts";
 import { JOB_DEADLINE_MS } from "./jobs.ts";
 import * as PacksSql from "./packs-sql.ts";
 import {
-  isStray,
+  holdsUnreadable,
   MAX_STREAM_PACKS,
   objectsOf,
   planStream,
@@ -301,8 +301,8 @@ function whyNot(
         : `${what} is neither its head nor a tip the ref log proves it holds`;
     const unusable = p.hidden
       ? "is hidden"
-      : isStray(p)
-        ? `is stray (${p.stray?.join(", ") ?? "?"})`
+      : holdsUnreadable(p)
+        ? `holds what a reader mayn't be given (${p.stray?.slice(0, 3).join(", ") ?? "?"})`
         : p.duplicates > 0
           ? "holds duplicates"
           : undefined;

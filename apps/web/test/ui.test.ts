@@ -3142,10 +3142,11 @@ void describe("server rendering", () => {
       }),
       /done=Made an issue: Doubled quotes/,
     );
-    // A promote from a page with no blob is refused: the issue may have changed since.
-    assert.equal(
-      (await send({ action: "promote", item: "Doubled quotes" })).status,
-      409,
+    // A promote from a page with no blob is refused: the issue may have changed since. Nothing typed
+    // to keep, so it goes back to the page as it is now, saying why.
+    assert.match(
+      await post({ action: "promote", item: "Doubled quotes" }),
+      /failed=This issue changed since you opened it\. Here it is as it is now: convert the line again if you still mean to\./,
     );
   });
 
