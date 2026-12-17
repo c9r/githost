@@ -24,6 +24,10 @@ import { PUSH_HOOKS_ROUTES } from "./pushhooks/pushhooks-routes.ts";
 import { RECORD_ROUTES } from "./record/record-routes.ts";
 import { FORKS_ROUTES, FORKS_SERVICE_ROUTES } from "./forks/forks-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
+import {
+  CODESPACES_ROUTES,
+  REPO_CODESPACES_ROUTES,
+} from "./codespaces/codespaces-routes.ts";
 import { KEYS_ROUTES, REPO_KEYS_ROUTES } from "./keys/keys-routes.ts";
 import { MIRROR_ROUTES } from "./mirror/mirror-routes.ts";
 import { NETWORK_ROUTES } from "./network/network-routes.ts";
@@ -79,13 +83,14 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...FORKS_ROUTES,
     ...WEBHOOKS_ROUTES,
     ...REPO_KEYS_ROUTES,
+    ...REPO_CODESPACES_ROUTES,
     ...MIRROR_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,
   InboxDomain: INBOX_ROUTES,
   RunnerQueueDomain: RUNNER_QUEUE_ROUTES,
   NetworkDomain: NETWORK_ROUTES,
-  KeysDomain: KEYS_ROUTES,
+  KeysDomain: [...KEYS_ROUTES, ...CODESPACES_ROUTES],
   ProjectDomain: PROJECTS_ROUTES,
 };
 

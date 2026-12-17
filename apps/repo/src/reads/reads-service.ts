@@ -37,7 +37,7 @@ import { whileStopped } from "../while-stopped.ts";
 import type { Env } from "../cloudflare.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Directory from "../tenant/directory/directory.ts";
-import type * as Feed from "../tenant/feed/feed.ts";
+import * as Feed from "../tenant/feed/feed.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
 import * as DirectoryCursor from "../tenant/directory/directory-cursor.ts";
 import * as DirectoryNarrow from "../tenant/directory/directory-narrow.ts";
@@ -170,13 +170,13 @@ async function onSeal(
   });
 }
 
-function limitOf(url: URL): number {
+function limitOf(url: URL, most = PAGE_LIMIT): number {
   const v = url.searchParams.get("limit");
   if (v === null || v === "") return 30;
   const n = Number(v);
-  return Number.isSafeInteger(n) && n >= 1 && n <= PAGE_LIMIT
+  return Number.isSafeInteger(n) && n >= 1 && n <= most
     ? n
-    : contract("limit must be 1 to " + String(PAGE_LIMIT));
+    : contract("limit must be 1 to " + String(most));
 }
 
 /** A search's words (`q`, at most MAX_QUERY characters); null when absent or blank. */
@@ -1149,7 +1149,9 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
   const most =
     kind === "repos" || kind === "recent" || kind === "pushed"
       ? PAGE_LIMIT + MAX_MERGED_SKIP
-      : PAGE_LIMIT;
+      : kind === "events" && mode === "page"
+        ? Feed.EVENTS_PAGE_DEEP
+        : PAGE_LIMIT;
   if (
     typeof limit !== "number" ||
     !Number.isSafeInteger(limit) ||
@@ -1648,7 +1650,8 @@ async function routeReadsService(
         {
           kind: "events",
           cursor: url.searchParams.get("cursor"),
-          limit: limitOf(url),
+          // A merged page reads deeper than others: Home's way back to its marker (EVENTS_PAGE_DEEP).
+          limit: limitOf(url, Feed.EVENTS_PAGE_DEEP),
           filter: null,
           state: null,
           q: null,

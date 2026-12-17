@@ -346,7 +346,7 @@ async function factsOf(
         reach: null,
         grant: home.grant,
         latest: home.latest,
-        stopped: base.stopped ?? home.stopped,
+        stopped: base.stopped ?? home.stopped ?? null,
       };
     }
   }
@@ -366,7 +366,7 @@ async function factsOf(
     reach,
     grant: reach.grant,
     latest: reach.grantVersion,
-    stopped: base.stopped ?? reach.stopped,
+    stopped: base.stopped ?? reach.stopped ?? null,
   };
 }
 
@@ -580,7 +580,7 @@ async function homeGrantOf(
   return {
     grant: a.grant === null ? null : { ...a.grant, version: a.version },
     latest: a.version,
-    stopped: a.stopped,
+    stopped: a.stopped ?? null,
   };
 }
 
@@ -1367,7 +1367,8 @@ async function canAs(
       lacks.code,
       acceptedPermissions([rule.token]),
     );
-  if (f.stopped !== null) checkStopped(f, f.stopped, action, params);
+  // A home or reach answer without a stop (a person's, or one from before stops were carried) is no stop.
+  if (f.stopped != null) checkStopped(f, f.stopped, action, params);
   if (rank(role) < rank(rule.min)) {
     const readOnly =
       rank(role) < rank("write") && rank(rule.min) >= rank("write");

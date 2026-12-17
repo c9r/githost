@@ -1060,6 +1060,77 @@ struct Failed {
     until: Option<i64>,
 }
 
+/// The tmpfs the sessions' secrets files go on (`Runner::secrets_dir`).
+const SHM: &str = "/dev/shm";
+
+/// The folder on /dev/shm for this githostd's sessions' secrets: named for its home, so two
+/// githostds (tests, a person's computer) never share one.
+fn shm_root(home: &Path) -> PathBuf {
+    // FNV-1a over the path's bytes: stable across Rust releases, so an upgraded githostd still
+    // finds (and removes) the folders it made before.
+    use std::os::unix::ffi::OsStrExt;
+    let h = home
+        .as_os_str()
+        .as_bytes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        });
+    Path::new(SHM).join(format!("githostd-{h:016x}"))
+}
+
+/// A fresh folder `name`, mode 0700, in `root`: `root` made 0700 if it isn't there, and trusted
+/// only if it's a real folder (never a link), ours, and 0700, since /dev/shm is anyone's to write
+/// and `root`'s name can be guessed (rev-auth on #138). `name` is made new: anything there is
+/// removed first. None when any of that doesn't hold; the caller falls back to its own folder.
+fn private_dir_in(root: &Path, name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    match std::fs::DirBuilder::new().mode(0o700).create(root) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return None,
+    }
+    let m = std::fs::symlink_metadata(root).ok()?;
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    if !m.file_type().is_dir() || m.uid() != me || m.permissions().mode() & 0o777 != 0o700 {
+        return None;
+    }
+    let d = root.join(name);
+    match std::fs::symlink_metadata(&d) {
+        Ok(m) if m.file_type().is_dir() => std::fs::remove_dir_all(&d).ok()?,
+        Ok(_) => std::fs::remove_file(&d).ok()?,
+        Err(_) => {}
+    }
+    std::fs::DirBuilder::new().mode(0o700).create(&d).ok()?;
+    Some(d)
+}
+
+/// Whether `p` is on a tmpfs: memory, never a disk.
+fn on_tmpfs(p: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else {
+            return false;
+        };
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid C string and a zeroed statfs to fill.
+        if unsafe { libc::statfs(c.as_ptr(), &mut st) } != 0 {
+            return false;
+        }
+        // f_type's and the magic's types differ between targets.
+        #[allow(clippy::unnecessary_cast)]
+        let tmpfs = st.f_type as i64 == libc::TMPFS_MAGIC as i64;
+        tmpfs
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = p;
+        false
+    }
+}
+
 /// How githost's plugin answers in the model's place once the agent's budget is spent
 /// (plugins/githost/hooks/register.ts, SPENT): the turn ends with it.
 const BUDGET_SPENT: &str = "This agent's budget is spent";
@@ -1758,7 +1829,7 @@ impl Runner {
         // Code sources before each Bash command.
         let sign_in = self.sign_in_secrets();
         if !sign_in.is_empty() {
-            let f = tmp.join("secrets.sh");
+            let f = self.secrets_dir(s, &tmp).join("secrets.sh");
             crate::util::write_private(&f, exports(&sign_in).as_bytes())
                 .map_err(|e| format!("the session's secrets file: {e}"))?;
             env.insert("CLAUDE_ENV_FILE".into(), f.display().to_string().into());
@@ -1868,6 +1939,25 @@ impl Runner {
         mcp_allowed(self.cfg.host(), &url)?;
         *known = Some(url.clone());
         Ok(url)
+    }
+
+    /// Where the session's secrets file goes: a folder of its own on /dev/shm, memory, when that's a
+    /// tmpfs, so it's never on the disk a snapshot or a save could take (codespaces' prebuild
+    /// snapshots hold the root filesystem for 30 days); else its temporary folder `tmp`, which
+    /// nothing saves either. Made 0700, and removed with the session's temporary folder
+    /// (`remove_tmp`).
+    fn secrets_dir(&self, s: &Session, tmp: &Path) -> PathBuf {
+        let key = s.files_of.as_deref().unwrap_or(&s.session);
+        if !on_tmpfs(Path::new(SHM)) {
+            return tmp.to_path_buf();
+        }
+        private_dir_in(&shm_root(&self.home), key).unwrap_or_else(|| tmp.to_path_buf())
+    }
+
+    /// Remove a session's temporary folder, and its secrets' folder on /dev/shm.
+    fn remove_tmp(&self, key: &str) {
+        let _ = std::fs::remove_dir_all(self.home.join("tmp").join(key));
+        let _ = std::fs::remove_dir_all(shm_root(&self.home).join(key));
     }
 
     /// The session's temporary folder (writable in its sandbox), made if missing.
@@ -2605,7 +2695,7 @@ impl Runner {
                 });
                 self.tokens.lock().unwrap().remove(&session);
                 let _ = std::fs::remove_dir_all(self.home.join("sessions").join(&session));
-                let _ = std::fs::remove_dir_all(self.home.join("tmp").join(&session));
+                self.remove_tmp(&session);
                 Err(e)
             }
         }
@@ -3287,7 +3377,7 @@ impl Runner {
                 self.tokens.lock().unwrap().remove(&session);
                 if let Some(f) = &s.files_of {
                     let _ = std::fs::remove_dir_all(self.home.join("sessions").join(f));
-                    let _ = std::fs::remove_dir_all(self.home.join("tmp").join(f));
+                    self.remove_tmp(f);
                 }
                 fresh(format!("claude couldn't resume it: {e}"))
             }
@@ -3665,7 +3755,7 @@ impl Runner {
         self.tokens.lock().unwrap().remove(session);
         for dir in [Some(session), s.files_of.as_deref()].into_iter().flatten() {
             let _ = std::fs::remove_dir_all(self.home.join("sessions").join(dir));
-            let _ = std::fs::remove_dir_all(self.home.join("tmp").join(dir));
+            self.remove_tmp(dir);
         }
         Ok(json!({ "ok": true, "kept": kept, "swept": swept, "uncounted": uncounted }))
     }
@@ -5032,8 +5122,43 @@ mod tests {
     }
 
     #[test]
+    fn a_secrets_folder_is_made_only_in_a_root_that_is_ours() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("githostd-shm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        // Made fresh, 0700, in a root it makes 0700.
+        let root = base.join("ours");
+        let d = private_dir_in(&root, "s1").unwrap();
+        assert_eq!(d, root.join("s1"));
+        for p in [&root, &d] {
+            assert_eq!(
+                std::fs::metadata(p).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        // Again: what was in it is gone.
+        std::fs::write(d.join("secrets.sh"), "x").unwrap();
+        let d = private_dir_in(&root, "s1").unwrap();
+        assert!(!d.join("secrets.sh").exists());
+        // A root someone else could write to, or a link to one: not trusted.
+        let open = base.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(private_dir_in(&open, "s1").is_none());
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert!(private_dir_in(&link, "s1").is_none());
+        // Its name is stable: the same home, the same root.
+        assert_eq!(shm_root(Path::new("/h")), shm_root(Path::new("/h")));
+        assert_ne!(shm_root(Path::new("/h")), shm_root(Path::new("/g")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn secrets_go_to_processes_never_to_settings_and_sign_in_ones_only_to_the_env_file() {
         let d = std::env::temp_dir().join(format!("githostd-secrets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(shm_root(&d.join("githostd")));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("githostd")).unwrap();
         std::fs::create_dir_all(d.join("work")).unwrap();
@@ -5066,7 +5191,13 @@ mod tests {
         let settings: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&sp).unwrap()).unwrap();
         let envf = PathBuf::from(settings["env"]["CLAUDE_ENV_FILE"].as_str().unwrap());
-        assert!(envf.starts_with(d.join("githostd").join("tmp")), "{envf:?}");
+        // In memory where there's a tmpfs, never on the disk a snapshot takes; else the session's
+        // temporary folder.
+        if on_tmpfs(Path::new(SHM)) {
+            assert!(envf.starts_with(shm_root(&d.join("githostd"))), "{envf:?}");
+        } else {
+            assert!(envf.starts_with(d.join("githostd").join("tmp")), "{envf:?}");
+        }
         assert_eq!(
             std::fs::read_to_string(&envf).unwrap(),
             "export ANTHROPIC_API_KEY='sk-it'\\''s'\n"

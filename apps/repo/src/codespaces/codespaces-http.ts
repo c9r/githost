@@ -1,0 +1,202 @@
+// The codespaces aspect's HTTP, inside the keys object of a level (KeysDomain.codespaces): the scope check,
+// each body read with care, and one operation a route (codespaces-ops.ts).
+import type { OpenedClaims as ClaimsOpened } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import type { Matched } from "../route-guard.ts";
+import { readObject } from "../tenant/tenant-parse.ts";
+import type * as Codespaces from "./codespaces.ts";
+import * as CodespacesOps from "./codespaces-ops.ts";
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+const noContent = (): Response => new Response(null, { status: 204 });
+
+const refused = (): never => {
+  throw new HttpError({
+    status: 403,
+    type: "forbidden",
+    message: "This claim isn't for these secrets",
+  });
+};
+const invalid = (message: string): never => {
+  throw new HttpError({ status: 422, type: "validation", message });
+};
+
+/**
+ * Who may reach a level at all: a repository's object only on Repo's claim (Repo decided for its own
+ * repository, whose object this is by name), an account's only on auth's claim for this very account. A
+ * start's read is api's, for either. Checked after the route's own `accepts`, which names the purposes.
+ */
+function requireScope(
+  scope: Codespaces.Scope,
+  opened: ClaimsOpened | undefined,
+): void {
+  const c = opened?.claims;
+  if (c?.kind !== "service") return refused();
+  if (c.purpose === "codespaces-start") {
+    if (opened?.iss !== "api") refused();
+    return;
+  }
+  if (c.purpose !== "codespaces") return refused();
+  if (scope.kind === "repository") {
+    if (opened?.iss !== "repo") refused();
+    return;
+  }
+  if (
+    opened?.iss !== "auth" ||
+    c.acting.kind !== "for" ||
+    c.acting.id !== scope.accountId
+  )
+    refused();
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const isId = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+function idsOf(raw: unknown, what: string): number[] {
+  if (!Array.isArray(raw) || !raw.every(isId))
+    return invalid(what + " must be repository ids");
+  return raw;
+}
+
+function valueIn(raw: unknown): Codespaces.ValueIn | undefined {
+  if (raw === undefined) return undefined;
+  if (isRecord(raw) && typeof raw["value"] === "string")
+    return { value: raw["value"] };
+  if (
+    isRecord(raw) &&
+    typeof raw["encrypted"] === "string" &&
+    typeof raw["keyId"] === "string"
+  )
+    return { encrypted: raw["encrypted"], keyId: raw["keyId"] };
+  return invalid("value must be {value} or {encrypted, keyId}");
+}
+
+const VISIBILITIES: readonly Codespaces.Visibility[] = [
+  "all",
+  "private",
+  "selected",
+];
+
+function putOf(body: Record<string, unknown>): Codespaces.PutBody {
+  const by = body["by"];
+  if (!isId(by)) return invalid("by is required: who sets it");
+  const visibility = body["visibility"];
+  if (
+    visibility !== undefined &&
+    !VISIBILITIES.includes(visibility as Codespaces.Visibility)
+  )
+    invalid("visibility must be all, private or selected");
+  const value = valueIn(body["value"]);
+  const place = CodespacesOps.placeIn(body["place"]);
+  return {
+    by,
+    ...(value === undefined ? {} : { value }),
+    ...(visibility === undefined
+      ? {}
+      : { visibility: visibility as Codespaces.Visibility }),
+    ...(body["selected"] === undefined
+      ? {}
+      : { selected: idsOf(body["selected"], "selected") }),
+    ...(place === undefined ? {} : { place }),
+  };
+}
+
+function pageOf(url: URL): { limit: number; offset: number } {
+  const limit = Number(url.searchParams.get("limit") ?? "30");
+  const offset = Number(url.searchParams.get("offset") ?? "0");
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 100 ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0
+  )
+    invalid("limit is 1 to 100, and offset at least 0");
+  return { limit, offset };
+}
+
+function startOf(body: Record<string, unknown>): Codespaces.StartQuery {
+  const repoId = body["repoId"];
+  if (repoId !== null && !isId(repoId))
+    invalid("repoId is a repository's id, or null");
+  if (typeof body["private"] !== "boolean") invalid("private is true or false");
+  return { repoId: repoId as number | null, private: body["private"] === true };
+}
+
+async function answer(
+  context: CodespacesOps.Context,
+  request: Request,
+  url: URL,
+  { route, params }: Matched,
+  opened: ClaimsOpened | undefined,
+): Promise<Response> {
+  // A start's read answers nothing else, and nothing else answers a start's read.
+  const isStart = route.path === "/codespaces/start";
+  if (
+    (opened?.claims.kind === "service" &&
+      opened.claims.purpose === "codespaces-start") !== isStart
+  )
+    refused();
+  const name = params["name"] ?? "";
+  const repoId = Number(params["repoId"]);
+  switch (route.method + " " + route.path.replace(/\(.*?\)/g, "")) {
+    case "GET /codespaces/public-key":
+      return json(await CodespacesOps.publicKey(context));
+    case "GET /codespaces/secrets": {
+      const { limit, offset } = pageOf(url);
+      return json(CodespacesOps.listSecrets(context, limit, offset));
+    }
+    case "POST /codespaces/start":
+      return json(
+        CodespacesOps.forStart(context, startOf(await readObject(request))),
+      );
+    case "GET /codespaces/secrets/:name":
+      return json(CodespacesOps.getSecret(context, name));
+    case "PUT /codespaces/secrets/:name": {
+      const done = await CodespacesOps.putSecret(
+        context,
+        name,
+        putOf(await readObject(request)),
+        Date.now(),
+      );
+      return json(done, done.created ? 201 : 200);
+    }
+    case "DELETE /codespaces/secrets/:name":
+      CodespacesOps.deleteSecret(context, name);
+      return noContent();
+    case "GET /codespaces/secrets/:name/repositories": {
+      const { limit, offset } = pageOf(url);
+      return json(CodespacesOps.listSelected(context, name, limit, offset));
+    }
+    case "PUT /codespaces/secrets/:name/repositories": {
+      const body = await readObject(request);
+      CodespacesOps.setSelected(
+        context,
+        name,
+        idsOf(body["repoIds"], "repoIds"),
+      );
+      return noContent();
+    }
+    case "PUT /codespaces/secrets/:name/repositories/:repoId":
+      CodespacesOps.addSelected(context, name, repoId);
+      return noContent();
+    case "DELETE /codespaces/secrets/:name/repositories/:repoId":
+      CodespacesOps.removeSelected(context, name, repoId);
+      return noContent();
+    default:
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "Not Found",
+      });
+  }
+}
+
+export { answer, requireScope };
