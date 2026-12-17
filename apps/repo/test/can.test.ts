@@ -1274,6 +1274,10 @@ describe("can: an agent's grant", () => {
       expect(await acting("issues:write", visibility, stop)).toEqual(
         refused(403, "agent-stopped"),
       );
+      // Asked with no ref, as a schedule asks before it runs: nothing names a ref after it.
+      expect(await acting("contents:write", visibility, stop)).toEqual(
+        refused(403, "agent-stopped"),
+      );
       expect(await acting("contents:read", visibility, stop)).toMatchObject({
         ok: true,
       });
