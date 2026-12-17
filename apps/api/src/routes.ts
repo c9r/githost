@@ -205,9 +205,9 @@ const ADMIN_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/api/admin/accounts/:login/grant",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{grant: {permissions, repositories, refs?, paths?, expires_at?}}: a restored agent's grant (an agent as `owner%2Fname`), once its repositories are back (scripts/backup.ts's regrantAgents). After the caller and auth's site-admin (1): the agent on the directory's primary (1), its repositories by name in one batch (≤1), its Account's PUT /grant with S(api, admin) (1), which sets it only while it has the restore's empty grant (409). 200 {login, grant}; 404 no such agent; 422 a grant malformed or naming a repository not here.",
+      "{grant: {permissions, repositories, refs?, paths?, expires_at?}, chosen?: {by, at, grant}}: a restored agent's grant (an agent as `owner%2Fname`), once its repositories are back (scripts/backup.ts's regrantAgents), with the choice a person made of it (#105). After the caller and auth's site-admin (1): the agent and the chooser on the directory's primary (1), both grants' repositories by name in one batch (≤1), the agent's GET /tree when the chooser is a person but not its owner (≤1: one outside its chain gives way to its owner if a person, else the administrator), its Account's PUT /grant with S(api, admin) (1), which sets it only while it has the restore's empty grant (409). 200 {login, grant, chosen}; 404 no such agent; 422 a grant or choice malformed or naming a repository not here.",
   },
   {
     aspect: "admin",

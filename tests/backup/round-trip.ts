@@ -28,6 +28,8 @@ interface Tree {
 /** A line of an accounts file (the fields read here). */
 interface AccountLine {
   login: string;
+  /** A person's choice for an agent (#105): {by: login | null, at, grant}. */
+  chosen?: unknown;
   identities?: unknown[] | undefined;
   signin?:
     | { invites?: { usedBy?: string | undefined }[] | undefined }
@@ -285,6 +287,19 @@ export async function exportRestoreCheck({
     trLead,
     "tr-kid",
   );
+  // hal chooses tr-lead's ceiling (#105): a person's choice, which the backup keeps with its chooser
+  // and time, and a restore puts back as it was (the accounts compare below holds it whole).
+  const leadGrant = `/api/v3/agents/${trLead}/grant`;
+  const { version } = await halC.json<{ version: number }>("GET", leadGrant);
+  await halC.json("PUT", leadGrant, {
+    body: {
+      version,
+      grant: {
+        permissions: { contents: "read", metadata: "read" },
+        repositories: ["acceptance/upa"],
+      },
+    },
+  });
   const trOrg = made(
     await halC.json<Made>("POST", "/api/v3/orgs/uporg/agents", {
       body: { name: "tr-org" },
@@ -386,7 +401,16 @@ export async function exportRestoreCheck({
         );
 
     // The tree came back no wider: each agent's creator, chain and grant as they were (the accounts
-    // compare above holds creator and grant by name), and tr-kid reaches upa alone.
+    // compare above holds creator, grant and a person's choice by name), and tr-kid reaches upa alone.
+    const chosen = theirs.get(trLead)?.chosen;
+    if (
+      typeof chosen !== "object" ||
+      chosen === null ||
+      Reflect.get(chosen, "by") !== "hal"
+    )
+      problems.push(
+        `restored on another instance: tr-lead's choice is ${JSON.stringify(chosen)}, not hal's`,
+      );
     const tree = (l: string) =>
       o.json<Tree>("GET", `/api/v3/users/${encodeURIComponent(l)}`);
     const kid = await tree(trKid);
