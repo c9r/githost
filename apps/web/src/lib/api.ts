@@ -308,6 +308,8 @@ export interface TreeCommits {
 export interface Commit {
   oid: string;
   parents: string[];
+  /** In a list that leaves merges out: the newest left-out merge that joined it (its landing). */
+  landedIn?: string | undefined;
   author: Signature;
   committer: Signature;
   message: string;
@@ -891,6 +893,8 @@ export interface CommitCheckState {
   state: "success" | "failure" | "pending" | "neutral";
   total: number;
   failing: number;
+  /** Of the failing, how many were canceled. */
+  canceled: number;
   pending: number;
 }
 export interface CombinedStatus {
