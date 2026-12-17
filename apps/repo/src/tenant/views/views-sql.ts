@@ -538,7 +538,7 @@ function selectActed(
   kind: string | null,
   limit: number,
   except: readonly string[] = [],
-  about: readonly string[] | undefined = undefined,
+  about?: readonly string[],
 ): ActedRow[] {
   return sql
     .exec<ActedRow>(
