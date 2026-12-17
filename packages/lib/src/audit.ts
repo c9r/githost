@@ -195,7 +195,13 @@ type AuditWhat =
    * of access, written so whoever reads an imported issue can tell who brought it in and on whose word
    * its authors are named.
    */
-  | "import";
+  | "import"
+  /**
+   * A web sign-in link a person's full personal token made for them, `on` their account (`link:
+   * "made"`, when it expires), and its use (`link: "used"`, the web session it opened). Names the
+   * token by its id, never the link or its code.
+   */
+  | "sign-in";
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {
