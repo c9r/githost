@@ -1721,6 +1721,8 @@ export interface CoverResult {
   bytes: number;
   /** A cover built as a flight: its parts, `<prefix>/<n>` for n below `parts`, `total` bytes. */
   parted?: PartedPack;
+  /** Re-headed from its sources (rehead.rs), nothing counted; absent for a counted cover. */
+  reheaded?: true;
   /** The engine's account of its time, in ms: filling packs, waiting for the gate, building. */
   ms?: CoverTimes;
 }
@@ -1883,6 +1885,14 @@ export function jobDeadlineMs(bytes: number): number {
       : 0;
   return Math.min(JOB_DEADLINE_MS + more, JOB_DEADLINE_MAX_MS);
 }
+
+/**
+ * The largest engine disk (standard-4, a reader's too; engine-size.ts ENGINE_DISK says it from
+ * here): a repository whose packs are larger can't be filled onto any engine, so RepoDomain never
+ * sends its clone there (the engine refuses one at its first range anyway: main.rs `Room`).
+ * Program cover-flight.md, "the disk ceiling".
+ */
+export const LARGEST_ENGINE_DISK = 20e9;
 
 /**
  * Most bytes one POST /packs/concat carries; repo's stream plans send a larger fetch to the
