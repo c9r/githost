@@ -1379,6 +1379,11 @@ export interface CodeActions {
       object: MakeObject;
       tips: readonly string[];
       strangers: readonly string[];
+      /**
+       * Listed packs a reader mayn't be given (Repo's holdsUnreadable): an id only they hold is
+       * answered as one not stored, and what's sent that only they hold is stored again.
+       */
+      unreadable: readonly string[];
     };
     answer: {
       oid: string;

@@ -238,6 +238,54 @@ const settled = (w: World): number[] =>
 afterEach(() => vi.restoreAllMocks());
 
 describe("POST /objects", () => {
+  it("fences out the packs a reader mayn't be given, never one only what's made here marks", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { sql } = w.access.context;
+      const add = (key: string, stray: readonly string[], hidden = false) =>
+        PacksSql.insert(
+          sql,
+          {
+            key,
+            objects: 1,
+            bytes: 100,
+            agent: "octo",
+            cut: null,
+            merged: null,
+            stray,
+            hidden,
+          },
+          PacksSql.UNCOUNTED,
+          0,
+        );
+      add("r1001/unknown.pack", [PacksSql.UNKNOWN_TIP]);
+      add("r1001/moved.pack", [PacksSql.MOVED_TIP]);
+      add("r1001/refused.pack", [MISSING]);
+      add("r1001/hidden.pack", [], true);
+      await make(w, blob);
+      await make(w, tree);
+      await make(w, commit(MAIN));
+      const fenced = w.calls
+        .filter(([a]) => a === "make")
+        .map(([, p]) => p["unreadable"]);
+      const marked = () =>
+        PacksSql.select(sql).find((p) => p.key === "r1001/hidden.pack")?.stray;
+      const before = marked();
+      await point(w, "refs/heads/topic", COMMIT);
+      return { fenced, before, after: marked() };
+    });
+    // Each make's: the made blob's and tree's packs, marked by what's made here, are named freely.
+    expect(out.fenced).toEqual(
+      Array.from({ length: 3 }, () => [
+        "r1001/unknown.pack",
+        "r1001/refused.pack",
+      ]),
+    );
+    // A ref at what's made may reach into a hidden pack through what it names: the write marks it.
+    expect(out.before).toBeUndefined();
+    expect(out.after).toEqual([PacksSql.UNKNOWN_TIP]);
+  });
+
   it("keeps what's made as one root, charged to the payer, until a ref lands on it", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);

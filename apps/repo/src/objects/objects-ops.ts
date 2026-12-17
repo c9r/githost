@@ -20,6 +20,7 @@ import { storageKey } from "../git/git-fetch.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { holdsUnreadable } from "../packs/plan.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { leafOf } from "../pushhooks/pushhooks-write.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
@@ -58,6 +59,26 @@ function strangersOf(context: Repo.Context, ask: Objects.Ask): Repo.Oid[] {
           ? [ask.object]
           : [];
   return [...new Set(named)].filter((oid) => !isOwn(context, oid));
+}
+
+/**
+ * The keys of `packs` a reader mayn't be given (holdsUnreadable), for make: naming an id tells
+ * nothing about what only these hold (make.rs). Not a pack marked only by objects made here, or by
+ * a move: a made object is anyone's here who may write (isOwn), until it expires and its row goes.
+ */
+function unreadableOf(
+  context: Repo.Context,
+  packs: readonly PacksSql.Val[],
+): string[] {
+  const marked = packs.filter(holdsUnreadable);
+  const made = ObjectsSql.selectMade(context.sql, [
+    ...new Set(marked.flatMap((p) => p.stray ?? [])),
+  ]);
+  return marked
+    .filter((p) =>
+      (p.stray ?? []).some((t) => !PacksSql.isMoveMark(t) && !made.has(t)),
+    )
+    .map((p) => p.key);
 }
 
 /** The engine's object: the people `ask` leaves out filled in. */
@@ -146,7 +167,8 @@ async function make(
       const now = Date.now();
       const key = `${storageKey(repo.repoId)}/${String(now)}-${crypto.randomUUID()}.pack`;
       receive = hold(context, receive, held.reservationId, key, now);
-      const listed = PacksSql.select(sql).map((p) => p.key);
+      const packs = PacksSql.select(sql);
+      const listed = packs.map((p) => p.key);
       const r = await context.ports.engine.code<CodeActions["make"]["answer"]>(
         await codeGrant(context, id, "push"),
         "make",
@@ -160,6 +182,7 @@ async function make(
           ),
           tips,
           strangers,
+          unreadable: unreadableOf(context, packs),
         },
       );
       if (!r.ok) {
@@ -349,6 +372,8 @@ async function push(
         session: null,
         propose: { title: null, description: null, topic: null },
         staged: false,
+        // What a made object names may be in a hidden pack alone: the write marks them.
+        stored: true,
       },
       // A ref at stored objects brings no pack, so it holds no new token.
       true,
