@@ -1,6 +1,7 @@
 ---
 /**
- * The repository header: `owner / name`, visibility and your role, the clone menu, and the tabs
+ * The repository header: `owner / name`, its visibility (never your role: a permission is a setting,
+ * on Settings and People), the clone menu, and the tabs
  * from the registry in lib/nav.ts (Code, Issues, Pull requests, Actions, Settings: each shows only
  * when its page exists). Rendered by Layout when a page passes `repo`.
  *
@@ -37,9 +38,6 @@ const owner = detail?.owner ?? (slash > 0 ? name.slice(0, slash) : null);
 const short = slash > 0 ? name.slice(slash + 1) : name;
 const visibility = detail?.visibility ?? "private";
 const role = detail?.role ?? null;
-// A role is shown only to someone who holds one: the gateway hides the grants (null) from a viewer
-// reading only because the repository is public, who holds none ("Public" says why they can read).
-const holdsRole = detail?.inside === true;
 const tabs = repoTabs({ name, role, permissions: detail?.permissions, openPulls });
 const Title = primary ? "h1" : "p";
 // Plans: one line, and only once the owner is over what its plan includes (100%): the header is
@@ -67,7 +65,6 @@ const overLine = (() => {
       </Title>
       <span class="repo-labels">
         <Label>{visibility === "public" ? "Public" : "Private"}</Label>
-        {role && holdsRole && Astro.locals.me !== null && <Label title="Your role in this repository"><span class="sr-only">Your role: </span>{role}</Label>}
       </span>
     </div>
     {overLine && (
