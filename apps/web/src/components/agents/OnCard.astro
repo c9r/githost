@@ -59,7 +59,8 @@ const now = Date.now();
 const pending = notes.find((n) => n.heard === null && (status === null || status.at < n.at));
 const stopped = shown.label === "Stopped" || shown.state === "failed";
 const unfunded = shown.state === "exhausted";
-const reaching = pending !== undefined && !stopped && !unfunded && shown.live;
+// Only between turns is githost bringing it back: working, it's acting already.
+const reaching = pending !== undefined && !stopped && !unfunded && shown.state === "done";
 const late = reaching && now - pending.at >= REACH.worstMs;
 const pendingWords = (at: number): string => (now - at < REACH.typicalMs ? "Received" : "Received · on its way");
 const href = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
