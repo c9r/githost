@@ -949,6 +949,23 @@ describe("POST /commits", () => {
     expect([out.tip, out.named, out.unlimited]).toEqual([null, null, null]);
   });
 
+  it("answers 404 when from names no branch, as docs/api/code.md says", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      await first(w);
+      return refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          branch: "nowhere",
+          from: "no-such-branch",
+          message: "x\n",
+          edits: [edit("a.md", "a\n", null)],
+        }),
+      );
+    });
+    expect(out.status).toBe(404);
+    expect(out.message).toBe("from: no branch no-such-branch");
+  });
+
   it("starts no branch at a commit only another repository of the network has", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);

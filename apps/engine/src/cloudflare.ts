@@ -27,14 +27,8 @@ interface EngineEnv {
    * keeps when it loses VERSION's tag (backup-start.ts). Absent before a deploy sets it.
    */
   readonly GITHOST_COMMIT?: string | undefined;
-  /**
-   * The backup bucket, as the backup Container reaches it (scripts/backup-upload.ts targetFromEnv): its S3
-   * endpoint, its name, and a token for that bucket alone. Unset: no scheduled backup starts.
-   */
-  readonly BACKUP_R2_ENDPOINT?: string | undefined;
-  readonly BACKUP_R2_BUCKET?: string | undefined;
-  readonly BACKUP_R2_ACCESS_KEY_ID?: string | undefined;
-  readonly BACKUP_R2_SECRET_ACCESS_KEY?: string | undefined;
+  /** The backup bucket (githost-backups): the backup Container reaches it only through BackupEgress. */
+  readonly backups: R2Bucket;
   /** Agents' home folders, saved from their containers: `<runner id>/<name>` (agent-egress.ts). */
   readonly folders: R2Bucket;
   /** Packs, archives, CI logs and artifacts: this Worker is their only writer of packs. */

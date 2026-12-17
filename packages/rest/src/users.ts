@@ -11,8 +11,12 @@ import {
   updateProfile,
 } from "@githost/auth/account-client";
 import type { View as AccountView } from "@githost/auth/account";
-import { getTree, resolveAgent } from "@githost/auth/agents-client";
-import { accountsByIds, isAgentId } from "@githost/directory/read";
+import { getTree } from "@githost/auth/agents-client";
+import {
+  accountsByIds,
+  agentsByLogins,
+  isAgentId,
+} from "@githost/directory/read";
 import { orgShape } from "@githost/github-shapes/orgs";
 import { repoListShape } from "@githost/github-shapes/repos";
 import { textOrNull } from "@githost/github-shapes/time";
@@ -46,7 +50,7 @@ import {
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   getViewer: 2,
-  getUser: 5,
+  getUser: 4,
   userRepos: 2,
   accountRepos: 2,
   updateViewer: 2,
@@ -61,36 +65,41 @@ const profileOf = (v: AccountView) => ({
   createdAt: v.createdAt,
 });
 
-/** An owned agent's owner account and its key on the owner's object. 2 calls. */
-async function agentNamed(deps: Deps, owner: string, name: string) {
-  const o = await accountNamed(deps, owner);
-  const key = await resolveAgent(deps.auth, { accountId: o.id }, name);
-  return { owner: o, key };
+/**
+ * An owned agent by its `owner/name`, retired or not, from the directory (1 call): retiring an
+ * agent ends its work, not who it was, so its profile stays readable wherever its name is on the
+ * record (#84). 404 for a name no agent ever had.
+ */
+async function agentNamed(deps: Deps, login: string) {
+  const found = (
+    await agentsByLogins(deps.directory, [login], "retired-too")
+  ).get(login.toLowerCase());
+  if (found === undefined) throw notFound();
+  return found;
 }
 
 /**
  * `GET /users/:username`: a person's full user, an organization as the gateway answers it here
- * (its non-member view), or an owned agent by `owner/name` with its tree (tree.ts). Calls:
- * directory accountByLogin, then auth getAccount (2); for an agent, directory accountByLogin of
- * the owner, auth resolveAgent on the owner, then auth getAccount (the profile: the tree has none)
- * and getTree on the agent together, then the directory batch of the tree's names (5).
+ * (its non-member view), or an owned agent by `owner/name`, retired too, with its tree (tree.ts:
+ * `retired_at` and who retired it). Calls: directory accountByLogin, then auth getAccount (2); for
+ * an agent, the directory's agent by login, then auth getAccount (the profile: the tree has none)
+ * and getTree on the agent together, then the directory batch of the tree's names (4).
  */
 export async function getUser(deps: Deps, login: string) {
   if (login.includes("/")) {
-    const parts = splitAgentLogin(login);
-    if (parts === undefined) throw notFound();
-    const { owner, key } = await agentNamed(deps, parts.owner, parts.name);
-    const ref = { accountId: key.accountId };
+    if (splitAgentLogin(login) === undefined) throw notFound();
+    const agent = await agentNamed(deps, login);
+    const ref = { accountId: agent.id };
     const [view, tree] = await Promise.all([
       getAccount(deps.auth, ref),
       getTree(deps.auth, ref),
     ]);
     return {
       ...fullUser(deps.origin, {
-        id: key.accountId,
-        login: key.login,
+        id: agent.id,
+        login: agent.login,
         type: "Bot",
-        owner: { login: owner.login, type: owner.type },
+        owner: { login: agent.owner, type: agent.ownerType },
         ...profileOf(view),
       }),
       ...(await agentTree(deps, tree)),
@@ -148,7 +157,7 @@ export async function getViewer(deps: Deps) {
 /**
  * `GET /users/:username/repos` (an org's too, as GitHub): the account's repositories the caller
  * reaches, by name. An owned agent owns none. Calls: directory accountByLogin, then Tenant
- * listRepos at the owner (2); for an agent, directory accountByLogin and auth resolveAgent (2).
+ * listRepos at the owner (2); for an agent, the directory's agent by login (1), retired too.
  */
 export async function userRepos(
   deps: Deps,
@@ -158,9 +167,8 @@ export async function userRepos(
   const { limit, skip } = spanOf(q);
   const after = keyOf(q, "name");
   if (login.includes("/")) {
-    const parts = splitAgentLogin(login);
-    if (parts === undefined) throw notFound();
-    await agentNamed(deps, parts.owner, parts.name);
+    if (splitAgentLogin(login) === undefined) throw notFound();
+    await agentNamed(deps, login);
     return emptyPage();
   }
   return tenantRepoPage(deps, await accountNamed(deps, login), after, {
