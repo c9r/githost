@@ -1147,7 +1147,8 @@ jobs:
     ["/agents", [">Agents</h1>", "Everyone here"]],
     // Every agent on the instance, for its administrator.
     ["/agents?everyone=1", ["builder", "critic"]],
-    ["/agents/acceptance-agents/builder", ['opened <a class="fe-title"']],
+    // Its work in people's terms (journey 3): the pull request it opened, as a row of Its work.
+    ["/agents/acceptance-agents/builder", ['id="work-h"', ">Opened<"]],
     ["/activity", ["builder"]],
     [
       "/acceptance/atlas",
@@ -2693,7 +2694,10 @@ jobs:
       // The creating push counts as one of the three: the page's feed makes every push a row of its
       // own, where REST's events give the first as a CreateEvent.
       const textOf = (html: string): string => html.replace(/<!-- -->/g, "");
-      for (const path of ["/activity", "/agents/acceptance-agents/builder"]) {
+      for (const path of [
+        "/activity",
+        "/agents/acceptance-agents/builder?tab=activity",
+      ]) {
         const r = await until(
           () => b.get(path),
           (p) => textOf(p.html).includes("3 times in"),
@@ -2998,7 +3002,8 @@ jobs:
       const r = await b.get("/agents/acceptance-agents/idle");
       expect(r.status === 200, `status ${r.status}`);
       expect(
-        r.html.includes("No activity yet") && !/latest 0 events/.test(r.html),
+        r.html.includes("Nothing yet in a repository you can see.") &&
+          !/latest 0 events/.test(r.html),
         "no empty-activity blank slate",
       );
       const v = await audit("/agents/acceptance-agents/idle", r.html);
@@ -3016,8 +3021,8 @@ jobs:
       });
       const r = await b.get("/agents/ada/ada-bot");
       expect(r.status === 200, `/agents/ada/ada-bot: ${r.status}`);
-      const owned =
-        r.html.split('class="profile-owner"')[1]?.split("</p>")[0] ?? "";
+      // Its header's line says whose it is (AgentHeader: "for ada", where that isn't the viewer).
+      const owned = r.html.split('class="ah-line"')[1]?.split("</p>")[0] ?? "";
       expect(
         owned.includes('href="/ada"') && owned.includes(">ada<"),
         `no owner on the bot's profile: ${owned.slice(0, 200)}`,
@@ -9979,8 +9984,8 @@ jobs:
       );
       r = await b.get(tab);
       expect(
-        r.html.includes("$0.00 spent of $25.00") &&
-          r.html.includes("$25.00 left") &&
+        // The header's spend against its budget (AgentHeader), and the Sessions tab's ledger.
+        /\$0\.00<\/span><span class="ah-of"[^>]*> of \$25\.00/.test(r.html) &&
           r.html.includes('id="ledger-h"'),
         "the funded budget doesn't show",
       );
