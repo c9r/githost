@@ -1,5 +1,5 @@
 // A repository's standing, for someone who comes back to it: its board's open cards in the order
-// people put them, what each agent says it's on and is assuming (./agents.ts), and what's ready for
+// people put them, what each agent says it's on (./agents.ts), and what's ready for
 // the viewer. ./standing.ts puts them together; this reads and names them.
 //
 // Bounds, in subrequests, after the repository's own two (lib/repo/page.ts): the board, the record
@@ -25,9 +25,7 @@ import type { Services } from "../services/request";
 import { askedBy, type Asked, type ListedComment } from "./after";
 import { agentsNow } from "./agents";
 import { runOf } from "./run";
-import { assumedFor, type Assumed } from "./assumed";
 import {
-  assumedIn,
   countWords,
   putFirst,
   standingOf,
@@ -48,9 +46,6 @@ export interface ReadyPull {
   readonly author: User;
   readonly authorId: number;
   readonly updatedAt: number;
-  /** What its author was assuming, as ./assumed.ts ties it to this pull request. Read from its newest
-   *  status alone, so it can leave one out (the pull request's own page reads them all). */
-  readonly assuming: readonly Assumed[];
 }
 
 export interface StandingPage extends Standing<Record_.Card> {
@@ -62,8 +57,6 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly words: string | null;
   /** Open cards nobody has given a place. */
   readonly unranked: number;
-  /** Whether every agent whose beliefs are listed is the viewer's own. */
-  readonly assumingYours: boolean;
   /** What the viewer asked agents here in comments of the last few days, newest first, and whether
    *  each has said anything since. */
   readonly asked: readonly Asked[];
@@ -236,20 +229,6 @@ export async function readStanding(
     author: who(e.authorId),
     authorId: e.authorId,
     updatedAt: e.updatedAt,
-    assuming: assumedFor(
-      said.agents.flatMap((a) =>
-        a.agentId === e.authorId ? (assumedIn(a) ?? []) : [],
-      ),
-      // The list holds no body, so a status about another issue than one only the body names is
-      // still shown here; the pull request's own page knows better.
-      {
-        repoId,
-        number: e.number,
-        repo: full,
-        text: e.title,
-        openedAt: e.createdAt,
-      },
-    ),
   }));
   return {
     ...standing,
@@ -273,11 +252,6 @@ export async function readStanding(
               return agentShown(u.login, u.agent_owner?.login);
             },
           }),
-    assumingYours: standing.assuming.every((a) =>
-      said.agents.some(
-        (x) => x.agentId === a.agentId && x.ownerId === s.viewerId,
-      ),
-    ),
     asked,
     issueTitle: (number) =>
       [...open, ...closed].find((c) => c.number === number)?.title,

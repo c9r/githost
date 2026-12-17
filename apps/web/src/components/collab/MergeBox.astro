@@ -19,8 +19,6 @@ import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
-import type { Assumed } from "../../lib/standing/assumed";
-import AssumedBlock from "../standing/Assumed.astro";
 interface Props {
   repo: string;
   pull: Pull;
@@ -42,14 +40,10 @@ interface Props {
   required?: RequiredCheck[];
   /** The viewer may change it (its author, or triage): a draft offers "Ready for review". */
   canDraft?: boolean;
-  /** What its author was assuming (lib/standing/assumed.ts), said right above the merge, in full. */
-  assumed?: readonly Assumed[];
-  /** Where the viewer can tell the author otherwise: the page's comment box. */
-  correctAt?: string | undefined;
   /** The commit approvals are of, where only issues and comments came after it, and how many (the gate's). */
   code?: { readonly oid: string; readonly since: number } | null;
 }
-const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, assumed = [], correctAt, code = null } = Astro.props;
+const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, code = null } = Astro.props;
 // The base branch inside a sentence built as a string (headlines, sublines, a row's tail): REF marks
 // where it goes, and the template sets it there as code (parts), so a branch called `next` reads as a name.
 const REF = "\u0000";
@@ -174,7 +168,6 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
   <section class="merge-box merged" aria-labelledby="merge-h">
     <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
     <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}.</p>
-    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} merged />}
   </section>
 ) : pull.state === "closed" ? (
   <section class="merge-box closed" aria-labelledby="merge-h">
@@ -283,7 +276,6 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
       )}
       {Astro.slots.has("checks") && <li class="mb-checkrow"><slot name="checks" /></li>}
     </ul>
-    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} correctAt={correctAt} />}
     {qa && (entry || waiting) ? (
         <div class="mb-form mb-queue ink-links">
           {qa.dequeue.ok ? (

@@ -14,7 +14,6 @@ import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 import StateLabel from "./StateLabel.astro";
 import Time from "./Time.astro";
-import Belief from "./standing/Belief.astro";
 interface Props {
   row: WorkRow;
   /** Whose agents the page lists: an agent of theirs goes by its own name alone. */
@@ -36,7 +35,6 @@ const own = whose.toLowerCase() === owner.toLowerCase();
 const reach = Astro.props.sameReach === true ? null : reachWords(agent);
 const called = agentShown(agent.name, whose);
 // Said only when it reads as older than the words above it.
-const guessedAt = said === null || said.assumedAt === null || relative(said.assumedAt) === relative(said.at) ? null : said.assumedAt;
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 ---
 <li class:list={["agent", { revoked: agent.revoked }]}>
@@ -51,9 +49,6 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
     </p>
     {said !== null && <p class="agent-words">{said.text}</p>}
     {said === null && row.silent && agent.revoked !== true && <p class="agent-none">Hasn't said anything yet.</p>}
-    {said !== null && said.guesses.map((g, i) => (
-      <p class="agent-belief">Assuming{guessedAt !== null && <>, <Time at={guessedAt} /></>}: <Belief text={g.text} />{said.moreGuesses > 0 && i === said.guesses.length - 1 && <> <span>{said.standing === null ? `and ${said.moreGuesses} more` : <a href={said.standing}>and {said.moreGuesses} more</a>}</span></>}</p>
-    ))}
     {first !== undefined && (
       <div class="agent-open">
         <span>{OPEN_WORDS[first.kind]}</span>
@@ -89,8 +84,6 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
   .agent-state { text-decoration: none; }
   .agent-words { font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
   .agent-none { font-size: var(--text-sm); color: var(--fg-muted); }
-  .agent-belief { font-size: var(--text-sm); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
-  .agent-belief > span:last-child:not(.belief), .agent-belief a { color: var(--fg-muted); }
   .agent-open { display: flex; flex-direction: column; margin-block: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-subtle); font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; }
   .agent-open a { font-weight: var(--fw-medium); }
   .agent-open span, .agent-open summary { font-size: var(--text-meta); color: var(--fg-muted); }

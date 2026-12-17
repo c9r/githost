@@ -1,7 +1,7 @@
 ---
 /**
  * Where a repository's work stands, for someone who comes back to it: what was put first and who's
- * on it, what else is under way, what the agents are assuming, and what's ready for the viewer.
+ * on it, what else is under way, each agent in its own words, and what's ready for the viewer.
  * Nothing here is worked out by guessing: it's the issue files, or it's an agent's own words.
  *
  * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later.
@@ -14,7 +14,6 @@ import Blankslate from "../../../components/Blankslate.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
 import Asked from "../../../components/standing/Asked.astro";
-import Belief from "../../../components/standing/Belief.astro";
 import Said from "../../../components/standing/Said.astro";
 import Spent from "../../../components/standing/Spent.astro";
 import Layout from "../../../layouts/Layout.astro";
@@ -54,8 +53,6 @@ const {
   quiet,
   revoked,
   away,
-  assuming,
-  assumingYours,
   words,
   putBy,
   putByViewer,
@@ -76,7 +73,6 @@ const unlisted = rows.length - shown.length + unranked;
 /** Of each list, how many show before the rest fold: the page is read whole, in a couple of minutes. */
 const ON_CARD = 2;
 const ALSO = 4;
-const OPEN = 4;
 /** Who's in a fold, by name, so nobody is only a number. */
 const names = (ids: readonly number[]) =>
   [
@@ -90,7 +86,6 @@ const names = (ids: readonly number[]) =>
     ),
   ].join(", ");
 
-const folded = assuming.slice(OPEN);
 /** Of what the viewer asked, how many show before the rest fold. */
 const ASKED = 3;
 const askedShown = (a: (typeof asked)[number]) => ({
@@ -293,57 +288,6 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
       </section>
     )}
 
-    {assuming.length > 0 && (
-      <section class="st-sec" aria-labelledby="assuming-h">
-        <h2 id="assuming-h">
-          {assumingYours
-            ? "What your agents are assuming"
-            : "What the agents are assuming"}
-        </h2>
-        <ul class="sheet">
-          {assuming.slice(0, OPEN).map((a) => (
-            <li
-              class="st-card"
-              id={`said-${a.agentId}-${a.said.id}-${a.index}`}
-            >
-              <Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>
-                {a.card !== null && (
-                  <p class="meta-line ink-links">
-                    For{" "}
-                    <a href={issueFilePath(name, a.card.path)}>
-                      {a.card.title}
-                    </a>
-                  </p>
-                )}
-              </Said>
-            </li>
-          ))}
-        </ul>
-        {assuming.length > OPEN && (
-          <details class="st-rest">
-            <summary>
-              {folded.length} more, from {names(folded.map((a) => a.agentId))}
-            </summary>
-            <ul class="sheet">
-              {folded.map((a) => (
-                <li
-                  class="st-card"
-                  id={`said-${a.agentId}-${a.said.id}-${a.index}`}
-                >
-                  <Said
-                    agent={who(a.agentId)}
-                    text={a.text}
-                    at={a.said.at}
-                    assumed
-                  />
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </section>
-    )}
-
     {asked.length > 0 && (
       <section class="st-sec" aria-labelledby="asked-h">
         <h2 id="asked-h">What you asked them</h2>
@@ -396,18 +340,6 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
                 />{" "}
                 · <Time at={p.updatedAt} /> · ready to review
               </p>
-              {p.assuming.length > 0 && (
-                <p class="st-rests">
-                  {agentShown(p.author.login, p.author.agent_owner?.login)} is
-                  assuming:{" "}
-                  {p.assuming.map((a, i) => (
-                    <>
-                      {i > 0 && " "}
-                      <Belief text={a.text} />
-                    </>
-                  ))}
-                </p>
-              )}
             </li>
           ))}
         </ul>
@@ -570,7 +502,6 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
   .st-card > .meta-line { margin: 0; }
   .st-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); }
   .st-state { flex: none; font-size: var(--text-sm); color: var(--fg-muted); }
-  .st-rests { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
   .st-more, .st-quiet { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .st-rest summary { cursor: pointer; font-size: var(--text-sm); font-weight: var(--fw-medium); }
   .st-rest-in { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }

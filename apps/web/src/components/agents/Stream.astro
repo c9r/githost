@@ -101,14 +101,6 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
             <span class="sx-when"><Time at={e.at} /></span>
           </header>
           <p class="sx-text">{e.text}</p>
-          {e.assuming.length > 0 && (
-            <div class="sx-assuming">
-              <p class="sx-label" id={`${e.id}-a`}>Assuming</p>
-              <ul aria-labelledby={`${e.id}-a`}>
-                {e.assuming.map((g) => <li>{g}</li>)}
-              </ul>
-            </div>
-          )}
         </article>
       </li>
     ) : e.kind === "note" ? (
@@ -173,9 +165,6 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
   .sx-heard :global(svg) { color: var(--fg-success); }
   .sx-heard.is-not { font-weight: var(--fw-medium); }
 
-  .sx-assuming { padding: 0 var(--card-pad) var(--space-3); }
-  .sx-label { margin: 0 0 var(--space-1); font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-default); }
-  .sx-assuming ul { margin: 0; padding-left: 1.25rem; font-size: var(--text-sm); display: flex; flex-direction: column; gap: var(--space-1); overflow-wrap: anywhere; }
 
   /* A session's moment: a quiet line on the rail, its mark toned by what it means. */
   .sx-ev { align-items: center; font-size: var(--text-sm); }

@@ -471,8 +471,6 @@ export type StreamEntry =
       readonly id: string;
       readonly at: number;
       readonly text: string;
-      /** One belief each, as it put them. */
-      readonly assuming: readonly string[];
       /** The issue it's on, by its repository's name now; null for none, or one the viewer doesn't read. */
       readonly issue:
         | { readonly repo: string; readonly number: number }
@@ -1133,7 +1131,6 @@ export async function agentProfile(
                     id: e.id,
                     at: e.at,
                     text: e.status.text,
-                    assuming: e.status.assuming,
                     issue:
                       on === null || repoName === undefined || !reads(repoName)
                         ? null

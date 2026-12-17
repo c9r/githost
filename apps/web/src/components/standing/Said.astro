@@ -6,7 +6,6 @@
  * @example <Said agent={who(id)} text={status.text} at={status.at} />
  */
 import IdentityMark from "../IdentityMark.astro";
-import Belief from "./Belief.astro";
 import Time from "../Time.astro";
 import { accountPath, agentShown } from "../../lib/format";
 import type { User } from "../../lib/collab";
@@ -15,19 +14,17 @@ interface Props {
   agent: User;
   text: string;
   at: number;
-  /** An assumption: its words carry the dotted line that marks what's assumed. */
-  assumed?: boolean;
   /** Where the session it said this in stands now, where githost knows (lib/standing/run.ts). */
   run?: Run | undefined;
 }
-const { agent, text, at, assumed = false, run } = Astro.props;
+const { agent, text, at, run } = Astro.props;
 const shown = agent.type === "Bot" ? agentShown(agent.login, agent.agent_owner?.login) : agent.login;
 ---
 <div class="said">
   <IdentityMark name={agent.login} kind={agent.type} size={32} />
   <div class="said-main">
     <p class="said-who"><a href={accountPath(agent.login, agent.type === "Bot" ? "agent" : "user")} title={agent.login}>{shown}</a> · <Time at={at} />{run?.kind === "over" && <> · {run.words}{" "}<Time at={run.at} />{run.detail !== undefined && <>: {run.detail}</>}</>}{run?.kind === "back" && <> · at work again since <Time at={run.at} />, and hasn't said on what</>}{run?.kind === "waiting" && <> · asleep until <Time at={run.until} /></>}</p>
-    <p class="said-words">{assumed ? <Belief text={text} /> : text}</p>
+    <p class="said-words">{text}</p>
     <slot />
   </div>
 </div>

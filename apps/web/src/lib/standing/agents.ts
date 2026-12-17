@@ -1,19 +1,16 @@
-// What agents said they're on and assuming, as this viewer may read it, from two places. An agent's
+// What agents said they're on, as this viewer may read it, from two places. An agent's
 // home (repo's status aspect, at the account it belongs to) has everything it said, for its owner. A
 // repository has what was said about its own issues (repo's said aspect), for whoever reads those: so
 // a teammate's agent is heard here when it names an issue here, and not otherwise.
 //
-// Bounds, in subrequests: agentsNow 2, or 3 when the repository's owner isn't the viewer;
-// assumedBy 1, or 0 when the author isn't an agent.
+// Bounds, in subrequests: agentsNow 2, or 3 when the repository's owner isn't the viewer.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Said from "@githost/repo/said";
 import * as SaidClient from "@githost/repo/said-client";
 import * as Tenant from "@githost/repo/tenant";
-import type { User } from "../collab";
 import { onRepo } from "../repo/collab";
 import type { Services } from "../services/request";
-import { assumedFor, type Assumed } from "./assumed";
 import type { AgentNow, Status } from "./standing";
 
 export interface AgentsNow {
@@ -47,20 +44,6 @@ function refused(e: unknown): null {
   throw e;
 }
 
-/** What was said about `repoId`'s issues, as a status; its words are gone once it's removed. */
-function statusesHere(
-  list: Said.List | null,
-  repoId: number,
-  repo: string,
-): (Status & { readonly agentId: number; readonly ownerId: number })[] {
-  return (list?.statuses ?? []).flatMap((s) => {
-    const status = statusHere(s, repoId, repo);
-    return status === null
-      ? []
-      : [{ ...status, agentId: s.agentId, ownerId: s.homeId }];
-  });
-}
-
 function statusHere(s: Said.Val, repoId: number, repo: string): Status | null {
   return s.removed !== null || s.issue === null
     ? null
@@ -69,7 +52,6 @@ function statusHere(s: Said.Val, repoId: number, repo: string): Status | null {
         at: s.at,
         text: s.text,
         issue: { repoId, repo, ...s.issue },
-        assuming: s.assuming,
         // A repository keeps no session: whether it's running is for those the agent answers to.
         session: null,
         sessionNow: null,
@@ -131,8 +113,6 @@ export async function agentsNow(
             agentId: s.agentId,
             ownerId: s.homeId,
             status,
-            earlier:
-              s.earlier == null ? null : statusHere(s.earlier, repoId, repo),
             actedAt: null,
           },
         ];
@@ -141,62 +121,4 @@ export async function agentsNow(
     agents: [...own, ...others],
     more: pages.some((p) => p.more) || (said?.next ?? null) !== null,
   };
-}
-
-/**
- * What a pull request's author was assuming as it opened it, and has said about it since. An agent the
- * viewer doesn't answer for is read where it spoke: the repository whose issue the pull request names,
- * or its own.
- */
-export async function assumedBy(
-  s: Services,
-  viewer: string,
-  author: User,
-  pull: {
-    readonly authorId: number;
-    readonly repoId: number;
-    readonly number: number;
-    readonly repo: string;
-    readonly text: string;
-    readonly openedAt: number;
-    readonly mergedAt: number | null;
-    /** The repository's owner, whose agents the viewer reads when they own it too. */
-    readonly owner: { readonly id: number; readonly login: string };
-    /** The other repository whose issue its text names, where the viewer may read it. */
-    readonly elsewhere: { readonly id: number; readonly name: string } | null;
-  },
-): Promise<readonly Assumed[]> {
-  const home = author.agent_owner?.login;
-  const tenantId =
-    home === undefined || s.viewerId === null
-      ? null
-      : home.toLowerCase() === viewer.toLowerCase()
-        ? s.viewerId
-        : home.toLowerCase() === pull.owner.login.toLowerCase()
-          ? pull.owner.id
-          : undefined;
-  if (tenantId === null) return [];
-  if (tenantId === undefined) {
-    const at = pull.elsewhere ?? { id: pull.repoId, name: pull.repo };
-    const here = await onRepo(s, "repo statuses", (a) =>
-      SaidClient.list(a, at.id, {
-        of: { kind: "agent", agentId: pull.authorId },
-        before: null,
-        limit: READ,
-      }),
-    ).catch(refused);
-    return assumedFor(statusesHere(here, at.id, at.name), pull);
-  }
-  const said = await onTenant(s, "tenant statuses", (a) =>
-    Tenant.statuses(
-      a,
-      { tenantId },
-      {
-        of: { kind: "agent", accountId: pull.authorId },
-        before: null,
-        limit: READ,
-      },
-    ),
-  );
-  return said === null ? [] : assumedFor(said.statuses, pull);
 }
