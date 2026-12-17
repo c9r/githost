@@ -18,17 +18,13 @@ async function postSession(
   return AccountOps.json(started, started.again ? 200 : 202);
 }
 
-/** DELETE /session: stop the agent, by its session. */
+/** DELETE /session: end the agent's session, and only that: the agent isn't suspended. */
 async function deleteSession(access: Account.ContextAccess): Promise<Response> {
-  await SessionOps.stopAgent(access, {
-    now: Date.now(),
-    sessionOnly: true,
-    why: "",
-  });
+  await SessionOps.endSession(access, Date.now());
   return new Response(null, { status: 204 });
 }
 
-/** PUT /stop: stop the agent, with a session or without one, saying why or not. */
+/** PUT /stop: suspend the agent, with a session or without one, saying why or not. */
 async function putStop(
   access: Account.ContextAccess,
   request: Request,
@@ -39,13 +35,12 @@ async function putStop(
   return AccountOps.json(
     await SessionOps.stopAgent(access, {
       now: Date.now(),
-      sessionOnly: false,
       why,
     }),
   );
 }
 
-/** DELETE /stop: lift its stop, starting no session. */
+/** DELETE /stop: lift its suspension, starting no session. */
 async function deleteStop(access: Account.ContextAccess): Promise<Response> {
   await SessionOps.liftStop(access, Date.now());
   return new Response(null, { status: 204 });

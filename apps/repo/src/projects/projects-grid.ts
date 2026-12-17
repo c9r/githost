@@ -28,17 +28,17 @@ interface GridInput {
 const lc = (s: string): string => s.toLowerCase();
 
 const factsOf = (i: Projects.ItemVal): Projects.ContentFacts | undefined =>
-  i.content.type === "DraftIssue" ? undefined : i.content.facts;
+  Projects.contentFacts(i.content);
 
 const titleOf = (i: Projects.ItemVal): string =>
   i.content.type === "DraftIssue"
     ? i.content.draft.title
-    : i.content.facts.title;
+    : (factsOf(i)?.title ?? "");
 
 const assigneesOf = (i: Projects.ItemVal): readonly Projects.ProjectPerson[] =>
   i.content.type === "DraftIssue"
     ? i.content.draft.assignees
-    : i.content.facts.assignees;
+    : (factsOf(i)?.assignees ?? []);
 
 const valueOf = (i: Projects.ItemVal, fieldId: number) =>
   i.values.find((v) => v.fieldId === fieldId);
@@ -322,6 +322,9 @@ function sorted(
 
 // ---- rows ----
 
+/** A redacted item's title, as GitHub's own board words it. */
+const REDACTED_TITLE = "You don't have permission to access this item";
+
 function rowOf(
   i: Projects.ItemVal,
   visible: ReadonlySet<number>,
@@ -341,6 +344,27 @@ function rowOf(
       draft: false,
       issueType: null,
       assignees: i.content.draft.assignees,
+      labels: [],
+      parent: null,
+      subIssues: { total: 0, completed: 0 },
+      updatedAt: i.updatedAt,
+      itemUpdatedAt: i.updatedAt,
+      values,
+    };
+  if (i.content.type === "Redacted")
+    return {
+      itemId: i.itemId,
+      position: i.position,
+      type: "Redacted",
+      title: REDACTED_TITLE,
+      number: null,
+      repo: null,
+      state: null,
+      stateReason: null,
+      merged: false,
+      draft: false,
+      issueType: null,
+      assignees: [],
       labels: [],
       parent: null,
       subIssues: { total: 0, completed: 0 },

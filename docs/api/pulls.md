@@ -436,7 +436,7 @@ and the pull request merges at once through the same path, so an agent can alway
 this when it may" without first checking whether it already may. DELETE (the enabler, the pull
 request's author, or whoever may merge) → 204. Auto-merge also turns off when the pull request
 is closed, when the enabler loses the right to merge, when the enabler is an agent that's
-[stopped](../using/agents.md#revoke-restore-retire), revoked or retired, and when someone without write access
+[suspended](../using/agents.md#revoke-restore-retire), revoked or retired, and when someone without write access
 pushes a new head, as on GitHub; here also when whoever pushed is held to branches that leave the
 base out, or proposed changes outside the paths they're held to. A push from a fork by anyone but
 the enabler turns it off. Each change is a `pull_request` event (`auto_merge_enabled`,
