@@ -19,6 +19,8 @@ import AppHeader from "../components/AppHeader.astro";
 import Breadcrumbs, { type Crumb } from "../components/Breadcrumbs.astro";
 import RepoHeader, { type Props as RepoHeaderProps } from "../components/RepoHeader.astro";
 import UnderlineNav from "../components/UnderlineNav.astro";
+import Menu from "../components/Menu.astro";
+import Icon from "../components/Icon.astro";
 import Mermaid from "../components/Mermaid.astro";
 import { CODE_VIEWS, type SectionKey } from "../lib/nav";
 import { icon } from "../lib/icons";
@@ -41,6 +43,8 @@ interface Props {
   readerHeader?: string | undefined;
 }
 const { title, section = null, crumbs = [], repo, narrow = false, description, readerHeader } = Astro.props;
+const codeViews = CODE_VIEWS.filter((v) => v.enabled);
+const codeHere = codeViews.find((v) => v.key === repo?.code);
 // The cross-repository pull request lists belong to the Overview: that is the section they mark.
 const current: SectionKey | null = section === "reviews" || section === "pulls" ? "home" : section;
 ---
@@ -88,7 +92,18 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
       {repo && <RepoHeader {...repo} />}
       <div class:list={["page", { narrow }]}>
         {crumbs.length > 0 && <Breadcrumbs items={crumbs} />}
-        {repo?.code && <UnderlineNav label="Code" class="code-nav" items={CODE_VIEWS.filter((v) => v.enabled).map((v) => ({ label: v.label, href: v.href(repo.name), icon: v.icon, current: v.key === repo.code }))} />}
+        {repo?.code && <UnderlineNav label="Code" class="code-nav" items={codeViews.map((v) => ({ label: v.label, href: v.href(repo.name), icon: v.icon, current: v.key === repo.code }))} />}
+        {/* On a phone the Code views are one button naming where you are, not a second clipped strip
+            of tabs under the repository's: seven views don't fit 390px, and a strip scrolled to a
+            different place on each page hid the one you're on. */}
+        {repo?.code && codeHere !== undefined && (
+          <Menu label={`Code: ${codeHere.label}, other views`} caret class="code-pick" summaryClass="btn btn-sm">
+            <Fragment slot="summary"><Icon name={codeHere.icon} />{codeHere.label}</Fragment>
+            <ul class="menu-list">
+              {codeViews.map((v) => <li><a href={v.href(repo.name)} aria-current={v.key === repo.code ? "page" : undefined}><Icon name={v.icon} />{v.label}</a></li>)}
+            </ul>
+          </Menu>
+        )}
         <slot />
       </div>
     </main>
