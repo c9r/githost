@@ -491,7 +491,10 @@ describe("stopping", () => {
     const { runId } = await runNow(w);
     await withAccess(w, (x) =>
       x.context.storage.transactionSync(() => {
-        CiCancelOps.cancelRun(x, runId, Date.now());
+        CiCancelOps.cancelRun(x, runId, Date.now(), {
+          kind: "person",
+          by: null,
+        });
       }),
     );
     // b was asked for and never reported: it's over, and its container is stopped.
@@ -618,6 +621,7 @@ describe("containers that don't come", () => {
           { context: c, claims: undefined, iss: undefined },
           Number(job.github["run_id"]),
           Date.now(),
+          { kind: "person", by: null },
         );
       });
       return Promise.resolve({ kind: "taken", handed: true });
@@ -754,6 +758,14 @@ describe("concurrency", () => {
     await drive(w);
     expect(await runNow(w, 2)).toMatchObject({ conclusion: "cancelled" });
     expect(w.started).toHaveLength(3);
+    // Each says the newer run of its group took its place.
+    const third = await runNow(w, 3);
+    expect(await runNow(w, 1)).toMatchObject({
+      canceled: { kind: "replaced", run: (await runNow(w, 2)).runId },
+    });
+    expect(await runNow(w, 2)).toMatchObject({
+      canceled: { kind: "replaced", run: third.runId },
+    });
   });
 
   it("holds a job for its group, across runs, and ends one its own run's group would hold for ever", async () => {
