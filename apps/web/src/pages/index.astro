@@ -37,27 +37,26 @@ const home = await readHome(services);
 type Row = HomeRow;
 const rows: Row[] = [...home.rows];
 
-// Ready for you, newest first and a few at most: what was asked of you (a review requested, a
-// mention: the decisions asked), what you approved and may merge, and a pull request that waits on
-// a review, by an agent you answer for or in a repository you work in. Not every pull request you
-// could review: someone who reads every repository would get every scratch trial (walker,
-// 2026-12-17). Drafts, conflicts and failing checks are their authors' to see to, so they aren't
-// here (the pull request list has them).
+// Ready for you, newest first and at most six (design-head's rule, one with /agents'; back-page's
+// shared function replaces this when it lands): what was asked of you (a review requested, a
+// mention: the decisions asked), and a pull request when githost's waiting-on names you, when it's
+// by an agent you answer for and waits on review (agents often request nobody, and its owner is who
+// it answers to), or when it's approved and you can merge it. Not every pull request you could
+// review: someone who reads every repository would get every scratch trial (walker, 2026-12-17).
+// Drafts, conflicts and failing checks are their authors' to see to, so they aren't here (the pull
+// request list has them).
 const canDecide = (r: Row) => me !== null && r.author !== me.name && (me.admin || me.kind === "admin" || r.canReview);
 const failingRequired = (r: Row) => r.checks?.failing.filter((c) => c.required) ?? [];
 const merges = (r: Row) => r.mergeable === "clean" || r.mergeable === "fast-forward";
 const open = rows.filter((r) => r.queue === null && !r.draft && r.mergeable !== "conflict" && failingRequired(r).length === 0);
 const READY_SHOWN = 6;
 const myAgents = new Set(home.agents.map((a) => home.who(a.agentId).login));
-// The repositories the person works in: those their agents' words name, and those where they or
-// their agents acted in the feed Home reads. A scratch repository nobody here touched isn't one.
-const worksIn = new Set([
-  ...home.agents.flatMap((a) => (a.said?.issue !== undefined && a.said.issue !== null ? [a.said.issue.repo] : [])),
-  ...home.events.filter((e) => e.agent === me?.name || myAgents.has(e.agent)).map((e) => e.repo),
-]);
+const namesMe = (r: Row) => me !== null && (r.waitingOn?.logins.includes(me.name) ?? false);
 const byNewest = (a: Row, b: Row) => b.updatedAt - a.updatedAt;
-const mergeable = open.filter((r) => merges(r) && r.state === "approved" && r.myVerdict === "approve" && canDecide(r)).sort(byNewest);
-const reviewable = open.filter((r) => !mergeable.includes(r) && (myAgents.has(r.author) || worksIn.has(r.repo)) && r.myVerdict !== "reject" && r.waitingOn?.kind !== "author" && canDecide(r)).sort(byNewest);
+const mergeable = open.filter((r) => merges(r) && r.state === "approved" && canDecide(r)).sort(byNewest);
+const reviewable = open
+  .filter((r) => !mergeable.includes(r) && r.myVerdict !== "reject" && canDecide(r) && (namesMe(r) || (myAgents.has(r.author) && r.waitingOn?.kind === "reviewers")))
+  .sort(byNewest);
 const toMerge = mergeable.slice(0, READY_SHOWN);
 const toReview = reviewable.slice(0, Math.max(0, READY_SHOWN - toMerge.length));
 const readyMore = mergeable.length + reviewable.length - toMerge.length - toReview.length;
@@ -230,7 +229,7 @@ const back = "/";
               <li class="item-row hm-ask">
                 <div class="item-main">
                   <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                  <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={r.authorOwner !== "" ? r.authorOwner : undefined} where={r.repo} /> · you approved it · into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a></p>
+                  <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={r.authorOwner !== "" ? r.authorOwner : undefined} where={r.repo} /> · {r.myVerdict === "approve" ? "you approved it" : "approved"} · into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a></p>
                 </div>
                 <form method="post" action={reviewPath(r.repo, r.id)} class="item-act">
                   <input type="hidden" name="action" value="merge" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />

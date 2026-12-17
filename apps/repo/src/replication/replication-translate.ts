@@ -7,6 +7,7 @@ import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsChecks from "../pulls/pulls-checks.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RecordSql from "../record/record-sql.ts";
+import * as Refs from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Events from "../events/events.ts";
 import * as Words from "../events/words.ts";
@@ -71,7 +72,7 @@ const OPEN_PULL_EVENTS: ReadonlySet<Events.Def["type"]> = new Set([
 function feedRef(ref: unknown): boolean {
   return (
     typeof ref === "string" &&
-    ((ref.startsWith("refs/heads/") && !ref.startsWith("refs/heads/ended/")) ||
+    ((ref.startsWith("refs/heads/") && !Refs.isEnded(ref)) ||
       ref.startsWith("refs/tags/"))
   );
 }

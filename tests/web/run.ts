@@ -1139,8 +1139,9 @@ jobs:
     );
   });
   const pages: PageChecks = [
-    // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
-    ["/", [">Home</h1>", "Describe the parser", "Review<span"]],
+    // Home: builder isn't ada's agent and nobody asked her, so its pull request isn't ready for her
+    // (design-head's rule); the page is the agents' words and what's ready, and it's axe-clean.
+    ["/", [">Home</h1>", 'id="agents-h"']],
     ["/repos", ["atlas", "builder"]],
     ["/pulls", ["Describe the parser", "Pull requests"]],
     ["/pulls?state=closed", ["Pull requests"]],
@@ -3963,8 +3964,9 @@ jobs:
       };
       const awaiting = (h: Page) =>
         section(h.html, "ready-h").includes("Add dialect notes");
-      let home = await homeWhen(awaiting);
-      expect(awaiting(home), "a fresh review isn't awaiting a verdict");
+      // Fresh, by an agent ada doesn't answer for, with nobody asked: not ready for her.
+      let home = await b.get("/");
+      expect(!awaiting(home), "a review nobody asked ada for is ready for her");
       const asked = await b.post(`/acceptance/atlas/pull/${r3.number}`, {
         action: "comment",
         body: "Which other dialects?",
@@ -3975,7 +3977,8 @@ jobs:
       expect(!awaiting(home), "still ready for ada after she asked a question");
       const v = await audit("/", home.html);
       expect(v.length === 0, v.join("\n    "));
-      // The author answers with a new revision: the review is the reviewers' move again.
+      // The author answers with a new revision: the review is the reviewers' move again, and ada,
+      // who spoke in its last round, is named by its waiting-on: ready for her.
       writeFileSync(join(w, "NOTES.md"), "Dialects: RFC 4180 and TSV.\n");
       await git(w, "commit", "-qam", "Notes: TSV too");
       await git(w, "push", "-q", remote, "HEAD:refs/for/main%topic=notes");
@@ -4015,6 +4018,14 @@ jobs:
           "title=Turn lint on",
         );
         const sha = (await git(w, "rev-parse", "HEAD")).trim();
+        // builder asks ada to review it: then it's hers to review once nothing's in the way.
+        const asking = (
+          await api<Pull[]>("GET", `${A}/pulls?state=open&per_page=100`)
+        ).find((p) => p.title === "Turn lint on")?.number;
+        await api("POST", `${A}/pulls/${asking}/requested_reviewers`, {
+          auth: `Bearer ${builder.token}`,
+          body: { reviewers: ["ada"] },
+        });
         const status = (state: string) =>
           api("POST", `${A}/statuses/${sha}`, {
             auth: `Bearer ${builder.token}`,
