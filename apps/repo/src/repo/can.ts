@@ -203,7 +203,7 @@ function decidingClaims(c: Claims | undefined): Claims | undefined {
   return c?.kind === "service" && c.acting.kind === "on" ? c.acting.claims : c;
 }
 
-function subjectOf(access: Repo.ContextAccess): CanSubject {
+function subjectOf(access: Pick<Repo.ContextAccess, "claims">): CanSubject {
   const c = decidingClaims(access.claims);
   if (c === undefined) return NO_ONE;
   switch (c.kind) {

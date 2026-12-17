@@ -1078,9 +1078,11 @@ describe("an account made by older code", () => {
       sql.exec("ALTER TABLE Account DROP COLUMN placeholder");
       sql.exec("ALTER TABLE OwnedAgent DROP COLUMN placeholder");
       sql.exec("DROP TABLE RemoteControl");
+      sql.exec("ALTER TABLE Session DROP COLUMN remoteControlUrl");
+      sql.exec("ALTER TABLE SessionPrepare DROP COLUMN byOwner");
       sql.exec(
         "DELETE FROM _migrations WHERE (aspect, version) IN " +
-          "(VALUES ('account', 2), ('agents', 8), ('session', 9))",
+          "(VALUES ('account', 2), ('agents', 8), ('session', 9), ('session', 10), ('session', 11))",
       );
     });
   const migrated = (who: "person" | "agent") =>
@@ -1088,7 +1090,7 @@ describe("an account made by older code", () => {
       recorded: state.storage.sql
         .exec<{ n: number }>(
           "SELECT count(*) AS n FROM _migrations WHERE (aspect, version) IN " +
-            "(VALUES ('account', 2), ('agents', 8), ('session', 9))",
+            "(VALUES ('account', 2), ('agents', 8), ('session', 9), ('session', 10), ('session', 11))",
         )
         .one().n,
       placeholder: state.storage.sql
@@ -1104,7 +1106,7 @@ describe("an account made by older code", () => {
     expect(answer.status).toBe(200);
     const opened = await openAt(await sealOf(answer), "repo");
     expect(opened?.claims).toMatchObject({ kind: "user", id: ACCOUNTS.person });
-    expect(await migrated("person")).toEqual({ recorded: 3, placeholder: 0 });
+    expect(await migrated("person")).toEqual({ recorded: 5, placeholder: 0 });
   });
 
   it("answers its own services too, an agent's as much as a person's", async () => {
@@ -1118,6 +1120,14 @@ describe("an account made by older code", () => {
     });
     await answer.body?.cancel();
     expect(answer.status).toBe(200);
-    expect(await migrated("agent")).toEqual({ recorded: 3, placeholder: 0 });
+    expect(await migrated("agent")).toEqual({ recorded: 5, placeholder: 0 });
+    // Its sessions read after the upgrade, every column there (session/10's remoteControlUrl too).
+    const listed = await stubOf("agent").fetch("https://auth/session/list", {
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+      },
+    });
+    expect(listed.status, await listed.clone().text()).toBe(200);
+    expect(await listed.json()).toMatchObject({ sessions: [] });
   });
 });
