@@ -191,6 +191,9 @@ export async function agentsAtWork(
   const mine = (login: string): boolean =>
     !opts.ofOwnerOnly ||
     login.toLowerCase().startsWith(`${owner.login.toLowerCase()}/`);
+  // Only an agent githost still has, and can still act, has anything open: one retired or gone
+  // since leaves its old asks behind, and those name nobody (program#393: kit-2a and ivy-2a).
+  const live = (id: number): boolean => who(id).type === "Bot" && !revoked(id);
   const open = openByAgent([
     ...cards.flatMap(({ entry, card }) => {
       const repo = repos.get(entry.repoId);
@@ -198,7 +201,8 @@ export async function agentsAtWork(
       const agent =
         by?.login ??
         (by?.accountId == null ? undefined : who(by.accountId).login);
-      return repo === undefined || agent === undefined || !mine(agent)
+      const gone = by?.accountId != null && !live(by.accountId);
+      return repo === undefined || agent === undefined || gone || !mine(agent)
         ? []
         : [
             {
@@ -213,7 +217,11 @@ export async function agentsAtWork(
     ...pulls.flatMap((e) => {
       const repo = repos.get(e.repoId);
       const agent = who(e.authorId).login;
-      return repo === undefined || !mine(agent)
+      // Asked for, still: an open pull request by an agent that's still here.
+      return repo === undefined ||
+        e.state !== "open" ||
+        !live(e.authorId) ||
+        !mine(agent)
         ? []
         : [
             {
@@ -290,13 +298,15 @@ export async function agentsAtWork(
   const page =
     words === null
       ? (people.agents?.rows ?? [])
-      : ofOwner.map((a) => found(a.agentId));
+      : ofOwner.filter((a) => live(a.agentId)).map((a) => found(a.agentId));
   return {
     ready,
     // The org's agents that spoke, whoever spoke last first, then the rest of its first page by name.
     rest: [
       ...page,
-      ...(alsoWords?.agents ?? []).map((a) => found(a.agentId)),
+      ...(alsoWords?.agents ?? [])
+        .filter((a) => live(a.agentId))
+        .map((a) => found(a.agentId)),
       ...alsoRows,
       ...(after === null ? others : []),
     ]
