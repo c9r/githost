@@ -87,6 +87,19 @@ impl Judge {
     }
 }
 
+#[cfg(test)]
+impl Judge {
+    /// A check by a reachable set of `ids` alone, stored at `at` (make.rs's tests).
+    pub(crate) fn of_reach(ids: &[ObjectId], at: &Path) -> Judge {
+        let mut sorted: Vec<&[u8]> = ids.iter().map(|i| i.as_bytes()).collect();
+        sorted.sort_unstable();
+        std::fs::write(at, sorted.concat()).unwrap();
+        let file = std::fs::File::open(at).unwrap();
+        // SAFETY: written whole above and never again.
+        Judge { reach: Some(Set::Mapped(unsafe { memmap2::Mmap::map(&file).unwrap() })), fresh: Vec::new() }
+    }
+}
+
 /// The last scan's reachable set that `r` names, mapped.
 fn reach(cfg: &Cfg, repo: &str, r: &Readable) -> Res<Option<Set>> {
     Ok(match &r.reach {

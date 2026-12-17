@@ -130,6 +130,9 @@ function phraseOf(c: Inbox.Change, reason: string): string | undefined {
       return undefined;
     case "said":
       return reason === "hook" ? undefined : c.text;
+    // Quoted on its own (quoteOf): a body says one thing someone wrote, the latest.
+    case "wrote":
+      return undefined;
     case "done":
       return c.what;
     case "event":
@@ -145,14 +148,36 @@ function globWords(glob: string): string {
     : glob;
 }
 
-/** "You were mentioned · 3 new comments". */
+/**
+ * The latest thing written, in quotes: for a mention, the passage that mentions someone (the Inbox
+ * doesn't know names, so the first; a mention of the reader is its likeliest), else its opening words.
+ */
+function quoteOf(s: Settled): string | undefined {
+  const latest = s.change.items
+    .filter((c): c is Inbox.Wrote => c.kind === "wrote")
+    .reduce<Inbox.Wrote | undefined>(
+      (a, c) => (a === undefined || c.at >= a.at ? c : a),
+      undefined,
+    );
+  if (latest === undefined) return undefined;
+  const mention = s.reason === "mention" || s.reason === "team_mention";
+  const words = (mention ? latest.passages[0] : undefined) ?? latest.words;
+  return "\u201c" + words.replace(/\s+/g, " ").trim() + "\u201d";
+}
+
+/** "You were mentioned · 3 new comments · “Can you look at…”". */
 function bodyOf(s: Settled): string {
   const all = s.change.items
     .map((c) => phraseOf(c, s.reason))
     .filter((p): p is string => p !== undefined)
     .slice(0, 2);
+  const quote = quoteOf(s);
   return cut(
-    [whyOf(s), ...(all.length > 0 ? [all.join(", ")] : [])].join(" · "),
+    [
+      whyOf(s),
+      ...(all.length > 0 ? [all.join(", ")] : []),
+      ...(quote === undefined ? [] : [quote]),
+    ].join(" · "),
     BODY_MAX,
   );
 }

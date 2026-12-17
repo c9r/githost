@@ -16,6 +16,7 @@ import { KNOWN_KEYS } from "@githost/lib/known-keys";
 import { STANDARD_NAMES } from "@githost/lib/secret-names";
 import { openBox } from "@githost/lib/sealed-box";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
+import type * as Inbox from "../src/inbox/inbox.ts";
 import type * as Keys from "../src/keys/keys.ts";
 import type { KeysDomain } from "../src/keys/keys-domain.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -187,6 +188,8 @@ async function makeAgent(
   given: {
     ownerId?: number;
     maker?: Agent;
+    /** The person who made it, in the directory (its `maker_id`): who its asks reach first. */
+    madeBy?: number;
     grant?: Reach.AgentGrant | null;
     role?: "write" | null;
   } = {},
@@ -214,9 +217,15 @@ async function makeAgent(
   await addAccount(env.directory, { id, login: "a" + String(id) });
   await env.directory
     .prepare(
-      "INSERT INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, ?, ?)",
+      "INSERT INTO agents (id, owner_id, name, name_lc, maker_id) VALUES (?, ?, ?, ?, ?)",
     )
-    .bind(id, ownerId, "a" + String(id), "a" + String(id))
+    .bind(
+      id,
+      ownerId,
+      "a" + String(id),
+      "a" + String(id),
+      given.madeBy ?? given.maker?.id ?? null,
+    )
     .run();
   const tenantId = tenantsOf.get(repoId) ?? OWNER;
   if (given.role === null) return agent;
@@ -1782,6 +1791,77 @@ describe("what's refused", () => {
   });
 });
 
+/** An account's Inbox, constructed as auth does; and its threads, as its person reads them. */
+async function openInbox(accountId: number): Promise<void> {
+  const token = await testSeal({
+    iss: "auth",
+    key: TEST_KEYS.authPrivate,
+    sub: { kind: "service", purpose: "construct", anonymous: true },
+  });
+  const stub = env.InboxDomain.getByName("i" + String(accountId));
+  const made = await stub.fetch("https://inbox.local/", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ accountId }),
+  });
+  // Made once: a test that opens it again finds it there.
+  expect([201, 409]).toContain(made.status);
+}
+
+async function keyAsksOf(
+  who: Principal,
+  repoId: number,
+): Promise<readonly Inbox.Thread[]> {
+  const stub = env.InboxDomain.getByName("i" + String(who.id));
+  // An ask settles after two quiet seconds (slots-ops kindOf): wait them out, then settle as its alarm would.
+  await new Promise((resolve) => setTimeout(resolve, 2_100));
+  await runInDurableObject(stub, (_i, state) => {
+    state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+  });
+  await runDurableObjectAlarm(stub);
+  const res = await stub.fetch("https://inbox.local/threads?all=1", {
+    headers: { Authorization: "Bearer " + (await sealOf(who)) },
+  });
+  expect(res.status).toBe(200);
+  const answer: { threads: Inbox.Thread[] } = await res.json();
+  return answer.threads.filter(
+    (t) => t.subject.type === "KeyAsk" && t.repo?.repoId === repoId,
+  );
+}
+
+/**
+ * What waits to settle in an account's Inbox about `repoId`'s key asks: the agent's answer is a state change, which
+ * settles after 30 quiet seconds (slots-ops SETTLE_MS), so a test reads it as it waits.
+ */
+async function waitingOf(
+  accountId: number,
+  repoId: number,
+): Promise<readonly { readonly reason: string; readonly title: string }[]> {
+  return runInDurableObject(
+    env.InboxDomain.getByName("i" + String(accountId)),
+    (_i, state) =>
+      state.storage.sql
+        .exec<{ reason: string; subject: string }>(
+          "SELECT reason, subject FROM slots WHERE repo_id = ?",
+          repoId,
+        )
+        .toArray()
+        .map((row) => {
+          const subject: unknown = JSON.parse(row.subject);
+          return {
+            reason: row.reason,
+            title: String(Reflect.get(Object(subject), "title")),
+            type: String(Reflect.get(Object(subject), "type")),
+          };
+        })
+        .filter((row) => row.type === "KeyAsk")
+        .map(({ reason, title }) => ({ reason, title })),
+  );
+}
+
 describe("an agent asks for a key it lacks", () => {
   const asAgentOf = (agent: Agent): Principal => ({
     ...person(agent.id),
@@ -1801,6 +1881,133 @@ describe("an agent asks for a key it lacks", () => {
         asPerson<Keys.AsksAnswer>(repoId, "GET", "/keys/asks", undefined, who),
       )
     ).asks;
+
+  type Reached = Keys.Ask & { readonly reached: readonly string[] };
+
+  it("reaches who may give it, as an ask: once, and settled with the agent told when it's declined", async () => {
+    const repoId = await makeRepo();
+    const agent = await makeAgent(repoId);
+    await openInbox(OWNER);
+    await openInbox(agent.id);
+    const asked = await ok(
+      asPerson<Reached>(repoId, "POST", "/keys/asks", ASK, asAgentOf(agent)),
+    );
+    expect(asked.reached).toEqual(["p" + String(OWNER)]);
+    expect(asked).not.toHaveProperty("told");
+    const [line] = await keyAsksOf(person(OWNER), repoId);
+    expect(line).toMatchObject({
+      reason: "key_ask",
+      unread: true,
+      subject: {
+        type: "KeyAsk",
+        id: String(asked.id),
+        title: "p" + String(agent.id) + " asks for MAPS_TOKEN",
+      },
+    });
+    expect(line?.subject.url).toMatch(
+      new RegExp("/settings/keys/asks/" + String(asked.id) + "$"),
+    );
+    // Its words never make the line: only the name and its login.
+    expect(JSON.stringify(line)).not.toContain(ASK.why);
+    // Asked again while it's open: nobody is told again.
+    const again = await ok(
+      asPerson<Reached>(
+        repoId,
+        "POST",
+        "/keys/asks",
+        { ...ASK, why: "Again" },
+        asAgentOf(agent),
+      ),
+    );
+    expect(again.reached).toEqual(["p" + String(OWNER)]);
+    expect(await keyAsksOf(person(OWNER), repoId)).toHaveLength(1);
+    // Declined: the agent alone hears it, and the person's line is settled, read.
+    await ok(
+      asPerson(repoId, "DELETE", "/keys/asks/" + String(asked.id), undefined),
+    );
+    expect(await waitingOf(agent.id, repoId)).toEqual([
+      {
+        reason: "state_change",
+        title: "MAPS_TOKEN declined by p" + String(OWNER),
+      },
+    ]);
+    const [settled] = await keyAsksOf(person(OWNER), repoId);
+    expect(settled?.unread).toBe(false);
+  });
+
+  it("tells the agent a key given works from its next start; a person who may not give it isn't told", async () => {
+    const repoId = await makeRepo();
+    // Made by WRITER, who holds no role here, and owned by OWNER: WRITER is nearest, and isn't told.
+    const agent = await makeAgent(repoId, { madeBy: WRITER });
+    await openInbox(OWNER);
+    await openInbox(WRITER);
+    await openInbox(agent.id);
+    const asked = await ok(
+      asPerson<Reached>(repoId, "POST", "/keys/asks", ASK, asAgentOf(agent)),
+    );
+    expect(asked.reached).toEqual(["p" + String(OWNER)]);
+    expect(await keyAsksOf(person(WRITER), repoId)).toEqual([]);
+    await ok(
+      asPerson(repoId, "PUT", "/keys/asks/" + String(asked.id), {
+        value: VALUE,
+        where: WHERE,
+      }),
+    );
+    expect(await waitingOf(agent.id, repoId)).toEqual([
+      {
+        reason: "state_change",
+        title:
+          "MAPS_TOKEN given by p" +
+          String(OWNER) +
+          ": it works from your container's next start",
+      },
+    ]);
+    expect((await keyAsksOf(person(OWNER), repoId))[0]?.unread).toBe(false);
+  });
+
+  it("tells a key's saver off the agent's chain, and never names them to the agent", async () => {
+    // The org's repository: OWNER saves a key there; the org's agent, made by WRITER, asks for it by name.
+    const repoId = await makeRepo(ORG);
+    await ok(
+      asPerson(repoId, "POST", "/keys", {
+        name: "MAPS_TOKEN",
+        value: VALUE,
+        where: WHERE,
+      }),
+    );
+    const agent = await makeAgent(repoId, { ownerId: ORG, madeBy: WRITER });
+    await openInbox(OWNER);
+    const asked = await ok(
+      asPerson<Reached>(repoId, "POST", "/keys/asks", ASK, asAgentOf(agent)),
+    );
+    // Told, as the one who saved it; the agent learns nothing of who, or that the key is here.
+    expect(asked.reached).toEqual([]);
+    expect(await keyAsksOf(person(OWNER), repoId)).toMatchObject([
+      { reason: "key_ask" },
+    ]);
+    // Asked again: still nobody named.
+    const again = await ok(
+      asPerson<Reached>(repoId, "POST", "/keys/asks", ASK, asAgentOf(agent)),
+    );
+    expect(again.reached).toEqual([]);
+  });
+
+  it("reaches nobody when nobody who answers for the agent may give it here, and says so", async () => {
+    // The org's repository and its agent, made by WRITER, who holds no role here: OWNER administers it, and isn't
+    // on the agent's chain, so isn't told either.
+    const repoId = await makeRepo(ORG);
+    const agent = await makeAgent(repoId, { ownerId: ORG, madeBy: WRITER });
+    await openInbox(OWNER);
+    await openInbox(WRITER);
+    const asked = await ok(
+      asPerson<Reached>(repoId, "POST", "/keys/asks", ASK, asAgentOf(agent)),
+    );
+    expect(asked.reached).toEqual([]);
+    expect(await keyAsksOf(person(OWNER), repoId)).toEqual([]);
+    expect(await keyAsksOf(person(WRITER), repoId)).toEqual([]);
+    // It's still there to answer.
+    expect((await asksOf(repoId)).map((a) => a.id)).toEqual([asked.id]);
+  });
 
   it("a person answers with the key: saved, and the agent given it, in one write; the ask goes", async () => {
     const repoId = await makeRepo();
