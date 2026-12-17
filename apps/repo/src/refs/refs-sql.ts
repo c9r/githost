@@ -783,6 +783,59 @@ function selectLogSeq(sql: SqlStorage): number {
  * update (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
  * cover holds (packs/cover-ops.ts) may be unreachable then. A range of the primary key.
  */
+/** A ref_log row a ref moved away by: its seq, the ref, the tip it left, and how. */
+interface MovedAway {
+  readonly seq: number;
+  readonly ref: string;
+  readonly old: string;
+  readonly how: string;
+}
+
+/**
+ * The first `limit` ref_log rows after `seq` that moved a ref under `prefixes` away from its tip
+ * (movedAwaySince's), oldest first.
+ */
+function movedAwayRows(
+  sql: SqlStorage,
+  seq: number,
+  prefixes: readonly string[],
+  limit: number,
+): MovedAway[] {
+  const within = prefixes
+    .map(
+      (_, i) =>
+        `(ref >= ?${String(5 + 2 * i)} AND ref < ?${String(6 + 2 * i)})`,
+    )
+    .join(" OR ");
+  return sql
+    .exec<{
+      seq: number;
+      ref: string;
+      old: string;
+      new: string;
+      replaced: number;
+    }>(
+      `SELECT seq, ref, old, new, replaced FROM ref_log WHERE seq > ?1 AND (replaced = 1 OR (ref LIKE ?2 AND old != ?3)) AND (${within}) ORDER BY seq LIMIT ?4`,
+      seq,
+      QUEUE_REFS + "%",
+      ZERO_OID,
+      limit,
+      ...prefixes.flatMap((p) => [p, p + TOP]),
+    )
+    .toArray()
+    .map((row) => ({
+      seq: row.seq,
+      ref: row.ref,
+      old: row.old,
+      how:
+        row.new === ZERO_OID
+          ? "deleted"
+          : row.replaced === 1
+            ? "forced"
+            : "moved (a queue ref)",
+    }));
+}
+
 function movedAwaySince(
   sql: SqlStorage,
   seq: number,
@@ -950,6 +1003,7 @@ export type {
   KeptRow,
   AcceptanceLogRow,
   LastMove,
+  MovedAway,
 };
 /**
  * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
@@ -1033,6 +1087,7 @@ export {
   selectPusherLogin,
   iterateBranches,
   selectLogSeq,
+  movedAwayRows,
   movedAwaySince,
   ROOTS,
   REF_ROOTS,
