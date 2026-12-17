@@ -261,6 +261,15 @@ const PROJECTS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "PUT",
+    path: "/collaborators",
+    accepts: WRITE,
+    subrequests: 1,
+    summary:
+      "updateProjectV2Collaborators (an admin's): {collaborators: [{id, login, type, role}]}, each a person's or an agent's role on this Project, or none to take it away → Projects.FramedCollaborators, every collaborator after it. A collaborator's role applies when it's higher than their standing gives. The Tenant (1).",
+  },
+  {
+    aspect: "projects",
     method: "GET",
     path: "/views/:viewNumber(\\d+)/page",
     accepts: READ,
