@@ -5827,22 +5827,19 @@ jobs:
       );
       expect(sv.length === 0, sv.join("\n    "));
 
-      // Agents: guide is ready for her with its words; builder, an agent of someone else's with
-      // nothing open for her, isn't in that group.
+      // Agents: guide's pull request is ready for her review, and guide's words are on its line of the
+      // team; builder, an agent of someone else's, isn't on her team.
       const agents = await b.get("/agents");
-      const readyAt = agents.html.indexOf(">With something open<");
       const readyGroup = agents.html.slice(
-        readyAt,
-        agents.html.indexOf(">Everyone else<"),
+        agents.html.indexOf('id="needs-h"'),
+        agents.html.indexOf('id="wrong-h"'),
       );
+      const teamPart = agents.html.slice(agents.html.indexOf('id="team-h"'));
       expect(
-        readyAt >= 0 &&
-          readyGroup.includes("Reading the ferry") &&
-          readyGroup.includes("asked the harbor.") &&
-          readyGroup.includes("Review requested") &&
-          readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
-          readyGroup.includes(">Ferry times</a>") &&
-          !readyGroup.includes("Drawing the"),
+        readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
+          readyGroup.includes(">Add the ferry times</a>") &&
+          teamPart.includes("Reading the ferry") &&
+          !teamPart.includes("Drawing the"),
         `guide, ready for her: ${readyGroup.slice(0, 600)}`,
       );
       const agv = await audit("/agents", agents.html);
@@ -9965,10 +9962,13 @@ jobs:
         );
       }
       const agents = await b.get("/agents");
+      // On the team, running: a row with no state word (only a state other than working is said).
+      const runsRow =
+        /href="\/agents\/ada\/ada-runs"[\s\S]*?<\/p>/.exec(agents.html)?.[0] ??
+        "";
       expect(
-        agents.html.includes(`/agents/ada/ada-runs/sessions/`) ||
-          agents.html.includes("ada/ada-runs?tab=sessions"),
-        "the Agents list doesn't show ada-runs running",
+        runsRow !== "" && !/Not running|Asleep|Ended|Failed/.test(runsRow),
+        `the Agents list doesn't show ada-runs running: ${runsRow.slice(0, 300)}`,
       );
       // Fund it: the start gave it a budget of $20 (the form's spend), and funding adds to it; the
       // card and the Sessions tab say so, and the fund form is axe-clean.
