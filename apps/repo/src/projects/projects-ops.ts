@@ -1529,6 +1529,8 @@ async function updateCollaborators(
   // no organization_projects); the sweep is so the list doesn't name a gone agent as an admin.
   // It holds only while this change is the one place the list is read: any other read that shows
   // collaborators (a settings page, a GraphQL field) sweeps too, or leaves gone agents out.
+  // The sweep stands even when the change below is refused: it only takes away. A revoked agent
+  // restored later doesn't get back a role swept meanwhile; whoever gave it gives it again.
   const agents = [
     ...new Set(
       [...had.map((c) => c.person), ...sets.map((x) => x.person)]
@@ -1544,7 +1546,7 @@ async function updateCollaborators(
         `${x.person.login} is ${String(gone.get(x.person.id))}, so it can't be given a role`,
       );
   sweepGone(ctx, project, had, gone);
-  // Counted before anything is written: a refusal leaves the collaborators as they were.
+  // Counted before the change is written: a refusal leaves the collaborators as the sweep left them.
   const after = new Map(
     ProjectsSql.selectCollaborators(ctx.sql).map((c) => [c.person.id, c.role]),
   );
