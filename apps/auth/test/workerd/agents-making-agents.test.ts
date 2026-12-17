@@ -1360,7 +1360,30 @@ describe("handing an agent on", () => {
     });
   });
 
-  it("refuses what isn't its to hand, the same agent, a budget with nowhere to go, and a chain too deep", async () => {
+  it("hands one with a budget to one with none: each goes on from its own (#105)", async () => {
+    await world();
+    const lead = madeOf(
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT, 5_000_000),
+      ),
+    );
+    const worker = madeOf(await makes(lead, body("worker", READ, 1_000_000)));
+    const second = madeOf(await makes(lead, body("second", READ)));
+    // With none of its own, the second spends from its new maker's.
+    expect(await within(second.id, (c) => LedgerSql.from(c))).toBe(lead.id);
+    const moved = await reassign(lead, worker, second.id);
+    expect(moved.status).toBe(202);
+    await settle([lead, worker, second]);
+    expect(await budgetOf(worker.id)).toMatchObject({ budget: 1_000_000 });
+    expect(await within(worker.id, (c) => LedgerSql.from(c))).toBe(worker.id);
+    expect(await within(second.id, (c) => LedgerSql.from(c))).toBe(lead.id);
+  });
+
+  it("refuses what isn't its to hand, the same agent, and a chain too deep", async () => {
     await world();
     const lead = madeOf(
       await send(
@@ -1402,23 +1425,6 @@ describe("handing an agent on", () => {
         )
       ).status,
     ).toBe(403);
-    // The second with no allotment of the lead's to hold the worker's dollar.
-    await within(lead.id, (c) =>
-      c.sql.exec(
-        lead.id,
-        second.id,
-      ),
-    );
-    expect(await status(reassign(lead, worker, second.id))).toEqual([
-      409,
-      "no-budget",
-    ]);
-    await within(lead.id, (c) =>
-      c.sql.exec(
-        lead.id,
-        second.id,
-      ),
-    );
     await within(lead.id, (c) =>
       AgentsSql.rechain(c.sql, lead.id, ACCOUNTS.person, {
         creatorId: ACCOUNTS.person,

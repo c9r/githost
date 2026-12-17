@@ -510,7 +510,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "agents")],
     subrequests: 3,
     summary:
-      "{to}: this account hands one of the agents it made to `to`, another of them, which then answers for it, its creator heading its chain (202 {agent, to}). The account itself (an agent's session may), its person owner or an owner of its organization (1), never on a fine-grained token. 404 not one of its agents; 422 `to` not one either, the same one, or a chain too deep; 409 a retired agent, a `to` revoked or retired (each one's profile, 2), or one with an allotment to a `to` with no budget of its own. Its grant stays; once it arrives, `to`'s choice, if a person made one, reaches it. Its allotment goes with it: this account's totals and headroom stay as they are. The `tree/step` saga moves it; a repeat while it's moving answers the same.",
+      "{to}: this account hands one of the agents it made to `to`, another of them, which then answers for it, its creator heading its chain (202 {agent, to}). The account itself (an agent's session may), its person owner or an owner of its organization (1), never on a fine-grained token. 404 not one of its agents; 422 `to` not one either, the same one, or a chain too deep; 409 a retired agent, a `to` revoked or retired (each one's profile, 2). Its grant stays; once it arrives, `to`'s choice, if a person made one, reaches it. Its allotment goes with it: this account's totals and headroom stay as they are. The `tree/step` saga moves it; a repeat while it's moving answers the same.",
   },
   {
     aspect: "tree",

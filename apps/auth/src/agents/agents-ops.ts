@@ -90,7 +90,12 @@ function parseChosen(value: unknown, now: number): Agents.Chosen | null {
     isAgentId(by)
   )
     throw invalid("chosen.by: the person who chose it, by id");
-  if (typeof at !== "number" || !Number.isSafeInteger(at) || at <= 0 || at > now)
+  if (
+    typeof at !== "number" ||
+    !Number.isSafeInteger(at) ||
+    at <= 0 ||
+    at > now
+  )
     throw invalid("chosen.at: when, in milliseconds, not ahead");
   const grant = Agents.readGrant(value["grant"]);
   if (typeof grant === "string") throw invalid("chosen.grant: " + grant);
