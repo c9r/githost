@@ -153,7 +153,7 @@ pub fn adopt(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<Value> {
     if commits.is_empty() {
         return Ok(nothing(true, false));
     }
-    let counts = new_objects(&db, &commits)?.into_iter().map(|id| Count { id, entry_pack_location: PackLocation::NotLookedUp }).collect();
+    let counts = new_objects(&db, &commits, &|ids| store.prefetch(ids))?.into_iter().map(|id| Count { id, entry_pack_location: PackLocation::NotLookedUp }).collect();
     let tmp = cfg.data.join("tmp");
     std::fs::create_dir_all(&tmp)?;
     let path = tmp.join(format!("adopt-{}.pack", r.key.replace('/', "_")));
