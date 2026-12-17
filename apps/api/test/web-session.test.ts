@@ -56,6 +56,33 @@ describe("POST /api/v3/user/sessions/:session_id/web-session", () => {
   });
 });
 
+describe("POST /api/v3/user/web-session", () => {
+  it("asks auth for a code for the caller themselves, next defaulting to the home page", async () => {
+    const w = world();
+    const r = await call(w, "POST", "/api/v3/user/web-session", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const url: unknown = Reflect.get(Object(r.body), "url");
+    expect(String(url)).toMatch(
+      /\/signin\/session\?code=ghb_c+\.1\.1099511628801$/,
+    );
+    // No session: auth reads that as the person's own link, and judges the token there.
+    expect(w.sent.find((s) => s.path === "/browser/code")?.body).toEqual({
+      next: "/",
+    });
+  });
+
+  it("refuses a stranger before asking auth", async () => {
+    const w = world();
+    const anon = await call(w, "POST", "/api/v3/user/web-session", {
+      body: {},
+    });
+    expect(anon.status).toBe(401);
+    expect(w.sent.filter((s) => s.path === "/browser/code")).toEqual([]);
+  });
+});
+
 describe("the page cookie at the API", () => {
   it("isn't read: a request with only the cookie is a stranger's, and nothing verifies it", async () => {
     const w = world();
