@@ -4703,11 +4703,28 @@ impl flight::Parts for GatewayParts<'_> {
         Ok(())
     }
 
+    fn end(&self, repo: &str, hash: &str, f: &flight::Finish) -> Res<()> {
+        // A cover's clones take its end from its report (RepoDomain), never from R2.
+        if self.1.is_some() {
+            return Ok(());
+        }
+        let body = serde_json::json!({"total": f.total, "trailer": f.trailer, "parts": f.parts}).to_string();
+        let put = || -> Res<()> {
+            let r = gateway_http().put(self.url(repo, hash, "end")).header("x-githost-egress", &self.0.egress);
+            r.header("x-githost-flight-total", &f.total.to_string()).header("x-githost-flight-trailer", &f.trailer).send(body.as_bytes())?;
+            Ok(())
+        };
+        put().or_else(|_| {
+            thread::sleep(std::time::Duration::from_secs(1));
+            put()
+        })
+    }
+
     fn delete(&self, repo: &str, hash: &str, parts: u32) -> Res<()> {
         if self.1.is_some() {
             return Ok(());
         }
-        for name in (0..parts).map(|n| n.to_string()).chain(std::iter::once("failed".to_owned())) {
+        for name in (0..parts).map(|n| n.to_string()).chain(["failed".to_owned(), "end".to_owned()]) {
             match gateway_http().delete(self.url(repo, hash, &name)).header("x-githost-egress", &self.0.egress).call() {
                 Ok(_) | Err(ureq::Error::StatusCode(404)) => {}
                 Err(e) => return Err(e.into()),
