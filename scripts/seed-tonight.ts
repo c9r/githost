@@ -295,29 +295,6 @@ const stop = async (n: Name, session: string): Promise<void> => {
 const routerCard = card("issues/tile-store.md");
 const routerSession = await start("router", routerCard);
 const routerToken = await sessionToken(routerSession);
-// router's session takes the mention in, as githost's plugin does at its next step: the comment then
-// says it heard, and in which session (prod-reach's `mentioned`).
-for (let tries = 0; tries < 10; tries++) {
-  const taken = (await api(
-    "GET",
-    "/api/v3/notifications?wait=5",
-    undefined,
-    routerToken,
-  )) as unknown as {
-    readonly delivery?: { readonly id: string } | null;
-    readonly id?: string;
-  } | null;
-  const id = taken?.delivery?.id ?? taken?.id;
-  if (id !== undefined) {
-    await api(
-      "POST",
-      `/api/v3/notifications/deliveries/${id}/ack`,
-      {},
-      routerToken,
-    );
-    break;
-  }
-}
 await says(
   routerToken,
   "Copying the zoom 10–12 tiles to the new store; 40% done.",
@@ -395,11 +372,20 @@ await says(
 // the issue its status named, mentioning it; router answers in its next status and drops the guess.
 const numberOf = async (title: string): Promise<number> => {
   for (let tries = 0; tries < 30; tries++) {
-    const open = (await api(
+    // The list is an array of issues: read as `unknown`, each one's number kept only for its title.
+    const open: unknown = await api(
       "GET",
       `/api/v3/repos/${ORG}/${REPO}/issues?state=open&per_page=100`,
-    )) as unknown as readonly { number: number; title: string }[];
-    const found = open.find((i) => i.title === title);
+    );
+    const found = (Array.isArray(open) ? (open as unknown[]) : []).find(
+      (i): i is { number: number; title: string } =>
+        typeof i === "object" &&
+        i !== null &&
+        "title" in i &&
+        i.title === title &&
+        "number" in i &&
+        typeof i.number === "number",
+    );
     if (found !== undefined) return found.number;
     await new Promise((done) => setTimeout(done, 1000));
   }
@@ -412,6 +398,35 @@ await api(
     body: `@${login("router")} the old store goes read-only on Friday, whatever the copy's state: ops told me this morning. Finish by Thursday.`,
   },
 );
+// router's session takes the mention in, as githost's plugin does at its next step: it takes and acks
+// what's there until nothing is, and the comment then says it heard, and in which session (prod-reach's
+// `mentioned`).
+/** A take's delivery id: `{delivery: {id} | null}`; undefined when nothing was waiting. */
+const deliveryIdOf = (taken: J): string | undefined => {
+  const d = taken["delivery"];
+  return typeof d === "object" &&
+    d !== null &&
+    "id" in d &&
+    typeof d.id === "string"
+    ? d.id
+    : undefined;
+};
+for (let tries = 0, acked = 0; tries < 10; tries++) {
+  const id = deliveryIdOf(
+    await api("GET", "/api/v3/notifications?wait=5", undefined, routerToken),
+  );
+  if (id === undefined) {
+    if (acked > 0) break;
+    continue;
+  }
+  await api(
+    "POST",
+    `/api/v3/notifications/deliveries/${id}/ack`,
+    {},
+    routerToken,
+  );
+  acked++;
+}
 await says(
   routerToken,
   "Copying the zoom 10–12 tiles to the new store; 55% done, on course to finish Thursday, before the old store goes read-only Friday (ines).",
