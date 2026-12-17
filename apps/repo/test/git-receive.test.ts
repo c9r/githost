@@ -265,6 +265,8 @@ async function repository(
         }),
       },
       directory: {
+        claimWiki: () => Promise.reject(new Error("unused")),
+        settle: () => Promise.reject(new Error("unused")),
         restore: async () => {},
         markDeleted: async () => {},
         release: async () => {},

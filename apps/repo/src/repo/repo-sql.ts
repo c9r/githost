@@ -4,14 +4,18 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/repo/0001-repo.sql";
 import migration0002 from "../../migrations/repo/0002-audit.sql";
+import migration0003 from "../../migrations/repo/0003-wiki.sql";
 import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
 import type { Migration } from "@githost/lib/migrate";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "./repo.ts";
 
 const repoMigrations: readonly Migration[] = [
   { aspect: "repo", version: 1, name: "repo", sql: migration0001 },
   { aspect: "repo", version: 2, name: "audit", sql: migration0002 },
+  { aspect: "repo", version: 3, name: "wiki", sql: migration0003 },
 ];
 
 /** The row as SQL holds it: settings as JSON, the version as a counter. */
@@ -32,17 +36,20 @@ type RepoRow = {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly pushedAt: number | null;
+  readonly wikiOf: number | null;
+  readonly wikiId: number | null;
 };
 
 const COLUMNS =
   "repo_id AS repoId, owner_id AS ownerId, tenant_id AS tenantId, name, description, homepage, " +
   "visibility, default_branch AS defaultBranch, state, generation, parent_id AS parentId, settings, " +
-  "version, created_at AS createdAt, updated_at AS updatedAt, pushed_at AS pushedAt";
+  "version, created_at AS createdAt, updated_at AS updatedAt, pushed_at AS pushedAt, " +
+  "wiki_of AS wikiOf, wiki_id AS wikiId";
 
 const DEFAULT_SETTINGS: Repo.Settings = {
   hasIssues: true,
   hasProjects: true,
-  hasWiki: false,
+  hasWiki: true,
   archived: false,
   allowMergeCommit: true,
   allowSquashMerge: true,
@@ -74,6 +81,8 @@ function fromRepoRow(row: RepoRow): Repo.Val {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     pushedAt: row.pushedAt,
+    wikiOf: row.wikiOf,
+    wikiId: row.wikiId,
   };
 }
 
@@ -103,13 +112,15 @@ type RepoInsert = Repo.Def & {
   readonly homepage?: string | null | undefined;
   readonly parentId?: number | null | undefined;
   readonly settings?: Partial<Repo.Settings> | undefined;
+  /** A wiki's parent (wiki/wiki.ts): absent for any other repository. */
+  readonly wikiOf?: number | null | undefined;
 };
 
 function insertRepo(sql: SqlStorage, r: RepoInsert, now: number): Repo.Val {
   sql.exec(
     "INSERT INTO repo (repo_id, owner_id, tenant_id, name, description, homepage, visibility, " +
-      "default_branch, state, generation, parent_id, settings, version, created_at, updated_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'live', 0, ?, ?, 1, ?, ?)",
+      "default_branch, state, generation, parent_id, settings, version, created_at, updated_at, wiki_of) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'live', 0, ?, ?, 1, ?, ?, ?)",
     r.repoId,
     r.ownerId,
     r.tenantId,
@@ -122,10 +133,25 @@ function insertRepo(sql: SqlStorage, r: RepoInsert, now: number): Repo.Val {
     JSON.stringify({ ...DEFAULT_SETTINGS, ...r.settings }),
     now,
     now,
+    r.wikiOf ?? null,
   );
   const made = selectRepo(sql);
   if (made === undefined) throw new Error("repo row missing after insert");
   return made;
+}
+
+/**
+ * After a change to the row's name, owner, payer, visibility or state, in its transaction: its wiki,
+ * if it has one, is told (wiki/wiki-actor.ts `wiki/sync`), so it reads and writes as this does. Here,
+ * where the row is written, so no writer of it can leave its wiki behind.
+ */
+function tellWiki(sql: SqlStorage, row: Repo.Val, now: number): void {
+  if (row.wikiId === null) return;
+  QueueSql.enqueue(
+    sql,
+    { type: "wiki/sync" },
+    { priority: Queue.PRIORITY_FOREGROUND, scheduled: now },
+  );
 }
 
 /** Apply an edit to the row and bump its version. The caller has validated it. */
@@ -149,6 +175,7 @@ function updateRepo(
   );
   const after = selectRepo(sql);
   if (after === undefined) throw new Error("repo row missing after update");
+  tellWiki(sql, after, now);
   return after;
 }
 
@@ -175,7 +202,50 @@ function updateRepoOwner(
   );
   const after = selectRepo(sql);
   if (after === undefined) throw new Error("repo row missing after transfer");
+  tellWiki(sql, after, now);
   return after;
+}
+
+/** A parent's wiki is made (wiki/wiki-ops.ts): its id, which its changes are told to. */
+function setRepoWikiId(sql: SqlStorage, wikiId: number): void {
+  sql.exec("UPDATE repo SET wiki_id = ? RETURNING repo_id", wikiId).toArray();
+}
+
+/**
+ * In a wiki, what it follows of its parent's row (wiki/wiki-ops.ts sync), when `sync.version` is
+ * newer than the last it applied. Whether it changed.
+ */
+function syncRepoWiki(
+  sql: SqlStorage,
+  sync: {
+    readonly version: number;
+    readonly name: string;
+    readonly ownerId: number;
+    readonly tenantId: number;
+    readonly visibility: Repo.Visibility;
+    readonly state: Repo.State;
+    readonly archived: boolean;
+  },
+  now: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE repo SET name = ?, owner_id = ?, tenant_id = ?, visibility = ?, state = ?, " +
+          "settings = json_set(settings, '$.archived', json(?)), wiki_synced = ?, version = version + 1, updated_at = ? " +
+          "WHERE wiki_of IS NOT NULL AND (wiki_synced IS NULL OR wiki_synced < ?) RETURNING repo_id",
+        sync.name,
+        sync.ownerId,
+        sync.tenantId,
+        sync.visibility,
+        sync.state,
+        sync.archived ? "true" : "false",
+        sync.version,
+        now,
+        sync.version,
+      )
+      .toArray().length > 0
+  );
 }
 
 /** The tombstone: every route's gate reads `state` and answers not-found from here on, but restore's and purge's. */
@@ -185,6 +255,8 @@ function setRepoState(sql: SqlStorage, state: Repo.State, now: number): void {
     state,
     now,
   );
+  const after = selectRepo(sql);
+  if (after !== undefined) tellWiki(sql, after, now);
 }
 
 /** The delete saga's job row (program notebooks/repo-domain-sagas.md). */
@@ -411,6 +483,8 @@ export {
   setPushedAt,
   updateRepoOwner as updateOwner,
   setRepoState as setState,
+  setRepoWikiId as setWikiId,
+  syncRepoWiki as syncWiki,
   insertRepoDeletion as insertDeletion,
   selectRepoDeletion as selectDeletion,
   markRepoDeletionPart as markDeletionPart,

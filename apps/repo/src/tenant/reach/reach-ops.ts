@@ -229,7 +229,7 @@ async function role(
   const { epoch } = context.entity;
   // Before the await below, with the rows just read: a change during it is one to tell.
   // No role is noted too: the repository may hold that while it's public.
-  ReachAskersOps.asked(context, q.repoId, Date.now());
+  ReachAskersOps.asked(context, q.asker ?? q.repoId, Date.now());
   const home =
     q.homeId === null
       ? null

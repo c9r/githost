@@ -132,6 +132,8 @@ const ports: Repo.Ports = {
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
   },
   directory: {
+    claimWiki: () => Promise.reject(new Error("unused")),
+    settle: () => Promise.reject(new Error("unused")),
     markDeleted: () => Promise.reject(new Error("unused")),
     restore: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),

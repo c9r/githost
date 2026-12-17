@@ -23,6 +23,11 @@ interface RoleQuery {
   readonly chain: readonly number[];
   /** For an agent, its home Tenant (its owner's id, from the seal); null for a person. */
   readonly homeId: number | null;
+  /**
+   * The object asking, where it isn't `repoId`'s own: a wiki asks about its parent (repo/can.ts
+   * grantedId), and is the one to tell when a role changes. Absent: `repoId`.
+   */
+  readonly asker?: number | undefined;
 }
 
 const MAX_CHAIN = 8;

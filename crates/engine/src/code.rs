@@ -231,6 +231,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             }
             // What a ref may be pointed at over the API (make.rs).
             "reach" => super::make::reach(&g, o)?,
+            // The wiki's merge on save: one page's three-way text merge, by its blobs' ids (merge3.rs).
+            "merge3" => super::merge3::action(&g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     };

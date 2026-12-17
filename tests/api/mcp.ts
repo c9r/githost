@@ -59,6 +59,7 @@ const TOOLS = [
   "compare",
   "search",
   "commit_files",
+  "save_wiki_page",
   "archived_refs",
   "remove_archived",
   "board",
@@ -114,6 +115,7 @@ const WRITES = [
   "delete_comment",
   "create_repository",
   "commit_files",
+  "save_wiki_page",
   "remove_archived",
   "promote",
   "open_pull_request",
@@ -1029,6 +1031,179 @@ export async function run(t: Helpers): Promise<void> {
   );
 
   await check(
+    "mcp: save_wiki_page makes the wiki on its first page, which reads as owner/name.wiki; a reader can't write it",
+    async () => {
+      const { out: s1 } = await tool<{
+        saved: boolean;
+        blob: string;
+        wiki: string;
+      }>(w, "save_wiki_page", {
+        repo,
+        page: "Product-Status",
+        content: "# Status\n\nStarted.\n",
+        base: null,
+      });
+      expect(s1.isError !== true, `first page ${s1.content[0]?.text}`);
+      eq(
+        [s1.structuredContent.saved, s1.structuredContent.wiki],
+        [true, repo + ".wiki"],
+        "saved in the wiki",
+      );
+      const read = await tool<{ sha: string; content: string }>(
+        w,
+        "read_file",
+        {
+          repo: repo + ".wiki",
+          path: "Product-Status.md",
+        },
+      );
+      eq(
+        [read.out.structuredContent.sha, read.out.structuredContent.content],
+        [s1.structuredContent.blob, "# Status\n\nStarted.\n"],
+        "the page reads as a file of owner/name.wiki",
+      );
+      const { out: s2 } = await tool<{ saved: boolean; blob: string }>(
+        w,
+        "save_wiki_page",
+        {
+          repo,
+          page: "Product-Status",
+          content: "# Status\n\nBusy.\n",
+          base: s1.structuredContent.blob,
+          message: "Busy now",
+        },
+      );
+      expect(s2.isError !== true, `second save ${s2.content[0]?.text}`);
+      // A page kept in a folder is found by its name, as GitHub reads one (spaces, any case).
+      const { out: f1 } = await tool<{
+        saved: boolean;
+        blob: string;
+        path: string;
+      }>(w, "save_wiki_page", {
+        repo,
+        page: "product/Plan-Of-Record.md",
+        content: "# Plan\n",
+        base: null,
+      });
+      expect(f1.isError !== true, `a page in a folder ${f1.content[0]?.text}`);
+      const { out: f2 } = await tool<{
+        saved: boolean;
+        path: string;
+        page: string;
+      }>(w, "save_wiki_page", {
+        repo,
+        page: "plan of record",
+        content: "# Plan\n\nAgreed.\n",
+        base: f1.structuredContent.blob,
+      });
+      eq(
+        [
+          f2.isError,
+          f2.structuredContent.path,
+          new URL(f2.structuredContent.page).pathname,
+        ],
+        [
+          undefined,
+          "product/Plan-Of-Record.md",
+          `/${repo}/wiki/Plan-Of-Record`,
+        ],
+        "a name finds its page's file wherever it is",
+      );
+      const { out: s3 } = await tool<ToolError>(rd, "save_wiki_page", {
+        repo,
+        page: "Home",
+        content: "x\n",
+        base: null,
+      });
+      eq(
+        [s3.isError, s3.structuredContent.status],
+        [true, 403],
+        "a reader can't write the wiki",
+      );
+    },
+  );
+
+  await check(
+    "mcp: save_wiki_page merges edits to different lines; overlapping ones answer a draft with the passages",
+    async () => {
+      type Saved = {
+        saved: boolean;
+        blob: string;
+        merged: boolean;
+        draft: string;
+        current: { blob: string; content: string } | null;
+        passages: {
+          line: number;
+          draftLine: number;
+          theirs: string;
+          ours: string;
+        }[];
+      };
+      const save = (page: string, content: string, base: string | null) =>
+        tool<Saved>(w, "save_wiki_page", { repo, page, content, base });
+      const { out: first } = await save(
+        "Merging",
+        "one\ntwo\nthree\nfour\nfive\n",
+        null,
+      );
+      expect(first.isError !== true, `first ${first.content[0]?.text}`);
+      const read = first.structuredContent.blob;
+      // Two people edit what they both read: the first lands as is, the second is merged with it.
+      const { out: a } = await save(
+        "Merging",
+        "ONE\ntwo\nthree\nfour\nfive\n",
+        read,
+      );
+      const { out: b } = await save(
+        "Merging",
+        "one\ntwo\nthree\nfour\nFIVE\n",
+        read,
+      );
+      eq(
+        [a.structuredContent.merged, b.isError, b.structuredContent.merged],
+        [false, undefined, true],
+        "the second edit merged with the first",
+      );
+      const page = await tool<{ content: string }>(w, "read_file", {
+        repo: repo + ".wiki",
+        path: "Merging.md",
+      });
+      eq(
+        page.out.structuredContent.content,
+        "ONE\ntwo\nthree\nfour\nFIVE\n",
+        "both edits are in the page",
+      );
+      // A third, from the same old read, changes the first line too: refused, with a draft to settle.
+      const { out: c } = await save(
+        "Merging",
+        "uno\ntwo\nthree\nfour\nfive\n",
+        read,
+      );
+      eq(
+        [
+          c.isError,
+          c.structuredContent.saved,
+          c.structuredContent.draft,
+          c.structuredContent.passages.map((p) => [
+            p.draftLine,
+            p.theirs,
+            p.ours,
+          ]),
+          c.structuredContent.current?.blob,
+        ],
+        [
+          true,
+          false,
+          "uno\ntwo\nthree\nfour\nFIVE\n",
+          [[1, "ONE\n", "uno\n"]],
+          b.structuredContent.blob,
+        ],
+        "overlapping lines: not saved; the draft keeps their other change and this one's passage",
+      );
+    },
+  );
+
+  await check(
     "mcp: commit_files with a stale base is refused with what's there; a reader is refused",
     async () => {
       const before = (
@@ -1901,7 +2076,12 @@ export async function run(t: Helpers): Promise<void> {
     const viewer = await mk("mv", "user");
     const granted = new Set<string>();
     for (const page of pages.keys()) {
-      const rp = new URL(page).pathname.split("/").slice(1, 3).join("/");
+      // A wiki's reader is its repository's (program#395): the grant is the parent's.
+      const rp = new URL(page).pathname
+        .split("/")
+        .slice(1, 3)
+        .join("/")
+        .replace(/\.wiki$/i, "");
       // The battery's repositories, and its agents' (a fork an agent made is acceptance-agents/…).
       if (
         !(
@@ -1919,6 +2099,9 @@ export async function run(t: Helpers): Promise<void> {
     }
     for (const page of pages.keys()) {
       const u = new URL(page);
+      // A wiki's page on the web is githost/wiki's, landing after the API (program#395): checked here
+      // once it has.
+      if (/^\/[^/]+\/[^/]+\/wiki\//.test(u.pathname)) continue;
       expect(u.origin === new URL(BASE).origin, `a link off githost: ${page}`);
       const r = await call("GET", `${u.pathname}${u.search}`, {
         auth: null,

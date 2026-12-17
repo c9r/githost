@@ -28,6 +28,7 @@ import * as StoredActor from "../stored/stored-actor.ts";
 import * as WatchesActor from "../watches/watches-actor.ts";
 import * as OverlapActor from "../overlap/overlap-actor.ts";
 import * as ForksActor from "../forks/forks-actor.ts";
+import * as WikiActor from "../wiki/wiki-actor.ts";
 import * as ExportActor from "../export/export-actor.ts";
 import * as ImportsActor from "../imports/imports-actor.ts";
 import * as WebhooksActor from "../webhooks/webhooks-actor.ts";
@@ -64,6 +65,7 @@ type RepoDomainMessage =
   | ProvenanceActor.Message
   | CiActor.Message
   | ForksActor.Message
+  | WikiActor.Message
   | ImportsActor.Message
   | WebhooksActor.Message
   | PushHooksActor.Message
@@ -131,6 +133,8 @@ async function receiveRepoDomainMessage(
       return ReleasesActor.receive(access, message as ReleasesActor.Message);
     case "forks":
       return ForksActor.receive(access, message as ForksActor.Message);
+    case "wiki":
+      return WikiActor.receive(access, message as WikiActor.Message);
     case "imports":
       return ImportsActor.receive(access, message as ImportsActor.Message);
     case "webhooks":
@@ -174,6 +178,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...ProvenanceActor.policies,
   ...CiActor.policies,
   ...ForksActor.policies,
+  ...WikiActor.policies,
   ...ImportsActor.policies,
   ...WebhooksActor.policies,
   ...PushHooksActor.policies,
@@ -362,6 +367,10 @@ function parseDef(body: Record<string, unknown>): RepoSql.Insert {
       body["parentId"] === undefined || body["parentId"] === null
         ? null
         : int(body["parentId"], "parentId"),
+    wikiOf:
+      body["wikiOf"] === undefined || body["wikiOf"] === null
+        ? null
+        : int(body["wikiOf"], "wikiOf"),
   };
 }
 

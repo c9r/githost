@@ -430,6 +430,7 @@ export type CodeAction =
   | "merge"
   | "make"
   | "reach"
+  | "merge3"
   | "tags"
   | "mergeability"
   | "hunks"
@@ -1313,6 +1314,35 @@ export interface CodeActions {
    * directories on their edited paths with it (apps/repo/src/commits/commits-ops.ts). 404 when
    * `commit` isn't a commit here.
    */
+  /**
+   * The wiki's merge on save (merge3.rs): one page's three-way text merge by lines, as `git
+   * merge-file` merges, of the blobs `base` (the page the editor read; null for none, a page both
+   * sides added) and `theirs` (the page now) with `ours` (the save's bytes, base64). Merged, the
+   * text (base64); else each passage both sides changed differently: its first line in theirs
+   * (1-based) and its text in each, with the draft (no conflict markers) and where each sits in
+   * it. 413 when any of the three is over 1 MiB, 404 for an id that isn't a blob here, 400 for
+   * bad params. The blobs' text comes back, and the engine reads any id it's given: an id from
+   * the client (the editor's `base`) must be listed in the call's `readable.ids`, or resolved by
+   * the caller from the page's own history, never passed through.
+   */
+  merge3: {
+    params: { base: string | null; theirs: string; ours: string };
+    answer:
+      | { merged: string }
+      | {
+          /** The merge as far as it goes: theirs' changes that don't overlap, ours elsewhere (base64). */
+          draft: string;
+          passages: {
+            line: number;
+            /** Its first line in the draft (1-based), and how many lines it has there (ours'). */
+            draftLine: number;
+            draftLines: number;
+            base: string;
+            theirs: string;
+            ours: string;
+          }[];
+        };
+  };
   dirs: {
     params: { commit: string; dirs: string[] };
     answer: {
