@@ -136,6 +136,8 @@ export interface ThreadShaping<R> {
   readonly origin: string;
   /** The thread's repository, shaped; null for an account notice. */
   readonly repository: R | null;
+  /** The thread's repository's `owner/name` now, for its links; null for an account notice. */
+  readonly fullName: string | null;
   /** The account an id names, from the front's one bulk directory read; undefined when it had none. */
   readonly people: (id: number) => Account | undefined;
 }
@@ -149,6 +151,42 @@ export interface ThreadActor {
 
 const threadUrl = (origin: string, threadId: number): string =>
   origin + "/api/v3/notifications/threads/" + String(threadId);
+
+/** A stored subject path's repository part: `/repos/<id>`, which names it by id. */
+const BY_ID = /^\/repos\/\d+/;
+
+/** What a stored subject path names that GitHub's API serves: its kind and the rest after it. */
+const API_KINDS =
+  /^\/repos\/\d+\/(issues|pulls?|commits|compare|releases)\/([^?#]+)$/;
+
+/**
+ * A subject's two links. `url` is GitHub's: the API resource (`/api/v3/repos/<owner>/<name>/…`) a
+ * client fetches, or null where there's none, as GitHub sends for a CheckSuite (an issue file, an
+ * overlap, a run, an account notice). `html_url` is ours: the page a person opens, by the
+ * repository's name now. The Inbox keeps paths by repository id, so a rename never breaks either.
+ */
+export function subjectLinks(
+  origin: string,
+  fullName: string | null,
+  type: string,
+  stored: string,
+): { readonly url: string | null; readonly html_url: string } {
+  if (!stored.startsWith("/")) return { url: null, html_url: stored };
+  if (fullName === null || !BY_ID.test(stored))
+    return { url: null, html_url: origin + stored };
+  const page = stored.replace(BY_ID, "/" + fullName);
+  const m = type === "CheckSuite" ? null : API_KINDS.exec(stored);
+  const kind = m?.[1];
+  const rest = m?.[2];
+  if (kind === undefined || rest === undefined)
+    return { url: null, html_url: origin + page };
+  const api = kind === "pull" ? "pulls" : kind;
+  return {
+    url: origin + "/api/v3/repos/" + fullName + "/" + api + "/" + rest,
+    // The web's page for a pull request is GitHub's `/pull/N`.
+    html_url: origin + page.replace(/\/pulls\/(\d+)$/, "/pull/$1"),
+  };
+}
 
 /** The thread's actor, or null when there's none or its name wasn't found. */
 function actorOf<R>(t: ThreadFacts, s: ThreadShaping<R>): ThreadActor | null {
@@ -174,14 +212,7 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
     repository: s.repository,
     subject: {
       title: t.subject.title,
-      // A build has no API resource here, as GitHub sends a CheckSuite's: the web inbox links the
-      // run from the stored path (lineShape's pageOf).
-      url:
-        t.subject.type === "CheckSuite"
-          ? null
-          : t.subject.url.startsWith("/")
-            ? s.origin + t.subject.url
-            : t.subject.url,
+      ...subjectLinks(s.origin, s.fullName, t.subject.type, t.subject.url),
       latest_comment_url: null,
       type: t.subject.type,
     },
@@ -296,6 +327,7 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
   const actor = actorOf(t, {
     origin: s.origin,
     repository: null,
+    fullName: null,
     people: s.people,
   });
   const retired =

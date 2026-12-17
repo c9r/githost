@@ -11,6 +11,7 @@ import {
   threadSubscriptionShape,
   watchShape,
   type ThreadFacts,
+  subjectLinks,
 } from "../src/notifications.ts";
 import { repoMinimalShape, repoNamedShape } from "../src/repos.ts";
 import type { Account } from "../src/users.ts";
@@ -33,7 +34,7 @@ const thread: ThreadFacts = {
   subject: {
     type: "Issue",
     title: "Purrs too loud",
-    url: "/octo/cat/issues/1",
+    url: "/repos/42/issues/1",
   },
   reason: "mention",
   unread: true,
@@ -98,17 +99,19 @@ void describe("a watch's answer", () => {
 });
 
 void describe("threads", () => {
-  void it("answers the gateway's thread fields, with the subject's path made absolute", () => {
+  void it("answers the gateway's thread fields, with the subject's API url and its page", () => {
     const t = threadShape(thread, {
       origin: ORIGIN,
       repository,
+      fullName: "octo/cat",
       people: lookup,
     });
     assert.equal(t.id, "3");
     assert.equal(t.repository?.full_name, "octo/cat");
     assert.deepEqual(t.subject, {
       title: "Purrs too loud",
-      url: ORIGIN + "/octo/cat/issues/1",
+      url: ORIGIN + "/api/v3/repos/octo/cat/issues/1",
+      html_url: ORIGIN + "/octo/cat/issues/1",
       latest_comment_url: null,
       type: "Issue",
     });
@@ -133,13 +136,58 @@ void describe("threads", () => {
         },
         reason: "ci_activity",
       },
-      { origin: ORIGIN, repository, people: lookup },
+      { origin: ORIGIN, repository, fullName: "octo/cat", people: lookup },
     );
     assert.deepEqual(t.subject, {
       title: "CI workflow run failed for main branch",
       url: null,
+      html_url: ORIGIN + "/octo/cat/actions/runs/5",
       latest_comment_url: null,
       type: "CheckSuite",
+    });
+  });
+  void it("links each subject's API resource by the repository's name now, or none where GitHub has none", () => {
+    const links = (
+      type: string,
+      stored: string,
+      full: string | null = "octo/cat",
+    ) => subjectLinks(ORIGIN, full, type, stored);
+    assert.deepEqual(links("PullRequest", "/repos/42/pulls/7"), {
+      url: ORIGIN + "/api/v3/repos/octo/cat/pulls/7",
+      html_url: ORIGIN + "/octo/cat/pull/7",
+    });
+    assert.deepEqual(links("PullRequest", "/repos/42/pull/7"), {
+      url: ORIGIN + "/api/v3/repos/octo/cat/pulls/7",
+      html_url: ORIGIN + "/octo/cat/pull/7",
+    });
+    assert.deepEqual(links("Commit", "/repos/42/commits/abc123"), {
+      url: ORIGIN + "/api/v3/repos/octo/cat/commits/abc123",
+      html_url: ORIGIN + "/octo/cat/commits/abc123",
+    });
+    assert.deepEqual(links("Commit", "/repos/42/compare/a1...b2"), {
+      url: ORIGIN + "/api/v3/repos/octo/cat/compare/a1...b2",
+      html_url: ORIGIN + "/octo/cat/compare/a1...b2",
+    });
+    // An overlap and an issue file have a page and no API resource.
+    assert.deepEqual(links("Commit", "/repos/42/overlaps?ref=feature"), {
+      url: null,
+      html_url: ORIGIN + "/octo/cat/overlaps?ref=feature",
+    });
+    assert.deepEqual(
+      links("File", "/repos/42/record/file?path=issues%2Fa.md"),
+      {
+        url: null,
+        html_url: ORIGIN + "/octo/cat/record/file?path=issues%2Fa.md",
+      },
+    );
+    // An account notice: its page, on this host or elsewhere.
+    assert.deepEqual(links("Message", "/agents/octo/helper", null), {
+      url: null,
+      html_url: ORIGIN + "/agents/octo/helper",
+    });
+    assert.deepEqual(links("Session", "https://elsewhere.example/x", null), {
+      url: null,
+      html_url: "https://elsewhere.example/x",
     });
   });
   void it("leaves out names it wasn't given, and carries a message, a watch and a retired mention", () => {
@@ -160,7 +208,7 @@ void describe("threads", () => {
         change: null,
         text: "hello",
       },
-      { origin: ORIGIN, repository: null, people: lookup },
+      { origin: ORIGIN, repository: null, fullName: null, people: lookup },
     );
     assert.equal(t.repository, null);
     assert.equal(t.actor, null);
@@ -190,7 +238,12 @@ void describe("threads", () => {
         actor: { accountId: 2 ** 40 + 1, kind: "Bot", ownerId: 7 },
         change: { by: [], items: [{ kind: "state", to: "closed" }] },
       },
-      { origin: ORIGIN, repository, people: (id) => agents.get(id) },
+      {
+        origin: ORIGIN,
+        repository,
+        fullName: "octo/cat",
+        people: (id) => agents.get(id),
+      },
     );
     assert.deepEqual(t.actor, {
       login: "octo/helper",
@@ -209,6 +262,7 @@ void describe("threads", () => {
       {
         origin: ORIGIN,
         repository,
+        fullName: "octo/cat",
         people: (id) =>
           id === 2 ** 40 + 1
             ? {
