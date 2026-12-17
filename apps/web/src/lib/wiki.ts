@@ -6,15 +6,26 @@
 // `_Sidebar.md` and `_Footer.md` are the wiki's own. Pure functions over what the pages already
 // read (the page's rendered HTML, the sidebar's source, the wiki's file list), so they cost no call
 // of their own.
+import {
+  FOOTER,
+  HOME,
+  nameOfFile,
+  nameOfTitle,
+  type Resolved,
+  resolveLink,
+  SIDEBAR,
+  titleOf,
+  WikiIndex,
+} from "@githost/repo/wiki-links";
 import { repoPath } from "./format.ts";
+
+// The name rules are the Repo object's (apps/repo/src/wiki/wiki-links.ts), so the pages, saves and
+// MCP read a name alike; re-exported for the pages that import them from here.
+export { FOOTER, HOME, nameOfFile, nameOfTitle, resolveLink, SIDEBAR, titleOf, WikiIndex };
+export type { Resolved };
 
 /** The repository that holds `repo`'s wiki. */
 export const wikiRepo = (repo: string): string => `${repo}.wiki`;
-
-/** Files the wiki keeps for itself: read, never listed as pages. */
-export const SIDEBAR = "_Sidebar";
-export const FOOTER = "_Footer";
-export const HOME = "Home";
 
 const seg = (name: string) => encodeURIComponent(name === "" ? HOME : name);
 /** The URL of a page: `/owner/x/wiki/Product-Status`; Home is the wiki's own root. */
@@ -88,83 +99,6 @@ export function routeOf(param: string | undefined): WikiRoute | null {
   if (parts.length === 3 && second === "_compare" && third !== undefined)
     return { name, view: "compare", arg: third };
   return null;
-}
-
-/** The page a file is (its name), or undefined for a file that isn't a page (an image, `_Sidebar.md`). */
-export function nameOfFile(path: string): string | undefined {
-  if (!/\.md$/i.test(path)) return undefined;
-  const name = (path.split("/").at(-1) ?? path).replace(/\.md$/i, "");
-  return name === "" || name.startsWith("_") ? undefined : name;
-}
-/** A page's title as people read it: its name, with GitHub's hyphens read as spaces. */
-export const titleOf = (name: string): string => name.replace(/-/g, " ");
-/** The name a title or a link's target is written as: spaces become hyphens, a folder and `.md` drop. */
-export const nameOfTitle = (title: string): string =>
-  (title.trim().split("/").at(-1) ?? "")
-    .replace(/\.md$/i, "")
-    .trim()
-    .replace(/\s+/g, "-");
-
-/**
- * The wiki's pages by name, each to its file: one walk of the file list the page already read.
- * A name is unique across folders (#395); where two files share one anyway, the one nearer the
- * root wins, then the first by path, so the answer doesn't change from read to read.
- */
-export class WikiIndex {
-  readonly files: ReadonlyMap<string, string>;
-  /** `_Sidebar.md` and `_Footer.md`, wherever they are (the root's first). */
-  readonly own: ReadonlyMap<string, string>;
-  private readonly folded: ReadonlyMap<string, string>;
-  constructor(paths: readonly string[]) {
-    const files = new Map<string, string>();
-    const own = new Map<string, string>();
-    const depth = (p: string) => p.split("/").length;
-    const order = [...paths].sort((a, b) =>
-      depth(a) !== depth(b) ? depth(a) - depth(b) : a.localeCompare(b),
-    );
-    for (const p of order) {
-      const base = (p.split("/").at(-1) ?? p).replace(/\.md$/i, "");
-      if (!/\.md$/i.test(p)) continue;
-      if (base === SIDEBAR || base === FOOTER) {
-        if (!own.has(base)) own.set(base, p);
-        continue;
-      }
-      const name = nameOfFile(p);
-      if (name !== undefined && !files.has(name)) files.set(name, p);
-    }
-    const folded = new Map<string, string>();
-    for (const n of files.keys()) {
-      const k = fold(n);
-      if (!folded.has(k)) folded.set(k, n);
-    }
-    this.files = files;
-    this.own = own;
-    this.folded = folded;
-  }
-  /** Every page's name. */
-  get names(): string[] {
-    return [...this.files.keys()];
-  }
-  /** The page a name or title means: exactly, else as GitHub reads it (spaces as hyphens, any case). */
-  find(target: string): string | undefined {
-    const want = nameOfTitle(target);
-    if (this.files.has(want)) return want;
-    return this.folded.get(fold(want));
-  }
-  /** The file holding a page; a page not written yet would be `<Name>.md` at the root. */
-  fileOf(name: string): string {
-    return this.files.get(name) ?? `${name}.md`;
-  }
-}
-const fold = (name: string) => name.toLowerCase();
-
-/** Where `[[target]]` goes: the page it names, by name as GitHub resolves it, or one not written yet. */
-export type Resolved = { name: string } | { missing: string };
-export function resolveLink(target: string, index: WikiIndex): Resolved {
-  const want = nameOfTitle(target);
-  if (want === "" || want === HOME) return { name: HOME };
-  const found = index.find(want);
-  return found !== undefined ? { name: found } : { missing: want };
 }
 
 const escape = (s: string) =>
