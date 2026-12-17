@@ -10,8 +10,10 @@
 //   BACKUP_HOST     the instance's name in the bucket (`githost.ai`)
 //   BACKUP_SHA      the githost commit deployed, which a restore deploys first
 //   BACKUP_DIR      the scratch folder (default /backup)
-//   BACKUP_R2_*     the bucket's endpoint, name and a token for it alone (backup-upload.ts's
-//                   targetFromEnv): it can write the backups and nothing of githost
+//   BACKUP_BUCKET_URL  where the bucket is: `http://githost.internal/bucket`, BackupEgress again, which
+//                   holds the engine's binding to it, so it holds no bucket credential either
+//                   (backup-upload.ts's bindingTarget). Without it, BACKUP_R2_* name an S3 bucket
+//                   and a token for it alone (targetFromEnv), as `pnpm backup upload` takes them
 //   BACKUP_MIN_FREE_BYTES  free disk below which the run stops (default 1 GiB)
 //
 // The known limit: the whole instance is exported to the Container's disk before any of it is
