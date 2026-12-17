@@ -104,7 +104,7 @@ const release = async (boot: string) =>
  */
 async function remoteControl(
   on: boolean,
-  by: number = ACCOUNTS.admin,
+  by: number = ACCOUNTS.person,
 ): Promise<void> {
   await runInDurableObject(stubOf("agent"), (_i, state) => {
     SessionSql.setRemoteControl(
@@ -287,7 +287,7 @@ describe("the owner's Claude sign-in", () => {
 
   it("isn't given under a Remote Control anyone but the login's person turned on", async () => {
     await world();
-    await remoteControl(true, ACCOUNTS.person);
+    await remoteControl(true, ACCOUNTS.admin);
     expect(await ask(BOOT_1)).toEqual({ kind: "refused" });
     // Refused before it's seeded: nothing kept, nobody holding.
     expect(await row()).toBeUndefined();
