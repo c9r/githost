@@ -1,0 +1,92 @@
+---
+/**
+ * "What starts agents here", for a repository's Agents tab (githost#114, program #393 journeys 7 and
+ * 9): one quiet line per rule that starts agents with nobody at the keyboard, saying what starts
+ * whom, and what the agents it started have spent, so a person can see which rule is costly and
+ * decide whether to keep it. A rule is a register.ts hook with `start`; a rule since removed from
+ * register.ts keeps its line while its spend is on record, and assignment gets one once its starts
+ * are recorded with their cause.
+ *
+ * Money is counted only for agents whose budget the viewer may read, as "Spent on this" counts it
+ * (lib/repo/rules-here.ts), and a line says "of what you can see" when any was left out. A refused
+ * start isn't here: it goes to Ready for you (design-head).
+ *
+ * Subrequests, at most 4: the registration (1), the rule spend (1), one ask per owner (2). The tab
+ * that mounts it counts them inside its own ceiling.
+ */
+import Time from "../Time.astro";
+import { agentPath } from "../../lib/format";
+import type { FoundRepo } from "../../lib/repo/page";
+import { rulesHere } from "../../lib/repo/rules-here";
+import type { RuleLine } from "../../lib/repo/rules-shown";
+import { dollars } from "../../lib/standing/spent";
+
+interface Props {
+  found: FoundRepo;
+}
+const { found } = Astro.props;
+// Money differs by viewer: never shared from a cache.
+Astro.response.headers.set("cache-control", "private, no-store");
+
+const lines = await rulesHere(Astro.locals.services, found.repoId);
+const EVERY: Readonly<Record<string, string>> = { hour: "every hour", day: "every day", week: "every Monday" };
+
+/** What sets it off, in a person's words. */
+const whenOf = (l: RuleLine): string => {
+  const h = l.registered;
+  if (h === null) return l.kind === "assignment" ? "when an issue is assigned to an agent" : "no longer in register.ts";
+  if (h.schedule !== null) return EVERY[h.schedule.every] ?? `every ${h.schedule.every}`;
+  return `on ${h.event}`;
+};
+
+/** What it spent, as the viewer may see it. */
+const spentOf = (l: RuleLine): string => {
+  const x = l.spent;
+  if (x.agents === 0) return x.withheld ? "nothing you can see spent" : "nothing spent yet";
+  const who = x.agents === 1 ? "1 agent, who" : `${x.agents} agents, who`;
+  return `started ${who} spent ${dollars(x.microUsd)}${x.withheld ? ", of what you can see" : ""}`;
+};
+---
+<section class="rh-sec" aria-labelledby="rules-here-h">
+  <h2 id="rules-here-h">What starts agents here</h2>
+  {lines.length === 0 ? (
+    <p class="rh-lede">Nothing here starts agents by itself. A hook in <code>.githost/register.ts</code> with <code>start</code> would.</p>
+  ) : (
+    <ul class="rh-list">
+      {lines.map((l) => { const h = l.registered; return (
+        <li class="rh-row">
+          <span class="rh-what">
+            <span class="rh-name">{l.kind === "assignment" ? "Assignment" : <code>{l.label}</code>}</span>
+            <span class="rh-muted">
+              {" · "}{whenOf(l)}
+              {h?.schedule?.next != null && <>, next <Time at={h.schedule.next} /></>}
+              {h !== null && (
+                "agent" in h.starts
+                  ? <> · starts <a href={agentPath(h.starts.agent)}>{h.starts.agent}</a></>
+                  : "assignee" in h.starts
+                    ? <> · starts its assignee, among {h.starts.assignee.join(", ")}</>
+                    : <> · starts its requested reviewer, among {h.starts.reviewer.join(", ")}</>
+              )}
+            </span>
+          </span>
+          <span class="rh-spent">
+            {spentOf(l)}
+            {l.spent.lastAt !== null && <span class="rh-muted">, last <Time at={l.spent.lastAt} /></span>}
+          </span>
+        </li>
+      ); })}
+    </ul>
+  )}
+</section>
+<style>
+  .rh-sec { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+  .rh-sec > h2 { margin: 0; font-size: var(--text-lg); letter-spacing: var(--tracking-tight); padding-inline: var(--head-inset); }
+  .rh-lede { margin: 0; padding-inline: var(--head-inset); color: var(--fg-muted); text-wrap: pretty; }
+  .rh-list { list-style: none; margin: 0; padding: 0 var(--head-inset); display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+  /* What on the left, what it spent at the right edge, so a column of amounts reads down. */
+  .rh-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); flex-wrap: wrap; min-width: 0; }
+  .rh-what { min-width: 0; overflow-wrap: anywhere; }
+  .rh-name { font-weight: var(--fw-medium); }
+  .rh-spent { font-variant-numeric: tabular-nums; text-align: end; }
+  .rh-muted { color: var(--fg-muted); }
+</style>

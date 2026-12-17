@@ -579,7 +579,12 @@ async function routeIssues(
     }
     case "POST /issues/:number(\\d+)/cross-references": {
       const source = Parse.parseCrossReference(await readBody(request));
-      if (!IssuesXref.received(access.context, number(), source, now))
+      if (
+        !IssuesXref.received(access.context, number(), source, now, {
+          actor: source.by ?? null,
+          act: null,
+        })
+      )
         throw new HttpError({
           status: 404,
           type: "not-found",

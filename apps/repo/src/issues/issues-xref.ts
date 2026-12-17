@@ -317,6 +317,8 @@ async function outStep(
             context.entity.visibility === "public"
               ? { title: message.source.title, sentence: r.sentence }
               : undefined,
+          // Its writer, where its words go (CrossRefsPort.Source.by).
+          ...(context.entity.visibility === "public" ? { by: message.by } : {}),
         },
       };
       QueueSql.enqueue(context.sql, send, {
@@ -356,7 +358,8 @@ async function sendStep(
 /**
  * Record that `source` mentions issue or pull request `number`, once per source: at a write here,
  * or from another repository (`POST /issues/:n/cross-references`, S(repo, cross-reference), `by`
- * null). An issue naming itself records nothing. False: no such issue here.
+ * the source's writer when it's public, else null). An issue naming itself records nothing. False:
+ * no such issue here.
  */
 function received(
   context: Repo.Context,
@@ -410,7 +413,9 @@ function received(
           },
         },
         now,
-        by === null ? "stranger" : "writer",
+        // One from another repository is a stranger's to this one's hooks and workflows, whoever wrote
+        // it (its writer is the actor only so notify leaves them out).
+        { act: by.act ?? Acts.NOBODY },
       );
       IssuesSql.insertEvent(
         context.sql,

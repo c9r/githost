@@ -19,6 +19,14 @@ interface CrossRefSource {
    * target records only that it was named, which its readers see (issues-xref.ts).
    */
   readonly said: CrossRefSaid | undefined;
+  /**
+   * Who wrote it, sent beside a public source's words only: the target records it as the event's
+   * actor, so notify leaves the writer out (their own reference never reaches them as news) and the
+   * timeline names them. A private source's writer stays in it, as its words do.
+   */
+  readonly by?:
+    | { readonly accountId: number; readonly ownerId: number | null }
+    | undefined;
 }
 
 interface CrossRefsPort {
