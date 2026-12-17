@@ -48,10 +48,12 @@ function look(a: TeamAgent): { mark: Mark; word: string | null; alarm: boolean }
     case "stopping": return { mark: "idle", word: "stopping", alarm: false };
     case "none": return { mark: s.why !== null ? "stopped" : "idle", word: s.why !== null ? "stopped" : "not running", alarm: s.why !== null };
     case "exhausted": return { mark: "stopped", word: "budget spent", alarm: true };
-    case "unheard": return { mark: "stopped", word: "unheard", alarm: true };
+    case "unheard": return { mark: "stopped", word: "hasn't heard you", alarm: true };
     case "stopped": return { mark: "stopped", word: (s.label ?? "stopped").toLowerCase(), alarm: true };
   }
 }
+/** Why it went wrong, where the state word doesn't already say it: the row says it once. */
+const why = (a: TeamAgent): string | null => (a.standing.state === "exhausted" || a.standing.state === "unheard" ? null : a.standing.why);
 const live = (a: TeamAgent) => a.standing.state === "running" || a.standing.state === "starting";
 /** Spend at nine tenths of its budget or past it, or a spent budget, reads hot. */
 const hot = (a: TeamAgent) => a.standing.state === "exhausted" || (a.spent !== null && a.budget !== null && a.budget > 0 && a.spent >= a.budget * 0.9);
@@ -76,9 +78,9 @@ const underHref = (login: string) => `/agents/tree?${new URLSearchParams({ under
             {a.spent !== null && <span class:list={{ "at-hot": hot(a) }}><span class="sr-only">spent </span>{usdDown(a.spent)}</span>}
           </p>
           <p class="at-on">
-            {a.standing.why !== null ? (
+            {why(a) !== null ? (
               <>
-                <span class="at-why">{capital(a.standing.why)}</span>
+                <span class="at-why">{capital(why(a)!)}</span>
                 {a.said !== null && <> · last: {a.said.text}</>}
               </>
             ) : a.said !== null ? (
