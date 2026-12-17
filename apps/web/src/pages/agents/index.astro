@@ -50,7 +50,7 @@ const landedBy = new Map<number, number>();
 for (const l of team.landed) landedBy.set(l.agent.id, (landedBy.get(l.agent.id) ?? 0) + 1);
 
 const ref = (i: Item) => `${i.repo}#${i.number}`;
-const NEED_WORDS = { review: "requested your review on", merge: "has this ready to merge:", decision: "asked you about", mention: "mentioned you on" } as const;
+const NEED_WORDS = { review: "requested your review on", merge: "has this ready to merge:", decision: "asked a question on", mention: "mentioned you on" } as const;
 /** Each button says what pressing it does: Review opens the changes; the rest open the item. */
 const needAct = (kind: keyof typeof NEED_WORDS, i: Item) => (kind === "review" ? "Review" : kind === "decision" ? "Reply" : `Open #${String(i.number)}`);
 /** What going wrong asks of a person, where they can act: fund a spent budget, read its transcript, open the pull request. */
@@ -108,10 +108,10 @@ const noTeam = team.agents.length === 0 && !team.refused;
                     <span class:list={["tm-ico", `tm-ico-${n.kind}`]} aria-hidden="true"><Icon name={NEED_ICON[n.kind]} size={16} /></span>
                     <div class="tm-body">
                       <p class="tm-what"><a class="tm-agent" href={accountPath(n.agent.login, "agent")}>{name(n.agent)}</a> {NEED_WORDS[n.kind]} <a class="tm-title" href={n.item.href}>{n.item.title}</a> <span class="tm-ref">{ref(n.item)}</span></p>
-                      {n.question !== null && <blockquote class="tm-quote">{n.question}</blockquote>}
+                      {n.question !== null && n.kind === "decision" && <blockquote class="tm-quote">{n.question}</blockquote>}
                       <p class="tm-meta">
                         {n.item.additions !== null && n.item.deletions !== null && <span><span class="tm-add">+{n.item.additions.toLocaleString("en-US")}</span> <span class="tm-del">−{n.item.deletions.toLocaleString("en-US")}</span>{n.item.files !== null && <> in {plural(n.item.files, "file")}</>}</span>}
-                        {n.since > 0 && <span>updated <Time at={n.since} /></span>}
+                        {n.since > 0 && <span>updated <Time at={n.since} format="words" /></span>}
                       </p>
                     </div>
                     <a class="tm-act" href={n.item.href}>{needAct(n.kind, n.item)}{n.kind !== "mention" && n.kind !== "merge" && <span class="sr-only">: {n.item.title}</span>}</a>
@@ -134,7 +134,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
                       <p class="tm-meta">
                         {w.checks.length > 0 && <span class="tm-fail"><Icon name="x" size={12} /> {w.checks.join(", ")}</span>}
                         {w.agent.spent !== null && w.item === null && <span>{usdDown(w.agent.spent)} spent{w.agent.budget !== null && <> of {usdDown(w.agent.budget)}</>}</span>}
-                        {w.since !== null && <span><Time at={w.since} /></span>}
+                        {w.since !== null && <span><Time at={w.since} format="words" /></span>}
                       </p>
                     </div>
                     <a class="tm-act" href={wrongAct(w).href}>{wrongAct(w).text}</a>
@@ -155,7 +155,7 @@ const noTeam = team.agents.length === 0 && !team.refused;
                       <p class="tm-what"><a class="tm-agent" href={accountPath(l.agent.login, "agent")}>{name(l.agent)}</a> merged <a class="tm-title" href={l.item.href}>{l.item.title}</a> <span class="tm-ref">{ref(l.item)}</span></p>
                       <p class="tm-meta">
                         {l.item.additions !== null && l.item.deletions !== null && <span><span class="tm-add">+{l.item.additions.toLocaleString("en-US")}</span> <span class="tm-del">−{l.item.deletions.toLocaleString("en-US")}</span>{l.item.files !== null && <> in {plural(l.item.files, "file")}</>}</span>}
-                        <span><Time at={l.at} /></span>
+                        <span><Time at={l.at} format="words" /></span>
                       </p>
                     </div>
                   </li>

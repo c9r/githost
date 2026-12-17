@@ -62,7 +62,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
           </p>
         </div>
         {below.length > 0 && <Astro.self nodes={below} owner={owner} landed={landed} most={most} full={full} />}
-        {below.length === 0 && a.started > 0 && <p class="tt-more"><a href={`/agents/tree?${new URLSearchParams({ under: a.login }).toString()}`}>{plural(a.started, "agent")} it started</a></p>}
+        {below.length === 0 && a.started > 0 && <p class="tt-more"><a href={`/agents/tree?${new URLSearchParams({ under: a.login }).toString()}`}>Show the {plural(a.started, "agent")} {agentShown(a.login, owner)} started</a></p>}
       </li>
     );
   })}

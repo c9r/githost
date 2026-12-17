@@ -788,7 +788,7 @@ void describe("server rendering", () => {
     // Those it started that the page doesn't hold lead to the part of the tree below it.
     assert.match(
       page,
-      /href="\/agents\/tree\?under=ada%2F[^"]+"[^>]*>\d+ agents? it started</,
+      /href="\/agents\/tree\?under=ada%2F[^"]+"[^>]*>Show the \d+ agents? [^<]+ started</,
     );
     const below = await fetch(`${base}/agents/tree?under=ada%2Fledger-bot`, {
       headers,
