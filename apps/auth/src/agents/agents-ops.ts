@@ -341,23 +341,23 @@ async function requireStartsAgents(
  * 403 unless what `next` adds to `held` lies within each person's choice that binds this write (#105):
  * the agent's own, and its writer's when an agent writes, since what an agent makes or widens is held
  * to the choice made for it. Narrowing is always free; so is keeping what's held. Only a person who
- * manages the agent's grant writes past a choice, and that write is a choice of its own.
+ * manages the agent's grant writes past a choice, and that write is a choice of its own. `held`
+ * undefined: a new agent, which holds nothing yet.
  */
 function requireWithinChosen(
-  held: Agents.Grant | null,
+  held: Agents.Grant | null | undefined,
   next: Agents.Grant | null,
   binding: readonly (Agents.Chosen | null | undefined)[],
 ): void {
-  if (isWithinGrant(held, next)) return;
+  if (held !== undefined && isWithinGrant(held, next)) return;
   for (const chosen of binding) {
     if (chosen === null || chosen === undefined) continue;
-    const kept = held === null ? [] : excessOf(chosen.grant, held);
+    const kept =
+      held === null || held === undefined ? [] : excessOf(chosen.grant, held);
     const beyond =
       next === null
         ? ["every repository"]
-        : excessOf(chosen.grant, next).filter(
-            (e) => held === null || !kept.includes(e),
-          );
+        : excessOf(chosen.grant, next).filter((e) => !kept.includes(e));
     if (beyond.length > 0)
       throw new HttpError({
         status: 403,
@@ -586,8 +586,8 @@ function requireWithinToken(
 /**
  * PUT /grant from S(api, admin) (a site administrator, whom api asked auth about): a restored
  * agent's grant, set once (main's PUT /api/admin/accounts/:name/grant). Only while it has the
- * restore's empty grant (409 once set: after that it's its owner's); and within its creator's when
- * its creator is an agent (that agent's Account, 1), as any child's grant is.
+ * restore's empty grant (409 once set: after that it's its owner's). Grants don't nest (#105), so
+ * its creator's doesn't bound it.
  */
 async function setRestoredGrant(
   access: Account.ContextAccess,

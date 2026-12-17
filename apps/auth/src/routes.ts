@@ -483,7 +483,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 1,
     summary:
-      "At an agent whose creator's grant narrowed (auth `tree`, for that creator): its own grant becomes what lies within it, at the next version, delivered to its home Tenant (1), and the agents it made hear it from its queue. 403 from anyone but its creator. Told again, or told an older version than it has heard, it changes nothing.",
+      "{chosen: {by, at, grant}, version}: at an agent whose creator's grant a person chose (#105; auth `tree`, for that creator): its own grant becomes what lies within the choice, which it holds as its own, at the next version, delivered to its home Tenant (1), and the agents it made hear it from its queue. 403 from anyone but its creator. Told again, or told an older version than it has heard, it changes nothing.",
   },
   {
     aspect: "tree",
@@ -492,7 +492,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 6,
     summary:
-      "At an agent making another, before the child's Account exists: in one transaction, the maker is live, the child's grant lies within its own, the chain has room, the budget comes out of its headroom, and the child is recorded. Answers the child's chain and the grant version it was checked against. 403 for a maker that may make none, 422 naming what's too wide, too deep or too much. Repeated for the same child, it allots nothing more.",
+      "At an agent making another, before the child's Account exists: in one transaction, the maker is live with agents: write, the child's grant (null: the maker's own) lies within any choice a person made for the maker, which the child holds too, the chain has room, and the child is recorded. Then a budget asked for the child is written out of the one the maker spends from (POST /budget/give there, 1, and 1 for each it's passed on to). Answers the child's chain, the grant version it was checked against, its grant, the choice it holds and whose budget the maker spends from. 403 for a maker that may make none, 422 naming what's too wide, too deep or too much. Repeated for the same child, it gives nothing more; with another budget, 422.",
   },
   {
     aspect: "tree",
@@ -547,16 +547,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 3,
     summary:
-      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a deputy, an organization's agent that may set it (DeputyOps, 2); a site administrator (their Account, 1), or api's S(api, instance-export) acting for one (the scheduled backup's read; that id's Account, 1). Or auth bounding a child's grant by its creator's (`grant`).",
+      "The agent's grant and its version: the agent itself or its person owner; an owner of its organization, on a full credential or their token with agents: write for it (its Tenant, 1); its chain (the same, 1); a deputy, an agent of its owner that may set it (DeputyOps, 2); a site administrator (their Account, 1), or api's S(api, instance-export) acting for one (the scheduled backup's read; that id's Account, 1). Or auth reading a setter's or deputy's grant and the choice it holds (`grant`). With `chosen`: the grant a person chose for it (#105), or null.",
   },
   {
     aspect: "agents",
     method: "PUT",
     path: "/grant",
     accepts: [principal, service(["mcp"], "agents"), service(["api"], "admin")],
-    subrequests: 4,
+    subrequests: 3,
     summary:
-      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside. Or an agent above it in its chain (its Account, 1, unless it's the creator), or one of its organization's agents with agents: write (DeputyOps: its Tenant and Account, 2), on its full credential or a session's: narrowing freely, and widening only within what its own grant covers (403). Never the agent itself, a person's session token or a connector. Within its creator's when that's an agent (its GET /grant, 1), and recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
+      "Set the agent's grant, wider or narrower, on the version read (409 once it has changed): its person owner, or an owner of its organization (its Tenant, 1), on a full credential or their token with agents: write for it, which the old grant and the new both fit inside; a person's grant is their choice (#105), recorded with it, which holds against every agent's write after it and reaches the agents it made (tree/narrow). Or an agent above it in its chain (its Account, 1), or another agent of its owner with agents: write (DeputyOps: its Tenant and Account, 2), on its full credential or a session's: grants don't nest, so it narrows or widens past its own, adding only what lies within the choice a person made for this agent and for itself, if any (403 `chosen`). Never the agent itself, a person's session token or a connector. Recorded under the caller's token (their Account, 1). Or S(api, admin), a site administrator's restore: set once while it has the restore's empty grant (409 after). The new version reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "agents",

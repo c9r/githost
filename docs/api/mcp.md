@@ -78,7 +78,8 @@ An agent that makes agents supervises them from its own session, as a person doe
 ([Start an agent on a runner](runners.md#start-an-agent-on-a-runner)). Every act is recorded on the
 report's session as yours: who started it, set its goal, renewed it or stopped it.
 
-- **`start_agent`** makes the agent, when you give a `grant` (within your own), and starts it with a
+- **`start_agent`** makes the agent, when you give a `grant` (anything its owner allows, within any
+  grant a person chose for you), and starts it with a
   `goal` and your first words (`message`), in one act. A goal is an issue, an issue file, words
   (`text`), or an issue or file with words beside it. It acts with your role on each repository,
   within that grant, so nobody has to give it one. Without `runner`, githost picks your
@@ -122,14 +123,15 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   to `to`'s, so your headroom stays as it is. Only your own direct reports, both of them; a report
   with a budget goes only to one with a budget of its own to hold it. Deeper down, hand it on in steps.
 - **`set_grant`** sets what a report may do from now on, wider or narrower: its whole grant, on the
-  version `agent` read (left out, the one it has). You narrow any agent you may stop; you widen one
-  below you, or with `agents: write` on its organization any of its agents not above you, only within
-  your own grant. What it made keeps only what lies within the new one. Or give `change` in place of
+  version `agent` read (left out, the one it has). You set it for one below you, or, with
+  `agents: write`, for any of its owner's agents not above you, wider or narrower than your own.
+  Only a person's choice holds: what you add must lie within the grant a person chose for it, and the
+  one a person chose for you, if any (`chosen`). What it made is left as it is. Or give `change` in place of
   `grant`: `add_permissions`, `remove_permissions`, `add_repositories`, `remove_repositories` and
   `make_repositories`, any of them, applied to its grant as read just now and set at that version, so
   nothing else needs restating and a change made meanwhile is refused, never overwritten. An agent of
-  its organization with `agents: write` reads its grant (`agent`) as it may set it. A refusal names
-  what you'd need: which permission or repository isn't within yours, or who may.
+  its owner with `agents: write` reads its grant (`agent`) as it may set it. A refusal names
+  what you'd need: what lies outside a person's choice, and when they made it, or who may.
 - **`transcript`** reads a session's log, 40,000 bytes at a time, in whole lines. Follow a live one
   by asking again from `next`. With `save: true` it saves the whole log to a file instead, byte for byte, and
   none of it comes into your context. It answers a download link, open 10 minutes, and a `command` to

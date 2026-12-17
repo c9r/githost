@@ -97,7 +97,7 @@ const AGENT = {
 const GRANT = {
   type: "object",
   description:
-    'Make it first, with this grant, within your own: `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "budget_usd"?, "make_repositories"?}`. `budget_usd` is what it may spend, out of your own headroom; when you have a budget, it needs one. Leave `grant` out to start an agent that exists.',
+    'Make it first, with this grant, anything its owner allows (grants don't nest; only a grant a person chose for you bounds it): `{"permissions": {"contents": "write", …}, "repositories": ["owner/name", …] | "all", "refs"?, "paths"?, "expires_at"?, "budget_usd"?, "make_repositories"?}`. `budget_usd` is what it may spend, out of your own headroom; when you have a budget, it needs one. Leave `grant` out to start an agent that exists.',
   properties: {
     permissions: {
       type: "object",
@@ -890,7 +890,7 @@ const startAgent: Tool = {
   name: "start_agent",
   title: "Start an agent",
   description:
-    "Start an agent on a runner with a goal and your first words to it: a recorded act (started by you, with this goal, on this runner). With `grant`, it makes the agent first, as yours (you're its creator, and it's in your chain): it can do at most what the grant says, and no more than you can. Without `grant`, it starts a report you have. Without `runner`, githost picks your person's runner: an online one with room, else the one seen last, where the start waits. A stopped report resumes its last conversation, with its memory, on the runner that holds its folder; `fresh: true` starts it fresh instead, from its record.",
+    "Start an agent on a runner with a goal and your first words to it: a recorded act (started by you, with this goal, on this runner). With `grant`, it makes the agent first, as yours (you're its creator, and it's in your chain): it can do at most what the grant says, and its owner allows. Without `grant`, it starts a report you have. Without `runner`, githost picks your person's runner: an online one with room, else the one seen last, where the start waits. A stopped report resumes its last conversation, with its memory, on the runner that holds its folder; `fresh: true` starts it fresh instead, from its record.",
   inputSchema: object(
     {
       agent: {
@@ -1404,7 +1404,7 @@ const setGrant: Tool = {
   name: "set_grant",
   title: "Set an agent's grant",
   description:
-    "Set what an agent may do, wider or narrower: the whole grant it has from now on (`grant`), or a change to the one it has (`change`: add or remove permissions and repositories, or `make_repositories`), applied to it as you read it now, so nothing else in it needs saying again. You may narrow any agent you can stop; you widen one below you, or with `agents: write` on its organization any of its agents not above you, only within your own grant. What it made keeps only what lies within its new grant. Give `version` from `agent` to be sure nobody changed it since you looked; left out, it's the one it has now.",
+    "Set what an agent may do, wider or narrower: the whole grant it has from now on (`grant`), or a change to the one it has (`change`: add or remove permissions and repositories, or `make_repositories`), applied to it as you read it now, so nothing else in it needs saying again. You may set one below you, or with `agents: write` any of its owner's agents not above you, narrower or wider than your own: grants don't nest. Only a person's choice holds: what you add must lie within the grant a person chose for it, and the one a person chose for you, if any. A grant a person sets is their choice, and what the agent made keeps within it; one an agent sets leaves what it made as it is. Give `version` from `agent` to be sure nobody changed it since you looked; left out, it's the one it has now.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1501,7 +1501,7 @@ const setGrant: Tool = {
             report.login +
             "'s grant (version " +
             String(view.version) +
-            "). What it made keeps only what lies within it.",
+            ").",
     );
   },
 };
@@ -1594,7 +1594,7 @@ async function changeGrant(
           report.login +
           "'s grant (version " +
           String(view.version) +
-          "). What it made keeps only what lies within it.",
+          ").",
   );
 }
 

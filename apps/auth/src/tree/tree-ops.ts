@@ -987,7 +987,7 @@ async function startMaking(
     AgentsOps.requireAgentsWrite(entity.login, own, now);
     const chosen = AgentsSql.selectChosen(sql, entity.accountId) ?? null;
     const grant = body.grant ?? held.grant;
-    AgentsOps.requireWithinChosen(null, grant, [chosen]);
+    AgentsOps.requireWithinChosen(undefined, grant, [chosen]);
     const chain = [entity.accountId, ...tree.chain];
     if (chain.length > MAX_CLAIMS_CHAIN)
       throw invalid(

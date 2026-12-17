@@ -299,14 +299,15 @@ function chainLinkRank(
   options: RankOptions,
 ): RankSql {
   const id = accounts[i] ?? 0;
-  const link = linkRank(accounts, i, options);
   const below = accounts.slice(0, i).filter(isAgentId);
-  if (!isAgentId(id) || below.length === 0) return link;
+  if (!isAgentId(id) || below.length === 0)
+    return linkRank(accounts, i, options);
+  // An agent above whose grant is its role here (GRANTED_HERE) caps nothing: grants don't nest
+  // (#105), so the agent's own grant and the person at the root decide, and a person's choice
+  // reaches the agents below as their own grants (auth's tree narrow).
+  const other = otherLinkRank(accounts, i, options);
   return {
     sql:
-      // An agent above whose grant is its role here (GRANTED_HERE) caps nothing: grants don't nest
-      // (#105), so the agent's own grant and the person at the root decide, and a person's choice
-      // reaches the agents below as their own grants (auth's tree narrow).
       "(CASE WHEN " +
       GRANTED_HERE +
       " THEN " +
@@ -316,9 +317,9 @@ function chainLinkRank(
       " AND m.agent_id IN (SELECT value FROM json_each(?))) THEN " +
       String(NO_LIMIT) +
       " ELSE " +
-      link.sql +
+      other.sql +
       " END)",
-    args: [id, JSON.stringify(below), ...link.args],
+    args: [id, JSON.stringify(below), ...other.args],
   };
 }
 
