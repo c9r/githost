@@ -432,6 +432,24 @@ function refsMoved(context: Repo.Context, now: number): void {
       dropped = true;
     }
   }
+  // A rest being built that a ref moved away from since its roots were read: it may hold what no
+  // ref reaches now, and a whole cover's flight is followed as it's written, so no clone may join
+  // it after the move (rev-auth). Failed now rather than at its swap; clones already following it
+  // started before the move, as any clone in progress did.
+  const building = CoverSql.selectCoverBuilding(sql, "rest");
+  if (building !== undefined) {
+    const moved = RefsSql.movedAwaySince(sql, building.logSeq, CLONE_PREFIXES);
+    if (moved !== undefined) {
+      fail(
+        sql,
+        building,
+        `a ref moved away while it was built: ${moved.ref} ${moved.how}`,
+        now,
+      );
+      queueMicrotask(() => wake(building.jobId));
+      dropped = true;
+    }
+  }
   if (dropped) askIn(context, now);
 }
 
