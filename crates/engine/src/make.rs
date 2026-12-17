@@ -13,7 +13,9 @@
 //! `unreadable`: listed packs a reader mayn't be given (the Repo DO's marked ones). What a request
 //! names by id that only they hold is answered as not stored, so naming an id tells nobody whether
 //! such a pack holds it; and what it sends that only they hold is stored again, never left to them.
-//! `fence` in the code below: the view over every other listed pack.
+//! `fence` in the code below: the view over every other listed pack. `lent`: in a fork, packs borrowed
+//! from a repository its writer can't read, fenced out too, but for what the fork's own last scan
+//! found reachable (`reach`, readable.rs): its own history, which a parent it can't read also holds.
 //!
 //! `strangers` (and `oid` in `reach`) are ids the caller isn't known to reach. A repository's packs
 //! can hold commits that are none of its own: a fork lists its parent's packs, and a rewrite hasn't
@@ -31,6 +33,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::api::{self, Out};
+use super::readable::Judge;
 use super::{Cfg, Res};
 
 const SHA1: gix::hash::Kind = gix::hash::Kind::Sha1;
@@ -113,21 +116,26 @@ fn kind_of(g: &gix::Repository, id: ObjectId) -> Res<Option<Kind>> {
     Ok(g.try_find_header(id)?.map(|h| h.kind()))
 }
 
-/// What may be read here: everything `g` holds, or with a `fence`, what it holds too.
+/// What may be read here: everything `g` holds, or with a `fence`, what it holds too, and of what
+/// only `lent` packs add (`wider`: the view with them), what the fork's last scan reached (`reach`).
 #[derive(Clone, Copy)]
 struct Here<'a> {
     g: &'a gix::Repository,
     fence: Option<&'a gix::Repository>,
+    lent: Option<(&'a gix::Repository, &'a Judge)>,
 }
 
 impl Here<'_> {
     fn has(self, id: ObjectId) -> bool {
-        self.fence.unwrap_or(self.g).has_object(id)
+        match self.fence {
+            None => self.g.has_object(id),
+            Some(f) => f.has_object(id) || self.lent.is_some_and(|(wider, reach)| wider.has_object(id) && reach.holds(&id)),
+        }
     }
 
     /// The kind of an object named by id; None for one not stored, or held only where no reader may look.
     fn kind_of(self, id: ObjectId) -> Res<Option<Kind>> {
-        if self.fence.is_some_and(|f| !f.has_object(id)) {
+        if self.fence.is_some() && !self.has(id) {
             return Ok(None);
         }
         kind_of(self.g, id)
@@ -261,8 +269,8 @@ fn unreached(g: &gix::Repository, ids: &[ObjectId], tips: &[ObjectId]) -> Option
 }
 
 /// `{key, object, tips?, strangers?, api}`: see the module's head.
-pub(crate) fn make(cfg: &Cfg, repo: &str, g: &gix::Repository, fence: Option<&gix::Repository>, o: &Value) -> Res<Out> {
-    match made(cfg, repo, Here { g, fence }, o) {
+pub(crate) fn make(cfg: &Cfg, repo: &str, g: &gix::Repository, fence: Option<&gix::Repository>, lent: Option<(&gix::Repository, &Judge)>, o: &Value) -> Res<Out> {
+    match made(cfg, repo, Here { g, fence, lent }, o) {
         Ok(v) => Ok(Out::Json(200, v)),
         Err(Fail::Refused(why)) => Ok(Out::Json(422, json!({"error": why}))),
         Err(Fail::Broken(e)) => Err(e),
@@ -443,7 +451,7 @@ mod tests {
 
     /// Every object `g` holds may be named.
     fn all(g: &gix::Repository) -> Here<'_> {
-        Here { g, fence: None }
+        Here { g, fence: None, lent: None }
     }
 
     /// Compose it, and give git the pack: the id, after git has checked every object strictly.
@@ -592,7 +600,7 @@ mod tests {
         let inner = run(&more.0, &["mktree"], format!("100644 blob {blob}\tx\n").as_bytes());
         let commit = run(&more.0, &["commit-tree", &inner, "-m", "apart"], b"");
         let g = gix::open_opts(&more.0, gix::open::Options::isolated()).unwrap();
-        let here = Here { g: &g, fence: Some(&fenced) };
+        let here = Here { g: &g, fence: Some(&fenced), lent: None };
         let head = run(&r.0, &["rev-parse", "HEAD"], b"");
         let tree = run(&r.0, &["rev-parse", "HEAD^{tree}"], b"");
         let readme = run(&r.0, &["rev-parse", "HEAD:README.md"], b"");
@@ -628,5 +636,32 @@ mod tests {
         let inline = json!({"object": {"kind": "tree", "base": null, "entries": [{"path": "x", "mode": "100644", "content": "set apart\n"}]}});
         assert_eq!(answer(&inline), Ok(2));
         assert_eq!(compose(all(&g), &inline).map(|c| c.fresh.len()).ok(), Some(0));
+    }
+
+    #[test]
+    fn what_only_a_lent_pack_holds_is_here_only_where_the_fork_reached_it() {
+        let (r, fenced) = repo("lent");
+        // `g`: all of `r`, and two blobs only borrowed packs hold; the fork's last scan reached one.
+        let more = Repo(std::env::temp_dir().join(format!("make-{}-lent-more", std::process::id())));
+        run(&std::env::temp_dir(), &["clone", "-q", "--no-local", &r.0.to_string_lossy(), &more.0.to_string_lossy()], b"");
+        let own = run(&more.0, &["hash-object", "-w", "--stdin"], b"the fork's own\n");
+        let parents = run(&more.0, &["hash-object", "-w", "--stdin"], b"the parent's alone\n");
+        let g = gix::open_opts(&more.0, gix::open::Options::isolated()).unwrap();
+        let id = |h: &str| ObjectId::from_hex(h.as_bytes()).unwrap();
+        let judge = Judge::of_reach(&[id(&own)], &more.0.join("reach"));
+        let here = Here { g: &g, fence: Some(&fenced), lent: Some((&g, &judge)) };
+        let entry = |sha: &str| json!({"object": {"kind": "tree", "base": null, "entries": [{"path": "p", "mode": "100644", "sha": sha}]}});
+        let answer = |o: &Value| match compose(here, o) {
+            Err(Fail::Refused(why)) => Err(why),
+            Err(Fail::Broken(e)) => panic!("broken: {e}"),
+            Ok(c) => Ok(c.fresh.len()),
+        };
+        assert!(answer(&entry(&own)).is_ok());
+        let none = "1".repeat(40);
+        assert_eq!(answer(&entry(&parents)).map_err(|e| e.replace(&parents, &none)), answer(&entry(&none)));
+        assert!(answer(&entry(&parents)).is_err());
+        // Without the fork's reach, the lent packs are fenced whole.
+        let fenced_whole = Here { g: &g, fence: Some(&fenced), lent: None };
+        assert!(matches!(compose(fenced_whole, &entry(&own)), Err(Fail::Refused(_))));
     }
 }

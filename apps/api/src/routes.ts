@@ -130,6 +130,24 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "GET",
+    path: "/api/admin/backup",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The instance's scheduled backup: after the caller and auth's site-admin (1), the engine's GET /backup on S(api, backup) for them (1). 200 {running, last: {startedAt, sha, ended?: {at, ok, why}} | null, report: {at, sha, accounts, done, failed: [{what, error}], uploaded, stopped} | null}; the report names repositories.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/backup",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Start the scheduled backup now (?force=1 passes over the schedule, never over a run that's going): after the caller and auth's site-admin (1), the engine's POST /backup/run on S(api, backup) for them (1). 200 {started: true, sha} or {started: false, why}, in the cron's words; 400 for another force.",
+  },
+  {
+    aspect: "admin",
     method: "POST",
     path: "/api/admin/pitr",
     accepts: [raw],
@@ -3846,7 +3864,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "An agent with a role in the repository asks for a key it lacks: {name, where: {hosts, headers, calls?}, why}. 201 Keys.Ask; asked again, it replaces its last for that name. 409 has-it, 422 asks-full (20 waiting): directory repoByName (1), the Repo (1).",
+      "An agent with a role in the repository asks for a key it lacks: {name, where: {hosts, headers, calls?}, why}. 201 the ask, with `reached`: the logins of the people told, in Notifications, who may give it (none, when nobody on the agent's chain may); asked again, it replaces its last for that name and tells nobody again. 409 has-it, 422 asks-full (20 waiting): directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
@@ -3873,7 +3891,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Decline an ask (secrets:write). 204: directory repoByName (1), the Repo (1).",
+      "Decline an ask (secrets:write): the agent is told. 204: directory repoByName (1), the Repo (1).",
   },
   {
     aspect: "rest",
