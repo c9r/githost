@@ -11,6 +11,8 @@ import { describe, it } from "node:test";
 import { servePort } from "../port.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
+/** How long serve may take to say ready: a build from nothing here is ~30 s; CI's, a few minutes. */
+const READY_MS = 600_000;
 
 void describe("serve:system", () => {
   void it("is ready with web answering, and stops whole", async () => {
@@ -31,15 +33,34 @@ void describe("serve:system", () => {
         r(code);
       }),
     );
-    const ready = await new Promise<boolean>((resolve) => {
+    // Ready, exited, or not ready in READY_MS: then it's stopped and the test fails with what it
+    // said last, never hangs the suite (run 994 spent the job's hour here).
+    let out = "";
+    const ready = await new Promise<"ready" | "exited" | "stuck">((resolve) => {
+      const timer = setTimeout(() => {
+        resolve("stuck");
+      }, READY_MS);
       createInterface({ input: serve.stdout }).on("line", (l) => {
-        if (l.includes("ready")) resolve(true);
+        out = (out + l + "\n").slice(-4000);
+        if (l.includes("ready")) {
+          clearTimeout(timer);
+          resolve("ready");
+        }
       });
       void exited.then(() => {
-        resolve(false);
+        clearTimeout(timer);
+        resolve("exited");
       });
     });
-    ok(ready, `serve exited before ready:\n${tail}`);
+    if (ready === "stuck") {
+      serve.kill("SIGTERM");
+      await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
+      serve.kill("SIGKILL");
+    }
+    ok(
+      ready === "ready",
+      `serve ${ready === "stuck" ? `wasn't ready after ${String(READY_MS / 1000)} s` : "exited before ready"}:\n--- stdout\n${out}--- stderr\n${tail}`,
+    );
     const health = await fetch(`http://127.0.0.1:${String(port)}/healthz`);
     strictEqual(health.status, 200);
     await health.text();
