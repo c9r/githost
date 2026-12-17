@@ -3745,6 +3745,12 @@ const CASES: readonly Case[] = [
       ],
       [
         "POST",
+        "/api/v3/users/:agent/remove",
+        "/api/v3/users/mona/scout/remove",
+        { path: "program/.git" },
+      ],
+      [
+        "POST",
         "/api/v3/users/:agent/adopt",
         "/api/v3/users/acceptance/w/adopt",
         undefined,
@@ -4108,7 +4114,7 @@ describe("each route's subrequest bound", () => {
         ]),
       ),
     ).toEqual({
-      "GET /actions/jobs/:job_id/logs": 3 + 2,
+      "GET /actions/jobs/:job_id/logs": 3 + 4,
       "GET /actions/jobs/:job_id/summary": 3 + 2,
       "GET /actions/jobs/:job_id": 3 + Ci.BOUNDS.getJob,
       "GET /actions/workflows": 3 + Actions.BOUNDS.listWorkflows,
