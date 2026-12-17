@@ -74,7 +74,7 @@ pub(crate) struct Pack {
     /// Where the last get ended, in blocks, and how many it read ahead.
     last: Mutex<(u64, u64)>,
     /// Every entry's offset, sorted, once a copy needs where one ends (`end`).
-    offsets: OnceLock<Vec<u64>>,
+    offsets: OnceLock<Arc<[u64]>>,
 }
 
 impl Pack {
@@ -108,18 +108,52 @@ impl<V> Default for Kept<V> {
 
 impl<V: Clone> Kept<V> {
     fn put(&mut self, at: At, v: V, size: usize) {
-        if size > KEPT / 4 || self.map.contains_key(&at) {
+        self.put_within(at, v, size, KEPT);
+    }
+
+    /// `put`, keeping at most `most` bytes.
+    fn put_within(&mut self, at: At, v: V, size: usize, most: usize) {
+        if size > most / 4 || self.map.contains_key(&at) {
             return;
         }
         self.map.insert(at.clone(), v);
         self.order.push_back((at, size));
         self.bytes += size;
-        while self.bytes > KEPT {
+        while self.bytes > most {
             let Some((old, n)) = self.order.pop_front() else { break };
             self.map.remove(&old);
             self.bytes -= n;
         }
     }
+}
+
+/// Most bytes of packs' sorted offsets the process keeps (`sorted_offsets`): a 25th of the
+/// container's memory (about 490 MiB on standard-4's 12 GiB, 41 MiB on basic's 1 GiB), memory no
+/// permit weighs, kept small beside them (rev-eng); 64 MiB where the limit isn't known.
+fn offsets_kept() -> usize {
+    static MOST: OnceLock<usize> = OnceLock::new();
+    *MOST.get_or_init(|| match crate::flight::container().limit {
+        0 => 64 << 20,
+        l => usize::try_from(l / 25).unwrap_or(usize::MAX),
+    })
+}
+
+/// A pack's entries' offsets, sorted: where each entry ends. Kept for the process by key, as its
+/// index is (a pack's bytes never change under its key): made per request, llvm's 4M were 32 MB and
+/// a sort on every cold fetch, beside its weight (rev-eng).
+fn sorted_offsets(key: &Arc<str>, idx: &gix_pack::index::File) -> Arc<[u64]> {
+    static KEPT_OFFSETS: OnceLock<Mutex<Kept<Arc<[u64]>>>> = OnceLock::new();
+    let kept = KEPT_OFFSETS.get_or_init(Mutex::default);
+    // With the pack's checksum: a key names one pack's bytes on githost.ai, but tests (and a
+    // pack stored again under a key) needn't.
+    let sum = idx.pack_checksum();
+    let at: At = (key.clone(), u64::from_be_bytes(sum.as_bytes()[..8].try_into().unwrap_or_default()));
+    if let Some(o) = lock(kept).map.get(&at) {
+        return o.clone();
+    }
+    let o: Arc<[u64]> = idx.sorted_offsets().into();
+    lock(kept).put_within(at, o.clone(), o.len() * 8, offsets_kept());
+    o
 }
 
 /// What receives have read by range, shared by all of them: pushes at once start from the same few
@@ -390,7 +424,7 @@ impl<'a> Store<'a> {
     /// pack's checksum does.
     fn end(&self, p: usize, offset: u64) -> Res<u64> {
         let pack = &self.packs[p];
-        let all = pack.offsets.get_or_init(|| pack.idx.sorted_offsets());
+        let all = pack.offsets.get_or_init(|| sorted_offsets(&pack.key, &pack.idx));
         if let Some(next) = all.get(all.partition_point(|o| *o <= offset)) {
             return Ok(*next);
         }
