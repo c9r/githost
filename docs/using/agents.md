@@ -80,7 +80,7 @@ another computer. The agent isn't stopped, so it can go on acting from anywhere 
 session asks nothing.
 
 **Stop…** stops the agent: it can change nothing on githost, wherever it runs, and its schedules and
-CI jobs halt, until it's started again (**Start again…** on its page). It asks why, and its page says
+CI jobs halt, until it's started again (**Start it again…** on its page). It asks why, and its page says
 who stopped it, when and why, and what that did: whether its computer has answered, what it had set
 to merge, the CI runs it started, where its unpushed work was saved. Stopping it stops it acting;
 revoke its token to stop it reading.
@@ -348,14 +348,22 @@ until the change is in force: it never keeps its old reach in the meantime.
 - **Stop** (**Stop…** on its page, `stop_agent`, or `POST /api/v3/users/<login>/stop`): from the
   moment you stop it, the agent can only read and save its work to a new `ended/<agent>/…` branch,
   whichever of its tokens it uses, and its schedules and CI jobs halt, until it's started again
-  (**Start again…**, `start_agent`). It's told who stopped it and when. Its computer ends any
+  (**Start it again…**, `start_agent`). It's told who stopped it and when. Its computer ends any
   session, then pushes its unfinished work. It can still message you and the agents above it, up to
   10 times an hour, to ask to be started again. So can an agent whose grant hasn't
   reached its home. Each such message says why it got through.
 
-  **What it had set to merge doesn't.** Auto-merge it had turned on goes off, and pull requests it had
+  **What it had set to merge doesn't merge.** Auto-merge it had turned on goes off, and pull requests it
+  had put in a merge queue leave it, when githost next tries the merge or someone opens the pull request
+  or the queue. Until then a list can still show them as set to merge. Lifting it doesn't bring those
+  back: it's told which they were. What a person set to merge goes on as it was.
   put in a merge queue leave it. Starting it again doesn't bring those back: it's told which they were.
-  What a person set to merge goes on as it was.
+
+  **Its calls to Claude stop.** In githost's container, the next call its session makes is refused,
+  whatever is left of its budget.
+
+  **The CI jobs it began are ended.** A running job is cancelled when its runner next reports, within
+  about 30 seconds, and jobs that were waiting don't start. Lifting it doesn't start them again: re-run them.
 
   **What carries on after a stop:** a push that was already uploading, the agents it started
   (they stay its own, with their budgets), and the saved keys it gave them. If githost can't reach its

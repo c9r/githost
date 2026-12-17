@@ -710,11 +710,11 @@ void describe("server rendering", () => {
       panel,
       /href="\/acceptance\/atlas\/actions\/runs\/23"[^>]*>ship</,
     );
-    // Stopped, it offers no End session, Stop… or Renew; Start again waits until its session has ended.
+    // Stopped, it offers no End session, Stop… or Renew; Start it again waits until its session has ended.
     assert.doesNotMatch(after.html, /name="action" value="stop"/);
     assert.doesNotMatch(after.html, /Stop…/);
     assert.doesNotMatch(after.html, /Renew…/);
-    assert.doesNotMatch(panel, /Start again…/);
+    assert.doesNotMatch(panel, /Start it again…/);
     // Starting it again (one githost didn't start here, so its stop is lifted): as it was.
     const lifted = await post({ action: "again", how: "lift" });
     assert.equal(lifted.status, 303);

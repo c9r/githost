@@ -7,7 +7,7 @@
  * started, whose jobs are ending. Where its unpushed work was saved, the agents it
  * started that still work, and Start it again.
  *
- * Start again sits beside it: starting it again lifts the stop.
+ * Start it again sits beside it: starting it again lifts the stop.
  *
  * @example <StopPanel short="planner" halt={h} state="stopping" runner={{ name: "ines-mac", lastCall: t }} viewer="ada" canAct here="/agents/ada/planner" />
  */
@@ -48,7 +48,7 @@ const heard = runner?.lastCall != null && runner.lastCall >= halt.at;
 const quietSince = heard ? (runner?.lastCall ?? halt.at) : halt.at;
 const silent = stopping && now - quietSince >= QUIET_MS;
 // An agent githost didn't start is stopped on githost only: the heading claims no more than that.
-const heading = !stopping ? (hadSession ? "Stopped" : "Stopped on githost") : silent ? `${Computer} hasn't answered yet` : heard ? `Stopping on ${computer}` : `Asking ${computer} to stop`;
+const heading = !stopping ? "Stopped" : silent ? `${Computer} hasn't answered yet` : heard ? `Stopping on ${computer}` : `Asking ${computer} to stop`;
 const byYou = halt.by === viewer;
 const left = halt.left;
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -101,7 +101,7 @@ const unnamedRuns = left === null ? 0 : left.running - left.runs.length;
   {!stopping && (halt.saved.length > 0 || (canAct && !asking)) && (
     <div class="halt-acts">
       {halt.saved.map((k) => <Button size="sm" href={treePath(k.repo, k.ref)}>See what it saved{halt.saved.length > 1 ? ` in ${k.repo}` : ""}</Button>)}
-      {canAct && !asking && <Button size="sm" variant="primary" href={`${here}?confirm=again#again`}>Start again…</Button>}
+      {canAct && !asking && <Button size="sm" variant="primary" href={`${here}?confirm=again#again`}>Start it again…</Button>}
     </div>
   )}
 </section>

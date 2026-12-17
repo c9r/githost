@@ -10025,7 +10025,7 @@ jobs:
         (await b.get(`${home}?confirm=stop-agent`)).html,
       );
       expect(v.length === 0, `${home}?confirm=stop-agent: ${v.join("\n    ")}`);
-      // Stopped, its page says by whom and why, with Start again… beside it; started again, it's
+      // Stopped, its page says by whom and why, with Start it again… beside it; started again, it's
       // as it was.
       const stopped = await b.post(home, {
         action: "stop-agent",
@@ -10040,8 +10040,8 @@ jobs:
         r.html.includes('id="halt-h"') &&
           r.html.includes("Stopped") &&
           r.html.includes("a web check") &&
-          r.html.includes("Start again…"),
-        `${home}: the stopped agent's page doesn't say so, with Start again…`,
+          r.html.includes("Start it again…"),
+        `${home}: the stopped agent's page doesn't say so, with Start it again…`,
       );
       v = await audit(
         `${home}?confirm=again`,
@@ -10055,7 +10055,7 @@ jobs:
       );
       expect(
         !(await b.get(home)).html.includes('id="halt-h"'),
-        `${home}: still stopped after Start again`,
+        `${home}: still stopped after Start it again`,
       );
 
       const one = `${list}/${id}`;
