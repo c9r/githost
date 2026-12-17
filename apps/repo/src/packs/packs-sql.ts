@@ -97,12 +97,10 @@ const UNKNOWN_TIP = "unknown";
  */
 const MOVED_TIP = "moved";
 /**
- * The same mark naming the tip that moved away (markMoved): `moved:<old tip>`. Read by id as MOVED_TIP
- * is, and cleared by MovedOps.reach once the refs as they are reach that tip again, which MOVED_TIP
- * itself never is: a scan or a rewrite clears it.
+ * The same mark naming its tip, `moved:<old tip>`, which a reach check once cleared. None is written
+ * now, but packs marked so keep it until a scan or a rewrite clears it, read as MOVED_TIP is.
  */
 const MOVED_PREFIX = "moved:";
-const movedMark = (oid: string): string => MOVED_PREFIX + oid;
 /** Whether a stray mark is a move's (MOVED_TIP or `moved:<tip>`): what it covers may be read by id. */
 const isMoveMark = (mark: string): boolean =>
   mark === MOVED_TIP || mark.startsWith(MOVED_PREFIX);
@@ -299,80 +297,6 @@ function markUnknown(
     `UPDATE packs SET stray = CASE WHEN stray IS NULL THEN ?1 ELSE stray || ',' || ?1 END WHERE instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0${only}`,
     mark,
   );
-}
-
-/**
- * A deletion or forced update of each of `tips` (ReclaimOps.noteHidden): every pack that isn't hidden is
- * marked `moved:<tip>` for each, a mark MovedOps.reach clears once the refs reach that tip again. A
- * pack that already holds MAX_STRAY tips, or MOVED_TIP or UNKNOWN_TIP (which cover any further move),
- * takes MOVED_TIP instead: cleared only by a scan, as every move's mark was before marks were named.
- */
-function markMoved(sql: SqlStorage, tips: readonly string[]): void {
-  for (const tip of new Set(tips))
-    sql.exec(
-      "UPDATE packs SET stray = CASE " +
-        "WHEN stray IS NULL THEN ?1 " +
-        "WHEN instr(',' || stray || ',', ',' || ?2 || ',') > 0 OR instr(',' || stray || ',', ',' || ?3 || ',') > 0 THEN stray " +
-        "WHEN length(stray) - length(replace(stray, ',', '')) + 1 >= ?4 THEN stray || ',' || ?2 " +
-        "ELSE stray || ',' || ?1 END " +
-        "WHERE hidden = 0 AND instr(',' || COALESCE(stray, '') || ',', ',' || ?1 || ',') = 0",
-      movedMark(tip),
-      MOVED_TIP,
-      UNKNOWN_TIP,
-      MAX_STRAY,
-    );
-}
-
-/** The tips named by packs' `moved:` marks, at most `limit`, in the order the packs were listed. */
-function selectMovedTips(sql: SqlStorage, limit: number): string[] {
-  const tips = new Set<string>();
-  for (const { stray } of sql
-    .exec<{ stray: string }>(
-      "SELECT stray FROM packs WHERE instr(stray, ?) > 0 ORDER BY seq",
-      MOVED_PREFIX,
-    )
-    .toArray())
-    for (const t of split(stray))
-      if (t.startsWith(MOVED_PREFIX)) {
-        tips.add(t.slice(MOVED_PREFIX.length));
-        if (tips.size >= limit) return [...tips];
-      }
-  return [...tips];
-}
-
-/**
- * Take the `moved:` marks of `tips` off every pack: `reached`, the refs reach each again, so the mark
- * goes; `folded`, it couldn't be shown, so it becomes MOVED_TIP, left to the scan. A pack left with no
- * stray tip is streamed again.
- */
-function clearMoved(
-  sql: SqlStorage,
-  tips: readonly string[],
-  how: "reached" | "folded",
-): void {
-  if (tips.length === 0) return;
-  const marks = new Set(tips.map(movedMark));
-  for (const { key, stray } of sql
-    .exec<{ key: string; stray: string }>(
-      "SELECT key, stray FROM packs WHERE instr(stray, ?) > 0",
-      MOVED_PREFIX,
-    )
-    .toArray()) {
-    const was = split(stray);
-    if (!was.some((t) => marks.has(t))) continue;
-    const left = [
-      ...new Set(
-        was.flatMap((t) =>
-          !marks.has(t) ? [t] : how === "folded" ? [MOVED_TIP] : [],
-        ),
-      ),
-    ];
-    sql.exec(
-      "UPDATE packs SET stray = ? WHERE key = ?",
-      left.length === 0 ? null : left.join(","),
-      key,
-    );
-  }
 }
 
 /** Whether the list has a hidden pack. */
@@ -1823,12 +1747,9 @@ export {
   REMOVAL_ROOTS,
   selectRootsPage,
   nameStray,
-  clearMoved,
   isMoveMark,
-  markMoved,
   markUnknown,
   MOVED_TIP,
-  selectMovedTips,
   hasHidden,
   reachStray,
   replaceInPlace,

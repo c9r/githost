@@ -975,6 +975,36 @@ export async function messageSender(
 }
 
 /**
+ * Whether `recipient` answers for the live agent `agent`: its owner, or someone up its chain through
+ * who made it (a supervisor, or the person it starts from), as the directory says now. False for a
+ * retired or revoked agent, or anyone else. One query, however long the chain. For an agent whose
+ * other acts are refused (inbox-held.ts): whom it may still ask to be unstuck.
+ */
+export async function answersFor(
+  r: Reads,
+  agent: number,
+  recipient: number,
+): Promise<boolean> {
+  if (!isAgentId(agent)) return false;
+  const live = "g.id = ?1 AND g.retired_at IS NULL AND g.revoked = 0";
+  const [row] = await query<{ above: number }>(r, {
+    sql:
+      "WITH RECURSIVE up (at, depth) AS (SELECT " +
+      MAKER +
+      ", 1 FROM agents g WHERE " +
+      live +
+      " UNION ALL SELECT " +
+      MAKER +
+      ", up.depth + 1 FROM up JOIN agents g ON g.id = up.at WHERE up.depth < ?3) " +
+      "SELECT (EXISTS (SELECT 1 FROM agents g WHERE " +
+      live +
+      " AND g.owner_id = ?2) OR EXISTS (SELECT 1 FROM up WHERE up.at = ?2)) AS above",
+    params: [agent, recipient, MAX_CLIMB],
+  });
+  return row !== undefined && row.above !== 0;
+}
+
+/**
  * Owned agents by `owner/name` login, any case: one query, for display (a mention's link). The
  * owner goes by its login or an old one; an agent's current name only. Retired agents are left
  * out, unless they're asked for too: what's addressed to one goes to who stands in for it, which

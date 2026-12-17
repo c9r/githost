@@ -439,6 +439,19 @@ function placesAskOf(body: Json): Places.Ask {
   return { kind, holder, holds, wants };
 }
 
+/** POST /projects/standing's body: {repos}, repository ids. */
+function standingReposOf(body: Json): readonly number[] {
+  const { repos } = body;
+  if (
+    !Array.isArray(repos) ||
+    !repos.every(
+      (r): r is number => typeof r === "number" && Number.isSafeInteger(r),
+    )
+  )
+    return contract("repos must be repository ids");
+  return repos;
+}
+
 /** POST /projects's body: {title, ownerLogin}. */
 function projectMakeOf(body: Json): TenantProjectsOps.ProjectMake {
   const { title, ownerLogin } = body;
@@ -692,6 +705,13 @@ class TenantDomain extends DurableObject<Env> {
       case "issue-types":
         return this.issueTypes(access, key, params, request);
       case "projects":
+        if (key === "POST /projects/standing")
+          return json(
+            TenantProjectsOps.standingWith(
+              access,
+              standingReposOf(await readObject(request)),
+            ),
+          );
         return key === "GET /projects/standing"
           ? json({ standing: TenantProjectsOps.standing(access) })
           : json(
@@ -993,8 +1013,12 @@ class TenantDomain extends DurableObject<Env> {
           ReachKeysOps.agentKeys(context, param(params, "accountId")),
         );
       case "POST /reach/members/which": {
-        if (!isService(access.opened)) TenantAuth.requireInside(access);
-        return json(ReachOps.which(context, idsOf(await readObject(request))));
+        const caller = isService(access.opened)
+          ? null
+          : TenantAuth.standingOf(access, TenantAuth.requireInside(access));
+        return json(
+          ReachOps.which(context, idsOf(await readObject(request)), caller),
+        );
       }
       case "GET /reach/members": {
         // auth's `members` pages an org's owners to deliver its account notices.

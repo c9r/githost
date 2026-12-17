@@ -33,6 +33,7 @@ import {
   mintPacksGrant,
 } from "../repo/mint.ts";
 import { packsFor, readableFor } from "../packs/readable-ops.ts";
+import { FOLLOW_CAP_MS } from "@githost/engine/flights";
 import * as ForksOps from "../forks/forks-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -119,10 +120,10 @@ async function planFetch(
   // What the engine fills before it answers: not the hidden packs unless the wants may need one,
   // or the client's shallow commits do (a deepen walks from them, and one made before a rewrite may
   // now be only in a hidden pack).
-  const grant = () =>
+  const grant = (purpose: "fetch" | "follow" = "fetch") =>
     grantFor(
       context,
-      "fetch",
+      purpose,
       forId,
       packsFor(context, [...head.wants, ...head.shallow], packs),
       keys,
@@ -165,6 +166,8 @@ async function planFetch(
     );
     if (c !== undefined) {
       clonePath(`streamed from the cover, not the stored packs: ${declined}`);
+      // The next cover, asked while this one serves: queued, started by the repository's alarm.
+      if (CoverOps.renewDue(sql, c)) CoverOps.ask(context, now, head.wants);
       return {
         stream: { acks: [], ready: true, shallowInfo: NO_SHALLOW },
         ...(await CoverOps.concatOf(context, forId, packs, c)),
@@ -211,9 +214,9 @@ async function planFetch(
                   prefix: asked.flight.prefix,
                   plan: await CoverOps.flightPlan(asked.flight),
                   head: {
-                    // A call's grant, 10 minutes at most (engine grants.ts), as a clone's flight's
-                    // follow has: FOLLOW_CAP_MS is the same, from the follow's start.
-                    ...(await grant()),
+                    // The follow's own grant, for the whole follow (FOLLOW_CAP_MS): accepted only by
+                    // /flight/follow, so its reopens late in a long build are let in.
+                    ...(await grant("follow")),
                     tags: GitSql.selectTags(sql).map(
                       (t) => t.oid + ":" + t.peeled,
                     ),
@@ -290,6 +293,13 @@ async function planFetch(
   const network = ForksSql.selectNetwork(sql);
   return {
     engine,
+    // A flight's follow outlives the call's 10-minute grant (cover-flight.md, "A follow past ten
+    // minutes"): its own, accepted only by /flight/follow and only for this repository's flights,
+    // which the engine looks up by the grant's repo. Only for a reader nothing is judged for
+    // (readable) and no fork's packs are lent to: any flight here holds only what it may read.
+    ...(readable === undefined && keys.length === 0
+      ? { follow: await grant("follow") }
+      : {}),
     affinity:
       network === undefined
         ? storageKey(context.entity.repoId)
@@ -305,7 +315,7 @@ async function planFetch(
  */
 async function grantFor(
   context: Repo.Context,
-  purpose: "fetch" | "code" | "push" | "job",
+  purpose: "fetch" | "code" | "push" | "job" | "follow",
   forId: number | null,
   packs: readonly PacksSql.Val[],
   borrowed: readonly string[] = [],
@@ -328,7 +338,12 @@ async function grantFor(
     write: purpose === "push" || purpose === "job" ? repo : null,
     scope,
     rid: crypto.randomUUID(),
-    ttlMs: purpose === "job" ? JOB_GRANT_MS : REQUEST_GRANT_MS,
+    ttlMs:
+      purpose === "job"
+        ? JOB_GRANT_MS
+        : purpose === "follow"
+          ? FOLLOW_CAP_MS
+          : REQUEST_GRANT_MS,
   });
   return { grant, scope };
 }

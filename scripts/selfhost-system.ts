@@ -1034,13 +1034,28 @@ for (const w of WORKERS) {
     if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const k = keys !== undefined ? keyFor(keys, w.role, name) : undefined;
     const kept = live?.vars[name];
-    if (kept !== undefined) vars[name] = kept;
+    // The instance's config says what it means for the names it lists, over what's live: that's how
+    // an operator changes one (CLAUDE_LOGIN_ACCOUNT turned on, or blanked to turn it off again).
+    const configured = cfg.vars?.[name];
+    if (configured !== undefined) vars[name] = configured;
+    else if (kept !== undefined) vars[name] = kept;
     else if (k !== undefined) vars[name] = k;
-    else if (live !== undefined && keyFor(keyNames, w.role, name) !== undefined)
-      problems.push(
-        `${workerName(w.role)}: ${name}, a key's public half, isn't live, so --keep-live can't keep it: deploy from the secrets folder`,
-      );
-    else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
+    else if (
+      live !== undefined &&
+      keyFor(keyNames, w.role, name) !== undefined
+    ) {
+      // A key's public half is the same on every Worker that declares it (one ring, config/keys.ts),
+      // so one Worker newly declaring it takes it from another that has it live: the engine's
+      // CLAUDE_PUBLIC_KEYS, say, which auth has held since the ring was made.
+      const elsewhere = [...liveNow.values()]
+        .map((l) => l.vars[name])
+        .find((v) => v !== undefined);
+      if (elsewhere !== undefined) vars[name] = elsewhere;
+      else
+        problems.push(
+          `${workerName(w.role)}: ${name}, a key's public half, isn't live, so --keep-live can't keep it: deploy from the secrets folder`,
+        );
+    } else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
     else if (name === "RUNNER_GATEWAY") vars[name] = `https://${host}`;
     else if (name === "VAPID_SUBJECT") vars[name] = `https://${host}`;
     else if (name === "R2_S3_ENDPOINT")
@@ -1048,7 +1063,6 @@ for (const w of WORKERS) {
     else if (name === "R2_BUCKET" && packsBucket !== undefined)
       vars[name] = packsBucket;
     else if (signinVars[name] !== undefined) vars[name] = signinVars[name]!;
-    else if (cfg.vars?.[name] !== undefined) vars[name] = cfg.vars[name]!;
   }
   // A missing value would otherwise deploy and fail only when a request needs it.
   for (const p of secretProblems(r, new Set(declared)))
