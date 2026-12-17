@@ -1,6 +1,7 @@
 ---
 // Repository settings, Keys: what its agents can use, and where each key may go; never a key itself.
 // Anyone who may manage the repository's secrets sees it (lib/can.ts "secrets:write").
+import { HttpError } from "@githost/lib/http-error";
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
 import Icon from "../../../../../components/Icon.astro";
@@ -17,10 +18,16 @@ const { services } = Astro.locals;
 const found = await repoPage(Astro, repoParam(Astro.params));
 if (found instanceof Response) return found;
 const name = found.detail.name;
-const shut = !viewerCan(found.detail, "secrets:write");
-if (shut) Astro.response.status = 403;
 const here = repoSettingsPath(name, "keys");
-const { keys, workflowSecrets, canSave, asks } = shut ? { keys: [], workflowSecrets: false, canSave: false, asks: [] } : await keysList(services, found);
+const none = { keys: [], workflowSecrets: false, canSave: false, asks: [] };
+// Repo has the last word: a role that may, held through a grant or token that may not, is refused there (403).
+const listed = !viewerCan(found.detail, "secrets:write") ? undefined : await keysList(services, found).catch((e: unknown) => {
+  if (e instanceof HttpError && e.status === 403) return undefined;
+  throw e;
+});
+const shut = listed === undefined;
+if (shut) Astro.response.status = 403;
+const { keys, workflowSecrets, canSave, asks } = listed ?? none;
 const did = Astro.url.searchParams.get("did");
 // Only a key's own name is said back from the address, never other words.
 const which = /^[A-Z_][A-Z0-9_]{0,254}$/.exec(Astro.url.searchParams.get("key") ?? "")?.[0];
