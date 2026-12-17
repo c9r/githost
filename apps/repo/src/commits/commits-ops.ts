@@ -11,7 +11,9 @@
 // 3. the engine stores its pack (putPack);
 // 4. one transaction: the branch still at that tip, RefsOps.apply (the one door), the pack, the
 //    refs.pushed event.
-// A push that lands during a try moves the tip: the pack is garbage and the commit is built again
+// Commits to one branch take turns (inTurn): each builds on the tip the one before it left, so
+// commits to different files all land however many arrive at once, and none waits on a call. A git
+// push that lands during a try still moves the tip: the pack is garbage and the commit is built again
 // on the new tip, where the bases decide whether it may go, while TRY_CALLS allows. The payer's Tenant
 // reserves the content's bytes once, held as a receive, so a crash mid-try releases it and leaves
 // the pack garbage (packs/receive-expire).
@@ -82,6 +84,66 @@ const MAX_DIRS = 64;
 const OID = /^[0-9a-f]{40}$/;
 
 let committer: Committer | undefined;
+
+/**
+ * Commits waiting their turn on one branch at most, beside the one under way: past them the branch
+ * is busier than turns keep up with, and the caller is told to try again.
+ */
+const MAX_WAITING = 32;
+
+/** Each branch's last turn, by repository and ref, and how many wait on it: this isolate's. */
+const turns = new Map<string, { last: Promise<void>; waiting: number }>();
+
+/**
+ * `run` once the commits to `ref` before it have ended, so each reads the tip the last one left. In
+ * memory: a Domain is one instance, and its turns end with it. Waiting makes no call.
+ */
+async function inTurn<T>(
+  repoId: number,
+  ref: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const key = String(repoId) + " " + ref;
+  const before = turns.get(key);
+  if (before !== undefined && before.waiting >= MAX_WAITING)
+    fail(
+      409,
+      "conflict",
+      "too many commits to " + ref + " are waiting their turn; try again",
+    );
+  const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+  const turn = {
+    last: (before?.last ?? Promise.resolve()).then(() => ended),
+    waiting: (before?.waiting ?? 0) + 1,
+  };
+  turns.set(key, turn);
+  try {
+    await before?.last;
+    const now = turns.get(key);
+    if (now !== undefined) now.waiting -= 1;
+    return await run();
+  } finally {
+    end();
+    if (turns.get(key) === turn) turns.delete(key);
+  }
+}
+
+/**
+ * What a server-side commit changes, as a ref update says it (Refs.Changed): every edited path,
+ * sorted, each with its blob before and after (the commit's `changed`), so readers compare files as
+ * they do a push's.
+ */
+function changedOf(
+  edits: readonly (readonly [path: string, before: string, after: string])[],
+): Refs.Changed {
+  const sorted = edits.toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return {
+    paths: sorted.map(([path]) => path),
+    reverted: [],
+    oids: sorted.map(([, before, after]) => [before, after] as const),
+    truncated: false,
+  };
+}
 
 /** How one try's transaction ended. */
 type TryEnd =
@@ -302,6 +364,23 @@ interface Onto {
  * 201's body, or an HttpError: 422 the request, 404 no such branch, 409 a stale tip or base (the
  * message names the files), 403 path grants or the payer's plan.
  */
+/**
+ * The caller's path grants allow writing each of `paths`, or a 403 saying which they don't. Asked by
+ * commitFiles, and earlier by a write that checks anything else first, so that one with no right to
+ * write there hears only that, never the state of what's there.
+ */
+function requirePaths(answer: CanAnswer, paths: readonly string[]): void {
+  const checked = answer.paths.check([...paths], true);
+  if (!checked.ok)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: checked.reason,
+      code: checked.code ?? "path_limit",
+      accepted: checked.accepted,
+    });
+}
+
 async function commitFiles(
   access: Repo.ContextAccess,
   answer: CanAnswer,
@@ -314,19 +393,11 @@ async function commitFiles(
   const ref = onto === null ? branchRef : onto.ref;
   const tipNow = (): Repo.Oid | null =>
     onto === null ? (RefsSql.select(sql, ref)?.oid ?? null) : onto.head(sql);
-  if (onto === null) {
-    const paths = answer.paths.check(
+  if (onto === null)
+    requirePaths(
+      answer,
       req.edits.map((e) => e.path),
-      true,
     );
-    if (!paths.ok)
-      throw new HttpError({
-        status: 403,
-        type: "forbidden",
-        message: paths.reason,
-        code: paths.code ?? "path_limit",
-      });
-  }
   // A CI job's token commits as github-actions[bot], the author that is no account (acting.ts).
   const actor = authorOf(answer);
   const id = answer.subject.accountId;
@@ -353,10 +424,18 @@ async function commitFiles(
     use: "push",
   });
   if (!held.ok) throw overLimit(held);
-  committer ??= new Committer();
+  const { reservationId } = held;
+  const made = (committer ??= new Committer());
 
   let receive: PacksSql.Receive | undefined;
   try {
+    return await inTurn(repo.repoId, ref, () => tries());
+  } catch (error) {
+    release(context, receive, reservationId);
+    throw error;
+  }
+
+  async function tries(): Promise<Commits.Committed> {
     // Another try only while one that's judged would still fit: hooks can be added between tries.
     const most = req.few === true ? FEW_TRY_CALLS : TRY_CALLS;
     for (let calls = 0; calls + TRY_JUDGED <= most;) {
@@ -410,7 +489,7 @@ async function commitFiles(
         context.env.PUBLIC_ORIGIN,
         now,
       );
-      const built = committer.files(
+      const built = made.files(
         {
           parent,
           dirs,
@@ -436,7 +515,7 @@ async function commitFiles(
             ? null
             : alreadyThere(req, tip, built.conflicts, dirs, who);
         if (tip !== null && there !== null) {
-          release(context, receive, held.reservationId);
+          release(context, receive, reservationId);
           return {
             commit: tip,
             tree: there.tree,
@@ -451,7 +530,7 @@ async function commitFiles(
         fail(409, "changed", "changed since you read it: " + named);
       }
       if ("refused" in built) fail(422, "validation", built.refused);
-      const { out, pack } = built;
+      const { out, pack, index } = built;
       const key =
         storageKey(repo.repoId) +
         "/" +
@@ -461,11 +540,12 @@ async function commitFiles(
         ".pack";
       // The key is held before the pack is stored: a crash after the put leaves it garbage, and
       // the reservation released, when the receive expires.
-      receive = hold(context, receive, held.reservationId, key, now);
+      receive = hold(context, receive, reservationId, key, now);
       await context.ports.engine.putPack(
         await codeGrant(context, id, "push"),
         key,
         pack,
+        index,
       );
       // Judged as a push of this commit would be: the caller's role, and the
       // paths whole.
@@ -551,13 +631,9 @@ async function commitFiles(
               new: out.commit,
               forced: false,
               skipped: answer.skipped,
-              // The edited paths, whole (≤ MAX_EDITS); their blob ids aren't kept here.
-              changed: {
-                paths: req.edits.map((e) => e.path).toSorted(),
-                reverted: [],
-                oids: null,
-                truncated: false,
-              },
+              // The edited paths, whole (≤ MAX_EDITS), each with its blob before and after, so a
+              // watch hears an edit set back as nothing, as it does a push's (watches-ops facets).
+              changed: changedOf(out.changed),
             },
           ],
           write,
@@ -659,9 +735,6 @@ async function commitFiles(
         req.branch +
         " kept landing first, so nothing was committed; try again",
     );
-  } catch (error) {
-    release(context, receive, held.reservationId);
-    throw error;
   }
 }
 
@@ -733,4 +806,5 @@ export {
   dirsOn,
   hold,
   release,
+  requirePaths,
 };

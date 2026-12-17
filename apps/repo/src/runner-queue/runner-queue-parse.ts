@@ -115,9 +115,14 @@ function parseCapacity(body: Json): number {
 
 function goalOf(v: unknown): Goal | undefined {
   if (v === undefined) return undefined;
-  if (!isObject(v) || !isText(v.repo)) return contract("goal must name a repo");
-  if (isInt(v.number)) return { repo: v.repo, number: v.number };
-  if (isText(v.path)) return { repo: v.repo, path: v.path };
+  if (!isObject(v)) return contract("goal must be an object");
+  if (v.text !== undefined && !isText(v.text))
+    return contract("goal's text must be text");
+  const words = isText(v.text) ? { text: v.text } : {};
+  if (v.repo === undefined && isText(v.text)) return { text: v.text };
+  if (!isText(v.repo)) return contract("goal must name a repo, or say words");
+  if (isInt(v.number)) return { repo: v.repo, number: v.number, ...words };
+  if (isText(v.path)) return { repo: v.repo, path: v.path, ...words };
   return contract("goal must carry a number or a path");
 }
 
@@ -149,6 +154,33 @@ function kitOf(v: unknown): JobKit | undefined {
   if (new TextEncoder().encode(JSON.stringify(v)).length > MAX_KIT)
     return contract("spec.kit must be at most " + String(MAX_KIT) + " bytes");
   return { settings: v.settings, mcpServers: v.mcpServers };
+}
+
+/** The most characters of a remove's path. */
+const MAX_REMOVE_PATH = 1024;
+
+/**
+ * A remove's path: relative to the agent's folder and strictly inside it. Refused here so whoever
+ * asked hears it now; githostd checks again with links resolved (disk::remove).
+ */
+function removePathOf(v: unknown): string {
+  if (typeof v !== "string" || v.length === 0 || v.length > MAX_REMOVE_PATH)
+    return contract(
+      "spec.path must be a path inside the agent's folder, at most " +
+        String(MAX_REMOVE_PATH) +
+        " characters",
+    );
+  const parts = v.split("/").filter((p) => p !== "" && p !== ".");
+  if (
+    v.startsWith("/") ||
+    v.includes("\0") ||
+    parts.length === 0 ||
+    parts.includes("..")
+  )
+    return contract(
+      "spec.path must be relative and inside the agent's folder: not absolute, no .., and not the folder itself",
+    );
+  return parts.join("/");
 }
 
 function specOf(v: unknown): JobSpec {
@@ -183,6 +215,11 @@ function specOf(v: unknown): JobSpec {
     transcripts: v.transcripts === false ? false : undefined,
     cut: optStr(v, "cut"),
     kit: kitOf(v.kit),
+    path: v.kind === "remove" ? removePathOf(v.path) : undefined,
+    by_id:
+      v.kind === "remove" && typeof v.by_id === "number" && isCount(v.by_id)
+        ? v.by_id
+        : undefined,
   };
 }
 
@@ -324,6 +361,7 @@ function parseResult(body: Json): JobResult {
       upTo(MAX_PATH)(reclaimed.path)
         ? { bytes: reclaimed.bytes, path: reclaimed.path }
         : undefined,
+    saved: typeof body.saved === "boolean" ? body.saved : undefined,
   };
 }
 
@@ -364,6 +402,8 @@ function parseReport(body: Json): Report {
     });
   if (body.disk_free !== undefined && !isCount(body.disk_free))
     return contract("disk_free must be a non-negative integer");
+  if (body.disk_total !== undefined && !isCount(body.disk_total))
+    return contract("disk_total must be a non-negative integer");
   return {
     sessions: sessions.map((s: unknown) => {
       if (
@@ -388,6 +428,11 @@ function parseReport(body: Json): Report {
       return { agent: f.agent, bytes: f.bytes };
     }),
     disk_free: isCount(body.disk_free) ? body.disk_free : undefined,
+    // 0 is githostd's "couldn't read it": the size's nominal disk stands in.
+    disk_total:
+      isCount(body.disk_total) && body.disk_total > 0
+        ? body.disk_total
+        : undefined,
     // Not said is no: a budget nothing keeps is worse than a refusal.
     budgets: body.budgets === true,
   };

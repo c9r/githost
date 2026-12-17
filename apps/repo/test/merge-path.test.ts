@@ -1308,6 +1308,59 @@ describe("MergePath", () => {
     expect(out.dry).toEqual(["mergeability"]);
   });
 
+  it("a queue's group ref names its enqueuer in the ref log, as its landing does (githost#18)", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const { ports } = w.access.context;
+      const access = {
+        ...w.access,
+        context: {
+          ...w.access.context,
+          ports: {
+            ...ports,
+            directory: {
+              ...ports.directory,
+              logins: (ids: readonly number[]) =>
+                Promise.resolve(new Map(ids.map((id) => [id, "queuer"]))),
+            },
+          },
+        },
+      };
+      const enqueuer = { accountId: OWNER, ownerId: null };
+      const group = await MergePath.queueGroup(access, {
+        number: n,
+        base: "main",
+        onto: A,
+        head: B,
+        method: "merge",
+        message: "group",
+        enqueuer,
+        by: actBy(enqueuer),
+      });
+      if (!group.ok) throw new Error("no group");
+      const ref = "refs/heads/gh-readonly-queue/main/pr-" + String(n) + "-x";
+      w.access.context.storage.transactionSync(() => {
+        MergePath.queueWriteRefs(
+          access,
+          [{ ref, old: null, new: group.oid }],
+          actBy(enqueuer, { login: group.login }),
+        );
+      });
+      return {
+        login: group.login,
+        logged: w.access.context.sql
+          .exec(
+            "SELECT a.login, l.reason FROM ref_log l JOIN acts a ON a.id = l.act WHERE l.ref = ?",
+            ref,
+          )
+          .toArray(),
+      };
+    });
+    expect(out.login).toBe("queuer");
+    expect(out.logged).toEqual([{ login: "queuer", reason: "queue" }]);
+  });
+
   it("a queue's landing records the base's push, as a merge does", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());

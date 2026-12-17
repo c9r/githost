@@ -7,8 +7,10 @@
 //   POST  /api/v3/users/:agent/sessions/:id/stop        202, stopping
 //   POST  /api/v3/users/:agent/stop                     202, the agent stopped, session or not
 //   DELETE /api/v3/users/:agent/stop                    204, its stop lifted
+//   POST  /api/v3/users/:agent/remove                   {path}: 202 {job}, a folder removed from its home
 //   POST  /api/v3/users/:agent/sessions/:id/wake        202
 //   GET   /api/v3/users/:agent/sessions/:id/transcript  ?offset=N[&limit=B]: a page of its transcript
+//   GET   /api/v3/users/:agent/sessions/:id/transcript.jsonl: all of it, a download (202 until assembled)
 //   POST  /api/v3/users/:agent/sessions/:id/usage       {turns}: the agent's own report
 //   POST  /api/v3/user/sessions/:id/usage               the same, for the caller itself
 //
@@ -23,11 +25,12 @@
 //
 // Subrequests, past the caller's (CALLER_CALLS): the agent by login (1); then list 2 (the page, the
 // names), start 2 (the start, the names), PATCH 3 (the live session, the set, the names), renew 3,
-// stop 2, wake 2, transcript 1, usage 1.
+// stop 2, remove 2, wake 2, transcript 1, usage 1.
 import * as Budget from "@githost/auth/budget";
 import * as Session from "@githost/auth/session";
 import * as BudgetClient from "@githost/auth/budget-client";
 import * as SessionClient from "@githost/auth/session-client";
+import * as CredentialClient from "@githost/auth/credential-client";
 import {
   agentsByLogins,
   namedByIds,
@@ -46,12 +49,14 @@ import {
   type AgentSize,
 } from "@githost/lib/agent-size";
 import { HttpError } from "@githost/lib/http-error";
+import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
   WRITE_METER,
   bodyOf,
   callerOf,
+  originOf,
   type RestCall,
 } from "./rest-ops.ts";
 
@@ -279,35 +284,21 @@ function budgetOut(b: Budget.State) {
 
 // ---- bodies ----
 
-/** `goal`: undefined when left out, null to clear, else an issue or an issue file (422). */
+/**
+ * `goal`: undefined when left out, null to clear, else an issue, an issue file, or words, an issue's
+ * or file's with words too (auth's readGoal; 422).
+ */
 function goalOf(b: Record<string, unknown>): Session.Goal | null | undefined {
   if (!("goal" in b)) return undefined;
   const v = b["goal"];
   if (v === null) return null;
-  if (typeof v === "object" && !Array.isArray(v)) {
-    const repo: unknown = Reflect.get(v, "repo");
-    const number: unknown = Reflect.get(v, "number");
-    const path: unknown = Reflect.get(v, "path");
-    if (typeof repo === "string" && REPO.test(repo)) {
-      if (
-        typeof number === "number" &&
-        Number.isInteger(number) &&
-        number >= 1 &&
-        path === undefined
-      )
-        return { repo, number };
-      if (
-        typeof path === "string" &&
-        path !== "" &&
-        path.length <= 500 &&
-        number === undefined
-      )
-        return { repo, path };
-    }
-  }
+  const goal = Session.readGoal(v);
+  if (goal !== undefined) return goal;
   throw fail(
     422,
-    'goal is an issue: {"repo": "owner/name", "number"} or an issue file {"repo", "path"}',
+    'goal is an issue {"repo": "owner/name", "number"}, an issue file {"repo", "path"}, or words {"text"} (up to ' +
+      String(Session.MAX_GOAL_TEXT) +
+      " characters), and an issue or file may take text too",
   );
 }
 
@@ -366,7 +357,13 @@ function roleOf(
       422,
       "role is a role's name: the file roles/<role>.md in its program",
     );
-  const repo = typeof program === "string" ? program : (fallback ?? goal?.repo);
+  const repo =
+    typeof program === "string"
+      ? program
+      : (fallback ??
+        (goal === null || goal === undefined
+          ? undefined
+          : Session.goalRepo(goal)));
   if (repo === undefined)
     throw fail(
       422,
@@ -491,8 +488,24 @@ async function start(call: RestCall, login: string): Promise<Response> {
     ...(size === undefined ? {} : { size }),
     ...(image === undefined ? {} : { image }),
   });
+  return await startedOut(call, r, s);
+}
+
+/**
+ * A start's or renew's answer: the session, recorded as starting, and what's still `pending` (its
+ * role's guide to read, its runner's job to queue), which githost does next, 202. The same start
+ * asked again while its session is live answers that session, 200.
+ */
+async function startedOut(
+  call: RestCall,
+  r: Awaited<ReturnType<typeof resolve>>,
+  s: Session.Started,
+): Promise<Response> {
   const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name), 201);
+  return json(
+    { ...sessionOut(r.agent, s, name), pending: s.pending },
+    s.again ? 200 : 202,
+  );
 }
 
 async function renew(
@@ -523,8 +536,7 @@ async function renew(
     fresh: true,
     resume: false,
   });
-  const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name), 201);
+  return await startedOut(call, r, s);
 }
 
 async function patch(
@@ -556,7 +568,11 @@ async function patch(
     role,
   });
   const name = await namesOf(call, [s]);
-  return json(sessionOut(r.agent, s, name));
+  // A role set: its guide is read after this answers (`pending`), 202.
+  return json(
+    { ...sessionOut(r.agent, s, name), pending: s.pending },
+    s.pending.length > 0 ? 202 : 200,
+  );
 }
 
 async function stop(
@@ -601,6 +617,31 @@ async function stopRoute(call: RestCall, login: string): Promise<Response> {
     },
     202,
   );
+}
+
+/** The longest `path` a remove takes, as auth's POST /remove does. */
+const MAX_REMOVE_PATH = 1024;
+
+/**
+ * Remove a folder from the agent's home: `{path}`, relative to its own folder. auth decides who may
+ * (whoever may stop it, never the agent itself) and queues the job on its runner; how it went reaches
+ * the asker and the agent as a delivery. Shape only here: the runner refuses `..` and absolute paths.
+ *
+ * @route POST /api/v3/users/:agent/remove
+ */
+async function removeRoute(call: RestCall, login: string): Promise<Response> {
+  if (call.request.method !== "POST") throw notAllowed();
+  const path = (await bodyOf(call.request))["path"];
+  if (typeof path !== "string" || path === "" || path.length > MAX_REMOVE_PATH)
+    throw fail(
+      422,
+      "path is a folder inside the agent's own, relative to it, at most 1,024 characters",
+    );
+  const r = await resolve(call, login, true);
+  const { job } = await SessionClient.removeFolder(access(call, r), ref(r), {
+    path,
+  });
+  return json({ agent: r.agent, path, job }, 202);
 }
 
 async function wake(
@@ -655,6 +696,98 @@ async function transcript(
   }
   return new Response(page.text, { headers });
 }
+
+/**
+ * The session's whole transcript, as its harness wrote it, as a download: streamed from the one R2
+ * object auth assembles it into (program#390), never held here. Until it's assembled, 202 with
+ * Retry-After and how far it is. Headers say which bytes it holds (past 512 MiB the oldest go) and
+ * whether the session had closed.
+ */
+async function wholeTranscript(
+  call: RestCall,
+  login: string,
+  id: string,
+): Promise<Response> {
+  const key = call.url.searchParams.get("key");
+  const whole =
+    key === null
+      ? await (async () => {
+          const r = await resolve(call, login, false);
+          return await SessionClient.getWholeTranscript(
+            access(call, r),
+            ref(r),
+            id,
+          );
+        })()
+      : await linkedTranscript(call, login, id, key);
+  if (!whole.ready)
+    return json(
+      {
+        message:
+          "The transcript is being put together whole; try again shortly",
+        done: whole.done,
+        of: whole.of,
+        ...(whole.failed === null ? {} : { retried: whole.failed }),
+      },
+      202,
+      { "Retry-After": String(WHOLE_RETRY_S) },
+    );
+  const from = whole.response.headers;
+  const headers = new Headers({
+    "content-type": "application/x-ndjson",
+    "content-disposition": `attachment; filename="${id}.jsonl"`,
+    "cache-control": "private, no-store",
+  });
+  for (const name of [
+    "content-length",
+    "x-githost-transcript-from",
+    "x-githost-transcript-to",
+    "x-githost-transcript-complete",
+  ]) {
+    const v = from.get(name);
+    if (v !== null) headers.set(name, v);
+  }
+  return new Response(whole.response.body, { headers });
+}
+
+/**
+ * `?key=`: a download link MCP's transcript made (auth's POST /transcripts/:session/whole/link),
+ * the authority in place of a caller: the agent by its login (1), then auth's whole read on
+ * S(api, transcript-link), which checks the key (1). A wrong or stale key is 404, as no session.
+ */
+async function linkedTranscript(
+  call: RestCall,
+  login: string,
+  id: string,
+  key: string,
+): Promise<Awaited<ReturnType<typeof SessionClient.getWholeTranscript>>> {
+  const caller = await callerOf(call, READ_METER);
+  const found = [
+    ...(
+      await agentsByLogins(reads(call.env.directory), [login], "retired-too")
+    ).values(),
+  ][0];
+  if (found === undefined) throw notFound();
+  const token = await serviceClaim(
+    call.env.SERVICE_KEYS,
+    {
+      callee: "auth",
+      purpose: "transcript-link",
+      acting: { kind: "anonymous" },
+      rid: caller.rid,
+    },
+    caller.now,
+  );
+  return await SessionClient.getWholeTranscript(
+    { AccountDomain: call.env.AccountDomain, token },
+    { accountId: found.id },
+    id,
+    key,
+  );
+}
+
+/** How long a whole transcript's downloader waits before asking again, in seconds. */
+const WHOLE_RETRY_S = 3;
 
 /** A count main's report took, 0 when left out. */
 function countOf(m: object, k: string): number {
@@ -1037,6 +1170,7 @@ const notAllowed = (): HttpError =>
  * @route POST /api/v3/users/:agent/sessions/:session_id/stop
  * @route POST /api/v3/users/:agent/sessions/:session_id/wake
  * @route GET /api/v3/users/:agent/sessions/:session_id/transcript
+ * @route GET /api/v3/users/:agent/sessions/:session_id/transcript.jsonl
  * @route POST /api/v3/users/:agent/sessions/:session_id/usage
  */
 async function sessionsRoute(
@@ -1061,6 +1195,10 @@ async function sessionsRoute(
     if (m === "GET") return await transcript(call, agent, id);
     throw notAllowed();
   }
+  if (act === "transcript.jsonl") {
+    if (m === "GET") return await wholeTranscript(call, agent, id);
+    throw notAllowed();
+  }
   if (m !== "POST") throw notAllowed();
   if (act === "renew") return await renew(call, agent, id);
   if (act === "stop") return await stop(call, agent, id);
@@ -1075,12 +1213,54 @@ async function ownUsage(call: RestCall, id: string): Promise<Response> {
   return await usage(call, undefined, sessionIdOf(id));
 }
 
+/**
+ * @route POST /api/v3/user/sessions/:session_id/web-session
+ *
+ * {next?}: a one-time URL (60 s) that signs the caller's container browser in as the agent, for
+ * githost's pages alone (docs/api/runners.md). The caller is the agent on that session's own token;
+ * auth's POST /browser/code decides (403 otherwise, 409 a session that isn't running). 201
+ * {url, expires_at}. githostd sends the browser there and never prints it: whoever has it within its
+ * minute could sign a browser in as the agent before the agent does.
+ */
+async function ownWebSession(call: RestCall, id: string): Promise<Response> {
+  if (call.request.method !== "POST") throw notAllowed();
+  const session = sessionIdOf(id);
+  const b = await bodyOf(call.request);
+  const next = b["next"];
+  if (next !== undefined && typeof next !== "string")
+    throw fail(422, "next is a path on this site");
+  const caller = await callerOf(call, WRITE_METER);
+  if (caller.seal === undefined || caller.principal === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  const minted = await CredentialClient.browserCode(
+    { AccountDomain: call.env.AccountDomain, token: caller.seal },
+    { accountId: caller.principal.id },
+    { session, next: next ?? "/" },
+  );
+  return json(
+    {
+      url:
+        originOf(call.env, new URL(call.request.url)) +
+        "/signin/session?code=" +
+        encodeURIComponent(minted.code),
+      expires_at: new Date(minted.expiresAt).toISOString(),
+    },
+    201,
+  );
+}
+
 export {
   budgetOut,
   budgetRoute,
   ownUsage,
+  ownWebSession,
   sessionsRoute,
   stopRoute,
+  removeRoute,
   usageRoute,
   usageGoalsRoute,
 };

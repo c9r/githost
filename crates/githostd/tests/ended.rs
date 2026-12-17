@@ -137,6 +137,80 @@ fn unpushed_commits_branches_and_worktree_are_kept() {
 }
 
 #[test]
+fn a_refused_push_keeps_just_the_unpushed_work_as_a_bundle_in_the_folder() {
+    let fake = Fake::start();
+    fake.agent("alice", "t1");
+    let url = fake.repo("r413");
+    let wd = tmp("wd");
+    let repo = clone(&fake, &url, &wd, "alice", "t1");
+    let pushed = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("README.md"), "committed\n").unwrap();
+    git(&repo, &["commit", "-qam", "committed"]);
+    let tip = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("notes.md"), "not committed\n").unwrap();
+    fake.refuse_pushes("r413");
+
+    let branch = "ended/alice/20261216T232453Z";
+    let k = ended::keep(&wd, &repo, &ctx(&fake, "t1", branch), &http());
+    assert_eq!(k.result, "failed", "{k:?}");
+    assert_eq!(
+        k.bundle.as_deref(),
+        Some(".githost-kept/20261216T232453Z-work.bundle"),
+        "{k:?}"
+    );
+    let file = wd.join(k.bundle.as_deref().unwrap());
+    assert_eq!(
+        Some(std::fs::metadata(&file).unwrap().len()),
+        k.bundle_bytes
+    );
+    assert!(
+        k.notes.iter().any(|n| n.contains("413"))
+            && k.notes
+                .iter()
+                .any(|n| n.contains("git fetch .githost-kept/")),
+        "{k:?}"
+    );
+    // Not on githost; nothing half-written beside the bundle.
+    let bare = fake.bare("r413");
+    assert_eq!(git(&bare, &["branch", "--list", "ended/*"]), "");
+    let names: Vec<String> = std::fs::read_dir(wd.join(".githost-kept"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, vec!["20261216T232453Z-work.bundle"]);
+    // Just the unpushed work: it needs what githost has, and a clone of githost's takes it back.
+    let f = file.to_str().unwrap();
+    let heads = git(&repo, &["bundle", "list-heads", f]);
+    assert!(heads.ends_with(&format!(" refs/heads/{branch}")), "{heads}");
+    let other = tmp("other");
+    git(&other, &["init", "-q", "--bare", "x.git"]);
+    let other = other.join("x.git");
+    let lacking = std::process::Command::new("git")
+        .current_dir(&other)
+        .args(["bundle", "verify", f])
+        .output()
+        .unwrap();
+    assert!(!lacking.status.success(), "a bundle of all history");
+    let fresh = tmp("fresh");
+    let fresh = clone(&fake, &url, &fresh, "alice", "t1");
+    assert_eq!(git(&fresh, &["rev-parse", "HEAD"]), pushed);
+    git(
+        &fresh,
+        &[
+            "fetch",
+            "-q",
+            f,
+            &format!("refs/heads/{branch}:refs/heads/kept"),
+        ],
+    );
+    assert_eq!(git(&fresh, &["log", "-1", "--format=%P", "kept"]), tip);
+    assert_eq!(git(&fresh, &["show", "kept:notes.md"]), "not committed");
+    assert_eq!(git(&fresh, &["show", "kept~1:README.md"]), "committed");
+    git(&fresh, &["fsck", "--strict", "--no-dangling"]);
+    let _ = std::fs::remove_dir_all(&wd);
+}
+
+#[test]
 fn clean_worktree_with_one_unpushed_tip_points_at_it() {
     let fake = Fake::start();
     fake.agent("alice", "t1");

@@ -107,6 +107,33 @@ function portsOf(env: Env, seal: string | undefined): ProjectsOps.ProjectPorts {
         number,
         m,
       ),
+    folder: async (repoId, projectId, path) =>
+      ProjectItemsClient.folder(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+        path,
+      ),
+    folderWrites: async (repoId, projectId) =>
+      ProjectItemsClient.writes(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+      ),
+    unfolder: async (repoId, projectId) =>
+      ProjectItemsClient.folder(
+        await membershipAccess(env, seal),
+        repoId,
+        projectId,
+        null,
+      ),
+    status: async (repoId, number, m) =>
+      ProjectItemsClient.status(
+        await membershipAccess(env, seal),
+        repoId,
+        number,
+        m,
+      ),
     leave: async (repoId, number, projectId) =>
       ProjectItemsClient.leave(
         await membershipAccess(env, seal),
@@ -225,6 +252,7 @@ class ProjectDomain extends DurableObject<Env> {
     };
     const itemId = Number(params["itemId"]);
     const fieldId = Number(params["fieldId"]);
+    const viewNumber = Number(params["viewNumber"]);
     switch (key) {
       case "GET /":
         return json(await ProjectsOps.view(ctx));
@@ -302,6 +330,69 @@ class ProjectDomain extends DurableObject<Env> {
       case "DELETE /items/:itemId(\\d+)":
         await ProjectsOps.deleteItem(ctx, itemId);
         return noContent();
+      case "PUT /folder":
+        return json(
+          await ProjectsOps.setFolder(
+            ctx,
+            ProjectsParse.parseFolder(await readObject(request)),
+          ),
+        );
+      case "DELETE /folder":
+        return json(await ProjectsOps.setFolder(ctx, null));
+      case "GET /views":
+        return json(await ProjectsOps.views(ctx));
+      case "POST /views":
+        return json(
+          await ProjectsOps.createView(
+            ctx,
+            ProjectsParse.parseViewCreate(await readObject(request)),
+          ),
+          201,
+        );
+      case "GET /views/:viewNumber(\\d+)":
+        return json(await ProjectsOps.viewOne(ctx, viewNumber));
+      case "PATCH /views/:viewNumber(\\d+)":
+        return json(
+          await ProjectsOps.patchView(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseViewPatch(await readObject(request)),
+          ),
+        );
+      case "DELETE /views/:viewNumber(\\d+)":
+        return json(await ProjectsOps.deleteView(ctx, viewNumber));
+      case "GET /views/:viewNumber(\\d+)/grid":
+        return json(
+          await ProjectsOps.grid(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseGridQuery(url),
+          ),
+        );
+      case "GET /views/:viewNumber(\\d+)/page":
+        return json(
+          await ProjectsOps.page(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseViewPageQuery(url),
+          ),
+        );
+      case "GET /views/:viewNumber(\\d+)/roadmap":
+        return json(
+          await ProjectsOps.roadmap(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseRoadmapQuery(url),
+          ),
+        );
+      case "GET /views/:viewNumber(\\d+)/items":
+        return json(
+          await ProjectsOps.viewItems(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseViewItemsQuery(url),
+          ),
+        );
       case "PUT /items/facts":
         return json(
           await ProjectsOps.contentChanged(

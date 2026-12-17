@@ -14,9 +14,7 @@
       "id": 13,
       "login": "ana/runner-bot",
       "owner": 5,
-      "chain": [
-        5
-      ],
+      "chain": [5],
       "token": null,
       "credential": {
         "kind": "token",

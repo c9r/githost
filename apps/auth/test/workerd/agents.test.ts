@@ -589,6 +589,24 @@ describe("a site administrator sets a restored agent's grant once (B-22)", () =>
     expect(web.status).toBe(403);
   });
 
+  it("refuses a retired agent, though it holds the restore's empty grant (409)", async () => {
+    await makeWorld(AGENTS_FIXTURES.rebuild);
+    const id = await restored("builder", "mona");
+    const retired = await env.AccountDomain.getByName(
+      Account.objectName({ accountId: id }),
+    ).fetch("https://auth/retire", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ reason: null }),
+    });
+    expect(retired.status).toBe(202);
+    const set = await at(id, "PUT", "/grant", grant([7]));
+    expect([set.status, field(set.body, "type")]).toEqual([409, "retired"]);
+  });
+
   it("keeps it within its creator's when its creator is an agent", async () => {
     await makeWorld(AGENTS_FIXTURES.rebuild);
     expect((await construct("agent")).status).toBe(201);

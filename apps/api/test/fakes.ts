@@ -1930,6 +1930,9 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       };
     return { status: 200, body: null, text: "PK zip of run " + String(zip[1]) };
   }
+  // Job 9 is still running: no whole log yet.
+  if (s.method === "GET" && read !== null && read[2] === "9")
+    return { status: 404, body: { type: "not-found", message: "Not Found" } };
   if (s.method === "GET" && read !== null)
     return { status: 200, body: null, text: "job " + String(read[2]) + "\n" };
   // Imports, on S(api, imports) on the caller's seal: a start, no direct parts, a part, a complete.
@@ -3021,7 +3024,9 @@ async function fakeRepo(
         parentId: 501,
       } satisfies Forks.MergedUpstream,
     };
-  // A parent's forks: one public fork of the caller's (its owner the pin's org), and no more.
+  // A parent's forks, as its rows were written when each was made (under the pin's org): one public
+  // fork of the caller's, and three since
+  // transferred or made private (where a test's directory has them now).
   if (s.method === "GET" && path === "/forks")
     return {
       status: 200,
@@ -3033,6 +3038,27 @@ async function fakeRepo(
             name: "pin",
             visibility: "public",
             createdAt: 1_797_235_200_000,
+          },
+          {
+            repoId: 502,
+            ownerId: 1,
+            name: "pin-private",
+            visibility: "private",
+            createdAt: 1_797_235_100_000,
+          },
+          {
+            repoId: 503,
+            ownerId: 1,
+            name: "pin-public",
+            visibility: "public",
+            createdAt: 1_797_235_000_000,
+          },
+          {
+            repoId: 504,
+            ownerId: 1,
+            name: "pin-hidden",
+            visibility: "public",
+            createdAt: 1_796_235_000_000,
           },
         ],
         next: null,
@@ -3464,14 +3490,15 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 1000,
       } satisfies Ci.CheckVal,
     };
-  if (s.method === "GET" && s.path.startsWith("/ci/jobs/7/log/live")) {
+  const live = /^\/ci\/jobs\/(7|9)\/log\/live/.exec(s.path);
+  if (s.method === "GET" && live !== null) {
     const after = Number(
       new URL("https://repo" + s.path).searchParams.get("after") ?? "0",
     );
     return {
       status: 200,
       body: {
-        jobId: 7,
+        jobId: Number(live[1]),
         status: "in_progress",
         complete: false,
         parts: 3,
@@ -4520,6 +4547,8 @@ interface FakeRepoRow {
   readonly id: number;
   readonly owner_id: number;
   readonly name: string;
+  /** Its visibility now (public when not said), for the reads that ask for it. */
+  readonly visibility?: "public" | "private" | "internal" | undefined;
 }
 
 function directoryRows(
@@ -4556,7 +4585,10 @@ function directoryRows(
     const ids = jsonParam(params);
     return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
-      return o !== undefined && ids.includes(r.id) ? [repoRow(r, o)] : [];
+      if (o === undefined || !ids.includes(r.id)) return [];
+      return sql.includes("r.visibility")
+        ? [{ ...repoRow(r, o), visibility: r.visibility ?? "public" }]
+        : [repoRow(r, o)];
     });
   }
   if (sql.includes("FROM json_each(?) p"))
@@ -4597,6 +4629,12 @@ function directoryRows(
     )
   )
     return params[0] === 101 ? [{ ...FAKE_PROJECT_ROW, total: 1 }] : [];
+  if (
+    sql.includes(
+      "FROM projects p JOIN accounts a ON a.id = p.owner_id WHERE p.id IN (",
+    )
+  )
+    return params.includes(7) ? [FAKE_PROJECT_ROW] : [];
   if (sql.includes("FROM accounts a WHERE a.id IN")) {
     const ids = jsonParam(params);
     return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);

@@ -26,6 +26,7 @@ import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as Path from "../merge-queue/merge-queue-path.ts";
 import * as NotifyTeams from "../notify/notify-teams.ts";
+import * as IssuesImport from "./issues-import.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as Parse from "./issues-parse.ts";
 import { ISSUES_ROUTES } from "./issues-routes.ts";
@@ -195,7 +196,11 @@ async function routeFile(
     if (!RecordNumbers.isFileComment(id)) return undefined;
     switch (key) {
       case "GET /issues/comments/:commentId(\\d+)":
-        return json(await RecordNumbers.readComment(access, id));
+        return json(
+          IssuesSql.withMentioned(access.context.sql, [
+            await RecordNumbers.readComment(access, id),
+          ])[0],
+        );
       case "PATCH /issues/comments/:commentId(\\d+)": {
         const { body } = Parse.parseText(await readBody(request));
         return json(await RecordNumbers.editComment(access, id, body, now));
@@ -225,7 +230,12 @@ async function routeFile(
     case "GET /issues/:number(\\d+)":
       return json(await RecordNumbers.read(access, f));
     case "GET /issues/:number(\\d+)/page":
-      return json(await RecordNumbers.page(access, f, pageParams(url)));
+      return json(
+        IssuesSql.withMentionedPage(
+          access.context.sql,
+          await RecordNumbers.page(access, f, pageParams(url)),
+        ),
+      );
     case "PATCH /issues/:number(\\d+)": {
       const { patch } = Parse.parseIssuePatch(await readBody(request));
       return json(await RecordNumbers.edit(access, f, patch, now));
@@ -236,18 +246,20 @@ async function routeFile(
     }
     case "GET /issues/:number(\\d+)/comments": {
       const last = lastOf(url);
-      return json(
-        await RecordNumbers.comments(
-          access,
-          f,
-          last === undefined
-            ? {
-                offset: Parse.queryAfter(url) + skipParam(url),
-                limit: limit(),
-              }
-            : { last },
-        ),
+      const page = await RecordNumbers.comments(
+        access,
+        f,
+        last === undefined
+          ? {
+              offset: Parse.queryAfter(url) + skipParam(url),
+              limit: limit(),
+            }
+          : { last },
       );
+      return json({
+        ...page,
+        items: IssuesSql.withMentioned(access.context.sql, page.items),
+      });
     }
     case "POST /issues/:number(\\d+)/comments": {
       const { body, mentions } = Parse.parseText(await readBody(request));
@@ -473,14 +485,17 @@ async function routeIssues(
       );
       await IssuesTypes.pickerTypes(access, now);
       return json(
-        IssuesOps.withholdPage(
-          access,
-          answer.withheld,
-          PullsOps.readIssuePage(
+        IssuesSql.withMentionedPage(
+          sql,
+          IssuesOps.withholdPage(
             access,
-            readerOf(access, answer),
-            number(),
-            pageParams(url),
+            answer.withheld,
+            PullsOps.readIssuePage(
+              access,
+              readerOf(access, answer),
+              number(),
+              pageParams(url),
+            ),
           ),
         ),
       );
@@ -610,6 +625,22 @@ async function routeIssues(
         subscriptions: page,
         next: page.length === limit && last !== undefined ? last.number : null,
       });
+    }
+    case "POST /issues/import": {
+      const { path, partial } = Parse.parseImport(await readBody(request));
+      const acting = await writer(access, "members:admin");
+      const { issue, outcome } = await IssuesImport.importIssue(
+        access,
+        acting,
+        path,
+        partial,
+        now,
+      );
+      // 201 made it, 202 walked one more commit of its file (call again), 200 the walk is done.
+      return json(
+        issue,
+        outcome === "made" ? 201 : outcome === "walked" ? 202 : 200,
+      );
     }
     case "PUT /issues/:number(\\d+)/lock": {
       const lock = Parse.parseLock(await readBody(request));
@@ -746,20 +777,22 @@ async function routeIssues(
       const last = lastOf(url);
       if (last !== undefined) {
         return json({
-          items: IssuesSql.selectLastComments(sql, repoId, number(), last),
+          items: IssuesSql.withMentioned(
+            sql,
+            IssuesSql.selectLastComments(sql, repoId, number(), last),
+          ),
           next: null,
         });
       }
-      return json(
-        IssuesSql.selectComments(
-          sql,
-          repoId,
-          number(),
-          Parse.queryAfter(url),
-          Parse.queryLimit(url, DEFAULT_LIMIT),
-          skipParam(url),
-        ),
+      const page = IssuesSql.selectComments(
+        sql,
+        repoId,
+        number(),
+        Parse.queryAfter(url),
+        Parse.queryLimit(url, DEFAULT_LIMIT),
+        skipParam(url),
       );
+      return json({ ...page, items: IssuesSql.withMentioned(sql, page.items) });
     }
     case "POST /issues/:number(\\d+)/comments": {
       const { body, mentions, teams } = Parse.parseText(
@@ -809,17 +842,18 @@ async function routeIssues(
         items: IssuesOps.withholdItems(access, withheld, page.items),
       });
     }
+    case "POST /mentions/heard": {
+      const heard = Parse.parseMentionsHeard(await readBody(request));
+      return json({ kept: IssuesSql.insertMentionsHeard(sql, heard) });
+    }
     case "GET /issues/comments": {
-      await allows(access, "issues:read");
-      return json(
-        IssuesSql.selectRepoComments(
-          sql,
-          repoId,
-          Parse.queryAfter(url),
-          Parse.queryLimit(url, DEFAULT_LIMIT),
-          skipParam(url),
-        ),
-      );
+      const page = await RecordNumbers.repoComments(access, {
+        after: Parse.queryAfter(url),
+        since: Parse.queryInt(url, "since") ?? 0,
+        limit: Parse.queryLimit(url, DEFAULT_LIMIT),
+        skip: skipParam(url),
+      });
+      return json({ ...page, items: IssuesSql.withMentioned(sql, page.items) });
     }
     case "GET /issues/:number(\\d+)/events": {
       const { withheld } = await can(
@@ -843,8 +877,10 @@ async function routeIssues(
     case "GET /issues/comments/:commentId(\\d+)": {
       await allows(access, "issues:read");
       return json(
-        IssuesSql.selectComment(sql, repoId, commentId()) ??
-          IssuesOps.notFound("comment not found"),
+        IssuesSql.withMentioned(sql, [
+          IssuesSql.selectComment(sql, repoId, commentId()) ??
+            IssuesOps.notFound("comment not found"),
+        ])[0],
       );
     }
     case "PATCH /issues/comments/:commentId(\\d+)": {

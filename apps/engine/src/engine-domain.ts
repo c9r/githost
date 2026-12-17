@@ -33,6 +33,7 @@ import {
 import { PARTS_MAX } from "./flight-bounds.ts";
 import {
   JOB_DEADLINE_MS,
+  JOB_LOST,
   LAST_CHOICE,
   SEARCH_MAX_SEGMENTS,
 } from "./engine.ts";
@@ -1393,7 +1394,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (c !== undefined && !c.running) {
       await this.endJob(record, {
         ok: false,
-        error: "the engine stopped: the job was lost",
+        error: JOB_LOST.stopped,
       });
       return;
     }
@@ -1413,7 +1414,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       if (res.status === 404) {
         await this.endJob(record, {
           ok: false,
-          error: "the engine doesn't know the job: it restarted",
+          error: JOB_LOST.restarted,
         });
         return;
       }
@@ -1439,9 +1440,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     }
     await this.endJob(
       record,
-      collected.status >= 200 && collected.status < 300
-        ? jobResult(record.kind, collected.answer)
-        : { ok: false, error: errorOf(collected.answer, collected.status) },
+      collected.status < 200 || collected.status >= 300
+        ? { ok: false, error: errorOf(collected.answer, collected.status) }
+        : jobResult(record.kind, collected.answer),
     );
   }
 
@@ -1754,6 +1755,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return await this.uploadPackVerified(v, head as UploadPackHead, rest, req);
   }
 
+  /** What else its Container's environment says: nothing for a repository's own engine. */
+  protected containerEnv(): Record<string, string> {
+    return {};
+  }
+
   /**
    * POST /flight/follow: framed (UploadPackHead, then `{hash, from}`), under the grant the
    * upload-pack carried. The engine answers from its own flight registry: its NDJSON events as
@@ -1780,6 +1786,15 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         status: 400,
         message: "A follow names a flight's hash and the part it's from",
       });
+    return this.followVerified(v, hash, from);
+  }
+
+  /** A verified follow, forwarded to the engine: its NDJSON events, or its 404. */
+  protected async followVerified(
+    v: Verified,
+    hash: string,
+    from: number,
+  ): Promise<Response> {
     return this.forward(
       v,
       `/flight/${hash}?follow&from=${String(from)}`,
@@ -2110,6 +2125,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           env: {
             GITHOST_ENGINE_SECRET: await engineInbound(secrets),
             GITHOST_PROXY_KEY: await engineProxyKey(secrets),
+            ...this.containerEnv(),
           },
         };
       },

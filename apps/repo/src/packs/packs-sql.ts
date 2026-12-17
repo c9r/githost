@@ -21,6 +21,8 @@ import migration0010 from "../../migrations/packs/0010-covers.sql";
 import migration0011 from "../../migrations/packs/0011-reach.sql";
 import migration0012 from "../../migrations/packs/0012-receive-upload.sql";
 import migration0013 from "../../migrations/packs/0013-cover-base.sql";
+import migration0014 from "../../migrations/packs/0014-cover-floor.sql";
+import migration0015 from "../../migrations/packs/0015-cover-reach.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -48,6 +50,8 @@ const packsMigrations: readonly Migration[] = [
     sql: migration0012,
   },
   { aspect: "packs", version: 13, name: "cover-base", sql: migration0013 },
+  { aspect: "packs", version: 14, name: "cover-floor", sql: migration0014 },
+  { aspect: "packs", version: 15, name: "cover-reach", sql: migration0015 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -1364,8 +1368,9 @@ function setWorkCursor(
 }
 
 /**
- * Of `keys`, those a row names: a listed pack, garbage, a receive's pack, or the output of a job
- * not yet ended. One query, whatever the number of keys.
+ * Of `keys`, those a row names: a listed pack, garbage, a receive's pack, the output of a job
+ * not yet ended, or a cover being built or serving (a base lives as long as its ref, often past
+ * the sweep's day). One query, whatever the number of keys.
  */
 function selectNamed(sql: SqlStorage, keys: readonly string[]): Set<string> {
   if (keys.length === 0) return new Set();
@@ -1375,7 +1380,8 @@ function selectNamed(sql: SqlStorage, keys: readonly string[]): Set<string> {
         `SELECT value AS key FROM json_each(?) WHERE value IN (SELECT key FROM packs)
            OR value IN (SELECT key FROM pack_garbage)
            OR value IN (SELECT pack_key FROM receives)
-           OR value IN (SELECT output_key FROM pack_jobs WHERE state IN ('running', 'reported') AND output_key IS NOT NULL)`,
+           OR value IN (SELECT output_key FROM pack_jobs WHERE state IN ('running', 'reported') AND output_key IS NOT NULL)
+           OR value IN (SELECT key FROM pack_covers WHERE state IN ('running', 'reported', 'ready'))`,
         JSON.stringify(keys),
       )
       .toArray()

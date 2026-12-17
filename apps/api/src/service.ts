@@ -347,6 +347,7 @@ const UNDER_USER = new Set([
   "adopt",
   "reassign",
   "stop",
+  "remove",
   "budget",
   "usage",
   "messages",
@@ -636,6 +637,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         : notAllowed();
     if (what === "stop" && login.includes("/") && rest.length === 0)
       return await SessionsOps.stopRoute(call, login);
+    if (what === "remove" && login.includes("/") && rest.length === 0)
+      return await SessionsOps.removeRoute(call, login);
     if (what === "tokens" && rest.length <= 1)
       return await TokensOps.tokensRoute(
         call,
@@ -727,6 +730,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "usage"
   )
     return await SessionsOps.ownUsage(call, c);
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "sessions" &&
+    c !== undefined &&
+    s[3] === "web-session"
+  )
+    return await SessionsOps.ownWebSession(call, c);
   if (s.length === 2 && a === "user" && b === "statuses")
     return await post(() => StatusesOps.postStatus(call));
   if (s.length === 2 && a === "user" && b === "repos") {
@@ -1838,7 +1849,7 @@ async function routeReleases(
   name: string,
   s: readonly string[],
 ): Promise<Response> {
-  const [, b, c] = s;
+  const [, b, c, d, e] = s;
   if (s.length === 1) {
     if (method === "GET")
       return await ReleasesOps.getReleases(call, owner, name);
@@ -1858,6 +1869,19 @@ async function routeReleases(
           kind: "tag",
           tag: s.slice(2).join("/"),
         })
+      : notAllowed();
+  // An upload in parts: begun, each part, completed.
+  if (s.length === 5 && b === "assets" && d === "parts" && c !== undefined)
+    return method === "PUT" && e !== undefined
+      ? await ReleasesOps.putAssetPart(call, owner, name, c, e)
+      : notAllowed();
+  if (s.length === 4 && b === "assets" && d === "complete" && c !== undefined)
+    return method === "POST"
+      ? await ReleasesOps.postAssetComplete(call, owner, name, c)
+      : notAllowed();
+  if (s.length === 4 && c === "assets" && d === "uploads")
+    return method === "POST"
+      ? await ReleasesOps.postAssetUpload(call, owner, name, b)
       : notAllowed();
   if (b === "assets" && s.length === 3 && c !== undefined) {
     if (method === "GET")
@@ -1934,6 +1958,8 @@ async function routeIssues(
       CollaboratorOps.getAssignee(call, owner, name, b),
     );
   if (a !== "issues" || b === undefined) return notFound();
+  if (s.length === 2 && b === "import")
+    return await only("POST", () => IssuesOps.importRoute(call, owner, name));
   // /issues/comments…: the repository's comments, one by id, and its reactions.
   if (b === "comments") {
     if (s.length === 2)

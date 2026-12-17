@@ -11,7 +11,11 @@ import {
 } from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
-import { AccountDomain } from "../../src/account/account-domain.ts";
+import {
+  AccountDomain,
+  alarmSubrequests,
+} from "../../src/account/account-domain.ts";
+import * as Transcript from "../../src/transcript/transcript.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as BudgetOps from "../../src/budget/budget-ops.ts";
@@ -28,6 +32,7 @@ import { maxCost } from "@githost/lib/queue-ops";
 import type * as Session from "../../src/session/session.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import * as UsageGoalOps from "../../src/usage/usage-goal-ops.ts";
 import * as UsageOps from "../../src/usage/usage-ops.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import {
@@ -566,6 +571,97 @@ describe("usage", () => {
     });
   });
 
+  it("tells a goal's repository what was spent on it, and counts a goal it refuses as not said", async () => {
+    await world();
+    const REPO = 4242;
+    await env.directory
+      .prepare(
+        "INSERT INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (?, ?, 'notes', 'notes', 1, 'ready', 1)",
+      )
+      .bind(REPO, ACCOUNTS.person)
+      .run();
+    const goal = async (g: Session.Goal): Promise<void> => {
+      await inAgent(ACCOUNTS.agent, (context) => {
+        context.sql.exec(
+          "UPDATE Session SET goal = ? WHERE id = 's1'",
+          JSON.stringify(g),
+        );
+      });
+    };
+    const queued = async (): Promise<unknown[]> =>
+      await inAgent(ACCOUNTS.agent, (context) =>
+        context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM actor_queue WHERE type = 'usage/goal' ORDER BY messageId",
+          )
+          .toArray()
+          .map((r): unknown => JSON.parse(r.payload)),
+      );
+    const tell = async (key: string): Promise<void> => {
+      await inAgent(ACCOUNTS.agent, async (context) => {
+        await UsageGoalOps.tellGoal(context, {
+          type: "usage/goal",
+          goal: key,
+          agentId: ACCOUNTS.agent,
+          chain: [ACCOUNTS.person],
+        });
+      });
+    };
+    // Words alone stay here; an issue's goal is queued once however many reports wait on it.
+    await goal({ text: "tidy the docs" });
+    await report([turn("t1", 1, 1)]);
+    expect(await queued()).toEqual([]);
+    await goal({ repo: "mona/notes", number: 7 });
+    await report([turn("t2", 2, 3)]);
+    await report([turn("t3", 3, 2)]);
+    expect(await queued()).toEqual([
+      {
+        type: "usage/goal",
+        goal: "mona/notes#7",
+        agentId: ACCOUNTS.agent,
+        chain: [ACCOUNTS.person],
+      },
+    ]);
+    // Sent: what it has spent there so far, to the repository's object, as auth acting for the agent.
+    await tell("mona/notes#7");
+    const sent = (await sentTo(env.RepoDomain, "r" + String(REPO))).filter(
+      (s) => s.path === "/spend/goal",
+    );
+    expect(sent.map((s) => s.body)).toEqual([
+      {
+        ownerId: ACCOUNTS.person,
+        issue: { number: 7 },
+        microUsd: 100,
+        at: anyNumber,
+      },
+    ]);
+    // Refused there (no such issue, or the agent can't read there): counted as not said here.
+    await runInDurableObject(
+      env.RepoDomain.getByName("r" + String(REPO)),
+      async (_i, state) => {
+        await state.storage.put("refuseSpend", true);
+      },
+    );
+    await tell("mona/notes#7");
+    // A repository that isn't there: the same.
+    await goal({ repo: "mona/gone", path: "issues/x.md" });
+    await report([turn("t4", 4, 1)]);
+    await tell("mona/gone:issues/x.md");
+    const goals = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "GET",
+      "/usage/goals?limit=5",
+      null,
+    );
+    // The words stay theirs; what went to the refused issue and the missing repository is not said.
+    expect(goals.body).toMatchObject({
+      goals: [{ goal: '"tidy the docs"', microUsd: 20 }],
+      notSaid: 120,
+      total: 140,
+    });
+  });
+
   it("keeps the session's activity at its latest turn by the turn's own time", async () => {
     await world();
     await report([{ ...turn("t2", 20, 1), state: "idle" }]);
@@ -967,7 +1063,11 @@ describe("a budget running low", () => {
 describe("an Account's alarm", () => {
   it("has enough calls for its costliest message, which would otherwise never run", () => {
     expect(maxCost(AccountActor.policies)).toBeLessThanOrEqual(
-      maxSubrequests(),
+      alarmSubrequests(),
+    );
+    // Fixed, and well within Cloudflare's limit: the routes' most, or a whole transcript's step.
+    expect(alarmSubrequests()).toBe(
+      Math.max(maxSubrequests(), Transcript.WHOLE_COST),
     );
   });
 });
@@ -2179,10 +2279,13 @@ describe("each route's calls, within its row", () => {
         .reverse()
         .map((id) => "a" + String(id)),
     );
-    // Beside what each route asks with a budget of its own (session.test.ts).
-    expect(calls.length).toBe(ceiling("POST /session") - 9);
-    expect(calls.length).toBe(ceiling("POST /session/wake") - 3);
-  });
+    expect(await asks()).toEqual(["a" + String(ACCOUNTS.agent)]);
+    expect(await asks()).toEqual(["a" + String(ACCOUNTS.agent)]);
+    for (const path of ["POST /session", "POST /session/wake"])
+      expect(ceiling(path)).toBeGreaterThanOrEqual(6);
+    // Seven agents made one under another is the point, and each is a real start: more than the
+    // default 5 s when every package's suite runs at once.
+  }, 20_000);
 
   it("POST /session/usage: never on a fine-grained token, though it's the agent's own", async () => {
     await world();
@@ -2357,5 +2460,53 @@ describe("a call to Claude in githost's container", () => {
       );
     });
     expect(await ask(ACCOUNTS.agent)).toEqual({ kind: "spent" });
+  });
+
+  it("asks the one budget an agent with none of its own spends from, with one call", async () => {
+    const MID = 1_099_511_700_003;
+    await world();
+    await funded(1e6);
+    await child(MID, ACCOUNTS.agent);
+    expect(await ask(MID)).toEqual({ kind: "go", budgetId: ACCOUNTS.agent });
+    const auth = await callerOf(
+      await serviceSeal("auth", "budget", { for: ACCOUNTS.person }),
+    );
+    const calls = await counted(MID, auth, (access) =>
+      BudgetSpendOps.ask(access),
+    );
+    expect(calls).toEqual(["a" + String(ACCOUNTS.agent)]);
+    await spendMicros(ACCOUNTS.agent, 1e6);
+    expect(await ask(MID)).toEqual({ kind: "spent" });
+  });
+
+  it("is refused once the agent is stopped, whatever is left, and goes again once it's started", async () => {
+    await world();
+    await funded(1e6);
+    const stop = async (method: "PUT" | "DELETE"): Promise<void> => {
+      const { status } = await call(
+        ACCOUNTS.agent,
+        await seal("person"),
+        method,
+        "/stop",
+        null,
+      );
+      expect(status).toBeLessThan(300);
+    };
+    await stop("PUT");
+    expect(await ask(ACCOUNTS.agent)).toEqual({ kind: "ended", by: "stop" });
+    await stop("DELETE");
+    expect(await ask(ACCOUNTS.agent)).toMatchObject({ kind: "go" });
+  });
+
+  it("is asked for auth's own word alone", async () => {
+    await world();
+    const { status } = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "POST",
+      "/budget/ask",
+      null,
+    );
+    expect(status).toBe(403);
   });
 });

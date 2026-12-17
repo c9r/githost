@@ -9,6 +9,10 @@ const MAX_ASSETS = 1000;
 const LISTED_ASSETS = 100;
 /** An asset is 1 byte to 2 GiB (GitHub's limit). */
 const MAX_ASSET_BYTES = 2 * 1024 ** 3;
+/** An asset's parts (uploaded in parts): each at most this, every one but the last this size. */
+const ASSET_PART_BYTES = 64 * 1024 ** 2;
+/** Part numbers run from 1 to this (R2's and S3's). */
+const MAX_ASSET_PARTS = 10_000;
 /** An `uploading` asset older than this is an upload that died: a reserve of its name replaces it. */
 const STALE_UPLOAD_MS = 3600_000;
 /** At most this many releases a page. */
@@ -125,6 +129,32 @@ interface AssetComplete {
   readonly bytes: number;
 }
 
+/** What `POST /releases/:releaseId/assets/uploads` answers: the `uploading` asset, and its parts' size. */
+interface AssetBegun {
+  readonly asset: AssetVal;
+  readonly partSize: number;
+}
+
+/**
+ * What `POST /releases/assets/:assetId/parts` answers (RepoService only): where a part of the
+ * caller's upload goes, its R2 key and multipart upload id.
+ */
+interface AssetPartTarget {
+  readonly key: string;
+  readonly uploadId: string;
+}
+
+/** A part R2 stored: its number and ETag, as a complete lists it. */
+interface AssetPart {
+  readonly partNumber: number;
+  readonly etag: string;
+}
+
+/** `POST /releases/assets/:assetId/parts/complete`: the upload's parts, each once. */
+interface AssetParts {
+  readonly parts: readonly AssetPart[];
+}
+
 /** What `POST /releases/assets/:assetId/download` answers (RepoService only): where the bytes are. */
 interface AssetDownload {
   readonly key: string;
@@ -180,6 +210,10 @@ export type {
   AssetComplete,
   AssetDownload,
   AssetUploadMeta,
+  AssetBegun,
+  AssetPartTarget,
+  AssetPart,
+  AssetParts,
   ReleaseWhich as Which,
   ReleaseOfTag as OfTag,
 };
@@ -189,6 +223,8 @@ export {
   MAX_TAGS_ASKED,
   LISTED_ASSETS,
   MAX_ASSET_BYTES,
+  ASSET_PART_BYTES,
+  MAX_ASSET_PARTS,
   MAX_RELEASES_PAGE,
   STALE_UPLOAD_MS,
   assetKey,

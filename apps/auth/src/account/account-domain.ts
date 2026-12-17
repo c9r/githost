@@ -96,6 +96,15 @@ const MIGRATIONS: readonly Migration[] = [
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
+/**
+ * The subrequests one alarm's drain may make: the larger of its routes' and its messages' fixed
+ * costs, so its costliest message runs. A step of a whole transcript's assembly
+ * (Transcript.WHOLE_COST) reads more parts than any request does (program#390). Fixed either way.
+ */
+function alarmSubrequests(): number {
+  return Math.max(maxSubrequests(), QueueOps.maxCost(AccountActor.policies));
+}
+
 /** A route the port hasn't reached yet: its contract stands, its body comes. */
 const notPorted = (route: Route): HttpError =>
   new HttpError({
@@ -128,7 +137,7 @@ class AccountDomain extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
-    let left = maxSubrequests();
+    let left = alarmSubrequests();
     try {
       await QueueOps.drain<Account.Context, AccountActor.Message>(context, {
         entity: "account:" + context.selfName,
@@ -218,6 +227,10 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.postSessions(access);
       case "POST /sessions/oidc":
         return await CredentialDomain.postSessionsOidc(access);
+      case "POST /browser/code":
+        return await CredentialDomain.postBrowserCode(access, request);
+      case "POST /browser/sessions":
+        return await CredentialDomain.postBrowserSessions(access, request);
       case "DELETE /sessions/current":
         return await CredentialDomain.deleteSessionCurrent(access);
       case "DELETE /credentials":
@@ -275,6 +288,8 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.putTokensEnding(access, request);
       case "POST /tokens/ending":
         return await CredentialDomain.postTokensEnding(access, request);
+      case "POST /credential/leaked":
+        return await CredentialDomain.postLeaked(access, request);
       case "POST /tokens/made-by":
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":
@@ -426,6 +441,12 @@ class AccountDomain extends DurableObject<Env> {
         return SessionDomain.getEnds(access);
       case "POST /session/moved":
         return await SessionDomain.postMoved(access, request);
+      case "POST /session/disk":
+        return await SessionDomain.postDisk(access, request);
+      case "POST /session/removed":
+        return await SessionDomain.postRemoved(access, request);
+      case "POST /remove":
+        return await SessionDomain.postRemove(access, request);
       case "POST /session/wake-check":
         return await SessionDomain.postWakeCheck(access, request);
       case "POST /session/heard":
@@ -437,6 +458,17 @@ class AccountDomain extends DurableObject<Env> {
           access,
           params["session"] ?? "",
           url,
+        );
+      case "GET /transcripts/:session/whole":
+        return await TranscriptDomain.getWhole(
+          access,
+          params["session"] ?? "",
+          url,
+        );
+      case "POST /transcripts/:session/whole/link":
+        return await TranscriptDomain.postWholeLink(
+          access,
+          params["session"] ?? "",
         );
       case "PUT /transcripts/:session":
         return await TranscriptDomain.putTranscript(
@@ -461,6 +493,10 @@ class AccountDomain extends DurableObject<Env> {
         return UsageDomain.getDays(access, url);
       case "GET /budget":
         return BudgetDomain.getBudget(access, url);
+      case "GET /budget/reader":
+        return await BudgetDomain.getReader(access);
+      case "GET /budget/readers":
+        return await BudgetDomain.getReaders(access, url);
       case "GET /budget/spare":
         return await BudgetDomain.getSpare(access);
       case "GET /budget/used":
@@ -747,4 +783,4 @@ const exists = (): HttpError =>
     message: "This account is already constructed",
   });
 
-export { AccountDomain };
+export { AccountDomain, alarmSubrequests };

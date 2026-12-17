@@ -471,8 +471,8 @@ function digest(lines: readonly string[]): string {
 /**
  * What one watch's match says of the files (the Inbox's slot facets): each of its first NAMED_PATHS
  * paths valued by its blob, `path:<path>`, and the rest as one `rest` digest. So a file set back as
- * it was by a later push in the same settle compares equal and rings nothing. Without every
- * path's blobs (a server-side commit, an engine read, a wide ring), the range is the value instead.
+ * it was by a later push or server-side commit in the same settle compares equal and rings
+ * nothing. Without every path's blobs (an engine read, a wide ring), the range is the value instead.
  */
 function facets(
   paths: readonly string[],

@@ -105,6 +105,12 @@ function scheduleDelivery(
   );
 }
 
+/** Queue a delivery when anything recorded is still unacked; nothing when all of it was delivered. */
+function schedulePending(context: Account.Context, now: number): void {
+  const { acked, lastSeq } = StreamSql.selectCursor(context.sql);
+  if (acked < lastSeq) scheduleDelivery(context, now, 0);
+}
+
 /** When the next try after `attempt` failed tries is due. */
 function retryAt(now: number, attempt: number): number {
   return now + Math.min(RETRY_BASE_MS * 2 ** attempt, RETRY_CAP_MS);
@@ -138,4 +144,12 @@ async function deliverQueued(
     scheduleDelivery(context, retryAt(now, attempt), attempt + 1);
 }
 
-export { deliver, deliverNow, deliverQueued, homeOf, record, scheduleDelivery };
+export {
+  deliver,
+  deliverNow,
+  deliverQueued,
+  homeOf,
+  record,
+  scheduleDelivery,
+  schedulePending,
+};

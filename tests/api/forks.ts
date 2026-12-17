@@ -158,10 +158,9 @@ export async function run(t: Helpers) {
         "main",
         "the fork event's forkee has default_branch",
       );
-      // Last, a gap (unfiled): docs/api/releases.md:92 says a taken name is 422 `already_exists`; the
-      // answer is {type: "validation", message: "name already exists on this account"}, with no
-      // errors[] (apps/repo/src/repo/repo-service.ts:293).
-      eq(taken.json.errors?.[0]?.code, "already_exists", "taken");
+      // A taken name is GitHub's 422: "Repository creation failed." with a custom field error on name.
+      eq(taken.json.message, "Repository creation failed.", "taken's message");
+      eq(taken.json.errors?.[0]?.code, "custom", "taken");
       // Last, a gap (unfiled): the forker reads their own fork, so docs/api/releases.md:97 ("the forks
       // you can see") lists it to them. selectForks keeps a private fork for its owner account only
       // (apps/repo/src/forks/forks-sql.ts:222), and an agent's fork is its person owner's.

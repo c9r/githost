@@ -22,6 +22,7 @@ import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { engineHooks, type EngineCall } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { placeRepo } from "./directory.ts";
 
 type LogPage = Repo.Page<Repo.RefUpdate>;
 type RefPage = Repo.Page<Refs.Val>;
@@ -30,6 +31,87 @@ type KeptPage = Repo.Page<Refs.KeptVal>;
 /** The owner (11) signed in: admin of every repository `fresh` makes, with no Tenant call. */
 async function owner(): Promise<Record<string, string>> {
   return await signedIn(11);
+}
+
+/**
+ * Owner 11's Tenant holds repository `repoId` (named `name`), and person `writer` has the write role
+ * there, invited and accepted: someone who can see and push to it, but doesn't administer it.
+ */
+async function withWriter(
+  repoId: number,
+  name: string,
+  writer: number,
+): Promise<void> {
+  const owner = 11;
+  const by = async (
+    iss: "auth" | "repo",
+    purpose: string,
+  ): Promise<Record<string, string>> => ({
+    authorization:
+      "Bearer " +
+      (await testSeal({
+        iss,
+        key: iss === "auth" ? TEST_KEYS.authPrivate : TEST_KEYS.repoPrivate,
+        sub: { kind: "service", purpose, anonymous: true },
+      })),
+  });
+  const tenant = async (
+    method: string,
+    path: string,
+    headers: Record<string, string>,
+    body: unknown,
+  ): Promise<unknown> => {
+    const res = await env.TenantDomain.getByName("t" + String(owner)).fetch(
+      "https://tenant.local" + path,
+      {
+        method,
+        headers: { ...headers, "Content-Type": "application/json" },
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
+      },
+    );
+    const text = await res.text();
+    if (res.status >= 300) throw new Error(path + ": " + text);
+    return text === "" ? null : JSON.parse(text);
+  };
+  await tenant("POST", "/", await by("auth", "construct"), {
+    tenantId: owner,
+    kind: "User",
+    firstOwner: null,
+  });
+  await placeRepo(env.directory, repoId, owner);
+  await tenant(
+    "POST",
+    "/replication/deliver",
+    await by("repo", "replication"),
+    {
+      stream: { kind: "repo", id: repoId },
+      events: [
+        {
+          type: "repo/created",
+          seq: 1,
+          at: 0,
+          repoId,
+          name,
+          ownerId: owner,
+          visibility: "public",
+        },
+      ],
+    },
+  );
+  const invited = await tenant(
+    "POST",
+    "/reach/invitations",
+    await signedIn(owner),
+    { kind: "repo", repoId, inviteeId: writer, role: "write" },
+  );
+  await tenant(
+    "POST",
+    "/reach/invitations/" +
+      String(Reflect.get(Object(invited), "inviteId")) +
+      "/accept",
+    await signedIn(writer),
+    null,
+  );
 }
 
 /** Headers for person `id`, signed in: 11 owns the test repositories, anyone else is a stranger. */
@@ -461,6 +543,24 @@ describe("refs", () => {
     ).json<RefPage>();
     expect(second.items.map((r) => r.name)).toEqual(["refs/heads/topic2"]);
     expect(second.next).toBeNull();
+    // Descending, as GitHub's tags list: the page's lowest name continues it.
+    const down = await (
+      await open.fetch(
+        "https://repo/refs?prefix=refs/heads/&limit=2&order=desc",
+      )
+    ).json<RefPage>();
+    expect(down.items.map((r) => r.name)).toEqual([
+      "refs/heads/topic2",
+      "refs/heads/topic",
+    ]);
+    const rest = await (
+      await open.fetch(
+        "https://repo/refs?prefix=refs/heads/&limit=2&order=desc&after=" +
+          String(down.next),
+      )
+    ).json<RefPage>();
+    expect(rest.items.map((r) => r.name)).toEqual(["refs/heads/main"]);
+    expect(rest.next).toBeNull();
     const tags = await (
       await open.fetch("https://repo/refs?prefix=refs/tags/")
     ).json<RefPage>();
@@ -731,11 +831,15 @@ describe("refs", () => {
 
     expect((await remove(named(ofB), {})).status).toBe(401);
     expect((await remove("", {})).status).toBe(401);
-    // Someone without administration here: refused (404 where it can't see the repository, 403
-    // where it can), and nothing removed (the list is checked below).
+    // Someone who can't write here isn't told kept tips exist (404); a writer who doesn't administer
+    // the repository is refused (403). Nothing is removed either way (the list is checked below).
     const stranger = await signedIn(12);
-    expect([403, 404]).toContain((await remove(named(ofB), stranger)).status);
-    expect([403, 404]).toContain((await remove("", stranger)).status);
+    expect((await remove(named(ofB), stranger)).status).toBe(404);
+    expect((await remove("", stranger)).status).toBe(404);
+    await withWriter(1, "refs-kept-remove", 13);
+    const writer = await signedIn(13);
+    expect((await remove(named(ofB), writer)).status).toBe(403);
+    expect((await remove("", writer)).status).toBe(403);
     // Another tip's name on this seq: nothing is removed on a mix-up.
     expect(
       (

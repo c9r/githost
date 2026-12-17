@@ -190,6 +190,17 @@ export function queueAbilities(
   return { enqueue: of("can_enqueue"), dequeue: of("can_dequeue") };
 }
 
+/**
+ * Where an imported issue or comment came from (the Repo's Issues.ImportedFrom): the commit, the
+ * identity it named, and how githost credited it.
+ */
+export interface ImportedFrom {
+  sha: string | null;
+  identity: string;
+  credit: "push" | "mapped" | "placeholder" | "ghost";
+  mapped_in: string | null;
+}
+
 export interface Issue {
   number: number;
   state: "open" | "closed";
@@ -219,6 +230,8 @@ export interface Issue {
   closed_by: User | null;
   reactions: Reactions;
   viewer?: Viewer;
+  /** Where it was imported from; absent when it wasn't. */
+  imported_from?: ImportedFrom | undefined;
 }
 export interface IssueComment {
   id: number;
@@ -231,6 +244,8 @@ export interface IssueComment {
   reactions: Reactions;
   /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
   reach?: ReachMark[] | undefined;
+  /** Where it was imported from; absent when it wasn't. */
+  imported_from?: ImportedFrom | undefined;
 }
 export interface IssueEvent {
   id: number;
@@ -242,6 +257,8 @@ export interface IssueEvent {
   /** removed_from_merge_queue: what the removal's reason was about (a push hook's lines, the rules' hints). */
   detail?: string | null;
   commit_id: string | null;
+  /** referenced: the commit closes it by its words, and the path rule held it open: why. */
+  held_open?: string | undefined;
   label?: { name: string; color?: string };
   assignee?: User;
   requested_reviewer?: User;

@@ -7,8 +7,10 @@
 //   their bottoms (planStream);
 // - anything else (shallow, a filter, depth, too many packs, a fork pull's run, a want that's no
 //   ref's, kept tip's or pull request's) is the engine's upload-pack, which serves a want by id only
-//   when something in the repository reaches it (packs/readable-ops.ts).
-import { FLIGHT_MAX_BYTES, followable } from "@githost/engine/flights";
+//   when something in the repository reaches it (packs/readable-ops.ts);
+// - a want that's a fork pull's head (advertised as refs/pull/<n>/head, git-sql.ts) is the engine's
+//   too, with that head's packs lent for the call, as a fork pull's read is (forks.md, fork reads):
+//   this repository's own packs lack the fork's commits.
 import type { GrantScope, UploadPackHead } from "@githost/engine/contract";
 import type { FetchHead } from "../packs/packs.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
@@ -22,6 +24,8 @@ import {
   mintPacksGrant,
 } from "../repo/mint.ts";
 import { packsFor, readableFor } from "../packs/readable-ops.ts";
+import * as ForksOps from "../forks/forks-ops.ts";
+import { HttpError } from "@githost/lib/http-error";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { resolveDeepenNot } from "./deepen-not.ts";
 import * as GitSql from "./git-sql.ts";
@@ -31,10 +35,51 @@ import type { FetchPlan, FetchWait } from "./git.ts";
 const NO_SHALLOW = { shallow: [], unshallow: [] };
 
 /**
+ * Fork pull heads one fetch borrows at most, each a loan from its head repository (1 subrequest): a
+ * mirror of a repository with more open fork pulls than this fetches them in rounds.
+ */
+const MAX_LENT = 8;
+
+/**
+ * The keys a fetch of `wants` borrows for the fork pull heads among them: each head's loan, ≤
+ * MAX_LENT calls. A head that lends nothing now (its author can't read it any longer) lends nothing
+ * here either: the engine serves what this repository holds of it, or says it has no such commit.
+ * Git's refusal, as its ERR line, past MAX_LENT.
+ */
+async function lentFor(
+  context: Repo.Context,
+  wants: readonly string[],
+): Promise<readonly string[] | { error: string }> {
+  if (wants.length === 0) return [];
+  const heads = GitSql.selectForkHeads(
+    context.sql,
+    context.entity.repoId,
+    wants,
+    MAX_LENT + 1,
+  );
+  if (heads.length > MAX_LENT)
+    return {
+      error: `githost: a fetch borrows the heads of at most ${String(MAX_LENT)} pull requests from forks; fetch fewer refs/pull/*/head at a time`,
+    };
+  const keys = new Set<string>();
+  for (const h of heads) {
+    try {
+      for (const k of await ForksOps.borrowedFor(context, h.number))
+        keys.add(k);
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status === 422)) throw error;
+    }
+  }
+  return [...keys];
+}
+
+/**
  * The plan for an authorized read of this repository. `for`: the principal the fetch serves (null
  * for a signed-out reader), named in the grant. `borrowed`: a fork head's keys, lent for its pull's
  * own run (ci-checkout.ts): the engine then serves exactly what the wants reach. Stored packs never
- * do: this repository's lack the fork's commit, and the fork's hold more than it.
+ * do: this repository's lack the fork's commit, and the fork's hold more than it. Without them and
+ * with `lends` (any fetch but a CI job's), a want that's a fork pull's head borrows its head's
+ * (lentFor), and every other want is checked.
  */
 async function planFetch(
   context: Repo.Context,
@@ -42,9 +87,14 @@ async function planFetch(
   forId: number | null,
   borrowed: readonly string[] = [],
   canWait = false,
+  lends = false,
 ): Promise<FetchPlan | FetchWait> {
   const { sql } = context;
   const packs = PacksSql.select(sql);
+  const lent =
+    borrowed.length === 0 && lends ? await lentFor(context, head.wants) : [];
+  if ("error" in lent) return lent;
+  const keys = borrowed.length === 0 ? lent : borrowed;
   // Wants by id: checked by the engine, which only its upload-pack does. A fork pull's run asks for
   // its head, which ci-checkout.ts checked against the run.
   const readable =
@@ -56,7 +106,7 @@ async function planFetch(
     head.deepenSince === null &&
     head.deepenNot.length === 0 &&
     head.filter === null &&
-    borrowed.length === 0;
+    keys.length === 0;
   // What the engine fills before it answers: not the hidden packs unless the wants may need one,
   // or the client's shallow commits do (a deepen walks from them, and one made before a rewrite may
   // now be only in a hidden pack).
@@ -66,7 +116,7 @@ async function planFetch(
       "fetch",
       forId,
       packsFor(context, [...head.wants, ...head.shallow], packs),
-      borrowed,
+      keys,
     );
 
   // A full clone never needs delta search: the stored packs back to back. A clone wants every ref,
@@ -170,20 +220,9 @@ async function planFetch(
       )?.oid,
   );
   if ("error" in deepenNot) return { error: deepenNot.error };
-  // A whole clone the engine builds goes to R2 as a flight's parts, at most FLIGHT_MAX_BYTES
-  // (clone-via-r2.md): one past it is refused here, at once, rather than at its 40th part. The
-  // packs the build reads are the estimate: a clone's pack holds what they do, its deltas reused. A fetch
-  // with haves, a shallow one or a filtered one sends less than they hold, so only the engine knows.
-  if (complete && head.haves.length === 0) {
-    const bytes = packsFor(context, head.wants, packs).reduce(
-      (n, p) => n + p.bytes,
-      0,
-    );
-    if (!followable(bytes))
-      return {
-        error: `githost: a whole clone of this repository would be about ${(bytes / 2 ** 30).toFixed(1)} GiB, past the ${String(FLIGHT_MAX_BYTES / 2 ** 30)} GiB githost streams in one clone; clone with --depth or --filter, then fetch the rest`,
-      };
-  }
+  // No refusal at plan time: the packs' summed bytes count an object once per pack that holds it
+  // (covers beside what they cover), 4.3 GiB for a 491 MiB clone of githost/githost. The flight's
+  // own FLIGHT_MAX_BYTES stops one that really is too large, at its 40th part (clone-via-r2.md).
   const engine: UploadPackHead = {
     ...(await grant()),
     tags: GitSql.selectTags(sql).map((t) => t.oid + ":" + t.peeled),

@@ -62,8 +62,13 @@ describe("REST v3 agent sessions", () => {
       auth: "Bearer " + w.accounts.person.token,
       body: { goal: { repo: "acceptance/pin", number: 3 }, message: "hi" },
     });
-    expect(r.status, JSON.stringify(r.body)).toBe(201);
-    expect(r.body).toMatchObject({ state: "starting", agent: "mona/scout" });
+    // Recorded, its runner's job still to queue.
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(r.body).toMatchObject({
+      state: "starting",
+      agent: "mona/scout",
+      pending: ["runner"],
+    });
     expect(w.sent.find((s) => s.path === "/session")?.body).toEqual({
       runner: null,
       goal: { repo: "acceptance/pin", number: 3 },
@@ -88,6 +93,13 @@ describe("REST v3 agent sessions", () => {
     });
     expect(badImage.status).toBe(422);
     expect(toAccount(w)).toEqual([["POST", "/session"]]);
+    // The same start asked again answers the session it started.
+    const again = await call(w, "POST", AGENT, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { message: "same" },
+    });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ state: "starting", pending: [] });
   });
 
   it("passes a size and an image on to the start", async () => {
@@ -96,7 +108,7 @@ describe("REST v3 agent sessions", () => {
       auth: "Bearer " + w.accounts.person.token,
       body: { size: "standard-4", image: "web" },
     });
-    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
     expect(w.sent.find((s) => s.path === "/session")?.body).toMatchObject({
       size: "standard-4",
       image: "web",
@@ -131,7 +143,7 @@ describe("REST v3 agent sessions", () => {
       auth,
       body: { message: "again" },
     });
-    expect(renew.status).toBe(201);
+    expect(renew.status).toBe(202);
     const goal = await call(w, "PATCH", `${AGENT}/${SESSION}`, {
       auth,
       body: { goal: null },
@@ -171,6 +183,56 @@ describe("REST v3 agent sessions", () => {
       },
     );
     expect(bad.status).toBe(422);
+  });
+
+  it("downloads the whole transcript byte for byte once it's assembled, and says to wait until then (program#390)", async () => {
+    const w = world();
+    const r = await call(w, "GET", `${AGENT}/${SESSION}/transcript.jsonl`, {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toBe('{"type":"user"}\n{"type":"assistant"}\n');
+    expect(r.headers.get("content-disposition")).toBe(
+      `attachment; filename="${SESSION}.jsonl"`,
+    );
+    expect(r.headers.get("x-githost-transcript-complete")).toBe("true");
+    expect(toAccount(w).at(-1)).toEqual([
+      "GET",
+      `/transcripts/${SESSION}/whole`,
+    ]);
+    const waiting = fakeWorld({
+      account: (s) =>
+        s.path === `/transcripts/${SESSION}/whole`
+          ? {
+              status: 202,
+              body: { ready: false, done: 5242880, of: 12582912, failed: null },
+            }
+          : sessionAccount(s),
+    });
+    const later = await call(
+      waiting,
+      "GET",
+      `${AGENT}/${SESSION}/transcript.jsonl`,
+      { auth: "Bearer " + waiting.accounts.person.token },
+    );
+    expect(later.status).toBe(202);
+    expect(later.headers.get("retry-after")).toBe("3");
+    expect(later.body).toMatchObject({ done: 5242880, of: 12582912 });
+  });
+
+  it("downloads it with a link's key and no credential, the key auth's to check (program#390)", async () => {
+    const w = world();
+    const r = await call(
+      w,
+      "GET",
+      `${AGENT}/${SESSION}/transcript.jsonl?key=k-1`,
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toBe('{"type":"user"}\n{"type":"assistant"}\n');
+    expect(toAccount(w).at(-1)).toEqual([
+      "GET",
+      `/transcripts/${SESSION}/whole?key=k-1`,
+    ]);
   });
 
   it("takes the agent's usage report in main's terms, as auth's", async () => {

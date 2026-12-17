@@ -24,7 +24,13 @@
 // repository instead (projects/selfhost/notebooks/restore-plan.md).
 import { mkdirSync, rmSync, statfsSync } from "node:fs";
 import { join } from "node:path";
-import { backupAll, client, verifyExport } from "./backup.ts";
+import {
+  backupAll,
+  client,
+  dropExportsOnSignal,
+  dropOpenExports,
+  verifyExport,
+} from "./backup.ts";
 import { targetFromEnv, upload } from "./backup-upload.ts";
 import { env } from "./env.ts";
 
@@ -76,10 +82,14 @@ const watch = setInterval(() => {
     `stopped: the disk is nearly full (${gib(now.free)} free) after exporting ${gib(start.free - now.free)}. The instance has outgrown this Container's disk: nothing is uploaded, and the last good backup stands`,
   );
   rmSync(dir, { recursive: true, force: true });
-  process.exit(3);
+  // An exit skips exportRepo's `finally`: the export it holds open is dropped here instead.
+  void dropOpenExports().finally(() => process.exit(3));
 }, 5_000);
 watch.unref();
 
+// A stopped Container (a deploy, the run's time limit) gets SIGTERM before it's killed: the export
+// open then is dropped, so its snapshot doesn't hold the repository's writes (backup.ts).
+dropExportsOnSignal();
 const t0 = Date.now();
 // No token: the egress adds the instance-export seal to each request (BackupEgress).
 const b = await backupAll(client(url, ""), dir);

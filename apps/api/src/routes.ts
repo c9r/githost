@@ -894,6 +894,42 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A page of the view's items, its filter applied, in its order (fields, per_page, after): the directory (1), the Project's GET /views/:n/items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/views/:view_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "As the org's: the directory (1), the Project's GET /views/:n/items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, layout, filter?, visible_fields?, sort_by?, group_by?, vertical_group_by?}: 201 the view (a writer's): the directory (1), the Project's POST /views (1).",
+  },
+  {
+    aspect: "projects",
+    method: "POST",
+    path: "/api/v3/users/:user_id/projectsV2/:project_number/views",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "As the org's, the owner named by id as GitHub's path does (a login works too): the owner's login and the Project from the directory (2), the Project (1).",
+  },
+  {
+    aspect: "projects",
     method: "POST",
     path: "/api/v3/orgs/:org/projectsV2/:project_number/drafts",
     accepts: [raw],
@@ -1738,6 +1774,33 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/releases/:release_id/assets/uploads",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "An asset uploaded in parts begun: ?name=&label=, {size, content_type?}, 1 byte to 2 GiB, reserved as an upload is (contents:write): the repository (1), the Repo, which reserves and starts R2's multipart upload (1), the release's tag (1), the uploader's name (1). 201 with the asset, `starter`, and its asset_id and part_size; 422 as for an upload.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/releases/assets/:asset_id/parts/:n",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A part of an upload in parts, 1 to 10000, at most 64 MiB with a Content-Length (411 without), streamed to R2: the repository (1), RepoService (1), the Repo and one R2 call there. {part_number, etag}; 403 another's upload; 409 one complete; 413 too large.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/releases/assets/:asset_id/complete",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{parts: [{part_number, etag}]}: an upload in parts completed (its uploader): the repository (1), the Repo, which completes R2's multipart upload (1), the release's tag (1), the uploader's name (1). 201 with the asset; 400 parts R2 refuses; 422 a size other than the one begun, the asset removed.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/releases/assets/:asset_id",
     accepts: [raw, anonymous],
@@ -1992,9 +2055,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/logs",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "A job's whole log as text/plain, piped with its Content-Length and never buffered (GitHub redirects to a download; the bytes come at once): directory repoByName (1), RepoService GET /ci/:repoId/jobs/:jobId/log (1), whose Repo decides who reads it (actions:read). 404 no repository, job or log; 410 expired.",
+      "A job's whole log as text/plain, piped with its Content-Length and never buffered (GitHub redirects to a download; the bytes come at once): directory repoByName (1), RepoService GET /ci/:repoId/jobs/:jobId/log (1), whose Repo decides who reads it (actions:read), with x-githost-log-complete: true. A running job: its first live page instead (the Repo's GET /ci/jobs/:id/log/live, 1, whose engine call reads the parts, 1), x-githost-log-complete: false and Link on to logs/live. 404 no repository or job; 410 expired.",
   },
   {
     aspect: "rest",
@@ -2084,7 +2147,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "GitHub's {repo_cache_size_limit_in_gb}, the cap past which the oldest entries are evicted (actions:read): directory repoByName (1), the Repo's GET /ci/caches/policy (1).",
+      "GitHub's {repo_cache_size_limit_in_gb} and our {repo_cache_size_limit_in_bytes}, the cap past which the oldest entries are evicted (actions:read): directory repoByName (1), the Repo's GET /ci/caches/policy (1).",
   },
   {
     aspect: "rest",
@@ -2093,7 +2156,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Set {repo_cache_size_limit_in_gb} (settings:write; 1 to 10): directory repoByName (1), the Repo's PUT /ci/caches/policy (1). 204.",
+      "Set {repo_cache_size_limit_in_gb} (1 to 10) or our {repo_cache_size_limit_in_bytes} (1 to 10 GiB), one of them (settings:write): directory repoByName (1), the Repo's PUT /ci/caches/policy (1). 204.",
   },
   {
     aspect: "rest",
@@ -3998,7 +4061,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "A page of the repository's comments, oldest first: rest listRepoComments (≤3). Link rel=next.",
+      "A page of the repository's comments, numbered issues' then issue files', oldest first, `since` keeping those changed at or after it: rest listRepoComments (≤3). Link rel=next.",
   },
   {
     aspect: "rest",
@@ -4166,6 +4229,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary: "{assignees}: removed, the issue after: rest assignIssue (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/import",
+    accepts: [raw],
+    // The directory's repository 1, the Repo's import 1, the issue's people named 1.
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{path, partial} (githost's): the issue file made a numbered issue by a repository admin, keeping its number (201; 200 when imported already): rest importIssue (≤3).",
   },
   {
     aspect: "rest",
@@ -4581,7 +4654,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{runner?, goal?, message?, role?, program?, repos?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and queues the runner's job, the names (1). 201.",
+      "{runner?, goal?, message?, role?, program?, repos?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and records it, its guide read and its runner's job queued from the agent's queue, the names (1). 202 with `pending`; 200 for the same start asked again while its session is live.",
   },
   {
     aspect: "principals",
@@ -4630,12 +4703,30 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/sessions/:session_id/transcript.jsonl",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The session's whole transcript as a download, byte for byte, streamed from one R2 object: the agent (1), auth's GET /transcripts/:session/whole (1), which assembles it on its queue first (202 with Retry-After until then).",
+  },
+  {
+    aspect: "principals",
     method: "POST",
     path: "/api/v3/users/:agent/sessions/:session_id/usage",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
       "{turns}: the agent's own report of what its harness used: the agent (1), auth's POST /session/usage (1), which admits only the agent itself, with a session token only that session's.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/sessions/:session_id/web-session",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{next?}: a one-time URL (60 s) that signs the caller's container browser in as the agent, for pages only (docs/api/runners.md): auth's POST /browser/code at its own Account (1), which admits only the agent on that session's token while the session runs. 201 {url, expires_at}.",
   },
   {
     aspect: "principals",
@@ -4753,6 +4844,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "Lift the agent's stop without starting a session, for one working outside githost: the agent by login (1), auth's DELETE /stop (1), which decides who may. 204.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/remove",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Remove a folder from the agent's home {path}: the agent by login (1), auth's POST /remove (1), which decides who may (whoever may stop it, never the agent) and queues the job on its runner. 202, with the job.",
   },
   {
     aspect: "principals",

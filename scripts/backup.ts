@@ -80,7 +80,8 @@ export interface Contents {
 /** An export's manifest.json (the fields read here). */
 interface Manifest {
   id: string;
-  packs: { key: string }[];
+  /** Each pack's key and its length, which its download must come to. */
+  packs: { key: string; bytes: number }[];
   tables: { name: string; columns: string[]; rows: number }[];
   prefixes: unknown[];
 }
@@ -271,6 +272,58 @@ export function client(
 }
 
 const repoPath = (full: string) => `/api/repos/${encodeURIComponent(full)}`;
+
+/**
+ * How often an export's manifest is read while its objects download. The server keeps a snapshot
+ * (and the packs it pins) for 30 minutes after its last read (docs/selfhost/backup.md), and one big
+ * pack can take longer than that to come down; a pack collected under a download cuts it short.
+ */
+const HOLD_EVERY_MS = 10 * 60_000;
+
+/**
+ * The exports this process holds open, by id, each with how to drop it. A signal (a Container
+ * stopped, a run timed out, Ctrl-C) ends Node without running exportRepo's `finally`, and an export
+ * left open keeps its snapshot's triggers on the repository: on 2026-12-16 one left open by a run
+ * that died mid-download made every write to githost/program fail once a deploy added a column
+ * (program projects/selfhost/notebooks/restore-plan.md). So a signal drops them first. A SIGKILL
+ * can't be caught: the server's lease on a snapshot is the guard for that.
+ */
+const openExports = new Map<string, () => Promise<unknown>>();
+
+/** The signals dropExportsOnSignal answers, with the exit code each would have given. */
+const SIGNALS = [
+  ["SIGTERM", 143],
+  ["SIGINT", 130],
+  ["SIGHUP", 129],
+] as const;
+
+/**
+ * Drop every export this process holds open, waiting at most `ms` for the server. For whatever ends
+ * a run with process.exit rather than by returning: exportRepo's `finally` doesn't run then.
+ */
+export async function dropOpenExports(ms = 20_000): Promise<void> {
+  if (openExports.size === 0) return;
+  log(`dropping ${openExports.size} open export(s) first`);
+  await Promise.race([
+    Promise.allSettled([...openExports.values()].map((drop) => drop())),
+    new Promise<void>((done) => setTimeout(done, ms).unref()),
+  ]);
+}
+
+/**
+ * On SIGTERM, SIGINT or SIGHUP: drop every export this process holds open (dropOpenExports), then
+ * exit with the signal's code. Install it once, where a run starts.
+ */
+export function dropExportsOnSignal(ms = 20_000): void {
+  let dropping = false;
+  for (const [signal, code] of SIGNALS)
+    process.on(signal, () => {
+      if (dropping) return;
+      dropping = true;
+      log(`${signal}`);
+      void dropOpenExports(ms).finally(() => process.exit(code));
+    });
+}
 
 /** `owner/name` split; a bare name is the acceptance organization's, as main's POST /api/repos defaulted it. */
 function ownerAndName(full: string): { owner: string; name: string } {
@@ -471,13 +524,25 @@ export async function exportRepo(
   const { owner, name } = ownerAndName(full);
   const api = repoPath(owner + "/" + name);
   const m = await c.json<Manifest>("POST", `${api}/export`);
+  const drop = () =>
+    c.req("DELETE", `${api}/export/${m.id}`, { ok: [204, 404] });
+  openExports.set(m.id, drop);
+  const hold = setInterval(() => {
+    void c
+      .req("GET", `${api}/export/${m.id}`)
+      .then((r) => r.arrayBuffer())
+      .catch((e: unknown) =>
+        log(`export ${m.id}: the hold's manifest read failed: ${String(e)}`),
+      );
+  }, HOLD_EVERY_MS);
+  hold.unref();
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
   const contents: Contents = { tables: {}, objects: [] };
   try {
     // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
     for (const p of m.packs)
       contents.objects.push(
-        (await download(c, api, m.id, `packs/${p.key}`, dir))!,
+        (await download(c, api, m.id, `packs/${p.key}`, dir, false, p.bytes))!,
       );
     for (const t of m.tables) {
       const file = join(dir, "tables", `${t.name}.jsonl`);
@@ -543,9 +608,9 @@ export async function exportRepo(
       used: keys.used.length,
     };
   } finally {
-    await c
-      .req("DELETE", `${api}/export/${m.id}`, { ok: [204, 404] })
-      .catch(() => {});
+    clearInterval(hold);
+    openExports.delete(m.id);
+    await drop().catch(() => {});
   }
   contents.complete = true;
   contents.seconds = (Date.now() - t0) / 1000;
@@ -563,6 +628,8 @@ async function download(
   path: string,
   dir: string,
   mayBeGone = false,
+  /** The length it must come to, where the manifest says (a pack): a short one fails here, at once. */
+  bytes?: number,
 ): Promise<ObjectEntry | null> {
   const file = join(dir, localPath(path));
   mkdirSync(dirname(file), { recursive: true });
@@ -588,6 +655,10 @@ async function download(
     },
     createWriteStream(file),
   );
+  if (bytes !== undefined && size !== bytes)
+    throw new Error(
+      `${path}: ${String(size)} bytes came, the export lists ${String(bytes)}`,
+    );
   return { path, size, sha256: h.digest("hex") };
 }
 
@@ -1259,6 +1330,27 @@ export async function regrant(
   return failed;
 }
 
+/**
+ * exportRepo, and once more on a fresh export if the first was dropped under it (`no such export`).
+ * A deploy that changes the repo Worker drops every snapshot an upgrade outlives (export-upgrade), so
+ * without this a run that spans a deploy loses every repository still downloading, and the largest
+ * always is one. Only once: a second drop means a second deploy or something else, and the
+ * repository is recorded as failed, as before.
+ */
+export async function exportFresh(
+  c: Client,
+  full: string,
+  dir: string,
+): Promise<Contents> {
+  try {
+    return await exportRepo(c, full, dir);
+  } catch (e) {
+    if (!(e as Error).message.includes("no such export")) throw e;
+    log(`${full}: its export was dropped mid-run; once more on a fresh one`);
+    return await exportRepo(c, full, dir);
+  }
+}
+
 /** Back up every repository the token can see, one at a time. Returns {done, failed}. */
 export async function backupAll(
   c: Client,
@@ -1303,7 +1395,7 @@ export async function backupAll(
       const target = join(dir, ...name.split("/"));
       const tmp = `${target}.partial`;
       try {
-        const t = await exportRepo(c, name, tmp);
+        const t = await exportFresh(c, name, tmp);
         rmSync(target, { recursive: true, force: true });
         renameSync(tmp, target);
         done.push(name);
@@ -1394,6 +1486,7 @@ export async function restoreAll(
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
+  dropExportsOnSignal();
   // The command and its operands; an empty one ("") reads as missing, as does an unset variable.
   const [cmd, a, b] = process.argv
     .slice(2, 5)

@@ -19,6 +19,7 @@
 // to the repository's public key, as `gh secret set` seals one; it's opened here, as a workflow secret
 // is, and only the plain value goes on to the keys object, in the call that keeps it.
 import * as Audit from "@githost/lib/audit";
+import { isOwnAgentToken } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -57,7 +58,8 @@ function requireChosen(access: Repo.ContextAccess): void {
 }
 
 /**
- * 403 unless the caller is a person who chose to (requireChosen), or an agent on its own token or session:
+ * 403 unless the caller is a person who chose to (requireChosen), or an agent on its own token (lib's
+ * isOwnAgentToken: a token it was given, its session's, or that session's browser):
  * not a job's token, nor a service acting for someone, which aren't an agent's own principal here.
  */
 function requireSaver(access: Repo.ContextAccess): void {
@@ -66,11 +68,7 @@ function requireSaver(access: Repo.ContextAccess): void {
     claims?.kind === "service" && claims.acting.kind === "on"
       ? claims.acting.claims
       : claims;
-  if (
-    who?.kind === "agent" &&
-    (who.credential.kind === "token" || who.credential.kind === "session")
-  )
-    return;
+  if (who?.kind === "agent" && isOwnAgentToken(who)) return;
   requireChosen(access);
 }
 

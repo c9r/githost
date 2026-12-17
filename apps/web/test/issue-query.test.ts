@@ -22,6 +22,9 @@ void test("words go to the titles; nothing typed searches nothing", () => {
     noLabel: false,
     parent: null,
     issueType: null,
+    hasParent: undefined,
+    typed: undefined,
+    subIssues: undefined,
     repo: null,
     merged: undefined,
     draft: undefined,
@@ -167,6 +170,23 @@ void test("type: with any other name is an issue type, and parent-issue: names i
   assert.deepEqual(issueQuery("parent-issue:12", involved).ignored, [
     "parent-issue:12",
   ]);
+});
+
+void test("has: and no: parent-issue, type and sub-issues narrow to issues", () => {
+  const q = issueQuery("no:parent-issue has:sub-issues no:type", involved);
+  assert.deepEqual(
+    [q.hasParent, q.subIssues, q.typed, q.kind, q.ignored],
+    [false, true, false, "issue", []],
+  );
+  const r = issueQuery("has:parent-issue no:sub-issues has:type", involved);
+  assert.deepEqual([r.hasParent, r.subIssues, r.typed], [true, false, true]);
+  assert.deepEqual(
+    [
+      issueQuery("", involved).hasParent,
+      issueQuery("has:milestone", involved).ignored,
+    ],
+    [undefined, ["has:milestone"]],
+  );
 });
 
 void test("other qualifiers are searched without, as typed", () => {

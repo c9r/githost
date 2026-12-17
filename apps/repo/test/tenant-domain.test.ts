@@ -383,6 +383,16 @@ async function buildWorld(): Promise<void> {
   });
   expect(toMember).toMatchObject({ inviteId: 2 });
   await ok(t104, "POST", "/reach/invitations/2/accept", as("member"));
+  // The world's invitations go unannounced: their Inbox notices are one test's subject (which
+  // queues its own), and the Tenant's alarm budget would otherwise spend a test's drain on them.
+  await runInDurableObject(
+    env.TenantDomain.getByName(t104),
+    async (_i: TenantDomain, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "DELETE FROM actor_queue WHERE type = 'reach/invited'",
+      );
+    },
+  );
 }
 
 async function replayAgainstDomain(
@@ -3494,7 +3504,7 @@ describe("roles for an Inbox's settle", () => {
     }
   });
 
-  it("never answers a retired agent assignable or asked, a placeholder for an imported identity among them", async () => {
+  it("never answers a retired agent assignable or asked", async () => {
     const o = tenantName("org");
     await ok(
       o,
@@ -3847,8 +3857,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
 
   it("makes an org a source at its new member's home, with the role, and signs it after a miss", async () => {
     await ok(org(), "POST", "/reach/invitations/1/accept", as("stranger"));
-    expect(await sources()).toEqual({ sources: [], total: 0 });
-    await drainOrg();
+    // No drain: the acceptance delivered it before it answered.
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: "member", sig: null, epoch: 0 }],
       total: 1,
@@ -4023,10 +4032,13 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     ).toMatchObject({
       invitations: [{ tenantId: A.org, inviteId, inviteeId: A.agent }],
     });
-    // The person's own list doesn't hold it; a stranger can't read the agent's.
+    // The person's own list holds it too, with its invitee: they answer for it. A stranger can't
+    // read the agent's.
     expect(
       await ok(tenantName("person"), "GET", "/views/invitations", as("person")),
-    ).toMatchObject({ invitations: [] });
+    ).toMatchObject({
+      invitations: [{ tenantId: A.org, inviteId, inviteeId: A.agent }],
+    });
     const stranger = await call(
       tenantName("person"),
       "GET",
@@ -4035,6 +4047,81 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     );
     expect(stranger.status).toBe(404);
     await stranger.text();
+  });
+
+  it("tells an invitation in the Inbox of whoever answers it: the invitee, or an agent's person", async () => {
+    await applyDirectory(env.directory);
+    await env.directory
+      .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
+      .bind(blockOf(A.agent), A.person)
+      .run();
+    const inbox = (id: number) => env.InboxDomain.getByName("i" + String(id));
+    const inboxCall = async (
+      id: number,
+      method: string,
+      path: string,
+      caller: Caller,
+      body: unknown = null,
+    ): Promise<unknown> => {
+      const seal = await sealFor(caller);
+      const res = await inbox(id).fetch("https://inbox.local" + path, {
+        method,
+        headers: {
+          ...(seal === null ? {} : { Authorization: "Bearer " + seal }),
+          ...(body === null ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(body === null ? {} : { body: JSON.stringify(body) }),
+      });
+      const text = await res.text();
+      if (res.status >= 300)
+        throw new Error(path + " → " + String(res.status) + " " + text);
+      return text === "" ? null : JSON.parse(text);
+    };
+    for (const id of [A.stranger, A.person])
+      await inboxCall(id, "POST", "/", auth("construct"), { accountId: id });
+    const invite = (inviteeId: number) =>
+      ok(org(), "POST", "/reach/invitations", as("person"), {
+        kind: "repo",
+        repoId: REPOS.orgRepo,
+        inviteeId,
+        role: "read",
+        refs: null,
+        paths: null,
+      });
+    await invite(A.stranger);
+    await invite(A.agent);
+    // To the org too: the world's invitation declined, and stranger invited again.
+    await ok(org(), "DELETE", "/reach/invitations/1", as("stranger"));
+    await ok(org(), "POST", "/reach/invitations", as("person"), {
+      kind: "org",
+      repoId: null,
+      inviteeId: A.stranger,
+      role: "member",
+    });
+    // The notices wait behind what else the invitations queued.
+    for (let i = 0; i < 4; i += 1) await drainOrg();
+    // Each Inbox holds the line: a repository's as a slot, to settle on its own queue
+    // (inbox-domain.test.ts settles one); an organization's, with no repository, as its own thread.
+    const held = async (id: number): Promise<string[][]> =>
+      runInDurableObject(
+        inbox(id),
+        async (_i: unknown, state: DurableObjectState) =>
+          state.storage.sql
+            .exec<{ reason: string; title: string }>(
+              "SELECT reason, subject ->> 'title' AS title FROM slots UNION ALL " +
+                "SELECT reason, subject ->> 'title' AS title FROM threads ORDER BY title",
+            )
+            .toArray()
+            .map((r) => [r.reason, r.title]),
+      );
+    expect(await held(A.stranger)).toEqual([
+      ["invitation", "Invitation to join octo-org"],
+      ["invitation", "Invitation to join octo-org/vault"],
+    ]);
+    // The agent's goes to its person, named for the agent.
+    expect(await held(A.person)).toEqual([
+      ["invitation", "Invitation for your agent to join octo-org/vault"],
+    ]);
   });
 
   it("tells another owner's agent's home of an invitation, its home read from the directory", async () => {
@@ -7992,7 +8079,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       ).toBe(400);
   });
 
-  it("narrows by parent-issue: and by type: as the org names its types now", async () => {
+  it("narrows by parent-issue:, type:, and has:/no: parent-issue, type and sub-issues, as the org names its types now", async () => {
     const t = tenantName("org");
     // The org's types as it starts: Task 1, Bug 2, Feature 3.
     await deliver(t, orgStream, [
@@ -8008,6 +8095,13 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await numbers("&parent=1")).toEqual([3, 2]);
     expect(await numbers("&type=bug")).toEqual([1]);
     expect(await numbers("&parent=1&type=Task")).toEqual([2]);
+    // has: and no: parent-issue, type and sub-issues.
+    expect(await numbers("&hasParent=true")).toEqual([3, 2]);
+    expect(await numbers("&hasParent=false")).toEqual([4, 1]);
+    expect(await numbers("&subIssues=true")).toEqual([1]);
+    expect(await numbers("&subIssues=false")).toEqual([4, 3, 2]);
+    expect(await numbers("&typed=true")).toEqual([2, 1]);
+    expect(await numbers("&typed=false")).toEqual([4, 3]);
     // A rename is the org's one row: search follows it.
     await ok(t, "PUT", "/issue-types/2", as("person"), {
       name: "Defect",
@@ -8015,6 +8109,9 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
     expect(await numbers("&type=bug")).toEqual([]);
     expect(await numbers("&type=defect")).toEqual([1]);
+    // A type the org deletes is none.
+    await ok(t, "DELETE", "/issue-types/1", as("person"));
+    expect(await numbers("&typed=false")).toEqual([4, 3, 2]);
     expect(
       (await call(t, "GET", "/reviews?state=all&type=", as("person"))).status,
     ).toBe(400);
@@ -9288,6 +9385,40 @@ describe("the feed and reviews, as a reader sees them", () => {
     const outside = await call(org, "GET", "/feed/agents", as("stranger"));
     expect(outside.status).toBe(404);
     await outside.text();
+  });
+
+  it("tells an org's agent with a grant for some repositories where the agents it reads stand", async () => {
+    const org = tenantName("org");
+    // The whole feed stays the members': its grant doesn't read every repository (and this 404 is
+    // what MCP's `agents` read as no session known, for every agent).
+    const feed = await call(
+      org,
+      "GET",
+      "/feed/agents?ids=" + String(A.orgAgent),
+      as("orgAgent"),
+    );
+    expect(feed.status).toBe(404);
+    await feed.text();
+    const asked = await call(
+      org,
+      "GET",
+      "/feed/agents/now?ids=" + String(A.orgAgent),
+      as("orgAgent"),
+    );
+    expect(asked.status).toBe(200);
+    expect(await asked.json()).toEqual({
+      agents: [{ agentId: A.orgAgent, now: null }],
+      refused: [],
+    });
+    // A member who isn't in its chain reads its statuses no more than this: refused, by name.
+    expect(
+      await ok(
+        org,
+        "GET",
+        "/feed/agents/now?ids=" + String(A.orgAgent),
+        as("member"),
+      ),
+    ).toEqual({ agents: [], refused: [A.orgAgent] });
   });
 });
 
