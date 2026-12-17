@@ -81,6 +81,10 @@ export interface AtWork {
   readonly events: readonly GitEvent[];
   /** The sessions of `also`'s agents, by login. */
   readonly alsoSessions: ReadonlyMap<string, ShownCompact>;
+  /** How many agents `also` has, as auth counts them; 0 without it. */
+  readonly alsoTotal: number;
+  /** How many of them this page holds. */
+  readonly alsoListed: number;
 }
 
 /** The newest words of `owner`'s agents after `after`, whoever spoke last first; null where they aren't the viewer's to read. */
@@ -294,6 +298,11 @@ export async function agentsAtWork(
     byWord: words !== null,
     events: eventRows(acts, who, (id) => repos.get(id)),
     alsoSessions: alsoAgents?.sessions ?? new Map<string, ShownCompact>(),
+    alsoTotal: alsoAgents?.agents?.total ?? 0,
+    alsoListed: new Set([
+      ...(alsoWords?.agents ?? []).map((a) => who(a.agentId).login),
+      ...alsoRows.map((p) => p.name),
+    ]).size,
     next: words === null ? (people.agents?.next ?? null) : words.next,
     moreReady:
       reviews.cursor !== null ||

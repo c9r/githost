@@ -5861,7 +5861,7 @@ jobs:
       expect(first !== undefined, "no Since you were last caught up island");
       const never = await b.get(first);
       expect(
-        never.status === 200 && never.html.includes("I&#39;m caught up"),
+        never.status === 200 && /I(&#39;|')m caught up<\/button>/.test(never.html),
         `the island before she's ever caught up: ${never.status}`,
       );
       const stand = await api<{ id: number }>(

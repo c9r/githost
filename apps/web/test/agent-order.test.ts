@@ -1,6 +1,6 @@
-// The groups of /agents (lib/account/agent-order.ts): out of budget is ready for you; a live session is
+// The groups of /agents (lib/account/agent-order.ts): out of budget or a review asked is ready for you; a live session is
 // working, newest word first; asleep and not running are apart; revoked agents are out and counted;
-// something open for the viewer never moves a row.
+// a review asked of the person puts its row under ready for you.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FRESH_MS, groupRows } from "../src/lib/account/agent-order.ts";
@@ -83,15 +83,15 @@ void test("another owner's agent, with no session read, works while its words ar
   assert.deepEqual(names(g.idle), ["stale"]);
 });
 
-void test("something open doesn't move a row; revoked agents are out and counted", () => {
+void test("a review asked of the person is ready for them; revoked agents are out and counted", () => {
   const g = groupRows(
-    [row("trial", undefined, { open: true }), row("gone", NOW - HOUR, { revoked: true })],
+    [row("trial", undefined, { open: true }), row("quiet", undefined), row("gone", NOW - HOUR, { revoked: true })],
     () => ({ state: "none" }),
     () => undefined,
     NOW,
   );
-  assert.deepEqual(names(g.idle), ["trial"]);
-  assert.deepEqual(names(g.ready), []);
+  assert.deepEqual(names(g.ready), ["trial"]);
+  assert.deepEqual(names(g.idle), ["quiet"]);
   assert.equal(g.revoked, 1);
 });
 

@@ -1,11 +1,12 @@
 // The groups of /agents, by what's happening (program projects/design/journeys, j3-agents):
-// - **Ready for you:** out of budget, so it waits until you choose to fund it.
+// - **Ready for you:** something for the person, when they choose: a budget to fund, or a review
+//   they were asked for (design-head on program#393).
 // - **Working:** a live session, or words in the last day where no session was read (another
 //   owner's agent); the newest word first.
 // - **Asleep:** a session waiting for its next message.
-// - **Not running:** no session; whoever was heard from last first.
-// Something open for the viewer is a line on its row (components/AgentRow.astro), never the reason
-// a row moves up. Revoked agents are out of the list; the page says how many.
+// - **Not running:** no session.
+// Within each, whoever was heard from last first. Revoked agents are out of the list; the page says
+// how many.
 import type { WorkRow } from "./at-work";
 import type { ShownCompact } from "./people-index";
 
@@ -27,7 +28,8 @@ type Group = "ready" | "working" | "asleep" | "idle";
 /** Which group a row is in, by its session (where read) and its words. */
 export function groupOf(r: WorkRow, session: Session, now: number): Group {
   const state = session?.state;
-  if (state === "exhausted") return "ready";
+  // Something for the person: a budget to fund, or a review they were asked for (journey 5).
+  if (state === "exhausted" || r.open.length > 0) return "ready";
   if (state === "asleep") return "asleep";
   if (state !== undefined && state !== "none") return "working";
   if (state === undefined && r.said !== null && now - r.said.at < FRESH_MS)

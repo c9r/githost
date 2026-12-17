@@ -19,19 +19,27 @@ import StateLabel from "./StateLabel.astro";
 import Time from "./Time.astro";
 interface Props {
   row: WorkRow;
-  /** Whose agents the page lists: an agent of theirs goes by its own name alone. */
-  owner: string;
+  /** Whose agents the page lists, as its lede says: an agent of theirs goes by its own name alone. */
+  owners: readonly string[];
   /** What it did last; shown when it has said nothing since. */
   act?: { text: string; repo: string; at: number } | undefined;
   /** Its session here, where it has one. */
   session?: ShownCompact | undefined;
+  /** The state its group's heading already says ("running" under Working): the row leaves it out. */
+  groupState?: string | undefined;
 }
-const { row, owner, act, session } = Astro.props;
+const { row, owners, act, session, groupState } = Astro.props;
 const { agent, said, open } = row;
 const [first, ...others] = open;
 const since = act !== undefined && (said === null || act.at > said.at) ? act : undefined;
 const whose = agent.name.slice(0, agent.name.indexOf("/"));
-const own = whose.toLowerCase() === owner.toLowerCase();
+const own = owners.some((o) => o.toLowerCase() === whose.toLowerCase());
+/** What's ready for the person, as one line leads with it. */
+const READY_WORDS: Readonly<Record<keyof typeof OPEN_WORDS, string>> = {
+  review: "Ready for your review",
+  merge: "Ready to merge",
+  run: "A run ready for your approval",
+};
 const called = agentShown(agent.name, whose);
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 /** Spent: cents under $10, where they still say something; whole dollars from there, at a glance. */
@@ -41,7 +49,7 @@ const budgetWords = (n: number): string => (Number.isInteger(n) ? `$${n.toLocale
 const spend = session?.spend;
 const spent = spend === undefined ? null : spend.budget === null ? spentWords(spend.spent) : `${spentWords(spend.spent)} of ${budgetWords(spend.budget)}`;
 const out = session?.state === "exhausted";
-const liveSession = session !== undefined && session.state !== "none" && session.state !== "exhausted" ? session : undefined;
+const liveSession = session !== undefined && session.state !== "none" && session.state !== "exhausted" && session.state !== groupState ? session : undefined;
 ---
 <li class:list={["agent", { revoked: agent.revoked, out }]}>
   <p class="agent-who">
@@ -63,16 +71,7 @@ const liveSession = session !== undefined && session.state !== "none" && session
       {since !== undefined && <span>{said === null ? capital(since.text) : since.text} in <a href={repoPath(since.repo)}>{since.repo}</a> <Time at={since.at} /></span>}
     </p>
     {first !== undefined && (
-      <div class="agent-open">
-        <span>{OPEN_WORDS[first.kind]}</span>
-        <a href={first.href}>{first.title}</a>
-        {others.length > 0 && (
-          <details>
-            <summary>and {others.length} more</summary>
-            <ul>{others.map((o) => <li><a href={o.href}>{o.title}</a> <span>{OPEN_WORDS[o.kind]}</span></li>)}</ul>
-          </details>
-        )}
-      </div>
+      <p class="agent-open">{READY_WORDS[first.kind]}: <a href={first.href}>{first.title}</a>{others.length > 0 && <>, and {others.map((o, i) => <>{i > 0 && ", "}<a href={o.href}>{o.title}</a></>)}</>}</p>
     )}
   </div>
   <div class="agent-side">
@@ -100,11 +99,8 @@ const liveSession = session !== undefined && session.state !== "none" && session
   .agent-meta > :global(:not(:last-child))::after { content: "·"; margin-left: var(--space-2); color: var(--fg-subtle); }
   .agent-meta a { text-decoration: underline; text-decoration-color: var(--border-default); }
   .agent-meta a.agent-state { text-decoration: none; }
-  .agent-open { display: flex; flex-direction: column; margin-top: var(--space-1); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-subtle); font-size: var(--text-sm); line-height: var(--lh-normal); overflow-wrap: anywhere; }
-  .agent-open a { font-weight: var(--fw-medium); }
-  .agent-open span, .agent-open summary { font-size: var(--text-meta); color: var(--fg-muted); }
-  .agent-open summary { min-height: 24px; width: fit-content; cursor: pointer; }
-  .agent-open ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .agent-open { font-size: var(--text-sm); line-height: var(--lh-normal); color: var(--fg-muted); overflow-wrap: anywhere; }
+  .agent-open a { color: var(--fg-default); font-weight: var(--fw-medium); }
   .agent-side { display: flex; justify-content: flex-end; }
   .agent-spent { font-size: var(--text-meta); line-height: 24px; color: var(--fg-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
   .revoked :global(.mark) { opacity: 0.55; }
