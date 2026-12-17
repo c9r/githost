@@ -35,6 +35,22 @@ const AGENT_SIZE_DISK: Readonly<Record<AgentSize, number>> = {
   "standard-4": 20e9,
 };
 
+/** Each size's vCPUs, as Cloudflare gives them: what a devcontainer's `hostRequirements.cpus` is met by. */
+const AGENT_SIZE_VCPU: Readonly<Record<AgentSize, number>> = {
+  "standard-1": 0.5,
+  "standard-2": 1,
+  "standard-3": 2,
+  "standard-4": 4,
+};
+
+/** Each size's memory, bytes, as Cloudflare gives it (GiB). */
+const AGENT_SIZE_MEMORY: Readonly<Record<AgentSize, number>> = {
+  "standard-1": 4 * 2 ** 30,
+  "standard-2": 6 * 2 ** 30,
+  "standard-3": 8 * 2 ** 30,
+  "standard-4": 12 * 2 ** 30,
+};
+
 const isAgentSize = (v: unknown): v is AgentSize =>
   typeof v === "string" && (AGENT_SIZES as readonly string[]).includes(v);
 
@@ -46,6 +62,8 @@ export type { AgentSize };
 export {
   AGENT_SIZES,
   AGENT_SIZE_DISK,
+  AGENT_SIZE_MEMORY,
+  AGENT_SIZE_VCPU,
   AGENT_SIZE_WORDS,
   DEFAULT_AGENT_SIZE,
   agentSizesSaid,

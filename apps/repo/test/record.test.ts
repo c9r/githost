@@ -21,6 +21,7 @@ import type * as Inbox from "../src/inbox/inbox.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordConfig from "../src/record/record-config.ts";
+import * as RecordDevcontainer from "../src/record/record-devcontainer.ts";
 import * as RecordGuide from "../src/record/record-guide.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -4774,5 +4775,166 @@ describe("a role's guide (GET /record/guide)", () => {
     expect(long.cut).toBe(true);
     expect(new TextEncoder().encode(long.text).length).toBeLessThanOrEqual(50);
     expect(long.text).toMatch(/^é+\n\n\[cut\]$/);
+  });
+});
+
+describe("a repository's devcontainer.json (GET /record/devcontainer)", () => {
+  /** An engine holding `files` (path to text; null: too large to read) at every commit, and the calls. */
+  const holding = (
+    access: Repo.ContextAccess,
+    files: Readonly<Record<string, string | null>>,
+    calls: string[],
+  ): Repo.ContextAccess => {
+    const engine: Engine.Port = {
+      ...noEngine,
+      code<T>(_g: Granted, action: CodeAction, params: Engine.Params) {
+        const p = params as { paths?: string[]; path?: string };
+        calls.push(action + " " + (p.paths?.join(",") ?? p.path ?? ""));
+        if (action === "blobs")
+          return Promise.resolve({
+            ok: true,
+            value: {
+              files: (p.paths ?? []).map((path) =>
+                path in files
+                  ? { path, oid: "e".repeat(40), text: files[path] ?? null }
+                  : { path, oid: null },
+              ),
+            },
+          } as Engine.Answer<T>);
+        if (action === "tree") {
+          const entries = Object.keys(files)
+            .filter((f) => f.startsWith(p.path + "/"))
+            .map((path) => ({ path, type: "blob" }));
+          return Promise.resolve(
+            (entries.length === 0
+              ? { ok: false, status: 404, message: "directory not found" }
+              : {
+                  ok: true,
+                  value: { entries, truncated: false, total: entries.length },
+                }) as Engine.Answer<T>,
+          );
+        }
+        return Promise.reject(new Error("unexpected " + action));
+      },
+    };
+    return {
+      ...access,
+      context: {
+        ...access.context,
+        ports: { ...access.context.ports, engine },
+      },
+    };
+  };
+
+  const read = async (
+    files: Readonly<Record<string, string | null>>,
+    path: string | null = null,
+  ) =>
+    await withCollab(async (plain) => {
+      const calls: string[] = [];
+      push(plain, ZERO, A, T0);
+      const access = holding(plain, files, calls);
+      try {
+        const got = await RecordDevcontainer.devcontainer(access, 1, path);
+        return { got, calls };
+      } catch (error) {
+        return { got: String(error), calls };
+      }
+    });
+
+  it("reads .devcontainer/devcontainer.json first, then .devcontainer.json, in one engine call", async () => {
+    const both = await read({
+      ".devcontainer/devcontainer.json": '{"postCreateCommand": "a"}',
+      ".devcontainer.json": '{"postCreateCommand": "b"}',
+    });
+    expect(both.calls).toEqual([
+      "blobs .devcontainer/devcontainer.json,.devcontainer.json",
+    ]);
+    expect(both.got).toMatchObject({
+      devcontainer: {
+        path: ".devcontainer/devcontainer.json",
+        commit: A,
+        postCreateCommand: "a",
+      },
+    });
+    const root = await read({
+      ".devcontainer.json": '{"hostRequirements": {"memory": "8gb"}}',
+    });
+    expect(root.got).toMatchObject({
+      devcontainer: { path: ".devcontainer.json" },
+      size: "standard-3",
+    });
+  });
+
+  it("falls back to the first named one, in at most three engine calls, and answers null with none", async () => {
+    const named = await read({
+      ".devcontainer/web/devcontainer.json": '{"postStartCommand": "w"}',
+      ".devcontainer/api/devcontainer.json": '{"postStartCommand": "a"}',
+    });
+    expect(named.calls).toEqual([
+      "blobs .devcontainer/devcontainer.json,.devcontainer.json",
+      "tree .devcontainer",
+      "blobs .devcontainer/api/devcontainer.json",
+    ]);
+    expect(named.got).toMatchObject({
+      devcontainer: { path: ".devcontainer/api/devcontainer.json" },
+    });
+    const none = await read({ "README.md": "hi" });
+    expect(none.got).toBeNull();
+    expect(none.calls).toHaveLength(2);
+  });
+
+  it("costs rows of its own a fixed few, and writes none (MECHANISMS §8: a start ≤ 20 R)", async () => {
+    // Rows per use: the read's own statements (the default branch's ref), however the repository's
+    // devcontainer files are laid out. The request's per-wake floor is the route's, counted by the
+    // rows suite; this holds what the read adds to a start.
+    const rows = await withCollab(async (plain) => {
+      push(plain, ZERO, A, T0);
+      const cursors: { rowsRead: number; rowsWritten: number }[] = [];
+      const sql = plain.context.sql;
+      const counted = new Proxy(sql, {
+        get(target, key, receiver) {
+          if (key !== "exec") return Reflect.get(target, key, receiver) as unknown;
+          return (...args: Parameters<typeof sql.exec>) => {
+            const cursor = target.exec(...args);
+            cursors.push(cursor);
+            return cursor;
+          };
+        },
+      });
+      const access = holding(
+        { ...plain, context: { ...plain.context, sql: counted } },
+        { ".devcontainer/api/devcontainer.json": "{}" },
+        [],
+      );
+      await RecordDevcontainer.devcontainer(access, 1, null);
+      return {
+        read: cursors.reduce((s, c) => s + c.rowsRead, 0),
+        written: cursors.reduce((s, c) => s + c.rowsWritten, 0),
+      };
+    });
+    expect(rows.read).toBeLessThanOrEqual(2);
+    expect(rows.written).toBe(0);
+  });
+
+  it("reads a path asked for, refusing one Codespaces wouldn't read or that isn't there", async () => {
+    const files = {
+      ".devcontainer/devcontainer.json": "{}",
+      ".devcontainer/py/devcontainer.json": '{"postCreateCommand": "p"}',
+    };
+    expect(
+      (await read(files, ".devcontainer/py/devcontainer.json")).got,
+    ).toMatchObject({ devcontainer: { postCreateCommand: "p" } });
+    expect((await read(files, "src/devcontainer.json")).got).toContain("path:");
+    expect((await read(files, ".devcontainer.json")).got).toContain(
+      "there's no .devcontainer.json",
+    );
+  });
+
+  it("starts a broken or unreadable file as a recovery, saying why", async () => {
+    const broken = await read({ ".devcontainer.json": "{ nope" });
+    expect(broken.got).toMatchObject({ devcontainer: { recovery: true } });
+    const large = await read({ ".devcontainer.json": null });
+    expect(large.got).toMatchObject({ devcontainer: { recovery: true } });
   });
 });
