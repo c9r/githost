@@ -3126,9 +3126,13 @@ describe("the mirror", () => {
     ]);
   });
 
-  it("is taken from the mirror when someone but its giver gives the key a new value", async () => {
+  it("is taken from the mirror and workflows when someone but its giver gives the key a new value", async () => {
     const repoId = await makeRepo();
-    const key = await save(repoId, { name: "MIRROR_TOKEN", where: GITHUB });
+    const key = await save(repoId, {
+      name: "MIRROR_TOKEN",
+      where: GITHUB,
+      workflows: true,
+    });
     const keyAt = "/keys/" + String(key.number);
     await ok(asPerson(repoId, "PUT", keyAt + "/mirror", {}));
     const version = async () =>
@@ -3140,9 +3144,11 @@ describe("the mirror", () => {
         value: VALUE + "2",
       }),
     );
-    expect(
-      (await ok(asPerson<Keys.View>(repoId, "GET", keyAt))).mirror,
-    ).toMatchObject({ givenBy: OWNER });
+    const kept = await ok(asPerson<Keys.View>(repoId, "GET", keyAt));
+    expect([kept.mirror?.givenBy, kept.workflows?.givenBy]).toEqual([
+      OWNER,
+      OWNER,
+    ]);
     // Another person's change that keeps the value leaves it given too.
     const byWriter = async (body: object) =>
       ok(
@@ -3169,12 +3175,14 @@ describe("the mirror", () => {
           },
         ),
       );
-    expect(
-      (await byWriter({ about: "Pushes the mirror" })).mirror,
-    ).toMatchObject({ givenBy: OWNER });
+    const about = await byWriter({ about: "Pushes the mirror" });
+    expect([about.mirror?.givenBy, about.workflows?.givenBy]).toEqual([
+      OWNER,
+      OWNER,
+    ]);
     // Another person's new value is a key its giver never gave: the mirror has it no more.
     const changed = await byWriter({ value: VALUE + "3" });
-    expect(changed.mirror).toBeNull();
+    expect([changed.mirror, changed.workflows]).toEqual([null, null]);
     expect(await mirrorKey(repoId, "MIRROR_TOKEN")).toEqual({
       key: null,
       givenBy: null,

@@ -598,7 +598,7 @@ async function requireAbove(
  * somewhere that shows it: always for a new host or header, which the box is bound to, and for more
  * requests unless it's whoever saved it. Who may: replacing(). A new value is the changer's key from then on,
  * as it would be saved: a person's, or the agent's that gave it (1 call to the saver's home when it asks); the
- * mirror keeps it only if the changer is who gave it to the mirror.
+ * mirror and workflows keep it only if the changer is who gave it to them.
  */
 async function change(
   access: Keys.ContextAccess,
@@ -668,13 +668,18 @@ async function change(
       },
       despite?.service ?? null,
     );
-    // The mirror was given the key that was there: a new value from anyone but who gave it is a key they never
-    // said the mirror may push with, so the mirror has it no more, until they, or whoever it's theirs to give
-    // now, give it again.
+    // The mirror and workflows were given the key that was there: a new value from anyone but who gave it is a
+    // key they never said may be used so (rev-auth: a gift is consent to one credential), so the gift goes,
+    // until they, or whoever it's theirs to give now, give it again.
     if (body.value !== null) {
-      const given = KeysSql.selectMirror(sql, ref.number).get(ref.number);
-      if (given !== undefined && given.givenBy !== by)
+      const mirror = KeysSql.selectMirror(sql, ref.number).get(ref.number);
+      if (mirror !== undefined && mirror.givenBy !== by)
         KeysSql.deleteMirror(sql, ref);
+      const workflows = KeysSql.selectWorkflows(sql, ref.number).get(
+        ref.number,
+      );
+      if (workflows !== undefined && workflows.givenBy !== by)
+        KeysSql.deleteWorkflows(sql, ref);
     }
     return viewOf(context, key, KeysSql.selectUsers(sql, ref));
   });
