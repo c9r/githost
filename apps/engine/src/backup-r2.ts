@@ -16,8 +16,13 @@ export function backupBucket(r2: R2Bucket): BackupBucket {
   };
   return {
     head: async (key) => (await r2.head(key))?.size ?? null,
-    get: async (key) => {
-      const o = await r2.get(key);
+    get: async (key, range) => {
+      const o = await r2.get(
+        key,
+        range === undefined
+          ? undefined
+          : { range: { offset: range.offset, length: range.length } },
+      );
       return o === null ? null : { body: o.body, size: o.size };
     },
     put: async (key, body, size) => {

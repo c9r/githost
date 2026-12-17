@@ -189,6 +189,51 @@ void describe("backupEgress's bucket", () => {
     assert.ok(h.bucket.objects.has("githost.example/packs/a b.pack"));
   });
 
+  void it("reads a range of an object: 206 with where it lies, one bucket call, the range at most PART_BYTES", async () => {
+    const h = harness();
+    await call(h, "PUT", "githost.example/packs/p.pack", "0123456789");
+    const ranged = (range: string) =>
+      backupEgress(
+        new Request(B + "githost.example/packs/p.pack", {
+          headers: { range },
+        }),
+        h.to,
+      );
+    const mid = await ranged("bytes=2-5");
+    assert.equal(mid.status, 206);
+    assert.equal(mid.headers.get("content-range"), "bytes 2-5/10");
+    assert.equal(mid.headers.get("content-length"), "4");
+    assert.equal(mid.headers.get("x-object-size"), "10");
+    assert.equal(await mid.text(), "2345");
+    assert.ok(h.bucket.seen.includes("get githost.example/packs/p.pack 2+4"));
+    // Past the end: what there is, as R2 gives it; wholly past it, none, and 416.
+    const tail = await ranged("bytes=8-20");
+    assert.equal(tail.headers.get("content-range"), "bytes 8-9/10");
+    assert.equal(await tail.text(), "89");
+    const past = await ranged("bytes=10-12");
+    assert.equal(past.status, 416);
+    assert.equal(past.headers.get("content-range"), "bytes */10");
+    // Anything but one closed range of at most PART_BYTES is refused before the bucket is asked.
+    const before = h.bucket.seen.length;
+    for (const range of [
+      "bytes=2-",
+      "bytes=-3",
+      "bytes=5-2",
+      "bytes=0-1,3-4",
+      "items=0-1",
+      "bytes= 0-1",
+      "bytes=0x0-1",
+      `bytes=0-${String(PART_BYTES)}`,
+      "bytes=0-9999999999999999",
+    ])
+      assert.equal((await ranged(range)).status, 416, range);
+    assert.equal(h.bucket.seen.length, before);
+    // A whole read says its size too.
+    const whole = await call(h, "GET", "githost.example/packs/p.pack");
+    assert.equal(whole.headers.get("x-object-size"), "10");
+    assert.equal(await whole.text(), "0123456789");
+  });
+
   void it("streams a body to the bucket as it came, at its stated length", async () => {
     const h = harness();
     const req = new Request(B + "githost.example/backups/1/a", {

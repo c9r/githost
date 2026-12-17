@@ -138,7 +138,48 @@ void describe("the backup bucket in workerd", () => {
     assert.equal(done.status, 200);
     const head = await call("HEAD", key);
     assert.equal(head.headers.get("x-object-size"), String(MIN_PART + 7));
+    const whole = Buffer.concat([first, last]);
     const got = new Uint8Array(await (await call("GET", key)).arrayBuffer());
-    assert.equal(sha(got), sha(Buffer.concat([first, last])));
+    assert.equal(sha(got), sha(whole));
+
+    // Read back in ranges, as bindingTarget reads a large pack: one across the parts' seam, and one
+    // that runs past the end, which R2 gives what there is of.
+    const ranged = async (range: string) => {
+      const r = await mf.dispatchFetch(AT + key, { headers: { range } });
+      return {
+        status: r.status,
+        range: r.headers.get("content-range"),
+        size: r.headers.get("x-object-size"),
+        body: Buffer.from(await r.arrayBuffer()),
+      };
+    };
+    const seam = await ranged(
+      `bytes=${String(MIN_PART - 3)}-${String(MIN_PART + 2)}`,
+    );
+    assert.equal(seam.status, 206);
+    assert.equal(
+      seam.range,
+      `bytes ${String(MIN_PART - 3)}-${String(MIN_PART + 2)}/${String(MIN_PART + 7)}`,
+    );
+    assert.equal(seam.size, String(MIN_PART + 7));
+    assert.ok(seam.body.equals(whole.subarray(MIN_PART - 3, MIN_PART + 3)));
+    const tail = await ranged(
+      `bytes=${String(MIN_PART)}-${String(MIN_PART + 99)}`,
+    );
+    assert.equal(tail.status, 206);
+    assert.equal(
+      tail.range,
+      `bytes ${String(MIN_PART)}-${String(MIN_PART + 6)}/${String(MIN_PART + 7)}`,
+    );
+    assert.ok(tail.body.equals(last));
+    // Wholly past the end: none of it, said as 416 with the size, not an error from R2.
+    const past = await ranged(
+      `bytes=${String(MIN_PART + 7)}-${String(MIN_PART + 8)}`,
+    );
+    assert.equal(past.status, 416);
+    assert.equal(past.range, `bytes */${String(MIN_PART + 7)}`);
+    const first1m = await ranged(`bytes=0-${String(2 ** 20 - 1)}`);
+    assert.equal(first1m.body.length, 2 ** 20);
+    assert.ok(first1m.body.equals(whole.subarray(0, 2 ** 20)));
   });
 });

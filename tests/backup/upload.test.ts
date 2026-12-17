@@ -447,6 +447,15 @@ void test("through BackupEgress's binding: the Container's upload and download, 
         join(back, "o", "b", "objects", "packs", "pack-b.pack"),
       ).equals(bytes),
     );
+    // And read back as it went: PART_BYTES ranges, never the whole pack in one answer.
+    assert.deepEqual(
+      store.seen.filter((s) => s.startsWith(`get ${key}`)),
+      [
+        `get ${key} 0+${String(PART_BYTES)}`,
+        `get ${key} ${String(PART_BYTES)}+${String(PART_BYTES)}`,
+        `get ${key} ${String(2 * PART_BYTES)}+7`,
+      ],
+    );
     // An S3 bucket's settings beside it change nothing: the binding is the scheduled backup's way.
     assert.ok(
       !Array.isArray(

@@ -28,6 +28,8 @@ import {
   readFileSync,
   statSync,
   rmSync,
+  truncateSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -250,6 +252,7 @@ export function bindingTarget(base: string): Target {
     query: string,
     body?: { stream: () => Readable; size: number; type?: string },
     bytes = body?.size ?? 0,
+    range?: string,
   ): Promise<Response> {
     const url = `${root}/${encodeKey(key)}${query}`;
     for (let attempt = 1; ; attempt++) {
@@ -258,6 +261,7 @@ export function bindingTarget(base: string): Target {
           method,
           signal: AbortSignal.timeout(60_000 + Math.ceil(bytes / 65536) * 1000),
         };
+        if (range !== undefined) init.headers = { range };
         if (body !== undefined) {
           const headers: Record<string, string> = {
             "content-length": String(body.size),
@@ -294,6 +298,49 @@ export function bindingTarget(base: string): Target {
     };
   };
 
+  /**
+   * A file past PART_BYTES read back the way it went: a PART_BYTES range at a time, each written at its
+   * offset and tried again on its own, so no answer carries more than a write did, and a dropped
+   * connection costs one range, not the whole pack. One request, and one R2 call, each.
+   */
+  async function getParts(key: string, file: string, size: number) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "");
+    truncateSync(file, size);
+    for (let at = 0; at < size; at += PART_BYTES) {
+      const end = Math.min(at + PART_BYTES, size) - 1;
+      const want = `bytes ${String(at)}-${String(end)}/${String(size)}`;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const r = await send(
+            "GET",
+            key,
+            "",
+            undefined,
+            end - at + 1,
+            `bytes=${String(at)}-${String(end)}`,
+          );
+          if (r.status !== 206) return await refused(r, `GET ${key} ${want}`);
+          const said = r.headers.get("content-range");
+          if (said !== want) {
+            await r.body?.cancel();
+            throw new Error(`GET ${key}: ${String(said)}, expected ${want}`);
+          }
+          const out = createWriteStream(file, { flags: "r+", start: at });
+          await pipeline(Readable.fromWeb(r.body as WebReadableStream), out);
+          if (out.bytesWritten !== end - at + 1)
+            throw new Error(
+              `GET ${key} ${want}: ${String(out.bytesWritten)} bytes came`,
+            );
+          break;
+        } catch (e) {
+          if (attempt >= 5) throw e;
+          await new Promise((d) => setTimeout(d, 250 * 2 ** attempt));
+        }
+      }
+    }
+  }
+
   /** A file past PART_BYTES: begun, sent a part at a time, completed; dropped if a part can't be sent. */
   async function putParts(
     key: string,
@@ -327,19 +374,21 @@ export function bindingTarget(base: string): Target {
     }
   }
 
+  async function head(key: string): Promise<number | null> {
+    const r = await send("HEAD", key, "");
+    if (r.status === 404) return null;
+    if (r.status !== 200) return refused(r, `HEAD ${key}`);
+    // The egress's OBJECT_SIZE (apps/engine/src/backup-egress.ts): a HEAD's content-length
+    // needn't survive workerd. Missing or unreadable fails, rather than reading as 0 and
+    // sending a locked object again.
+    const size = Number(r.headers.get("x-object-size") ?? "");
+    if (!Number.isSafeInteger(size) || size < 0)
+      throw new Error(`HEAD ${key}: no object size in the answer`);
+    return size;
+  }
+
   return {
-    async head(key) {
-      const r = await send("HEAD", key, "");
-      if (r.status === 404) return null;
-      if (r.status !== 200) return refused(r, `HEAD ${key}`);
-      // The egress's OBJECT_SIZE (apps/engine/src/backup-egress.ts): a HEAD's content-length
-      // needn't survive workerd. Missing or unreadable fails, rather than reading as 0 and
-      // sending a locked object again.
-      const size = Number(r.headers.get("x-object-size") ?? "");
-      if (!Number.isSafeInteger(size) || size < 0)
-        throw new Error(`HEAD ${key}: no object size in the answer`);
-      return size;
-    },
+    head,
     async put(key, file) {
       const size = statSync(file).size;
       if (size > PART_BYTES) return putParts(key, file, size);
@@ -370,6 +419,13 @@ export function bindingTarget(base: string): Target {
       await r.arrayBuffer();
     },
     async download(key, file, size) {
+      // How large it is decides how it's read: what the caller expects, else what the bucket says.
+      const whole = size ?? (await head(key));
+      if (whole === null) throw new Error(`GET ${key}: no such object`);
+      if (whole > PART_BYTES) {
+        await getParts(key, file, whole);
+        return statSync(file).size;
+      }
       for (let attempt = 1; ; attempt++) {
         try {
           const r = await send("GET", key, "", undefined, size ?? 0);
