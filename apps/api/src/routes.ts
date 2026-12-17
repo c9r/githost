@@ -130,6 +130,24 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "GET",
+    path: "/api/admin/backup",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The instance's scheduled backup: after the caller and auth's site-admin (1), the engine's GET /backup on S(api, backup) for them (1). 200 {running, last: {startedAt, sha, ended?: {at, ok, why}} | null, report: {at, sha, accounts, done, failed: [{what, error}], uploaded, stopped} | null}; the report names repositories.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/backup",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Start the scheduled backup now (?force=1 passes over the schedule, never over a run that's going): after the caller and auth's site-admin (1), the engine's POST /backup/run on S(api, backup) for them (1). 200 {started: true, sha} or {started: false, why}, in the cron's words; 400 for another force.",
+  },
+  {
+    aspect: "admin",
     method: "POST",
     path: "/api/admin/pitr",
     accepts: [raw],
