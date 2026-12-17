@@ -41,6 +41,24 @@ const FORWARD = 2 * SEND;
 
 const SERVICE_ROUTES: readonly Route[] = [
   {
+    aspect: "backup",
+    method: "GET",
+    path: "/backup",
+    accepts: [service(["api"], "backup")],
+    subrequests: 1,
+    summary:
+      "The scheduled backup for a site administrator (api checked with auth): BackupDomain.status (1). {running, last, report} (lib's backup-run.ts); the report names repositories.",
+  },
+  {
+    aspect: "backup",
+    method: "POST",
+    path: "/backup/run",
+    accepts: [service(["api"], "backup")],
+    subrequests: 1,
+    summary:
+      "Start the scheduled backup now (?force=1 passes over the schedule, never over a run that's going): BackupDomain.run (1). {started: true, sha} or {started: false, why}, in the cron's words.",
+  },
+  {
     aspect: "plan",
     method: "POST",
     path: "/plan/start",
