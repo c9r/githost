@@ -160,6 +160,8 @@ export const resources: ResourcesOf = (mode) => ({
     CLAUDE_API: "https://api.anthropic.com",
     // The operator's own account, when its agents run on the engine's CLAUDE_TOKEN; the engine's too.
     CLAUDE_TOKEN_ACCOUNT: "",
+    // The account whose opted-in agents may hold the engine's CLAUDE_LOGIN under Remote Control; the engine's too.
+    CLAUDE_LOGIN_ACCOUNT: "",
     // mcp's origin: connector tokens are for exactly `<MCP_ORIGIN>/mcp`, the resource mcp serves.
     // In an instance it is mcp's host, set for auth and mcp alike (config/worker-config.ts).
     MCP_ORIGIN: LOCAL_ORIGIN,
