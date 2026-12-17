@@ -41,7 +41,7 @@ pub struct Repo {
 #[derive(Deserialize, Clone, Debug)]
 pub struct Job {
     pub id: String,
-    /// start, resume, wake, fresh, stop, retire, remove.
+    /// start, resume, wake, fresh, stop, retire, remove, open (a person visiting the machine).
     pub kind: String,
     pub agent: Agent,
     /// The session the job is about (for `fresh`, the new one).
