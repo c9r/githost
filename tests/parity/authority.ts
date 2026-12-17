@@ -3176,7 +3176,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/events/messages.ts:105",
       check: "POST /users/:login/messages: a message to oneself is refused.",
-      system: "apps/repo/src/inbox/threads/threads-ops.ts:265",
+      system: "apps/repo/src/inbox/threads/threads-ops.ts:272",
       anchor: "if (sender.id === context.entity.accountId)",
       status: "same",
       how: "",
