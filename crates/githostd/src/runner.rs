@@ -684,24 +684,33 @@ fn failed_turn(conversation: &Path) -> Option<Failed> {
     let text: String = text.chars().take(200).collect();
     // A limit (429) or Claude away (5xx) passes: Claude Code gave up on it after its own tries, and
     // what comes next may well go through. Anything else the API refused it would refuse again.
-    let passing = last["apiErrorStatus"]
-        .as_u64()
-        .is_some_and(|s| s == 429 || s >= 500)
-        || last["error"] == json!("rate_limit")
-        || text.contains("hit your limit")
-        || text.contains("usage limit");
+    // Claude Code says a usage limit several ways (2.1.3xx: `apiError` "usage_limit_reached",
+    // `quotaLimits`, "You've hit your weekly limit · resets 2am (UTC)"): any of them is a limit.
+    let limit = last["error"] == json!("rate_limit")
+        || last["apiError"] == json!("usage_limit_reached")
+        || last["quotaLimits"]["status"] == json!("rejected")
+        || text.contains("hit your")
+        || text.contains("usage limit")
+        || text.contains("limit reached");
+    let passing = limit
+        || last["apiErrorStatus"]
+            .as_u64()
+            .is_some_and(|s| s == 429 || s >= 500);
     // When the limit resets, as Claude Code noted it: seconds or milliseconds since the epoch, or
-    // a time in words.
-    let resets = &last["apiErrorParams"]["rate_limit_info"]["resetsAt"];
-    let until = resets
-        .as_i64()
-        .map(|n| if n < 100_000_000_000 { n * 1000 } else { n })
-        .or_else(|| {
-            resets
-                .as_str()
-                .and_then(crate::util::parse_time)
-                .map(|t| t * 1000)
-        })
+    // a time in words. A usage limit that doesn't say waits an hour: asleep with no time, nothing
+    // would wake it but a message, and a limit is often hit with nobody about to send one.
+    let at = |v: &serde_json::Value| {
+        v.as_i64()
+            .map(|n| if n < 100_000_000_000 { n * 1000 } else { n })
+            .or_else(|| {
+                v.as_str()
+                    .and_then(crate::util::parse_time)
+                    .map(|t| t * 1000)
+            })
+    };
+    let until = at(&last["apiErrorParams"]["rate_limit_info"]["resetsAt"])
+        .or_else(|| at(&last["quotaLimits"]["resetsAt"]))
+        .or_else(|| limit.then(|| (crate::util::now() + LIMIT_WAIT_SECS) * 1000))
         .filter(|_| passing);
     Some(Failed {
         text,
@@ -709,6 +718,10 @@ fn failed_turn(conversation: &Path) -> Option<Failed> {
         until,
     })
 }
+
+/// How long a session asleep on a usage limit that didn't say when it resets waits before githost
+/// wakes it to try again.
+const LIMIT_WAIT_SECS: i64 = 3600;
 
 /// How the conversation's last turn failed: what Claude Code said, and whether it passes.
 #[derive(Debug, PartialEq)]
@@ -3660,7 +3673,6 @@ mod tests {
             (429, "API Error: 429 rate_limit_error", true),
             (529, "API Error: 529 overloaded_error", true),
             (500, "API Error: 500 api_error", true),
-            (0, "You've hit your limit · resets 3pm (UTC)", true),
             (401, "API Error: 401 authentication_error", false),
         ] {
             let record = json!({"type": "assistant", "isApiErrorMessage": true,
@@ -3668,6 +3680,46 @@ mod tests {
             std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
             assert_eq!(failed_turn(&p), told(text, passing), "{status}");
         }
+        // A usage limit said only in words waits an hour, not for a message nobody may send.
+        for text in [
+            "You've hit your limit · resets 3pm (UTC)",
+            "You've hit your weekly limit",
+            "Claude usage limit reached",
+            "5-hour limit reached",
+        ] {
+            let record = json!({"type": "assistant", "isApiErrorMessage": true,
+                "message": {"content": [{"type": "text", "text": text}]}});
+            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+            let f = failed_turn(&p).unwrap();
+            let hour = (crate::util::now() + LIMIT_WAIT_SECS) * 1000;
+            assert!(f.passing, "{text}");
+            assert!(
+                f.until
+                    .is_some_and(|u| (hour - 5000..=hour + 5000).contains(&u)),
+                "{text}: {f:?}"
+            );
+        }
+        // The weekly limit as Claude Code 2.1.3xx wrote it on githost.ai (2026-12-17 00:20Z):
+        // asleep until it resets, not failed.
+        let weekly = r#"{"type":"assistant","isApiErrorMessage":true,"apiErrorStatus":429,"apiErrorType":"rate_limit_error","error":"rate_limit","apiError":"usage_limit_reached","apiErrorParams":{"rate_limit_info":{"status":"rejected","resetsAt":1797472800,"rateLimitType":"seven_day","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false},"plan_limit_line":"You've hit your weekly limit · resets 2am (UTC)"},"quotaLimits":{"status":"rejected","resetsAt":1797472800,"rateLimitType":"seven_day"},"message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your weekly limit · resets 2am (UTC)"}]},"timestamp":"2026-12-17T00:20:48.395Z"}"#;
+        std::fs::write(&p, [said, weekly, after].join("\n")).unwrap();
+        assert_eq!(
+            failed_turn(&p),
+            Some(Failed {
+                text: "You've hit your weekly limit · resets 2am (UTC)".into(),
+                passing: true,
+                until: Some(1_797_472_800_000),
+            })
+        );
+        // Without its own reset time, quotaLimits' is used.
+        let record = json!({"type": "assistant", "isApiErrorMessage": true,
+            "apiError": "usage_limit_reached", "quotaLimits": {"status": "rejected", "resetsAt": 1_797_472_800},
+            "message": {"content": [{"type": "text", "text": "API Error"}]}});
+        std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+        assert_eq!(
+            failed_turn(&p).and_then(|f| f.until),
+            Some(1_797_472_800_000)
+        );
         // A limit that says when it resets, in seconds or milliseconds.
         for resets in [json!(1_797_400_000), json!(1_797_400_000_000_i64)] {
             let record = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 429,
