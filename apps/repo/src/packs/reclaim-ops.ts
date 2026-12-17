@@ -371,7 +371,7 @@ function settled(sql: SqlStorage): boolean {
 }
 
 /** A reclaim step's priority, and that of a job's swap it may wait on: foreground while it's asked for. */
-function stepPriority(sql: SqlStorage): number {
+function stepPriority(sql: SqlStorage): Queue.Priority {
   return PacksSql.selectWork(sql, ASKED) === undefined
     ? Queue.PRIORITY_BACKGROUND
     : Queue.PRIORITY_FOREGROUND;
