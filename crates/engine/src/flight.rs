@@ -9,17 +9,24 @@
 //! estimated to hold, before its work begins. The gate admits in arrival order: the first waiter
 //! goes once its weight fits in the budget beside what is held, or at once when nothing is held
 //! (so one task larger than the budget still runs, alone). Strict order means a large build is
-//! never passed over for ever by small ones. A second check backs the estimates: while the
+//! never passed over for ever by small ones. A job (a cover, a repack), with no client waiting on
+//! it, never holds up a request: a request passes a queued job, and a job goes only when no request
+//! waits ([`Gate::admit_job`]). A second check backs the estimates: while the
 //! container's anonymous memory (cgroup `memory.stat` anon; the page cache, mapped packs among it,
 //! is reclaimable and doesn't count) is past [`PRESSURE`] of its limit, nothing more is admitted
-//! unless nothing is held. A permit is never taken while another is held, so the queue can't
-//! deadlock: a cover or repack takes its own after its fill has given its back.
+//! unless nothing is held. A permit is never taken while another in the same lane is held, so the
+//! queue can't deadlock: a cover or repack takes its own after its fill has given its back. The one
+//! permit taken while another is held is a fetch's top-up ([`top_up`]), in the builds' lane while it
+//! holds its fetch permit; nothing in the builds' lane waits for a fetch permit, so no cycle forms.
 //!
-//! Two lanes, each its own gate: builds (clones, fetches, fills, covers, repacks) with
-//! [`BUILD_SHARE`] of the memory, and pushes with [`PUSH_SHARE`]. A push holds its client's upload
-//! while it waits, and is at most the gateway's request body (100 MB), so it mustn't queue behind
-//! a clone of a large repository that takes minutes; its own lane keeps it moving and still
-//! bounded. What neither lane holds is the process's own: its caches, threads and API calls.
+//! Three lanes, each its own gate: builds (clones, fills, covers, repacks, large reads) with
+//! [`BUILD_SHARE`] of the memory, fetches with haves with [`FETCH_SHARE`], and pushes with
+//! [`PUSH_SHARE`]. A push holds its client's upload while it waits, and is at most the gateway's
+//! request body (100 MB), so it mustn't queue behind a clone of a large repository that takes
+//! minutes; its own lane keeps it moving and still bounded. A fetch with haves is an agent's pull,
+//! small and fixed ([`FETCH_WEIGHT`]): in the builds' strict order it waited behind whole clones
+//! (githost.ai, 2026-12-16: 86-100 s for a pull of program), so it has its own lane too. What no
+//! lane holds is the process's own: its caches, threads and API calls.
 //!
 //! A wait has a cap ([`WAIT_CAP`]): past it the request is answered "busy" in the client's own
 //! terms (git's `ERR` line, which it prints as "remote error"), never left to hang until something
@@ -46,7 +53,10 @@ use crate::Res;
 const MIB: u64 = 1 << 20;
 
 /// Of the container's memory: what builds may hold at once.
-pub(crate) const BUILD_SHARE: f64 = 0.5;
+pub(crate) const BUILD_SHARE: f64 = 0.4;
+/// Of the container's memory: what fetches with haves may hold at once (beside builds, the 0.5
+/// builds alone had before).
+pub(crate) const FETCH_SHARE: f64 = 0.1;
 /// Of the container's memory: what pushes being indexed may hold at once.
 pub(crate) const PUSH_SHARE: f64 = 0.2;
 /// Of the container's memory: past this much anonymous memory, nothing more is admitted while
@@ -77,6 +87,13 @@ pub(crate) fn disk_margin() -> u64 {
         0 => DISK_MARGIN,
         total => (total / 16).min(DISK_MARGIN),
     }
+}
+
+/// Whether a flight under `key` (a whole clone's, `key`) is already held, to be joined: its file
+/// is on the disk, and a request that joins it needs no room of its own.
+pub(crate) fn held(key: &str, r2: bool) -> bool {
+    let key = if r2 { format!("{key}\nr2") } else { key.to_owned() };
+    lock(&flights().map).contains_key(&key)
 }
 
 /// The free disk a flight of `bytes` needs before it starts: its own, what the flights still
@@ -114,6 +131,18 @@ pub(crate) fn build_weight(objects: u64) -> u64 {
 }
 
 /// An index's weight: a pack of `objects`.
+/// The rest of a build's weight once its count is known, for a task admitted at less before it (a
+/// fetch with haves, at [`FETCH_WEIGHT`]): once `objects` at [`BUILD_PER_OBJECT`] each pass
+/// `held`, a permit in the builds' lane for the rest of [`build_weight`]`(objects)`, waiting at most
+/// `cap`; none when `held` covers them. A fetch permit held while this waits
+/// can't deadlock: nothing in the builds' lane ever waits for a fetch permit. Its cost: while the
+/// top-up waits, the fetch's own permit is held and idle, for up to `cap`. The top-up is the
+/// caller's local, dropped when its write ends, as the fetch's own permit is; it never travels
+/// with the answer.
+pub(crate) fn top_up(held: u64, objects: u64, cap: Duration) -> Result<Option<Permit>, Busy> {
+    builds().top_up(held, objects, cap)
+}
+
 pub(crate) fn index_weight(objects: u64) -> u64 {
     INDEX_BASE + INDEX_PER_OBJECT * objects
 }
@@ -210,8 +239,8 @@ pub(crate) struct Gate {
 struct GateState {
     held: u64,
     holders: usize,
-    /// Waiters in arrival order: their tickets.
-    queue: VecDeque<u64>,
+    /// Waiters in arrival order: their tickets, and whether each is a job's.
+    queue: VecDeque<(u64, bool)>,
     next: u64,
     admitted: u64,
     busy: u64,
@@ -273,16 +302,47 @@ impl Gate {
         Gate { name, budget, limit, state: Mutex::default(), turn: Condvar::new() }
     }
 
-    /// Wait for `weight` to be admitted, at most `cap`.
+    /// [`top_up`], in this gate.
+    fn top_up(&'static self, held: u64, objects: u64, cap: Duration) -> Result<Option<Permit>, Busy> {
+        // The trigger is the count's own share, without build_weight's base: that base (100 MiB) is
+        // past FETCH_WEIGHT itself, so with it every fetch would top up, and wait in the builds' lane
+        // its own lane exists to keep it out of. Once it fires, the fetch is a clone's work (caches,
+        // the delta window), and is weighed as a clone of its count is (rev-eng).
+        if BUILD_PER_OBJECT * objects <= held {
+            return Ok(None);
+        }
+        self.admit(build_weight(objects).saturating_sub(held), cap).map(Some)
+    }
+
+    /// Wait for a request's `weight` to be admitted, at most `cap`.
     pub(crate) fn admit(&'static self, weight: u64, cap: Duration) -> Result<Permit, Busy> {
+        self.enter(weight, cap, false)
+    }
+
+    /// Wait for a job's `weight` (a cover, a repack: no client waiting on it) to be admitted, at
+    /// most [`JOB_WAIT_CAP`]. A job never holds up a request: a request passes any job queued ahead
+    /// of it, and a job goes only when no request is waiting. A job's wait is long so that it can
+    /// wait for a quiet moment; in the one line, a job at the front waiting for room for a whole
+    /// history would turn every clone behind it into "busy" at [`WAIT_CAP`].
+    pub(crate) fn admit_job(&'static self, weight: u64) -> Result<Permit, Busy> {
+        self.enter(weight, JOB_WAIT_CAP, true)
+    }
+
+    fn enter(&'static self, weight: u64, cap: Duration, job: bool) -> Result<Permit, Busy> {
         let started = Instant::now();
         let mut s = lock(&self.state);
         let ticket = s.next;
         s.next += 1;
-        s.queue.push_back(ticket);
+        s.queue.push_back((ticket, job));
         loop {
-            if s.queue.front() == Some(&ticket) && (s.holders == 0 || (self.fits(&s, weight) && !self.pressed())) {
-                s.queue.pop_front();
+            // A request's turn: no request ahead of it. A job's: nobody ahead, and no request behind.
+            let turn = if job {
+                s.queue.front() == Some(&(ticket, true)) && s.queue.iter().all(|&(_, j)| j)
+            } else {
+                s.queue.iter().find(|&&(_, j)| !j) == Some(&(ticket, false))
+            };
+            if turn && (s.holders == 0 || (self.fits(&s, weight) && !self.pressed())) {
+                s.queue.retain(|&(t, _)| t != ticket);
                 s.held += weight;
                 s.holders += 1;
                 s.admitted += 1;
@@ -293,7 +353,7 @@ impl Gate {
             }
             let waited = started.elapsed();
             if waited >= cap {
-                s.queue.retain(|&t| t != ticket);
+                s.queue.retain(|&(t, _)| t != ticket);
                 s.busy += 1;
                 drop(s);
                 self.turn.notify_all();
@@ -304,12 +364,13 @@ impl Gate {
         }
     }
 
-    /// Whether the least a request weighs ([`FETCH_WEIGHT`]) would wait now: someone is already
-    /// waiting, or it wouldn't fit beside what's held. A reader's pre-check, before a request is
+    /// Whether the least a request weighs ([`FETCH_WEIGHT`]) would wait now: a request is already
+    /// waiting (a queued job doesn't count: a request passes it), or it wouldn't fit beside what's
+    /// held. A reader's pre-check, before a request is
     /// read and its weight known (main.rs): a try that would wait goes to another reader instead.
     pub(crate) fn full(&self) -> bool {
         let s = lock(&self.state);
-        !s.queue.is_empty() || (s.holders > 0 && (!self.fits(&s, FETCH_WEIGHT) || self.pressed()))
+        s.queue.iter().any(|&(_, job)| !job) || (s.holders > 0 && (!self.fits(&s, FETCH_WEIGHT) || self.pressed()))
     }
 
     fn fits(&self, s: &GateState, weight: u64) -> bool {
@@ -326,13 +387,14 @@ impl Gate {
     }
 }
 
-fn gates() -> &'static (Gate, Gate) {
-    static G: OnceLock<(Gate, Gate)> = OnceLock::new();
+fn gates() -> &'static (Gate, Gate, Gate) {
+    static G: OnceLock<(Gate, Gate, Gate)> = OnceLock::new();
     G.get_or_init(|| {
         let limit = container().limit;
         let share = |f: f64| (f * limit as f64) as u64;
-        let g = (Gate::new("builds", share(BUILD_SHARE), limit), Gate::new("pushes", share(PUSH_SHARE), limit));
-        eprintln!("engine: memory {} MiB; builds may hold {} MiB at once, pushes {} MiB", limit / MIB, g.0.budget / MIB, g.1.budget / MIB);
+        // A lane's budget is at least one fetch: a small container still lets one through.
+        let g = (Gate::new("builds", share(BUILD_SHARE), limit), Gate::new("pushes", share(PUSH_SHARE), limit), Gate::new("fetches", share(FETCH_SHARE).max(FETCH_WEIGHT), limit));
+        eprintln!("engine: memory {} MiB; builds may hold {} MiB at once, fetches {} MiB, pushes {} MiB", limit / MIB, g.0.budget / MIB, g.2.budget / MIB, g.1.budget / MIB);
         g
     })
 }
@@ -347,12 +409,17 @@ pub(crate) fn pushes() -> &'static Gate {
     &gates().1
 }
 
+/// The fetches' gate: an upload-pack with haves, weighed [`FETCH_WEIGHT`].
+pub(crate) fn fetches() -> &'static Gate {
+    &gates().2
+}
+
 /// The container's memory and both gates, as one line for the log.
 pub(crate) fn line() -> String {
     let c = container();
-    let (b, p) = (builds().status(), pushes().status());
+    let (b, p, f) = (builds().status(), pushes().status(), fetches().status());
     format!(
-        "memory {} MiB anon, {} MiB current, {} MiB peak, of {} MiB; builds {}/{} MiB by {}, {} queued; pushes {}/{} MiB by {}, {} queued",
+        "memory {} MiB anon, {} MiB current, {} MiB peak, of {} MiB; builds {}/{} MiB by {}, {} queued; fetches {}/{} MiB by {}, {} queued; pushes {}/{} MiB by {}, {} queued",
         c.anon / MIB,
         c.current / MIB,
         c.peak / MIB,
@@ -361,6 +428,10 @@ pub(crate) fn line() -> String {
         b.budget / MIB,
         b.holders,
         b.queued,
+        f.held / MIB,
+        f.budget / MIB,
+        f.holders,
+        f.queued,
         p.held / MIB,
         p.budget / MIB,
         p.holders,
@@ -376,6 +447,7 @@ pub(crate) fn status() -> serde_json::Value {
         "container": container(),
         "builds": builds().status(),
         "pushes": pushes().status(),
+        "fetches": fetches().status(),
         "flights": {"held": m.len(), "led": f.led.load(std::sync::atomic::Ordering::Relaxed), "joined": f.joined.load(std::sync::atomic::Ordering::Relaxed)},
     })
 }
@@ -559,6 +631,8 @@ pub(crate) struct Plan {
     pub(crate) bytes: u64,
     /// The longest it waits for the gate: [`WAIT_CAP`], or a reader's last choice's longer wait.
     pub(crate) cap: Duration,
+    /// A fetch with haves: built alone in the fetches' lane, not behind clones.
+    pub(crate) fetch: bool,
 }
 
 /// A whole clone's flight key: the repository, the packs it's built from (forks' grants and all),
@@ -632,7 +706,8 @@ impl std::fmt::Debug for Start {
 /// Admit a pack request: join the flight already building its pack, or lead a new one, or build
 /// alone; each waiting at most its plan's cap for the gate.
 pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
-    let built_alone = |why: Alone| builds().admit(plan.weight, plan.cap).map(|p| Start::Alone(p, why));
+    let lane = if plan.fetch { fetches() } else { builds() };
+    let built_alone = |why: Alone| lane.admit(plan.weight, plan.cap).map(|p| Start::Alone(p, why));
     let own = plan.r2 && plan.key.is_none();
     let key = match (plan.key, plan.r2) {
         (Some(k), false) => k,
@@ -687,7 +762,7 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
     map.insert(key.clone(), flight.clone());
     drop(map);
     f.led.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    match builds().admit(plan.weight, plan.cap) {
+    match lane.admit(plan.weight, plan.cap) {
         Ok(p) => {
             lock(&flight.state).started = true;
             flight.grew.notify_all();
@@ -1258,10 +1333,66 @@ mod tests {
         g.admit(1, Duration::from_millis(50)).expect("the line moves on");
     }
 
+    /// A fetch admitted at FETCH_WEIGHT whose count brings deep history takes the rest of its weight
+    /// in the builds' lane; one its permit covers takes nothing more (rev-eng, platform-lead).
+    #[test]
+    fn a_fetch_that_counts_deep_history_tops_up_in_the_builds_lane() {
+        let g = leak(Gate::new("t", 1 << 30, 0));
+        let small = g.top_up(FETCH_WEIGHT, 1_000, Duration::ZERO).expect("covered");
+        assert!(small.is_none(), "a fetch its permit covers takes nothing more");
+        let objects = 200_000;
+        let more = g.top_up(FETCH_WEIGHT, objects, Duration::ZERO).expect("admitted").expect("a top-up");
+        assert_eq!(more.weight, build_weight(objects) - FETCH_WEIGHT);
+        // A fetch's own weight covers what a usual one counts: no top-up below about 32,000 objects.
+        assert!(g.top_up(FETCH_WEIGHT, FETCH_WEIGHT / BUILD_PER_OBJECT, Duration::ZERO).expect("covered").is_none());
+        assert_eq!(g.status().held, more.weight);
+        // While it's held, a second deep fetch's top-up waits its turn, then is busy.
+        assert!(g.top_up(FETCH_WEIGHT, 500_000, Duration::from_millis(50)).is_err());
+        drop(more);
+        assert_eq!(g.status().held, 0);
+    }
+
+    /// A queued job never holds up a request (rev-eng, platform-lead): a request that fits passes a
+    /// job waiting for room for a whole history, and the job goes only once no request waits.
+    #[test]
+    fn a_request_that_fits_passes_a_queued_job() {
+        let g = leak(Gate::new("t", 300 * MIB, 0));
+        let a = g.admit(150 * MIB, Duration::from_secs(1)).unwrap();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        std::thread::scope(|s| {
+            let o = order.clone();
+            s.spawn(move || {
+                let _p = g.admit_job(290 * MIB).expect("the job, in the end");
+                o.lock().unwrap().push("job");
+            });
+            while g.status().queued < 1 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!g.full(), "a queued job alone doesn't make the gate full");
+            // A request that fits is admitted at once, past the job.
+            let r = g.admit(100 * MIB, Duration::from_millis(100)).expect("the request passes the queued job");
+            // A request that doesn't fit waits; while it does, the job doesn't go, even with room.
+            let o = order.clone();
+            s.spawn(move || {
+                let _p = g.admit(100 * MIB, Duration::from_secs(5)).expect("the waiting request");
+                o.lock().unwrap().push("request");
+                std::thread::sleep(Duration::from_millis(50));
+            });
+            while g.status().queued < 2 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(g.full(), "a waiting request makes the gate full");
+            drop(a);
+            drop(r);
+        });
+        assert_eq!(*order.lock().unwrap(), ["request", "job"]);
+        assert_eq!(g.status().held, 0);
+    }
+
     #[test]
     fn identical_clones_share_one_build_and_a_dropped_reader_stops_only_itself() {
         let key = format!("flight-test-{}\npacks\nwants\n", crate::unique_id());
-        let plan = || Plan { repo: "r".into(), r2: false, key: Some(key.clone()), weight: 1, bytes: 0, cap: WAIT_CAP };
+        let plan = || Plan { repo: "r".into(), r2: false, key: Some(key.clone()), weight: 1, bytes: 0, cap: WAIT_CAP, fetch: false };
         let builds_run = std::sync::atomic::AtomicUsize::new(0);
         let pack: Vec<u8> = (0..200_000u32).flat_map(|i| i.to_le_bytes()).collect();
         let lead = begin(plan()).unwrap();
@@ -1407,8 +1538,36 @@ mod tests {
         assert!(room_for(10) >= 10 + disk_margin());
     }
 
+    /// A fetch with haves goes in the fetches' lane, never queued behind clones in the builds'.
+    /// (No other test takes a fetch permit, so the lane's counts are this test's.)
+    #[test]
+    fn a_fetch_with_haves_has_a_lane_of_its_own() {
+        let plan = Plan { repo: "r".into(), r2: false, key: None, weight: FETCH_WEIGHT, bytes: 0, cap: WAIT_CAP, fetch: true };
+        let before = fetches().status().admitted;
+        let start = begin(plan).expect("admitted");
+        assert!(matches!(start, Start::Alone(_, Alone::Unshared)));
+        assert_eq!(fetches().status().admitted, before + 1);
+        assert_eq!(fetches().status().held, FETCH_WEIGHT);
+        drop(start);
+        assert_eq!(fetches().status().held, 0);
+    }
+
+    /// A flight in the map is `held`, so a request joining it doesn't make room for a file that's
+    /// already there (eng-load: a wave of joiners on a full disk evicted for nothing).
+    #[test]
+    fn a_flight_being_built_is_held() {
+        let repo = format!("held-{}", crate::unique_id());
+        let key = format!("{repo}\npacks\nwants\n");
+        assert!(!held(&key, true));
+        let lead = begin(r2_plan(&repo, Some(key.clone()), 1)).expect("leads");
+        assert!(matches!(lead, Start::Lead(..)), "{lead:?}");
+        assert!(held(&key, true));
+        assert!(!held(&key, false), "a keyed flight and an R2 one of the same key are two");
+        drop(lead);
+    }
+
     fn r2_plan(repo: &str, key: Option<String>, bytes: u64) -> Plan {
-        Plan { repo: repo.into(), r2: true, key, weight: 1, bytes, cap: WAIT_CAP }
+        Plan { repo: repo.into(), r2: true, key, weight: 1, bytes, cap: WAIT_CAP, fetch: false }
     }
 
     /// While its build counts and nothing is written, a follower hears how many objects it has

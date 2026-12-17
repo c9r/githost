@@ -166,4 +166,125 @@ async function tellGoal(
   return { accepted: true };
 }
 
-export { parseGoal, tellGoal };
+/**
+ * POST /spend/spent: the budget the agent works on an issue from is used up, said as an event
+ * (`budget.spent`) that the repository's hooks and webhooks hear. Once for each funding of it. It names
+ * the agent and the issue, never an amount, which is for those who may read the budget.
+ */
+async function tellSpent(
+  access: Repo.ContextAccess,
+  body: Spend.SpentBody,
+  now: Repo.Millis,
+): Promise<void> {
+  const { context } = access;
+  const agentId = agentOf(access);
+  const on = await told(access, agentId, body);
+  if (on === undefined) return;
+  const { key, act } = on;
+  context.storage.transactionSync(() => {
+    if (!SpendSql.putSpent(context.sql, key, agentId, body, now)) return;
+    const issue = issueOf(key, filesOf(context, [key]));
+    RecordEvent.event(
+      context,
+      {
+        type: "budget.spent",
+        actor: { accountId: agentId, ownerId: body.ownerId },
+        subject: { kind: "budget", id: String(body.budgetId) },
+        payload: {
+          issue: key.startsWith("#") ? Number(key.slice(1)) : null,
+          path: "path" in issue ? issue.path : null,
+          title: titleOf(context, issue),
+        },
+      },
+      now,
+      { act: ActsSql.put(context.sql, act) },
+    );
+  });
+}
+
+/** The most rows GET /spend answers, and how many when none is asked. */
+const MAX_ROWS = 200;
+const DEFAULT_ROWS = 50;
+
+/** GET /spend's query, or null when it isn't one: `limit`, and one issue by `number` or `path`. */
+interface ListQuery {
+  readonly limit: number;
+  readonly issue: Spend.Issue | undefined;
+}
+
+function parseList(params: URLSearchParams): ListQuery | null {
+  const limitText = params.get("limit");
+  const limit = limitText === null ? DEFAULT_ROWS : Number(limitText);
+  if (!Number.isSafeInteger(limit) || limit < 1) return null;
+  const numberText = params.get("number");
+  const path = params.get("path");
+  if (numberText !== null && path !== null) return null;
+  const bounded = Math.min(limit, MAX_ROWS);
+  if (numberText !== null) {
+    const number = Number(numberText);
+    return Number.isSafeInteger(number) && number >= 1
+      ? { limit: bounded, issue: { number } }
+      : null;
+  }
+  if (path !== null)
+    return path === "" ? null : { limit: bounded, issue: { path } };
+  return { limit: bounded, issue: undefined };
+}
+
+/** The issue a kept key names ("#12" or ":path"). */
+function issueOf(key: string): Spend.Issue {
+  return key.startsWith("#")
+    ? { number: Number(key.slice(1)) }
+    : { path: key.slice(1) };
+}
+
+/** The paths now of the issue files among `keys` that are kept by the number they hold (one read). */
+const filesOf = (
+  { sql }: Repo.Context,
+  keys: readonly string[],
+): ReadonlyMap<number, string> =>
+  new Map(
+    IssuesSql.selectFilePaths(
+      sql,
+      keys.flatMap((k) => (k.startsWith("#") ? [Number(k.slice(1))] : [])),
+    ).map((f) => [f.number, f.path]),
+  );
+
+/** An issue's title, as the pages name it: its file's, or its numbered issue's; null with none. */
+function titleOf({ sql }: Repo.Context, issue: Spend.Issue): string | null {
+  const found =
+    "number" in issue
+      ? IssuesSql.selectRow(sql, issue.number)?.title
+      : RecordSql.selectFileRow(sql, "record_files", issue.path)?.title;
+  return found === undefined || found === "" ? null : found;
+}
+
+/**
+ * GET /spend: the largest rows here, or one issue's. The caller reads issues here (the route's can());
+ * which agents' money it may see is auth's to say, and the reader filters before showing any.
+ */
+function listSpend(access: Repo.ContextAccess, q: ListQuery): Spend.Rows {
+  const { context } = access;
+  const { sql } = context;
+  let rows: SpendSql.CostRow[];
+  if (q.issue === undefined)
+    rows = SpendSql.selectTop(sql, "issues", q.limit + 1);
+  else {
+    const key = issueKey(access, q.issue);
+    rows =
+      key === undefined ? [] : SpendSql.selectSubject(sql, key, q.limit + 1);
+  }
+  return {
+    rows: rows.slice(0, q.limit).map((r) => ({
+      issue: issueOf(r.issue),
+      agentId: r.agentId,
+      microUsd: r.microUsd,
+      turns: r.turns,
+      lastAt: r.lastAt,
+    })),
+    more: rows.length > q.limit,
+  };
+}
+
+export type { ListQuery };
+export { listSpend, MAX_ROWS, parseGoal, parseList, tellGoal };

@@ -1929,6 +1929,32 @@ describe("threads: settling, counts and reads", () => {
     expect(await unread(name, "stranger")).toBe(0);
   });
 
+  it("tells an invitation to a private repository its invitee can't read yet: it's what lets them in", async () => {
+    const name = await fresh("stranger");
+    const secret: Inbox.RepoRef = {
+      ...personRepo,
+      repoId: 780,
+      visibility: "private",
+    };
+    fake.readable.set(780, false);
+    await deliver(
+      name,
+      delivery(1, {
+        event: "invitation-1",
+        repo: secret,
+        reason: "invitation",
+        subject: {
+          type: "RepositoryInvitation",
+          title: "Invitation to join mona/secret",
+          url: "/api/v3/user/repository_invitations/1",
+        },
+      }),
+    );
+    // An ask: it rings in two seconds.
+    await settle(name, 2_000);
+    expect(await unread(name, "stranger")).toBe(1);
+  });
+
   it("keeps a line addressed to someone who can't read it yet, and tells them once they can", async () => {
     const name = await fresh("agent");
     const secret: Inbox.RepoRef = {
