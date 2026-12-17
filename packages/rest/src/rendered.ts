@@ -108,16 +108,21 @@ function inForms<T extends { readonly body?: unknown }>(
   return { ...rest, ...forms } as Rendered<T>;
 }
 
+/** A character reference's character; U+FFFD for one no string can hold (past U+10FFFF, a surrogate). */
+function charOf(code: number): string {
+  return code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)
+    ? "\ufffd"
+    : String.fromCodePoint(code);
+}
+
 /** Rendered HTML as the text it shows, as GitHub's `body_text`: tags dropped, entities read. */
 export function textOf(html: string): string {
   return html
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|li|h[1-6]|pre|blockquote|tr)>/gi, "\n")
     .replace(/<[^>]*>/g, "")
-    .replace(/&#(\d+);/g, (_m, n: string) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_m, n: string) =>
-      String.fromCodePoint(parseInt(n, 16)),
-    )
+    .replace(/&#(\d+);/g, (_m, n: string) => charOf(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, n: string) => charOf(parseInt(n, 16)))
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&lt;/g, "<")
