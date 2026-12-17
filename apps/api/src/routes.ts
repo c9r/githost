@@ -365,6 +365,24 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
     method: "GET",
+    path: "/api/v3/admin/accounts/:login/refused",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?after=&limit=(≤100): the events the account's Tenant refused from its streams and keeps, oldest first, each whole: {refused: [{stream, seq, type, refused_at, event}], next}. The caller, auth's site-admin check (1), the directory (1), the Tenant's GET /ingest/refused on S(api, admin) (1). 404 for anyone not a site administrator; 422 for an agent (its events are its owner's).",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/v3/admin/accounts/:login/refused/replay",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{stream: {kind, id}, seq}: a refused event applied again, once a deploy has fixed its cause: {applied: true} forgets it; {applied: false, why} keeps it. The caller, auth's site-admin check (1), the directory (1), the Tenant's POST /ingest/replay on S(api, admin) (1). 404 for anyone not a site administrator or no such refused event.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
     path: "/api/v3/admin/accounts/:login/caps",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
@@ -4692,6 +4710,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "{runner?, goal?, message?, role?, program?, repos?, fresh?}: start it, resuming its stopped session unless fresh: the agent by login (1), auth's POST /session (1), which decides who may and records it, its guide read and its runner's job queued from the agent's queue, the names (1). 202 with `pending`; 200 for the same start asked again while its session is live.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/sessions/:session_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One of the agent's sessions, as the list shows it: the agent by login (1), auth's GET /session/:id at its Account on the caller's seal (1), the people's names (1). auth decides who may read, as for the list. 404 for one it hasn't.",
   },
   {
     aspect: "principals",

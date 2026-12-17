@@ -2823,6 +2823,40 @@ const CASES: readonly Case[] = [
   },
   {
     method: "GET",
+    route: "/api/v3/admin/accounts/:login/refused",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const res = await call(w, "GET", "/api/v3/admin/accounts/mona/refused", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      expect(res.status).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/v3/admin/accounts/:login/refused/replay",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const res = await call(
+        w,
+        "POST",
+        "/api/v3/admin/accounts/mona/refused/replay",
+        {
+          auth: "Bearer " + w.accounts.admin.token,
+          body: { stream: { kind: "account", id: 9 }, seq: 3 },
+        },
+      );
+      expect(res.status).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "GET",
     route: "/api/v3/admin/accounts/:login/caps",
     name: "a site administrator",
     exact: false,
@@ -3488,6 +3522,7 @@ const CASES: readonly Case[] = [
         undefined,
         "person",
       ],
+      ["GET", "/:session_id", "/" + SESSION, undefined, "person"],
       [
         "GET",
         "/:session_id/transcript",

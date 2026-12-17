@@ -202,6 +202,8 @@ function happened(
   data: Issues.EventData,
   type: Events.Type,
   now: number,
+  /** What the feed's event says beside the timeline's. */
+  more: { readonly [key: string]: Events.Json } = {},
 ): void {
   IssuesSql.insertEvent(
     access.context.sql,
@@ -217,7 +219,7 @@ function happened(
     row.isPull !== 0
       ? { kind: "pull", id: String(row.number) }
       : issueSubject(row.number),
-    { ...data },
+    { ...data, ...more },
     now,
   );
 }
@@ -458,6 +460,8 @@ interface StateChange {
   /** A commit or pull request that closed it. */
   readonly commitOid?: Repo.Oid | undefined;
   readonly pull?: number | undefined;
+  /** The merge commit of a pull request its merge closes: the feed's pulls.closed says merged, and it. */
+  readonly mergedAs?: Repo.Oid | undefined;
 }
 
 /**
@@ -540,6 +544,9 @@ function setState(
         ? "issues.closed"
         : "issues.reopened",
     now,
+    closing && change.mergedAs !== undefined
+      ? { merged: true, commitOid: change.mergedAs }
+      : {},
   );
 }
 

@@ -12,7 +12,8 @@
 // The token is the deploying agent's own (live-check.ts gitToken), held in memory for the requests
 // only: never printed, logged or written.
 
-import type { Checked } from "./live-check.ts";
+import { execFile } from "node:child_process";
+import { callTool, type Checked } from "./live-check.ts";
 
 /** How long the guard keeps asking after the last upload: the objects' five minutes and a margin. */
 export const CHANGEOVER_MS = 6 * 60_000;
@@ -152,4 +153,83 @@ export async function rollBack(
     );
   }
   return lines;
+}
+
+/** The repository the sealed calls read: any the deploying agent may read. */
+export const SEALED_REPO = "githost/program";
+
+/**
+ * Sealed calls, one through each Worker that checks a seal: MCP `whoami` (gh-mcp, gh-auth), MCP
+ * `read_file` of a repository (gh-mcp to gh-repo), and `git ls-remote` with git's own credential
+ * (gh-git to gh-repo). On 2026-12-17 at 11:08 a deploy built from a plan's instance.json gave
+ * gh-repo another key set: whoami still answered while every repository call and git fetch was
+ * refused, "The seal's signature doesn't verify". `/api/v3/user` alone saw nothing. Any commit
+ * answers: through a changeover both are live.
+ */
+export async function checkSealed(
+  host: string,
+  token: string,
+  ports: {
+    tool: typeof callTool;
+    lsRemote: (url: string) => Promise<{ ok: boolean; detail: string }>;
+  } = { tool: callTool, lsRemote: gitLsRemote },
+): Promise<Checked> {
+  const who = await ports.tool(host, token, "whoami", {});
+  if (!who.ok) return { name: "MCP whoami", ok: false, detail: who.detail };
+  const read = await ports.tool(host, token, "read_file", {
+    repo: SEALED_REPO,
+    path: "README.md",
+    end_line: 1,
+  });
+  if (!read.ok)
+    return {
+      name: `MCP read_file ${SEALED_REPO}`,
+      ok: false,
+      detail: read.detail,
+    };
+  const ls = await ports.lsRemote(`https://${host}/${SEALED_REPO}`);
+  if (!ls.ok)
+    return {
+      name: `git ls-remote ${SEALED_REPO}`,
+      ok: false,
+      detail: ls.detail,
+    };
+  return {
+    name: "sealed calls",
+    ok: true,
+    detail: "whoami, read_file, ls-remote",
+  };
+}
+
+/** `git ls-remote <url> HEAD` with git's own credential for the host, within 30 s. */
+export function gitLsRemote(
+  url: string,
+): Promise<{ ok: boolean; detail: string }> {
+  return new Promise((done) => {
+    execFile(
+      "git",
+      ["ls-remote", url, "HEAD"],
+      { timeout: 30_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+      (error, _stdout, stderr) => {
+        const said = stderr.trim().slice(0, 200);
+        done(
+          error === null
+            ? { ok: true, detail: "answered" }
+            : { ok: false, detail: said !== "" ? said : error.message },
+        );
+      },
+    );
+  });
+}
+/** Sign-in and a sealed call, in that order: the first that fails is the answer. */
+export async function checkSignedIn(
+  host: string,
+  token: string,
+  checks: {
+    user: (host: string, token: string) => Promise<Checked>;
+    sealed: (host: string, token: string) => Promise<Checked>;
+  } = { user: checkUser, sealed: checkSealed },
+): Promise<Checked> {
+  const u = await checks.user(host, token);
+  return u.ok ? checks.sealed(host, token) : u;
 }
