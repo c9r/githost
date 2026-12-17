@@ -358,8 +358,12 @@ const SLIDE_MS = 24 * 3600 * 1000;
  * session sooner; a cookie that outlives it is refused and dropped on its next use.
  */
 const SESSION_COOKIE_S = SESSION_MAX_MS / 1000;
-/** last_used_at is written at most this often per token. */
-const TOUCH_MS = 60 * 1000;
+/**
+ * A token's lastUsedAt is written at most this often (MECHANISMS.md §2): a credential's use writes
+ * nothing, and its last use to the hour is what anyone reads (a token's page, a warning that an
+ * agent's tokens are ending).
+ */
+const TOUCH_MS = 3_600_000;
 
 /** A token as its account, owner or an administrator sees it: never its hash. */
 type TokenView = Omit<TokenVal, "hash" | "openedBy">;

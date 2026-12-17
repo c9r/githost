@@ -39,53 +39,21 @@ async function postSpend(
   return AccountOps.json(await ClaudeOps.spend(access, call));
 }
 
-/**
- * POST /claude-login: the owner's sign-in, sealed, for a container start that hasn't had it, and the lease. Every
- * outcome is 200 with its kind (Claude.LoginGiven), so the engine says what the container hears.
- */
-async function postLogin(
+/** POST /claude-login/standing: may the container's agent hold its person's login (Claude.LoginStanding). */
+async function postLoginStanding(
   access: Account.ContextAccess,
   request: Request,
 ): Promise<Response> {
-  const body = Claude.parseLoginAsk(await AccountOps.readJson(request));
-  return AccountOps.json(await LoginOps.ask(access, body, Date.now()));
+  const body = Claude.parseLoginStanding(await AccountOps.readJson(request));
+  return AccountOps.json(await LoginOps.standing(access, body, Date.now()));
 }
 
-/** PUT /claude-login: a refreshed pair from the holder, kept if it's later (Claude.LoginHeld). */
-async function putLogin(
+/** DELETE /claude-login/old: the old store's login was carried; it's forgotten. */
+async function deleteOldLogin(
   access: Account.ContextAccess,
-  request: Request,
 ): Promise<Response> {
-  const body = Claude.parseLoginPut(await AccountOps.readJson(request));
-  const put = { box: body.box, expiresAt: body.expiresAt };
-  return AccountOps.json(
-    await LoginOps.hold(
-      access,
-      body.seed,
-      body.boot,
-      body.generation,
-      put,
-      Date.now(),
-    ),
-  );
-}
-
-/** POST /claude-login/lease: the holder, still there (Claude.LoginHeld). */
-async function renewLogin(
-  access: Account.ContextAccess,
-  request: Request,
-): Promise<Response> {
-  const body = Claude.parseLoginRenew(await AccountOps.readJson(request));
-  return AccountOps.json(
-    await LoginOps.hold(
-      access,
-      body.seed,
-      body.boot,
-      body.generation,
-      undefined,
-      Date.now(),
-    ),
-  );
+  await LoginOps.forgetOld(access);
+  return new Response(null, { status: 204 });
 }
 
 /** GET /claude-login: whether it's kept and who holds its lease (Claude.LoginHolding), for the account's people. */
@@ -93,24 +61,12 @@ async function getLogin(access: Account.ContextAccess): Promise<Response> {
   return AccountOps.json(await LoginOps.holding(access, Date.now()));
 }
 
-/** DELETE /claude-login/lease: the container start in the body lets it go ({boot}). */
-async function releaseLogin(
-  access: Account.ContextAccess,
-  request: Request,
-): Promise<Response> {
-  const body = Claude.parseLoginRelease(await AccountOps.readJson(request));
-  LoginOps.release(access, body.boot, Date.now());
-  return new Response(null, { status: 204 });
-}
-
 export {
   deleteKey,
+  deleteOldLogin,
   getKey,
   getLogin,
-  postLogin,
+  postLoginStanding,
   postSpend,
   putKey,
-  putLogin,
-  releaseLogin,
-  renewLogin,
 };

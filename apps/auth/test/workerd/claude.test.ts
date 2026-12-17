@@ -705,9 +705,14 @@ describe("the engine's claim for a container", () => {
     ).toBe(KEY);
 
     await call("person", await seal("person"), "DELETE", "/claude-key");
+    // No old key: may, but with nothing of its own to sign with. api reads the owner's codespace secret beside
+    // this, and refuses with `noKey` only when there's none.
     const gone = await spend(await container());
-    expect(gone.body).toMatchObject({ may: false, why: "no-key" });
-    expect(String(field(gone.body, "message"))).toContain("mona");
+    expect(gone.body).toMatchObject({ may: true, box: null });
+    expect(String(field(gone.body, "noKey"))).toContain("mona");
+    expect(String(field(gone.body, "noKey"))).toContain(
+      "CLAUDE_CODE_OAUTH_TOKEN",
+    );
 
     await give("person", "person");
     await runInDurableObject(stubOf("person"), (_i, state) => {

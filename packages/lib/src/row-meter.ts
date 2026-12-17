@@ -1,0 +1,346 @@
+// Rows read and written in a Durable Object's storage, per invocation: what Durable Objects bill,
+// counted the way the charter wants subrequests counted, so that a change that adds rows to a use
+// shows before it ships (tests/system/rows.ts reads the counts and holds them).
+//
+// A Domain class is metered with `meterRows(Class)` after its declaration. Each of its entry points
+// (fetch, alarm, the WebSocket handlers, and the RPC methods it names) then runs under a meter of its
+// own, carried through its awaits by an AsyncLocalStorage, so a request and an alarm that interleave
+// in one object are counted apart. While a meter runs:
+// - every `sql.exec` keeps its cursor, and when the invocation ends each cursor's `rowsRead` and
+//   `rowsWritten` are summed. They are the runtime's own counts, the ones Cloudflare bills, and they
+//   grow as a cursor is read, so they're read at the end, not when the statement runs;
+// - the key-value API counts as Cloudflare bills it, in its hidden table: a row read per key got (a
+//   list, per entry it yields), a row written per key put or deleted;
+// - each `setAlarm` is a row written, as Cloudflare bills it.
+// `meterPart(label, fn)` gives a stretch of an invocation a subtotal of its own: the actor queue's
+// drain labels each message by type, so an alarm's rows split by message kind.
+//
+// Each invocation's count leaves as one trace span, `rows`, whose attributes name everything the
+// reader needs (class, kind, method, path, rows, parts, and its costliest statements, `rows.top`), so
+// it doesn't depend on how the trace parents it. Locally, Miniflare's collector keeps it beside the subrequest spans.
+//
+// Off unless the Worker's env has GITHOST_ROW_METER=1 (a counting serve sets it): off, an entry point
+// pays one property read and nothing is patched.
+//
+// What it can't see: statements a fetch's response body runs after the handler returns (a streamed
+// body), and those a constructor runs before the isolate's first metered entry. Statements outside
+// any meter on an object that has been metered are counted as that object's `outside` invocation,
+// so a missing entry point shows rather than hides.
+import type { DurableObjectStorage } from "@cloudflare/workers-types";
+import { tracing } from "cloudflare:workers";
+import {
+  type Meter,
+  type RowCounts,
+  type Slot,
+  type Tally,
+  store,
+  tally,
+} from "./row-meter-part.ts";
+
+/** The entry points the runtime calls on a Durable Object. */
+const HANDLERS = [
+  "fetch",
+  "alarm",
+  "webSocketMessage",
+  "webSocketClose",
+  "webSocketError",
+] as const;
+
+/**
+ * Rows counted outside any meter, by the object's SqlStorage or key-value storage (whichever ran
+ * them), reported as the object's next `outside` invocation.
+ */
+const outside = new WeakMap<object, Tally>();
+/** Whether this isolate's storage prototypes are patched yet. */
+let patched = false;
+
+/** Count rows into the running meter (and its part), or else into `owner`'s outside tally. */
+function add(
+  slot: Slot | undefined,
+  owner: object,
+  read: number,
+  written: number,
+): void {
+  if (slot === undefined) {
+    const t = outside.get(owner);
+    if (t !== undefined) {
+      t.read += read;
+      t.written += written;
+      t.statements += 1;
+    }
+    return;
+  }
+  for (const t of slot.part === undefined
+    ? [slot.meter.direct]
+    : [slot.meter.direct, slot.part]) {
+    t.read += read;
+    t.written += written;
+    t.statements += 1;
+  }
+}
+
+/**
+ * Patch the storage API's prototypes once per isolate: `sql.exec`, the key-value API (synchronous
+ * and asynchronous) and `setAlarm`. Each patch counts into the running meter, or the object's
+ * `outside` tally, and otherwise does exactly what it did.
+ */
+function patch(storage: DurableObjectStorage): void {
+  if (patched) return;
+  patched = true;
+  const sqlProto: unknown = Object.getPrototypeOf(storage.sql);
+  if (typeof sqlProto === "object" && sqlProto !== null) {
+    const exec: unknown = Reflect.get(sqlProto, "exec");
+    if (typeof exec === "function")
+      Reflect.set(
+        sqlProto,
+        "exec",
+        function (this: object, ...args: unknown[]): unknown {
+          const cursor: unknown = Reflect.apply(exec, this, args);
+          if (!isRowCounts(cursor)) return cursor;
+          const slot = store.getStore();
+          // In a meter, its count is read when the invocation ends; outside one, as it stands now.
+          if (slot !== undefined)
+            slot.meter.cursors.push({
+              cursor,
+              part: slot.part,
+              query: typeof args[0] === "string" ? args[0] : "",
+            });
+          else add(undefined, this, cursor.rowsRead, cursor.rowsWritten);
+          return cursor;
+        },
+      );
+  }
+  const one = (): [number, number] => [1, 0];
+  const keys = (args: unknown[]): number =>
+    Array.isArray(args[0]) ? args[0].length : 1;
+  countCalls(Object.getPrototypeOf(storage.kv), {
+    get: one,
+    put: () => [0, 1],
+    delete: () => [0, 1],
+    list: one,
+  });
+  countCalls(Object.getPrototypeOf(storage), {
+    get: (args) => [keys(args), 0],
+    put: (args) => [
+      0,
+      typeof args[0] === "object" && args[0] !== null
+        ? Object.keys(args[0]).length
+        : 1,
+    ],
+    delete: (args) => [0, keys(args)],
+    list: one,
+    setAlarm: () => [0, 1],
+  });
+}
+
+/**
+ * Wrap `proto`'s methods named in `costs`, each counting [read, written] by its arguments. A list
+ * counts one row, not one per entry it yields: none of githost's Domains lists keys today.
+ */
+function countCalls(
+  proto: unknown,
+  costs: Readonly<Record<string, (args: unknown[]) => [number, number]>>,
+): void {
+  if (typeof proto !== "object" || proto === null) return;
+  for (const [name, cost] of Object.entries(costs)) {
+    const original: unknown = Reflect.get(proto, name);
+    if (typeof original !== "function") continue;
+    Reflect.set(
+      proto,
+      name,
+      function (this: object, ...args: unknown[]): unknown {
+        const [read, written] = cost(args);
+        add(store.getStore(), this, read, written);
+        const result: unknown = Reflect.apply(original, this, args);
+        return result;
+      },
+    );
+  }
+}
+
+function isRowCounts(v: unknown): v is RowCounts {
+  return (
+    typeof v === "object" && v !== null && "rowsRead" in v && "rowsWritten" in v
+  );
+}
+
+/** End a meter: its cursors summed, its parts and totals as one `rows` span. */
+function emit(
+  className: string,
+  kind: string,
+  object: string,
+  request: Request | undefined,
+  meter: Meter,
+): void {
+  const total = { ...meter.direct };
+  // Cursor statements are counted by `add` only for those outside a meter; here, each cursor's.
+  const byQuery = new Map<string, Tally>();
+  for (const { cursor, part, query } of meter.cursors) {
+    let q = byQuery.get(query);
+    if (q === undefined) {
+      q = tally();
+      byQuery.set(query, q);
+    }
+    q.read += cursor.rowsRead;
+    q.written += cursor.rowsWritten;
+    q.statements += 1;
+    total.read += cursor.rowsRead;
+    total.written += cursor.rowsWritten;
+    total.statements += 1;
+    if (part !== undefined) {
+      part.read += cursor.rowsRead;
+      part.written += cursor.rowsWritten;
+      part.statements += 1;
+    }
+  }
+  const url = request === undefined ? undefined : new URL(request.url);
+  span(
+    className,
+    kind,
+    object,
+    request?.method,
+    url?.pathname,
+    total,
+    meter.parts,
+    [...byQuery]
+      .sort(([, a], [, b]) => b.read + b.written - (a.read + a.written))
+      .slice(0, TOP),
+  );
+}
+
+/** How many of an invocation's costliest statements its span names, and how much of each's text. */
+const TOP = 5;
+const TOP_TEXT = 160;
+
+function span(
+  className: string,
+  kind: string,
+  object: string,
+  method: string | undefined,
+  path: string | undefined,
+  total: Tally,
+  parts: ReadonlyMap<string, Tally>,
+  top: readonly [string, Tally][] = [],
+): void {
+  tracing.enterSpan("rows", (s) => {
+    s.setAttribute("rows.class", className);
+    s.setAttribute("rows.kind", kind);
+    s.setAttribute("rows.object", object);
+    if (method !== undefined) s.setAttribute("rows.method", method);
+    if (path !== undefined) s.setAttribute("rows.path", path);
+    s.setAttribute("rows.read", total.read);
+    s.setAttribute("rows.written", total.written);
+    s.setAttribute("rows.statements", total.statements);
+    if (parts.size > 0)
+      s.setAttribute("rows.parts", JSON.stringify(Object.fromEntries(parts)));
+    if (top.length > 0)
+      s.setAttribute(
+        "rows.top",
+        JSON.stringify(
+          top.map(([q, t]) => ({
+            sql: q.replace(/\s+/g, " ").trim().slice(0, TOP_TEXT),
+            ...t,
+          })),
+        ),
+      );
+  });
+}
+
+/** What meterRows needs of a Durable Object: its state and env, which DurableObject keeps protected. */
+function stateOf(
+  target: object,
+): { storage: DurableObjectStorage; object: string } | undefined {
+  const env: unknown = Reflect.get(target, "env");
+  if (typeof env !== "object" || env === null) return undefined;
+  if (Reflect.get(env, "GITHOST_ROW_METER") !== "1") return undefined;
+  const ctx: unknown = Reflect.get(target, "ctx");
+  if (typeof ctx !== "object" || ctx === null) return undefined;
+  const storage: unknown = Reflect.get(ctx, "storage");
+  const id: unknown = Reflect.get(ctx, "id");
+  if (typeof storage !== "object" || storage === null) return undefined;
+  const name: unknown =
+    typeof id === "object" && id !== null ? Reflect.get(id, "name") : undefined;
+  return {
+    storage: storage as DurableObjectStorage,
+    object: typeof name === "string" ? name : String(id).slice(0, 12),
+  };
+}
+
+/**
+ * Meter every invocation of `cls`: its handlers, and the RPC methods named in `rpc`. Call once,
+ * after the class's declaration. An entry point called from within another (a handler calling an
+ * RPC method on itself) is counted in the outer one's invocation.
+ */
+function meterRows(
+  cls: abstract new (...args: never[]) => object,
+  rpc: readonly string[] = [],
+): void {
+  const proto: unknown = cls.prototype;
+  if (typeof proto !== "object" || proto === null) return;
+  for (const name of [...HANDLERS, ...rpc]) {
+    const original: unknown = Reflect.get(proto, name);
+    if (typeof original !== "function") continue;
+    const kind = (HANDLERS as readonly string[]).includes(name)
+      ? name
+      : "rpc " + name;
+    Reflect.set(
+      proto,
+      name,
+      function (this: object, ...args: unknown[]): unknown {
+        const state =
+          store.getStore() === undefined ? stateOf(this) : undefined;
+        if (state === undefined) {
+          const result: unknown = Reflect.apply(original, this, args);
+          return result;
+        }
+        patch(state.storage);
+        // What ran outside any meter since this object's last invocation, as a count of its own.
+        const before = tally();
+        for (const owner of [
+          state.storage.sql,
+          state.storage.kv,
+          state.storage,
+        ]) {
+          const t = outside.get(owner);
+          if (t !== undefined) {
+            before.read += t.read;
+            before.written += t.written;
+            before.statements += t.statements;
+          }
+          outside.set(owner, tally());
+        }
+        if (before.statements > 0)
+          span(
+            cls.name,
+            "outside",
+            state.object,
+            undefined,
+            undefined,
+            before,
+            new Map(),
+          );
+        const meter: Meter = { cursors: [], direct: tally(), parts: new Map() };
+        const request =
+          name === "fetch" && args[0] instanceof Request ? args[0] : undefined;
+        const done = (): void => {
+          emit(cls.name, kind, state.object, request, meter);
+        };
+        let result: unknown;
+        try {
+          result = store.run({ meter, part: undefined }, (): unknown => {
+            const r: unknown = Reflect.apply(original, this, args);
+            return r;
+          });
+        } catch (error) {
+          done();
+          throw error;
+        }
+        if (result instanceof Promise) return result.finally(done);
+        done();
+        return result;
+      },
+    );
+  }
+}
+
+export { meterRows };

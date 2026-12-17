@@ -78,7 +78,8 @@ async function claim(
   RunnerOps.requireLiveOwner(context);
   const token = await signService({
     keys: context.env.SERVICE_KEYS,
-    purpose: "codespaces",
+    // A person's own account says so: the keys object holds every secret there "selected", as GitHub does.
+    purpose: context.entity.type === "User" ? "codespaces-user" : "codespaces",
     aud: ["repo"],
     acting: { for: context.entity.accountId },
     rid: access.rid,

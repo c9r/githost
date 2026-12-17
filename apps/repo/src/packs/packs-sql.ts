@@ -26,6 +26,7 @@ import migration0015 from "../../migrations/packs/0015-cover-reach.sql";
 import migration0016 from "../../migrations/packs/0016-cover-flight.sql";
 import migration0017 from "../../migrations/packs/0017-cover-rehead.sql";
 import migration0018 from "../../migrations/packs/0018-jobs-started.sql";
+import migration0019 from "../../migrations/packs/0019-job-roots-kept.sql";
 import type { ReclaimPack } from "./packs.ts";
 import type { PackLive } from "./plan.ts";
 
@@ -58,6 +59,7 @@ const packsMigrations: readonly Migration[] = [
   { aspect: "packs", version: 16, name: "cover-flight", sql: migration0016 },
   { aspect: "packs", version: 17, name: "cover-rehead", sql: migration0017 },
   { aspect: "packs", version: 18, name: "jobs-started", sql: migration0018 },
+  { aspect: "packs", version: 19, name: "job-roots-kept", sql: migration0019 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -1128,15 +1130,56 @@ function selectUnsettled(sql: SqlStorage, frozen: number): boolean {
 /** An object id, in SQL: 40 lowercase hex digits (a branch name in a root column isn't one). */
 const IS_OID = "length(oid) = 40 AND oid NOT GLOB '*[^0-9a-f]*'";
 
-/** The last job's roots gone: the next job's are copied in from empty (copyRootsPage). */
-function clearJobRoots(sql: SqlStorage): void {
-  sql.exec("DELETE FROM pack_job_roots");
+/**
+ * pack_job_roots is kept between jobs and brought up to date before each (ReclaimOps.copyRoots):
+ * a page of it, `limit` rows after `after` by oid, loses the rows no query of `queries` has now, and
+ * the visible flag of those no query of `visible` has, each row asked of each query by its root
+ * column's index. Writes only what changed: a root that stayed costs its reads.
+ * → the page's last oid, where the next starts, or undefined past the last.
+ */
+function pruneRootsPage(
+  sql: SqlStorage,
+  queries: readonly string[],
+  visible: readonly string[],
+  after: string,
+  limit: number,
+): string | undefined {
+  const [row] = sql
+    .exec<{ oid: string | null }>(
+      "SELECT MAX(oid) AS oid FROM (SELECT oid FROM pack_job_roots WHERE oid > ? ORDER BY oid LIMIT ?)",
+      after,
+      limit,
+    )
+    .toArray();
+  const last = row?.oid ?? undefined;
+  if (last === undefined) return undefined;
+  // A probe of each query per row, stopping at the first that has it: a root column is indexed
+  // (refs, kept tips and pulls on each), so a root that stayed costs a probe or a few.
+  const outside = (qs: readonly string[]): string =>
+    qs
+      .map(
+        (q) =>
+          ` AND NOT EXISTS (SELECT 1 FROM (${q}) r WHERE r.oid = pack_job_roots.oid)`,
+      )
+      .join("");
+  sql.exec(
+    `DELETE FROM pack_job_roots WHERE oid > ?1 AND oid <= ?2${outside(queries)}`,
+    after,
+    last,
+  );
+  sql.exec(
+    `UPDATE pack_job_roots SET visible = 0 WHERE oid > ?1 AND oid <= ?2 AND visible = 1${outside(visible)}`,
+    after,
+    last,
+  );
+  return last;
 }
 
 /**
  * One page of a job's roots into pack_job_roots: at most `limit` rows of `query` (a SELECT of `oid`
  * and its rowid `k`, from the aspect that owns it) after `after`, inside SQL, so no list of them is
- * held here. → the last row's `k`, where the next page starts, or undefined past the last.
+ * held here. A root already there is left as it is, unless it's `visible` now and wasn't: only new
+ * roots are written. → the last row's `k`, where the next page starts, or undefined past the last.
  */
 function copyRootsPage(
   sql: SqlStorage,
@@ -1155,24 +1198,27 @@ function copyRootsPage(
   const last = row?.k ?? undefined;
   if (last === undefined) return undefined;
   sql.exec(
-    `INSERT OR IGNORE INTO pack_job_roots (oid, visible) SELECT oid, ? FROM (${query}) WHERE k > ? AND k <= ? AND ${IS_OID}`,
-    visible ? 1 : 0,
+    visible
+      ? `INSERT INTO pack_job_roots (oid, visible) SELECT oid, 1 FROM (${query}) WHERE k > ? AND k <= ? AND ${IS_OID} ON CONFLICT (oid) DO UPDATE SET visible = 1 WHERE visible = 0`
+      : `INSERT OR IGNORE INTO pack_job_roots (oid, visible) SELECT oid, 0 FROM (${query}) WHERE k > ? AND k <= ? AND ${IS_OID}`,
     after,
     last,
   );
   return last;
 }
 
-/** How many roots the job has, without repeats; `visible`: of those a clone may reach. */
-function countJobRoots(sql: SqlStorage, visible = false): number {
+/** How many roots the job has, without repeats, and how many of them a clone may reach: one read. */
+function countJobRoots(sql: SqlStorage): {
+  readonly count: number;
+  readonly visible: number;
+} {
   const [row] = sql
     .exec<{
       n: number;
-    }>(
-      `SELECT COUNT(*) AS n FROM pack_job_roots${visible ? " WHERE visible = 1" : ""}`,
-    )
+      v: number | null;
+    }>("SELECT COUNT(*) AS n, SUM(visible) AS v FROM pack_job_roots")
     .toArray();
-  return row?.n ?? 0;
+  return { count: row?.n ?? 0, visible: row?.v ?? 0 };
 }
 
 /**
@@ -1238,17 +1284,25 @@ function selectRootsPage(
   after: { readonly oid: string; readonly visible: boolean },
   limit: number,
 ): { oid: string; visible: boolean }[] {
-  const v = after.visible ? 1 : 0;
-  return sql
-    .exec<{ oid: string; visible: number }>(
-      "SELECT oid, visible FROM pack_job_roots WHERE visible < ? OR (visible = ? AND oid > ?) ORDER BY visible DESC, oid LIMIT ?",
-      v,
-      v,
-      after.oid,
-      limit,
-    )
-    .toArray()
-    .map((r) => ({ oid: r.oid, visible: r.visible !== 0 }));
+  // Each part read by its index (pack_job_roots_visible) from where the last page ended.
+  const part = (
+    visible: boolean,
+    from: string,
+    n: number,
+  ): { oid: string; visible: boolean }[] =>
+    sql
+      .exec<{ oid: string }>(
+        "SELECT oid FROM pack_job_roots WHERE visible = ? AND oid > ? ORDER BY oid LIMIT ?",
+        visible ? 1 : 0,
+        from,
+        n,
+      )
+      .toArray()
+      .map((r) => ({ oid: r.oid, visible }));
+  const page = part(after.visible, after.oid, limit);
+  return after.visible && page.length < limit
+    ? [...page, ...part(false, "", limit - page.length)]
+    : page;
 }
 
 /**
@@ -1753,7 +1807,7 @@ export {
   selectLive,
   replaceLive,
   selectUnsettled,
-  clearJobRoots,
+  pruneRootsPage,
   copyRootsPage,
   countJobRoots,
   selectRootMoved,

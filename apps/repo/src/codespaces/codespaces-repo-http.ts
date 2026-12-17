@@ -12,6 +12,7 @@ import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf } from "../issues/issues-http.ts";
 import { requireChosen } from "../keys/keys-http.ts";
+import * as Can from "../repo/can.ts";
 import { can } from "../repo/can.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -51,6 +52,53 @@ function valueOf(
   return undefined;
 }
 
+const isId = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+/**
+ * POST /codespaces/may-write, on api's `codespaces-start` claim for an agent: may it write here as it stands,
+ * its chain capping its role (canNow). A refusal (403 or 404) is no; anything else throws, so a
+ * start that can't be told gets nothing of this repository's.
+ */
+async function mayWrite(
+  access: Repo.ContextAccess,
+  body: Record<string, unknown>,
+): Promise<{ readonly may: boolean }> {
+  const { claims } = access;
+  if (claims?.kind !== "service" || claims.acting.kind !== "for")
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "This route takes a claim for an agent",
+    });
+  const ownerId = body["ownerId"];
+  const chain = body["chain"];
+  if (!isId(ownerId) || !Array.isArray(chain) || !chain.every(isId))
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message:
+        "ownerId is an account's id, and chain those of the accounts above it",
+    });
+  try {
+    await Can.canNow(
+      access,
+      { accountId: claims.acting.id, ownerId },
+      "contents:write",
+      {},
+      chain,
+    );
+    return { may: true };
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      (error.status === 403 || error.status === 404)
+    )
+      return { may: false };
+    throw error;
+  }
+}
+
 async function routeCodespaces(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -62,6 +110,8 @@ async function routeCodespaces(
     url.pathname,
   );
   requireAccepted(route, openedOf(access));
+  if (route.path === "/codespaces/may-write")
+    return json(await mayWrite(access, await readObject(request)));
   const { subject } = await can(access, "secrets:write");
   if (subject.accountId === null)
     throw new HttpError({

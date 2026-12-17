@@ -65,6 +65,11 @@ const JOB_KINDS = [
   "retire",
   "resume",
   "remove",
+  /**
+   * A person's visit to an asleep agent's machine (program#394, "Wake its machine"): the container up, its
+   * folder restored and githostd's machine door served, with no Claude started. The session stays asleep.
+   */
+  "open",
 ] as const;
 type JobKind = (typeof JOB_KINDS)[number];
 

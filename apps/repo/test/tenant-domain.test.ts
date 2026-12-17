@@ -30,6 +30,7 @@ import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
+import * as ReachAskersOps from "../src/tenant/reach/reach-askers-ops.ts";
 import * as ReachSql from "../src/tenant/reach/reach-sql.ts";
 import MAKER_ONLY from "../migrations/reach/0019-maker-only.sql";
 import CHAIN_ROLES from "../migrations/reach/0020-chain-roles.sql";
@@ -11519,6 +11520,47 @@ describe("a role change holds on the next read of every repository that held the
     expect(await reads(705, "orgAgent")).toBe(401);
   });
 
+  it("notes a repository that asks, a minute apart, without a row (MECHANISMS.md §0)", async () => {
+    // Rows of noting the asker alone, counted as Cloudflare bills them: a repository asks about once
+    // a minute while it's active (repo/can.ts holds an answer ROLE_HELD_MS).
+    const rows = await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (tenant: TenantDomain) => {
+        const context = tenant.initContext();
+        if (context === undefined) throw new Error("no Tenant");
+        const cursors: ReturnType<SqlStorage["exec"]>[] = [];
+        const exec = context.sql.exec.bind(context.sql);
+        Object.defineProperty(context.sql, "exec", {
+          configurable: true,
+          value: (query: string, ...bindings: unknown[]) => {
+            const cursor = exec(query, ...bindings);
+            cursors.push(cursor);
+            return cursor;
+          },
+        });
+        const now = Date.now();
+        for (let minute = 1; minute <= 10; minute++)
+          ReachAskersOps.asked(context, 730, now + minute * 61_000);
+        Reflect.deleteProperty(context.sql, "exec");
+        let read = 0;
+        let written = 0;
+        for (const c of cursors) {
+          read += c.rowsRead;
+          written += c.rowsWritten;
+        }
+        return { read, written };
+      },
+    );
+    console.log(
+      "role askers, rows per active repository-minute: " +
+        String(rows.read / 10) +
+        " read, " +
+        String(rows.written / 10) +
+        " written",
+    );
+    expect(rows).toEqual({ read: 0, written: 0 });
+  });
+
   it("more repositories than one request tells: the one named at once, the rest from the queue", async () => {
     const ids = [711, 712, 713, 714, 715, 716, 717, 718, 719, 720];
     for (const id of ids) await repository(id);
@@ -11528,16 +11570,14 @@ describe("a role change holds on the next read of every repository that held the
     for (let i = 0; i < 10 && (await runDurableObjectAlarm(stub)); i++);
     for (const id of ids)
       expect(await reads(id, "member"), String(id)).toBe(404);
-    // All told: nothing is left to tell.
-    const left = await runInDurableObject(
-      stub,
-      (_: TenantDomain, state: DurableObjectState) =>
-        state.storage.sql
-          .exec(
-            "SELECT repo_id FROM role_askers WHERE epoch < (SELECT epoch FROM tenant)",
-          )
-          .toArray().length,
-    );
+    // All told: nothing is left to tell (the askers are the Tenant's memory, never a row).
+    const left = await runInDurableObject(stub, (tenant: TenantDomain) => {
+      const context = tenant.context;
+      if (context === undefined) return -1;
+      return [...context.askers.values()].filter(
+        (asker) => asker.epoch < context.entity.epoch,
+      ).length;
+    });
     expect(left).toBe(0);
   });
 });

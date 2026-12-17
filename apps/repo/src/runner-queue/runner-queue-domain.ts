@@ -57,6 +57,7 @@ import * as RunnerSql from "./runner-queue-sql.ts";
 import * as RunnerQueue from "./runner-queue.ts";
 import * as SessionsOps from "./sessions/sessions-ops.ts";
 import * as SessionsSql from "./sessions/sessions-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Every aspect's migrations, in the order they apply. */
 const MIGRATIONS: readonly Migration[] = [
@@ -262,6 +263,14 @@ class RunnerQueueDomain extends DurableObject<Env> {
         this.ready(context);
         return json(answer, 201);
       }
+      case "GET /machine/:op":
+      case "PUT /machine/file":
+        return await this.machine(
+          request,
+          context,
+          opened,
+          key === "PUT /machine/file" ? "file" : (params.op ?? ""),
+        );
       case "GET /channel":
         return this.channel(request, context);
       case "POST /jobs/take":
@@ -404,6 +413,35 @@ class RunnerQueueDomain extends DurableObject<Env> {
       });
     this.initContext();
     return json(made, 201);
+  }
+
+  /**
+   * A person in this container runner's agent's machine (program#394): auth decided they may, and acts
+   * for the agent. Only a `container` runner, and only for its own agent; carried to its container.
+   */
+  async machine(
+    request: Request,
+    context: Ctx.Context,
+    opened: OpenedClaims | undefined,
+    op: string,
+  ): Promise<Response> {
+    const row = context.entity;
+    const claims = opened?.claims;
+    if (
+      opened?.iss !== "auth" ||
+      claims?.kind !== "service" ||
+      claims.acting.kind !== "for" ||
+      row.kind !== "container" ||
+      row.agentId === null ||
+      row.revokedAt !== null ||
+      claims.acting.id !== row.agentId
+    )
+      return notFound();
+    return await context.ports.machine(
+      { runnerId: row.runnerId, agentId: row.agentId },
+      op,
+      request,
+    );
   }
 
   /**
@@ -558,5 +596,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
   /** The runner says nothing on the channel that matters; a ping is answered by the runtime. */
   override webSocketMessage(): void {}
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(RunnerQueueDomain);
 
 export { MIGRATIONS, RunnerQueueDomain };

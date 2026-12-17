@@ -125,6 +125,8 @@ interface LifePorts {
   /** The longest one container runs, ms. */
   readonly maxMs: number;
   readonly githost: AgentGithost.Githost;
+  /** Whether someone is in the machine now (machine-door.ts): that's work, so it isn't stopped as idle. */
+  readonly visiting?: () => boolean;
 }
 
 /** How a boot went: up, with how the one before it failed; or not, and whether asking again may help. */
@@ -477,7 +479,7 @@ class ContainerLife {
         : seen === undefined || seen === "refused"
           ? { ...NO_WORK, busy: true }
           : seen;
-    const idle = view.busy ? 0 : now.idle + 1;
+    const idle = view.busy || ports.visiting?.() === true ? 0 : now.idle + 1;
     const why =
       overdue(view, now.at, ports.now()) ??
       (ports.now() - now.at >= ports.maxMs

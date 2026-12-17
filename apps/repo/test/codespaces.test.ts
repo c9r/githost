@@ -84,6 +84,68 @@ const opened = (scope: Codespaces.Scope, name: string, box: string) =>
   openBox(TEST_KEYS.boxPrivate, Codespaces.boxContext(scope, name), box);
 
 describe("an account's codespace secrets", () => {
+  it("holds a person's own secret selected, whoever calls, and lets that claim nowhere else", async () => {
+    const id = fresh();
+    const name = "a" + String(id);
+    const user = await claim("auth", "codespaces-user", id);
+    const put = await call<Codespaces.PutAnswer>(
+      name,
+      user,
+      "PUT",
+      "/secrets/MINE",
+      { by: id, value: { value: VALUE } },
+    );
+    expect(put.status, JSON.stringify(put.body)).toBe(201);
+    expect(put.body.secret).toMatchObject({
+      visibility: "selected",
+      selectedCount: 0,
+    });
+    for (const visibility of ["all", "private"])
+      expect(
+        (
+          await call(name, user, "PUT", "/secrets/MINE", {
+            by: id,
+            visibility,
+          })
+        ).status,
+        visibility,
+      ).toBe(422);
+    const again = await call<Codespaces.PutAnswer>(
+      name,
+      user,
+      "PUT",
+      "/secrets/MINE",
+      { by: id, visibility: "selected", selected: [501] },
+    );
+    expect(again.body.secret).toMatchObject({
+      visibility: "selected",
+      selectedCount: 1,
+    });
+    // None selected: no machine has it.
+    const start = await call<Codespaces.StartAnswer>(
+      name,
+      await claim("api", "codespaces-start", 1),
+      "POST",
+      "/start",
+      { repoId: 502, private: false },
+    );
+    expect(start.body.secrets).toEqual([]);
+    // For that account alone, and never a repository's.
+    expect(
+      (await call("a" + String(id + 1), user, "GET", "/secrets")).status,
+    ).toBe(403);
+    expect(
+      (
+        await call(
+          "r" + String(id),
+          await claim("auth", "codespaces-user", id),
+          "GET",
+          "/secrets",
+        )
+      ).status,
+    ).toBe(403);
+  });
+
   it("keeps a value only sealed to the engine, bound to its level, id and name, and never answers it", async () => {
     const a = await account(fresh());
     const put = await call<Codespaces.PutAnswer>(
@@ -103,6 +165,7 @@ describe("an account's codespace secrets", () => {
       version: 1,
       updatedBy: 7,
       place: null,
+      selectedCount: 0,
     });
     expect(JSON.stringify(put.body)).not.toContain(VALUE);
     const listed = await call<Codespaces.Secrets>(
@@ -292,6 +355,15 @@ describe("an account's codespace secrets", () => {
       "/secrets/SEL/repositories",
     );
     expect(sel.body).toEqual({ totalCount: 1, repoIds: [701] });
+    const listed = await call<Codespaces.Secrets>(
+      a.name,
+      a.token,
+      "GET",
+      "/secrets",
+    );
+    expect(
+      listed.body.secrets.map((s) => [s.name, s.selectedCount]),
+    ).toContainEqual(["SEL", 1]);
     expect((await call(a.name, a.token, "DELETE", "/secrets/SEL")).status).toBe(
       204,
     );

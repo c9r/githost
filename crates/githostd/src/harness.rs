@@ -176,9 +176,11 @@ pub(crate) fn run_as(
     cwd: Option<&std::path::Path>,
     env: &[(String, String)],
     timeout: Duration,
-    no_caps: bool,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] no_caps: bool,
 ) -> Res<(i32, String, String)> {
     let mut c = Command::new(program);
+    // Ambient capabilities are Linux's; elsewhere (a developer's macOS) there are none to clear.
+    #[cfg(target_os = "linux")]
     if no_caps {
         use std::os::unix::process::CommandExt;
         // Between fork and exec: only the one async-signal-safe call, whose failure is the child's.
