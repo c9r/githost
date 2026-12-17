@@ -38,7 +38,6 @@ const row = (
     more.open === true
       ? [
           {
-            agent: `githost/${name}`,
             kind: "review",
             title: "A pull",
             href: "/p",
