@@ -16,6 +16,7 @@ import migration0007 from "../../migrations/session/0007-moment-told.sql";
 import migration0008 from "../../migrations/session/0008-prepare.sql";
 import migration0009 from "../../migrations/session/0009-remote-control.sql";
 import migration0010 from "../../migrations/session/0010-remote-control-url.sql";
+import migration0011 from "../../migrations/session/0011-prepare-grant.sql";
 import type * as Budget from "../budget/budget.ts";
 import * as Session from "./session.ts";
 
@@ -40,6 +41,12 @@ const sessionMigrations: readonly Migration[] = [
     version: 10,
     name: "remote-control-url",
     sql: migration0010,
+  },
+  {
+    aspect: "session",
+    version: 11,
+    name: "prepare-grant",
+    sql: migration0011,
   },
 ];
 
@@ -623,6 +630,8 @@ interface SessionPrepare {
   readonly session: string;
   readonly byId: number;
   readonly byLogin: string;
+  /** The starter's owner (an agent's), null for a person: where the Repo finds its grant. */
+  readonly byOwner: number | null;
   /** The role whose guide is still to be read; undefined once read, or when there's none. */
   readonly role:
     | { readonly program: string; readonly role: string }
@@ -639,6 +648,7 @@ type SessionPrepareRow = {
   readonly session: string;
   readonly byId: number;
   readonly byLogin: string;
+  readonly byOwner: number | null;
   readonly role: string | null;
   readonly program: string | null;
   readonly job: string | null;
@@ -655,7 +665,8 @@ function selectPrepare(
 ): SessionPrepare | undefined {
   const row = sql
     .exec<SessionPrepareRow>(
-      "SELECT session, byId, byLogin, role, program, job, recastAt, recastWas, askedAt, giveUpAt " +
+      "SELECT session, byId, byLogin, byOwner, role, program, job, recastAt, recastWas, " +
+        "askedAt, giveUpAt " +
         "FROM SessionPrepare WHERE accountId = ? AND session = ?",
       ref.accountId,
       ref.id,
@@ -666,6 +677,7 @@ function selectPrepare(
     session: row.session,
     byId: row.byId,
     byLogin: row.byLogin,
+    byOwner: row.byOwner,
     role:
       row.role === null || row.program === null
         ? undefined
@@ -687,9 +699,10 @@ function upsertPrepare(
   p: SessionPrepare,
 ): void {
   sql.exec(
-    "INSERT INTO SessionPrepare (accountId, session, byId, byLogin, role, program, job, recastAt, " +
-      "recastWas, askedAt, giveUpAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+    "INSERT INTO SessionPrepare (accountId, session, byId, byLogin, byOwner, role, program, " +
+      "job, recastAt, recastWas, askedAt, giveUpAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
       "ON CONFLICT (accountId, session) DO UPDATE SET byId = excluded.byId, byLogin = excluded.byLogin, " +
+      "byOwner = excluded.byOwner, " +
       "role = excluded.role, program = excluded.program, job = excluded.job, " +
       "recastAt = excluded.recastAt, recastWas = excluded.recastWas, askedAt = excluded.askedAt, " +
       "giveUpAt = excluded.giveUpAt",
@@ -697,6 +710,7 @@ function upsertPrepare(
     ref.id,
     p.byId,
     p.byLogin,
+    p.byOwner,
     p.role?.role ?? null,
     p.role?.program ?? null,
     p.job ?? null,
