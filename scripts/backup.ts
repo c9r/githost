@@ -265,17 +265,54 @@ export function client(
     path: string,
     opts?: ReqOptions,
   ): Promise<T> => {
-    const r = await req(method, path, opts);
-    if (r.status === 204) return null as T;
-    // A body that isn't JSON says which call answered it, and how: on 2026-12-17 one arrived
-    // missing its start, and the error alone named none of this.
-    const text = await r.text();
-    try {
-      return JSON.parse(text) as T;
-    } catch (e) {
-      throw new Error(
-        `${method} ${path} → ${String(r.status)}, ${String(text.length)} characters (content-length ${r.headers.get("content-length") ?? "unset"}, content-encoding ${r.headers.get("content-encoding") ?? "none"}): ${(e as Error).message}`,
-      );
+    // The body is held to the digest api sends with an export's pages (RFC 9530 Content-Digest), and a
+    // read that doesn't match is fetched once more: r112's commit_pushes page arrived its full length
+    // and not JSON (2026-12-17), and nothing told whether the bytes changed on the way or were made so.
+    // Logged as counts only: the digests' starts, the lengths, and where the two answers first differ.
+    let wrong: Buffer | undefined;
+    for (;;) {
+      const r = await req(method, path, opts);
+      if (r.status === 204) return null as T;
+      const bytes = Buffer.from(await r.arrayBuffer());
+      const how = `${method} ${path} → ${String(r.status)}, ${String(bytes.length)} bytes (content-length ${r.headers.get("content-length") ?? "unset"}, content-encoding ${r.headers.get("content-encoding") ?? "none"})`;
+      const sent = /sha-256=:([A-Za-z0-9+/=]+):/.exec(
+        r.headers.get("content-digest") ?? "",
+      )?.[1];
+      const got = createHash("sha256").update(bytes).digest("base64");
+      if (sent !== undefined && got !== sent) {
+        const said = `${how}: digest ${sent.slice(0, 12)}… sent, ${got.slice(0, 12)}… arrived`;
+        // A read only: a start or a delete isn't asked twice.
+        if (wrong !== undefined || method !== "GET") throw new Error(said);
+        log(`${said}; fetching it again`);
+        wrong = bytes;
+        continue;
+      }
+      if (wrong !== undefined) {
+        let at = 0;
+        while (
+          at < wrong.length &&
+          at < bytes.length &&
+          wrong[at] === bytes[at]
+        )
+          at++;
+        log(
+          `${how}: the second answer matched its digest; the first differed from it at byte ${String(at)} of ${String(bytes.length)}, its length ${String(wrong.length)}`,
+        );
+      }
+      const text = bytes.toString("utf8");
+      try {
+        return JSON.parse(text) as T;
+      } catch (e) {
+        // A body that isn't JSON says which call answered it, and how: on 2026-12-17 one arrived
+        // missing its start, and the error alone named none of this.
+        // V8's message quotes the page around where it failed, and a page's text isn't the log's: only
+        // the error's name and where it was, if V8 says.
+        const error = e instanceof Error ? e : new Error(String(e));
+        const at = /\bposition (\d+)/.exec(error.message)?.[1];
+        throw new Error(
+          `${how}, digest ${sent === undefined ? "not sent" : "matched"}: ${error.name}${at === undefined ? "" : ` at position ${at}`}`,
+        );
+      }
     }
   };
   return { base, req, json };
