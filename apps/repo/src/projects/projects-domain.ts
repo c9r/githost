@@ -369,6 +369,13 @@ class ProjectDomain extends DurableObject<Env> {
             ProjectsParse.parseGridQuery(url),
           ),
         );
+      case "PUT /collaborators":
+        return json(
+          await ProjectsOps.updateCollaborators(
+            ctx,
+            ProjectsParse.parseCollaborators(await readObject(request)),
+          ),
+        );
       case "GET /views/:viewNumber(\\d+)/page":
         return json(
           await ProjectsOps.page(

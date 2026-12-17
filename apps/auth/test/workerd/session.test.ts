@@ -2161,6 +2161,12 @@ describe("goal and role", () => {
     await world();
     const first = await started({ role: role("lead") });
     expect(await guideText()).toBe("Lead it.");
+    expect(
+      await runInDurableObject(
+        env.RepoDomain.getByName("r" + String(PROGRAM)),
+        (_i, state) => state.storage.get("guideFor"),
+      ),
+    ).toEqual({ owner: null, armed: null });
     await move(moveOf(first, 1, "running"));
     await program({ lead: "Lead it well." });
     const renewed = await start({ fresh: true, goal: null });
@@ -2939,6 +2945,84 @@ describe("a session asleep on its owner's Claude limit", () => {
     expect(await newest()).toMatchObject({
       waitsUntil: null,
       wakeRefused: "failed: x",
+    });
+  });
+});
+
+describe("a session's Remote Control link", () => {
+  it("is kept as its runner says it, a moment each time it's new, and shown only to the login's person", async () => {
+    await world();
+    const id = await started();
+    // Read by the agent itself, which may read its own sessions but isn't the login's person.
+    const read = async (): Promise<unknown> =>
+      (await call(AGENT, await seal("agent"), "GET", "/session", null)).body;
+    await move(moveOf(id, 1, "running"));
+    expect(await read()).toMatchObject({
+      remoteControl: false,
+      remoteControlUrl: null,
+    });
+    const first = "https://claude.ai/code/session_01AbC";
+    await move(moveOf(id, 2, "running", { remoteControlUrl: first }));
+    // Said again (a respawn keeps it): no second moment.
+    await move(moveOf(id, 3, "running", { remoteControlUrl: first }));
+    // The agent sees that it's on, never the link: it opens only for the login's person (its owner here).
+    expect(await read()).toMatchObject({
+      remoteControl: true,
+      remoteControlUrl: null,
+    });
+    const listed = await call(
+      AGENT,
+      await seal("agent"),
+      "GET",
+      "/session/list",
+      null,
+    );
+    expect(listed.body).toMatchObject({
+      sessions: [{ remoteControl: true, remoteControlUrl: null }],
+    });
+    const byId = await call(
+      AGENT,
+      await seal("agent"),
+      "GET",
+      "/session/" + id,
+      null,
+    );
+    expect(byId.body).toMatchObject({ remoteControlUrl: null });
+    // The login's person reads the link itself.
+    expect(await newest()).toMatchObject({
+      remoteControl: true,
+      remoteControlUrl: first,
+    });
+    // A resume that couldn't reattach: a new link, a new moment.
+    await move(
+      moveOf(id, 4, "running", {
+        remoteControlUrl: "https://claude.ai/code/session_02XyZ",
+      }),
+    );
+    const moments = (await startMoments()).filter(
+      (m) => Reflect.get(Object(m), "moment") === "remote-control",
+    );
+    expect(moments).toEqual([
+      { moment: "remote-control", why: null, detail: null },
+      { moment: "remote-control", why: null, detail: null },
+    ]);
+    // Nothing in the stream names the link.
+    const stream = await inAccount(AGENT, (context) =>
+      context.sql
+        .exec<{ event: string }>("SELECT event FROM StreamEvent")
+        .toArray()
+        .map((r) => r.event)
+        .join("\n"),
+    );
+    expect(stream).not.toContain("claude.ai/code");
+    // Working for someone else, it answers to them: the link is theirs, and no longer its owner's.
+    await setChain("agent", ["stranger"]);
+    await setMembers("person", [], ["stranger"]);
+    expect(await newest()).toMatchObject({ remoteControlUrl: null });
+    expect(
+      (await call(AGENT, await seal("stranger"), "GET", "/session", null)).body,
+    ).toMatchObject({
+      remoteControlUrl: "https://claude.ai/code/session_02XyZ",
     });
   });
 });

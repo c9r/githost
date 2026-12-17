@@ -261,6 +261,11 @@ function recordCheck(
     return row;
   });
   if (pull === undefined) return false;
+  // The base holds every commit of the head: merged by a push, it keeps the size it merged with (a
+  // count now would read "+0 −0 · 0 files" ever after, design-head's #68), not this one's zeros.
+  const reached = size?.commits === 0;
+  const pushed =
+    reached && (pull.mergedAt !== null || mergedByPush(access, number, check));
   const merge = check.methods.merge.state;
   const rebase = check.methods.rebase.state;
   PullsOps.recordFacts(
@@ -277,14 +282,16 @@ function recordCheck(
       rebaseable: rebase === "unavailable" ? null : rebase !== "conflict",
       // A refusal counts nothing: what's known of this head stays (PullsSql.update forgets the
       // counts whenever the head or base changes).
-      commits: size === null ? pull.commits : size.commits,
-      additions: size?.additions ?? pull.additions,
-      deletions: size?.deletions ?? pull.deletions,
-      changedFiles: size?.files ?? pull.changedFiles,
+      commits: size === null || pushed ? pull.commits : size.commits,
+      additions: pushed ? pull.additions : (size?.additions ?? pull.additions),
+      deletions: pushed ? pull.deletions : (size?.deletions ?? pull.deletions),
+      changedFiles: pushed
+        ? pull.changedFiles
+        : (size?.files ?? pull.changedFiles),
     },
     check.at,
   );
-  if (size?.commits === 0 && mergedByPush(access, number, check)) return true;
+  if (pushed) return true;
   if (MergeSql.selectAutoMerge(context.sql, number) !== null)
     requestAttempt(access, number, check.at);
   return true;

@@ -1376,6 +1376,13 @@ const CONSUMERS: readonly Consumer[] = [
       "A repository's mod asked to start an agent: its Account starts it or says why not, and the answer goes back to the repository's hook run.",
   },
   {
+    queue: "githost-credential-leaked",
+    maxBatchSize: 10,
+    subrequestsPerMessage: 1,
+    summary:
+      "githost tokens a refused push held: their holder's Account ends each live credential a hash names, once, and tells its people where.",
+  },
+  {
     queue: "githost-usage-notice",
     maxBatchSize: 10,
     subrequestsPerMessage: 1,

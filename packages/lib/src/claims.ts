@@ -89,6 +89,9 @@ const TOKEN_PERMISSIONS = [
   "repository_hooks",
   "administration",
   "metadata",
+  // An organization's Projects (GitHub's organization_projects): read reads them as a member does,
+  // write also makes them. Org-wide, so a grant's repositories don't narrow it.
+  "organization_projects",
   // Write only: changing workflows and hooks, which run with the repository's secrets (repo's
   // path-gate.ts WORKFLOW_PATHS). Contents: write alone doesn't, as on GitHub.
   "workflows",

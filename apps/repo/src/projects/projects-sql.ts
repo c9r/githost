@@ -6,12 +6,19 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/projects/0001-projects.sql";
 import migration0002 from "../../migrations/projects/0002-item-ids.sql";
 import migration0003 from "../../migrations/projects/0003-views.sql";
+import migration0004 from "../../migrations/projects/0004-collaborators.sql";
 import * as Projects from "./projects.ts";
 
 const projectsMigrations: readonly Migration[] = [
   { aspect: "projects", version: 1, name: "projects", sql: migration0001 },
   { aspect: "projects", version: 2, name: "item-ids", sql: migration0002 },
   { aspect: "projects", version: 3, name: "views", sql: migration0003 },
+  {
+    aspect: "projects",
+    version: 4,
+    name: "collaborators",
+    sql: migration0004,
+  },
 ];
 
 // ---- the Project ----
@@ -953,7 +960,76 @@ function deleteView(sql: SqlStorage, number: number): boolean {
   );
 }
 
+// ---- collaborators ----
+
+type CollaboratorRow = {
+  account_id: number;
+  login: string;
+  type: string;
+  role: string;
+};
+
+function collaboratorOf(r: CollaboratorRow): Projects.Collaborator {
+  return {
+    person: {
+      id: r.account_id,
+      login: r.login,
+      type: r.type === "Bot" ? "Bot" : "User",
+    },
+    role: r.role === "admin" ? "admin" : r.role === "write" ? "write" : "read",
+  };
+}
+
+/** The caller's own role here, if they're a collaborator. */
+function selectCollaboratorRole(
+  sql: SqlStorage,
+  accountId: number,
+): Projects.ProjectRole | undefined {
+  const r = sql
+    .exec<CollaboratorRow>(
+      "SELECT account_id, login, type, role FROM collaborators WHERE account_id = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return r === undefined ? undefined : collaboratorOf(r).role;
+}
+
+/** Every collaborator, by login. */
+function selectCollaborators(sql: SqlStorage): Projects.Collaborator[] {
+  return sql
+    .exec<CollaboratorRow>(
+      "SELECT account_id, login, type, role FROM collaborators ORDER BY lower(login)",
+    )
+    .toArray()
+    .map(collaboratorOf);
+}
+
+/** Each set: a role given or changed, or "none" taking it away. */
+function setCollaborators(
+  sql: SqlStorage,
+  sets: readonly Projects.CollaboratorSet[],
+  at: number,
+): void {
+  for (const s of sets)
+    if (s.role === "none")
+      sql.exec("DELETE FROM collaborators WHERE account_id = ?", s.person.id);
+    else
+      sql.exec(
+        "INSERT INTO collaborators (account_id, login, type, role, updated_at) VALUES (?, ?, ?, ?, ?) " +
+          "ON CONFLICT (account_id) DO UPDATE SET login = excluded.login, type = excluded.type, " +
+          "role = excluded.role, updated_at = excluded.updated_at",
+        s.person.id,
+        s.person.login,
+        s.person.type,
+        s.role,
+        at,
+      );
+}
+
 export {
+  selectCollaboratorRole,
+  selectCollaborators,
+  setCollaborators,
   selectLiveItems,
   countViews,
   deleteView,

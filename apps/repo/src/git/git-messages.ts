@@ -5,6 +5,7 @@ import type {
   PathsOutside,
   ProtectCheck,
   TipInfo,
+  TokensFound,
 } from "@githost/engine/contract";
 import type {
   Command,
@@ -342,7 +343,34 @@ function outcome(v: unknown): ReceiveOutcome {
     sessionsTruncated: bool(v.sessionsTruncated, "outcome.sessionsTruncated"),
     sessionsIgnored: size(v.sessionsIgnored, "outcome.sessionsIgnored"),
     githost: nullableStr(v.githost, "outcome.githost"),
+    tokens: tokensOf(v.tokens),
+    tokensMore:
+      v.tokensMore === undefined
+        ? false
+        : bool(v.tokensMore, "outcome.tokensMore"),
   };
+}
+
+/** `outcome.tokens`: the githost tokens a refused push held (hashes, never a token); absent is none. */
+function tokensOf(v: unknown): readonly TokensFound[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) return contract("outcome.tokens must be a list");
+  return v.map((f: unknown, i): TokensFound => {
+    const at = `outcome.tokens[${String(i)}]`;
+    if (!isRecord(f)) return contract(at + " must be an object");
+    const hash = str(f.hash, at + ".hash");
+    if (!/^[0-9a-f]{64}$/.test(hash))
+      return contract(at + ".hash must be SHA-256 hex");
+    return {
+      account: size(f.account, at + ".account"),
+      hash,
+      object: str(f.object, at + ".object"),
+      ...(f.commit === undefined
+        ? {}
+        : { commit: str(f.commit, at + ".commit") }),
+      ...(f.path === undefined ? {} : { path: str(f.path, at + ".path") }),
+    };
+  });
 }
 
 /** `outcome.carriedBy`: null, or one integer ≥ -1 per commit. */
