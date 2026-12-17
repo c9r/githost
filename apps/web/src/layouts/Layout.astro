@@ -283,6 +283,20 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
           }
         });
       }
+
+      // 5. Code that runs past its box's edge fades there while there's more to scroll to
+      //    (content.css, .file .body). Where the fade can't follow the scroll by CSS alone (no
+      //    scroll-driven animations), this marks the box while it has more to its right.
+      if (!CSS.supports("animation-timeline: scroll()")) {
+        const mark = (b: HTMLElement) => {
+          if (b.scrollLeft + b.clientWidth < b.scrollWidth - 1) b.dataset.more = "";
+          else delete b.dataset.more;
+        };
+        for (const b of document.querySelectorAll<HTMLElement>(".file .body, .sr-code")) {
+          mark(b);
+          b.addEventListener("scroll", () => mark(b), { passive: true });
+        }
+      }
     </script>
     <Mermaid />
   </body>
