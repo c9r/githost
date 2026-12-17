@@ -2597,11 +2597,8 @@ describe("lists", () => {
     const second = await page(
       "limit=1&cursor=" + encodeURIComponent(String(first.cursor)),
     );
-    expect(second.ids).toEqual([A.person]);
-    const end = await page(
-      "limit=1&cursor=" + encodeURIComponent(String(second.cursor)),
-    );
-    expect(end).toEqual({ ids: [], cursor: null });
+    // The last page names no next.
+    expect(second).toEqual({ ids: [A.person], cursor: null });
     expect((await page("role=owner")).ids).toEqual([A.person]);
     // The step left the next sweep a day on, not a busy loop.
     const due = await runInDurableObject(
@@ -8475,6 +8472,23 @@ describe("the feed and reviews, as a reader sees them", () => {
       invitations: [],
       more: false,
       omitted: false,
+    });
+  });
+
+  it("answers the org's own invitations to someone outside with none of theirs as 404", async () => {
+    const t = tenantName("org");
+    const list = "/reach/invitations?kind=org";
+    // Invited, the outsider sees their own; declined, the list isn't theirs to read.
+    expect(await ok(t, "GET", list, as("stranger"))).toMatchObject({
+      invitations: [{ inviteeId: A.stranger }],
+    });
+    await ok(t, "DELETE", "/reach/invitations/1", as("stranger"));
+    const after = await call(t, "GET", list, as("stranger"));
+    expect(after.status).toBe(404);
+    await after.text();
+    // A member reads it: none they may see is an empty list.
+    expect(await ok(t, "GET", list, as("member"))).toMatchObject({
+      invitations: [],
     });
   });
 
