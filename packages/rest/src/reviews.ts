@@ -311,7 +311,10 @@ export async function listCommentReactions(
   };
 }
 
-/** `POST /repos/:owner/:repo/pulls/comments/:id/reactions {content}`. 3 calls. */
+/**
+ * `POST /repos/:owner/:repo/pulls/comments/:id/reactions {content}`: the caller's reaction, and
+ * whether it's new (201) or one they'd already made (200, as GitHub answers). 3 calls.
+ */
 export async function createCommentReaction(
   deps: Deps,
   owner: string,
@@ -324,7 +327,10 @@ export async function createCommentReaction(
   const d = await repoNamed(deps, owner, name);
   const r = await reactOnLine(deps.collab, d.id, commentId, content);
   const names = await namesOf(deps, [], [r.account]);
-  return reactionShape(shapingOf(deps, d, names), r);
+  return {
+    reaction: reactionShape(shapingOf(deps, d, names), r),
+    created: r.created,
+  };
 }
 
 /** `DELETE /repos/:owner/:repo/pulls/comments/:id/reactions/:reaction_id`: the caller's. 2 calls. */
