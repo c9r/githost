@@ -1170,7 +1170,8 @@ export function rowRule({ tolerance = 1 } = {}): Inset[] {
 // window. A row is the sheet and whatever sits beside it (a sidebar, an outline, the next lane of
 // a board); a card at 760px with its outline beside it and nothing past the outline still fails.
 // Not flagged: a narrow page (.page.narrow), a dialog or menu, a control, a sheet inside a sheet,
-// and a card centered on its own (an error page). A narrow card that fills a narrow column of its
+// a card centered on its own (an error page), and one that fills a column centered on its own (an
+// agent's one-column page, its cards set in by the stream's rail). A narrow card that fills a narrow column of its
 // own (the sign-in sheet in .auth) takes its column and passes as it is. `slack` px.
 export function widthRule({ slack = 96 } = {}): Inset[] {
   const out: Inset[] = [];
@@ -1220,6 +1221,23 @@ export function widthRule({ slack = 96 } = {}): Inset[] {
     // A card centered on its own (an error, a sign-in) stands alone on purpose.
     const left = r.left - (pr.left + parseFloat(pgs.paddingLeft));
     if (Math.abs(left - (edge - r.right)) < 2) continue;
+    // So does a sheet that fills a column centered on its own (an agent's one-column page): set in
+    // from the column's left by a rail of marks, it still reaches the column's right edge. A column
+    // capped and left at the start (an article at 44rem) isn't centered, and still fails.
+    let centered = false;
+    for (
+      let up: Element | null = parent;
+      up !== null && up !== page;
+      up = up.parentElement
+    ) {
+      const c = up.getBoundingClientRect();
+      const cl = c.left - (pr.left + parseFloat(pgs.paddingLeft));
+      if (edge - c.right > slack && Math.abs(cl - (edge - c.right)) < 2) {
+        centered = c.right - r.right <= 1;
+        break;
+      }
+    }
+    if (centered) continue;
     // What sits beside it, at any level up to the page (a sidebar, an outline, the next lane of a
     // board), carries the row on toward the edge; the row must reach it. A card at 760px with its
     // outline beside it and nothing past the outline still leaves the strip empty.

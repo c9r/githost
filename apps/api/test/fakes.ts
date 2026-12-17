@@ -2400,6 +2400,7 @@ async function fakeTenant(
         unheard:
           s.path.includes("accountId=") && !s.path.includes("with=") ? 1 : null,
         latest: null,
+        made: [],
       } satisfies Timeline.Page,
     };
   }

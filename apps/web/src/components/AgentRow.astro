@@ -52,7 +52,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
     {said !== null && <p class="agent-words">{said.text}</p>}
     {said === null && row.silent && agent.revoked !== true && <p class="agent-none">Hasn't said anything yet.</p>}
     {said !== null && said.guesses.map((g, i) => (
-      <p class="agent-belief">Assuming{guessedAt !== null && <>, <Time at={guessedAt} /></>}: <Belief text={g.text} />{said.moreGuesses > 0 && i === said.guesses.length - 1 && <> <span>{said.standing === null ? `and ${said.moreGuesses} more` : <a href={said.standing}>and {said.moreGuesses} more</a>}</span></>}</p>
+      <p class="agent-belief">Assuming{guessedAt !== null && <>, <Time at={guessedAt} /></>}: <Belief text={g.text} />{said.moreGuesses > 0 && i === said.guesses.length - 1 && <> <span>{said.issueHref === null ? `and ${said.moreGuesses} more` : <a href={said.issueHref}>and {said.moreGuesses} more</a>}</span></>}</p>
     ))}
     {first !== undefined && (
       <div class="agent-open">

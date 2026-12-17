@@ -1,0 +1,280 @@
+---
+// Every agent on the instance, for a site administrator: /agents?everyone=1 rewrites here (the team
+// page itself is pages/agents/index.astro). Kept as main had it: who last said what, by name.
+import Blankslate from "../../components/Blankslate.astro";
+import AgentRow from "../../components/AgentRow.astro";
+import IdentityMark from "../../components/IdentityMark.astro";
+import Label from "../../components/Label.astro";
+import PageHeader from "../../components/PageHeader.astro";
+import ListState from "../../components/ListState.astro";
+import Time from "../../components/Time.astro";
+import Layout from "../../layouts/Layout.astro";
+import type { GitEvent, Principal } from "../../lib/api";
+import Pagination from "../../components/Pagination.astro";
+import { myOrgs } from "../../lib/account/orgs";
+import type { AgentsOwner } from "../../lib/account/agents";
+import { viewerOwner } from "../../lib/account/people-index";
+import { peopleIndex } from "../../lib/account/people-index";
+import { eventsPage, readEvents, shownEvents } from "../../lib/events/read";
+import { keyAt, keyLinks, nameKey } from "../../lib/paging";
+import { agentKey, userKey } from "../../lib/account/people-index";
+import { agentsAtWork, wordKey, type AtWork, type WorkRow } from "../../lib/account/at-work";
+import { refWords } from "../../lib/feedrows";
+import { reachWords } from "../../lib/account/open-items";
+import { shown } from "../../lib/feed";
+import { accountPath, describeUpdate, orgPeoplePath, repoPath } from "../../lib/format";
+
+const { services } = Astro.locals;
+// The switcher: "Yours", then one item per org the viewer belongs to (none: no switcher).
+const orgs = await myOrgs(services);
+const asked = Astro.url.searchParams.get("org");
+const org = asked !== null ? (orgs.find((o) => o.org.toLowerCase() === asked.toLowerCase()) ?? null) : null;
+// Whose: the org asked for, else the viewer's own; an agent's are its person's, as main showed it.
+const owner: AgentsOwner | null = org !== null ? { id: org.id, login: org.org } : await viewerOwner(services, Astro.locals.me?.name);
+if (owner === null) return Astro.rewrite("/404");
+const admin = Astro.locals.me?.admin === true;
+if (!admin || Astro.url.searchParams.get("everyone") !== "1") return Astro.rewrite("/404");
+// Every agent on the instance pages by owner/name; an owner's by who spoke last, or by name where
+// their words aren't the viewer's to read.
+const everyone = org === null && admin && Astro.url.searchParams.get("everyone") === "1";
+const agentsAt = keyAt(Astro.url, everyone ? agentKey : (k) => wordKey(k) || nameKey(k), "a");
+const byName = agentsAt.after !== null && !wordKey(agentsAt.after) ? agentsAt.after : null;
+const usersAt = keyAt(Astro.url, userKey, "u");
+// The latest events say what each one did last, for whoever acted lately (an older row has none).
+const ACTS = { cursor: null, after: null, wait: 0, limit: 100 } as const;
+const reading = peopleIndex(services, owner, everyone ? agentsAt.after : byName, usersAt.after, { everyone });
+const plain = (agent: Principal): WorkRow => ({ agent, said: null, silent: false, open: [] });
+const [index, work] = await Promise.all([
+  reading,
+  everyone
+    ? Promise.all([reading, eventsPage(services, ACTS).then((p) => p.events, () => [])]).then(([x, events]): AtWork => ({ events, ready: [], rest: (x.agents?.rows ?? []).map(plain), byWord: false, next: x.agents?.next ?? null, moreReady: false }))
+    : agentsAtWork(services, owner, agentsAt.after, reading, readEvents(services, ACTS).then((a) => shownEvents(a, ACTS), () => []), { ofOwnerOnly: org !== null }),
+]);
+const agentLinks = keyLinks(Astro.url, agentsAt, work.next, "a");
+const usersLinks = keyLinks(Astro.url, usersAt, index.users?.next ?? null, "u");
+// Sessions are read for the first page of agents by name. Where that isn't every agent the rows could
+// hold, none shows its state: on some rows alone, the others would read as not running.
+const sessionOfAgent = !work.byWord || index.agents?.next === null ? index.sessions : new Map<string, never>();
+const lastBy = new Map<string, GitEvent>();
+// shown() leaves out the merge queue's working refs (gh-readonly-queue/*): its act before them shows.
+for (const e of work.events.filter(shown)) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
+/** What an identity did last, in a few words ("pushed to main", "opened #15"), and where. */
+function lastAct(e: GitEvent): string {
+  switch (e.type) {
+    case "ref.updated": {
+      const r = refWords(e.ref);
+      return r.kind === "pull" ? `revised #${r.name}` : r.kind === "tag" ? `tagged ${r.name}` : describeUpdate(e.old, e.new) === "created" ? `created ${r.name}` : describeUpdate(e.old, e.new) === "deleted" ? `deleted ${r.name}` : `pushed to ${r.name}`;
+    }
+    case "pull_request":
+      return e.action === "opened" ? `opened #${e.number}` : e.action === "synchronize" ? `revised #${e.number}` : e.action === "closed" && e.merged ? `merged #${e.number}` : `${e.action} #${e.number}`;
+    case "pull_request_review":
+      return e.state === "APPROVED" ? `approved #${e.number}` : e.state === "CHANGES_REQUESTED" ? `requested changes on #${e.number}` : `reviewed #${e.number}`;
+    case "pull_request_review_comment":
+    case "issue_comment":
+      return `commented on #${e.number}`;
+    default: return "acted";
+  }
+}
+const humans = [...(index.users?.rows ?? [])];
+const actOf = (name: string) => { const e = lastBy.get(name); return e === undefined ? undefined : { text: lastAct(e), repo: e.repo, at: e.at }; };
+// Exact where the source counts or the list is one page; past a page of grantees, "N+".
+const usersOne = usersAt.after === null && (index.users?.next ?? null) === null;
+const countOf = (n: number, exact: boolean): string => (exact ? String(n) : `${n}+`);
+const noAgents = work.ready.length === 0 && work.rest.length === 0;
+// What each may touch, said once above the lists when every row's is the same ("Each administers
+// every repository"), rather than on 60 rows alike; a list where any differs shows each.
+const reaches = [...work.ready, ...work.rest].map((r) => (r.agent.revoked === true ? "revoked" : reachWords(r.agent)));
+const firstReach = reaches[0] ?? null;
+const sameReach = reaches.length > 1 && firstReach !== null && firstReach !== "revoked" && reaches.every((x) => x === firstReach) ? firstReach : null;
+// Everyone there is has something open for the viewer: nothing follows them.
+const onlyReady = work.ready.length > 0 && work.rest.length === 0 && work.next === null && agentsAt.after === null;
+---
+<Layout title="Agents" section="agents">
+  <PageHeader title="Agents" />
+  <div class="ag">
+    {(orgs.length > 0 || admin) && (
+      <ListState label="Whose agents" items={[
+        { label: "Yours", href: "/agents", current: org === null && !everyone },
+        ...orgs.map((o) => ({ label: o.org, href: `/agents?org=${encodeURIComponent(o.org)}`, current: org?.id === o.id })),
+        ...(admin ? [{ label: "Everyone here", href: "/agents?everyone=1", current: everyone }] : []),
+      ]} />
+    )}
+    {!everyone && (
+      <ListState label="Which agents" items={[
+        { label: "All", href: org !== null ? `/agents?org=${encodeURIComponent(org.org)}` : "/agents", current: true },
+        { label: "Not running", href: org !== null ? `/agents/stopped?org=${encodeURIComponent(org.org)}` : "/agents/stopped" },
+      ]} />
+    )}
+    {sameReach !== null && <p class="ag-foot">Each of these agents {/^In /.test(sameReach) ? "is in" + sameReach.slice(2) : sameReach.charAt(0).toLowerCase() + sameReach.slice(1)}.</p>}
+    {work.ready.length > 0 && (
+      <section aria-labelledby="ready-h" class="ag-sec">
+        <h2 id="ready-h" class="ag-h">With something open</h2>
+        <ul class="ag-sheet">{work.ready.map((r) => <AgentRow row={r} owner={owner.login} act={actOf(r.agent.name)} session={sessionOfAgent.get(r.agent.name)} sameReach={sameReach !== null} />)}</ul>
+        {work.moreReady && <p class="ag-note ink-links">More is open than this shows. <a href="/pulls">Pull requests</a> and <a href="/">Home</a> have the rest.</p>}
+      </section>
+    )}
+    {!onlyReady && <section aria-labelledby="agents-h" class="ag-sec">
+      <h2 id="agents-h" class:list={["ag-h", { "sr-only": work.ready.length === 0 }]}>{work.ready.length > 0 ? "Everyone else" : "Everyone"}</h2>
+      {work.rest.length > 0 ? (
+        <ul class="ag-sheet">{work.rest.map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOfAgent.get(r.agent.name)} sameReach={sameReach !== null} />)}</ul>
+      ) : index.agents === null && !work.byWord && noAgents ? (
+        <p class="ag-note">Only {owner.login} sees {owner.login}'s agents.</p>
+      ) : noAgents && work.next === null && agentsAt.after === null ? (
+        <Blankslate icon="cpu" title="No agents yet" level={3}>An agent works in your repositories with its own name and token. Make one in <a href="/settings/agents">Settings › Agents</a>, then give it access to a repository.</Blankslate>
+      ) : (
+        <p class="ag-note">{work.next !== null ? <>None on this page. <a href={agentLinks.next}>Next</a> has more.</> : "Nobody on this page."}</p>
+      )}
+      <Pagination label="Agents pages" previous={agentLinks.previous} following={agentLinks.next} />
+    </section>}
+    {index.moreOthers && <p class="ag-foot">Other people's agents may work in {org === null ? "your" : `${owner.login}'s`} repositories too. This page reads only some of them.</p>}
+    {!everyone && <p class="ag-foot ink-links"><a href={org !== null ? `/agents/tree?org=${encodeURIComponent(org.org)}` : "/agents/tree"}>Who started whom</a>{org !== null && <> · <a href={orgPeoplePath(org.org)}>People in {org.org}</a></>}</p>}
+    {index.users !== null && <section aria-labelledby="people-h" class="ag-sec">
+      <h2 id="people-h" class="ag-h">Users <span class="ag-n">{countOf(humans.length, usersOne)}</span></h2>
+      {humans.length === 0 && usersLinks.next !== undefined ? <p class="ag-note">None on this page. <a href={usersLinks.next}>Next</a> has more.</p> : (
+        <ul class="ag-sheet">
+          {humans.map((p) => (
+            <li class="ag-row">
+              <IdentityMark name={p.name} kind={p.kind} size={32} />
+              <div class="ag-body">
+                <p class="ag-who">
+                  <a class="ag-name" href={accountPath(p.name, p.kind)}>{p.name}</a>
+                  {p.admin && <Label size="sm">administrator</Label>}
+                </p>
+                {p.reposCount !== undefined && <p class="ag-access">{p.reposCount === 0 ? "In no repositories" : `In ${p.reposCount} ${p.reposCount === 1 ? "repository" : "repositories"}`}</p>}
+              </div>
+              <span class="ag-side">
+                {lastBy.get(p.name) && <span class="ag-last">{lastAct(lastBy.get(p.name)!)} in <a href={repoPath(lastBy.get(p.name)!.repo)}>{lastBy.get(p.name)!.repo}</a> <Time at={lastBy.get(p.name)!.at} format="words" /></span>}
+                {p.createdAt !== null && <span class="ag-since">joined <Time at={p.createdAt} format="date" /></span>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Pagination label="Users pages" previous={usersLinks.previous} following={usersLinks.next} />
+    </section>}
+  </div>
+</Layout>
+<style>
+  .ag {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+  }
+  .ag-sec {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  /* Over a sheet, in line with the sheet's words (docs/contributing/ui.md, "Heads over sheets"). */
+  .ag-h {
+    margin: 0;
+    padding-inline: var(--head-inset);
+    font-size: var(--text-lg);
+  }
+  .ag-n {
+    font-size: var(--text-sm);
+    font-weight: var(--fw-normal);
+    color: var(--fg-subtle);
+    margin-left: var(--space-1);
+  }
+  .ag-note {
+    margin: 0;
+    padding: var(--space-4) var(--card-pad);
+    border: 1px solid var(--border-surface); border-radius: var(--radius-container);
+    background: var(--bg-canvas);
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+  .ag-foot { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .ag-sheet {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border-surface); border-radius: var(--radius-container);
+    background: var(--bg-canvas);
+    box-shadow: var(--shadow-card);
+  }
+  .ag-row {
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-4);
+    align-items: start;
+    padding: var(--space-4) var(--card-pad);
+  }
+  .ag-row + .ag-row {
+    border-top: 1px solid var(--border-muted);
+  }
+  .ag-row p {
+    margin: 0;
+  }
+  .ag-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ag-who {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    font-size: var(--text-body);
+  }
+  /* A standalone link: a 24px line, the least target (WCAG 2.5.8). */
+  .ag-name {
+    display: inline-block;
+    line-height: 24px;
+    font-weight: var(--fw-medium);
+    color: var(--fg-default);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+  .ag-name:is(:hover, :focus-visible) {
+    color: var(--fg-accent);
+    text-decoration: underline;
+  }
+  .ag-access { font-size: var(--text-sm); color: var(--fg-muted); }
+  /* What it did last, and when it joined: right-aligned, last activity first. */
+  .ag-side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    padding-top: 0.15rem;
+    text-align: right;
+  }
+  .ag-last {
+    font-size: var(--text-meta);
+    color: var(--fg-default);
+    white-space: nowrap;
+  }
+  .ag-last a {
+    color: var(--fg-default);
+    text-decoration: underline;
+    text-decoration-color: var(--border-default);
+    line-height: 24px;
+  }
+  .ag-last :global(time) {
+    color: var(--fg-muted);
+  }
+  .ag-since {
+    font-size: var(--text-meta);
+    color: var(--fg-subtle);
+    white-space: nowrap;
+  }
+  @media (max-width: 33.99rem) {
+    .ag-row {
+      grid-template-columns: 2rem minmax(0, 1fr);
+      padding: var(--space-3) var(--space-4);
+    }
+    .ag-side {
+      grid-column: 2;
+      align-items: flex-start;
+      text-align: left;
+      padding-top: 0;
+    }
+    .ag-last {
+      white-space: normal;
+    }
+  }
+</style>

@@ -4167,6 +4167,7 @@ describe("the supervisor tools", () => {
                 retainedSince: 0,
                 unheard: null,
                 latest: null,
+                made: [],
               } satisfies Tenant.Timeline.Page,
             }
           : tenantAnswer(s),
@@ -4304,6 +4305,7 @@ describe("the supervisor tools", () => {
       retainedSince: 0,
       unheard: null,
       latest: null,
+      made: [],
     };
     // With a kind newer than this tool among them: off Timeline.Event on purpose, as a newer Tenant
     // would send it.
