@@ -394,6 +394,7 @@ void test("through BackupEgress's binding: the Container's upload and download, 
           heard++;
           return Promise.resolve();
         },
+        report: () => Promise.reject(new Error("an upload sends no report")),
         send: () => Promise.reject(new Error("the bucket never calls githost")),
       },
     ).then(async (answer) => {

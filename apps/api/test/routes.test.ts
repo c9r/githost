@@ -2400,6 +2400,39 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    method: "GET",
+    route: "/api/admin/backup",
+    name: "a site administrator not yet verified reads the scheduled backup",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({
+          status: 200,
+          body: { running: false, last: null, report: null },
+        }),
+      });
+      await call(w, "GET", "/api/admin/backup", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/admin/backup",
+    name: "a site administrator not yet verified starts the scheduled backup",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({ status: 200, body: { started: true, sha: "abc" } }),
+      });
+      await call(w, "POST", "/api/admin/backup?force=1", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/api/admin/pitr",
     name: "a site administrator not yet verified recovers a repository",
@@ -4466,6 +4499,8 @@ describe("each route's subrequest bound", () => {
       "POST /api/orgs": 7,
       "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
+      "GET /api/admin/backup": 5,
+      "POST /api/admin/backup": 5,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
       "GET /api/admin/signin": 5,

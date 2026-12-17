@@ -42,6 +42,7 @@ import {
   type BackupBucket,
 } from "../../apps/engine/src/backup-egress.ts";
 import { memoryBucket } from "../../apps/engine/test/backup-bucket.ts";
+import type { BackupReportBody } from "../../packages/lib/src/backup-run.ts";
 import { CLAIMS_MS } from "../../packages/lib/src/claims.ts";
 import {
   importSigningKey,
@@ -133,6 +134,7 @@ async function egress(
   serviceKeys: string,
   refused: string[],
   bucket: BackupBucket,
+  reports: BackupReportBody[],
 ): Promise<{ url: string; calls: () => number; close: () => Promise<void> }> {
   let calls = 0;
   const mint = async (): Promise<string> => {
@@ -177,6 +179,10 @@ async function egress(
           mint,
           bucket,
           heard: async () => {},
+          report: (body) => {
+            reports.push(body);
+            return Promise.resolve();
+          },
           send: (r) => fetch(r),
         },
       );
@@ -237,7 +243,14 @@ async function main(): Promise<string[]> {
   if (engineKeys === undefined)
     throw new Error("this instance's key set has no engine ring");
   const refused: string[] = [];
-  const way = await egress(host.base, engineKeys, refused, memoryBucket());
+  const reports: BackupReportBody[] = [];
+  const way = await egress(
+    host.base,
+    engineKeys,
+    refused,
+    memoryBucket(),
+    reports,
+  );
   try {
     const run = spawn(
       process.execPath,
@@ -264,6 +277,16 @@ async function main(): Promise<string[]> {
     if (code !== 0) failures.push(`backup-scheduled.ts exited ${String(code)}`);
     for (const r of refused)
       failures.push(`refused as outside a backup's reads: ${r}`);
+    // It says what it did, once, at the end: every repository by name, and where the copy went.
+    const report = reports[0];
+    if (reports.length !== 1 || report === undefined)
+      failures.push(`${String(reports.length)} reports, not 1`);
+    else if (
+      report.failed.length > 0 ||
+      report.uploaded === null ||
+      report.sha !== "0123456789ab"
+    )
+      failures.push(`the report: ${JSON.stringify(report).slice(0, 500)}`);
 
     const back = join(work, "back");
     const d = await download(
@@ -286,6 +309,11 @@ async function main(): Promise<string[]> {
       .filter((n) => !d.repositories.includes(n));
     if (missing.length > 0)
       failures.push(`not in the copy: ${missing.join(", ")}`);
+    const unreported = seen
+      .map((r) => r.full_name)
+      .filter((n) => report?.done.includes(n) !== true);
+    if (unreported.length > 0)
+      failures.push(`not in the report: ${unreported.join(", ")}`);
     // And the accounts, agents included.
     const accounts =
       readFileSync(join(back, "accounts.jsonl"), "utf8").trim().split("\n")
