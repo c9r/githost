@@ -80,6 +80,10 @@ pub struct Session {
     /// runner can't tell (a session taken back from githost).
     #[serde(default)]
     pub plugin: bool,
+    /// Its Remote Control link, as its terminal last showed it: githost shows it to the owner.
+    /// Worked out again at each launch (a respawn keeps it, a resume makes a new one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_control_url: Option<String>,
     /// What its role's program gives it (kit.rs), kept for every launch of the session.
     #[serde(default)]
     pub kit: crate::kit::Kit,
@@ -571,6 +575,10 @@ fn adopt_login(home: &Path, person: &Path) -> Login {
     }
 }
 
+/// How long a launch under Remote Control waits for its link before its job is answered without
+/// one (a tick finds it later).
+const REMOTE_URL_WAIT: Duration = Duration::from_secs(10);
+
 /// How often the lease is renewed; it lasts five minutes.
 const LEASE_RENEW: Duration = Duration::from_secs(60);
 
@@ -1028,6 +1036,7 @@ impl Runner {
             setting_sources: cfg.setting_sources.clone(),
             strict_mcp: cfg.strict_mcp,
             resume_repeats_flags: cfg.resume_repeats_flags,
+            no_caps: cfg.container.is_some(),
         };
         let api = Client::new(cfg.runner_host(), runner_token);
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("githostd"));
@@ -1718,6 +1727,33 @@ impl Runner {
         }
     }
 
+    /// A session under Remote Control's link, from its terminal, waited for up to `wait` (it's
+    /// printed once Remote Control connects, which can be after `claude --bg` returns). Kept on the
+    /// session, so the next report carries it; not found, the next tick looks again.
+    fn note_remote_url(&self, session: &str, wait: Duration) -> Option<String> {
+        let s = self.sessions().into_iter().find(|x| x.session == session)?;
+        if !s.agent.remote_control {
+            return None;
+        }
+        let env = self.base_env();
+        let began = Instant::now();
+        let url = loop {
+            if let Some(u) = self.claude.remote_url(&s.native, &env) {
+                break Some(u);
+            }
+            if began.elapsed() >= wait {
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        };
+        self.with_state(|st| {
+            if let Some(x) = st.sessions.get_mut(session) {
+                x.remote_control_url = url.clone();
+            }
+        });
+        url
+    }
+
     /// Whether a job would launch a session under Remote Control in a container whose login is
     /// spent. It isn't answered: githostd ends the container (`run`), and the job, unheard, comes
     /// to a new one, whose start the store gives the login to.
@@ -2104,6 +2140,7 @@ impl Runner {
             files_of: None,
             plugin: self.budget_plugin().is_ok(),
             kit: job.kit.clone().unwrap_or_default(),
+            remote_control_url: None,
         };
         // The session is the runner's from here, so the helpers answer for it while it clones.
         // Capacity is checked again as the slot is taken: other agents' starts run alongside.
@@ -2556,6 +2593,7 @@ impl Runner {
             files_of: files_of.or(job.resumes.clone()),
             plugin,
             kit: job.kit.clone().unwrap_or_default(),
+            remote_control_url: None,
         };
         let Some(old) = self.transcript_path(&s) else {
             return fresh(format!("no conversation {native_id} in its folder"));
@@ -3087,6 +3125,11 @@ impl Runner {
     /// tick takes no lock a job holds for long, so it never waits behind a clone.
     pub fn tick(&self) {
         self.keep_login();
+        for s in self.sessions() {
+            if s.agent.remote_control && s.state == "running" && s.remote_control_url.is_none() {
+                self.note_remote_url(&s.session, Duration::ZERO);
+            }
+        }
         let env = self.base_env();
         let listed_at = now();
         let rows = match self.claude.list(&env) {
@@ -3306,7 +3349,17 @@ impl Runner {
             true => "running".to_string(),
             false => s.state.clone(),
         };
-        let mut sessions: Vec<serde_json::Value> = self.sessions().iter().map(|s| json!({ "session": s.session, "agent": s.agent.login, "native_id": s.native.session_id, "state": state(s) })).collect();
+        let mut sessions: Vec<serde_json::Value> = self
+            .sessions()
+            .iter()
+            .map(|s| {
+                let mut v = json!({ "session": s.session, "agent": s.agent.login, "native_id": s.native.session_id, "state": state(s) });
+                if let Some(u) = &s.remote_control_url {
+                    v["remote_control_url"] = json!(u);
+                }
+                v
+            })
+            .collect();
         let gone: Vec<serde_json::Value> = std::mem::take(&mut *self.unresumable.lock().unwrap());
         sessions.extend(gone.iter().cloned());
         let mut folders: Vec<serde_json::Value> = self
@@ -3639,6 +3692,7 @@ impl Runner {
                 files_of: None,
                 plugin: false,
                 kit: crate::kit::Kit::default(),
+                remote_control_url: None,
             };
             if row.is_none() && self.transcript_path(&s).is_none() {
                 self.unresumable(
@@ -3754,6 +3808,16 @@ impl Runner {
                             return;
                         }
                         let mut v = me.answer(&job);
+                        if v["ok"] == true
+                            && job.agent.remote_control
+                            && matches!(job.kind.as_str(), "start" | "resume" | "wake" | "fresh")
+                            && let Some(u) = job
+                                .session
+                                .as_deref()
+                                .and_then(|s| me.note_remote_url(s, REMOTE_URL_WAIT))
+                        {
+                            v["remote_control_url"] = json!(u);
+                        }
                         let first = me.saves_before_answering(&job);
                         if first {
                             // Bounded: an answer that waits on a save never ending (a full disk, a

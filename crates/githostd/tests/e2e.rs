@@ -1547,21 +1547,68 @@ fn a_session_under_remote_control_says_so_at_each_launch_and_needs_the_plugin() 
     )
     .unwrap();
     fake.push_job(job("r1", "start", "s-rhea-1", true));
-    assert_eq!(ack_of(&fake, "r1", 60)["ok"], true);
+    let a = ack_of(&fake, "r1", 60);
+    assert_eq!(a["ok"], true);
+    // Its link, from its terminal, for githost to show the owner.
+    let link = a["remote_control_url"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(link.starts_with("https://claude.ai/code/session_"), "{a}");
+    fake.wait_call(60, asleep("s-rhea-1"));
+    assert_eq!(roster(&r)[0]["flags"]["remoteControl"], "rhea");
+    let resumes =
+        || std::fs::read_to_string(r.home.join("claude/fake/resumes")).unwrap_or_default();
+
+    // Woken with nothing to tell it: respawned, so the owner's link stays the same.
+    fake.state.0.lock().unwrap().calls.clear();
+    fake.push_job(job("r2", "wake", "s-rhea-1", true));
+    let a = ack_of(&fake, "r2", 60);
+    assert_eq!(
+        (a["ok"].clone(), a["remote_control_url"].as_str()),
+        (json!(true), Some(link.as_str())),
+        "{a}"
+    );
+    assert!(resumes().starts_with("respawn "), "{}", resumes());
     fake.wait_call(60, asleep("s-rhea-1"));
     assert_eq!(roster(&r)[0]["flags"]["remoteControl"], "rhea");
 
-    // Woken: said again.
+    // Where it can't be respawned (a new container without its record): resumed, under Remote
+    // Control still, with a new link said.
+    std::fs::write(
+        r.home.join("claude/fake/knobs.json"),
+        json!({ "failRespawn": true }).to_string(),
+    )
+    .unwrap();
     fake.state.0.lock().unwrap().calls.clear();
-    fake.push_job(job("r2", "wake", "s-rhea-1", true));
-    assert_eq!(ack_of(&fake, "r2", 60)["ok"], true);
+    fake.push_job(job("r2b", "wake", "s-rhea-1", true));
+    let a = ack_of(&fake, "r2b", 60);
+    assert_eq!(a["ok"], true, "{a}");
+    let again = a["remote_control_url"].as_str().unwrap_or_default();
+    assert!(
+        again.starts_with("https://claude.ai/code/session_") && again != link,
+        "{a}"
+    );
+    assert_eq!(
+        resumes()
+            .lines()
+            .filter(|l| !l.starts_with("respawn "))
+            .count(),
+        1,
+        "{}",
+        resumes()
+    );
     fake.wait_call(60, asleep("s-rhea-1"));
     assert_eq!(roster(&r)[0]["flags"]["remoteControl"], "rhea");
 
     // Turned off by its owner: the next wake runs without it.
     fake.state.0.lock().unwrap().calls.clear();
     fake.push_job(job("r3", "wake", "s-rhea-1", false));
-    assert_eq!(ack_of(&fake, "r3", 60)["ok"], true);
+    let a = ack_of(&fake, "r3", 60);
+    assert!(
+        a["ok"] == true && a.get("remote_control_url").is_none(),
+        "{a}"
+    );
     fake.wait_call(60, asleep("s-rhea-1"));
     assert!(
         roster(&r)[0]["flags"].get("remoteControl").is_none(),

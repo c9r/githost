@@ -101,20 +101,39 @@ pub struct Claude {
     pub resume_repeats_flags: bool,
     pub setting_sources: Option<String>,
     pub strict_mcp: bool,
+    /// Every claude command without the ambient capabilities a container gives each process
+    /// (`run_as`): whichever starts Claude Code's daemon, which starts the background sessions,
+    /// starts it without them, so a session's sandbox can start.
+    pub no_caps: bool,
 }
 
-pub(crate) fn run(
-    program: &str,
-    args: &[String],
-    cwd: Option<&std::path::Path>,
-    env: &[(String, String)],
-    timeout: Duration,
-) -> Res<(i32, String, String)> {
-    run_as(program, args, cwd, env, timeout, false)
+/// Whether a process has ambient capabilities, from its status. Not there: no.
+fn has_ambient_caps(pid: i64) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("CapAmb:"))
+                .map(|v| v.trim().trim_start_matches('0').to_string())
+        })
+        .is_some_and(|v| !v.is_empty())
 }
 
-/// `run`, and with `no_caps`, the child without the ambient capabilities a container gives every
-/// process: bubblewrap, which Claude Code's sandbox runs commands in, refuses to start with
+/// The last Remote Control link in a session's terminal output, as githost takes one:
+/// `https://claude.ai/code/` and an id of letters, digits, `_` and `-`, at most 200 of them.
+pub fn remote_link(out: &str) -> Option<String> {
+    const AT: &str = "https://claude.ai/code/";
+    out.rmatch_indices(AT).find_map(|(i, _)| {
+        let id: String = out[i + AT.len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
+        (!id.is_empty() && id.len() <= 200).then(|| format!("{AT}{id}"))
+    })
+}
+
+/// A command, its exit code and what it printed, stopped after `timeout`. With `no_caps`, the
+/// child has none of the ambient capabilities a container gives every process: bubblewrap, which Claude Code's sandbox runs commands in, refuses to start with
 /// capabilities it wasn't given as setuid ("Unexpected capabilities but not setuid"), seen on
 /// githost.ai. Cleared, a program that isn't setuid starts with none, and the sandbox works.
 pub(crate) fn run_as(
@@ -258,6 +277,9 @@ impl Claude {
     }
 
     pub fn start(&self, l: &Launch) -> Res<Native> {
+        if l.remote_control {
+            self.daemon_without_caps(&l.env)?;
+        }
         let before = crate::util::now() * 1000 - 5000;
         let mut args = vec![
             "--bg".to_string(),
@@ -286,7 +308,7 @@ impl Claude {
             Some(&l.workdir),
             &l.env,
             Duration::from_secs(120),
-            l.remote_control,
+            self.no_caps || l.remote_control,
         )?;
         if code != 0 {
             return Err(format!(
@@ -336,7 +358,29 @@ impl Claude {
 
     /// Resume an asleep session in the background. Returns its ids, which change when Claude Code
     /// continues it as a copy (it prints a `note:` line naming the new one).
+    ///
+    /// Under Remote Control with nothing to tell it, `claude respawn` instead: it reattaches the
+    /// same Remote Control session, so the owner's link in the Claude app stays the same, where a
+    /// resume makes a copy with a new one (agent-programs' E36). It takes no prompt, and it needs
+    /// the session's record in `~/.claude/jobs`; failing (a new container whose saved memory lacks
+    /// it), it's a resume, and a new link.
     pub fn wake(&self, n: &Native, l: &Launch) -> Res<Native> {
+        if l.remote_control {
+            self.daemon_without_caps(&l.env)?;
+            if l.prompt.is_empty()
+                && !n.id.is_empty()
+                && let Ok((0, _, _)) = run_as(
+                    &self.program,
+                    &["respawn".into(), n.id.clone()],
+                    Some(&l.workdir),
+                    &l.env,
+                    Duration::from_secs(120),
+                    true,
+                )
+            {
+                return Ok(n.clone());
+            }
+        }
         let mut args = vec!["--resume".to_string(), n.session_id.clone(), "--bg".into()];
         if self.resume_repeats_flags {
             args.push("--no-chrome".into());
@@ -353,7 +397,7 @@ impl Claude {
             Some(&l.workdir),
             &l.env,
             Duration::from_secs(120),
-            l.remote_control,
+            self.no_caps || l.remote_control,
         )?;
         if code != 0 {
             return Err(format!(
@@ -406,13 +450,82 @@ impl Claude {
         Ok(next)
     }
 
+    /// Claude Code's background sessions are started by its daemon, not by the command that asks
+    /// for one, so they have what the daemon has. A daemon with the container's ambient
+    /// capabilities (started by something other than githostd, which gives its commands none)
+    /// gives them to a session whose sandbox then can't start. It's stopped and started again
+    /// without them, but only while no session runs under it, since stopping it stops them all:
+    /// otherwise the launch fails, saying why.
+    fn daemon_without_caps(&self, env: &[(String, String)]) -> Res<()> {
+        let Some(home) = env
+            .iter()
+            .find(|(k, _)| k == "HOME")
+            .map(|(_, v)| std::path::PathBuf::from(v))
+            .or_else(|| std::env::var_os("HOME").map(Into::into))
+        else {
+            return Ok(());
+        };
+        let Some(pid) = std::fs::read(home.join(".claude").join("daemon.lock"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v["pid"].as_i64())
+            .filter(|p| *p > 1)
+        else {
+            return Ok(());
+        };
+        if !has_ambient_caps(pid) {
+            return Ok(());
+        }
+        if self.list(env)?.iter().any(Row::alive) {
+            return Err(
+                "Claude Code's daemon here has the container's capabilities, so a session it starts \
+                 can't run its sandbox, and sessions are running under it: it can't be started again \
+                 without them until they've stopped"
+                    .into(),
+            );
+        }
+        let _ = run_as(
+            &self.program,
+            &["daemon".into(), "stop".into(), "--any".into()],
+            None,
+            env,
+            Duration::from_secs(30),
+            true,
+        );
+        let pid = pid as libc::pid_t;
+        for _ in 0..50 {
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        Ok(())
+    }
+
+    /// The session's Remote Control link, as its terminal shows it (`/remote-control is active ·
+    /// … https://claude.ai/code/session_…`), if it has printed it yet.
+    pub fn remote_url(&self, n: &Native, env: &[(String, String)]) -> Option<String> {
+        let (code, out, _) = run_as(
+            &self.program,
+            &["logs".into(), n.id.clone()],
+            None,
+            env,
+            Duration::from_secs(30),
+            self.no_caps,
+        )
+        .ok()?;
+        (code == 0).then(|| remote_link(&out)).flatten()
+    }
+
     pub fn stop(&self, n: &Native, env: &[(String, String)]) -> Res<()> {
-        let (code, out, err) = run(
+        let (code, out, err) = run_as(
             &self.program,
             &["stop".into(), n.id.clone()],
             None,
             env,
             Duration::from_secs(60),
+            self.no_caps,
         )?;
         if code != 0 {
             return Err(format!(
@@ -424,12 +537,13 @@ impl Claude {
     }
 
     pub fn list(&self, env: &[(String, String)]) -> Res<Vec<Row>> {
-        let (code, out, err) = run(
+        let (code, out, err) = run_as(
             &self.program,
             &["agents".into(), "--json".into(), "--all".into()],
             None,
             env,
             Duration::from_secs(60),
+            self.no_caps,
         )?;
         if code != 0 {
             return Err(format!(
@@ -451,12 +565,27 @@ fn last_lines(a: &str, b: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_remote_control_link_is_read_from_the_terminal_and_nothing_else_is() {
+        let out = "\u{1b}[2m/remote-control is active · open in the Claude app · \
+                   https://claude.ai/code/session_01AbC-x_9\u{1b}[0m\n> working";
+        assert_eq!(
+            remote_link(out).as_deref(),
+            Some("https://claude.ai/code/session_01AbC-x_9")
+        );
+        assert_eq!(remote_link("https://claude.ai/code/"), None);
+        assert_eq!(remote_link("see https://claude.ai/settings"), None);
+        let long = format!("https://claude.ai/code/{}", "a".repeat(201));
+        assert_eq!(remote_link(&long), None);
+        assert!(!has_ambient_caps(i64::from(i32::MAX)));
+    }
+
     /// `claude --bg` exits at once, and what it started may hold its output open for as long as
     /// the container lives: a start on githost.ai waited on that for ever, its session "starting".
     #[test]
     fn a_child_that_leaves_its_pipes_held_is_answered_when_it_exits() {
         let began = Instant::now();
-        let (code, out, _) = run(
+        let (code, out, _) = run_as(
             "/bin/sh",
             &[
                 "-c".into(),
@@ -465,6 +594,7 @@ mod tests {
             None,
             &[("PATH".into(), "/usr/bin:/bin".into())],
             Duration::from_secs(30),
+            false,
         )
         .unwrap();
         assert_eq!(code, 0);

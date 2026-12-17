@@ -62,8 +62,12 @@ type Row = {
   runs: number;
   /** A copy a resume made: with resumeQuiet, like the session it copied, it writes nothing. */
   copy?: boolean;
+  /** Its Remote Control link, while it runs under Remote Control: new at each start and resume. */
+  link?: string;
 };
 type Knobs = {
+  /** `claude respawn` fails, as it does where the session's record in ~/.claude/jobs isn't. */
+  failRespawn?: boolean;
   resumeCopy?: boolean;
   /** With resumeCopy: no `note:` line, as Claude Code 2.1.348 makes a copy for flags given again. */
   copyQuietly?: boolean;
@@ -711,6 +715,9 @@ function resume(a: Parsed, target: string): number {
     r.flags = { ...r.flags, ...a.flags };
     // Remote Control lasts one run: a resume that doesn't ask for it again runs without it.
     if (a.flags.remoteControl === undefined) delete r.flags.remoteControl;
+    // A resume is another Remote Control session, with a link of its own.
+    if (r.flags.remoteControl === undefined) delete r.link;
+    else r.link = `session_${randomUUID().slice(0, 12)}`;
     // What it's told on coming back, if anything (a resume after a stop says why).
     if (a.prompt === undefined) delete r.next;
     else r.next = a.prompt;
@@ -758,6 +765,8 @@ function start(a: Parsed): number {
     runs: 1,
   };
   if (a.name !== undefined) row.name = a.name;
+  if (a.flags.remoteControl !== undefined)
+    row.link = `session_${randomUUID().slice(0, 12)}`;
   withRoster((rows) => rows.push(row));
   const pid = launch(row);
   withRoster((rows) => {
@@ -768,6 +777,52 @@ function start(a: Parsed): number {
   process.stdout.write(
     `backgrounded · ${row.id}${named}\n  claude agents\n  claude attach ${row.id}\n  claude logs ${row.id}\n  claude stop ${row.id}\n`,
   );
+  return 0;
+}
+
+/** `claude respawn <id>`: the same session started again with what it was launched with, its
+ * Remote Control link the same. Each is noted in `resumes` as `respawn <id>`. */
+function respawn(id: string): number {
+  appendFileSync(join(dir, "resumes"), `respawn ${id}\n`);
+  if (knobs.failRespawn === true) {
+    process.stderr.write(`No background session ${id}\n`);
+    return 1;
+  }
+  const row = withRoster((rows) => {
+    const r = rows.find((x) => x.id === id);
+    if (r === undefined) return undefined;
+    delete r.next;
+    r.runs += 1;
+    r.state = "working";
+    r.status = "busy";
+    return { ...r };
+  });
+  if (row === undefined) {
+    process.stderr.write(`No background session ${id}\n`);
+    return 1;
+  }
+  if (alive(row.pid)) process.kill(row.pid ?? 0, "SIGTERM");
+  const pid = launch(row);
+  withRoster((rows) => {
+    const r = rows.find((x) => x.id === row.id);
+    if (r !== undefined) r.pid = pid;
+  });
+  process.stdout.write(`Respawned ${id}\n`);
+  return 0;
+}
+
+/** `claude logs <id>`: its terminal, which says its Remote Control link once it has one. */
+function logs(id: string): number {
+  const row = withRoster((rows) => rows.find((x) => x.id === id));
+  if (row === undefined) {
+    process.stderr.write(`No background session ${id}\n`);
+    return 1;
+  }
+  if (row.link !== undefined)
+    process.stdout.write(
+      `/remote-control is active · open in the Claude app · https://claude.ai/code/${row.link}\n`,
+    );
+  process.stdout.write("> working\n");
   return 0;
 }
 
@@ -784,6 +839,8 @@ function main(argv: string[]): number {
   if (cmd === "agents") return agents(argv);
   if (cmd === "reap") return reap();
   if (cmd === "stop" || cmd === "kill") return stop(arg ?? "");
+  if (cmd === "respawn") return respawn(arg ?? "");
+  if (cmd === "logs") return logs(arg ?? "");
   const a = parse(argv);
   if (a.bg && a.print) {
     process.stderr.write("--bg can't be combined with -p/--print\n");
