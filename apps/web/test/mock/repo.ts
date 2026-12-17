@@ -4009,6 +4009,8 @@ const TENANTS: Record<
           ? body.ids
           : [];
       const active = members.filter((m) => m.state === "active");
+      // How the viewer (web asks with its own id first) stands, as the Tenant says it.
+      const me = active.find((m) => m.accountId === ids[0]);
       return json({
         members: active
           .filter((m) => ids.includes(m.accountId))
@@ -4016,6 +4018,7 @@ const TENANTS: Record<
         owners: active
           .filter((m) => m.role === "owner" && ids.includes(m.accountId))
           .map((m) => m.accountId),
+        caller: me === undefined ? null : me.role,
       });
     }
     // The org's issue types: Task and Bug (Bug disabled). A create named "Task" is refused, as the

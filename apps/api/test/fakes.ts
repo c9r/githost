@@ -2090,7 +2090,11 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
     return Array.isArray(ids) && ids.includes(102)
       ? {
           status: 200,
-          body: { members: [102], owners: [] } satisfies Reach.WhichAnswer,
+          body: {
+            members: [102],
+            owners: [],
+            caller: "member",
+          } satisfies Reach.WhichAnswer,
         }
       : NOT_FOUND;
   }
