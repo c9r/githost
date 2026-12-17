@@ -2072,6 +2072,24 @@ describe("a container runner", () => {
     expect(told()).toEqual([0.14, 0.04, 0.04, 0.12]);
   });
 
+  it("measures its disk against the total githostd reads, and the size's nominal disk without one", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const report = (body: Record<string, number>) =>
+      ok(CN, "POST", "/report", seal, { sessions: [], folders: [], ...body });
+    // 2 GB free is 25% of standard-1's nominal 8 GB, but 10% of the 20 GB disk it really has.
+    await report({ disk_free: 2e9, disk_total: 20e9 });
+    expect(f.disks).toMatchObject([{ free: 2e9, total: 20e9 }]);
+    // A total of 0 (unread) or under what's free isn't the disk's: the nominal one stands in.
+    const g = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    await report({ disk_free: 1e9, disk_total: 0 });
+    await report({ disk_free: 1e9, disk_total: 5e8 });
+    expect(g.disks).toMatchObject([{ free: 1e9, total: 8e9 }]);
+  });
+
   it("stops a session asleep at once, with no container booted for it", async () => {
     const f = await fresh(CN);
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));

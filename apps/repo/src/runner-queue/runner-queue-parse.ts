@@ -369,6 +369,8 @@ function parseReport(body: Json): Report {
     });
   if (body.disk_free !== undefined && !isCount(body.disk_free))
     return contract("disk_free must be a non-negative integer");
+  if (body.disk_total !== undefined && !isCount(body.disk_total))
+    return contract("disk_total must be a non-negative integer");
   return {
     sessions: sessions.map((s: unknown) => {
       if (
@@ -393,6 +395,11 @@ function parseReport(body: Json): Report {
       return { agent: f.agent, bytes: f.bytes };
     }),
     disk_free: isCount(body.disk_free) ? body.disk_free : undefined,
+    // 0 is githostd's "couldn't read it": the size's nominal disk stands in.
+    disk_total:
+      isCount(body.disk_total) && body.disk_total > 0
+        ? body.disk_total
+        : undefined,
     // Not said is no: a budget nothing keeps is worse than a refusal.
     budgets: body.budgets === true,
   };

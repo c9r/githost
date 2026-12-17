@@ -26,15 +26,23 @@ function stillTold(told: number, free: number, total: number): number {
   return Math.min(told, RECOVER.filter((r) => free < total * r).length);
 }
 
-/** A container's report said `free` bytes: tell the agent if that crossed a mark (1 send). */
+/**
+ * A container's report said `free` bytes of `reported` (the filesystem's own size, when githostd could
+ * read it): tell the agent if that crossed a mark (1 send). The size's nominal disk stands in for a
+ * total not reported, or one smaller than what's free, which can't be the disk's.
+ */
 async function noteFree(
   context: Ctx.Context,
   free: number,
+  reported: number | undefined,
   now: number,
 ): Promise<void> {
   const runner = context.entity;
   if (runner.kind !== "container" || runner.agentId === null) return;
-  const total = AGENT_SIZE_DISK[runner.size ?? DEFAULT_AGENT_SIZE];
+  const total =
+    reported !== undefined && reported > 0 && reported >= free
+      ? reported
+      : AGENT_SIZE_DISK[runner.size ?? DEFAULT_AGENT_SIZE];
   const told = RunnerSql.selectDiskTold(context.sql);
   const mark = markOf(free, total);
   if (mark <= told) {
