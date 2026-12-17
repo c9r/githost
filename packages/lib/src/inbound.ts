@@ -10,7 +10,8 @@
 // repo's RunnerQueue puts `SessionMovedMessage` and `RunnerDiskMessage` on `githost-session-moved`, and repo's Tenant puts
 // `MemberLeftMessage` on `githost-member-left` and `UsageNoticeMessage` on `githost-usage-notice`.
 // repo's push hooks put `ModStartMessage` on `githost-mod-start`, and auth answers each on the
-// repository's `POST /push-hooks/start-answer`.
+// repository's `POST /push-hooks/start-answer`. repo's receive puts `CredentialLeakedMessage` on
+// `githost-credential-leaked` for the githost tokens a refused push held.
 // The validators
 // below are what auth's consumers accept, and repo's producer tests use them too.
 
@@ -20,6 +21,12 @@ const SESSION_MOVED_QUEUE = "githost-session-moved";
 const MEMBER_LEFT_QUEUE = "githost-member-left";
 const USAGE_NOTICE_QUEUE = "githost-usage-notice";
 const MOD_START_QUEUE = "githost-mod-start";
+const CREDENTIAL_LEAKED_QUEUE = "githost-credential-leaked";
+
+/** Most hashes one credential-leaked message names: auth's `/service/credential/leaked` takes as many. */
+const LEAKED_HASHES = 32;
+/** The longest `where` one names: a repository's full name and a few words. */
+const LEAKED_WHERE = 400;
 
 /** The most characters of a mod's first message to the agent it starts (hooks EFFECT_CAPS.startChars). */
 const MOD_START_CHARS = 4000;
@@ -417,7 +424,41 @@ function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
   );
 }
 
+/**
+ * githost tokens a push held, refused by their form alone (the engine's leaked.rs), for `accountId`'s
+ * Account to end: hashes only (SHA-256 hex of each token's text), never a token, and `where` in words
+ * its holder may read (the repository's name only when public or the holder pushed it). Ending one
+ * twice ends it once, so a resend is harmless.
+ */
+interface InboundCredentialLeakedMessage {
+  readonly kind: "credential-leaked";
+  readonly accountId: number;
+  readonly hashes: readonly string[];
+  readonly where: string;
+}
+
+/** Is `v` a message auth's `githost-credential-leaked` consumer accepts? */
+function isCredentialLeakedMessage(
+  v: unknown,
+): v is InboundCredentialLeakedMessage {
+  if (!isRecord(v)) return false;
+  const hashes = v["hashes"];
+  const where = v["where"];
+  return (
+    v["kind"] === "credential-leaked" &&
+    isId(v["accountId"]) &&
+    Array.isArray(hashes) &&
+    hashes.length > 0 &&
+    hashes.length <= LEAKED_HASHES &&
+    hashes.every((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h)) &&
+    typeof where === "string" &&
+    where.length > 0 &&
+    where.length <= LEAKED_WHERE
+  );
+}
+
 export type {
+  InboundCredentialLeakedMessage as CredentialLeakedMessage,
   InboundWakeMessage as WakeMessage,
   InboundTookMessage as TookMessage,
   InboundWakeQueueMessage as WakeQueueMessage,
@@ -438,6 +479,10 @@ export {
   MEMBER_LEFT_QUEUE,
   USAGE_NOTICE_QUEUE,
   MOD_START_QUEUE,
+  CREDENTIAL_LEAKED_QUEUE,
+  LEAKED_HASHES,
+  LEAKED_WHERE,
+  isCredentialLeakedMessage,
   MOD_START_CHARS,
   USAGE_METRICS,
   WAKE_AUTHORS,
