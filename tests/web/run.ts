@@ -8772,7 +8772,7 @@ jobs:
       );
       expect(
         text(one.html).includes("Workflows in this repository") &&
-          text(one.html).includes("but not a fork’s pull request") &&
+          text(one.html).includes("A fork’s pull request can’t use it") &&
           one.html.includes("confirm=workflows"),
         "the key's page doesn't offer its workflows",
       );
