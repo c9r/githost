@@ -110,13 +110,21 @@ pub(crate) fn room_for(bytes: u64) -> u64 {
 }
 
 /// What a pack build holds: about this plus [`BUILD_PER_OBJECT`] for each object it may count (the
-/// view's, an upper bound on what a clone sends). Measured by eng-load's bench
-/// (crates/engine/src/upload_bench.rs, 2026-12-16): a clone of githost at 132k objects peaked at
-/// 464-473 MB RSS against a ~180 MB baseline, about 100 MiB plus 2 KiB an object. An earlier
-/// 400 B, read from ARCHITECTURE's "under 400 MiB at 982k objects", admitted five times the builds
-/// the memory holds. To be measured again on githost/program, whose count is larger.
-pub(crate) const BUILD_BASE: u64 = 100 * MIB;
-pub(crate) const BUILD_PER_OBJECT: u64 = 2048;
+/// view's, an upper bound on what a clone sends), with margin over what's been measured in anon
+/// memory (RSS counts the packs' mapped pages, which the kernel takes back):
+/// - r112, 2026-12-17: a repack's count of 4.09M objects (llvm) peaked at 893 MiB anon, about 200 B
+///   an object over the base; weighed 1.4 GiB here.
+/// - eng-load's bench (upload_bench.rs, 2026-12-17, sampling RssAnon every 5 ms): a clone of
+///   githost at 191k objects peaked at 89 MiB anon cold, 102 MiB warm, copying stored deltas with
+///   no delta search of its own; 447 MiB here. Its first reading, 2 KiB an object, was RSS, almost
+///   all the packs' mapped file pages (366 MB of 391), which the kernel takes back: weighed at that,
+///   r112's repack went in alone past the budget and turned its clones away.
+/// - ARCHITECTURE: every fetch and clone under 400 MiB at 982k objects; 640 MiB here.
+///
+/// Each build's estimate is logged beside the memory when it's released (`Permit`), so this stays
+/// checked. It agrees with engine-size.ts's classes: each holds a build of its most objects.
+pub(crate) const BUILD_BASE: u64 = 400 * MIB;
+pub(crate) const BUILD_PER_OBJECT: u64 = 256;
 /// A fetch with haves counts what the client lacks, mostly a few commits' objects: a fixed weight.
 pub(crate) const FETCH_WEIGHT: u64 = 64 * MIB;
 /// A fetch with haves's pack, as its flight is planned before the count: what it lacks, mostly a
@@ -244,6 +252,8 @@ pub(crate) struct Gate {
 #[derive(Default)]
 struct GateState {
     held: u64,
+    /// Of `held`, what jobs hold: a request doesn't wait on it while real memory has room (`enter`).
+    jobs: u64,
     holders: usize,
     /// Waiters in arrival order: their tickets, and whether each is a job's.
     queue: VecDeque<(u64, bool)>,
@@ -279,14 +289,24 @@ impl std::error::Error for Busy {}
 pub(crate) struct Permit {
     gate: &'static Gate,
     weight: u64,
+    job: bool,
     /// How long it waited.
     pub(crate) waited: Duration,
 }
 
 impl Drop for Permit {
     fn drop(&mut self) {
+        // A large estimate, beside what the memory says: so BUILD_PER_OBJECT is checked by every
+        // big build (the process's anon now and its peak, which covers this build's).
+        if self.weight >= 512 * MIB {
+            let c = container();
+            eprintln!("gate {}: released {} MiB estimated{}; anon {} MiB now, container peak {} MiB, of {} MiB", self.gate.name, self.weight / MIB, if self.job { " (a job)" } else { "" }, c.anon / MIB, c.peak / MIB, c.limit / MIB);
+        }
         let mut s = lock(&self.gate.state);
         s.held -= self.weight;
+        if self.job {
+            s.jobs -= self.weight;
+        }
         s.holders -= 1;
         drop(s);
         self.gate.turn.notify_all();
@@ -310,7 +330,7 @@ impl Gate {
 
     /// [`top_up`], in this gate.
     fn top_up(&'static self, held: u64, objects: u64, cap: Duration) -> Result<Option<Permit>, Busy> {
-        // The trigger is the count's own share, without build_weight's base: that base (100 MiB) is
+        // The trigger is the count's own share, without build_weight's base: that base (400 MiB) is
         // past FETCH_WEIGHT itself, so with it every fetch would top up, and wait in the builds' lane
         // its own lane exists to keep it out of. Once it fires, the fetch is a clone's work (caches,
         // the delta window), and is weighed as a clone of its count is (rev-eng).
@@ -347,15 +367,25 @@ impl Gate {
             } else {
                 s.queue.iter().find(|&&(_, j)| !j) == Some(&(ticket, false))
             };
-            if turn && (s.holders == 0 || (self.fits(&s, weight) && !self.pressed())) {
+            let beside = !job && !(s.holders == 0 || (self.fits(&s, weight) && !self.pressed())) && self.beside_jobs(&s, weight);
+            if turn && (s.holders == 0 || (self.fits(&s, weight) && !self.pressed()) || beside) {
+                // Said, so the first big clone beside a repack measures what this rests on: that a
+                // job's estimate covers its peak, and the clone's delta window fits beside it.
+                if beside {
+                    let c = container();
+                    eprintln!("gate {}: a request of {} MiB in beside jobs holding {} MiB estimated, {} MiB held in all; anon {} MiB of {} MiB", self.name, weight / MIB, s.jobs / MIB, s.held / MIB, c.anon / MIB, c.limit / MIB);
+                }
                 s.queue.retain(|&(t, _)| t != ticket);
                 s.held += weight;
+                if job {
+                    s.jobs += weight;
+                }
                 s.holders += 1;
                 s.admitted += 1;
                 drop(s);
                 // The next in line may fit too.
                 self.turn.notify_all();
-                return Ok(Permit { gate: self, weight, waited: started.elapsed() });
+                return Ok(Permit { gate: self, weight, job, waited: started.elapsed() });
             }
             let waited = started.elapsed();
             if waited >= cap {
@@ -376,11 +406,26 @@ impl Gate {
     /// read and its weight known (main.rs): a try that would wait goes to another reader instead.
     pub(crate) fn full(&self) -> bool {
         let s = lock(&self.state);
-        s.queue.iter().any(|&(_, job)| !job) || (s.holders > 0 && (!self.fits(&s, FETCH_WEIGHT) || self.pressed()))
+        s.queue.iter().any(|&(_, job)| !job) || (s.holders > 0 && !((self.fits(&s, FETCH_WEIGHT) && !self.pressed()) || self.beside_jobs(&s, FETCH_WEIGHT)))
     }
 
     fn fits(&self, s: &GateState, weight: u64) -> bool {
         self.budget == 0 || s.held + weight <= self.budget
+    }
+
+    /// Whether a request of `weight` goes in beside the jobs held, though it doesn't fit the budget
+    /// with them: it fits beside the other requests, and the container's memory holds it under
+    /// PRESSURE, counting everything held at the larger of its estimate and the real anon: a repack
+    /// early in its count is far below its peak, and the clones let in then mustn't meet its growth,
+    /// nor each other's (rev-eng). A job (a compaction repack: 554 s of 4M objects on r112, admitted alone) never turns
+    /// a clone away while there's memory for it, and a request is never preempted: a job's estimate
+    /// is only an estimate, and the memory is the truth (r112 2026-12-17: an 8089 MiB estimate, 893
+    /// MiB anon at its peak, both its clones "busy" after 120 s behind it).
+    fn beside_jobs(&self, s: &GateState, weight: u64) -> bool {
+        s.jobs > 0
+            && (self.budget == 0 || s.held - s.jobs + weight <= self.budget)
+            && self.limit > 0
+            && (container().anon.max(s.held).saturating_add(weight) as f64) <= PRESSURE * self.limit as f64
     }
 
     fn pressed(&self) -> bool {
@@ -1125,12 +1170,20 @@ fn doomed() -> &'static Mutex<Vec<(String, String, u32)>> {
     D.get_or_init(Mutex::default)
 }
 
-/// Drop a repository's flights no one reads (its packs were deleted or replaced).
+/// Drop a repository's finished local flights no one reads (its packs were deleted or replaced, so
+/// they'd never be joined again: their keys name the packs).
+///
+/// Never an R2 flight: its parts are its own, in R2, whatever happens to the packs it was built
+/// from, and one built before its follow opens (or between two opens) reads as unread. A pack small
+/// enough for part 0 is never in R2 at all, only in the follow's inline event, so dropping its
+/// flight cut the clone about to follow it ("the engine no longer has this pack's build") whenever
+/// a repack landed first (plat-git, git.test.ts:305). [`sweep`] drops an R2 flight once it has
+/// lingered past its last reader.
 pub(crate) fn forget(repo: &str) {
     let mut map = lock(&flights().map);
     map.retain(|key, fl| {
         let s = lock(&fl.state);
-        let drop = s.readers == 0 && key.split('\n').next() == Some(repo);
+        let drop = !fl.r2 && s.readers == 0 && key.split('\n').next() == Some(repo);
         if drop {
             std::fs::remove_file(&fl.path).ok();
         }
@@ -1708,6 +1761,45 @@ mod tests {
     }
 
     #[test]
+    fn a_request_goes_in_beside_a_job_while_the_memory_holds_both() {
+        // A job (a compaction repack) admitted alone past the budget doesn't hold clones out while
+        // the container's memory has room for them beside it.
+        let g = leak(Gate::new("t", 100, 1 << 50));
+        let job = g.admit_job(150).expect("alone, past the budget");
+        let a = g.admit(60, Duration::from_secs(1)).expect("beside the job");
+        // Requests still share the budget among themselves: 60 + 50 is past it.
+        assert!(g.admit(50, Duration::from_millis(50)).is_err());
+        assert!(g.full());
+        drop(a);
+        // Another job doesn't go in beside one.
+        assert!(g.enter(10, Duration::from_millis(50), true).is_err());
+        drop(job);
+        assert_eq!(g.status().held, 0);
+
+        // The job counted at its estimate when that's more than the memory shows: a repack early in
+        // its count mustn't let in a clone its growth would meet.
+        let g = leak(Gate::new("t", 100, 1 << 40));
+        let job = g.admit_job(1 << 40).expect("alone");
+        assert!(g.admit(1, Duration::from_millis(50)).is_err());
+        drop(job);
+
+        // And the requests already in beside it count too: a second one the budget among requests
+        // would take is refused once the estimates held reach the memory (rev-eng).
+        let l: u64 = 1 << 40;
+        let g = leak(Gate::new("t", l / 2, l));
+        let job = g.admit_job(l / 2).expect("alone");
+        let a = g.admit(l / 5, Duration::from_secs(1)).expect("beside the job");
+        assert!(g.admit(l / 5, Duration::from_millis(50)).is_err(), "past the memory, with the first request's estimate");
+        drop(a);
+        drop(job);
+
+        // Without a memory figure, nothing goes in beside a job.
+        let g = leak(Gate::new("t", 100, 0));
+        let _job = g.admit_job(150).expect("alone");
+        assert!(g.admit(1, Duration::from_millis(50)).is_err());
+    }
+
+    #[test]
     fn a_wait_past_its_cap_is_busy_and_leaves_the_line() {
         let g = leak(Gate::new("t", 100, 0));
         let held = g.admit(100, Duration::from_secs(1)).unwrap();
@@ -1725,14 +1817,14 @@ mod tests {
         let g = leak(Gate::new("t", 1 << 30, 0));
         let small = g.top_up(FETCH_WEIGHT, 1_000, Duration::ZERO).expect("covered");
         assert!(small.is_none(), "a fetch its permit covers takes nothing more");
-        let objects = 200_000;
+        let objects = 1_000_000;
         let more = g.top_up(FETCH_WEIGHT, objects, Duration::ZERO).expect("admitted").expect("a top-up");
         assert_eq!(more.weight, build_weight(objects) - FETCH_WEIGHT);
-        // A fetch's own weight covers what a usual one counts: no top-up below about 32,000 objects.
+        // A fetch's own weight covers what a usual one counts: no top-up below about 262,000 objects.
         assert!(g.top_up(FETCH_WEIGHT, FETCH_WEIGHT / BUILD_PER_OBJECT, Duration::ZERO).expect("covered").is_none());
         assert_eq!(g.status().held, more.weight);
         // While it's held, a second deep fetch's top-up waits its turn, then is busy.
-        assert!(g.top_up(FETCH_WEIGHT, 500_000, Duration::from_millis(50)).is_err());
+        assert!(g.top_up(FETCH_WEIGHT, 5_000_000, Duration::from_millis(50)).is_err());
         drop(more);
         assert_eq!(g.status().held, 0);
     }
@@ -1947,6 +2039,18 @@ mod tests {
     /// A fileless flight's pack: its parts as a file's would be, each past PIECE put a piece at a
     /// time as it's built, the build's end cutting the last short; the follow's end says its total
     /// and trailer (a growing part's object says none), and the spool never holds more than SPOOL.
+    #[test]
+    fn a_repack_forgets_no_r2_flight_a_clone_may_still_follow() {
+        let repo = format!("forget-{}", crate::unique_id());
+        let start = begin(r2_plan(&repo, Some(format!("{repo}\npacks\nwants\n")), 1 << 20)).unwrap();
+        let hash = start.hash().to_owned();
+        // A small pack, built and stored (inline: only the follow can give it) before its follow
+        // opens; then a repack lands.
+        start.fly(&Kept::default(), part_size(100), |w| Ok(w.write_all(&[7u8; 64])?)).unwrap();
+        forget(&repo);
+        assert!(find(&repo, &hash).is_some(), "forget dropped an R2 flight a clone was about to follow");
+    }
+
     #[test]
     fn a_flight_in_memory_stores_its_parts_as_they_are_built() {
         let repo = format!("mem-{}", crate::unique_id());

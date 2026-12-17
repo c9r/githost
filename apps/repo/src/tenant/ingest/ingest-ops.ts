@@ -631,7 +631,18 @@ function applyEvent(
           e.accountId,
           e.grant !== null && allowsNothing(e.grant) ? e.at : null,
         );
-      // An unreadable one is logged as refused.
+      // An unreadable one is logged as refused, saying what it does to the agent: until its grant
+      // is saved again, it's refused everything (no-grant), and only this log says why.
+      if (e.grant === "unreadable")
+        console.error(
+          "tenant t" +
+            String(context.entity.tenantId) +
+            ": agent " +
+            String(e.accountId) +
+            "'s grant version " +
+            String(e.version) +
+            " is unreadable (off its shape or past a cap), so the agent is refused (no-grant) until its owner saves its grant again",
+        );
       return e.grant !== "unreadable";
     case "repo/created":
       DirectorySql.putRepo(sql, {
