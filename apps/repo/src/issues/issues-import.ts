@@ -33,7 +33,6 @@ import { parse as parseYaml } from "yaml";
 import * as AuditActs from "../audit/audit-acts.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
-import * as RecordFeed from "../record/record-feed.ts";
 import * as RecordOps from "../record/record-ops.ts";
 import * as RecordPeople from "../record/record-people.ts";
 import * as RecordSql from "../record/record-sql.ts";
@@ -400,7 +399,7 @@ async function importIssue(
     );
   const read = await readFile(context, path, row.title, comments.length);
   const mapping = await mappingOf(access, tipOf(context));
-  const front = RecordFeed.frontOf(row.front);
+  const front = RecordSql.frontOf(row.front);
   const keys = RecordOps.issueKeysOf(
     sql,
     row.project,

@@ -58,15 +58,6 @@ const SAID_ROUTES: readonly Route[] = [
     summary:
       "Remove one, here and at the agent's home (1): its words go, and who removed it and when stay. The agent itself, or triage (whoever may delete a comment here). From the agent's home (?by=&agentId=), which has judged it: only here. 204, also when it's already removed.",
   },
-  {
-    aspect: "said",
-    method: "PUT",
-    path: "/statuses/:homeId(\\d+)/:statusId(\\d+)/answered",
-    accepts: [HOME],
-    subrequests: 1,
-    summary:
-      "From the agent's home: another repository holds an answer to one of the status's guesses, or none any more ({agentId, n, at | null}). Kept without where it is. 204, also where the status isn't here.",
-  },
 ];
 
 export { SAID_ROUTES };

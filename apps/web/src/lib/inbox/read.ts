@@ -333,18 +333,15 @@ export async function decisionsAsked(
 }
 
 /**
- * A decision's card: one the Decisions aspect holds for the viewer (a review, a merge, an ask or a
- * run approval), which names its subject and its asker by id (collab-watches-port's
+ * A decision's card: one the Decisions aspect holds for the viewer (a review, a merge or a run
+ * approval), which names its subject and its asker by id (collab-watches-port's
  * decisions-feed). The Inbox may still hold a decision file's (kind "file"): it isn't shown.
  */
 export interface DecisionCard {
-  readonly kind: "review" | "merge" | "ask" | "run";
+  readonly kind: "review" | "merge" | "run";
   readonly title: string;
   /** What's asked, beside the title (a held decision's question); null when it says none. */
   readonly question: string | null;
-  readonly project: string;
-  readonly options: readonly string[];
-  readonly recommend: string | null;
   /** Who asked: an account (by id; its login from the directory) or a name. */
   readonly askedBy: {
     readonly accountId: number | null;
@@ -360,7 +357,7 @@ export interface DecisionCard {
 }
 
 const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
-const KINDS: ReadonlySet<unknown> = new Set(["review", "merge", "ask", "run"]);
+const KINDS: ReadonlySet<unknown> = new Set(["review", "merge", "run"]);
 const isKind = (v: unknown): v is DecisionCard["kind"] => KINDS.has(v);
 
 function subjectOf(v: unknown): DecisionCard["subject"] | null {
@@ -398,17 +395,11 @@ export function cardOf(entry: DecisionEntry): DecisionCard | null {
   // A held decision is decided where its subject is: without one, there's nowhere to send you. A
   // decision file's card (kind "file") isn't one Home shows.
   if (subject === null) return null;
-  const options = Array.isArray(c.options)
-    ? c.options.flatMap((o) => (typeof o === "string" && o !== "" ? [o] : []))
-    : [];
   const question = text(c.question);
   return {
     kind,
     title,
     question: question === "" ? null : question,
-    project: text(c.project) ?? "",
-    options,
-    recommend: text(c.recommend),
     askedBy: askedByOf(c.askedBy),
     subject,
     updatedAt: typeof c.updatedAt === "number" ? c.updatedAt : null,

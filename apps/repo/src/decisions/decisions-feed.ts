@@ -1,4 +1,4 @@
-// The decisions aspect's feed to Home (the record's file decisions are record-feed.ts): each open
+// The decisions aspect's feed to Home: each open
 // decision, as a card in its holder's Inbox, so Home lists the decisions asked of you across
 // repositories in one read. A decision has one holder at a time, so every move is O(1): the write
 // that moved it (DecisionsOps' `said`, in its transaction) withdraws it from whoever held it when
@@ -22,7 +22,7 @@ type SubjectKind = "pull" | "issue" | "run";
 
 /** A held decision's card, as an Inbox keeps it (Inbox.DecisionEntry.card) and Home shows it. */
 interface HeldCard {
-  readonly kind: "review" | "merge" | "ask" | "run";
+  readonly kind: "review" | "merge" | "run";
   readonly title: string;
   readonly question: string | null;
   readonly subject: { readonly kind: SubjectKind; readonly number: number };
@@ -36,7 +36,6 @@ interface HeldCard {
 const KIND: Record<Decisions.Kind, HeldCard["kind"]> = {
   review: "review",
   merge: "merge",
-  ask: "ask",
   run_approval: "run",
 };
 

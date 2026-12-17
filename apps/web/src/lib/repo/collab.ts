@@ -1326,7 +1326,7 @@ export function decisionOf(d: Decisions.Read, who: People): Decision {
   const v = d.viewer;
   return {
     id: d.id,
-    kind: d.kind === "ask" ? "merge" : d.kind,
+    kind: d.kind,
     state: d.state,
     subject: { type: "pull_request", number: d.subject },
     ...(v === null
