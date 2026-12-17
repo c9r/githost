@@ -4436,6 +4436,14 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // Built alone (no room for a flight's file, even after eviction): streamed in the answer as
     // before flights, with no flight header, which RepoService reads as a stream.
     if follow && !matches!(start, flight::Start::Alone(..)) {
+        // A side-band client is told where the time went before the pack, as a streamed answer's
+        // Opening tells it; the first byte's time is RepoService's to say, as it follows the parts.
+        let mut head = head;
+        if max > 0 {
+            let mut band = vec![2u8];
+            band.extend_from_slice(format!("{}; pack followed from storage\n", engine_line(&start, view, waited, "")).as_bytes());
+            githost_wire::push_pkt(&mut head, &band);
+        }
         return fly(cfg, start, &head, max, size, req, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built), |built_line| {
             let (wants, common) = (spec.wants.len(), spec.common.len());
             eprintln!("upload-pack {repo}: {built_line}, {wants} wants, {common} common, in {:?}: view {:?}, gate {waited:?}, {how}, shallow {shallow_walked:?}; {}", timer.elapsed(), view.took, flight::line());
@@ -4449,22 +4457,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // here, chunk by chunk, and memory holds one 64 KiB chunk. Its head waits for the pack's first
     // byte (the count, a second or two, or a flight's leader's), so that a side-band client is told,
     // before the pack, where this request's time went (`Opening`).
-    let line = (max > 0).then(|| {
-        let alone = match &start {
-            flight::Start::Alone(_, flight::Alone::Unshared) => format!("alone ({})", unshared_because(&spec, judge.is_some(), !cfg.grants.is_empty())),
-            flight::Start::Alone(_, why) => format!("alone ({why})"),
-            flight::Start::Lead(..) => "led".to_owned(),
-            flight::Start::Follow(_) => "joined".to_owned(),
-        };
-        let took = view.took.as_secs_f64();
-        let cache = match view.fetched {
-            // Waited on another request's fill of the same packs (their fill locks).
-            0 if took >= 0.5 => format!("filled by another request, waited {took:.1} s"),
-            0 => "warm".to_owned(),
-            n => format!("filled {n} of its packs in {took:.1} s"),
-        };
-        format!("githost engine {}: cache {cache}; gate {:.1} s; flight {alone}", engine_label(), waited.as_secs_f64())
-    });
+    let line = (max > 0).then(|| engine_line(&start, view, waited, unshared_because(&spec, judge.is_some(), !cfg.grants.is_empty())));
     let opening = Opening::new(writer(req), head, max, line, waiting + waited);
     let (ran, bytes) = std::thread::scope(|s| {
         // Past OPEN_AFTER with no pack byte (a long count, a leader still in the gate), the answer
@@ -4493,6 +4486,25 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
             opening.end(false);
         }
     }
+}
+
+/// What a side-band client is told of where its request's time went before the pack: the cache's
+/// fill, the gate, and the flight (`unshared`: why an unshared build is alone).
+fn engine_line(start: &flight::Start, view: &View, waited: std::time::Duration, unshared: &str) -> String {
+    let alone = match start {
+        flight::Start::Alone(_, flight::Alone::Unshared) => format!("alone ({unshared})"),
+        flight::Start::Alone(_, why) => format!("alone ({why})"),
+        flight::Start::Lead(..) => "led".to_owned(),
+        flight::Start::Follow(_) => "joined".to_owned(),
+    };
+    let took = view.took.as_secs_f64();
+    let cache = match view.fetched {
+        // Waited on another request's fill of the same packs (their fill locks).
+        0 if took >= 0.5 => format!("filled by another request, waited {took:.1} s"),
+        0 => "warm".to_owned(),
+        n => format!("filled {n} of its packs in {took:.1} s"),
+    };
+    format!("githost engine {}: cache {cache}; gate {:.1} s; flight {alone}", engine_label(), waited.as_secs_f64())
 }
 
 /// Why a pack isn't one a flight shares (`shares_a_flight`), in the progress line's words.

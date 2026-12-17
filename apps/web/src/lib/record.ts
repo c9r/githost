@@ -327,14 +327,15 @@ export const issueFilePath = (repo: string, path: string) => {
 /** A project's own folder name is a page's word (`board`, `overview`): its pages take the word after it too. */
 const reserved = (project: string) => /(^|\/)(board|overview)$/.test(project);
 /**
- * A board, the Projects tab's front: every project's at /projects, a project's at /projects/<path>
- * (/projects/<path>/board when the folder itself is named board or overview).
+ * A folder's board: every project folder's at /projects/board, a project's at /projects/<path>
+ * (/projects/<path>/board when the folder itself is named board or overview). The Projects tab
+ * itself lists the repository's linked Projects (projectsPath).
  */
 export const boardPath = (repo: string, project = "") =>
   project === ""
-    ? `${repoPath(repo)}/projects`
+    ? `${repoPath(repo)}/projects/board`
     : `${repoPath(repo)}/projects/${segs(project)}${reserved(project) ? "/board" : ""}`;
-/** The Projects tab: every project's board. */
+/** The Projects tab: the repository's linked Projects (GitHub's Projects v2). */
 export const projectsPath = (repo: string) => `${repoPath(repo)}/projects`;
 /** The record summary of the root (`GET …/record`) or of a project (`?project=<path>`): docs/api/record.md "The record summary". */
 export type Record = {
@@ -444,7 +445,7 @@ export const projectRoute = (
   return {
     page: "board",
     project,
-    canonical: project !== "" && reserved(project),
+    canonical: project === "" || reserved(project),
   };
 };
 /**
