@@ -201,6 +201,10 @@ function seedDirectory(d1: SqliteD1): void {
       `(${String(DOCS)}, ${String(ORG)}, 'docs', 'docs', 1, 'ready', 1), ` +
       `(${String(KIOSK)}, ${String(MONA)}, 'kiosk', 'kiosk', 1, 'ready', 1), ` +
       `(${String(BLANK)}, ${String(HUBBER)}, 'blank', 'blank', 1, 'ready', 1), ` +
+      // hubber/web's public fork in Mona's account (the forks list's 4001; 4002's owner is gone).
+      "(4001, " +
+      String(MONA) +
+      ", 'web', 'web', 1, 'ready', 1), " +
       // Deleted within the window: listed only to their owner (deleted.ts).
       `(${String(DELETED.monaSite)}, ${String(MONA)}, 'site', 'site', 1, 'deleted', 1000), ` +
       `(${String(DELETED.orgOld)}, ${String(ORG)}, 'old', 'old', 1, 'deleted', 1500), ` +
@@ -644,6 +648,7 @@ const READABLE: ReadonlyMap<number, Directory.RepoEntry> = new Map([
   [WEB, entry(WEB, "web", HUBBER, "hubber", "public")],
   [DOCS, entry(DOCS, "docs", ORG, "octo-org", "private")],
   [BLANK, entry(BLANK, "blank", HUBBER, "hubber", "private")],
+  [4001, entry(4001, "web", MONA, "mona", "public")],
 ]);
 
 /** Each merged search read's URL, in order: what a test's search asked. */
