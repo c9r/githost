@@ -1075,19 +1075,22 @@ function bound(sql: SqlStorage): CoverSql.Cover[] {
 }
 
 /**
- * A repack merged `inputs` into `output` (none when it stored nothing), in its swap's transaction. A
- * merge drops no object a cover needs (only what another live pack also holds), so a cover built from
- * every input is built from the output now, and serves as before: the output is no pack listed since
- * it (restCovered), and its base, rest and since-packs are the same. A rest built from only some of
- * them can't say what of the output it holds, so it's dropped (its building one's waiter woken to ask
- * again), as a merge did to it before; JobsOps planned keeps such merges for when no other is due. A
- * base answers only to its ref, so it keeps whatever it was built from with the output in the inputs'
- * place.
+ * A job replaced `inputs` with `outputs`, in its swap's transaction: a repack's merge (its output, or
+ * none when it stored nothing), or a reclaim rewrite of one pack (its output, extras and kept pack, of
+ * what it kept). Neither leaves out an object a cover needs: a merge drops only what another live pack
+ * also holds, and a rewrite keeps what something still reaches, and a cover holds what its heads
+ * reach. So a cover built from every input is built from the outputs now, and serves as before: no
+ * output is a pack listed since it (restCovered), and its base, rest and since-packs are the same.
+ * Dropping it instead built a whole-history pack again on the next clone after every reclaim. A rest
+ * built from only some of a merge's inputs can't say what of the output it holds, so it's dropped (its
+ * building one's waiter woken to ask again), as a merge did to it before; JobsOps planned keeps such
+ * merges for when no other is due. A base answers only to its ref, so it keeps whatever it was built
+ * from with the outputs in the inputs' place.
  */
-function repacked(
+function replaced(
   sql: SqlStorage,
   inputs: readonly string[],
-  output: string | undefined,
+  outputs: readonly string[],
   now: number,
 ): void {
   const merged = new Set(inputs);
@@ -1105,11 +1108,7 @@ function repacked(
       continue;
     }
     const kept = cover.packs.filter((k) => !merged.has(k));
-    CoverSql.setCoverPacks(
-      sql,
-      cover.id,
-      output === undefined ? kept : [...kept, output],
-    );
+    CoverSql.setCoverPacks(sql, cover.id, [...kept, ...outputs]);
   }
 }
 
@@ -1180,7 +1179,7 @@ export {
   reach,
   recordReport,
   refsMoved,
-  repacked,
+  replaced,
   start,
   swap,
   wait,

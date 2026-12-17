@@ -980,6 +980,47 @@ describe("a clone's cover", () => {
     ).toBeGreaterThan(2);
   });
 
+  it("keeps a cover when a rewrite replaces a pack it was built from, built from the rewrite's packs", async () => {
+    await messy(984, []);
+    const asked = await inRepo(984, (c) => CoverOps.ask(c, Date.now()));
+    if (asked === undefined) throw new Error("no cover");
+    const jobId = asked.jobId;
+    const key = await inRepo(
+      984,
+      (c) => CoverSql.selectCoverByJob(c.sql, jobId)?.key ?? "",
+    );
+    await finish(984, jobId, {
+      ok: true,
+      kind: "cover",
+      value: { key, objects: 25, bytes: 2500 },
+    });
+    await inRepo(984, (c) => {
+      const [old, gone] = CoverSql.selectCoverByJob(c.sql, jobId)?.packs ?? [];
+      if (old === undefined || gone === undefined) throw new Error("no packs");
+      // Two rewrites' swaps: one pack replaced by its output and an extra, another by nothing.
+      const out = "r984/1-rewritten.pack";
+      const extra = "r984/1-extra.pack";
+      PacksSql.replaceInPlace(c.sql, old, {
+        key: out,
+        objects: 3,
+        bytes: 300,
+        deduplicated: 0,
+      });
+      CoverOps.replaced(c.sql, [old], [out, extra], Date.now());
+      PacksSql.deletePack(c.sql, gone);
+      CoverOps.replaced(c.sql, [gone], [], Date.now());
+      const cover = CoverSql.selectCoverByJob(c.sql, jobId);
+      expect(cover?.state).toBe("ready");
+      expect(cover?.packs).toEqual([out, extra]);
+      // It still serves, and the rewrite's output isn't listed since it.
+      const served = c.storage.transactionSync(() =>
+        CoverOps.covered(c.sql, PacksSql.select(c.sql), [MAIN], Date.now()),
+      );
+      expect(served).toBeDefined();
+      expect(served?.since.map((p) => p.key)).not.toContain(out);
+    });
+  });
+
   it("substitutes a merge in every cover built from all of it, and drops a rest built from only part", async () => {
     const started: JobRequest[] = [];
     await messy(983, started);
@@ -1043,7 +1084,7 @@ describe("a clone's cover", () => {
         pack(983, 14, null).key,
       ];
       c.storage.transactionSync(() =>
-        CoverOps.repacked(c.sql, spanning, "r983/spanned.pack", Date.now()),
+        CoverOps.replaced(c.sql, spanning, ["r983/spanned.pack"], Date.now()),
       );
       expect(CoverSql.selectCoverByJob(c.sql, ready.jobId)?.state).toBe(
         "dropped",
