@@ -127,8 +127,16 @@ impl<V: Clone> Kept<V> {
     }
 }
 
-/// Most bytes of packs' sorted offsets the process keeps (`sorted_offsets`).
-const OFFSETS_KEPT: usize = 256 << 20;
+/// Most bytes of packs' sorted offsets the process keeps (`sorted_offsets`): a 25th of the
+/// container's memory (about 490 MiB on standard-4's 12 GiB, 41 MiB on basic's 1 GiB), memory no
+/// permit weighs, kept small beside them (rev-eng); 64 MiB where the limit isn't known.
+fn offsets_kept() -> usize {
+    static MOST: OnceLock<usize> = OnceLock::new();
+    *MOST.get_or_init(|| match crate::flight::container().limit {
+        0 => 64 << 20,
+        l => usize::try_from(l / 25).unwrap_or(usize::MAX),
+    })
+}
 
 /// A pack's entries' offsets, sorted: where each entry ends. Kept for the process by key, as its
 /// index is (a pack's bytes never change under its key): made per request, llvm's 4M were 32 MB and
@@ -144,7 +152,7 @@ fn sorted_offsets(key: &Arc<str>, idx: &gix_pack::index::File) -> Arc<[u64]> {
         return o.clone();
     }
     let o: Arc<[u64]> = idx.sorted_offsets().into();
-    lock(kept).put_within(at, o.clone(), o.len() * 8, OFFSETS_KEPT);
+    lock(kept).put_within(at, o.clone(), o.len() * 8, offsets_kept());
     o
 }
 

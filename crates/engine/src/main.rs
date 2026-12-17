@@ -893,10 +893,17 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                         if filling.lock().unwrap_or_else(|e| e.into_inner()).insert(repo.clone()) {
                             let (cfg, repo) = (cfg.clone(), repo.clone());
                             thread::spawn(move || {
+                                // Let go however the fill ends, a panic too (rev-eng).
+                                struct Done<'a>(&'a Mutex<HashSet<String>>, String);
+                                impl Drop for Done<'_> {
+                                    fn drop(&mut self) {
+                                        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
+                                    }
+                                }
+                                let _done = Done(filling, repo.clone());
                                 if let Err(e) = ensure_packs_filled(&cfg, &repo, &keys) {
                                     eprintln!("fill {repo}: behind a fetch by range: {e}");
                                 }
-                                filling.lock().unwrap_or_else(|e| e.into_inner()).remove(&repo);
                             });
                         }
                         return;
@@ -6872,6 +6879,34 @@ mod fill_tests {
         let cloned = ask("q", &"1".repeat(40));
         assert!(String::from_utf8_lossy(&cloned).contains("cache filled 1 of its packs"), "{}", String::from_utf8_lossy(&cloned));
         assert_eq!(objects(&cloned), 15, "the whole history");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A page of history on a cold cache is read by range, nothing filled, as the filled cache
+    /// answers it; a file's history fills.
+    #[test]
+    fn a_log_on_a_cold_cache_reads_by_range() {
+        let root = std::env::temp_dir().join(format!("log-by-range-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let (remote, src) = (root.join("remote"), root.join("src"));
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        let (pack, tip) = packed(&src, 6);
+        let hide = git(&src, &["rev-parse", "HEAD~4"]);
+        std::fs::copy(pack.with_extension("pack"), remote.join("r_p0.pack")).unwrap();
+        std::fs::copy(pack.with_extension("idx"), remote.join("r_p0.idx")).unwrap();
+        let url = gateway(remote, Net { rtt: std::time::Duration::ZERO, mbps: None }, Arc::default());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let keys = vec!["r/p0.pack".to_owned()];
+        let o = serde_json::json!({"start": [tip], "hide": [hide], "limit": 3});
+        let Some(api::Out::Json(200, cold)) = by_range::read(&cfg, "r", "log", &o, &keys).unwrap() else { panic!("not answered by range") };
+        assert!(!cached(&cfg, "r", "r/p0.pack"), "a log filled the cache");
+        assert_eq!(cold.as_array().map(Vec::len), Some(3), "{cold}");
+        assert!(by_range::read(&cfg, "r", "log", &serde_json::json!({"start": [tip], "path": "f0.bin"}), &keys).unwrap().is_none(), "a file's history fills");
+        let view = View::of(&cfg, "r", &keys).unwrap();
+        let Ok(api::Out::Json(200, filled)) = api::log(&api::open(view.dir()).unwrap(), &o) else { panic!("the filled log failed") };
+        assert_eq!(cold, filled);
+        drop(view);
         std::fs::remove_dir_all(&root).ok();
     }
 

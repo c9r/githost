@@ -29,7 +29,7 @@ use crate::readable::{self, Judge, Readable};
 use crate::{Cfg, Res, Using, adopt_local, cached, reclaim};
 
 /// The actions read here when the cache doesn't hold every listed pack.
-pub(crate) const ACTIONS: [&str; 3] = ["blob", "blobs", "contents"];
+pub(crate) const ACTIONS: [&str; 4] = ["blob", "blobs", "contents", "log"];
 
 /// The most ranged gets one read makes: a path of a few trees and a blob, each down its delta
 /// chain, is tens. Past it (a pathological chain), the fill answers: one download, not minutes of
@@ -38,6 +38,11 @@ const MOST_GETS: usize = 2_000;
 
 /// `action` on `keys` by range → its answer, or None when the fill should answer it.
 pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[String]) -> Res<Option<Out>> {
+    // A page of history from commits named, all parents: a file's history (`path`, `cursor`) and a
+    // read at a `commit` fill.
+    if action == "log" && ["path", "cursor", "commit"].iter().any(|k| o.get(k).is_some()) {
+        return Ok(None);
+    }
     let started = std::time::Instant::now();
     // Held while it reads: no pack it lists is deleted or evicted under it.
     let _using = Using::new(cfg, repo);
@@ -62,6 +67,7 @@ pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[Strin
         "blob" => blob(&store, o),
         "blobs" => blobs(&store, o),
         "contents" => contents(&store, o),
+        "log" => log(&store, o).map(Some),
         _ => Ok(None),
     };
     let (gets, bytes) = store.cost();
@@ -112,6 +118,50 @@ pub(crate) fn upload_pack(cfg: &Cfg, repo: &str, keys: &[String], body: &[u8], v
 /// Whether an upload-pack body says what the client has: only a fetch with haves is read by range.
 pub(crate) fn has_haves(body: &[u8]) -> bool {
     body.windows(5).any(|w| w == b"have ")
+}
+
+/// A page of history (api.rs `log`), its commits read by range under the same caps: search's walk
+/// of a repository's history a page at a time (plat-git) filled the whole of it first, 40 s on
+/// llvm, and was then refused at the caps anyway. Commits lie together in a pack, newest first,
+/// so a page is a few gets read ahead.
+fn log(store: &Store, o: &Value) -> Res<Out> {
+    let caps = Counted { store, started: std::time::Instant::now(), read: 0.into(), hit: None.into() };
+    let page = api::log_page(&caps, store, o);
+    if let Some(cap) = caps.hit.get() {
+        let what = "listing this page of history";
+        eprintln!("{what}: over the {cap:?} cap after {} commits, {:?}, by range", caps.read.get(), caps.started.elapsed());
+        return Ok(Out::Json(422, crate::code::timeout_json(what, (cap, api::LOG_TIME, api::LOG_COMMITS, caps.read.get(), caps.started.elapsed()), api::LOG_ADVICE)));
+    }
+    Ok(Out::Json(200, Value::Array(page?)))
+}
+
+/// A store whose commit reads count against the log's caps (code.rs `Caps`, over the cache).
+struct Counted<'a> {
+    store: &'a Store<'a>,
+    started: std::time::Instant,
+    read: std::cell::Cell<usize>,
+    hit: std::cell::Cell<Option<crate::code::Cap>>,
+}
+
+impl gix::objs::Find for Counted<'_> {
+    fn try_find<'b>(&self, id: &gix::oid, buffer: &'b mut Vec<u8>) -> gix::Result<Option<gix::objs::Data<'b>>> {
+        let over = if self.started.elapsed() > api::LOG_TIME {
+            Some(crate::code::Cap::Time)
+        } else if self.read.get() >= api::LOG_COMMITS {
+            Some(crate::code::Cap::Commits)
+        } else {
+            None
+        };
+        if let Some(cap) = self.hit.get().or(over) {
+            self.hit.set(Some(cap));
+            return Err(gix::error::Message::from(format!("over the log's {cap:?} cap")).into());
+        }
+        let found = Live::find(self.store, id, buffer)?;
+        if found.as_ref().is_some_and(|d| d.kind == gix::objs::Kind::Commit) {
+            self.read.set(self.read.get() + 1);
+        }
+        Ok(found)
+    }
 }
 
 /// What a path at a commit names here.
