@@ -20,16 +20,9 @@
           "contents": "write",
           "issues": "read"
         },
-        "repos": [
-          7,
-          9
-        ],
-        "refs": [
-          "refs/heads/main"
-        ],
-        "paths": [
-          "docs/"
-        ],
+        "repos": [7, 9],
+        "refs": ["refs/heads/main"],
+        "paths": ["docs/"],
         "expiresAt": 1800086400000,
         "agentsOrg": 21
       },

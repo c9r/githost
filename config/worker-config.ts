@@ -23,6 +23,7 @@ import {
 import {
   edgesIn,
   serviceBinding,
+  COMMIT_VAR,
   VERSION_BINDING,
   WORKERS,
   workerSpec,
@@ -189,6 +190,10 @@ export function workerConfig(
     if (OWN_HOSTS in own.vars)
       env[OWN_HOSTS] = bindings.text(ownHostsOf(role, instance));
     for (const s of own.secrets) env[s] = bindings.secret();
+    // The commit it's deployed from, which a secret change can't take away as it does the tag.
+    const commit = process.env[COMMIT_VAR];
+    if (commit !== undefined && commit !== "")
+      env[COMMIT_VAR] = bindings.text(commit);
   } else {
     // Locally a secret is a var serve fills in; empty, the code refuses at use.
     for (const s of own.secrets) env[s] = bindings.text("");

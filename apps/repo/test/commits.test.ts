@@ -28,7 +28,14 @@ import type { Claims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
-import { OWNER, eventTypes, withCollab } from "./fixtures/collab-world.ts";
+import {
+  OTHER,
+  OWNER,
+  acting,
+  eventTypes,
+  withCollab,
+} from "./fixtures/collab-world.ts";
+import * as WatchesOps from "../src/watches/watches-ops.ts";
 
 type Rows = [name: string, mode: number, oid: string][];
 
@@ -547,6 +554,45 @@ describe("POST /commits", () => {
     expect(yes.made.ok).toBe(true);
     expect(yes.moved).toBe(true);
     expect(yes.runs).toEqual([["no-notes", "pass"]]);
+  });
+
+  it("tells watches each edited file's blob before and after, so an edit set back can settle as none", async () => {
+    const rows = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      WatchesOps.put(
+        w.access,
+        acting(OTHER, "read"),
+        "w",
+        { ref: null, paths: ["**"] },
+        Date.now(),
+      );
+      const two = await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        expect: one.commit,
+        message: "Edit\n",
+        edits: [edit("README.md", "# web, edited\n"), edit("a.md", "a\n")],
+      });
+      return {
+        one,
+        two,
+        pending: w.access.context.sql
+          .exec<{ paths: string; oids: string | null }>(
+            "SELECT paths, oids FROM watch_pending",
+          )
+          .toArray(),
+      };
+    });
+    const zero = "0".repeat(40);
+    expect(rows.pending).toEqual([
+      {
+        paths: JSON.stringify(["README.md", "a.md"]),
+        oids: JSON.stringify([
+          [rows.one.blobs["README.md"], rows.two.blobs["README.md"]],
+          [zero, rows.two.blobs["a.md"]],
+        ]),
+      },
+    ]);
   });
 
   it("names its author in the ref log, and as the pusher of the hooks it sets off", async () => {

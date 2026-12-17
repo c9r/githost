@@ -40,6 +40,12 @@ export interface IssueQuery {
   readonly parent: { readonly repo: string; readonly number: number } | null;
   /** type: an issue type's name (type:issue and type:pr are `kind`); null for none. */
   readonly issueType: string | null;
+  /** has:parent-issue (true) or no:parent-issue (false); undefined for either. */
+  readonly hasParent: boolean | undefined;
+  /** has:type (true) or no:type (false); undefined for either. */
+  readonly typed: boolean | undefined;
+  /** has:sub-issues (true) or no:sub-issues (false); undefined for either. */
+  readonly subIssues: boolean | undefined;
   /** repo: `owner/name`; null for none. */
   readonly repo: string | null;
   /** is:merged (true) or is:unmerged (false); undefined for either. */
@@ -70,7 +76,7 @@ const TOKEN = /"[^"]*"(?=\s|$)|[^\s:"]+:(?:"[^"]*"|[^\s"])+|\S+/g;
 /**
  * `q` as repo's reviews read takes it: is:open, is:closed, is:merged, is:unmerged, is:issue,
  * is:pr and is:draft, state:open and state:closed, type:issue and type:pr (gh's spellings), type:
- * with any other name (an issue type's), parent-issue:owner/name#n (its repository is repo:'s), author:, assignee:, review-requested:, mentions:, commenter: and involves:
+ * with any other name (an issue type's), parent-issue:owner/name#n (its repository is repo:'s), has: and no: parent-issue, type and sub-issues, author:, assignee:, review-requested:, mentions:, commenter: and involves:
  * (a login or @me; author:@me is `filter`), no:assignee, label: (a name, quoted when it has
  * spaces, or names joined by commas for any of them) and no:label, repo:, draft:,
  * comments:, and updated:, created:, closed: and merged: (GitHub's ranges: >n, >=n, <n, <=n,
@@ -95,6 +101,9 @@ export function issueQuery(
   let noLabel = false;
   let parent: IssueQuery["parent"] = null;
   let issueType: string | null = null;
+  let hasParent: boolean | undefined;
+  let typed: boolean | undefined;
+  let subIssues: boolean | undefined;
   let repo: string | null = null;
   let merged: boolean | undefined;
   let draft: boolean | undefined;
@@ -143,7 +152,17 @@ export function issueQuery(
     else if (k === "involves" && (v === "@me" || LOGIN.test(raw)))
       involves = raw;
     else if (k === "no" && v === "label") noLabel = true;
-    else if (
+    // Only an issue has a parent, a type or sub-issues.
+    else if ((k === "has" || k === "no") && v === "parent-issue") {
+      hasParent = k === "has";
+      kind = "issue";
+    } else if ((k === "has" || k === "no") && v === "type") {
+      typed = k === "has";
+      kind = "issue";
+    } else if ((k === "has" || k === "no") && v === "sub-issues") {
+      subIssues = k === "has";
+      kind = "issue";
+    } else if (
       k === "label" &&
       labelsOf(quoted) !== undefined &&
       labels.length < MAX_LABELS
@@ -187,6 +206,9 @@ export function issueQuery(
     noLabel,
     parent,
     issueType,
+    hasParent,
+    typed,
+    subIssues,
     repo,
     merged,
     draft,
@@ -228,6 +250,7 @@ function narrows(k: string, v: string): readonly (readonly [string, string])[] {
         : [];
     case "label":
     case "no":
+    case "has":
     case "repo":
       return [];
     default:

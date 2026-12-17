@@ -30,6 +30,33 @@ function full(
 }
 
 /**
+ * How long a stop or retire may go unanswered before it's settled as its runner's failure: a
+ * container's boot gives up at ten minutes, and githostd's last save is bounded at eight.
+ */
+const STOP_BOUND_MS = 25 * 60_000;
+
+/** A stop or retire not done STOP_BOUND_MS after it was queued fails, as an unanswered one (1 move). */
+function settleOverdue(
+  context: Ctx.Context,
+  job: JobsSql.JobRow,
+  now: number,
+): RunnerQueue.QueueSession[] {
+  if (job.state === "done" || now - job.createdAt < STOP_BOUND_MS) return [];
+  return finish(
+    context,
+    job,
+    {
+      ok: false,
+      error:
+        "its runner didn't answer within " +
+        String(STOP_BOUND_MS / 60_000) +
+        " minutes",
+    },
+    now,
+  );
+}
+
+/**
  * `POST /jobs`: queue a job, and move the sessions it's about: a start opens its session
  * (starting), a stop or retire has its session stopping, a fresh both. A runner runs only its own
  * owner's agents. A wake, stop or retire already waiting is the one. A stop or retire is never
@@ -128,7 +155,12 @@ function enqueue(
     if (s.state === "ended" && spec.kind !== "retire")
       return refuse("ended", "That session has ended");
     const waiting = JobsSql.selectWaiting(sql, spec.session, spec.kind);
-    if (waiting !== undefined) return { jobId: waiting };
+    if (waiting !== undefined) {
+      // Asked again past its bound: it's settled now, and the agent may start again.
+      const job = JobsSql.selectJob(sql, waiting);
+      if (job !== undefined && ends) settleOverdue(context, job, now);
+      return { jobId: waiting };
+    }
     const untaken = ends ? JobsSql.selectUntaken(sql, spec.session) : undefined;
     if (untaken !== undefined) {
       JobsSql.markDone(
@@ -152,6 +184,21 @@ function enqueue(
   }
   const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
   JobsSql.insertJob(sql, { id, agentId: body.agentId, spec }, now);
+  // A container's session asleep, with nothing under way for it: nothing runs, and its home is as last
+  // saved, so it's stopped now. Booting a container to stop it could only fail where its home no
+  // longer fits its disk (keys-lead's). This rests on `asleep` meaning saved: githostd tells githost a
+  // session is asleep only after its save (runner.rs tell_asleep). Anything that ever set a container's
+  // session asleep before saving would lose that work here.
+  if (
+    r.kind === "container" &&
+    spec.kind === "stop" &&
+    SessionsSql.selectSession(sql, spec.session)?.state === "asleep" &&
+    JobsSql.countOpenFor(sql, spec.session) === 1
+  ) {
+    const job = JobsSql.selectJob(sql, id);
+    if (job !== undefined) finish(context, job, { ok: true }, now);
+    return { jobId: id };
+  }
   if (opens)
     SessionsSql.insertSession(sql, {
       id: spec.session,
@@ -207,6 +254,27 @@ function take(context: Ctx.Context, now: number): RunnerQueue.TakeAnswer {
   return {
     job: { ...spec, id: leased.id, lease_until: now + JobsSql.LEASE_MS },
   };
+}
+
+/**
+ * `POST /ended` from a container: what its githostd had taken is offered again (JobsSql.releaseHeld).
+ * A wake took its session's place as it was taken; the session goes back to waiting for it, quietly,
+ * since to its agent it's still being woken. How many jobs there were.
+ */
+function releaseHeld(context: Ctx.Context, now: number): number {
+  let again = 0;
+  for (const j of JobsSql.releaseHeld(context.sql))
+    // A stop is done: the container that ended has stopped its session. Queued again, it would only
+    // boot another container, maybe into the same full disk. A retire goes again, for its folder.
+    if (j.kind === "stop") finish(context, j, { ok: true }, now);
+    else {
+      if (j.kind === "wake")
+        SessionsOps.moveSession(context, j.session, "asleep", now, {
+          quiet: true,
+        });
+      again++;
+    }
+  return again;
 }
 
 const failed = (result: RunnerQueue.JobResult): string =>
@@ -365,4 +433,13 @@ function failUntaken(
   finish(context, job, { ok: false, error: why }, now);
 }
 
-export { ack, enqueue, failUntaken, failWaiting, take };
+export {
+  STOP_BOUND_MS,
+  ack,
+  enqueue,
+  failUntaken,
+  failWaiting,
+  releaseHeld,
+  settleOverdue,
+  take,
+};

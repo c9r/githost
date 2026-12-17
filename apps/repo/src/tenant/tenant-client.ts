@@ -1249,6 +1249,22 @@ async function tenantFeedAgents(
   ).json<Feed.AgentsAnswer>();
 }
 
+/** Where each of `ids` stands now, for the agents the caller reads statuses of; the rest refused. */
+async function tenantFeedAgentsNow(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  ids: readonly number[],
+): Promise<Feed.AgentsNowAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/feed/agents/now?ids=" + ids.join(","),
+    )
+  ).json<Feed.AgentsNowAnswer>();
+}
+
 // reviews
 
 /** `GET /reviews` (a principal). */
@@ -1640,6 +1656,7 @@ export {
   settleTenantUsage as settle,
   tenantAccountsWhich as accountsWhich,
   tenantFeedAgents as feedAgents,
+  tenantFeedAgentsNow as feedAgentsNow,
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,
   tenantGrant as grant,

@@ -13,6 +13,7 @@ import { env } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
+import * as JobsOps from "../src/runner-queue/jobs/jobs-ops.ts";
 import * as JobsSql from "../src/runner-queue/jobs/jobs-sql.ts";
 import * as UntakenActor from "../src/runner-queue/jobs/untaken-actor.ts";
 import * as RunnerQueueParse from "../src/runner-queue/runner-queue-parse.ts";
@@ -30,6 +31,7 @@ const A = ACCOUNTS;
 
 interface Fakes {
   readonly sent: Inbound.SessionMovedMessage[];
+  readonly disks: Inbound.RunnerDiskMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
   readonly forgets: Ctx.Boot[];
@@ -53,6 +55,7 @@ interface Fakes {
 function fakes(): Fakes & { readonly ports: Ctx.Ports } {
   const f: Fakes = {
     sent: [],
+    disks: [],
     reads: [],
     boots: [],
     forgets: [],
@@ -117,6 +120,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       async sendMoves(messages) {
         if (f.failSends) throw new Error("queue unavailable");
         f.sent.push(...messages);
+      },
+      async sendDisk(message) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.disks.push(message);
       },
       async orgOwners(orgId, ids) {
         f.reads.push("owners " + String(orgId));
@@ -1121,6 +1128,108 @@ describe("the channel", () => {
   });
 });
 
+describe("a stop nobody answers", () => {
+  /** As if `ms` had passed since everything was queued: the queue's messages, and its jobs. */
+  async function later(ms: number): Promise<void> {
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      async (instance: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE actor_queue SET scheduled = scheduled - ?",
+          ms,
+        );
+        state.storage.sql.exec(
+          "UPDATE jobs SET created_at = created_at - ?",
+          ms,
+        );
+        instance.context = undefined;
+        await instance.alarm();
+      },
+    );
+  }
+  const agent = start("", 901, "ann").spec.agent;
+  const stopOf = (sessionId: string): RunnerQueue.EnqueueBody => ({
+    ...start("", 901, "ann"),
+    spec: { kind: "stop", agent, session: sessionId },
+  });
+  const running = async (): Promise<void> => {
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const first = await take();
+    await ok(RN1, "POST", "/jobs/" + (first?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+      native_id: "n-1",
+    });
+  };
+
+  it("ends it, not confirmed, past its bound, and the agent may start again", async () => {
+    const f = await fresh(RN1);
+    await running();
+    // The computer takes the stop and goes away with the session running: nothing answers it.
+    await ok(RN1, "POST", "/jobs", session("session"), stopOf("a-1"));
+    const stop = await take();
+    expect(stop).toMatchObject({ kind: "stop", session: "a-1" });
+    await later(JobsOps.STOP_BOUND_MS - 60_000);
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      sessions: [{ id: "a-1", state: "stopping" }],
+    });
+    await later(60_000);
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "a-1",
+      state: "ended",
+      why: "stopped, not confirmed: its runner didn't answer within 25 minutes",
+    });
+    // The computer comes back and answers late: settled already, nothing moves again.
+    const told = f.sent.length;
+    await ok(RN1, "POST", "/jobs/" + (stop?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+    });
+    await drain();
+    expect(f.sent.length).toBe(told);
+    const again = await call(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-2", 901, "ann"),
+    );
+    expect(again.status).toBe(201);
+  });
+
+  it("settles one asked again past its bound at once, as auth's own hour does", async () => {
+    const f = await fresh(RN1);
+    await running();
+    await ok(RN1, "POST", "/jobs", session("session"), stopOf("a-1"));
+    // A stop queued before its bound was: no message ends it.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_instance: RunnerQueueDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "DELETE FROM actor_queue WHERE type = 'jobs/unanswered'",
+        );
+        state.storage.sql.exec(
+          "UPDATE jobs SET created_at = created_at - ?",
+          JobsOps.STOP_BOUND_MS,
+        );
+      },
+    );
+    await ok(RN1, "POST", "/jobs", session("session"), stopOf("a-1"));
+    await drain();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "a-1",
+      state: "ended",
+      why: "stopped, not confirmed: its runner didn't answer within 25 minutes",
+    });
+  });
+});
+
 describe("a start no runner takes", () => {
   /** Run the queue's alarm as if `ms` had passed since everything was queued, `quiet` since the last report. */
   async function later(ms: number, quiet = ms): Promise<void> {
@@ -1200,12 +1309,22 @@ describe("a start no runner takes", () => {
     );
   });
 
-  it("remembers when its runner last asked for work, for the engine's silence check", async () => {
+  it("keeps when its runner last asked for work, for the engine's silence check, across a restart", async () => {
     await fresh(RN1);
     await register(RN1, 1);
-    expect(await ok(RN1, "GET", "/", runnerSeal)).not.toHaveProperty("askedAt");
+    expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
+      askedAt: null,
+    });
     const before = Date.now();
     await take();
+    // The object restarts (a deploy): what it held in memory is gone, and what it stored isn't.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (instance: RunnerQueueDomain) => {
+        instance.context = undefined;
+        instance.askedAt = undefined;
+      },
+    );
     const view: unknown = await ok(RN1, "GET", "/", runnerSeal);
     expect(Reflect.get(Object(view), "askedAt")).toBeGreaterThanOrEqual(before);
   });
@@ -1874,8 +1993,14 @@ describe("a container runner", () => {
     expect(f.forgets.length).toBe(1);
   });
 
-  const endReport = async (cut?: string): Promise<void> => {
-    await ok(CN, "POST", "/ended", seal, { cut });
+  /** The engine's word that a container ended; `start`, the start of the container that ran. */
+  const endReport = async (cut?: string, start?: number): Promise<void> => {
+    await ok(CN, "POST", "/ended", seal, {
+      cut,
+      ...(start === undefined
+        ? {}
+        : { ran: { start, from: start, to: start + 120_000 } }),
+    });
   };
 
   it("wakes nothing for a report that says it was cut off, which code in the container can send", async () => {
@@ -1907,6 +2032,92 @@ describe("a container runner", () => {
     return job;
   }
 
+  it("tells its agent once as its disk drops past each mark, and again only once there's room", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const disk = 8e9; // standard-1's, the default
+    const free = async (fraction: number): Promise<void> => {
+      await ok(CN, "POST", "/report", seal, {
+        sessions: [],
+        folders: [],
+        disk_free: Math.round(disk * fraction),
+      });
+    };
+    const told = (): number[] => f.disks.map((d) => d.free / d.total);
+    await free(0.5);
+    expect(f.disks).toEqual([]);
+    // The send fails: told on the next report, a minute on.
+    f.failSends = true;
+    await free(0.14);
+    f.failSends = false;
+    expect(f.disks).toEqual([]);
+    await free(0.14);
+    expect(f.disks).toMatchObject([
+      { kind: "runner/disk", agentId: 901, runner: "c0ffee", total: disk },
+    ]);
+    await free(0.13);
+    await free(0.16); // not clearly clear of 15%: still told
+    await free(0.14);
+    expect(told()).toEqual([0.14]);
+    await free(0.04);
+    await free(0.06);
+    await free(0.04);
+    expect(told()).toEqual([0.14, 0.04]);
+    await free(0.1); // clear of 5% (past 8%), and under 15% still
+    await free(0.04);
+    expect(told()).toEqual([0.14, 0.04, 0.04]);
+    await free(0.3);
+    await free(0.12);
+    expect(told()).toEqual([0.14, 0.04, 0.04, 0.12]);
+  });
+
+  it("stops a session asleep at once, with no container booted for it", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "asleep" });
+    await later(0);
+    const boots = f.boots.length;
+    const job = firstJob("c-1");
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...job,
+      spec: { kind: "stop", agent: job.spec.agent, session: "c-1" },
+    });
+    await later(0);
+    expect(f.boots.length).toBe(boots);
+    expect(await takeAs()).toBeNull();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "c-1",
+      state: "ended",
+      why: "stopped",
+    });
+  });
+
+  it("has a stop its ended container took done, with no container booted to do it again", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    const start = Date.now();
+    await answered();
+    const job = firstJob("c-1");
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...job,
+      spec: { kind: "stop", agent: job.spec.agent, session: "c-1" },
+    });
+    await later(0);
+    expect(await takeAs()).toMatchObject({ kind: "stop", session: "c-1" });
+    const boots = f.boots.length;
+    await endReport("its container stopped", start);
+    await later(0);
+    expect(f.boots.length).toBe(boots);
+    expect(await takeAs()).toBeNull();
+    expect(f.sent.at(-1)).toMatchObject({
+      session: "c-1",
+      state: "ended",
+      why: "stopped",
+    });
+  });
+
   it("wakes a session cut off in the middle, saying how, and gives up after three in a row", async () => {
     const f = await fresh(CN);
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
@@ -1931,6 +2142,82 @@ describe("a container runner", () => {
       state: "asleep",
       why: "failed: stopped 3 times in a row while it worked, the last time because its container stopped (exit code 137)",
     });
+  });
+
+  /** c-1 asleep, and a wake for it taken by its container, started at the time this returns. */
+  const wakeTaken = async (): Promise<{
+    readonly f: ReturnType<typeof fakes>;
+    readonly wake: unknown;
+    readonly start: number;
+  }> => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "asleep" });
+    const job = firstJob("c-1");
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...job,
+      spec: { kind: "wake", agent: job.spec.agent, session: "c-1" },
+    });
+    await later(0);
+    const start = Date.now();
+    const wake = await takeAs();
+    expect(wake).toMatchObject({ kind: "wake", session: "c-1" });
+    return { f, wake, start };
+  };
+
+  it("offers a job its ended container had taken again at once, with a container booted for it", async () => {
+    const { f, wake, start } = await wakeTaken();
+    // Everything in the container killed as it woke the session: nothing answers the wake, and the
+    // engine hears the end only when githostd hasn't asked for work for SILENT_BUSY_MS (10 minutes)
+    // and a check (1): past the wake's lease, and short of its boot ask's give-up.
+    await later(11 * 60_000);
+    const boots = f.boots.length;
+    await endReport(
+      "githostd stopped reporting, and its container was ended",
+      start,
+    );
+    await later(0);
+    expect(f.boots.length).toBe(boots + 1);
+    // The next container gets its own while to boot: it asks for work 9 minutes on.
+    await later(9 * 60_000);
+    // Its first take is that wake, not its failure.
+    expect(await takeAs()).toMatchObject({
+      id: idOf(wake),
+      kind: "wake",
+      session: "c-1",
+    });
+    expect(
+      f.sent.filter((m) => m.why?.includes("never answered") === true),
+    ).toEqual([]);
+    expect(f.sent.filter((m) => m.why?.startsWith("failed") === true)).toEqual(
+      [],
+    );
+  });
+
+  it("frees what an ended container took once, however often its end is told", async () => {
+    const { f, wake, start } = await wakeTaken();
+    await later(3 * 60_000);
+    await endReport(
+      "githostd stopped reporting, and its container was ended",
+      start,
+    );
+    await later(0);
+    // The next container takes the wake; the engine, not having heard an answer, tells the end again.
+    expect(idOf(await takeAs())).toBe(idOf(wake));
+    const boots = f.boots.length;
+    await endReport(
+      "githostd stopped reporting, and its container was ended",
+      start,
+    );
+    await later(0);
+    expect(f.boots.length).toBe(boots);
+    // The wake stays with the container that took it: nobody takes it twice.
+    expect(await takeAs()).toBeNull();
+    // That container's own end frees it.
+    await endReport("its container stopped", start + 60_000);
+    await later(0);
+    expect(idOf(await takeAs())).toBe(idOf(wake));
   });
 
   it("counts afresh once the session has gone to sleep by itself", async () => {
