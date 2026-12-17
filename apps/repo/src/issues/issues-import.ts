@@ -926,7 +926,9 @@ async function again(
       readonly before: IssuesImportSql.StoredCredit;
       readonly after: Credited;
     }[] = [];
-    let closer: { readonly id: number; readonly by: Credited } | undefined;
+    let closer:
+      | { readonly id: number; readonly by: Credited; readonly was: number }
+      | undefined;
     // Read again inside: another call may have credited it while this one read the engine.
     for (const was of IssuesImportSql.selectStoredCredits(sql, walk.number)) {
       // A comment's commit a history push replaced is found as the import finds it.
@@ -950,7 +952,8 @@ async function again(
       const held = was.accountId === 0 ? null : was.accountId;
       if (was.event === "closed") {
         const id = Number(was.part.slice("event/".length));
-        if (closer === undefined || id > closer.id) closer = { id, by: is };
+        if (closer === undefined || id > closer.id)
+          closer = { id, by: is, was: held ?? 0 };
       }
       if (
         is.credit === was.credit &&
@@ -964,8 +967,16 @@ async function again(
       changes.push({ part: was.part, before: was, after: is });
     }
     if (changes.length === 0) return "done";
+    // Who closed it, only while its latest close is that imported one and still names who the import
+    // said: a close since (a native act) is never moved (projects-ux, rev-auth).
     if (closer !== undefined && changes.some((c) => c.after === closer.by))
-      IssuesImportSql.setClosedBy(sql, walk.number, closer.by.actor);
+      IssuesImportSql.setClosedBy(
+        sql,
+        walk.number,
+        closer.id,
+        closer.was,
+        closer.by.actor,
+      );
     AuditSql.entry(sql, {
       what: "import",
       who: null,

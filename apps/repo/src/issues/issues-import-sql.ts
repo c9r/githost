@@ -301,13 +301,28 @@ function recredit(
   insertCredit(sql, part, number, c);
 }
 
-/** Who closed an imported issue, as its last imported close credits them. */
-function setClosedBy(sql: SqlStorage, number: number, by: Repo.Actor): void {
+/**
+ * Who closed an imported issue, as its last imported close (`event`) credits them: only while that is
+ * still the issue's latest close and `closed_by` still names `was` (0 for nobody), so a close made
+ * since is never reattributed.
+ */
+function setClosedBy(
+  sql: SqlStorage,
+  number: number,
+  event: number,
+  was: number,
+  by: Repo.Actor,
+): void {
   sql.exec(
-    "UPDATE issues SET closed_by_id = ?, closed_by_owner_id = ? WHERE number = ? AND state = 'closed'",
+    "UPDATE issues SET closed_by_id = ?, closed_by_owner_id = ? WHERE number = ? AND state = 'closed' " +
+      "AND COALESCE(closed_by_id, 0) = ? " +
+      "AND (SELECT MAX(event_id) FROM issue_events WHERE number = ? AND event = 'closed') = ?",
     by.accountId,
     by.ownerId,
     number,
+    was,
+    number,
+    event,
   );
 }
 
