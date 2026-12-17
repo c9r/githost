@@ -129,7 +129,7 @@ void test('what happened to it, after its name or as "It"', () => {
   const failed = {
     kind: "over",
     words: "its last turn failed",
-    cause: "turn-failed",
+    cause: "turn-refused",
     next: "restart",
     at: 0,
     detail: undefined,

@@ -434,7 +434,7 @@ void test("the first line's words", () => {
   const failed = {
     kind: "over",
     words: "its last turn failed",
-    cause: "turn-failed",
+    cause: "turn-refused",
     next: "restart",
     at: NOW,
     detail: "529",

@@ -2920,7 +2920,7 @@ async function tellWaiting(
     now,
     // Every agent waiting on the same reset: one line for them all.
     {
-      incident: "claude-limit:" + untilWords(until),
+      incident: "limit:" + untilWords(until),
       many:
         "{n} of your agents are waiting on their owner's Claude usage limit until " +
         untilWords(until) +

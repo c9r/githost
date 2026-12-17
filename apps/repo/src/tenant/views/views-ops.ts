@@ -106,7 +106,7 @@ function leftByRetiring(
   const now = Date.now();
   // As its home's own leaving is (ingest's account/retired): in an act, which reach's triggers ask of
   // every write to members.
-  const left = AuditActs.following(context, now, "agent-retired", () =>
+  const left = AuditActs.following(context, now, "retired", () =>
     ReachSql.removeMember(context.sql, accountId),
   );
   if (left === undefined) return;

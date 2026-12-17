@@ -26,6 +26,7 @@
     "./queue-sql": "./src/queue-sql.ts",
     "./queue-ops": "./src/queue-ops.ts",
     "./audit": "./src/audit.ts",
+    "./causes": "./src/causes.ts",
     "./audit-sql": "./src/audit-sql.ts",
     "./claims": "./src/claims.ts",
     "./grant": "./src/grant.ts",

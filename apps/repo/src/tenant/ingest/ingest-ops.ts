@@ -594,7 +594,7 @@ function applyEvent(
       // teams.
       DirectorySql.retireAccount(sql, e.accountId, e.at);
       if (
-        AuditActs.following(context, e.at, "agent-retired", () =>
+        AuditActs.following(context, e.at, "retired", () =>
           ReachSql.removeMember(sql, e.accountId),
         ) !== undefined
       )

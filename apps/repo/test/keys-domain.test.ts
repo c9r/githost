@@ -3511,6 +3511,7 @@ describe("a key an agent saved", () => {
     // The lead gives it, to those below the lead and never itself; one beside the saver may not.
     expect(await giveAs(repoId, key, other, asAgent(lead))).toMatchObject({
       status: 200,
+      from: { why: "retired" },
     });
     expect(await use(key, other)).toMatchObject({ may: true });
     expect(await giveAs(repoId, key, lead, asAgent(lead))).toMatchObject({
