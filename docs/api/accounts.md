@@ -386,7 +386,9 @@ administrator may retire it (a session or a full-access token; anyone else: `403
     assignments and review requests move to the creator, and a pull request it authored keeps its
     author and gains the creator as assignee. Auto-merge it enabled is turned off (`auto_merge_disabled`), and a
     pull request it put in a merge queue leaves it. Each event
-    carries `handed_from` (the retired agent, as a user object, on the timeline), and the creator is notified of each (reasons `assign`,
+    records whom it was handed from, and githost's issue and pull request pages say so ("…, handed back from <agent>").
+    REST's timeline doesn't carry it yet: `handed_from` (the retired agent, as a user object) is missing from
+    `GET …/issues/{number}/timeline`. The creator is notified of each (reasons `assign`,
     `review_requested`), even when it's the one retiring the agent. Closed items stay as they were.
     Only where the creator reaches: an assignment needs read on the repository, a review request
     write (the role it acts with, within its grant). Where it can't, the retired agent
