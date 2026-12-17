@@ -22,10 +22,25 @@ describe("export", () => {
       expect((await call(w, "GET", `${base}/${ID}`, { auth })).status).toBe(
         200,
       );
-      expect(
-        (await call(w, "GET", `${base}/${ID}/tables/refs?after=5`, { auth }))
-          .body,
-      ).toEqual({ columns: ["name"], rows: [["main"]], next: null });
+      const page = await call(w, "GET", `${base}/${ID}/tables/refs?after=5`, {
+        auth,
+      });
+      expect(page.body).toEqual({
+        columns: ["name"],
+        rows: [["main"]],
+        next: null,
+      });
+      // Its digest, of the bytes as sent (RFC 9530), for backup.ts to hold the page to.
+      const sum = new Uint8Array(
+        await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(JSON.stringify(page.body)),
+        ),
+      );
+      expect(page.headers.get("Content-Digest")).toBe(
+        "sha-256=:" + btoa(String.fromCharCode(...sum)) + ":",
+      );
+      expect(page.headers.get("Cache-Control")).toContain("no-transform");
       expect(
         (
           await call(w, "GET", `${base}/${ID}/objects?prefix=1&cursor=c`, {
@@ -41,6 +56,8 @@ describe("export", () => {
       );
       expect(object.status).toBe(200);
       expect(object.body).toBe("PACK");
+      // An object streams through as it comes: no digest, which would hold it whole.
+      expect(object.headers.get("Content-Digest")).toBeNull();
       expect((await call(w, "DELETE", `${base}/${ID}`, { auth })).status).toBe(
         204,
       );
