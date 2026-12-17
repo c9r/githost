@@ -141,6 +141,10 @@ pub fn env_file(env: &[(String, String)]) -> (String, Vec<String>) {
 }
 
 /// sshd's configuration for one start in `dir`: fixed text and githostd's own paths only.
+///
+/// `StrictModes no` is deliberate: every file sshd reads is in githostd's own 0700 folder, under
+/// /dev/shm, whose sticky world-writable mode StrictModes refuses outright. Turned on, it would
+/// refuse every key; `own_dir` and `create` make the checks it would make, on the folder itself.
 pub fn config(dir: &Path, host_key: &Path, port: u16, user: &str, env: bool) -> String {
     let d = dir.display();
     let mut c = format!(
@@ -308,6 +312,7 @@ pub async fn start(
                 return Err(format!("sshd didn't start: {e}"));
             }
         };
+        let pid = child.id();
         let mut sshd = Sshd { child, dir, port };
         let deadline = tokio::time::Instant::now() + LISTENING;
         loop {
@@ -315,7 +320,13 @@ pub async fn start(
                 .await
                 .is_ok()
             {
-                return Ok((sshd, left));
+                // Whatever answers must be this sshd: a process of the agent's that took the port
+                // first would otherwise get the person's session (gh doesn't pin host keys).
+                if pid.is_some_and(|pid| listens(pid, port)) {
+                    return Ok((sshd, left));
+                }
+                last = "another process holds the port sshd was given".into();
+                break;
             }
             if let Ok(Some(_)) = sshd.child.try_wait() {
                 last = "sshd exited as it started".into();
@@ -330,6 +341,34 @@ pub async fn start(
         drop(sshd);
     }
     Err(last)
+}
+
+/// Whether process `pid` holds the socket listening on 127.0.0.1:`port`: the listening socket's
+/// inode in /proc/net/tcp is one of the process's open files.
+pub fn listens(pid: u32, port: u16) -> bool {
+    let Ok(tcp) = std::fs::read_to_string("/proc/net/tcp") else {
+        return false;
+    };
+    let local = format!("0100007F:{port:04X}");
+    let inodes: Vec<String> = tcp
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            // local_address, state (0A is LISTEN), inode.
+            (f.len() > 9 && f[1] == local && f[3] == "0A").then(|| format!("socket:[{}]", f[9]))
+        })
+        .collect();
+    if inodes.is_empty() {
+        return false;
+    }
+    let Ok(fds) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return false;
+    };
+    fds.flatten().any(|fd| {
+        std::fs::read_link(fd.path())
+            .is_ok_and(|t| inodes.iter().any(|i| t.as_os_str() == i.as_str()))
+    })
 }
 
 #[cfg(test)]
@@ -388,6 +427,17 @@ mod tests {
         assert!(c.contains("AllowUsers agent\n"));
         assert!(c.contains("SetEnv GITHOST_SSH_ENV=/dev/shm/d/env BASH_ENV=/dev/shm/d/env\n"));
         assert!(!config(Path::new("/d"), Path::new("/hk"), 1, "agent", false).contains("SetEnv"));
+    }
+
+    #[test]
+    fn a_listening_socket_is_known_by_whose_it_is() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(listens(std::process::id(), port));
+        // Not process 1's, and nobody's once closed.
+        assert!(!listens(1, port));
+        drop(l);
+        assert!(!listens(std::process::id(), port));
     }
 
     #[test]
