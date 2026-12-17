@@ -12,8 +12,9 @@
  *
  * @example <Stream stream={a.stream} login="ines/builder-7" short="builder-7" viewer="ines" />
  */
+import * as Ending from "@githost/auth/ending";
 import type { AgentStream, StreamEntry } from "../../lib/account/profile";
-import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
+import { issuePath, sessionPath } from "../../lib/format";
 import { issueFilePath } from "../../lib/record";
 import Icon from "../Icon.astro";
 import type { IconName } from "../icons";
@@ -69,26 +70,47 @@ const moment = (e: Session): { icon: IconName; words: string; tone: "quiet" | "a
                   : { icon: "x-circle", words: "Its session ended", tone: "quiet" };
   }
 };
+/**
+ * Why a failure or an unasked-for end happened, as a person reads it (@githost/auth/ending), where the
+ * runner said something; the runner's own words stay behind a disclosure, never as the explanation.
+ */
+const plainWhy = (e: Session): string | null => {
+  if (e.detail === null) return null;
+  if (e.moment !== "failed" && !(e.moment === "ended" && (e.why === "start" || e.why === "runner-lost" || e.why === null))) return null;
+  const end = Ending.momentEnding({ moment: e.moment, why: e.why, until: e.until, detail: e.detail, by: e.by });
+  return end === null ? null : end.why.charAt(0).toUpperCase() + end.why.slice(1);
+};
 const isAgent = (l: string) => l.includes("/");
 const name = (l: string) => (l === viewer ? "You" : l);
 const statusHref = (on: NonNullable<Status["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
 const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
+// What changed, not every repeat: statuses one after another on the same issue are one card, the
+// newest, with the ones before it a click away.
+const issueKey = (st: Status) => (st.issue === null ? "" : statusName(st.issue));
+type Shown = { readonly e: StreamEntry; readonly earlier: readonly Status[] };
+const shownEntries: Shown[] = [];
+for (const e of stream.entries) {
+  const last = shownEntries.at(-1);
+  if (e.kind === "status" && last !== undefined && last.e.kind === "status" && issueKey(last.e) === issueKey(e)) {
+    shownEntries[shownEntries.length - 1] = { e: last.e, earlier: [...last.earlier, e] };
+  } else shownEntries.push({ e, earlier: [] });
+}
 ---
 <section aria-labelledby="stream-h" class="sx-sec">
   <div class="sx-head">
     <h2 id="stream-h">Stream</h2>
     {stream.unheard > 0 && <span class="sx-unheard"><span class="sx-dot" aria-hidden="true"></span>{stream.unheard === 1 ? "1 note" : `${stream.unheard} notes`} not heard yet</span>}
-    <a class="sx-more" href={sessionsPath(login)}>Sessions</a>
   </div>
   <ol class="sx">
-    {stream.entries.map((e) => e.kind === "session" ? ((m) => (
+    {shownEntries.map(({ e, earlier }) => e.kind === "session" ? ((m) => (
       <li class:list={["sx-ev", `sx-${m.tone}`]}>
         <span class="sx-ev-icon"><Icon name={m.icon} /></span>
-        <p class="sx-ev-text">
+        <div class="sx-ev-text">
           <a href={sessionPath(login, e.session)}>{m.words}</a>{e.by !== null && <> by {e.by === viewer ? "you" : <Who name={e.by} kind={isAgent(e.by) ? "agent" : "User"} size={16} />}</>}{e.moment === "waiting" && e.until !== null && <>, until <Time at={e.until} format="moment" /></>}
           {" "}<span class="sx-when"><Time at={e.at} /></span>
-          {e.detail !== null && <span class="sx-detail">{e.detail}</span>}
-        </p>
+          {((why) => why !== null && <span class="sx-why">{why}.</span>)(plainWhy(e))}
+          {e.detail !== null && <details class="sx-raw"><summary>What its codespace said</summary><span class="sx-detail">{e.detail}</span></details>}
+        </div>
       </li>
     ))(moment(e)) : e.kind === "status" ? (
       <li class="sx-item">
@@ -99,6 +121,14 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
             <span class="sx-when"><Time at={e.at} /></span>
           </header>
           <p class="sx-text">{e.text}</p>
+          {earlier.length > 0 && (
+            <details class="sx-earlier">
+              <summary>{earlier.length === 1 ? "1 before it" : `${earlier.length} before it`}{e.issue !== null ? " on the same issue" : ""}</summary>
+              <ol class="sx-earlier-list">
+                {earlier.map((x) => <li><span class="sx-when"><Time at={x.at} /></span> {x.text}</li>)}
+              </ol>
+            </details>
+          )}
         </article>
       </li>
     ) : e.kind === "note" ? (
@@ -135,9 +165,9 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
 </section>
 <style>
   .sx-sec { display: flex; flex-direction: column; gap: var(--space-3); }
-  .sx-head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
+  /* On the edge the page's other section heads keep (section-head.css insets a head over a sheet). */
+  .sx-head { padding-inline: var(--head-inset); display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
   .sx-head h2 { margin: 0; font-size: var(--text-md); }
-  .sx-more { margin-left: auto; font-size: var(--text-meta); color: var(--fg-muted); }
   /* A fact: in ink, with the dot that marks it on each note. */
   .sx-unheard { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-default); }
   .sx-dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: var(--radius-full); background: var(--fg-attention); flex: none; }
@@ -158,7 +188,8 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
   .sx-said .sx-card-head { background: var(--bg-canvas); }
   .sx-on { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
   .sx-when { font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; }
-  .sx-text { margin: 0; padding: var(--space-3) var(--card-pad); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-body); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; line-clamp: 8; overflow: hidden; }
+  .sx-text { margin: 0; padding: var(--space-3) var(--card-pad); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-body); }
+  /* Whole, never clamped: what an agent's work rests on is in its own words, often at the end. */
   .sx-heard { display: flex; align-items: center; gap: var(--space-1); margin: 0; padding: 0 var(--card-pad) var(--space-3); font-size: var(--text-meta); color: var(--fg-default); }
   .sx-heard :global(svg) { color: var(--fg-success); }
   .sx-heard.is-not { font-weight: var(--fw-medium); }
@@ -170,6 +201,9 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
   .sx-ev-text > a { font-weight: var(--fw-medium); color: var(--fg-default); }
   .sx-attention .sx-ev-icon { background: var(--bg-attention-subtle); color: var(--fg-attention); }
   .sx-danger .sx-ev-icon { background: var(--bg-danger-subtle); color: var(--fg-danger); }
+  .sx-why { display: block; margin-top: var(--space-1); color: var(--fg-default); }
+  .sx-raw { margin-top: var(--space-1); font-size: var(--text-xs); color: var(--fg-muted); }
+  .sx-raw summary { cursor: pointer; width: fit-content; }
   .sx-detail { display: block; margin-top: var(--space-1); font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; color: var(--fg-default); }
 
   @media (max-width: 47.99rem) {
@@ -177,4 +211,7 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
     .sx-item, .sx-ev { grid-template-columns: 1.75rem minmax(0, 1fr); gap: var(--space-2); }
     .sx-mark :global(.mark) { width: 28px; height: 28px; }
   }
+  .sx-earlier { padding: 0 var(--card-pad) var(--space-3); font-size: var(--text-sm); }
+  .sx-earlier summary { cursor: pointer; color: var(--fg-muted); }
+  .sx-earlier-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 </style>

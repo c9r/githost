@@ -740,7 +740,9 @@ table.code tr.note td {
    pushing the page sideways on a phone (#68: a 459px span panned a 390px page by 130px). WebKit
    lays inline math out as display: inline, where max-width and overflow don't apply, so the
    renderer wraps it in span.math-inline and the wrapper scrolls (design-head measured both
-   engines: contained, the formula about 1px off the text's baseline). */
+   engines: contained, the formula about 1px off the text's baseline).
+   baseline: never shows, as vertical-align: middle places the box by its middle in both engines,
+   so WebKit's bottom-edge baseline for a scrolling box doesn't move it. */
 .markdown .math-inline {
   display: inline-block;
   max-width: 100%;

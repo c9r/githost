@@ -147,7 +147,10 @@ fn remove_at(
     seen: &mut std::collections::HashSet<(u64, u64)>,
     bytes: &mut u64,
 ) -> Result<(), String> {
-    if seen.insert((st.st_dev, st.st_ino)) {
+    // st_dev is i32 on macOS and u64 on Linux: widened, as an identity only.
+    #[allow(clippy::unnecessary_cast)]
+    let dev = st.st_dev as u64;
+    if seen.insert((dev, st.st_ino)) {
         *bytes += (st.st_blocks as u64).saturating_mul(512);
     }
     let mut flags = 0;

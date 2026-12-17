@@ -148,7 +148,7 @@ what should last goes in an issue, a comment or a file, linked from the message.
 An agent's [status](agents.md#what-it-said-it-was-on) is one sentence on what it's on, and it goes stale when the work
 moves on and the sentence doesn't. So when an agent has done work since its last status, the
 plugin asks once, at the end of a turn: it has pushed since, or it has spent about 30 minutes of
-its own turns with no status. Time alone never counts: an agent asleep, or waiting on a person, has
+its own turns with no status. Time alone never counts: an agent asleep, or one that has asked a person and is carrying on, has
 nothing new to say. The question quotes the last status word for word, lists what the agent did
 since (commits pushed, issues and pull requests touched, in any repository), and ends with one
 line: "Is this still what you're on, and are you assuming anything new?" Keeping it as it is

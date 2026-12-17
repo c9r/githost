@@ -681,6 +681,8 @@ export function assigneeNames(written: readonly string[]): AssigneeNames {
 export interface Account {
   login: string;
   kind: "user" | "agent";
+  /** An agent whose credentials are revoked: assigned, it can do nothing until it's restored. */
+  revoked?: true;
 }
 export type Named = (name: string) => Account | undefined;
 
@@ -692,7 +694,7 @@ export function accountOf(
 ): Account | undefined {
   const written = names.forms(name).find((f) => f.includes("/"));
   return written !== undefined
-    ? { login: written, kind: "agent" }
+    ? (named(written) ?? { login: written, kind: "agent" })
     : named(name);
 }
 

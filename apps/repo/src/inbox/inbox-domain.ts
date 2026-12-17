@@ -83,6 +83,7 @@ import * as InboxMentionsSql from "./mentions/mentions-sql.ts";
 import * as HeldOps from "./held/held-ops.ts";
 import * as WakeSql from "./wake/wake-sql.ts";
 import * as WatchesSql from "./watches/watches-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -1214,5 +1215,8 @@ class InboxDomain extends DurableObject<Env> {
     }
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(InboxDomain);
 
 export { InboxDomain, MIGRATIONS };

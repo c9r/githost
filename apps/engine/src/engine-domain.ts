@@ -106,6 +106,7 @@ import {
   type StartPlan,
 } from "./container-start.ts";
 import { HEALTH_WAITS_MS } from "./routes.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** Where the engine listens inside the container (Dockerfile: --listen 0.0.0.0:8080). */
 const PORT = 8080;
@@ -2502,3 +2503,5 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   }
 }
 
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(EngineDomain, ["ownUpload", "uploadEnded"]);

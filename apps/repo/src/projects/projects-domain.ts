@@ -39,6 +39,7 @@ import { PROJECTS_ROUTES } from "./projects-routes.ts";
 /** The owner's Tenant constructing the Project (projects-routes.ts CONSTRUCT). */
 const CONSTRUCT_SEAL = { iss: ["repo"], purpose: "projects" } as const;
 import * as ProjectsSql from "./projects-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -478,5 +479,8 @@ async function conflictAware(
     return json({ type: "conflict", message: e.message, ...e.now }, 409);
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(ProjectDomain);
 
 export { ProjectDomain };

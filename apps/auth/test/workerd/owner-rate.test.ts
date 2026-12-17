@@ -5,8 +5,8 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type * as Rate from "@githost/lib/ratelimit";
+import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as CapsSql from "../../src/caps/caps-sql.ts";
-import * as RateLimitSql from "../../src/ratelimit/ratelimit-sql.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
 import { RATELIMIT_FIXTURES } from "../fixtures/ratelimit.ts";
 import {
@@ -52,14 +52,11 @@ async function charge(credential: string, cost: number): Promise<Rate.State> {
 
 /** The owner's shared graphql bucket: how much its agents have leased. */
 async function ownerUsed(): Promise<number> {
-  return await runInDurableObject(
-    stubOf("person"),
-    (_i, state) =>
-      RateLimitSql.selectBucket(state.storage.sql, {
-        accountId: ACCOUNTS.person,
-        bucket: "owner:graphql",
-      })?.used ?? 0,
-  );
+  return await runInDurableObject(stubOf("person"), (instance) => {
+    if (!(instance instanceof AccountDomain)) throw new Error("not an Account");
+    // The owner's shared bucket is memory (ratelimit-memory.ts), never a row.
+    return instance.context?.rate.buckets.get("owner:graphql")?.used ?? 0;
+  });
 }
 
 /** Set the owner's shared bucket, as a site administrator's raise does. */
