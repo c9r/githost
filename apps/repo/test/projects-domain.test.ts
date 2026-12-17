@@ -400,6 +400,43 @@ describe("a Project", () => {
       WRITER,
     ]);
   });
+
+  it("gives a collaborator their own role on the Project, higher than their standing, and takes it away", async () => {
+    const owner = await sealOf(OWNER);
+    const stranger = await sealOf(STRANGER);
+    const p = await makeProject(OWNER, "p4801", OWNER, "Shared");
+    const P = projectOf(p.id);
+    const set = (token: string, role: string) =>
+      call<Projects.FramedCollaborators>(P, token, "PUT", "/collaborators", {
+        collaborators: [{ id: STRANGER, login: "p4803", type: "User", role }],
+      });
+    const read = async () => (await call(P, stranger, "GET", "/")).status;
+    const draft = async () =>
+      (await call(P, stranger, "POST", "/drafts", { title: "theirs" })).status;
+    expect(await read()).toBe(404);
+    // Only an admin shares it.
+    expect((await set(stranger, "write")).status).toBe(404);
+    const shared = await ok(set(owner, "read"));
+    expect(shared.collaborators).toEqual([
+      { person: { id: STRANGER, login: "p4803", type: "User" }, role: "read" },
+    ]);
+    expect([await read(), await draft()]).toEqual([200, 403]);
+    await ok(set(owner, "write"));
+    expect([await read(), await draft()]).toEqual([200, 201]);
+    const gone = await ok(set(owner, "none"));
+    expect([gone.collaborators, await read()]).toEqual([[], 404]);
+    // At most MAX_COLLABORATORS (100) a call, refused whole.
+    const many = Array.from({ length: 101 }, (_, i) => ({
+      id: 9000 + i,
+      login: "c" + String(i),
+      type: "User",
+      role: "read",
+    }));
+    expect(
+      (await call(P, owner, "PUT", "/collaborators", { collaborators: many }))
+        .status,
+    ).toBe(400);
+  });
 });
 
 describe("its fields and items", () => {

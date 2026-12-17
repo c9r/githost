@@ -59,6 +59,7 @@ type Mutation {
   createProjectV2View(input: CreateProjectV2ViewInput!): CreateProjectV2ViewPayload
   updateProjectV2View(input: UpdateProjectV2ViewInput!): UpdateProjectV2ViewPayload
   deleteProjectV2View(input: DeleteProjectV2ViewInput!): DeleteProjectV2ViewPayload
+  updateProjectV2Collaborators(input: UpdateProjectV2CollaboratorsInput!): UpdateProjectV2CollaboratorsPayload
   addProjectV2ItemById(input: AddProjectV2ItemByIdInput!): AddProjectV2ItemByIdPayload
   addProjectV2DraftIssue(input: AddProjectV2DraftIssueInput!): AddProjectV2DraftIssuePayload
   updateProjectV2DraftIssue(input: UpdateProjectV2DraftIssueInput!): UpdateProjectV2DraftIssuePayload
@@ -92,6 +93,13 @@ type CreateProjectV2ViewPayload { projectV2View: ProjectV2View, clientMutationId
 input UpdateProjectV2ViewInput { viewId: ID!, name: String, layout: ProjectV2ViewLayout, filter: String, configuration: ProjectV2ViewConfigurationInput, clientMutationId: String }
 type UpdateProjectV2ViewPayload { projectV2View: ProjectV2View, clientMutationId: String }
 input DeleteProjectV2ViewInput { viewId: ID!, clientMutationId: String }
+enum ProjectV2Roles { ADMIN NONE READER WRITER }
+input ProjectV2Collaborator { userId: ID, teamId: ID, role: ProjectV2Roles! }
+input UpdateProjectV2CollaboratorsInput { projectId: ID!, collaborators: [ProjectV2Collaborator!]!, clientMutationId: String }
+union ProjectV2Actor = User | Team | Bot
+type ProjectV2ActorEdge { cursor: String!, node: ProjectV2Actor }
+type ProjectV2ActorConnection { edges: [ProjectV2ActorEdge], nodes: [ProjectV2Actor], pageInfo: PageInfo!, totalCount: Int! }
+type UpdateProjectV2CollaboratorsPayload { collaborators(first: Int, after: String, last: Int, before: String): ProjectV2ActorConnection, clientMutationId: String }
 type DeleteProjectV2ViewPayload { projectV2View: ProjectV2View, clientMutationId: String }
 input AddProjectV2ItemByIdInput { projectId: ID!, contentId: ID!, clientMutationId: String }
 type AddProjectV2ItemByIdPayload { item: ProjectV2Item, clientMutationId: String }
