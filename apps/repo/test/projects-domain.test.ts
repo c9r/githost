@@ -498,6 +498,21 @@ describe("a Project", () => {
     expect([await read(org.id, writes), await draft(org.id, writes)]).toEqual([
       200, 201,
     ]);
+    // Where the base role reads nothing, an owner on a read token still reads (both allow it); a
+    // member on one doesn't.
+    await runInDurableObject(
+      projectOf(org.id),
+      (_o, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE project SET base_role = 'none'");
+      },
+    );
+    const memberReads = await tokenSeal(MEMBER, {
+      organization_projects: "read",
+    });
+    expect([
+      await read(org.id, reads),
+      await read(org.id, memberReads),
+    ]).toEqual([200, 404]);
     // A person's own Project: GitHub has no user permission for Projects, so a fine-grained token
     // doesn't reach it, whatever it holds; a full credential does.
     expect(await read(own.id, writes)).toBe(404);

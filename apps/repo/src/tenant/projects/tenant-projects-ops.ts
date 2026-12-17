@@ -61,7 +61,9 @@ function standing(access: Tenant.ContextAccess): Projects.ProjectStanding {
   // A person on a fine-grained token stands by its Projects permission, as on GitHub: write keeps
   // the standing, read reads, and without it they stand outside.
   const level = tokenProjects(access, p);
-  return level === "write" ? held : level === "read" ? "reader" : "outside";
+  if (level === "write") return held;
+  if (level === "read") return held === "owner" ? "owner-reader" : "reader";
+  return "outside";
 }
 
 /**
@@ -169,7 +171,7 @@ async function create(
   const p = TenantAuth.principalOf(access);
   const s = standing(access);
   if (s === "outside") return TenantAuth.notFound();
-  if (s === "reader")
+  if (s === "reader" || s === "owner-reader")
     throw new HttpError({
       status: 403,
       type: "forbidden",

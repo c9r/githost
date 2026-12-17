@@ -124,7 +124,7 @@ Where githost differs:
   token allow (below). Teams can't be collaborators yet, and the payload's `collaborators` answers them
   all on one page.
 - A person on a fine-grained token stands by its `organization_projects`, as on GitHub. `write` keeps
-  their standing, `read` reads, and without it they stand outside an organization's projects. GitHub
+  their standing, `read` reads (an owner every project, a member where the base role reads), and without it they stand outside an organization's projects. GitHub
   has no user permission for Projects, so a fine-grained token doesn't reach a person's own projects
   (a public one still reads). A session or a classic token isn't limited. The same permission caps
   what a collaborator's role gives an agent or a person on a token.
