@@ -383,10 +383,7 @@ async function requireMayRun(
   if (await AccountOps.isChainMember(access, chainOf(context)))
     return principal;
   const deputy = await DeputyOps.deputyOf(access, now);
-  if (deputy !== undefined) {
-    DeputyOps.requireWithin(deputy, DeputyOps.grantHere(context), what);
-    return principal;
-  }
+  if (deputy !== undefined) return principal;
   if (await AccountOps.isSiteAdmin(access)) return principal;
   throw notFound();
 }

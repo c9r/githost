@@ -43,12 +43,6 @@ async function standingOf(
     if (chain.includes(id)) return { id, login, rank: "agent" };
     const deputy = await DeputyOps.deputyOf(access, now);
     if (deputy === undefined) throw notFound();
-    if (act === "start")
-      DeputyOps.requireWithin(
-        deputy,
-        DeputyOps.grantHere(access.context),
-        "start",
-      );
     // Outside the chain, it's under every agent in it (compare): one of them lifts its stop.
     return { id, login, rank: "agent" };
   }
