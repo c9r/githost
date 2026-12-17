@@ -22,9 +22,31 @@ const ROLE_RANK: Readonly<Record<ProjectRole | "none", number>> = {
   admin: 3,
 };
 
-/** Who someone is to a Project's owner, as the owner's Tenant judges it (GET /reach/standing). */
-/** Who the caller is to a Project's owner; "reader": an org's agent whose grant reads its Projects only. */
-type ProjectStanding = "owner" | "member" | "reader" | "outside";
+/**
+ * Who the caller is to a Project's owner. "reader": an org's agent, or a person's fine-grained token,
+ * that reads its Projects only, where the base role lets members read. "owner-reader": an owner on a
+ * token that reads Projects only: every one, whatever its base role.
+ */
+type ProjectStanding =
+  | "owner"
+  | "owner-reader"
+  | "member"
+  | "reader"
+  | "outside";
+
+/** The owner's Tenant's answer (POST /projects/standing): the standing, and which of the repositories asked the caller reads. */
+interface StandingAnswer {
+  readonly standing: ProjectStanding;
+  readonly readable: readonly number[];
+  /**
+   * The highest Project role an agent's grant and token let a collaborator's role give it, by their
+   * organization_projects ("none" without it); null for anyone else, and for an agent neither bounds.
+   */
+  readonly cap: "read" | "write" | "none" | null;
+}
+
+/** The most repositories one standing call asks about. */
+const MAX_STANDING_REPOS = 1000;
 
 /** An account as a Project shows it: a creator, an assignee. */
 interface ProjectPerson {
@@ -214,6 +236,11 @@ interface ContentFacts {
   readonly closedAt: number | null;
 }
 
+/** An issue's or pull request's facts, or undefined for a draft or a redacted item. */
+function contentFacts(c: ItemContent): ContentFacts | undefined {
+  return c.type === "Issue" || c.type === "PullRequest" ? c.facts : undefined;
+}
+
 /** A draft's own content: it lives in the Project alone. */
 interface DraftFacts {
   readonly title: string;
@@ -221,9 +248,15 @@ interface DraftFacts {
   readonly assignees: readonly ProjectPerson[];
 }
 
-type ItemContent =
+/** What a Project stores of an item. */
+type StoredContent =
   | { readonly type: "Issue" | "PullRequest"; readonly facts: ContentFacts }
   | { readonly type: "DraftIssue"; readonly draft: DraftFacts };
+
+type ItemContent =
+  | StoredContent
+  /** An issue or pull request in a repository the caller doesn't read: GitHub's REDACTED item, as it's answered (never stored). */
+  | { readonly type: "Redacted" };
 
 /** An item's value for one custom field. */
 type ItemValue =
@@ -630,7 +663,8 @@ interface GridGroup extends Heading {
 interface GridRow {
   readonly itemId: number;
   readonly position: number;
-  readonly type: "Issue" | "PullRequest" | "DraftIssue";
+  /** "Redacted": an item in a repository the caller doesn't read, titled to say so, with nothing of its content. */
+  readonly type: "Issue" | "PullRequest" | "DraftIssue" | "Redacted";
   readonly title: string;
   readonly number: number | null;
   readonly repo: { readonly owner: string; readonly name: string } | null;
@@ -901,6 +935,8 @@ export type {
   FramedItems,
   ItemAdd,
   ItemContent,
+  StandingAnswer,
+  StoredContent,
   ItemBefore,
   ItemMove,
   ItemPatch,
@@ -945,5 +981,7 @@ export {
   MAX_TITLE,
   ROLE_RANK,
   MAX_COLLABORATORS,
+  MAX_STANDING_REPOS,
+  contentFacts,
   projectName,
 };

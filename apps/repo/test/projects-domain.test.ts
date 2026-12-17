@@ -399,6 +399,27 @@ describe("a Project", () => {
       "Organization",
       WRITER,
     ]);
+    // A collaborator's role gives an agent no more than its grant's organization_projects: none
+    // without it, read with read, write (not admin) with write.
+    await ok(
+      call(projectOf(p.id), await sealOf(OWNER), "PUT", "/collaborators", {
+        collaborators: [NONE, READER, WRITER].map((id) => ({
+          id,
+          login: "a" + String(id),
+          type: "Bot",
+          role: "admin",
+        })),
+      }),
+    );
+    const rename = async (id: number) =>
+      (
+        await call(projectOf(p.id), await agentSeal(id), "PATCH", "/", {
+          title: "Renamed by " + String(id),
+        })
+      ).status;
+    expect([await draft(NONE), await rename(NONE)]).toEqual([403, 403]);
+    expect([await draft(READER), await rename(READER)]).toEqual([403, 403]);
+    expect([await draft(WRITER), await rename(WRITER)]).toEqual([201, 403]);
   });
 
   it("gives a collaborator their own role on the Project, higher than their standing, and takes it away", async () => {
@@ -437,6 +458,292 @@ describe("a Project", () => {
         .status,
     ).toBe(400);
   });
+
+  it("holds a person's fine-grained token to its Projects permission, and a full credential to none", async () => {
+    const tokenSeal = (id: number, scopes: Record<string, "read" | "write">) =>
+      testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...person(id),
+          token: {
+            id: "t" + String(id),
+            scopes,
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+        },
+      });
+    const org = await makeProject(ORG, "projorg", OWNER, "Token board");
+    const own = await makeProject(OWNER, "p4801", OWNER, "Token own");
+    const read = async (pid: number, token: string) =>
+      (await call(projectOf(pid), token, "GET", "/")).status;
+    const draft = async (pid: number, token: string) =>
+      (await call(projectOf(pid), token, "POST", "/drafts", { title: "t" }))
+        .status;
+    const none = await tokenSeal(OWNER, { contents: "write" });
+    const reads = await tokenSeal(OWNER, { organization_projects: "read" });
+    const writes = await tokenSeal(OWNER, { organization_projects: "write" });
+    // An org's Project: without the permission outside; read reads (the base role isn't none); write
+    // keeps the owner's standing.
+    expect([await read(org.id, none), await draft(org.id, none)]).toEqual([
+      404, 404,
+    ]);
+    expect([await read(org.id, reads), await draft(org.id, reads)]).toEqual([
+      200, 403,
+    ]);
+    expect([await read(org.id, writes), await draft(org.id, writes)]).toEqual([
+      200, 201,
+    ]);
+    // Where the base role reads nothing, an owner on a read token still reads (both allow it); a
+    // member on one doesn't.
+    await runInDurableObject(
+      projectOf(org.id),
+      (_o, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE project SET base_role = 'none'");
+      },
+    );
+    const memberReads = await tokenSeal(MEMBER, {
+      organization_projects: "read",
+    });
+    expect([
+      await read(org.id, reads),
+      await read(org.id, memberReads),
+    ]).toEqual([200, 404]);
+    // A person's own Project: GitHub has no user permission for Projects, so a fine-grained token
+    // doesn't reach it, whatever it holds; a full credential does.
+    expect(await read(own.id, writes)).toBe(404);
+    const full = await sealOf(OWNER);
+    expect([await read(own.id, full), await draft(own.id, full)]).toEqual([
+      200, 201,
+    ]);
+    // Nor does a collaborator's role reach past the token.
+    await ok(
+      call(projectOf(own.id), full, "PUT", "/collaborators", {
+        collaborators: [
+          { id: STRANGER, login: "p4803", type: "User", role: "admin" },
+        ],
+      }),
+    );
+    expect(
+      await read(
+        own.id,
+        await tokenSeal(STRANGER, { organization_projects: "write" }),
+      ),
+    ).toBe(404);
+    expect(await read(own.id, await sealOf(STRANGER))).toBe(200);
+  });
+
+  it("shows each viewer the items of the repositories it reads", async () => {
+    const owner = await sealOf(OWNER);
+    // Two private repositories, an issue in each, on their owner's board.
+    const a = await makeRepo(OWNER);
+    const b = await makeRepo(OWNER);
+    const issue = async (repo: { id: number }, title: string) =>
+      (
+        await ok(
+          call<{ number: number }>(repoOf(repo.id), owner, "POST", "/issues", {
+            title,
+            body: "",
+          }),
+        )
+      ).number;
+    const p = await makeProject(OWNER, "p4801", OWNER, "Across repositories");
+    const P = projectOf(p.id);
+    for (const [repo, title] of [
+      [a, "Alpha task"],
+      [b, "Bravo task"],
+    ] as const)
+      await ok(
+        call(P, owner, "POST", "/items", {
+          repoId: repo.id,
+          owner: "p4801",
+          repo: repo.name,
+          number: await issue(repo, title),
+        }),
+      );
+    // Two who read the Project: one reads b too, the other neither repository.
+    const NOREPO = 4808;
+    const READS_B = 4809;
+    for (const id of [NOREPO, READS_B]) {
+      await addAccount(env.directory, { id, login: "p" + String(id) });
+      await fromAuth(id, "/", "construct", {
+        tenantId: id,
+        kind: "User",
+        firstOwner: null,
+      });
+    }
+    await ok(
+      call(P, owner, "PUT", "/collaborators", {
+        collaborators: [NOREPO, READS_B].map((id) => ({
+          id,
+          login: "p" + String(id),
+          type: "User",
+          role: "read",
+        })),
+      }),
+    );
+    const invited = await ok(
+      call(tenantOf(OWNER), owner, "POST", "/reach/invitations", {
+        kind: "repo",
+        repoId: b.id,
+        inviteeId: READS_B,
+        role: "read",
+        refs: null,
+        paths: null,
+      }),
+    );
+    await ok(
+      call(
+        tenantOf(OWNER),
+        await sealOf(READS_B),
+        "POST",
+        "/reach/invitations/" +
+          String(Reflect.get(Object(invited), "inviteId")) +
+          "/accept",
+      ),
+    );
+    // The owner's agent, its grant reading repository a alone.
+    const AGENT = 2 ** 40 + 4810;
+    await fromAuth(OWNER, "/replication/deliver", "replication", {
+      stream: { kind: "account", id: AGENT },
+      events: [
+        {
+          type: "account/created",
+          seq: 1,
+          at: 0,
+          accountId: AGENT,
+          login: "a" + String(AGENT),
+          kind: "Bot",
+          ownerId: OWNER,
+          name: "",
+        },
+        {
+          type: "account/grant",
+          seq: 2,
+          at: 0,
+          accountId: AGENT,
+          version: 0,
+          grant: {
+            scopes: {
+              issues: "read",
+              metadata: "read",
+            },
+            repos: [a.id],
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            makesRepos: false,
+          },
+          stopped: null,
+        },
+      ],
+    });
+    // It's given read on both repositories, as its person accepts for it; its grant narrows that to a.
+    await env.directory
+      .prepare(
+        "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
+      )
+      .bind(AGENT, OWNER)
+      .run();
+    for (const repo of [a, b]) {
+      const made = await ok(
+        call(tenantOf(OWNER), owner, "POST", "/reach/invitations", {
+          kind: "repo",
+          repoId: repo.id,
+          inviteeId: AGENT,
+          role: "read",
+        }),
+      );
+      await ok(
+        call(
+          tenantOf(OWNER),
+          owner,
+          "POST",
+          "/reach/invitations/" +
+            String(Reflect.get(Object(made), "inviteId")) +
+            "/accept",
+        ),
+      );
+    }
+    const agent = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        kind: "agent",
+        id: AGENT,
+        login: "a" + String(AGENT),
+        owner: OWNER,
+        chain: [OWNER],
+        token: null,
+        session: null,
+        credential: { kind: "signed-in" },
+        grantVersion: 0,
+      },
+    });
+    const shown = (rows: readonly Projects.ItemVal[]) =>
+      rows.map((i) =>
+        i.content.type === "Issue" ? i.content.facts.title : i.content.type,
+      );
+    const seenBy = async (token: string) => {
+      const items = await ok(
+        call<Projects.FramedItems>(P, token, "GET", "/items?first=10"),
+      );
+      const one = await ok(
+        call<Projects.FramedItem>(
+          P,
+          token,
+          "GET",
+          "/items/" + String(items.page.rows[1]?.itemId),
+        ),
+      );
+      const view = await ok(
+        call<Projects.FramedItems>(P, token, "GET", "/views/1/items?first=10"),
+      );
+      const found = await ok(
+        call<Projects.Grid>(P, token, "GET", "/views/1/grid?filter=Bravo"),
+      );
+      return {
+        items: shown(items.page.rows),
+        one: shown([one.item]),
+        view: shown(view.page.rows),
+        found: found.total,
+      };
+    };
+    const hidden = {
+      items: ["Alpha task", "Redacted"],
+      one: ["Redacted"],
+      view: ["Alpha task", "Redacted"],
+      found: 0,
+    };
+    expect(await seenBy(agent)).toEqual(hidden);
+    expect(await seenBy(await sealOf(NOREPO))).toEqual({
+      ...hidden,
+      items: ["Redacted", "Redacted"],
+      view: ["Redacted", "Redacted"],
+    });
+    expect(await seenBy(await sealOf(READS_B))).toEqual({
+      items: ["Redacted", "Bravo task"],
+      one: ["Bravo task"],
+      view: ["Redacted", "Bravo task"],
+      found: 1,
+    });
+    expect(await seenBy(owner)).toEqual({
+      items: ["Alpha task", "Bravo task"],
+      one: ["Bravo task"],
+      view: ["Alpha task", "Bravo task"],
+      found: 1,
+    });
+    // Public, the Project is anyone's to read, and its private repositories' items still aren't.
+    await ok(call(P, owner, "PATCH", "/", { public: true }));
+    const signedOut = await ok(
+      call<Projects.FramedItems>(P, undefined, "GET", "/items?first=10"),
+    );
+    expect(shown(signedOut.page.rows)).toEqual(["Redacted", "Redacted"]);
+  });
 });
 
 describe("its fields and items", () => {
@@ -459,7 +766,7 @@ describe("its fields and items", () => {
       }),
     );
     expect(item.content.type).toBe("Issue");
-    if (item.content.type !== "DraftIssue") {
+    if (item.content.type === "Issue") {
       expect(item.content.facts.title).toBe("Fix the hooks");
       expect(item.content.facts.body).toBe("They drop deliveries");
     }
@@ -801,7 +1108,7 @@ describe("its items follow their issues", () => {
         "/items/" + String(item.itemId),
       ),
     );
-    if (now.item.content.type === "DraftIssue") throw new Error("a draft");
+    if (now.item.content.type !== "Issue") throw new Error("not an issue");
     expect(now.item.content.facts.title).toBe("Shipped");
     expect(now.item.content.facts.state).toBe("closed");
     const status = now.fields.find((f) => f.name === "Status");

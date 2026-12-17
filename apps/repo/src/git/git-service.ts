@@ -274,7 +274,7 @@ async function built(
   env: Env,
   engine: EnginePort,
   repo: string,
-  plan: { engine: UploadPackHead; affinity: string },
+  plan: EnginePlan,
   rest: ReadableStream<Uint8Array>,
 ): Promise<Part[]> {
   const head: UploadPackHead = { ...plan.engine, follow: true };
@@ -292,7 +292,24 @@ async function built(
     r.lines,
   ];
   if (r.kind === "stream") return [...lines, line({ pack: true }), r.pack];
-  return [...lines, flightPack(env, engine, repo, head, b.served, r.flight)];
+  return [
+    ...lines,
+    flightPack(env, engine, repo, followHead(head, plan), b.served, r.flight),
+  ];
+}
+
+/** A plan for the engine's build, with the follow grant its flight's follow opens with, if any. */
+type EnginePlan = Extract<FetchPlan, { engine: unknown }>;
+
+/**
+ * The head a flight's follow opens with: under the plan's `follow` grant where it has one, which
+ * lasts the whole follow (FOLLOW_CAP_MS), so a reopen late in a long build is let in; else the
+ * call's own, 10 minutes (cover-flight.md, "A follow past ten minutes").
+ */
+function followHead(head: UploadPackHead, plan: EnginePlan): UploadPackHead {
+  return plan.follow === undefined
+    ? head
+    : { ...head, grant: plan.follow.grant, scope: plan.follow.scope };
 }
 
 /**
@@ -362,22 +379,55 @@ async function builtPack(
   env: Env,
   engine: EnginePort,
   repo: string,
-  plan: { engine: UploadPackHead; affinity: string },
+  plan: EnginePlan,
   rest: ReadableStream<Uint8Array>,
 ): Promise<ReadableStream<Uint8Array> | { error: string }> {
   const head: UploadPackHead = { ...plan.engine, follow: true };
   const b = await build(env, engine, { ...plan, engine: head }, rest);
   if (b === "busy") return { error: READERS_FULL };
   const r = b.result;
-  if (r.kind === "whole") {
-    await r.body.cancel().catch(() => undefined);
-    return {
-      error:
-        "githost: the engine answered this clone whole, after its negotiation; try again",
-    };
-  }
+  if (r.kind === "whole") return { error: await wholeError(r.body) };
   if (r.kind === "stream") return prefixed(packLine(undefined), r.pack);
-  return flightPack(env, engine, repo, head, b.served, r.flight);
+  return flightPack(
+    env,
+    engine,
+    repo,
+    followHead(head, plan),
+    b.served,
+    r.flight,
+  );
+}
+
+/** Most of a whole answer read for its refusal: an ERR line is short. */
+const WHOLE_PEEK = 4096;
+
+/**
+ * What a clone that waited is told when the engine answered it whole: the engine's own refusal (its
+ * `ERR` line, "busy … try again in a minute" when it was busy), or, past a negotiation already
+ * sent, that its answer can't be used. Never "try again" unless the engine said so (plat-fetch's
+ * llvm clone, 2026-12-17: a busy engine read as a whole answer, told to try again for the same).
+ */
+async function wholeError(body: ReadableStream<Uint8Array>): Promise<string> {
+  const { head, rest } = await peek(body, WHOLE_PEEK);
+  await rest.cancel().catch(() => undefined);
+  const said = errLine(head);
+  return (
+    said ??
+    "githost: the engine answered this clone with a pack of its own after the negotiation, which can't be sent; this is githost's bug"
+  );
+}
+
+/** The message of the first pkt-line of `bytes` when it's an `ERR` line, else undefined. */
+function errLine(bytes: Uint8Array): string | undefined {
+  if (bytes.byteLength < 4) return undefined;
+  const size = Number.parseInt(
+    new TextDecoder().decode(bytes.subarray(0, 4)),
+    16,
+  );
+  if (!Number.isSafeInteger(size) || size <= 4 || size > bytes.byteLength)
+    return undefined;
+  const line = new TextDecoder().decode(bytes.subarray(4, size)).trimEnd();
+  return line.startsWith("ERR ") ? line.slice(4) : undefined;
 }
 
 /**
@@ -413,7 +463,7 @@ function cutHead(e: unknown): boolean {
 async function build(
   env: Env,
   engine: EnginePort,
-  plan: { engine: UploadPackHead; affinity: string },
+  plan: EnginePlan,
   rest: ReadableStream<Uint8Array>,
 ): Promise<
   { result: UploadPackResult & Forgotten; served: string | null } | "busy"
@@ -1087,6 +1137,7 @@ async function readJson(request: Request): Promise<unknown> {
 }
 
 export {
+  wholeError,
   watched,
   STALLED,
   routeGitService,

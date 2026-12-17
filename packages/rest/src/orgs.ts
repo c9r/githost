@@ -70,17 +70,14 @@ async function standing(
   const baseRole = null;
   const v = deps.viewer;
   if (v === undefined) return { member: false, role: null, baseRole };
-  // The Tenant tells only those inside who's a member; to anyone else it isn't there, which here
-  // means the caller isn't one.
+  // The Tenant tells only those inside who's a member, and how the caller itself stands (an agent
+  // through its grant and its owner, never a member row of its own); to anyone else it isn't
+  // there, which here means the caller isn't one.
   const which = await outsideIsNone(
     membersWhich(deps.tenant, { tenantId: org.id }, { ids: [v.accountId] }),
-    { owners: [] as number[], members: [] as number[] },
+    null,
   );
-  const role = which.owners.includes(v.accountId)
-    ? "owner"
-    : which.members.includes(v.accountId)
-      ? "member"
-      : null;
+  const role = which === null ? null : which.caller;
   return { member: role !== null, role, baseRole };
 }
 
@@ -297,13 +294,15 @@ async function memberAsking(
   if (person !== undefined && person.id !== viewer.accountId)
     ids.push(person.id);
   const which = await membersWhich(deps.tenant, { tenantId: org.id }, { ids });
+  // How the caller stands is the Tenant's to say: an agent inside has no member row of its own.
+  if (which.caller === null) throw notFound();
+  // Who's asked about is by the member rows: an agent reading here isn't a member for that.
   const roleOf = (id: number) =>
     which.owners.includes(id)
       ? "owner"
       : which.members.includes(id)
         ? "member"
         : null;
-  if (roleOf(viewer.accountId) === null) throw notFound();
   return {
     org,
     person,
@@ -442,11 +441,7 @@ export async function orgTeamMembership(
     { tenantId: org.id },
     { ids: [viewer.accountId] },
   );
-  if (
-    !which.owners.includes(viewer.accountId) &&
-    !which.members.includes(viewer.accountId)
-  )
-    throw notFound();
+  if (which.caller === null) throw notFound();
   const person = found.get(login.toLowerCase());
   if (person === undefined || person.type === "Organization") throw notFound();
   const { onTeam } = await teamNamed(

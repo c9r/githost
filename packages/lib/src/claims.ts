@@ -253,7 +253,19 @@ const MAX_CLAIMS_PURPOSE = 64;
 /** A pack grant's digest: b64url of a SHA-256, 32 bytes, unpadded. */
 const PACKS_DIGEST = /^[A-Za-z0-9_-]{43}$/;
 /** The purposes a pack grant may have (repo-packs.md). */
-const PACKS_PURPOSES = ["fetch", "push", "code", "job", "log"] as const;
+/**
+ * What a pack grant is for. `follow`: one clone's follow of its flight (program cover-flight.md, "A
+ * follow past ten minutes"), accepted only by the engine's /flight/follow, for the follow's whole
+ * life (FOLLOW_CAP_MS) where a call's other grants last 10 minutes.
+ */
+const PACKS_PURPOSES = [
+  "fetch",
+  "push",
+  "code",
+  "job",
+  "log",
+  "follow",
+] as const;
 type PacksPurpose = (typeof PACKS_PURPOSES)[number];
 /** The longest issuer name, which is also the longest audience name. */
 const MAX_ISSUER_NAME = Math.max(...ISSUER_NAMES.map((name) => name.length));

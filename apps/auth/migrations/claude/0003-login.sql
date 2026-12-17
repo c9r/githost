@@ -20,8 +20,9 @@ CREATE TABLE ClaudeLogin (
   updatedAt INTEGER NOT NULL
 ) STRICT;
 
--- Every container start given the pair, for a day (claude-login-ops.ts): a start is given it once, never again,
--- so nothing left in a container can take it after githostd did. Boots are random per start, so a day is enough.
+-- Every container start given the pair (claude-login-ops.ts): a start is given it once, never again, so nothing left
+-- in a container can take it after githostd did. `at` is the start's last call: every call bearing it touches it, and
+-- a start is forgotten only after 30 days without one (BOOTS_KEPT_MS), past which the network block alone holds.
 CREATE TABLE ClaudeLoginBoot (
   boot TEXT NOT NULL PRIMARY KEY,
   at INTEGER NOT NULL

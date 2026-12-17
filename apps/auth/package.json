@@ -13,6 +13,7 @@
     "./claude-client": "./src/claude/claude-client.ts",
     "./runner": "./src/runner/runner.ts",
     "./session": "./src/session/session.ts",
+    "./ending": "./src/session/ending.ts",
     "./budget": "./src/budget/budget.ts",
     "./plan": "./src/plan/plan.ts",
     "./service": "./src/service/service.ts",
