@@ -1,6 +1,11 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { ageOf, localBackupProblems, recentBackup } from "./backup-check.ts";
+import {
+  ageOf,
+  countOf,
+  localBackupProblems,
+  recentBackup,
+} from "./backup-check.ts";
 
 const now = Date.parse("2026-12-16T18:00:00Z");
 const sha = "87e5d07ec676aa11bb22cc33dd44ee55ff667788";
@@ -38,11 +43,27 @@ void test("takes the newest that qualifies, whatever the order", () => {
   assert.equal(recentBackup(index, now)?.dir, "newer");
 });
 
-void test("passes over one not verified, one with failures, a stale one and one from the future", () => {
+void test("a backup in which some repositories failed still counts, and says so", () => {
+  const found = recentBackup(
+    {
+      backups: [
+        entry({ at: "2026-12-16T10:00:00Z", dir: "older-whole" }),
+        entry({ dir: "newer-one-failed", repositories: 78, failed: 1 }),
+      ],
+    },
+    now,
+  );
+  assert.equal(found?.dir, "newer-one-failed");
+  assert.equal(countOf(found), "78 of 79 repositories, 1 failed");
+  assert.equal(countOf(entry({})), "40 of 40 repositories");
+});
+
+void test("passes over one not verified, one that doesn't say what failed, a stale one and one from the future", () => {
   const index = {
     backups: [
       entry({ verified: false }),
-      entry({ failed: 2 }),
+      entry({ failed: undefined }),
+      entry({ failed: -1 }),
       entry({ at: "2026-12-15T17:59:00Z" }),
       entry({ at: "2026-12-16T18:05:00Z" }),
       entry({ sha: "85623690c" }),
@@ -83,7 +104,7 @@ const local = (over: object) => ({
   ...over,
 });
 
-void test("a local backup of this instance, from today, with its accounts and nothing failed, will do", () => {
+void test("a local backup of this instance, from today, with its accounts, will do", () => {
   assert.deepEqual(localBackupProblems(local({}), "git.example.com", now), []);
   assert.deepEqual(
     localBackupProblems(
@@ -93,15 +114,23 @@ void test("a local backup of this instance, from today, with its accounts and no
     ),
     [],
   );
+  assert.deepEqual(
+    localBackupProblems(
+      local({ failed: [{ repo: "a/c" }] }),
+      "git.example.com",
+      now,
+    ),
+    [],
+  );
 });
 
-void test("a local backup that's stale, of another instance, without accounts or with failures won't", () => {
+void test("a local backup that's stale, of another instance, without accounts or not saying what failed won't", () => {
   const problems = localBackupProblems(
     local({
       at: "2026-12-14T00:00:00Z",
       base: "https://other.example.com",
       accounts: null,
-      failed: [{ repo: "a/c" }],
+      failed: "some",
     }),
     "git.example.com",
     now,
