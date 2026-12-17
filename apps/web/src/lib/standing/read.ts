@@ -7,7 +7,8 @@
 // history (1), for who put it first; which other repositories a status names the viewer may read
 // (1, only when one does); the comments of the last few days, for what the viewer asked their
 // agents (1, when signed in and some agent has said something here: ./after.ts); and everyone named
-// (1). At most 10, whatever the repository holds.
+// (1). At most 10, whatever the repository holds. What happened since the viewer was last caught up
+// reads in an island of its own (components/standing/SinceCaughtUp.astro), from what this hands it.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
@@ -23,6 +24,8 @@ import type { FoundRepo } from "../repo/page";
 import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
 import { askedBy, type Asked, type ListedComment } from "./after";
+import { CLOSED_PASSED } from "./since";
+import type { Run } from "./run";
 import { agentsNow } from "./agents";
 import { runOf } from "./run";
 import { assumedFor, type Assumed } from "./assumed";
@@ -69,6 +72,16 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly asked: readonly Asked[];
   /** An issue of this repository's title, where the board has it as a card, open or closed. */
   readonly issueTitle: (number: number) => string | undefined;
+  /** The moment this page was read: "I'm caught up" moves the marker here, not to the click. */
+  readonly caughtUpAt: number;
+  /** The board's closed cards, newest change first, at most CLOSED_PASSED: what may have closed since. */
+  readonly closedRecent: readonly {
+    readonly path: string;
+    readonly title: string;
+    readonly changedAt: number | null;
+  }[];
+  /** The agents here whose session is over, and how. */
+  readonly over: readonly { readonly agentId: number; readonly run: Run }[];
   /** The board, just after a push, is still being read. */
   readonly pending: boolean;
   readonly pulls: readonly ReadyPull[];
@@ -253,6 +266,18 @@ export async function readStanding(
   }));
   return {
     ...standing,
+    caughtUpAt: Date.now(),
+    // For "Since you were last caught up" (components/standing/SinceCaughtUp.astro, an island).
+    closedRecent: closed
+      .filter((c) => c.changedAt !== null)
+      .sort((x, y) => (y.changedAt ?? 0) - (x.changedAt ?? 0))
+      .slice(0, CLOSED_PASSED)
+      .map((c) => ({ path: c.path, title: c.title, changedAt: c.changedAt })),
+    over: said.agents.flatMap((a) => {
+      if (a.status === null) return [];
+      const run = runOf(a.status);
+      return run.kind === "over" ? [{ agentId: a.agentId, run }] : [];
+    }),
     putBy:
       put === null
         ? null
@@ -268,10 +293,14 @@ export async function readStanding(
         : countWords(standing.count, {
             more: said.more,
             yours: said.agents.every((a) => a.ownerId === s.viewerId),
+            // On the owner's own page an agent is its short name, as everywhere else on it.
             name: (id) => {
               const u = who(id);
-              return agentShown(u.login, u.agent_owner?.login);
+              return agentShown(u.login, u.agent_owner?.login ?? owner);
             },
+            assigned: (standing.rows[0]?.assigned ?? []).map((a) =>
+              agentShown(a, owner),
+            ),
           }),
     assumingYours: standing.assuming.every((a) =>
       said.agents.some(
