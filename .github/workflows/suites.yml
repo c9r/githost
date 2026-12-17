@@ -45,8 +45,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # On a push: the Rust workspace's tests, and the whole system's.
-        command: ${{ fromJSON(inputs.commands || '["cargo test --workspace --locked --no-fail-fast", "pnpm test:system"]') }}
+        # On a push: the Rust workspace's tests, and the whole system's in four shards (node's
+        # --test-shard, by file). Whole, the system's 27 files outgrew the job's 60 minutes: about
+        # 100 s each after a 26-minute build, and runs 972 and 994 ended in serve.test.ts with five
+        # files never run. A shard is about seven files.
+        command: ${{ fromJSON(inputs.commands || '["cargo test --workspace --locked --no-fail-fast", "node --test --test-concurrency=1 --test-shard=1/4 tests/system/*.test.ts", "node --test --test-concurrency=1 --test-shard=2/4 tests/system/*.test.ts", "node --test --test-concurrency=1 --test-shard=3/4 tests/system/*.test.ts", "node --test --test-concurrency=1 --test-shard=4/4 tests/system/*.test.ts"]') }}
     env:
       COMMAND: ${{ matrix.command }}
       GITHOST_SKIP_PREBUILD: "1"
