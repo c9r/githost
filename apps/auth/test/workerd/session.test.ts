@@ -771,7 +771,7 @@ describe("starting", () => {
     await world();
     const words = "Make the login page load in under a second.";
     const answer = await start({ goal: { text: words } });
-    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(202);
     expect(answer.body).toMatchObject({ goal: { text: words } });
     const [job] = await jobs();
     expect(job).toMatchObject({
