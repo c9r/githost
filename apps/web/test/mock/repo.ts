@@ -4619,7 +4619,10 @@ const TENANTS: Record<
       });
     }
     // The keys builder-1 was given: one in atlas, from ada, used an hour ago.
-    if (method === "GET" && url.pathname === `/reach/agent-keys/${String(BUILDER)}/uses`)
+    if (
+      method === "GET" &&
+      url.pathname === `/reach/agent-keys/${String(BUILDER)}/uses`
+    )
       return json({
         repos: [
           {

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { startedParts, startedText } from "../src/lib/started.ts";
 
-test("by hand, or by its lead: Started by whoever, linked", () => {
+void test("by hand, or by its lead: Started by whoever, linked", () => {
   assert.equal(
     startedText({ startedBy: "mona", cause: null }),
     "Started by mona",
@@ -23,7 +23,7 @@ test("by hand, or by its lead: Started by whoever, linked", () => {
   assert.equal(startedText({ startedBy: "", cause: null }), "Started");
 });
 
-test("by an assignment: who assigned it, and the issue by title where there's room", () => {
+void test("by an assignment: who assigned it, and the issue by title where there's room", () => {
   const cause = {
     kind: "assignment",
     repo: "githost/program",
@@ -58,7 +58,7 @@ test("by an assignment: who assigned it, and the issue by title where there's ro
   );
 });
 
-test("by a rule: its name, and the repository it's a rule in", () => {
+void test("by a rule: its name, and the repository it's a rule in", () => {
   const s = {
     startedBy: "mona",
     cause: { kind: "rule", repo: "githost/program", hook: "staleStatus" },

@@ -67,7 +67,7 @@ export function startedParts(
       { text: ", a rule in " },
       { text: c.repo, href: repoPath(c.repo) },
     ];
-  if (c !== null && c.kind === "assignment") {
+  if (c !== null) {
     const ref = `${c.repo}#${c.number}`;
     const label =
       opts.short !== true && c.title !== undefined && c.title !== ""

@@ -167,10 +167,8 @@ function usageOf(u: Session.Detail["usage"]): Usage | null {
 /** What started a session, in the pages' terms (lib/started.ts): a mod's hook is "a rule in" its repository. */
 export function startCauseOf(c: Session.Cause | null): StartCause | null {
   if (c === null) return null;
-  switch (c.kind) {
-    case "mod":
-      return { kind: "rule", repo: c.repo.name, hook: c.hook };
-  }
+  // Only a mod starts one by a cause today; an assignment adds its own branch.
+  return { kind: "rule", repo: c.repo.name, hook: c.hook };
 }
 
 /** A session as the pages show it, its people by login (`who`). */

@@ -236,14 +236,12 @@ function causeOut(c: Session.Cause | null): {
   rule: { repository: string; name: string } | null;
 } {
   if (c === null) return { event: null, triggering_actor: null, rule: null };
-  switch (c.kind) {
-    case "mod":
-      return {
-        event: c.event,
-        triggering_actor: c.by.login,
-        rule: { repository: c.repo.name, name: c.hook },
-      };
-  }
+  // Only a mod starts one by a cause today; an assignment adds its own branch.
+  return {
+    event: c.event,
+    triggering_actor: c.by.login,
+    rule: { repository: c.repo.name, name: c.hook },
+  };
 }
 
 function sessionOut(

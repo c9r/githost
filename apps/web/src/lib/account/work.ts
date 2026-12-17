@@ -49,7 +49,9 @@ const SAID_CHARS = 160;
 /** A comment's first paragraph as one line, cut at a word; undefined for none. */
 function saidOf(body: string | null): string | undefined {
   if (body === null) return undefined;
-  const first = (body.trim().split(/\n\s*\n/)[0] ?? "").replace(/\s+/g, " ").trim();
+  const first = (body.trim().split(/\n\s*\n/)[0] ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
   if (first === "") return undefined;
   if (first.length <= SAID_CHARS) return first;
   const cut = first.slice(0, SAID_CHARS);

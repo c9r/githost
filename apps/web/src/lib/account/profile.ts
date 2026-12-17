@@ -426,7 +426,7 @@ export interface AgentProfile {
   /** When its last token ended, if it's paused for that (on the overview, to who sees its tokens). */
   readonly pausedSince: number | null;
   /**
-   * The agents it made, for its Revoke confirm (asked for with `revoking`): the first few names and
+   * The agents it made, for its Revoke confirm (read on the overview): the first few names and
    * how many; null where its owner doesn't list them to the viewer, or nobody asked.
    */
   readonly made: {
@@ -703,10 +703,10 @@ async function readableOf(
  * Bounds, in subrequests: the directory 1; its Account, tree, sessions, budget, tokens, its
  * owner's runners and its repositories, together, 7, and on the overview what a stop put down 1;
  * with them its activity: on the newest page its home's and the merged reads' (whose tail the page
- * follows), 2, and, revoking, the agents it made 1; on an older page its home's 1, again from the
+ * follows), 2, and on the overview the agents it made 1; on an older page its home's 1, again from the
  * newest for a cursor it refuses 1, or the merged reads instead where the home refuses the viewer
  * 2; on the overview its stream 1; and what it may use, its keys and its owner's Claude login, 2
- * (agent-keys.ts). Then the names and the repositories 2, and, stopped and not revoking, the agents
+ * (agent-keys.ts). Then the names and the repositories 2, and, stopped, the agents
  * it started 1, then which repositories the viewer reads 1: 18 at most.
  */
 export async function agentProfile(
@@ -714,7 +714,6 @@ export async function agentProfile(
   login: string,
   tab: ProfileTab,
   at: string | null,
-  revoking = false,
 ): Promise<AgentProfile> {
   const agent = await agentNamed(s, login, "retired-too");
   const ref = { accountId: agent.id };

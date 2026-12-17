@@ -519,10 +519,22 @@ void describe("server rendering", () => {
     assert.match(page, /class="ah-line"[\s\S]*?started by/);
     // What it may use: a line in the header, then under More each key with Change (its own page),
     // and ada's Claude login with Revoke, which asks first.
-    assert.match(page, /class="ah-uses"[^>]*>Uses TILE_CDN_TOKEN in acceptance\/atlas, and holds your Claude login for Remote Control\./);
-    assert.match(page, /<a class="ah-key-act" href="\/acceptance\/atlas\/settings\/keys\/2" aria-label="Change TILE_CDN_TOKEN in acceptance\/atlas"[^>]*>Change<\/a>/);
-    assert.match(page, /given by you<span class="ah-key-when"[^>]*> · last used/);
-    assert.match(page, /href="\/agents\/ada\/builder-1\?confirm=release#release"[^>]*>Revoke</);
+    assert.match(
+      page,
+      /class="ah-uses"[^>]*>Uses TILE_CDN_TOKEN in acceptance\/atlas, and holds your Claude login for Remote Control\./,
+    );
+    assert.match(
+      page,
+      /<a class="ah-key-act" href="\/acceptance\/atlas\/settings\/keys\/2" aria-label="Change TILE_CDN_TOKEN in acceptance\/atlas"[^>]*>Change<\/a>/,
+    );
+    assert.match(
+      page,
+      /given by you<span class="ah-key-when"[^>]*> · last used/,
+    );
+    assert.match(
+      page,
+      /href="\/agents\/ada\/builder-1\?confirm=release#release"[^>]*>Revoke</,
+    );
     const release = await (
       await get("/agents/ada/builder-1?confirm=release")
     ).text();
@@ -531,7 +543,10 @@ void describe("server rendering", () => {
     // Its tokens and Revoke are under More, not a block on the overview; Revoke asks first.
     assert.doesNotMatch(page, /id="cred-h"/);
     assert.match(page, /href="\/settings\/tokens\?for=ada%2Fbuilder-1"/);
-    assert.match(page, /href="\/agents\/ada\/builder-1\?confirm=revoke#revoke"/);
+    assert.match(
+      page,
+      /href="\/agents\/ada\/builder-1\?confirm=revoke#revoke"/,
+    );
     assert.doesNotMatch(page, /name="action" value="(rotate|revoke)"/);
     // The confirm names the agents revoking it revokes too, and the way back.
     const confirm = await (
@@ -676,7 +691,10 @@ void describe("server rendering", () => {
     };
     // Stop (its session alone) is one press beside its session; Suspend… asks why first.
     const before = await page();
-    assert.match(before.html, /name="action" value="stop"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Stop its session</);
+    assert.match(
+      before.html,
+      /name="action" value="stop"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Stop its session</,
+    );
     assert.match(
       before.html,
       /href="\/agents\/ada\/builder-1\?confirm=suspend#suspend"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Suspend…</,
