@@ -482,9 +482,11 @@ async function reclaim(context: Repo.Context): Promise<void> {
   // A repack due goes between reclaim's jobs. They share one slot, and reclaim's message is
   // queued first after every job (afterJob), so a repository with reclaim to do never repacked:
   // githost/githost gained 2.4 packs a minute while rewrites took one pack each (2026-12-17). The
-  // mark stays; the repack's swap, or its finding nothing to merge, sends this again.
+  // mark stays; the repack's swap, or its finding nothing to merge, sends this again. Only while
+  // its message is queued: a mark whose message is gone would wait here for a repack that never runs.
   if (
     PacksSql.selectWork(sql, "repack") !== undefined &&
+    QueueSql.pending(sql, "packs/repack") &&
     PacksSql.selectLastEndedKind(sql) !== "repack"
   )
     return;

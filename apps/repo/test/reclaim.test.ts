@@ -230,10 +230,23 @@ describe("reclaim and repack", () => {
         at,
         at + 1,
       );
-    // The last job was a reclaim step, and a repack is due: reclaim waits its turn.
+    // A repack marked with no message behind it holds nothing up.
     await inRepo(9266, (c) => {
       ended(c.sql, "s-1", "scan", 1);
       PacksSql.markWork(c.sql, "repack", Date.now());
+    });
+    await step(9266);
+    expect(started.map((r) => r.job.kind)).toEqual(["scan"]);
+    started.length = 0;
+    // The last job was a reclaim step, and a repack is due and queued: reclaim waits its turn.
+    await inRepo(9266, (c) => {
+      c.sql.exec("DELETE FROM pack_jobs");
+      ended(c.sql, "s-1", "scan", 1);
+      QueueSql.enqueue(
+        c.sql,
+        { type: "packs/repack" },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
     });
     await step(9266);
     expect(started).toEqual([]);
