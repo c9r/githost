@@ -246,9 +246,18 @@ export function missingDefault(
   refs: readonly Ref[],
   capped: RefsCapped | undefined,
 ): string | undefined {
-  if (defaultBranch === null || defaultBranch === undefined || defaultBranch === "") return undefined;
+  if (
+    defaultBranch === null ||
+    defaultBranch === undefined ||
+    defaultBranch === ""
+  )
+    return undefined;
   const heads = refs.filter((r) => r.name.startsWith("refs/heads/"));
   if (heads.length === 0 || capped?.branches === true) return undefined;
-  const full = defaultBranch.startsWith("refs/") ? defaultBranch : `refs/heads/${defaultBranch}`;
-  return heads.some((r) => r.name === full) ? undefined : defaultBranch.replace(/^refs\/heads\//, "");
+  const full = defaultBranch.startsWith("refs/")
+    ? defaultBranch
+    : `refs/heads/${defaultBranch}`;
+  return heads.some((r) => r.name === full)
+    ? undefined
+    : defaultBranch.replace(/^refs\/heads\//, "");
 }

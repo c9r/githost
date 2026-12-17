@@ -19,12 +19,27 @@ export interface OnIt {
 }
 
 /** The issue by its number, its file's path, or both (a numbered issue file is named either way). */
-export type IssueNamed = { readonly number: number; readonly path?: string } | { readonly number?: undefined; readonly path: string };
+export type IssueNamed =
+  | { readonly number: number; readonly path?: string }
+  | { readonly number?: undefined; readonly path: string };
 
 /** The statuses that named the issue (1 call); none where they can't be read: the page stands without them. */
-export async function onIt(s: Services, repoId: number, issue: IssueNamed): Promise<OnIt[]> {
-  const of: Said.Of = issue.number !== undefined ? { kind: "issue", number: issue.number, ...(issue.path === undefined ? {} : { path: issue.path }) } : { kind: "issue", path: issue.path };
-  const list = await onRepo(s, "repo issue statuses", (a) => SaidClient.list(a, repoId, { of, before: null, limit: READ })).catch(() => null);
+export async function onIt(
+  s: Services,
+  repoId: number,
+  issue: IssueNamed,
+): Promise<OnIt[]> {
+  const of: Said.Of =
+    issue.number !== undefined
+      ? {
+          kind: "issue",
+          number: issue.number,
+          ...(issue.path === undefined ? {} : { path: issue.path }),
+        }
+      : { kind: "issue", path: issue.path };
+  const list = await onRepo(s, "repo issue statuses", (a) =>
+    SaidClient.list(a, repoId, { of, before: null, limit: READ }),
+  ).catch(() => null);
   const seen = new Set<number>();
   return (list?.statuses ?? [])
     .filter((x) => {
@@ -33,5 +48,10 @@ export async function onIt(s: Services, repoId: number, issue: IssueNamed): Prom
       return newest && x.removed === null && x.text !== "";
     })
     .slice(0, SHOWN)
-    .map((x) => ({ agentId: x.agentId, at: x.at, text: x.text, assuming: x.assuming }));
+    .map((x) => ({
+      agentId: x.agentId,
+      at: x.at,
+      text: x.text,
+      assuming: x.assuming,
+    }));
 }
