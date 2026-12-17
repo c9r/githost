@@ -3093,7 +3093,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:65",
       check:
         "GET /api/user/decisions shows a decision only if the caller can read its repository now (readableEach contents:read, narrowed by a fine-grained token's repositories and an agent's grant; auth/readable.ts:90-102); a repository lost or deleted shows nothing.",
-      system: "apps/web/src/lib/home/read.ts:163",
+      system: "apps/web/src/lib/home/read.ts:168",
       anchor:
         "const shownHeld = held.filter(({ entry }) => readable.has(entry.repoId));",
       status: "same",
@@ -6871,7 +6871,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:65",
       check:
         "GET /api/user/decisions decides readability when it reads: it lists only open decisions in repositories the caller can read now (readableEach contents:read; others are skipped at :88), and asks about at most MAX_DECISION_REPOS repositories.",
-      system: "apps/web/src/lib/home/read.ts:163",
+      system: "apps/web/src/lib/home/read.ts:168",
       anchor:
         "const shownHeld = held.filter(({ entry }) => readable.has(entry.repoId));",
       status: "same",
