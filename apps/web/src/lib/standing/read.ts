@@ -61,6 +61,8 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly putBy: { readonly at: number; readonly who: User | null } | null;
   /** Whether that was the viewer. */
   readonly putByViewer: boolean;
+  /** The viewer's own agents couldn't be read (githost#135). */
+  readonly agentsUnread: boolean;
   /** The count in words; null when there's nothing to count. */
   readonly words: string | null;
   /** Open cards nobody has given a place. */
@@ -266,6 +268,7 @@ export async function readStanding(
   }));
   return {
     ...standing,
+    agentsUnread: said.unread,
     caughtUpAt: Date.now(),
     // For "Since you were last caught up" (components/standing/SinceCaughtUp.astro, an island).
     closedRecent: closed

@@ -1,0 +1,36 @@
+---
+/**
+ * A section's read that failed, said in the section's own place (githost#135): one quiet line, the
+ * alert icon in attention, the sentence in ink, and a Reload link. Not the empty state's look: a
+ * Blankslate says "nothing here", which is the wrong thing to say when githost couldn't look
+ * (design-head). The section keeps its heading, so the reader sees which part failed. Use it only
+ * where the viewer is entitled to the read; a refusal of what isn't theirs is simply not shown.
+ *
+ * @example <CouldntRead what="your agents" />
+ */
+import Icon from "./Icon.astro";
+interface Props {
+  /** What couldn't be read, as the sentence names it: "your agents". */
+  what: string;
+  /** Where Reload goes; the page itself by default. */
+  href?: string;
+}
+const { what, href = Astro.url.pathname + Astro.url.search } = Astro.props;
+---
+<p class="couldnt" role="status"><Icon name="alert" /><span>Couldn't read {what} just now. <a href={href}>Reload</a></span></p>
+
+<style>
+  .couldnt {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-2) 0;
+    color: var(--fg-default);
+  }
+  .couldnt > :global(svg) {
+    flex: none;
+    color: var(--fg-attention);
+    align-self: center;
+  }
+</style>

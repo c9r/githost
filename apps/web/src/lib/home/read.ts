@@ -77,6 +77,8 @@ export interface Home {
   readonly asked: AskedDecisions;
   /** What the agents the viewer answers for said last, whoever spoke last first. */
   readonly agents: readonly AgentSaid[];
+  /** A read of the viewer's own agents failed: Home says so, never that they're silent (githost#135). */
+  readonly agentsUnread: boolean;
   /** The top of the order in the repositories the agents work in most (./order.ts). */
   readonly orders: readonly Order[];
   /** Names the agents' ids (and the rest Home read). */
@@ -138,7 +140,10 @@ export async function readHome(s: Services): Promise<Home> {
   // Which of the decisions' repositories the viewer reads now: the Inbox keeps a card after its
   // reader loses the repository (or it's deleted), and the card must not say what's asked there.
   const reading = readableRepos(s, askedIn);
-  const [said, heard] = await Promise.all([saying, hearing]);
+  const [{ agents: said, unread }, heard] = await Promise.all([
+    saying,
+    hearing,
+  ]);
   const [orders, who, repo, readable] = await Promise.all([
     readOrders(s, orderRepos(said)),
     people(s, [
@@ -182,6 +187,7 @@ export async function readHome(s: Services): Promise<Home> {
     ),
     events: eventRows(kept, who, repo),
     seen,
+    agentsUnread: unread,
     agents: withHeard(
       said,
       new Set(kept.flatMap((e) => (e.actorId === null ? [] : [e.actorId]))),
@@ -215,7 +221,11 @@ export async function readableRepos(
   );
 }
 
-/** Whether the viewer has a repository they can push to and an agent of their own: 2 calls. */
+/**
+ * Whether the viewer has a repository they can push to and an agent of their own: 2 calls. Null when
+ * either read fails, however: that only keeps the first-run steps off a Home that has its own
+ * sections to say what failed, so it isn't githost#135's empty-for-failed case (feeds).
+ */
 export async function firstRunOf(
   s: Services,
   me: { readonly name: string },

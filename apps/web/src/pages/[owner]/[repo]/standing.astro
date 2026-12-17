@@ -36,6 +36,7 @@ import { boardPath, issueFilePath } from "../../../lib/record";
 import { repoPage } from "../../../lib/repo/page";
 import type { User } from "../../../lib/collab";
 import { readStanding } from "../../../lib/standing/read";
+import CouldntRead from "../../../components/CouldntRead.astro";
 import { runOf } from "../../../lib/standing/run";
 import {
   awayGroups,
@@ -253,7 +254,8 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
       />
     )}
 
-    {nothing && (
+    {data.agentsUnread && <CouldntRead what="your agents" />}
+    {nothing && !data.agentsUnread && (
       <Blankslate icon="project" title="Nothing here yet">When there's a card on{" "}
         <a href={boardPath(name)}>the board</a>, or an agent says what it's on,
         it shows here.</Blankslate>

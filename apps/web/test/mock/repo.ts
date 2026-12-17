@@ -3991,9 +3991,24 @@ const COURIER = 2 ** 40 + 15;
 /** A Tenant's answers by its object's name: t1, the acceptance org; t101, ada's home. */
 const TENANTS: Record<
   string,
-  (method: string, url: URL, body: unknown) => Response | undefined
+  (
+    method: string,
+    url: URL,
+    body: unknown,
+    /** Whether the caller is builder-1 (its seal), not a person: a Tenant answers its owners only what's theirs. */
+    agent: boolean,
+  ) => Response | undefined
 > = {
-  t1: (method, url, body) => {
+  t1: (method, url, body, agent) => {
+    // The org's agents' newest words: scout has said nothing (Home reads them as its owner, ada).
+    // Every agent's is for the org's owners only, as status-ops readsAll: an agent is refused.
+    if (method === "GET" && url.pathname === "/statuses/latest" && !agent)
+      return json({
+        agents: [
+          { agentId: SCOUT, status: null, earlier: null, actedAt: null },
+        ],
+        next: null,
+      });
     // ada owns the org; grace and the agent scout are members; hopper's invitation is pending.
     const members = [
       { accountId: 101, role: "owner", state: "active" },
@@ -4443,7 +4458,7 @@ const TENANTS: Record<
       });
     return undefined;
   },
-  t101: (method, url) => {
+  t101: (method, url, _body, agent) => {
     // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago; of
     // them, her notes (which it writes) are hers, named, with more past the first.
     if (method === "GET" && url.pathname === "/feed/agents")
@@ -4464,6 +4479,27 @@ const TENANTS: Record<
     if (method === "GET" && url.pathname === "/views/sources")
       return json({
         sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],
+      });
+    // ada's agents' newest words (Home, Standing): builder-1 has said nothing yet. Asked by
+    // builder-1 for the agents it made, the Tenant is down (githost#135: Home says it couldn't read).
+    if (
+      method === "GET" &&
+      url.pathname === "/statuses/latest" &&
+      url.searchParams.get("creatorId") === String(BUILDER)
+    )
+      return json({ type: "unavailable", message: "Try again" }, 503);
+    // Every agent's words are ada's alone (status-ops readsAll): her agent asking is refused.
+    if (
+      method === "GET" &&
+      url.pathname === "/statuses/latest" &&
+      url.searchParams.get("creatorId") === null &&
+      !agent
+    )
+      return json({
+        agents: [
+          { agentId: BUILDER, status: null, earlier: null, actedAt: null },
+        ],
+        next: null,
       });
     // builder-1's repositories, at ada's (its home): her notes, which it writes, and atlas, where
     // the acceptance org granted it read (its role there as granted).
@@ -4755,7 +4791,9 @@ export class TenantDomain {
       request.method === "POST" || request.method === "PUT"
         ? await request.json().catch(() => null)
         : null;
-    const answer = TENANTS[this.name]?.(request.method, url, body);
+    const agent =
+      request.headers.get("authorization") === "Bearer v2.seal.builder-1";
+    const answer = TENANTS[this.name]?.(request.method, url, body, agent);
     return answer ?? json({ type: "not-found", message: "Not Found" }, 404);
   }
 }

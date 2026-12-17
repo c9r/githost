@@ -455,6 +455,25 @@ void describe("server rendering", () => {
     assert.doesNotMatch(html, /Ask to rebase|\d+ pushes?\b|\/sessions\//);
   });
 
+  void test("Home: a read of the viewer's own agents that fails says so in its place, never that they're silent or absent", async (t) => {
+    if (await skipPending(t, "/")) return;
+    // builder-1 reads the agents it made at ada's, its owner's, and the Tenant answers 503.
+    const res = await fetch(`${base}/`, {
+      headers: { cookie: `githost_session=${AGENT_SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    const agents = html.split('id="agents-h"')[1]?.split("</section>")[0] ?? "";
+    assert.match(
+      agents,
+      /Couldn't read (some of )?your agents just now\. <a href="\/"[^>]*>Reload</,
+    );
+    assert.doesNotMatch(
+      agents,
+      /No agents at work yet|Hasn't said what it's on/,
+    );
+  });
+
   void test("an agent's page reads auth, its home and the merged reads; it's revoked behind a confirmation, and its tokens are managed in Settings", async (t) => {
     if (await skipPending(t, "/agents/ada/builder-1")) return;
     const as = (session: string) => ({ cookie: `githost_session=${session}` });

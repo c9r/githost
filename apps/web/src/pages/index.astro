@@ -22,6 +22,7 @@ import type { AgentSaid } from "../lib/home/agents";
 import { onCard } from "../lib/home/order";
 import type { HomeRow } from "../lib/home/row";
 import { stuckGroups } from "../lib/home/stuck";
+import CouldntRead from "../components/CouldntRead.astro";
 import { accountPath, agentShown, issuePath, ownerObvious, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { issueFilePath } from "../lib/record";
 import { queueRef } from "../lib/feed";
@@ -298,7 +299,8 @@ const back = "/";
 
       <section aria-labelledby="agents-h" class="hm-sec">
         <div class="sec-head"><h2 id="agents-h">What your agents say</h2><a class="see-all" href="/agents">All agents</a></div>
-        {shown.length === 0 ? (
+        {home.agentsUnread && <CouldntRead what={shown.length === 0 ? "your agents" : "some of your agents"} />}
+        {shown.length === 0 ? (home.agentsUnread ? null :
           <Blankslate icon="pulse" title="No agents at work yet">When an agent says what it's on, or works in a repository you can see, it shows here. <a href="/settings/agents">Make an agent</a> and give it a token.</Blankslate>
         ) : (
           <ul class="sheet">

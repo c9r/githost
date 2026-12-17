@@ -21,9 +21,9 @@ void test("a person reads the orgs they own whole, first, and the agents they ma
       1,
     ),
     [
-      { tenantId: 7, creatorId: null },
-      { tenantId: 5, creatorId: 1 },
-      { tenantId: 9, creatorId: 1 },
+      { tenantId: 7, creatorId: null, entitled: true },
+      { tenantId: 5, creatorId: 1, entitled: true },
+      { tenantId: 9, creatorId: 1, entitled: false },
     ],
   );
 });

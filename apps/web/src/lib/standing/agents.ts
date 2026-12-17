@@ -6,6 +6,7 @@
 // Bounds, in subrequests: agentsNow 2, or 3 when the repository's owner isn't the viewer;
 // assumedBy 1, or 0 when the author isn't an agent.
 
+import { isAgentId } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as SaidClient from "@githost/repo/said-client";
 import * as Tenant from "@githost/repo/tenant";
@@ -20,6 +21,8 @@ export interface AgentsNow {
   readonly agents: readonly AgentNow[];
   /** There are agents past the page read. */
   readonly more: boolean;
+  /** The viewer's own agents couldn't be read: the page says so, never "nothing here" (githost#135). */
+  readonly unread: boolean;
 }
 
 /** The most agents, and the most of one agent's statuses, one page reads (repo's Status.MAX_PAGE). */
@@ -63,7 +66,7 @@ export async function agentsNow(
   repo: string,
 ): Promise<AgentsNow> {
   const { viewerId } = s;
-  if (viewerId === null) return { agents: [], more: false };
+  if (viewerId === null) return { agents: [], more: false, unread: false };
   const [said, ...pages] = await Promise.all([
     onRepo(s, "repo statuses", (a) =>
       SaidClient.list(a, repoId, {
@@ -81,6 +84,8 @@ export async function agentsNow(
         ),
       );
       return {
+        // A person's own Tenant is theirs to read; the repository owner's may legitimately refuse.
+        unread: page === null && tenantId === viewerId && !isAgentId(viewerId),
         agents: (page?.agents ?? []).map((x) => ({
           ...x,
           status: x.status?.removed == null ? x.status : null,
@@ -110,6 +115,7 @@ export async function agentsNow(
   return {
     agents: [...own, ...others],
     more: pages.some((p) => p.more) || (said?.next ?? null) !== null,
+    unread: pages.some((p) => p.unread),
   };
 }
 

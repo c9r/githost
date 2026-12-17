@@ -5,7 +5,7 @@
 import type * as Said from "@githost/repo/said";
 import { isAgentId } from "@githost/directory/read";
 import { statusesHere } from "../standing/said-here.ts";
-import type { AgentSaid } from "./agents.ts";
+import type { AgentSaid, Read } from "./agents.ts";
 
 /** The repositories Home reads statuses at, where its agents acted most. */
 export const HEARD_REPOS = 2;
@@ -17,15 +17,20 @@ export function orgReads(
     readonly role: string | null;
   }[],
   viewer: number,
-): { tenantId: number; creatorId: number | null }[] {
+): Read[] {
   const orgs = sources.filter((x) => x.sourceId !== viewer);
+  // An org whose role in it isn't known may have let them go: its refusal is "not yours".
   return [
     ...orgs
       .filter((x) => x.role === "owner")
-      .map((x) => ({ tenantId: x.sourceId, creatorId: null })),
+      .map((x) => ({ tenantId: x.sourceId, creatorId: null, entitled: true })),
     ...orgs
       .filter((x) => x.role !== "owner")
-      .map((x) => ({ tenantId: x.sourceId, creatorId: viewer })),
+      .map((x) => ({
+        tenantId: x.sourceId,
+        creatorId: viewer,
+        entitled: x.role !== null,
+      })),
   ];
 }
 
