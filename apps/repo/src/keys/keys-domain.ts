@@ -22,6 +22,10 @@ import { KEYS_ROUTES } from "./keys-routes.ts";
 import * as KeysSql from "./keys-sql.ts";
 import type * as Reach from "../tenant/reach/reach.ts";
 import { Shared } from "./shared.ts";
+import * as Codespaces from "../codespaces/codespaces.ts";
+import * as CodespacesHttp from "../codespaces/codespaces-http.ts";
+import { CODESPACES_ROUTES } from "../codespaces/codespaces-routes.ts";
+import * as CodespacesSql from "../codespaces/codespaces-sql.ts";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -76,6 +80,8 @@ class KeysDomain extends DurableObject<Env> {
       this.env.SERVICE_PUBLIC_KEYS,
     );
     const opened = await getAuthClaims(request, { keys, self: "repo" });
+    if (url.pathname.startsWith("/codespaces/"))
+      return await this.codespaces(request, url, opened);
     const matched = matchRoute(KEYS_ROUTES, request.method, url.pathname);
     requireAccepted(matched.route, opened);
     this.migrate();
@@ -97,6 +103,40 @@ class KeysDomain extends DurableObject<Env> {
       // What a write left to copy is sent from the alarm.
       await KeysAudit.ensureSending(this.ctx.storage);
     }
+  }
+
+  /**
+   * A level's codespace secrets (codespaces-http.ts): a repository's on Repo's claim, an account's on auth's
+   * for that account; a start's read on api's. Any other pairing is refused before anything is read.
+   */
+  private async codespaces(
+    request: Request,
+    url: URL,
+    opened: Awaited<ReturnType<typeof getAuthClaims>>,
+  ): Promise<Response> {
+    const scope = Codespaces.scopeOf(this.ctx.id.name ?? "");
+    if (scope === undefined)
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "Not Found",
+      });
+    const matched = matchRoute(CODESPACES_ROUTES, request.method, url.pathname);
+    requireAccepted(matched.route, opened);
+    CodespacesHttp.requireScope(scope, opened);
+    applyAspectMigrations(this.ctx.storage, CodespacesSql.migrations);
+    return await CodespacesHttp.answer(
+      {
+        env: this.env,
+        storage: this.ctx.storage,
+        sql: this.ctx.storage.sql,
+        scope,
+      },
+      request,
+      url,
+      matched,
+      opened,
+    );
   }
 
   /** DELETE /: 204 once the object is empty; 409 `audit-not-sent` until the copies of its log have arrived. */

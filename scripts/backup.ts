@@ -143,6 +143,8 @@ export interface Failure {
 export interface AgentGrant {
   login: string;
   grant: unknown;
+  /** The choice a person made of it, as exported (null or absent: none), put back with its grant. */
+  chosen?: unknown;
 }
 export interface AccountsRestored {
   made: string[];
@@ -1030,7 +1032,9 @@ async function* pages<T>(c: Client, path: string | null): AsyncGenerator<T[]> {
 // 2: an agent's creator (login) and grant (repositories by owner/name), so a restore rebuilds the
 // agent tree no wider than it was. 1 is still read, failing closed where it can't tell (restoreAccounts).
 // Since 2026-12-17 an agent's line also carries `chosen`, the ceiling a person chose for it, which a
-// restore gives back with its grant; a line without it had none to keep.
+// restore gives back with its grant (PUT /api/admin/accounts/:login/grant's `chosen`, the chooser's
+// login read there, one gone since given to the agent's owner or the restoring administrator); a line
+// without it had none to keep.
 const ACCOUNTS_FORMAT = 2;
 
 /**
@@ -1265,7 +1269,11 @@ export async function restoreAccounts(
             "format 1 can't say who made it: restored with no access (an org owner adopts it, or an administrator grants it)",
         });
       else if (r?.grant === "pending")
-        grants.push({ login: a.login, grant: a.grant });
+        grants.push({
+          login: a.login,
+          grant: a.grant,
+          chosen: a.chosen ?? null,
+        });
     });
   const agents = new Set(
     all.filter((a) => a.type === "Bot").map((a) => a.login.toLowerCase()),
@@ -1367,8 +1375,8 @@ export async function restoreAccounts(
 }
 
 /**
- * Give restored agents their grants back, once their repositories are restored (the names must
- * resolve here). One that doesn't stays with no access and is listed. A repository just restored
+ * Give restored agents their grants back, with any choice a person made of them (#105), once their
+ * repositories are restored (the names must resolve here). One that doesn't stays with no access and is listed. A repository just restored
  * reaches the read copy a moment later: a missing one is asked again for up to 30 s.
  */
 export async function regrantAgents(
@@ -1381,7 +1389,10 @@ export async function regrantAgents(
       const r = await c.req(
         "PUT",
         `/api/admin/accounts/${encodeURIComponent(g.login)}/grant`,
-        { body: { grant: g.grant }, ok: [200, 422, 404] },
+        {
+          body: { grant: g.grant, chosen: g.chosen ?? null },
+          ok: [200, 422, 404],
+        },
       );
       const text = await r.text();
       if (r.status === 200) break;

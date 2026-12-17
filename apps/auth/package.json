@@ -11,6 +11,7 @@
     "./agents": "./src/agents/agents.ts",
     "./claude": "./src/claude/claude.ts",
     "./claude-client": "./src/claude/claude-client.ts",
+    "./codespaces-client": "./src/codespaces/codespaces-client.ts",
     "./runner": "./src/runner/runner.ts",
     "./session": "./src/session/session.ts",
     "./ending": "./src/session/ending.ts",

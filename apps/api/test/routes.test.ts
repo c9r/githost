@@ -949,6 +949,31 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/actions/secrets/TOKEN",
     undefined,
   ],
+  ["GET", R_ + "/codespaces/secrets", PIN_ + "/codespaces/secrets", undefined],
+  [
+    "GET",
+    R_ + "/codespaces/secrets/public-key",
+    PIN_ + "/codespaces/secrets/public-key",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    { value: "v" },
+  ],
+  [
+    "DELETE",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    undefined,
+  ],
   ["GET", R_ + "/actions/variables", PIN_ + "/actions/variables", undefined],
   [
     "POST",
@@ -2634,7 +2659,7 @@ const CASES: readonly Case[] = [
   {
     method: "PUT",
     route: "/api/admin/accounts/:login/grant",
-    name: "a site administrator's grant naming a repository",
+    name: "a site administrator's grant naming a repository, with a choice whose chooser's chain is read",
     exact: false,
     async run() {
       const w = fakeWorld();
@@ -2648,6 +2673,11 @@ const CASES: readonly Case[] = [
           auth: "Bearer " + w.accounts.admin.token,
           body: {
             grant: { permissions: {}, repositories: ["acceptance/pin"] },
+            chosen: {
+              by: "mona",
+              at: "2026-12-01T00:00:00.000Z",
+              grant: { permissions: {}, repositories: ["acceptance/pin"] },
+            },
           },
         },
       );
@@ -3325,6 +3355,83 @@ const CASES: readonly Case[] = [
                 suffix
                   .replace("/:runner_id", "")
                   .replace(":login", "mona/scout")),
+          {
+            auth: "Bearer " + w.accounts.person.token,
+            ...(body === undefined ? {} : { body }),
+          },
+        );
+        return w;
+      },
+    })),
+  ),
+  // Codespaces secrets at a person's and an organization's level (codespaces-secrets-ops.ts).
+  ...(
+    [
+      ["GET", "", undefined],
+      ["GET", "/public-key", undefined],
+      ["GET", "/:secret_name", undefined],
+      ["PUT", "/:secret_name", { value: "v", selected_repository_ids: [1] }],
+      ["DELETE", "/:secret_name", undefined],
+      ["GET", "/:secret_name/repositories", undefined],
+      ["PUT", "/:secret_name/repositories", { selected_repository_ids: [1] }],
+      ["PUT", "/:secret_name/repositories/:repository_id", undefined],
+      ["DELETE", "/:secret_name/repositories/:repository_id", undefined],
+    ] satisfies readonly (readonly [string, string, object | undefined])[]
+  ).flatMap(([method, suffix, body]) =>
+    (
+      [
+        ["/api/v3/user/codespaces/secrets", "/api/v3/user/codespaces/secrets"],
+        [
+          "/api/v3/orgs/:org/codespaces/secrets",
+          "/api/v3/orgs/acceptance/codespaces/secrets",
+        ],
+      ] as const
+    ).map(([route, path]): Case => ({
+      method,
+      route: route + suffix,
+      name: "a codespace secret's call",
+      exact: false,
+      async run() {
+        const secret = {
+          name: "TOKEN",
+          createdAt: 0,
+          updatedAt: 0,
+          updatedBy: 101,
+          version: 1,
+          visibility: "all",
+          place: null,
+        };
+        const w = fakeWorld({
+          account: (s) =>
+            s.path === "/codespaces/claim"
+              ? { status: 200, body: { token: "claim", by: 101 } }
+              : undefined,
+          keys: (s) =>
+            s.method === "DELETE" ||
+            (s.path.endsWith("/repositories") && s.method === "PUT") ||
+            /\/repositories\/\d+$/.test(s.path)
+              ? { status: 204, body: null }
+              : s.path.endsWith("/public-key")
+                ? { status: 200, body: { keyId: "1", key: "k" } }
+                : s.path.endsWith("/repositories")
+                  ? { status: 200, body: { totalCount: 1, repoIds: [1] } }
+                  : s.method === "PUT"
+                    ? { status: 201, body: { created: true, secret } }
+                    : s.path.endsWith("/secrets") ||
+                        s.path.includes("/secrets?")
+                      ? {
+                          status: 200,
+                          body: { totalCount: 1, secrets: [secret] },
+                        }
+                      : { status: 200, body: secret },
+        });
+        await call(
+          w,
+          method,
+          path +
+            suffix
+              .replace(":secret_name", "TOKEN")
+              .replace(":repository_id", "1"),
           {
             auth: "Bearer " + w.accounts.person.token,
             ...(body === undefined ? {} : { body }),
@@ -4672,7 +4779,7 @@ describe("each route's subrequest bound", () => {
       "PUT /api/repos/:repo/teams/:slug": 3 + RepoTeamGrant.ROUTE_CALLS,
       "POST /api/admin/accounts/:login/identities": 4,
       "DELETE /api/principals/:name/token": 6,
-      "PUT /api/admin/accounts/:login/grant": 7,
+      "PUT /api/admin/accounts/:login/grant": 8,
       "POST /api/orgs": 7,
       "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
