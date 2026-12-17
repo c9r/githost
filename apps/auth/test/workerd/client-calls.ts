@@ -265,6 +265,14 @@ const CALLS = {
       f.body.repository,
     );
   },
+  "POST /credential/leaked": (
+    f: Fixture<Credential.LeakedBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.postLeaked(access, ref, f.body);
+  },
   "POST /tokens/made-by": (
     f: Fixture<{ readonly memberId: number }, unknown>,
     sent: Sent[],
@@ -897,6 +905,13 @@ const CALLS = {
   ) => {
     const access = service(f, sent);
     return ServiceClient.chargeSeal(access, f.body);
+  },
+  "POST /service/credential/leaked": (
+    f: Fixture<Credential.LeakedBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.endLeaked(access, f.body);
   },
   "POST /service/credentials/verify": (
     f: Fixture<Credential.ServiceVerifyBody, unknown>,

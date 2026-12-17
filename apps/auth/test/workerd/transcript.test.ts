@@ -701,7 +701,11 @@ describe("each route's calls, within its row", () => {
     for (const [key, bearer, run, expected] of runs) {
       const calls = await counted(bearer, run);
       expect(calls, key).toEqual(expected);
-      expect(calls.length, key).toBe(ceiling(key));
+      // An append's ceiling counts the ends of credentials found in it (transcript-leaks.ts), which
+      // this one holds none of.
+      if (key === "POST /transcripts/:session")
+        expect(calls.length, key).toBeLessThanOrEqual(ceiling(key));
+      else expect(calls.length, key).toBe(ceiling(key));
     }
   });
 });
