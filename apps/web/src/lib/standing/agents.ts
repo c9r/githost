@@ -2,7 +2,7 @@
 // belongs to), as this viewer may read it.
 
 import { HttpError } from "@githost/lib/http-error";
-import * as Tenant from "@githost/repo/tenant";
+import type * as Tenant from "@githost/repo/tenant";
 import type { Services } from "../services/request";
 
 /** A read of `tenantId`'s statuses with the viewer's seal; null where they aren't the viewer's to read. */
