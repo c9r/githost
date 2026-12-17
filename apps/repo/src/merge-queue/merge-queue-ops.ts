@@ -280,6 +280,7 @@ function said(
 interface Enterer {
   readonly acting: Issues.Acting;
   readonly bypass: boolean;
+  readonly version: number | null;
 }
 
 /**
@@ -369,7 +370,8 @@ function enqueue(
       seq,
       head: pull.headOid,
       enqueuer: by.acting.actor,
-      act: by.acting.act,
+      // Its seal's version: the landing, acting as the enqueuer, refuses it once that's stale.
+      // Its seal's chain: an organization's agent holds a role here only through it.
       jump,
       at: now,
     });
@@ -462,9 +464,7 @@ function invalidateFrom(
   for (const d of dropped) {
     const by = entries.find((e) => e.groupRef === d.ref)?.by;
     if (by !== undefined)
-      path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by, {
-        kind: "readable",
-      });
+      path.writeRefs(access, [{ ref: d.ref, old: d.oid, new: null }], by);
     CiDispatchOps.groupGone(access, d.ref, now);
   }
 }
@@ -662,7 +662,7 @@ function built(
       path.writeRefs(
         access,
         [{ ref: groupRef, old: null, new: answer.oid }],
-        e.enqueuer,
+        { ...e.by, login: answer.login ?? e.by.login },
       );
       MergeQueueSql.markBuilt(
         sql,
@@ -921,38 +921,25 @@ function landAsk(
   ref: MergeQueue.StepRef,
 ): Path.LandAsk | null {
   const { sql } = access.context;
-  const first = MergeQueueSql.selectEntry(sql, ref.number);
-  if (first?.gen !== ref.gen || first.state !== "locked") return [];
-  const q = queueOf(sql, first.base);
-  if (q === null) return [];
-  const asks: Path.LandAsk[] = [];
-  for (const e of MergeQueueSql.selectBase(sql, first.base)) {
-    if (
-      asks.length >= MAX_LAND_TOGETHER ||
-      e.state !== "locked" ||
-      e.groupBase === null ||
-      e.groupHead === null
-    )
-      break;
-    const ahead = asks.at(-1);
-    if (
-      ahead === undefined
-        ? e.number !== first.number
-        : e.groupBase !== ahead.groupHead
-    )
-      break;
-    asks.push({
-      number: e.number,
-      base: e.base,
-      head: e.head,
-      groupBase: e.groupBase,
-      groupHead: e.groupHead,
-      method: METHODS[q.config.method],
-      enqueuer: e.enqueuer,
-      by: e.by,
-    });
-  }
-  return asks;
+  const e = MergeQueueSql.selectEntry(sql, ref.number);
+  if (
+    e?.gen !== ref.gen ||
+    e.state !== "locked" ||
+    e.groupBase === null ||
+    e.groupHead === null
+  )
+    return null;
+  const q = queueOf(sql, e.base);
+  if (q === null) return null;
+  return {
+    number: e.number,
+    base: e.base,
+    head: e.head,
+    groupBase: e.groupBase,
+    groupHead: e.groupHead,
+    method: METHODS[q.config.method],
+    enqueuer: e.enqueuer,
+  };
 }
 
 /** The gate's reason while code owners for the head and tip aren't known yet (merge-gate.ts). */
@@ -1048,6 +1035,7 @@ function land(
         [{ ref: e.groupRef, old: ask.groupHead, new: null }],
         e.enqueuer,
         { kind: "readable" },
+        null,
       );
       CiDispatchOps.groupGone(access, e.groupRef, now);
     }
