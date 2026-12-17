@@ -54,11 +54,16 @@ import Layout from "../../layouts/Layout.astro";
 import type { Commit, DiffFile, GitEvent, LogEntry, RepoDetail } from "../../lib/api";
 import { commitPath, repoPath } from "../../lib/format";
 import { builder, events, merges, peopleGroups, pull, reactions, reader, rhea, sam, writer } from "../../lib/ui-samples";
+import { roadmapSample } from "../../lib/ui-samples-roadmap";
+import RoadmapLayout from "../../components/projects/RoadmapLayout.astro";
 
 // The specimens' "now" is fixed, the UI gate's own story time (tests/ui SEED_NOW), not the clock: this
 // page renders in the web worker, which the gateway's dev clock doesn't reach, so Date.now() moved its
 // day groups and an invitation's expiry with the hour of the run.
 const now = Date.parse("2026-12-01T12:00:00.000Z");
+// A Project's roadmap around that day: grouped by Squad, with a milestone, iterations and item dates as markers.
+const roadmap = roadmapSample(new Date(now).toISOString().slice(0, 10));
+const roadmapHref = (c: { zoom?: string; at?: string | undefined }) => `#roadmap-${c.zoom ?? c.at ?? "today"}`;
 // A highlighted diff, as compare renders files[] with hl=1: tokens are data, rendered as text.
 const diffSample: DiffFile[] = [{
   path: "src/geocode.ts", oldPath: null, status: "modified", additions: 2, deletions: 1, binary: false,
@@ -445,6 +450,9 @@ const iconNames = Object.keys(ICONS) as IconName[];
         </DataTable>
         <LogTable repo={repo} entries={log} caption="LogTable: created, updated and deleted refs; push, pull request and merge" />
         <CommitTable repo={repo} commits={commits} caption="CommitTable: same pusher and author, a claimed author, and a commit within a push" />
+      </Specimen>
+      <Specimen title="RoadmapLayout" note="a Project view's roadmap: rows in the view's groups, bars from its start to its target field (dates or iterations), one date as a day, undated rows set dates on their track; Date fields, Markers, Zoom, Today; milestone, iteration and date markers; an agenda below 720px" wide scope="rm">
+        <RoadmapLayout read={roadmap.read} settings={roadmap.settings} at={undefined} today={new Date(now).toISOString().slice(0, 10)} href={roadmapHref} more={(g, a) => `#roadmap-${g}-${a}`} can={{ write: true, admin: false }} action="#" />
       </Specimen>
       <Specimen title="Facts and inline values" note="dl.facts; Time (absolute in its title), Oid, Ref (middle-shortened), the kind, a diff stat">
         <dl class="facts">
