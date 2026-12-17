@@ -75,6 +75,21 @@ export async function consumedQueues(
   return queues;
 }
 
+/** Whether the token may list the account's queues itself, so that gap is closed. */
+export async function tokenListsQueues(
+  accountId: string,
+  get: (path: string) => Promise<Response> = (path) =>
+    fetch(`${CLOUDFLARE_API}${path}`, {
+      headers: {
+        authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN ?? ""}`,
+      },
+    }),
+): Promise<boolean> {
+  const r = await get(`/accounts/${accountId}/queues?per_page=1`);
+  await r.body?.cancel();
+  return r.ok;
+}
+
 /**
  * The list's answer for `search` from `queues`, in the API's envelope: `name` (cf deploy asks for all
  * a Worker consumes at once, `name=a&name=b`) and `page`.
@@ -147,7 +162,8 @@ export async function startApiGaps({
   zone,
 }: {
   accountId: string;
-  queues: Map<string, QueueEntry>;
+  /** Left out once the token can list queues itself: then its own answers pass through. */
+  queues?: Map<string, QueueEntry> | undefined;
   zone?: ZoneRef | undefined;
 }): Promise<{
   base: string;
@@ -175,7 +191,11 @@ export async function startApiGaps({
   const server = createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? "/", "http://loopback");
-      if (req.method === "GET" && url.pathname === listPath) {
+      if (
+        req.method === "GET" &&
+        url.pathname === listPath &&
+        queues !== undefined
+      ) {
         json(res, queueListAnswer(queues, url.searchParams));
         return;
       }

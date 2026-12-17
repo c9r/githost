@@ -735,10 +735,16 @@ table.code tr.note td {
   max-width: 100%;
 }
 /* An inline formula wider than the line scrolls inside itself, as a code block does, rather than
-   pushing the page sideways on a phone (#68: a 459px span panned a 390px page by 130px). */
-.markdown math:not([display="block"]) {
+   pushing the page sideways on a phone (#68: a 459px span panned a 390px page by 130px). WebKit
+   lays inline math out as display: inline, where max-width and overflow don't apply, so the
+   renderer wraps it in span.math-inline and the wrapper scrolls (design-head measured both
+   engines: contained, the formula about 1px off the text's baseline). */
+.markdown .math-inline {
+  display: inline-block;
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
 }
 .markdown code.math-error { color: var(--fg-danger); }
 

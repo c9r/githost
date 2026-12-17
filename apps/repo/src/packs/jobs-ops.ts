@@ -187,7 +187,11 @@ async function repack(context: Repo.Context): Promise<void> {
     // repository's pushes pile up while a rewrite of a large pack kept missing its deadline, and
     // every clone then went to the engine (githost/program, 2026-12-16: 61 packs).
     const plan = planned(sql, own);
-    if (plan === null) return undefined;
+    // Nothing to merge: a reclaim step that let this go first (ReclaimOps.reclaim) goes now.
+    if (plan === null) {
+      ReclaimOps.afterJob(sql, now);
+      return undefined;
+    }
     const merge = plan.flatMap((i) => {
       const p = own[i];
       return p === undefined ? [] : [p.key];
