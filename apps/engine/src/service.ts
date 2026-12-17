@@ -4,7 +4,7 @@
 // (streamPacks) and internal.ts (delete, list), minus the side-band framing, which git does now.
 // An engine-built fetch pack never passes here: the engine streams it as it writes it.
 //
-// Calls, each fixed: concat ≤ MAX_CONCAT R2 gets; delete 1; list 1; put 1.
+// Calls, each fixed: concat ≤ MAX_CONCAT R2 gets; delete 1; list 1; put ≤ 2 (the pack, and its index when it has one).
 
 import type { R2Bucket } from "@cloudflare/workers-types";
 import type { IssuerKeys } from "@githost/lib/claims";
