@@ -2163,6 +2163,7 @@ function withhold(
         state: null,
         draft: null,
         mergedAt: null,
+        closedAt: null,
         sentence: null,
       },
     };

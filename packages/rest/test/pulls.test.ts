@@ -211,6 +211,14 @@ void describe("pulls: list, read, edit, merge", () => {
     // Who it waits on is named, never "ghost".
     assert.deepEqual(p.waiting_on, { kind: "merger", logins: ["hubber"] });
     within(counts, BOUNDS.getPull, 5);
+    const rendered = await getPull(deps, "mona", "kiosk", 5, true);
+    assert.equal(
+      rendered.body_html,
+      rendered.body === null || rendered.body === ""
+        ? ""
+        : `<p>${rendered.body}</p>`,
+    );
+    assert.equal("body_html" in p, false);
     const e = await editPull(deps, "mona", "kiosk", 5, { body: "Shorter." });
     assert.equal(e.body, "Shorter.");
     await editPull(deps, "mona", "kiosk", 5, { base: "next" });

@@ -183,6 +183,7 @@ async function raised(
           engine,
           directory: {
             ...context.ports.directory,
+            placeholders: () => Promise.resolve(new Map()),
             codeOwners: async (_o, logins) => ({
               owner: null,
               ids: new Map(
