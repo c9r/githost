@@ -135,9 +135,9 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/releases/tag/v0.1", "First cut"],
   ["/acceptance/atlas/actions", "All workflows"],
   ["/acceptance/atlas/actions?workflow=1&status=failure", "CI"],
-  ["/acceptance/atlas/actions/runs/11", "CI #4"],
-  ["/acceptance/atlas/actions/runs/12", "CI #5"],
-  ["/acceptance/atlas/actions/runs/13", "CI #6"],
+  ["/acceptance/atlas/actions/runs/11", "Parse quoted fields"],
+  ["/acceptance/atlas/actions/runs/12", "Read headers"],
+  ["/acceptance/atlas/actions/runs/13", "Fix the docs link"],
   ["/acceptance/atlas/actions/jobs/22", "test"],
   ["/settings/runners", "Where agents run"],
   ["/settings/runners/r1", "laptop"],
@@ -2741,7 +2741,8 @@ void describe("server rendering", () => {
     // An agent with whom it acts for after it reads by its own name (design-head); alone, as an
     // assignee, by its full one.
     assert.match(page, />builder-1<\/a>/);
-    assert.match(page, /Assigned to builder-1 for ada\./);
+    // Whom it's assigned to is the sidebar's: the head no longer says it again under "Next".
+    assert.doesNotMatch(page, /Assigned to builder-1 for ada\./);
     // Participants names the agent alone: whom it acts for is ada, the reader, so it goes unsaid
     // (lib/format.ts ownerObvious).
     assert.doesNotMatch(

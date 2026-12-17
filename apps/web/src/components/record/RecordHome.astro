@@ -153,7 +153,10 @@ const crumbs = path
     <div class="stack-lg main">
       <slot name="before" />
       {assigned.length > 0 && <Assigned repo={name} issues={assigned} project={path} id="assigned-h" />}
-      {config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
+      {/* The root leaves out what isn't written (no status, no projects, no notes): the repository's
+          Overview leads with what is there, its README when nothing else is, never an empty box.
+          A project page keeps its Status, since a project is a folder that holds one or will. */}
+      {!path && !record.status ? null : config.status.length > 0 ? (<section class="stack" aria-labelledby="stands-h">
         <div class="section-head">
           <h2 id="stands-h">Status</h2>
           {!path && <WatchButton repo={name} glob={watchGlob} base={ref} watching={watching} what="everything in this repository" />}
@@ -192,23 +195,19 @@ const crumbs = path
       )}
 
       {/* The root's projects are its side column (a line each, the Projects tab has them whole); a project's sub-projects are here. */}
-      {(path ? projects.length > 0 : projects.length === 0) && (<section class="stack" aria-labelledby="projects-h">
-        <div class="section-head"><h2 id="projects-h">{path ? "Sub-projects" : "Projects"}</h2></div>
-        <p class="muted small lede">{path ? "The projects inside this one, most recently active first." : "Every folder with a status or plan, most recently active first."}</p>
-        {projects.length === 0 ? (
-          <Blankslate icon="file-directory-fill" title="No projects yet" level={3}>A folder with a {config.status[0] ?? "STATUS.md"} or {config.plan[0] ?? "PLAN.md"} appears here as a project, with who's working in it.</Blankslate>
-        ) : (<>
-          <ul class="box box-rows projects" aria-labelledby="projects-h">
-            {projects.slice(0, 8).map((p) => <ProjectRow repo={name} base={ref} project={p} />)}
-          </ul>
-          {moreProjects > 0 && (
-            <details class="more">
-              <summary class="small">{moreProjects} more {moreProjects === 1 ? "project" : "projects"}</summary>
-              <ul class="box box-rows projects more-body">{projects.slice(8).map((p) => <ProjectRow repo={name} base={ref} project={p} />)}</ul>
-            </details>
-          )}
-          {unlisted > 0 && <p class="small muted">and {unlisted} more not listed here</p>}
-        </>)}
+      {path !== "" && projects.length > 0 && (<section class="stack" aria-labelledby="projects-h">
+        <div class="section-head"><h2 id="projects-h">Sub-projects</h2></div>
+        <p class="muted small lede">The projects inside this one, most recently active first.</p>
+        <ul class="box box-rows projects" aria-labelledby="projects-h">
+          {projects.slice(0, 8).map((p) => <ProjectRow repo={name} base={ref} project={p} />)}
+        </ul>
+        {moreProjects > 0 && (
+          <details class="more">
+            <summary class="small">{moreProjects} more {moreProjects === 1 ? "project" : "projects"}</summary>
+            <ul class="box box-rows projects more-body">{projects.slice(8).map((p) => <ProjectRow repo={name} base={ref} project={p} />)}</ul>
+          </details>
+        )}
+        {unlisted > 0 && <p class="small muted">and {unlisted} more not listed here</p>}
       </section>)}
 
       {record.activity.length > 0 && (
@@ -228,14 +227,10 @@ const crumbs = path
         </section>
       )}
 
-      {/* A project page leaves the section out when it has no notes; the root says how they come. */}
-      {(notes.length > 0 || !path) && <section class="stack" aria-labelledby="notes-h">
+      {notes.length > 0 && <section class="stack" aria-labelledby="notes-h">
         <h2 id="notes-h">Recent notes</h2>
         <p class="muted small lede">Notes changed lately, newest first.</p>
-        {notes.length === 0 ? (
-          <Blankslate icon="file" title="No recent notes" level={3}>Markdown files changed on the default branch appear here.</Blankslate>
-        ) : (
-          <ul class="box box-rows notes" aria-labelledby="notes-h">
+        <ul class="box box-rows notes" aria-labelledby="notes-h">
             {notes.map((n) => (
               <li class="box-row note">
                 <Icon name="file" class="muted" />
@@ -245,8 +240,7 @@ const crumbs = path
                 </div>
               </li>
             ))}
-          </ul>
-        )}
+        </ul>
         {record.notes.length > notes.length && <p class="small muted">The newest {notes.length} of {record.notes.length} changed lately. <a href={commitsPath(name, { ref })}>Every change, in History</a></p>}
       </section>}
       <slot name="after" />
