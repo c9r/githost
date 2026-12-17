@@ -151,6 +151,18 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
   if (i === null || !mayRead(i.repoId)) return null;
   const where = i.repoId === found.repoId ? name : i.repo;
   const done = closedCard(i);
+  // A status that names "owner/repo:359" means issue #359, written as a path; shown bare it read as
+  // a stray number (design-head, live).
+  const number = "path" in i && /^\d+$/.test(i.path) ? Number(i.path) : null;
+  if (number !== null) {
+    const titled = where === name ? issueTitle(number) : undefined;
+    return {
+      href: issuePath(where, number),
+      text: titled === undefined ? `#${number}` : `#${number} ${titled}`,
+      where: where === name ? null : where,
+      closed: done !== undefined,
+    };
+  }
   return "path" in i
     ? {
         href: issueFilePath(where, i.path),
