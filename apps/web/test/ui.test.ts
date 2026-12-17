@@ -3508,8 +3508,9 @@ void describe("server rendering", () => {
     // A member reads the base role, and the Tenant's count of every repository.
     assert.match(page, /base role<\/dt>\s*<dd[^>]*>Read</);
     assert.match(page, /Repositories[\s\S]{0,200}?>2</);
-    // identify, the unread count, the org (3, and a member's base role), its repositories.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "7");
+    // identify, the unread count, the org (3, and a member's base role), its repositories, and to a
+    // member its team: members and their names (2), agents (1).
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "10");
     // An edited cursor is the first page, not an error.
     const edited = await fetch(`${base}/acceptance?cursor=nope`, {
       headers: { cookie: `githost_session=${SESSION}` },
@@ -4837,8 +4838,9 @@ void describe("server rendering", () => {
     assert.match(page, /<h2 class="it-h"[^>]*>Issue types<\/h2>/);
     assert.match(page, /Task[\s\S]*A specific piece of work/);
     assert.match(page, /Bug<\/span>\s*<span[^>]*>Disabled<\/span>/);
-    assert.match(page, /aria-label="Enable Bug"/);
-    assert.match(page, /Create type/);
+    // Each row's buttons name their type to a screen reader.
+    assert.match(page, />Enable<span class="sr-only"> Bug<\/span>/);
+    assert.match(page, /Add type/);
     assert.match(
       await get("/orgs/acceptance/settings"),
       /href="\/orgs\/acceptance\/settings\/issue-types"/,
