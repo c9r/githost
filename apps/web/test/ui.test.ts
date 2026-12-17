@@ -4472,7 +4472,9 @@ void describe("server rendering", () => {
     // Since when "landed" reads, as links.
     assert.match(mine, /href="\/agents\?since=week"/);
     // A first visit reads the last day, and so does a reload of it: there was no visit before.
-    const seen = /agents_seen=([^;]+)/.exec(res.headers.get("set-cookie") ?? "")?.[1];
+    const seen = /agents_seen=([^;]+)/.exec(
+      res.headers.get("set-cookie") ?? "",
+    )?.[1];
     assert.ok(seen !== undefined, "no agents_seen cookie");
     assert.match(mine, /Today: \d+ landed/);
     const again = await fetch(`${base}/agents`, {

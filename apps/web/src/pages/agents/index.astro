@@ -191,11 +191,13 @@ const noTeam = team.agents.length === 0 && !team.refused;
   .tm-main { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
   .tm-side { min-width: 0; }
   .tm-sec { border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); overflow: hidden; }
-  .tm-needs { border-left: 3px solid var(--fg-attention); }
-  .tm-wrong { border-left: 3px solid var(--fg-danger); }
   .tm-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--card-pad); border-bottom: 1px solid var(--border-muted); }
-  .tm-head h2 { margin: 0; font-size: var(--text-lg); display: flex; align-items: center; gap: var(--space-2); }
-  .tm-n { display: inline-block; min-width: 1.5rem; padding: 0 var(--space-2); border-radius: 999px; background: var(--bg-neutral-muted); font-size: var(--text-sm); font-weight: var(--fw-medium); text-align: center; line-height: 1.5rem; }
+  .tm-head h2 { margin: 0; font-size: var(--text-lg); display: flex; align-items: baseline; gap: var(--space-2); }
+  .tm-n { display: inline-block; min-width: 1.5rem; padding: 0 var(--space-2); border-radius: var(--radius-full); background: var(--bg-neutral); font-size: var(--text-sm); font-weight: var(--fw-medium); text-align: center; line-height: 1.5rem; }
+  /* A section that needs you says so in its head: its count in the section's color, while it has any
+     (the list shows only then). The sheet keeps one even border all round. */
+  .tm-needs:has(.tm-list) .tm-n { background: var(--bg-attention-subtle); color: var(--fg-attention); }
+  .tm-wrong:has(.tm-list) .tm-n { background: var(--bg-danger-subtle); color: var(--fg-danger); }
   .tm-headlink { font-size: var(--text-sm); line-height: 24px; }
   .tm-empty, .tm-foot { margin: 0; padding: var(--space-3) var(--card-pad); font-size: var(--text-sm); color: var(--fg-muted); }
   .tm-foot { border-top: 1px solid var(--border-muted); }
@@ -204,9 +206,9 @@ const noTeam = team.agents.length === 0 && !team.refused;
   .tm-item + .tm-item { border-top: 1px solid var(--border-muted); }
   .tm-item p { margin: 0; }
   .tm-ico { display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; border-radius: var(--radius-control); background: var(--bg-subtle); color: var(--fg-muted); }
-  .tm-ico-review, .tm-ico-merge, .tm-ico-decision, .tm-ico-mention { color: var(--fg-attention); background: var(--bg-attention-muted); }
-  .tm-ico-wrong { color: var(--fg-danger); background: var(--bg-danger-muted); }
-  .tm-ico-landed { color: var(--fg-done); background: var(--bg-done-muted); }
+  .tm-ico-review, .tm-ico-merge, .tm-ico-decision, .tm-ico-mention { color: var(--fg-attention); background: var(--bg-attention-subtle); }
+  .tm-ico-wrong { color: var(--fg-danger); background: var(--bg-danger-subtle); }
+  .tm-ico-landed { color: var(--fg-done); background: var(--bg-done-subtle); }
   .tm-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
   .tm-what { font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
   .tm-agent { font-weight: var(--fw-semibold); }

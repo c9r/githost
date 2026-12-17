@@ -111,6 +111,46 @@ function groupOf(dir: string, name: string): string | undefined {
   }
 }
 
+/** The agent a turn's file names: turn.ts's `<when>Z-<agent>-<pid>`, or this module's `<when>Z-<agent>.<what>-<pid>`. */
+export function agentOf(name: string): string | undefined {
+  return /^[01r]-[^Z]+Z-([^.]+?)(?:\..*)?-\d+$/.exec(name)?.[1];
+}
+
+/** Whether a running turn's file is turn.ts's: it writes none of this module's JSON in it. */
+function isTurnTs(dir: string, name: string): boolean {
+  try {
+    return readFileSync(join(dir, name), "utf8").trim() === "";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether this process runs inside a turn turn.ts gave this agent, though no GITHOST_TURN_HELD says
+ * so: a turn.ts from before it set that (any clone of the program repo not yet past it) gives its
+ * child only its share of the cores, the same number in all three of VITEST_MAX_WORKERS,
+ * CARGO_BUILD_JOBS and RUST_TEST_THREADS, and holds a running turn under the agent's name. Asking
+ * again inside it waits on itself for ever (`turn.ts -- node tests/web/run.ts --serve`, 2026-12-17:
+ * the serve queued behind the turn its own command held). Processes can't be traced to their
+ * ancestors here (the sandbox refuses ps and sysctl), so this is read from what turn.ts leaves.
+ */
+function insideTurnTs(
+  dir: string,
+  agent: string,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  const share = env.VITEST_MAX_WORKERS ?? "";
+  if (
+    share === "" ||
+    env.CARGO_BUILD_JOBS !== share ||
+    env.RUST_TEST_THREADS !== share
+  )
+    return false;
+  return live(dir)
+    .filter(isRunning)
+    .some((name) => agentOf(name) === agent && isTurnTs(dir, name));
+}
+
 /** A turn taken: the environment to run in, and how to give it back. */
 export interface Turn {
   env: Record<string, string>;
@@ -119,6 +159,8 @@ export interface Turn {
 
 /** Turns this process holds or waits for, removed however it exits. */
 const mine = new Set<string>();
+/** Asks this process has made, so two in one moment have names of their own. */
+let asks = 0;
 let exitHooked = false;
 function hookExit(): void {
   if (exitHooked) return;
@@ -133,13 +175,16 @@ function hookExit(): void {
  * already held around this process: at once, with nothing to give back. `say` hears the wait.
  */
 export async function takeTurn({
-  who,
+  who = asker(),
+  what,
   group,
   say,
   env = process.env,
 }: {
-  /** Who asks, as the queue shows it: an agent's name, and what runs. */
-  who: string;
+  /** The agent who asks (asker()). */
+  who?: string;
+  /** What runs, as the queue shows it. */
+  what: string;
   /** Asks of one group share a turn: one of them running lets the others run beside it. */
   group?: string | undefined;
   say: (line: string) => void;
@@ -149,6 +194,9 @@ export async function takeTurn({
   if (dir === undefined || (env[HELD] ?? "") !== "")
     return { env: {}, release: () => {} };
   mkdirSync(dir, { recursive: true });
+  const agent = who.replace(/[^A-Za-z0-9_-]/g, "-");
+  if (insideTurnTs(dir, agent, env))
+    return { env: { [HELD]: "1" }, release: () => {} };
   const n = atOnce(dir);
   /** Whether another of this group runs now, so this one runs beside it. */
   const ridesAlong = (): boolean =>
@@ -158,8 +206,8 @@ export async function takeTurn({
       .some((name) => groupOf(dir, name) === group);
   if (ridesAlong()) return { env: shareEnv(n, env), release: () => {} };
   const when = new Date().toISOString().replace(/[:.]/g, "-");
-  const tag = who.replace(/[^A-Za-z0-9_.-]/g, "-");
-  const name = `1-${when}-${tag}-${String(process.pid)}${String(Math.floor(Math.random() * 1e6))}`;
+  const label = what.replace(/[^A-Za-z0-9_-]/g, "-");
+  const name = `1-${when}-${agent}.${label}.${String(++asks)}-${String(process.pid)}`;
   let path = join(dir, name);
   writeFileSync(path, JSON.stringify({ group }));
   mine.add(path);
