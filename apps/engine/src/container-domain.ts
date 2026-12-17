@@ -105,10 +105,9 @@ function githostOf(env: EngineEnv): AgentGithost.Githost {
       // would look in answers for a token nobody sent.
       token: env.CLAUDE_TOKEN?.trim(),
     },
-    login: {
-      text: env.CLAUDE_LOGIN?.trim(),
-      account: env.CLAUDE_LOGIN_ACCOUNT,
-      publicKeys: env.CLAUDE_PUBLIC_KEYS,
+    keys: {
+      open: env.KEYS_PRIVATE_KEYS,
+      seal: env.KEYS_PUBLIC_KEYS,
     },
     send: (request) => fetch(request),
   };

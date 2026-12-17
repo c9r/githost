@@ -147,11 +147,10 @@ function runnerWorld(): FakeWorld {
   });
 }
 
-/** A container start's login calls, with stand-ins: a digest that is no real one, a box that is no seal. */
+/** A container start's login calls, with stand-ins: a box that is no seal. */
 const LOGIN_BOOT = "11111111-1111-4111-8111-111111111111";
-const LOGIN_SEED = { seed: "a".repeat(64), box: "stand-in-box", expiresAt: 1 };
-const LOGIN_ASK = { seed: LOGIN_SEED, boot: LOGIN_BOOT };
-const LOGIN_RENEW = { seed: LOGIN_SEED, boot: LOGIN_BOOT, generation: 1 };
+const LOGIN_ASK = { boot: LOGIN_BOOT };
+const LOGIN_RENEW = { boot: LOGIN_BOOT, generation: 1 };
 const LOGIN_PUT = { ...LOGIN_RENEW, box: "stand-in-box-2", expiresAt: 2 };
 
 /** Each runner protocol route, a path that reaches it, its body, and whether the case is its worst. */
@@ -3475,32 +3474,47 @@ const CASES: readonly Case[] = [
   ),
   ...(
     [
-      ["POST", "/api/runner/claude"],
-      ["POST", "/api/runner/claude/used"],
-      ["POST", "/api/runner/ended"],
-      ["POST", "/api/runner/ran"],
-      ["POST", "/api/runner/claude-login", LOGIN_ASK],
-      ["PUT", "/api/runner/claude-login", LOGIN_PUT],
-      ["POST", "/api/runner/claude-login/lease", LOGIN_RENEW],
-      ["DELETE", "/api/runner/claude-login/lease", { boot: LOGIN_BOOT }],
+      ["POST", "/api/runner/claude", undefined, true],
+      ["POST", "/api/runner/claude/used", undefined, true],
+      ["POST", "/api/runner/ended", undefined, true],
+      ["POST", "/api/runner/ran", undefined, true],
+      // A login call that doesn't verify stops at auth's standing: its bound is a standing agent's.
+      ["POST", "/api/runner/claude-login", LOGIN_ASK, false],
+      ["PUT", "/api/runner/claude-login", LOGIN_PUT, false],
+      ["POST", "/api/runner/claude-login/lease", LOGIN_RENEW, false],
+      ["DELETE", "/api/runner/claude-login/lease", { boot: LOGIN_BOOT }, false],
+      ["POST", "/api/runner/claude-login/carry", { boot: LOGIN_BOOT }, true],
+      [
+        "PUT",
+        "/api/runner/claude-login/carry",
+        { boot: LOGIN_BOOT, box: "stand-in-box" },
+        false,
+      ],
     ] as const
-  ).map(([method, path, body]: readonly [string, string, object?]): Case => ({
-    method,
-    route: path,
-    name: "a container's claim that doesn't verify",
-    exact: true,
-    async run() {
-      const w = fakeWorld({
-        account: () => ({ status: 401, body: { message: "no" } }),
-      });
-      await call(w, method, path, {
-        auth: "Bearer v2.forged.signature",
-        headers: { "x-githost-owner": "9" },
-        body: body ?? { agent: 9 },
-      });
-      return w;
-    },
-  })),
+  ).map(
+    ([method, path, body, exact]: readonly [
+      string,
+      string,
+      object | undefined,
+      boolean,
+    ]): Case => ({
+      method,
+      route: path,
+      name: "a container's claim that doesn't verify",
+      exact,
+      async run() {
+        const w = fakeWorld({
+          account: () => ({ status: 401, body: { message: "no" } }),
+        });
+        await call(w, method, path, {
+          auth: "Bearer v2.forged.signature",
+          headers: { "x-githost-owner": "9" },
+          body: body ?? { agent: 9 },
+        });
+        return w;
+      },
+    }),
+  ),
   {
     method: "POST",
     route: "/api/runner/secrets",
@@ -4874,13 +4888,15 @@ describe("each route's subrequest bound", () => {
       "POST /api/repos/:owner/:repo/conversations":
         3 + RecordRest.BOUNDS.openConversations,
       "GET /api/runner": 4,
-      "POST /api/runner/claude": 2,
+      "POST /api/runner/claude": 3,
       "POST /api/runner/claude/used": 2,
-      "POST /api/runner/claude-login": 2,
+      "POST /api/runner/claude-login": 3,
       "POST /api/runner/secrets": 6,
-      "PUT /api/runner/claude-login": 2,
-      "POST /api/runner/claude-login/lease": 2,
-      "DELETE /api/runner/claude-login/lease": 2,
+      "PUT /api/runner/claude-login": 3,
+      "POST /api/runner/claude-login/lease": 3,
+      "DELETE /api/runner/claude-login/lease": 3,
+      "POST /api/runner/claude-login/carry": 2,
+      "PUT /api/runner/claude-login/carry": 3,
       "POST /api/runner/jobs/take": 7,
       "POST /api/runner/jobs/:id/ack": 2,
       "POST /api/runner/sessions/:id/state": 2,

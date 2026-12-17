@@ -22,6 +22,8 @@
     "./issues-client": "./src/issues/issues-client.ts",
     "./codespaces": "./src/codespaces/codespaces.ts",
     "./codespaces-client": "./src/codespaces/codespaces-client.ts",
+    "./codespaces-claude": "./src/codespaces/codespaces-claude.ts",
+    "./codespaces-claude-client": "./src/codespaces/codespaces-claude-client.ts",
     "./codespaces-repo-client": "./src/codespaces/codespaces-repo-client.ts",
     "./keys": "./src/keys/keys.ts",
     "./keys-client": "./src/keys/keys-client.ts",

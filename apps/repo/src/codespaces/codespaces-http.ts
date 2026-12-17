@@ -43,6 +43,11 @@ function requireScope(
     if (opened?.iss !== "api") refused();
     return;
   }
+  // Claude's two paths (codespaces-claude-http.ts): api's, at an account's level only.
+  if (c.purpose === "codespaces-claude") {
+    if (opened?.iss !== "api" || scope.kind !== "account") refused();
+    return;
+  }
   if (c.purpose !== "codespaces" && c.purpose !== USER) return refused();
   if (scope.kind === "repository") {
     if (c.purpose === USER) refused();

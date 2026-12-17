@@ -5511,9 +5511,9 @@ const RUNNER_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/runner/claude",
     accepts: [raw],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "The engine asking whether a container's agent may call Claude now, on its claim for that container alone, naming the call if it's a message ({call}; none to start a container): auth's POST /claude/spend at the owner (1), which answers the owner's key sealed to the engine, or why not.",
+      "The engine asking whether a container's agent may call Claude now, on its claim for that container alone, naming the call if it's a message ({call}; none to start a container): auth's POST /claude/spend at the owner (1), and beside it the owner's own codespace secret, CLAUDE_CODE_OAUTH_TOKEN else ANTHROPIC_API_KEY, from the owner's keys object (1), used only when auth's answer names the same owner. Answers the credential's box sealed to the engine and its name, and whose budget lets the call go (budgetId), or why not. Until cs-2b the old Claude key is the fallback. Or the limiter (1) for a claim that doesn't verify.",
   },
   {
     aspect: "runner",
@@ -5538,36 +5538,54 @@ const RUNNER_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/runner/claude-login",
     accepts: [raw],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "The owner's Claude sign-in, sealed to the engine, for a container start that hasn't had it, and the lease. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's POST /claude-login at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+      "The person's Remote Control login (their REMOTE_CONTROL_CREDENTIALS_JSON, sealed to the engine) for a container start that hasn't had it, and the lease, on the engine's claim for that container alone: auth's standing at the owner (1), then the person's keys object (1). {kind: given, box, generation, until, personId}, held {until}, refused, or carry (the old store's login is to be moved first). Or the limiter (1) for a claim that doesn't verify.",
   },
   {
     aspect: "runner",
     method: "PUT",
     path: "/api/runner/claude-login",
     accepts: [raw],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "A refreshed sign-in, sealed, from the lease's holder: kept if it's later. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's PUT /claude-login at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+      "A refreshed pair, sealed by the engine to the person's secret, from the lease's holder ({boot, generation, box, expiresAt}): written back into REMOTE_CONTROL_CREDENTIALS_JSON if later, keeping its version. auth's standing (1), then the person's keys object (1): held {until, kept}, reseeded {box, generation}, lost, gone, refused or carry. Or the limiter (1).",
   },
   {
     aspect: "runner",
     method: "POST",
     path: "/api/runner/claude-login/lease",
     accepts: [raw],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "The sign-in's holder, still there: its lease renewed. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's POST /claude-login/lease at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+      "The login's holder, still there ({boot, generation}): its lease renewed. auth's standing (1), then the person's keys object (1): held, reseeded (its person set it anew: the new login, once), lost, gone, refused (the lease let go) or carry. Or the limiter (1).",
   },
   {
     aspect: "runner",
     method: "DELETE",
     path: "/api/runner/claude-login/lease",
     accepts: [raw],
+    subrequests: 3,
+    summary:
+      "The login's holder lets its lease go ({boot}): auth's standing (1), then the person's keys object (1). Or the limiter (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude-login/carry",
+    accepts: [raw],
     subrequests: 2,
     summary:
-      "The sign-in's holder lets its lease go. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's DELETE /claude-login/lease at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+      "The one-time carry, step one ({boot}): the login auth's old store holds, sealed under the Claude ring, for the engine to re-seal into the person's secret, with whose it is (personId). Only while that person is a site administrator: auth's standing with carry (1). Or the limiter (1).",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/api/runner/claude-login/carry",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "The one-time carry, step two ({boot, box}): the re-sealed login kept as the person's REMOTE_CONTROL_CREDENTIALS_JSON only when they keep none, at its old generation, with its lease when the caller's start holds it; then the old row forgotten. auth's standing with carry (1), the keys object's carry (1), auth's DELETE /claude-login/old (1). A refused claim stops at the first, with the limiter (1).",
   },
   {
     aspect: "runner",
