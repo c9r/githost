@@ -628,3 +628,21 @@ export const agentShown = (login: string, owner: string | undefined): string =>
   owner !== undefined && login.startsWith(`${owner}/`)
     ? login.slice(owner.length + 1)
     : login;
+
+/**
+ * Whether whom an agent acts for goes without saying (#392 item 4: "plat-record for githost" on
+ * every row): it's the owner of the repository the agent acted in (`where`, "owner/name" or an
+ * owner), the viewer, or the account that owns the viewer (an agent's own owner). Anywhere else, an
+ * agent from another owner in your repository, the owner is said. Pure.
+ */
+export function ownerObvious(
+  owner: string,
+  where: string | undefined,
+  me: { readonly name: string; readonly kind: string } | null,
+): boolean {
+  if (where !== undefined && (where === owner || where.startsWith(`${owner}/`)))
+    return true;
+  if (me === null) return false;
+  if (me.name === owner) return true;
+  return me.kind === "agent" && me.name.startsWith(`${owner}/`);
+}

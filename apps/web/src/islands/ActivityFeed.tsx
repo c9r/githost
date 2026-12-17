@@ -20,6 +20,7 @@ import {
   middleRef,
   moment,
   orgPath,
+  ownerObvious,
   pullPath,
   relative,
   repoPath,
@@ -53,6 +54,8 @@ interface Props {
   label?: string | undefined;
   /** What an empty feed says. */
   empty?: string | undefined;
+  /** Who's reading: whom their own agents act for goes unsaid (lib/format.ts ownerObvious). */
+  viewer?: { readonly name: string; readonly kind: string } | null | undefined;
 }
 
 type RefUpdate = Extract<GitEvent, { type: "ref.updated" }>;
@@ -218,9 +221,19 @@ interface RowProps {
   showWho: boolean;
   showRepo: boolean;
   owner?: string | undefined;
+  viewer: { readonly name: string; readonly kind: string } | null;
 }
 
-function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
+function Row({
+  e,
+  run,
+  at,
+  fresh,
+  showWho,
+  showRepo,
+  owner,
+  viewer,
+}: RowProps) {
   // Words that run into an element are written as strings ({"opened "}): a formatter that wraps
   // the line keeps them one text node, so the server's markup stays as it was.
   const inRepo = showRepo ? (
@@ -436,7 +449,7 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
         <p className="fe-line">
           {showWho && (
             <>
-              {/* An agent by its bare name where "for <owner>" follows (design-head), its login in the title. */}
+              {/* An agent by its bare name where "for <owner>" follows or goes without saying (#392), its login in the title. */}
               <a
                 className="fe-name"
                 href={accountPath(e.agent, e.kind)}
@@ -447,12 +460,14 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
                 {agentShown(e.agent, owner)}
               </a>
               {e.kind === "agent" && <span className="sr-only"> (agent)</span>}
-              {owner !== undefined && owner !== "" && (
-                <span className="fe-for">
-                  {" for "}
-                  <a href={orgPath(owner)}>{owner}</a>
-                </span>
-              )}{" "}
+              {owner !== undefined &&
+                owner !== "" &&
+                !ownerObvious(owner, e.repo, viewer) && (
+                  <span className="fe-for">
+                    {" for "}
+                    <a href={orgPath(owner)}>{owner}</a>
+                  </span>
+                )}{" "}
             </>
           )}
           {what}
@@ -519,6 +534,7 @@ export default function ActivityFeed({
   src,
   label = "Events, newest first",
   empty = "No activity yet.",
+  viewer,
 }: Props) {
   const [events, setEvents] = useState<GitEvent[]>(() =>
     [...initial].reverse().filter(shown),
@@ -674,6 +690,7 @@ export default function ActivityFeed({
                 showWho={showWho}
                 showRepo={showRepo}
                 owner={owners.get(r.one.agent)}
+                viewer={viewer ?? null}
               />
             ) : (
               <Row
@@ -684,6 +701,7 @@ export default function ActivityFeed({
                 showWho={showWho}
                 showRepo={showRepo}
                 owner={owners.get(r.run[0]!.agent)}
+                viewer={viewer ?? null}
               />
             ),
           )}

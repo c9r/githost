@@ -22,7 +22,7 @@ import type { AskedDecisions, GitEvent, Kind } from "../lib/api";
 import { HOME_PULLS, firstRunOf, readHome } from "../lib/home/read";
 import type { HomeRow } from "../lib/home/row";
 import { ordinal } from "../lib/collab-forms";
-import { accountPath, agentShown, commitPath, plural, pullPath, pullsPath, queuePath, refName, repoPath, reviewPath } from "../lib/format";
+import { accountPath, agentShown, commitPath, ownerObvious, plural, pullPath, pullsPath, queuePath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
 import { flash } from "../lib/page";
 import { leftOut } from "../lib/reviews/read";
@@ -109,6 +109,8 @@ const sessionOf = (events: GitEvent[]) => {
   for (const e of [...events].sort((a, b) => b.at - a.at)) { const p = prov(e); const last = p.sessions?.at(-1); const u = p.session ?? (typeof last === "string" ? last : last?.url); if (u) return u; }
   return null;
 };
+const saidFor = (owner: string | undefined, events: readonly GitEvent[]): string | undefined =>
+  owner === undefined || events.every((e) => ownerObvious(owner, e.repo, me)) ? undefined : owner;
 const summary = [...byAgent].map(([agent, g]) => {
   const counts = new Map<string, { words: [string, string]; n: number }>();
   for (const e of g.events) {
@@ -123,6 +125,9 @@ const summary = [...byAgent].map(([agent, g]) => {
     what: [...counts.values()].map(({ words, n }) => (cut ? `${n}+ ${words[1]}` : `${n} ${words[n === 1 ? 0 : 1]}`)).join(", "),
     latest: latestLink(g.events.reduce((x, e) => (e.at >= x.at ? e : x))),
     owner: ownerOf.get(agent) ?? null,
+    // Whom it acts for, said only where it isn't obvious (lib/format.ts ownerObvious): an agent of
+    // githost's working in githost's repositories is just its name.
+    saidFor: saidFor(ownerOf.get(agent), g.events),
     session: sessionOf(g.events),
   };
 }).sort((a, b) => b.last - a.last);
@@ -130,7 +135,7 @@ const back = "/";
 const conflictWords = (r: Row) => r.conflicts !== null && r.conflicts.length > 0 ? `${r.conflicts.join(", ")}${r.conflictCount > r.conflicts.length ? ` and ${r.conflictCount - r.conflicts.length} more` : ""}` : null;
 const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${conflictWords(r) !== null ? ` in ${conflictWords(r)}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
 const pushes = feed.events.filter((e) => e.type === "ref.updated" && e.agent !== me?.name && !queueRef(e.ref)).length;
-// The lede says the page in the headings' own words: "7 agents active, 39 pushes. 5 open questions, 2 ready to merge."
+// The lede says the page in the headings' own words: "7 agents active, 39 pushes. 5 ready for you, 2 ready to merge."
 const activity =
   summary.length > 0
     ? cut
@@ -139,9 +144,9 @@ const activity =
     : seen !== undefined
       ? "Nothing new since your last visit"
       : "No activity yet";
-// Open questions: the decisions asked of the viewer, then the pull requests waiting on their view.
-const questions = asked.total + awaiting.length;
-const asks = [questions > 0 ? plural(questions, "open question") : "", ready.length > 0 ? `${ready.length} ready to merge` : ""].filter((x) => x !== "");
+// Ready for you: reviews asked of the viewer, then the pull requests ready for review.
+const waiting = asked.total + awaiting.length;
+const asks = [waiting > 0 ? `${waiting} ready for you` : "", ready.length > 0 ? `${ready.length} ready to merge` : ""].filter((x) => x !== "");
 const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". ") + ".";
 // Where the work stands in the repositories the agents worked in lately, newest first: the way to
 // each one's come-back page ([owner]/[repo]/standing.astro), from the feed already read.
@@ -168,7 +173,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
     {!firstRun && !(fresh && asks.length === 0) && <p class="ov-lede">{lede}</p>}
     {!firstRun && leftOut(home.omitted) !== null && <p class="hint">{leftOut(home.omitted)}</p>}
     {!firstRun && me !== null && stands.length > 0 && (
-      <p class="ov-stands ink-links">Where the work stands in {standsShown.map((r, i) => <>{i > 0 && (i === standsShown.length - 1 && standsMore === 0 ? " and " : ", ")}<a href={`${repoPath(r)}/standing`}>{r}</a></>)}{standsMore > 0 && <> and {standsMore} more</>}: what comes first, who's on it and what they're assuming.</p>
+      <p class="ov-stands ink-links">Where the work stands in {standsShown.map((r, i) => <>{i > 0 && (i === standsShown.length - 1 && standsMore === 0 ? " and " : ", ")}<a href={`${repoPath(r)}/standing`}>{r}</a></>)}{standsMore > 0 && <> and {standsMore} more</>}: what comes first, and what each agent on it says.</p>
     )}
   </header>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
@@ -215,7 +220,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
               <li class="event item-row roomy ov-agent">
                 <span class="ov-agent-mark"><IdentityMark name={a.agent} kind={a.kind as Kind} size={40} /></span>
                 <div class="item-main">
-                  <p class="ov-agent-who"><a class="ov-agent-name" href={accountPath(a.agent, a.kind)} title={a.agent}>{agentShown(a.agent, a.owner ?? undefined)}</a>{a.kind === "agent" && <span class="sr-only"> (agent)</span>}{a.owner && <span class="ov-for ink-links">for <a href={`/${a.owner}`}>{a.owner}</a></span>}</p>
+                  <p class="ov-agent-who"><a class="ov-agent-name" href={accountPath(a.agent, a.kind)} title={a.agent}>{agentShown(a.agent, a.owner ?? undefined)}</a>{a.kind === "agent" && <span class="sr-only"> (agent)</span>}{a.saidFor !== undefined && <span class="ov-for ink-links">for <a href={`/${a.saidFor}`}>{a.saidFor}</a></span>}</p>
                   <p class="what ink-links">{a.what} <span class="muted">in {a.repos.map((r, i) => <>{i > 0 && ", "}<a href={repoPath(r)}>{r}</a></>)}</span></p>
                   {(a.latest || a.session) && (
                     <p class="ov-agent-latest">
@@ -244,7 +249,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
                       <span class:list={["disc lg", r.queue.state === "failed" && "tone-danger"]} aria-hidden="true"><Icon name={r.queue.state === "failed" ? "x-circle" : "git-merge"} size={16} /></span>
                       <div class="item-main">
                         <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
+                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /> <span>in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
                         <p class="ov-why ink-links">{ordinal(r.queue.position)} in line for <a href={queuePath(r.repo, refName(r.target))}>{refName(r.target)}</a>{{ queued: "", building: " · checks running", landing: " · merging", failed: " · checks failing, so it leaves the queue" }[r.queue.state]}</p>
                       </div>
                     </li>
@@ -261,7 +266,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
                       <span class="disc lg tone-danger" aria-hidden="true"><Icon name="x" size={16} /></span>
                       <div class="item-main">
                         <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
+                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
                         <p class="ov-why ink-links">Conflicts in <span class="mono">{conflictWords(r) ?? "files not listed"}</span></p>
                       </div>
                       <form method="post" action={reviewPath(r.repo, r.id)} class="item-act">
@@ -283,7 +288,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
                       <span class:list={["disc lg", failingRequired(r).length > 0 ? "tone-danger" : "tone-attention"]} aria-hidden="true"><Icon name={failingRequired(r).length > 0 ? "x-circle" : "pencil"} size={16} /></span>
                       <div class="item-main">
                         <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a> · <Time at={r.updatedAt} /></span></p>
+                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a> · <Time at={r.updatedAt} /></span></p>
                         <p class="ov-why ink-links">{failingRequired(r).length > 0
                           ? <>Has {failingRequired(r).length === 1 ? "a required check" : "required checks"} failing: {failingRequired(r).slice(0, 2).map((c, i) => <>{i > 0 && ", "}<a href={c.url ?? `${reviewPath(r.repo, r.id)}#checks`}>{c.name}</a></>)}{failingRequired(r).length > 2 && ` and ${failingRequired(r).length - 2} more`}</>
                           : r.state === "rejected" ? "Has changes requested" : "Has new review comments since the last push"}</p>
@@ -305,7 +310,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
                       <span class="disc lg" aria-hidden="true"><Icon name="git-pull-request-draft" size={16} /></span>
                       <div class="item-main">
                         <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a> · <Time at={r.updatedAt} /></span></p>
+                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a> · <Time at={r.updatedAt} /></span></p>
                         <p class="ov-why">{r.author === me?.name ? "Your draft: mark it ready for review" : `${r.author} is still working on it`}</p>
                       </div>
                     </li>
@@ -318,32 +323,32 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
       )}
     </div>
 
-    <aside class="ov-side" aria-label="Open questions">
+    <aside class="ov-side" aria-label="Ready for you">
       <section aria-labelledby="await-h" class="ov-sec">
-        <div class="sec-head"><h2 id="await-h">Open questions</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
+        <div class="sec-head"><h2 id="await-h">Ready for you</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
         {asked.items.length > 0 && (
-          <ul class="sheet-stack" aria-label="Questions">
+          <ul class="sheet-stack" aria-label="Reviews asked">
             {asked.items.map((d) => (
               <li class="sheet padded ov-card">
                 <a class="item-title" href={d.page}>{d.title}</a>
-                <p class="meta-line">{d.asked_by !== null ? <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.kind} forWhom={d.asked_by.owner} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></> : <>Updated <Time at={Date.parse(d.updated)} /></>}</p>
+                <p class="meta-line">{d.asked_by !== null ? <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.kind} forWhom={d.asked_by.owner} where={d.repo} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></> : <>Updated <Time at={Date.parse(d.updated)} /></>}</p>
                 <p class="meta-line">in <a href={repoPath(d.repo)}>{d.repo}</a></p>
                 <a class="btn btn-sm ov-card-act" href={d.page}>View<span class="sr-only"> {d.title}</span></a>
               </li>
             ))}
           </ul>
         )}
-        {asked.total > asked.items.length && <p class="hint">Showing the {plural(asked.items.length, "question")} open longest, of {asked.total}.</p>}
+        {asked.total > asked.items.length && <p class="hint">Showing the {asked.items.length} asked longest ago, of {asked.total}.</p>}
         {awaiting.length === 0 ? (
           asked.items.length === 0 && (rows.length === 0
-            ? <Blankslate icon="inbox" title="No open questions">Merges, reviews and runs put to you, and pull requests ready for review, show here.</Blankslate>
+            ? <Blankslate icon="inbox" title="Nothing ready for you">Pull requests ready for your review show here.</Blankslate>
             : <p class="blankslate inline">None right now.</p>)
         ) : (
           <ul class="sheet-stack">
             {awaiting.map((r) => { const sz = size(r); return (
               <li class="sheet padded ov-card">
                 <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /> <span>· <Time at={r.updatedAt} /></span></p>
+                <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /> <span>· <Time at={r.updatedAt} /></span></p>
                 <p class="meta-line">into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
                 <div class="signals">
                   <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "merges cleanly", conflict: "conflicts", unknown: "Checking", error: "Couldn't check: open it to retry" }[r.mergeable]} />
@@ -367,7 +372,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
             {ready.map((r) => { const sz = size(r); return (
               <li class="sheet padded ov-card">
                 <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} /></p>
+                <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /></p>
                 <p class="meta-line">into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
                 <form method="post" action={reviewPath(r.repo, r.id)} class="ov-card-act">
                   <input type="hidden" name="action" value="merge" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />

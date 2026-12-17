@@ -8,7 +8,7 @@
  * @example <CommitWho repo={name} commit={c} />
  */
 import type { Commit } from "../lib/api";
-import { moment, profilePath } from "../lib/format";
+import { agentShown, moment, ownerObvious, profilePath } from "../lib/format";
 import Session from "./Session.astro";
 import Time from "./Time.astro";
 import Who from "./Who.astro";
@@ -26,6 +26,9 @@ const p = c.provenance;
 const pusher = p?.pushed_by?.login ?? c.pushedBy?.agent ?? null;
 const kind = p?.pushed_by ? (p.pushed_by.kind === "agent" ? "agent" : "user") : undefined;
 const owner = p?.on_behalf_of?.login && p.on_behalf_of.login !== "acceptance" ? p.on_behalf_of.login : undefined;
+// "pushed by planner for ines" says whom only where it isn't obvious (lib/format.ts ownerObvious):
+// in ines's own repository it's "pushed by planner".
+const byFor = owner !== undefined && !ownerObvious(owner, Astro.params.owner, Astro.locals.me) ? owner : undefined;
 const sessionUrl = p?.sessions.at(-1)?.url ?? null;
 // The pusher is said only when it isn't the author (an agent pushing a person's commit, a mirror, a merge).
 const author = c.author.name;
@@ -48,7 +51,7 @@ const linked = Astro.locals.me !== null;
   {when && <span class="cw-when"><Time at={at} title={`Committed ${moment(at)}`} /></span>}
   {by && (
     <span class="cw-by" title={pushedTitle}>
-      pushed by {linked ? <a href={profilePath(by)}>{by}</a> : by}{owner !== undefined && <> for {linked ? <a href={profilePath(owner)}>{owner}</a> : owner}</>}
+      pushed by {linked ? <a href={profilePath(by)} title={by}>{agentShown(by, owner)}</a> : agentShown(by, owner)}{byFor !== undefined && <> for {linked ? <a href={profilePath(byFor)}>{byFor}</a> : byFor}</>}
     </span>
   )}
   {!pusher && <span class="cw-none" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>}
