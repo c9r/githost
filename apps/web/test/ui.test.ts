@@ -99,8 +99,8 @@ function findChrome() {
   return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
-/** The notification page's subrequests: identify, the unread count, and two Inbox reads each with the directory's names. */
-const SUBREQUESTS_NOTIFICATIONS = "6";
+/** The notification page's subrequests: identify, the unread count, two Inbox reads each with the directory's names, and the reader's orgs. */
+const SUBREQUESTS_NOTIFICATIONS = "8";
 
 // Pages as ada sees them, signed in; "signed out" pages as a stranger does (/signin's form is
 // only shown signed out: signed in, it says who you are); "joining" ones as someone new does,
@@ -1274,33 +1274,38 @@ void describe("server rendering", () => {
     );
   });
 
-  void test("the inbox groups threads by repository, with messages apart, in a fixed number of calls", async () => {
+  void test("the inbox puts what's ready for you first, each line through its thread, in a fixed number of calls", async () => {
     const res = await fetch(`${base}/notifications?view=all`, {
       headers: { cookie: `githost_session=${SESSION}` },
     });
     assert.equal(res.status, 200);
     const page = await res.text();
-    // The pull's thread opens the pull, under its repository's group.
-    assert.match(page, /<h2 id="g-atlas"[^>]*><a href="\/acceptance\/atlas"/);
+    // The review requested is ready for you, and comes before what's only information.
     assert.match(
       page,
-      /href="\/acceptance\/atlas\/pull\/3"[^>]*>(?:<span class="sr-only"[^>]*>Unread: <\/span>)?Quote-aware CSV parsing/,
+      /<h2 id="g-ready"[^>]*>Ready for you<\/h2>[\s\S]*?Quote-aware CSV parsing[\s\S]*?<h2 id="g-info"/,
     );
-    // grace's message is read here, and the account notice links where it points.
+    // Each line opens through its thread, which reads it and goes on to the one act it asks.
+    // Said as /agents says it (lib/ready.ts): the sender, "requested your review on", the item, and a Review button.
+    assert.match(
+      page,
+      /requested your review on <a class="n-title"[^>]*href="\/notifications\/41"[^>]*>Quote-aware CSV parsing/,
+    );
+    assert.match(page, /aria-label="Review: Quote-aware CSV parsing"[^>]*>[\s\S]*?Review/);
     assert.match(
       page,
       /href="\/notifications\/42"[^>]*>(?:<span class="sr-only"[^>]*>Unread: <\/span>)?Can you look at the parser\?/,
     );
     assert.match(page, /Quoted fields with commas split in two\./);
-    assert.match(page, /href="\/settings\/billing"/);
-    // identify, the unread count, and two reads of the Inbox each with the directory's names.
+    assert.match(page, /href="\/notifications\/44"/);
+    // identify, the unread count, two reads of the Inbox each with the directory's names, and the reader's orgs (2).
     assert.equal(
       res.headers.get("x-githost-web-subrequests"),
       SUBREQUESTS_NOTIFICATIONS,
     );
   });
 
-  void test("a message thread opens here; any other thread opens its subject", async () => {
+  void test("a message thread opens here; any other thread is read and opens its one act", async () => {
     const message = await fetch(`${base}/notifications/42`, {
       headers: { cookie: `githost_session=${SESSION}` },
     });
@@ -1314,10 +1319,17 @@ void describe("server rendering", () => {
       redirect: "manual",
     });
     assert.equal(pull.status, 303);
+    // A review requested opens where it's reviewed: the pull request's changes.
     assert.match(
       pull.headers.get("location") ?? "",
-      /^\/acceptance\/atlas\/pull\/3$/,
+      /^\/acceptance\/atlas\/pull\/3\/files$/,
     );
+    const notice = await fetch(`${base}/notifications/44`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+      redirect: "manual",
+    });
+    assert.equal(notice.status, 303);
+    assert.equal(notice.headers.get("location"), "/settings/billing");
     const gone = await fetch(`${base}/notifications/999`, {
       headers: { cookie: `githost_session=${SESSION}` },
     });
