@@ -17,6 +17,11 @@
 // - Nothing is announced: no subscription, notification, webhook or feed entry. An assignee is
 //   history, as the file named them, and nobody is asked to act.
 //
+// A file the record reads from a project's own branch is imported from there, from the tip pinned
+// when the issue is made. A later merge of that branch into main keeps the issue one, under its
+// number (tested). That such a merge isn't announced as a new issue file is not tested: if one ever
+// is, the fix is in the record's events path, not here.
+//
 // Idempotent by number: importing a file already imported answers the issue and writes nothing.
 // Only a repository admin may import. Bounds: can() 1, then for a file not yet imported its history
 // (1 engine read) and its comment folder's (1, when it has comments), its text when it was added
