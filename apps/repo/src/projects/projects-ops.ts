@@ -113,7 +113,9 @@ async function roleOf(
       ? "admin"
       : standing === "member"
         ? p.baseRole
-        : "none";
+        : standing === "reader" && p.baseRole !== "none"
+          ? "read"
+          : "none";
   if (p.public && Projects.ROLE_RANK[role] < Projects.ROLE_RANK.read)
     return "read";
   return role;
