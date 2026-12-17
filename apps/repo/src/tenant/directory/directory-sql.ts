@@ -348,6 +348,22 @@ function setChain(
     .toArray();
 }
 
+/** Those among `ids` (≤ 100; the caller bounds them) this Tenant heard retired. */
+function selectRetired(sql: SqlStorage, ids: readonly number[]): Set<number> {
+  if (ids.length === 0) return new Set();
+  return new Set(
+    sql
+      .exec<{ readonly accountId: number }>(
+        "SELECT account_id AS accountId FROM accounts WHERE retired_at IS NOT NULL AND account_id IN (" +
+          ids.map(() => "?").join(", ") +
+          ")",
+        ...ids,
+      )
+      .toArray()
+      .map((r) => r.accountId),
+  );
+}
+
 /** When the account retired, as heard here; null while it hasn't, or for an account not held here. */
 function selectRetiredAt(sql: SqlStorage, accountId: number): number | null {
   return (
@@ -553,6 +569,7 @@ export {
   setChain,
   selectChain,
   selectRetiredAt,
+  selectRetired,
   setFacts,
   directoryMigrations as migrations,
   REPO_COLUMNS,

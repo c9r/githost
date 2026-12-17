@@ -177,6 +177,13 @@ describe("the scheduled backup's reads", () => {
     }
   });
 
+  it("reads the version the instance runs, as backupAll does first", async () => {
+    const r = await call(fakeWorld(), "GET", "/api/instance", {
+      auth: "Bearer " + (await instanceExportSeal()),
+    });
+    expect(r.status).toBe(200);
+  });
+
   it("refuses anything a backup doesn't read 403, before any call", async () => {
     const asks = [
       ["POST", "/api/repos/acme%2Fpin/restore"],
@@ -184,6 +191,8 @@ describe("the scheduled backup's reads", () => {
       ["PUT", "/api/admin/accounts/mona%2Fscout/grant"],
       ["PUT", "/api/v3/admin/accounts/mona/plan"],
       ["GET", "/api/v3/user"],
+      ["GET", "/api/instance/x"],
+      ["POST", "/api/instance"],
       ["GET", "/api/v3/admin/accounts/mona/caps"],
       ["POST", "/api/admin/repos"],
       ["PUT", "/api/admin/signin"],

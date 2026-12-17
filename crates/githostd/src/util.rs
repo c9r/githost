@@ -99,7 +99,8 @@ pub fn stamp(t: i64) -> String {
     )
 }
 
-/// Append one JSON line to the runner's record of what it did (`records.jsonl`).
+/// Append one JSON line to the runner's record of what it did (`records.jsonl`), and echo
+/// [`echo`]'s outline of it to stderr.
 pub fn record(home: &Path, v: serde_json::Value) {
     let mut v = v;
     v["at"] = serde_json::json!(now());
@@ -110,7 +111,89 @@ pub fn record(home: &Path, v: serde_json::Value) {
     {
         let _ = writeln!(f, "{v}");
     }
-    eprintln!("githostd: {v}");
+    eprintln!("githostd: {}", echo(&v));
+}
+
+/// Fields whose values are ids, counts or githostd's own words, and so may be echoed.
+const ECHOED: &[&str] = &[
+    "job",
+    "kind",
+    "agent",
+    "session",
+    "state",
+    "try",
+    "secs",
+    "bytes",
+    "saved",
+    "capacity",
+    "sessions",
+    "uncounted_reports",
+    "sessions_left_running",
+    "stopped",
+    "launching",
+    "at",
+];
+
+/// What of a record goes to stderr. **githostd's stdout and stderr count as published** (a
+/// container's reach Cloudflare's logs), so nothing a session or a person said goes there, and no
+/// secret: a record's free text (a failed turn's words, git's stderr, githost's answers, paths in
+/// an agent's folder) stays in `records.jsonl`. Echoed: the fields in [`ECHOED`] when their value
+/// is a string, number or bool, a result's `ok`, and every other field's name alone.
+pub fn echo(v: &serde_json::Value) -> String {
+    let Some(o) = v.as_object() else {
+        return "(a record)".into();
+    };
+    o.iter()
+        .map(|(k, x)| {
+            let scalar = x.is_string() || x.is_number() || x.is_boolean();
+            if ECHOED.contains(&k.as_str()) && scalar {
+                format!("{k}={x}")
+            } else if let Some(ok) = x.get("ok").and_then(serde_json::Value::as_bool) {
+                format!("{k}.ok={ok}")
+            } else {
+                k.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A log file that never outgrows `limit`: past it, it starts again from empty (saying so), so it
+/// holds the latest at most. For output that mustn't reach stdout and needn't all be kept.
+pub struct Bounded {
+    file: std::fs::File,
+    written: u64,
+    limit: u64,
+}
+
+impl Bounded {
+    pub fn create(path: &Path, limit: u64) -> std::io::Result<Bounded> {
+        Ok(Bounded {
+            file: std::fs::File::create(path)?,
+            written: 0,
+            limit,
+        })
+    }
+}
+
+impl Write for Bounded {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        use std::io::Seek;
+        if self.written + b.len() as u64 > self.limit {
+            self.file.set_len(0)?;
+            self.file.seek(std::io::SeekFrom::Start(0))?;
+            let said = b"(githostd: earlier output dropped at the size limit)\n";
+            self.file.write_all(said)?;
+            self.written = said.len() as u64;
+        }
+        let n = self.file.write(&b[..b.len().min(self.limit as usize)])?;
+        self.written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
 }
 
 /// Write a file readable only by this user, atomically.
@@ -152,6 +235,54 @@ mod tests {
         ] {
             assert_eq!(parse_time(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_record_echoes_ids_and_never_its_free_text() {
+        let v = serde_json::json!({
+            "job": "j1", "kind": "stop", "agent": "githost/keys-lead", "session": "s1",
+            "result": { "ok": false, "error": "its last turn failed: SECRET-WORDS from the session" },
+            "warning": "git: fatal: SECRET-STDERR",
+            "why": "SECRET-WHY", "cloned": "https://githost.ai/x/SECRET-REPO.git",
+            "removed": "/agents/a/SECRET-PATH", "panicked": "SECRET-PANIC",
+            "swept": ["SECRET-SWEPT"], "kept": [{ "notes": ["SECRET-NOTE"] }],
+            "state": { "nested": "SECRET-NESTED" }, "secs": 12, "at": 1,
+        });
+        let e = super::echo(&v);
+        assert!(!e.contains("SECRET"), "{e}");
+        for k in [
+            "job=\"j1\"",
+            "kind=\"stop\"",
+            "agent=\"githost/keys-lead\"",
+            "session=\"s1\"",
+            "result.ok=false",
+            "warning",
+            "why",
+            "cloned",
+            "secs=12",
+        ] {
+            assert!(e.contains(k), "{k} in {e}");
+        }
+        assert_eq!(super::echo(&serde_json::json!("SECRET")), "(a record)");
+    }
+
+    #[test]
+    fn a_bounded_log_keeps_only_the_latest() {
+        use std::io::Write;
+        let p = std::env::temp_dir().join(format!("githostd-bounded-{}", std::process::id()));
+        let mut b = super::Bounded::create(&p, 100).unwrap();
+        for i in 0..50 {
+            writeln!(b, "line {i:03}").unwrap();
+        }
+        b.write_all(&[b'x'; 500]).unwrap();
+        writeln!(b, "last").unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.len() <= 100, "{}", text.len());
+        assert!(
+            text.ends_with("last\n") && !text.contains("line 000"),
+            "{text}"
+        );
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]
