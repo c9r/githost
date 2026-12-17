@@ -24,7 +24,8 @@
 //
 // States, GitHub's values from the agent's session and its container: running → Available, starting →
 // Starting, stopping → ShuttingDown, asleep → Available while its container runs (woken for a visit),
-// Starting just after a wake, else Shutdown; none or ended → Shutdown. A list can't ask each container,
+// Starting just after a wake (until a stop), else Shutdown; ShuttingDown while its container is asked to
+// stop; none or ended → Shutdown. A list can't ask each container,
 // so it says Shutdown for an asleep agent whose machine was woken for a visit; one codespace's read asks.
 import {
   codespaceAct,
@@ -353,7 +354,6 @@ async function shaped(
   agentId: number,
   c: Session.Codespace,
   now: number,
-  stopping = false,
 ): Promise<CodespaceShape> {
   const [names, repos] = await Promise.all([
     namesOf(deps, [], [agentId, c.ownerId]),
@@ -367,7 +367,8 @@ async function shaped(
     {
       ...c,
       activitySince: null,
-      state: stopping
+      // Its container asked to stop: a codespace's stop, or its idle checks'.
+      state: c.stopping
         ? "ShuttingDown"
         : stateOf(c.session, c.running, c.wokenAt, now),
     },
@@ -427,7 +428,7 @@ export async function actOnCodespace(
   )
     throw notFound();
   const c = await codespaceAct(deps.auth, { accountId: agentId }, act);
-  return await shaped(deps, name, agentId, c, now, c.stopping === true);
+  return await shaped(deps, name, agentId, c, now);
 }
 
 /** GitHub's machines list: every machine type. */

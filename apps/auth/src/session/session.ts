@@ -553,7 +553,12 @@ interface SessionCodespace {
    * answered (null: it didn't); false with no live session.
    */
   readonly running: boolean | null;
-  /** When someone last woke its machine for a visit, the agent left asleep; null: never. */
+  /** Its container is up and asked to stop (a codespace's stop, or its idle checks'): shutting down. */
+  readonly stopping: boolean;
+  /**
+   * When someone last woke its machine for a visit, the agent left asleep; null: never, or stopped
+   * since.
+   */
   readonly wokenAt: number | null;
   /** Its tunnel tokens, asked for (`?internal=1`, gh's connect) by one who may open it; else null. */
   readonly tunnel?: SessionCodespaceTunnel | null;

@@ -18,6 +18,16 @@ export interface DomainNamespace {
  * A service binding as the static assets use it: a standard Request in, a standard Response out
  * (lib.dom's types, which web's server half shares with the islands).
  */
+/**
+ * auth's Accounts as the binding is: the typed clients' string bodies, and a machine call's (program#394),
+ * whose body is streamed and whose answer may be a WebSocket.
+ */
+export interface AccountNamespace {
+  getByName(name: string): DomainStub & {
+    fetch(input: string, init?: RequestInit): Promise<Response>;
+  };
+}
+
 export interface Service {
   fetch(request: Request): Promise<Response>;
 }
@@ -26,7 +36,7 @@ export interface Env {
   /** auth's service scope: the sign-in info, and the service routes web calls. */
   readonly AuthService: DomainStub;
   /** auth's Accounts: a session cookie's verify, on the Account it names. */
-  readonly AccountDomain: DomainNamespace;
+  readonly AccountDomain: AccountNamespace;
   /** repo's service scope: code reads (`/code/:action`) and the merged reads. */
   readonly RepoService: Fetcher;
   readonly RepoDomain: DomainNamespace;

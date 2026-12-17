@@ -2666,12 +2666,12 @@ async function requireLoginPerson(
     type: "machine-login-person-only",
     message:
       login === undefined
-        ? "It runs on someone's Claude login, so only they can open its machine"
+        ? "It runs on someone's Claude login, so only they can open its codespace"
         : "Runs on " +
           login +
           "'s Claude login, so only " +
           login +
-          " can open its machine",
+          " can open its codespace",
   });
 }
 
@@ -2784,7 +2784,18 @@ async function openMachine(
     return res;
   // A shell is relayed here, so its end is seen and recorded where its start was (rule 4): the visit's
   // "to" doesn't rest on anything that ends with an isolate.
-  return relayShell(res.webSocket, () => {
+  // Whether the visitor may still be in it: the gate again, as it stands now. A refusal (removed from the
+  // chain, Remote Control switched on, the agent retired) ends the shell; a gate that couldn't be asked
+  // (a failed read) leaves it open until the next check.
+  const stillMay = async (): Promise<boolean> => {
+    try {
+      await requireMachineOpener(access);
+      return true;
+    } catch (error) {
+      return !(error instanceof HttpError && error.status < 500);
+    }
+  };
+  return relayShell(res.webSocket, stillMay, () => {
     AuditActs.byCaller(access, Date.now(), () => {
       AuditSql.entry(context.sql, {
         what: "machine",
@@ -2842,9 +2853,14 @@ async function codespaceOf(
   const machine = machineListed(sql, agent.accountId, live);
   if (machine === null || agent.retiredAt !== null) throw notFound();
   const row = SessionSql.ensureState(sql, agent.accountId);
-  let running: boolean | null =
-    live?.state === "running" ? true : live === undefined ? false : null;
-  if (live?.state === "asleep") running = await containerRuns(access, live);
+  const container =
+    live?.state === "asleep" ? await containerRuns(access, live) : null;
+  const running: boolean | null =
+    live?.state === "running"
+      ? true
+      : live === undefined
+        ? false
+        : (container?.running ?? null);
   return {
     agentId: agent.accountId,
     ownerId: agent.ownerId,
@@ -2853,6 +2869,7 @@ async function codespaceOf(
     session: Session.compactOfRow(row),
     machine,
     running,
+    stopping: container?.stopping === true,
     wokenAt: SessionSql.selectMachine(sql, agent.accountId).wokenAt,
     tunnel: internal ? await tunnelTokens(context, agent.accountId, principal.id) : null,
   };
@@ -2908,7 +2925,7 @@ async function tunnelOf(
 async function containerRuns(
   access: Account.ContextAccess,
   live: Session.Val,
-): Promise<boolean | null> {
+): Promise<{ readonly running: boolean; readonly stopping: boolean } | null> {
   const { context } = access;
   try {
     const { token } = await runnerQueueAccess(access, "machine");
@@ -2921,8 +2938,9 @@ async function containerRuns(
     );
     if (!res.ok) return null;
     const body: unknown = await res.json();
-    const running = Session.isRecord(body) ? body.running : undefined;
-    return typeof running === "boolean" ? running : null;
+    if (!Session.isRecord(body) || typeof body.running !== "boolean")
+      return null;
+    return { running: body.running, stopping: body.stopping === true };
   } catch (error) {
     console.error("codespace: asking its container", error);
     return null;
@@ -2949,7 +2967,7 @@ async function startCodespace(
  */
 async function stopCodespace(
   access: Account.ContextAccess,
-): Promise<Session.Codespace & { readonly stopping: boolean }> {
+): Promise<Session.Codespace> {
   const { agent } = await requireMachineOpener(access);
   const { context } = access;
   const live = SessionSql.selectLive(context.sql, agent.accountId);
@@ -2971,6 +2989,14 @@ async function stopCodespace(
     );
     if (!res.ok) {
       await res.body?.cancel();
+      // The container's own check: its runner had a job open, or a session that had just started.
+      if (res.status === 409)
+        throw new HttpError({
+          status: 409,
+          type: "agent-working",
+          message:
+            "Its agent is working in it: stop the agent to stop its machine",
+        });
       throw new HttpError({
         status: 502,
         type: "machine-unanswered",
@@ -2980,11 +3006,13 @@ async function stopCodespace(
     const body: unknown = await res.json();
     stopping = Session.isRecord(body) && body.stopping === true;
   }
+  // A visit's wake is over: it no longer says Starting.
+  SessionSql.setMachineWoken(context.sql, agent.accountId, null);
   const codespace = await codespaceOf(access);
   return {
     ...codespace,
     running: stopping ? true : codespace.running,
-    stopping,
+    stopping: stopping || codespace.stopping,
   };
 }
 
@@ -3049,8 +3077,19 @@ function listCodespaces(
   };
 }
 
-/** Relay a shell's WebSocket through this object, calling `ended` once when either end closes. */
-function relayShell(door: WebSocket, ended: () => void): Response {
+/** How often an open shell asks again whether its visitor may still be in it (rev-auth on #394). */
+const RECHECK_MS = 5 * 60_000;
+
+/**
+ * Relay a shell's WebSocket through this object, calling `ended` once when either end closes. A shell
+ * doesn't outlive the right to open it: traffic either way (a visitor idle at a `tail -f` still receives)
+ * asks `stillMay` again once RECHECK_MS has passed since it last did, and a refusal closes both ends 4403.
+ */
+function relayShell(
+  door: WebSocket,
+  stillMay: () => Promise<boolean>,
+  ended: () => void,
+): Response {
   door.accept();
   const pair = new WebSocketPair();
   const [client, server] = [pair[0], pair[1]];
@@ -3072,7 +3111,23 @@ function relayShell(door: WebSocket, ended: () => void): Response {
         // Already closed.
       }
   };
+  let checked = Date.now();
+  let asking = false;
+  const recheck = (): void => {
+    const now = Date.now();
+    if (asking || now - checked < RECHECK_MS) return;
+    asking = true;
+    checked = now;
+    void stillMay()
+      .then((may) => {
+        if (!may) end(4403, "no longer yours to open");
+      })
+      .finally(() => {
+        asking = false;
+      });
+  };
   server.addEventListener("message", (event) => {
+    recheck();
     try {
       door.send(event.data as string | ArrayBuffer);
     } catch {
@@ -3080,6 +3135,7 @@ function relayShell(door: WebSocket, ended: () => void): Response {
     }
   });
   door.addEventListener("message", (event) => {
+    recheck();
     try {
       server.send(event.data as string | ArrayBuffer);
     } catch {
