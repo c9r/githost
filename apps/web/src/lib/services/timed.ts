@@ -59,7 +59,7 @@ function timedFetch<T extends Fetches>(
         try {
           return (await Reflect.apply(v, t, args)) as unknown;
         } finally {
-          budget.timed(`${name} ${pathOf(args[0])}`, Date.now() - asked);
+          budget.timed(`${name} ${pathOf(args[0])}`, Date.now() - asked, asked);
         }
       };
     },
