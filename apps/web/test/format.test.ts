@@ -3,8 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  clock,
+  dayOf,
   longDate,
+  longDay,
   moment,
+  momentDay,
+  setZoneSource,
+  shortDate,
   refName,
   relative,
   relativeWords,
@@ -24,9 +30,42 @@ void test("past a month, a relative time is the site's day", () => {
   assert.equal(relative(Date.UTC(2026, 9, 6, 9), dec3), "Oct 6");
 });
 
-void test("a moment reads as people read dates: Nov 24, 2026, 11:00 UTC", () => {
-  assert.equal(moment(Date.UTC(2026, 10, 24, 11)), "Nov 24, 2026, 11:00 UTC");
-  assert.equal(moment(dec3), "Dec 3, 2026, 14:03 UTC");
+void test("a moment reads in the reader's zone, never UTC: Nov 24, 2026, 3:00 AM PST", () => {
+  setZoneSource(() => "America/Los_Angeles");
+  assert.equal(moment(Date.UTC(2026, 10, 24, 11)), "Nov 24, 2026, 3:00 AM PST");
+  assert.equal(moment(dec3), "Dec 3, 2026, 6:03 AM PST");
+  assert.equal(clock(dec3), "6:03 AM PST");
+  setZoneSource(() => "Asia/Tokyo");
+  assert.equal(moment(dec3), "Dec 3, 2026, 11:03 PM GMT+9");
+  setZoneSource(() => undefined);
+});
+
+void test("a moment's day is the reader's day; a calendar day never shifts", () => {
+  const late = Date.UTC(2026, 11, 4, 3); // Dec 3, 7 PM in Los Angeles
+  setZoneSource(() => "America/Los_Angeles");
+  assert.equal(longDate(late), "December 3, 2026");
+  assert.equal(dayOf(late), "Dec 3, 2026");
+  assert.equal(momentDay(late, dec3), "Dec 3");
+  assert.equal(relative(late, late + 40 * 86_400_000), "Dec 3, 2026");
+  // Days someone chose, or the API's YYYY-MM-DD, read as written in any zone.
+  assert.equal(shortDate("2026-12-04", dec3), "Dec 4");
+  assert.equal(
+    longDay(Date.parse("2026-12-04T23:59:59.999Z")),
+    "December 4, 2026",
+  );
+  setZoneSource(() => "Asia/Tokyo");
+  assert.equal(
+    longDay(Date.parse("2026-12-04T23:59:59.999Z")),
+    "December 4, 2026",
+  );
+  setZoneSource(() => undefined);
+});
+
+void test("where the zone is unknown, a moment reads relative, never as UTC", () => {
+  const hour = 3_600_000;
+  assert.equal(moment(dec3 - 3 * hour, dec3), "3\u00a0hours ago");
+  assert.equal(clock(dec3 + 10 * 60_000, dec3), "in\u00a010\u00a0min");
+  assert.doesNotMatch(moment(dec3), /UTC/);
 });
 
 void test("a relative time's number and unit never part at a line's end", () => {

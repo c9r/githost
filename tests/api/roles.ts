@@ -1,6 +1,6 @@
 // A session's role (V11; apps/repo/src/record/record-guide.ts), against the real engine: a start
 // with a role records its guide, read from the program's repository at its tip: the role's file,
-// githost's own section, then CLAUDE.md with its `@` imports in place. A renew reads the current
+// githost's own section, then AGENTS.md with its `@` imports in place. A renew reads the current
 // file; a role set mid-session is read then; a guide past 64 KB is cut, saying so; a missing role
 // ends the start failed, and a missing program is refused. githost reads the guide after it answers
 // (202 with `pending`, docs/api/runners.md "A session's role"), so each read waits for it.
@@ -27,7 +27,7 @@ export async function run(t: Helpers): Promise<void> {
   const { check, ok, call, bearer, eq, R } = t;
 
   await check(
-    "roles: a session's guide is its role, githost's section and the program's CLAUDE.md with its imports, at a commit",
+    "roles: a session's guide is its role, githost's section and the program's AGENTS.md with its imports, at a commit",
     async () => {
       const ada = await t.mk("ro-ada", "user");
       // ada's agent: `ada…/ro-lead-…` (scoped agents).
@@ -58,7 +58,7 @@ export async function run(t: Helpers): Promise<void> {
       const first = await files(null, [
         { path: "roles/lead.md", content: "# Lead\n\nYou lead.\n" },
         { path: "roles/worker.md", content: "# Worker\n\nYou build.\n" },
-        { path: "CLAUDE.md", content: "@CHARTER.md\n\n# The program\n" },
+        { path: "AGENTS.md", content: "@CHARTER.md\n\n# The program\n" },
         { path: "CHARTER.md", content: "# Charter\n\nBuild a host.\n" },
       ]);
       const runner = await ok<{ id: string; token: string }>(
@@ -147,7 +147,7 @@ export async function run(t: Helpers): Promise<void> {
       const g = s.guide!;
       eq(
         [g.program, g.commit, g.files, g.cut],
-        [program, first, ["roles/lead.md", "CLAUDE.md", "CHARTER.md"], false],
+        [program, first, ["roles/lead.md", "AGENTS.md", "CHARTER.md"], false],
         "read at the tip, from these files",
       );
       const text = g.text ?? "";
@@ -157,7 +157,7 @@ export async function run(t: Helpers): Promise<void> {
           at("You lead.") < at("# Working on githost") &&
           at("# Working on githost") < at("Build a host.") &&
           at("Build a host.") < at("# The program"),
-        `role, githost's section, then CLAUDE.md with its import in place: ${text.slice(0, 400)}`,
+        `role, githost's section, then AGENTS.md with its import in place: ${text.slice(0, 400)}`,
       );
       t.expect(!text.includes("@CHARTER.md"), "the import line is replaced");
 

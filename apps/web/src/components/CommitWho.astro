@@ -45,7 +45,7 @@ const linked = Astro.locals.me !== null;
   </span>
   {/* The date beside the author it belongs to, before who pushed it: after the push it read as the
      push's (design-head, 2026-12-15). */}
-  {when && <span class="cw-when"><Time at={at} title={`Committed ${moment(at)}`} /></span>}
+  {when && <span class="cw-when"><Time at={at} verb="Committed" /></span>}
   {by && (
     <span class="cw-by" title={pushedTitle}>
       pushed by {linked ? <a href={profilePath(by)}>{by}</a> : by}{owner !== undefined && <> for {linked ? <a href={profilePath(owner)}>{owner}</a> : owner}</>}

@@ -887,6 +887,48 @@ describe("POST /commits", () => {
     expect(r.puts).toBe(1);
   });
 
+  it("marks the hidden packs only for a commit on a parent a clone mayn't reach already", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { sql } = w.access.context;
+      const one = await first(w);
+      PacksSql.insert(
+        sql,
+        {
+          key: "r1/hidden.pack",
+          objects: 1,
+          bytes: 100,
+          agent: "octo",
+          cut: null,
+          merged: null,
+          hidden: true,
+        },
+        PacksSql.UNCOUNTED,
+        0,
+      );
+      const marked = () =>
+        PacksSql.select(sql).find((p) => p.key === "r1/hidden.pack")?.stray ??
+        [];
+      // On main's tip: its files and the tip's trees alone.
+      await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        message: "Edit\n",
+        edits: [edit("a.md", "a\n", null)],
+      });
+      const onTip = marked();
+      // At the first commit, which no ref is at any more: what it reaches may be set apart.
+      await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "side",
+        from: one.commit,
+        message: "Side\n",
+        edits: [edit("b.md", "b\n", null)],
+      });
+      return { onTip, onOld: marked() };
+    });
+    expect(out.onTip).toEqual([]);
+    expect(out.onOld).toEqual([PacksSql.UNKNOWN_TIP]);
+  });
+
   it("starts a new branch only with from, and from only while it doesn't exist", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
