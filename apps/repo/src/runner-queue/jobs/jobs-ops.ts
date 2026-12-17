@@ -366,12 +366,14 @@ function finish(
       // Taken as renewed, a session still running would be lost to its agent (brand-lead's hour).
       // The new one settles first: an agent has one live session, so the old one goes back only
       // once the new one has ended.
-      const renewed = spec.ends !== undefined && (result.ok || result.ended !== undefined);
+      const renewed =
+        spec.ends !== undefined && (result.ok || result.ended !== undefined);
       if (spec.ends !== undefined && renewed)
         moved.push(
           move(context, spec.ends, "ended", now, {
             why: "renewed",
-            kept: result.ended?.kind === "ended" ? result.ended.kept : result.kept,
+            kept:
+              result.ended?.kind === "ended" ? result.ended.kept : result.kept,
           }),
         );
       moved.push(
@@ -380,9 +382,16 @@ function finish(
           : move(context, j.session, "ended", now, { why: failed(result) }),
       );
       // Unless a stop for it waits: that one settles it.
-      if (spec.ends !== undefined && !renewed && JobsSql.countOpenFor(sql, spec.ends) === 0)
+      if (
+        spec.ends !== undefined &&
+        !renewed &&
+        JobsSql.countOpenFor(sql, spec.ends) === 0
+      )
         moved.push(
-          move(context, spec.ends, "running", now, { unstop: true, why: Inbound.NOT_RENEWED }),
+          move(context, spec.ends, "running", now, {
+            unstop: true,
+            why: Inbound.NOT_RENEWED,
+          }),
         );
       break;
     case "stop":

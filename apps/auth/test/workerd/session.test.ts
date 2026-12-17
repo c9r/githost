@@ -1144,7 +1144,9 @@ describe("starting", () => {
     );
     expect(early.status).toBe(503);
     await move(
-      moveOf(second, 1, "ended", { why: "failed: its runner took it and never answered" }),
+      moveOf(second, 1, "ended", {
+        why: "failed: its runner took it and never answered",
+      }),
     );
     await move(moveOf(first, 2, "running", { why: Inbound.NOT_RENEWED }));
     // Whoever made it hears the renewal didn't start, and that the old session goes on.
@@ -1156,17 +1158,37 @@ describe("starting", () => {
       expect.objectContaining({ moment: "failed", why: "start" }),
       { moment: "resumed", why: null, detail: null },
     ]);
-    const list = await call(AGENT, await seal("person"), "GET", "/session/list", null);
+    const list = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/list",
+      null,
+    );
     expect(field(list.body, "sessions")).toMatchObject([
       { id: second, state: "ended" },
       { id: first, state: "running" },
     ]);
     // Its agent stopped meanwhile, a session isn't put back.
-    expect((await call(AGENT, await seal("person"), "PUT", "/stop", null)).status).toBe(200);
-    const stopped = await call(AGENT, await seal("person"), "GET", "/session/" + first, null);
+    expect(
+      (await call(AGENT, await seal("person"), "PUT", "/stop", null)).status,
+    ).toBe(200);
+    const stopped = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/" + first,
+      null,
+    );
     expect(stopped.body).toMatchObject({ id: first, state: "stopping" });
     await move(moveOf(first, 3, "running", { why: Inbound.NOT_RENEWED }));
-    const after = await call(AGENT, await seal("person"), "GET", "/session/" + first, null);
+    const after = await call(
+      AGENT,
+      await seal("person"),
+      "GET",
+      "/session/" + first,
+      null,
+    );
     expect(after.body).toMatchObject({ id: first, state: "stopping" });
   });
 

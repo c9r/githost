@@ -381,7 +381,8 @@ function parseResult(body: Json): JobResult {
  */
 function renewedOf(v: unknown): RenewedOld | undefined {
   if (v === null) return { kind: "not-here" };
-  if (isObject(v) && v.ok === true) return { kind: "ended", kept: keptOf(v.kept) };
+  if (isObject(v) && v.ok === true)
+    return { kind: "ended", kept: keptOf(v.kept) };
   return undefined;
 }
 

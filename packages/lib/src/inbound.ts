@@ -129,7 +129,8 @@ interface InboundSessionMovedMessage {
  * a boot given up, a failure before the old session was ended), so the old session wasn't ended there
  * and may still run. It goes back from the stopping its renew put it in, to the state moved to.
  */
-const NOT_RENEWED = "not renewed: its renewal got no answer, so it may still run";
+const NOT_RENEWED =
+  "not renewed: its renewal got no answer, so it may still run";
 
 /**
  * A container's disk has dropped past a mark (RunnerQueue's disk-ops.ts): told once on the way down
