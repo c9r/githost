@@ -203,7 +203,7 @@ void describe("threads", () => {
     const t = threadShape(
       {
         ...thread,
-        reason: "decision",
+        reason: "comment",
         actor: { accountId: 2 ** 40 + 1, kind: "Bot", ownerId: null },
       },
       {
@@ -247,78 +247,6 @@ void describe("the summary", () => {
     assert.equal(
       s("comment", [{ kind: "comments", count: 1 }], ["ana"], "ana"),
       "You commented · 1 new comment",
-    );
-    // A decision a connected app answered: to the person it answered as, then to whoever asked,
-    // who hears the same way when it's taken back.
-    assert.equal(
-      s("decision", [
-        { kind: "recorded", to: "hold" },
-        { kind: "state", to: "decided" },
-        { kind: "through", app: "Claude (claude.ai)" },
-      ]),
-      "Recorded as your answer: hold · through Claude (claude.ai)",
-    );
-    assert.equal(
-      s("state_change", [
-        { kind: "state", to: "decided" },
-        { kind: "through", app: "Claude (claude.ai)" },
-      ]),
-      "You asked · decided, through Claude (claude.ai)",
-    );
-    assert.equal(
-      s("answer", [
-        {
-          kind: "answered",
-          choice: "hold",
-          was: null,
-          words: null,
-          byId: 1,
-          belief: false,
-        },
-        { kind: "state", to: "decided" },
-        { kind: "through", app: "Claude (claude.ai)" },
-      ]),
-      "An answer for you · answered: hold, through Claude (claude.ai)",
-    );
-    assert.equal(
-      s("state_change", [{ kind: "state", to: "open" }, { kind: "feedback" }]),
-      "You asked · reopened, new feedback",
-    );
-    assert.equal(
-      s("comment", [{ kind: "feedback" }]),
-      "You asked · new feedback",
-    );
-    assert.equal(
-      s("comment", [{ kind: "feedback" }]),
-      "You asked · new feedback",
-    );
-    // Replies to an answer, together: what they ask first, so it isn't lost among the reports.
-    const reply = (byId: number, question: string | null) => ({
-      kind: "replied" as const,
-      byId,
-      text: "I looked through this repository.",
-      question,
-    });
-    assert.equal(
-      s("reply", [reply(7, null), reply(8, null)], ["octo", "ana"]),
-      "Replies to your answer · 2 replies from octo, ana",
-    );
-    assert.equal(
-      s("reply", [reply(7, null), reply(8, "Should the totals change too?")]),
-      "Replies to your answer · 1 asks you: Should the totals change too?",
-    );
-    // Named where names are at hand, and the repliers' list left off, so the question isn't
-    // taken for another's.
-    assert.equal(
-      notificationSummary({
-        reason: "reply",
-        change: {
-          by: ["octo", "ana"],
-          items: [reply(7, null), reply(8, "Should the totals change too?")],
-        },
-        nameOf: (id) => (id === 8 ? "ana" : "octo"),
-      }),
-      "Replies to your answer · ana asks you: Should the totals change too?",
     );
     assert.equal(
       s("state_change", [{ kind: "state", to: "closed" }]),

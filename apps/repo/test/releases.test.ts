@@ -127,7 +127,6 @@ function fakes(
           refused: [],
         }),
         removeStatus: () => Promise.resolve(),
-        markAnswered: () => Promise.resolve(),
         audit: () => Promise.resolve(),
         unlist: async () => undefined,
         grant: () => Promise.reject(new Error("no grant reads here")),

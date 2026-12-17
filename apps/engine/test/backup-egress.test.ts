@@ -54,6 +54,8 @@ void describe("backupEgress", () => {
     assert.equal(r.headers.get("authorization"), "Bearer sealed");
     assert.equal(r.headers.get("cookie"), null);
     assert.equal(r.headers.get("accept"), "application/json");
+    // Unencoded: no hop transcodes it, and it keeps its length (backup-egress.ts).
+    assert.equal(r.headers.get("accept-encoding"), "identity");
     assert.equal(r.redirect, "manual");
     assert.equal(h.heard(), 1);
   });

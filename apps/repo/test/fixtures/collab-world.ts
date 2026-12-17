@@ -22,7 +22,6 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import * as WebhooksSql from "../../src/webhooks/webhooks-sql.ts";
 import * as EventsSql from "../../src/events/events-sql.ts";
 import * as RecordSql from "../../src/record/record-sql.ts";
-import * as AnswersSql from "../../src/answers/answers-sql.ts";
 import type * as Issues from "../../src/issues/issues.ts";
 import * as SaidSql from "../../src/said/said-sql.ts";
 import * as IssuesSql from "../../src/issues/issues-sql.ts";
@@ -125,7 +124,6 @@ const ports: Repo.Ports = {
     issueTypes: async () => [],
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
     removeStatus: () => Promise.resolve(),
-    markAnswered: () => Promise.resolve(),
     audit: () => Promise.resolve(),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
@@ -181,7 +179,6 @@ async function withCollab<T>(
         ...ProtectionSql.migrations,
         ...PacksSql.migrations,
         ...RecordSql.migrations,
-        ...AnswersSql.migrations,
         ...SaidSql.migrations,
         ...WatchesSql.migrations,
         ...OverlapSql.migrations,

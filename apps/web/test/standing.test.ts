@@ -2,7 +2,6 @@
 // line says. The page is acted on without checking, so each case here is one it must not get wrong.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Answered } from "../src/lib/standing/answered.ts";
 import { assumedFor, elsewhereNamed } from "../src/lib/standing/assumed.ts";
 import { inRankOrder } from "../src/lib/board-order.ts";
 import {
@@ -52,7 +51,6 @@ const agent = (
     issue?: NamedIssue;
     ago?: number;
     assuming?: string[];
-    answered?: Answered[];
     sessions?: Sessions;
   } | null,
   actedAt: number | null = NOW - MIN,
@@ -71,7 +69,6 @@ const agent = (
           text: `agent ${agentId}`,
           issue: said.issue ?? null,
           assuming: said.assuming ?? [],
-          answered: said.answered ?? [],
           ...(said.sessions ?? NO_SESSIONS),
         },
 });
@@ -80,10 +77,8 @@ const stand = (
   agents: AgentNow[],
   firstAt: number | null = null,
   revoked: readonly number[] = [],
-  told?: Parameters<typeof standingOf>[0]["told"],
 ) =>
   standingOf({
-    ...(told === undefined ? {} : { told }),
     repoId: HERE,
     open,
     agents,
@@ -336,7 +331,6 @@ void test("a guess the newest status leaves out is still shown, from the status 
     text: "before",
     issue: at("move"),
     assuming: ["nobody calls v1"],
-    answered: [],
     ...NO_SESSIONS,
   };
   const s = stand(
@@ -352,45 +346,6 @@ void test("a guess the newest status leaves out is still shown, from the status 
       [1, 7, "nobody calls v1"],
       [2, 2, "d"],
     ],
-  );
-});
-
-void test("a guess someone answered comes after the open ones, with the newest answer to it", () => {
-  const mark = (n: number, when: number): Answered => ({
-    n,
-    belief: { status: 1, n },
-    at: when,
-    repoId: HERE,
-    byId: 9,
-  });
-  const agents = [
-    agent(1, {
-      issue: at("move"),
-      assuming: ["settled", "open"],
-      answered: [mark(1, 10), mark(1, 20)],
-    }),
-    agent(2, { issue: at("docs"), assuming: ["d"] }),
-  ];
-  const s = stand([move, docs], agents);
-  assert.deepEqual(
-    s.assuming.map((a) => [a.text, a.answered?.at ?? null]),
-    [
-      ["open", null],
-      ["d", null],
-      ["settled", 20],
-    ],
-  );
-  // Just after the viewer answers it, it keeps the place it had.
-  const back = stand(
-    [move, docs],
-    agents,
-    null,
-    [],
-    (agentId, status, index) => agentId === 1 && status === 1 && index === 0,
-  );
-  assert.deepEqual(
-    back.assuming.map((a) => a.text),
-    ["settled", "open", "d"],
   );
 });
 
@@ -496,7 +451,6 @@ void test("a pull request shows what its author assumed opening it, and said abo
     text: "",
     issue,
     assuming,
-    answered: [],
     ...NO_SESSIONS,
   });
   const pull = {
@@ -517,13 +471,13 @@ void test("a pull request shows what its author assumed opening it, and said abo
     said(70, at("before"), "the last piece of work"),
   ];
   const brief = (a: ReturnType<typeof assumedFor>) =>
-    a.map((x) => [x.text, x.at, x.status, x.n, x.answered]);
-  // Each with the status it's in and its place there, which is what answering it names.
+    a.map((x) => [x.text, x.at, x.status, x.n]);
+  // Each with the status it's in and its place there, which is what addresses it.
   assert.deepEqual(brief(assumedFor(statuses, pull)), [
-    ["about the pull", 130, 2, 1, null],
-    ["found since", 110, 4, 1, null],
-    ["nobody outside calls it", 110, 4, 2, null],
-    ["first thought", 80, 6, 1, null],
+    ["about the pull", 130, 2, 1],
+    ["found since", 110, 4, 1],
+    ["nobody outside calls it", 110, 4, 2],
+    ["first thought", 80, 6, 1],
   ]);
   // Merged since: only what it was merged on.
   assert.deepEqual(
@@ -533,7 +487,7 @@ void test("a pull request shows what its author assumed opening it, and said abo
   // Named no issue as it opened: only that one status, whatever came before.
   assert.deepEqual(
     brief(assumedFor([said(90, null, "a"), said(80, job, "b")], pull)),
-    [["a", 90, 8, 1, null]],
+    [["a", 90, 8, 1]],
   );
   // Everything it said came later, about nothing tied to this: nothing is claimed.
   assert.deepEqual(assumedFor([said(120, null, "late")], pull), []);
@@ -549,7 +503,6 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: board,
       assuming: ["since"],
-      answered: [],
       ...NO_SESSIONS,
     },
     {
@@ -558,7 +511,6 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: at("other"),
       assuming: ["other work"],
-      answered: [],
       ...NO_SESSIONS,
     },
     {
@@ -567,7 +519,6 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: board,
       assuming: ["before"],
-      answered: [],
       ...NO_SESSIONS,
     },
     {
@@ -576,7 +527,6 @@ void test("an issue the pull request closes or links decides which statuses are 
       text: "",
       issue: { repoId: HERE, repo: "ada/maps", number: 3 },
       assuming: ["three"],
-      answered: [],
       ...NO_SESSIONS,
     },
   ];
@@ -606,8 +556,9 @@ void test("an issue the pull request closes or links decides which statuses are 
           text: "",
           issue: null,
           assuming: ["a"],
-          answered: [],
-          ...NO_SESSIONS,
+          session: null,
+          sessionNow: null,
+          agentNow: null,
         },
       ],
       {

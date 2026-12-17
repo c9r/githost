@@ -28,7 +28,7 @@ const DECISIONS_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 3,
     summary:
-      "Ask a decision (issues:write): {kind: ask|merge, subject, askedOf, question}. askedOf is a person or agent who reads here (the Tenant's reach 1), not revoked or retired (the directory 1), else 422. An ask needs a question; a merge is asked on an open pull request. The same open question to the same account answers the one asked. 201 with Decisions.Read.",
+      "Ask for a merge decision (issues:write): {kind: merge, subject, askedOf, question?}. askedOf is a person or agent who reads here (the Tenant's reach 1), not revoked or retired (the directory 1), else 422. A merge is asked on an open pull request. The same open question to the same account answers the one asked. 201 with Decisions.Read.",
   },
   {
     aspect: "decisions",
