@@ -18,7 +18,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { sessionPage, type SessionPage } from "../../../../lib/account/sessions";
 import { agentPath, agentsPath, blobPath, commitPath, loginParam, repoPath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
 import { flash } from "../../../../lib/page";
-import { endedWords, failedWhy, budgetWords, goalHref, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
+import { endedWords, endedDetail, budgetWords, goalHref, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
 import { anchor, parse } from "../../../../lib/transcript";
 import { sessionActs } from "../../../../lib/acts";
 import Icon from "../../../../components/Icon.astro";
@@ -119,7 +119,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         </Flash>
       )}
       <dl class="summary panel ss-sum ink-links">
-        <div><dt>{isLive ? "State" : "Ended"}</dt><dd><span>{isLive ? <>{state === "exhausted" ? <span>Waiting for budget since <Time at={budget !== null && budget.exhaustedAt !== null ? budget.exhaustedAt : s.since} /></span> : <span>{state === "unheard" ? "Unreachable" : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} /></span>}{state === "running" && s.usage !== null && s.usage.activity !== null && <span class="muted"> · {s.usage.activity === "working" ? "working" : "idle"}{s.usage.activitySince !== null && <> since <Time at={s.usage.activitySince} /></>}</span>}</> : <>{endedWords(s, newer?.startedBy ?? null)}{failedWhy(s) !== null && <>: {failedWhy(s)}</>}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}</>}</span></dd></div>
+        <div><dt>{isLive ? "State" : "Ended"}</dt><dd><span>{isLive ? <>{state === "exhausted" ? <span>Waiting for budget since <Time at={budget !== null && budget.exhaustedAt !== null ? budget.exhaustedAt : s.since} /></span> : <span>{state === "unheard" ? "Unreachable" : state[0]!.toUpperCase() + state.slice(1)} since <Time at={s.since} /></span>}{state === "running" && s.usage !== null && s.usage.activity !== null && <span class="muted"> · {s.usage.activity === "working" ? "working" : "idle"}{s.usage.activitySince !== null && <> since <Time at={s.usage.activitySince} /></>}</span>}</> : <>{endedWords(s, newer?.startedBy ?? null)}{s.endedAt !== null && <> <Time at={s.endedAt} /></>}{endedDetail(s) !== null && <span class="muted"> · its machine said: {endedDetail(s)}</span>}</>}</span></dd></div>
         {!isLive && <div><dt>Ran</dt><dd>{state === "failed" ? "didn't start" : span(iso(s.startedAt), iso(s.endedAt))}</dd></div>}
         {s.kept !== null && s.kept.length > 0 && (
           <div><dt>Its work</dt><dd><ul class="ss-kept">
