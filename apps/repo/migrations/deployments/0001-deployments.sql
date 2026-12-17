@@ -29,8 +29,11 @@ CREATE TABLE deployments (
   state TEXT CHECK (
     state IN ('error', 'failure', 'inactive', 'in_progress', 'queued', 'pending', 'success')
   ),
-  -- Its newest status's environment_url, '' before any: what the page links to.
+  -- Its newest status's environment_url, description and log_url, '' before any: what the page and
+  -- the instance's line show without reading the statuses.
   environment_url TEXT NOT NULL DEFAULT '',
+  status_description TEXT NOT NULL DEFAULT '',
+  log_url TEXT NOT NULL DEFAULT '',
   statuses INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL

@@ -32,6 +32,8 @@ type DeploymentRow = {
   readonly production: number;
   readonly state: Deployments.State | null;
   readonly environmentUrl: string;
+  readonly statusDescription: string;
+  readonly logUrl: string;
   readonly statuses: number;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -64,7 +66,8 @@ const DEPLOYMENT_COLUMNS =
   "deployment_id AS deploymentId, repo_id AS repoId, sha, ref, task, payload, environment, " +
   "original_environment AS originalEnvironment, description, creator_id AS creatorId, " +
   "creator_owner_id AS creatorOwnerId, transient, production, state, " +
-  "environment_url AS environmentUrl, statuses, created_at AS createdAt, updated_at AS updatedAt";
+  "environment_url AS environmentUrl, status_description AS statusDescription, log_url AS logUrl, " +
+  "statuses, created_at AS createdAt, updated_at AS updatedAt";
 
 const STATUS_COLUMNS =
   "status_id AS statusId, repo_id AS repoId, deployment_id AS deploymentId, state, description, " +
@@ -100,6 +103,8 @@ function fromDeploymentRow(r: DeploymentRow): Deployments.Val {
     production: r.production !== 0,
     state: r.state ?? undefined,
     environmentUrl: r.environmentUrl,
+    statusDescription: r.statusDescription,
+    logUrl: r.logUrl,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
@@ -205,7 +210,9 @@ function listEnvironments(
   const { total } = sql
     .exec<{ total: number }>("SELECT count(*) AS total FROM environments")
     .one();
-  return { items, total };
+  // One index walk an environment, at most a page's.
+  const newest = items.map((e) => newestIn(sql, e.name) ?? null);
+  return { items, newest, total };
 }
 
 // ---- Deployments ----
@@ -347,9 +354,10 @@ function countIn(sql: SqlStorage, environment: string): number {
 }
 
 /**
- * auto_inactive's: the earlier deployments in `environment` before `deploymentId` that are
- * non-transient, non-production and whose state is success (GitHub's docs). Each success marks the
- * ones before it, so at most a few stand at once.
+ * auto_inactive's: the earlier non-transient deployments in `environment` before `deploymentId`
+ * whose state is success. GitHub's docs also leave out production ones, but GitHub marks an earlier
+ * production deployment inactive when a newer one succeeds, and what deploys to production relies on
+ * it, so we do as GitHub does. Each success marks the ones before it, so at most a few stand at once.
  */
 function activeBefore(
   sql: SqlStorage,
@@ -361,7 +369,7 @@ function activeBefore(
       "SELECT " +
         DEPLOYMENT_COLUMNS +
         " FROM deployments WHERE environment = ? AND deployment_id < ? AND state = 'success'" +
-        " AND transient = 0 AND production = 0 ORDER BY deployment_id DESC",
+        " AND transient = 0 ORDER BY deployment_id DESC",
       environment,
       deploymentId,
     )
@@ -419,10 +427,13 @@ function insertStatus(sql: SqlStorage, s: StatusInsert): Deployments.StatusVal {
   );
   sql.exec(
     "UPDATE deployments SET state = ?, environment = ?, environment_url = ?, " +
-      "statuses = statuses + 1, updated_at = ? WHERE deployment_id = ?",
+      "status_description = ?, log_url = ?, statuses = statuses + 1, updated_at = ? " +
+      "WHERE deployment_id = ?",
     s.state,
     s.environment,
     s.environmentUrl,
+    s.description,
+    s.logUrl,
     s.createdAt,
     s.deploymentId,
   );

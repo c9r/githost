@@ -348,6 +348,7 @@ describe("deployments", () => {
     expect(envs.body).toMatchObject({
       total: 1,
       items: [{ name: "production", environmentId: 1 }],
+      newest: [{ deploymentId: 1 }],
     });
 
     // Another environment, named with another case, is the one environment.
@@ -385,8 +386,8 @@ describe("deployments", () => {
     expect(await list("?sha=" + A)).toEqual([1]);
     expect(await list("?ref=dev&limit=1")).toEqual([3]);
     expect(await list("?before=3&limit=1")).toEqual([2]);
-    // The owner's reads and writes ask no Tenant.
-    expect(f.calls).toEqual([]);
+    // The owner's reads and writes ask no Tenant; only the stranger's are asked.
+    expect(f.calls.filter((c) => c !== "role " + String(STRANGER))).toEqual([]);
   });
 
   it("deploys a tag, and a commit by id the engine finds here; 422 for a ref naming nothing", async () => {
@@ -486,6 +487,8 @@ describe("deployments", () => {
     ).toMatchObject({
       state: "success",
       environmentUrl: "https://qa.example",
+      statusDescription: "Deployed",
+      logUrl: "https://ci.example/1",
     });
 
     const two = await deploy();
@@ -551,9 +554,10 @@ describe("deployments", () => {
       state: "success",
     });
     const two = await deploy();
-    // Production isn't made inactive by auto_inactive, so the first stays active.
+    // Its own success, without auto_inactive, leaves the first active beside it.
     await as(stub, OWNER, "POST", "/deployments/2/statuses", {
       state: "success",
+      autoInactive: false,
     });
     const refused = await as(
       stub,
