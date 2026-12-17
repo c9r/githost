@@ -78,6 +78,7 @@ import {
   withLimit,
 } from "./engine-size.ts";
 import { commandList, nativeHead } from "./framing.ts";
+import { rootsBody } from "./roots-body.ts";
 import { BUSY_WAITS_MS, drained, restartAt, staleStop } from "./restart.ts";
 import { Ingest } from "./ingest.ts";
 import {
@@ -613,11 +614,7 @@ const isObject = (v: unknown): v is object =>
 
 /**
  * The engine's JSON body for a reclaim job: `body`'s fields and `roots`, the object ids stored at
- * `rootsKey`, streamed from R2 into the body a line at a time, so this object never holds the list.
- * With a `delta` (engine.ts RootsDelta), the stored ids it removes are left out, its visible ids
- * follow the object's first `delta.base` lines, and its kept ids follow the rest: only the delta is
- * held. A line that isn't an object id, or an object shorter than `delta.base`, fails the body, and
- * with it the job.
+ * `rootsKey` with `delta` applied (roots-body.ts), streamed from R2 into the body a line at a time.
  */
 async function withRoots(
   packs: R2Bucket,
@@ -628,58 +625,7 @@ async function withRoots(
   const stored = await packs.get(packKey(rootsKey));
   if (stored === null)
     throw new Error(`The job's roots aren't stored (${rootsKey})`);
-  const encoder = new TextEncoder();
-  const decoder = new TextDecoder();
-  const head = JSON.stringify(body);
-  const removed = new Set(delta?.removed ?? []);
-  const shownAt = delta?.base ?? 0;
-  let partial = "";
-  let first = true;
-  let line = 0;
-  let shown = delta === undefined;
-  const ids = (list: readonly string[]): string => {
-    let out = "";
-    for (const id of list) {
-      out += (first ? '"' : ',"') + id + '"';
-      first = false;
-    }
-    return out;
-  };
-  // The delta's visible ids, once, where the object's visible part ends.
-  const showAdded = (): string => {
-    if (shown) return "";
-    shown = true;
-    return ids(delta?.visible ?? []);
-  };
-  const roots = new TransformStream<Uint8Array, Uint8Array>({
-    start(c) {
-      c.enqueue(encoder.encode(head.slice(0, -1) + ',"roots":['));
-    },
-    transform(chunk, c) {
-      const lines = (partial + decoder.decode(chunk, { stream: true })).split(
-        "\n",
-      );
-      partial = lines.pop() ?? "";
-      let out = "";
-      for (const id of lines) {
-        if (!OID.test(id)) throw new Error(`Not an object id in ${rootsKey}`);
-        if (line === shownAt) out += showAdded();
-        line++;
-        if (!removed.has(id)) out += ids([id]);
-      }
-      if (out !== "") c.enqueue(encoder.encode(out));
-    },
-    flush(c) {
-      if (partial + decoder.decode() !== "")
-        throw new Error(`${rootsKey} ends inside a line`);
-      if (line < shownAt)
-        throw new Error(
-          `${rootsKey} lists ${String(line)} roots, fewer than its ${String(shownAt)} visible`,
-        );
-      c.enqueue(encoder.encode(showAdded() + ids(delta?.kept ?? []) + "]}"));
-    },
-  });
-  return stored.body.pipeThrough(roots);
+  return rootsBody(stored.body, body, rootsKey, delta);
 }
 
 /** A job's split as the engine's body reads it (reclaim.rs Split). */

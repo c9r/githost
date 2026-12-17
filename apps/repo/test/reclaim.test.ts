@@ -1001,7 +1001,7 @@ describe("reclaim", () => {
       expect(PacksSql.selectCacheEpoch(c.sql)).toBe(1);
       expect(PacksSql.selectCollect(c.sql)).toBe(undefined);
       expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("swapped");
-      // Each job's roots object is garbage from its start, collected a grace after its deadline.
+      // Both jobs walk from the one roots object in force (the base), which isn't garbage while it is.
       for (const j of [scan, req]) {
         if (
           j.job.kind === "repack" ||
@@ -1009,13 +1009,12 @@ describe("reclaim", () => {
           j.job.kind === "mirror"
         )
           throw new Error("not a reclaim job");
-        const [row] = c.sql
-          .exec<{ at: number }>(
-            "SELECT at FROM pack_garbage WHERE key = ?",
-            j.job.rootsKey,
-          )
-          .toArray();
-        expect(row?.at).toBeGreaterThan(Date.now() + JOB_DEADLINE_MS / 2);
+        expect(j.job.rootsKey).toBe(PacksSql.selectRootsBase(c.sql)?.key);
+        expect(
+          c.sql
+            .exec("SELECT 1 FROM pack_garbage WHERE key = ?", j.job.rootsKey)
+            .toArray(),
+        ).toEqual([]);
       }
     });
     // The next grant names the old pack in `forget`, so no engine serves it again.

@@ -168,6 +168,12 @@ async function heldAlarm(repoId: number, held: Gate): Promise<number> {
   return ms;
 }
 
+/** How many roots reclaim's fold has brought into pack_roots so far (ReclaimOps.copyRoots). */
+const folded = (c: Repo.Context): number =>
+  c.sql
+    .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_roots WHERE live = 1")
+    .one().n;
+
 const list = (keys: string[]): ListPage => ({
   objects: keys.map((key) => ({ key, uploaded: 0, size: 1 })),
   cursor: null,
@@ -314,15 +320,12 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
     const alarm = runDurableObjectAlarm(stub(9607)).finally(() => {
       run.done = true;
     });
-    // Requests served with the copy part done: copied in one statement, there are none.
+    // Requests served with the fold part done: folded in one statement, there are none.
     let during = 0;
     const waits: number[] = [];
     while (!run.done) {
       const t0 = Date.now();
-      const copied = await inRepo(
-        9607,
-        (c) => PacksSql.countJobRoots(c.sql).count,
-      );
+      const copied = await inRepo(9607, folded);
       waits.push(Date.now() - t0);
       if (copied > 0 && copied < ROOTS) during++;
       // Spaced, as requests from a network are: back to back in one process they'd leave the
@@ -347,7 +350,7 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
   ): Promise<void> {
     for (;;) {
       const acted = await inRepo(repoId, (c) => {
-        const copied = PacksSql.countJobRoots(c.sql).count;
+        const copied = folded(c);
         expect(copied, "the copy finished first").toBeLessThan(roots);
         if (copied <= past) return false;
         act(c);
@@ -451,7 +454,7 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
     expect(jobs.map((j) => j.job.kind)).toEqual(["check"]);
     await inRepo(9609, (c) => {
       expect(PacksSql.selectWork(c.sql, "reclaim")).toBeDefined();
-      expect(PacksSql.countJobRoots(c.sql).count).toBe(ROOTS);
+      expect(folded(c)).toBe(ROOTS);
     });
   });
 });
