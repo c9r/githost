@@ -4449,10 +4449,16 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
         ],
         more: false,
         omitted: false,
+        administers: false,
       });
       expect(
         await ok(home(), "GET", "/reach/invitations", as("member")),
-      ).toEqual({ invitations: [], more: false, omitted: false });
+      ).toEqual({
+        invitations: [],
+        more: false,
+        omitted: false,
+        administers: false,
+      });
       // The inviter sees it as the Tenant's owner, and doesn't answer for the agent.
       expect(
         await ok(home(), "GET", "/reach/invitations", as("stranger")),
@@ -4493,7 +4499,12 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       await ok(org(), "DELETE", "/", auth("delete"));
       expect(
         await ok(home(), "GET", "/reach/invitations", as("person")),
-      ).toEqual({ invitations: [], more: false, omitted: true });
+      ).toEqual({
+        invitations: [],
+        more: false,
+        omitted: true,
+        administers: false,
+      });
       // The inviter still reads its list, the agent's row not answerable by it.
       expect(
         await ok(home(), "GET", "/reach/invitations", as("stranger")),
@@ -4518,7 +4529,12 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
         .run();
       expect(
         await ok(home(), "GET", "/reach/invitations", as("person")),
-      ).toEqual({ invitations: [], more: false, omitted: false });
+      ).toEqual({
+        invitations: [],
+        more: false,
+        omitted: false,
+        administers: false,
+      });
       const refused = await call(
         home(),
         "POST",
@@ -8549,11 +8565,13 @@ describe("the feed and reviews, as a reader sees them", () => {
       ],
       more: false,
       omitted: false,
+      administers: false,
     });
     expect(await ok(t, "GET", "/reach/invitations", as("member"))).toEqual({
       invitations: [],
       more: false,
       omitted: false,
+      administers: false,
     });
   });
 
@@ -8590,6 +8608,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       invitations: [],
       more: false,
       omitted: false,
+      administers: false,
     });
     // Invited to it, the stranger sees their own invitation.
     await ok(t, "POST", "/reach/invitations", as("person"), {
@@ -8600,6 +8619,12 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
     expect(await ok(t, "GET", of, as("stranger"))).toMatchObject({
       invitations: [{ inviteeId: A.stranger, answerable: true }],
+      // Theirs, but not the repository's list: REST answers them 404 (docs/api/v3.md, members:admin).
+      administers: false,
+    });
+    // The org's owner administers it.
+    expect(await ok(t, "GET", of, as("person"))).toMatchObject({
+      administers: true,
     });
   });
 
@@ -9230,6 +9255,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       ],
       more: false,
       omitted: false,
+      administers: false,
     });
     const all: unknown = await ok(t, "GET", "/reach/invitations", as("person"));
     expect(Reflect.get(Object(all), "more")).toBe(true);
