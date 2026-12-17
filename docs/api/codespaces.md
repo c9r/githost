@@ -62,11 +62,16 @@ GitHub's object, with these values:
   | running | `Available` |
   | starting | `Starting` |
   | stopping | `ShuttingDown` |
-  | asleep, with its machine woken for a visit | `Available` (`Starting` just after a start) |
+  | asleep, with its machine woken for a visit | `Available` (`Starting` just after a start, until the container is up) |
+  | asleep, its machine asked to stop | `ShuttingDown` |
   | asleep otherwise, stopped, or never run | `Shutdown` |
 
   A list can't ask each container whether it runs. So in a list, an asleep agent whose machine was woken for a
   visit shows `Shutdown`; reading that one codespace shows `Available`.
+- **`owner`** is the agent, whose machine it is, and **`billable_owner`** is the person who owns the agent
+  and pays for it. GitHub's `owner` is the person who made the codespace; here the agent is the one that
+  lives in it, and a codespace is listed by the person who may open it.
+- **`repository`** is the repository of the agent's latest goal, or `null` when you can't read it.
 - **`web_url`** is the machine's page, `/agents/<owner>/<name>/machine`.
 - **`url`**, **`start_url`**, **`stop_url`** and **`machines_url`** are this API's.
 - **`idle_timeout_minutes`** is 10: a machine woken for a visit goes down 10 minutes after its last use.
@@ -76,6 +81,12 @@ GitHub's object, with these values:
 ## What's missing
 
 - **Not in your list yet:** organizations' agents whose chain you head. You can still open each one by its name.
+- **An agent shows up after its next start:** your list learns an agent has a machine when the agent's
+  session next starts on a container.
+- **`total_count` can run high:** it counts an agent that was just revoked or retired until the agent's list
+  entry catches up, so a page can come back shorter than `per_page`. Follow `Link`, as `gh` does.
+- **The repository filter matches the goal's `owner/name`:** after a repository is renamed or moved, an agent
+  whose goal names the old name isn't found under the new one until its goal changes.
 - **Not known yet, and left out rather than made up:** `git_status`'s counts and ref, `location`, the
   repository's `private`, and `devcontainer_path`.
 - **Not yet:** `connection` (how `gh codespace ssh`, `cp` and `logs` connect), creating and deleting

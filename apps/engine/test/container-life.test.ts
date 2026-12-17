@@ -342,16 +342,41 @@ void describe("an agent's container", () => {
   void it("is asked down once by a person's codespace stop, and ended if it stays", async () => {
     const w = new World();
     // Nothing up: nothing to stop.
-    assert.equal(w.life.askStop("visit-stopped"), false);
+    assert.equal(await w.life.askStop("visit-stopped"), "down");
+    assert.equal(w.life.stopping, false);
     w.work = { open_jobs: 0, sessions: [{ state: "asleep" }] };
     await w.life.boot(OF);
-    assert.equal(w.life.askStop("visit-stopped"), true);
-    assert.equal(w.life.askStop("visit-stopped"), true);
+    assert.equal(await w.life.askStop("visit-stopped"), "stopping");
+    assert.equal(await w.life.askStop("visit-stopped"), "stopping");
+    assert.equal(w.life.stopping, true);
     assert.deepEqual([w.signals, w.destroyed], [[15], 0]);
     for (let i = 0; i < Life.STOP_CHECKS; i++) await w.tick();
     assert.deepEqual([w.signals, w.destroyed], [[15], 1]);
-    // githost asked for it, so nothing is woken.
-    assert.deepEqual(w.reports.at(-1), {});
+    // Told as an end nobody asked for: repo's cutOff wakes a running session, and none ran here.
+    assert.deepEqual(w.reports.at(-1), { cut: "its container stopped" });
+  });
+
+  void it("isn't asked down by a codespace stop while its agent works", async () => {
+    const w = new World();
+    w.work = { open_jobs: 1, sessions: [{ state: "asleep" }] };
+    await w.life.boot(OF);
+    assert.equal(await w.life.askStop("visit-stopped"), "busy");
+    w.work = { open_jobs: 0, sessions: [{ state: "running" }] };
+    assert.equal(await w.life.askStop("visit-stopped"), "busy");
+    assert.deepEqual([w.signals, w.life.stopping], [[], false]);
+  });
+
+  void it("cuts, and so wakes, a session started between a codespace stop's check and its end", async () => {
+    const w = new World();
+    w.work = { open_jobs: 0, sessions: [{ state: "asleep" }] };
+    await w.life.boot(OF);
+    assert.equal(await w.life.askStop("visit-stopped"), "stopping");
+    // A send wakes the agent while githostd saves and exits.
+    w.work = { open_jobs: 0, sessions: [{ state: "running" }] };
+    for (let i = 0; i < Life.STOP_CHECKS; i++) await w.tick();
+    assert.equal(w.destroyed, 1);
+    assert.equal(w.calls.at(-1), ENDED);
+    assert.equal(typeof Reflect.get(Object(w.reports.at(-1)), "cut"), "string");
   });
 
   void it("stops one that has run its longest, though it says it's working", async () => {

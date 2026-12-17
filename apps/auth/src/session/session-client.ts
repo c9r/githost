@@ -537,7 +537,7 @@ async function codespaceAct(
   access: Client.AccountAccess,
   ref: Account.Ref,
   act: "start" | "stop",
-): Promise<Session.Codespace & { readonly stopping?: boolean }> {
+): Promise<Session.Codespace> {
   const response = await Client.callAccount(
     access,
     ref,
@@ -545,7 +545,7 @@ async function codespaceAct(
     "/codespace/" + act,
     null,
   );
-  return response.json<Session.Codespace & { readonly stopping?: boolean }>();
+  return response.json<Session.Codespace>();
 }
 
 /** `GET /codespaces`, at a person: a page of their agents' machines they may open. One subrequest. */

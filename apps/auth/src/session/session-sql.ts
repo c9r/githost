@@ -1163,7 +1163,11 @@ function setMachineSize(
 }
 
 /** At the agent: someone woke its machine for a visit, at `at`. */
-function setMachineWoken(sql: SqlStorage, accountId: number, at: number): void {
+function setMachineWoken(
+  sql: SqlStorage,
+  accountId: number,
+  at: number | null,
+): void {
   ensureState(sql, accountId);
   sql.exec(
     "UPDATE SessionState SET machineWokenAt = ? WHERE accountId = ?",

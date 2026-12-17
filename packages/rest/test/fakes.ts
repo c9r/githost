@@ -346,7 +346,7 @@ function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
           wokenAt: CODESPACE_NOW,
         };
       if (method === "POST" && url.pathname === "/codespace/stop")
-        return { ...CODESPACE, running: true, stopping: true };
+        return { ...CODESPACE, running: true, stopping: true, wokenAt: null };
     }
     if (method === "GET" && url.pathname === "/tree" && id === AGENT)
       return treeFor(viewer, near);
@@ -382,6 +382,7 @@ export const CODESPACE = {
   session: { state: "asleep", since: 1_700_000_100_000, session: "s1" },
   machine: { size: "standard-2", loginOf: null, repo: "mona/kiosk" },
   running: true,
+  stopping: false,
   wokenAt: CODESPACE_NOW - 60_000,
 } as const;
 

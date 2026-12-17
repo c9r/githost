@@ -2799,9 +2799,14 @@ async function codespaceOf(
   const machine = machineListed(sql, agent.accountId, live);
   if (machine === null || agent.retiredAt !== null) throw notFound();
   const row = SessionSql.ensureState(sql, agent.accountId);
-  let running: boolean | null =
-    live?.state === "running" ? true : live === undefined ? false : null;
-  if (live?.state === "asleep") running = await containerRuns(access, live);
+  const container =
+    live?.state === "asleep" ? await containerRuns(access, live) : null;
+  const running: boolean | null =
+    live?.state === "running"
+      ? true
+      : live === undefined
+        ? false
+        : (container?.running ?? null);
   return {
     agentId: agent.accountId,
     ownerId: agent.ownerId,
@@ -2810,6 +2815,7 @@ async function codespaceOf(
     session: Session.compactOfRow(row),
     machine,
     running,
+    stopping: container?.stopping === true,
     wokenAt: SessionSql.selectMachine(sql, agent.accountId).wokenAt,
   };
 }
@@ -2818,7 +2824,7 @@ async function codespaceOf(
 async function containerRuns(
   access: Account.ContextAccess,
   live: Session.Val,
-): Promise<boolean | null> {
+): Promise<{ readonly running: boolean; readonly stopping: boolean } | null> {
   const { context } = access;
   try {
     const { token } = await runnerQueueAccess(access, "machine");
@@ -2831,8 +2837,9 @@ async function containerRuns(
     );
     if (!res.ok) return null;
     const body: unknown = await res.json();
-    const running = Session.isRecord(body) ? body.running : undefined;
-    return typeof running === "boolean" ? running : null;
+    if (!Session.isRecord(body) || typeof body.running !== "boolean")
+      return null;
+    return { running: body.running, stopping: body.stopping === true };
   } catch (error) {
     console.error("codespace: asking its container", error);
     return null;
@@ -2859,7 +2866,7 @@ async function startCodespace(
  */
 async function stopCodespace(
   access: Account.ContextAccess,
-): Promise<Session.Codespace & { readonly stopping: boolean }> {
+): Promise<Session.Codespace> {
   const { agent } = await requireMachineOpener(access);
   const { context } = access;
   const live = SessionSql.selectLive(context.sql, agent.accountId);
@@ -2881,6 +2888,14 @@ async function stopCodespace(
     );
     if (!res.ok) {
       await res.body?.cancel();
+      // The container's own check: its runner had a job open, or a session that had just started.
+      if (res.status === 409)
+        throw new HttpError({
+          status: 409,
+          type: "agent-working",
+          message:
+            "Its agent is working in it: stop the agent to stop its machine",
+        });
       throw new HttpError({
         status: 502,
         type: "machine-unanswered",
@@ -2890,11 +2905,13 @@ async function stopCodespace(
     const body: unknown = await res.json();
     stopping = Session.isRecord(body) && body.stopping === true;
   }
+  // A visit's wake is over: it no longer says Starting.
+  SessionSql.setMachineWoken(context.sql, agent.accountId, null);
   const codespace = await codespaceOf(access);
   return {
     ...codespace,
     running: stopping ? true : codespace.running,
-    stopping,
+    stopping: stopping || codespace.stopping,
   };
 }
 

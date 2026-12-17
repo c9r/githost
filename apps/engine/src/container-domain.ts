@@ -299,11 +299,20 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     const key = kv.get<string>(DOOR_KEY);
     // Answered here, not by the door: whether it runs (a codespace's state), and a person's stop.
     if (op === "state")
-      return Response.json({ running: container?.running === true });
-    if (op === "down")
       return Response.json({
-        stopping: this.life?.askStop("visit-stopped") === true,
+        running: container?.running === true,
+        stopping: this.life?.stopping === true,
       });
+    if (op === "down") {
+      const asked = (await this.life?.askStop("visit-stopped")) ?? "down";
+      if (asked === "busy")
+        throw new HttpError({
+          status: 409,
+          type: "agent-working",
+          message: "its agent is working on its machine",
+        });
+      return Response.json({ stopping: asked === "stopping" });
+    }
     if (!MachineDoor.isMachineOp(op)) throw new Error("unreachable");
     if (container?.running !== true || key === undefined)
       throw new HttpError({
