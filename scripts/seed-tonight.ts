@@ -295,6 +295,29 @@ const stop = async (n: Name, session: string): Promise<void> => {
 const routerCard = card("issues/tile-store.md");
 const routerSession = await start("router", routerCard);
 const routerToken = await sessionToken(routerSession);
+// router's session takes the mention in, as githost's plugin does at its next step: the comment then
+// says it heard, and in which session (prod-reach's `mentioned`).
+for (let tries = 0; tries < 10; tries++) {
+  const taken = (await api(
+    "GET",
+    "/api/v3/notifications?wait=5",
+    undefined,
+    routerToken,
+  )) as unknown as {
+    readonly delivery?: { readonly id: string } | null;
+    readonly id?: string;
+  } | null;
+  const id = taken?.delivery?.id ?? taken?.id;
+  if (id !== undefined) {
+    await api(
+      "POST",
+      `/api/v3/notifications/deliveries/${id}/ack`,
+      {},
+      routerToken,
+    );
+    break;
+  }
+}
 await says(
   routerToken,
   "Copying the zoom 10–12 tiles to the new store; 40% done.",
