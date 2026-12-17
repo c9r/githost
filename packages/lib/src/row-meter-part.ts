@@ -12,7 +12,12 @@ export interface Tally {
 /** One invocation's count while it runs. */
 export interface Meter {
   /** Cursors still growing: summed when the invocation ends. */
-  readonly cursors: { cursor: RowCounts; part: Tally | undefined }[];
+  readonly cursors: {
+    cursor: RowCounts;
+    part: Tally | undefined;
+    /** The statement's text, for the invocation's costliest (`rows.top`). */
+    query: string;
+  }[];
   /** Counts known at once (the key-value API, setAlarm), the invocation's own. */
   readonly direct: Tally;
   readonly parts: Map<string, Tally>;

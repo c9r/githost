@@ -44,6 +44,8 @@ export interface Use extends Rows {
   readonly path: string | undefined;
   /** Subtotals by label within it: `message <type>` for each kind of queued message an alarm ran. */
   readonly parts: Readonly<Record<string, Rows>>;
+  /** Its costliest statements (text cut short), with their rows: where to look when a use grows. */
+  readonly top: readonly (Rows & { readonly sql: string })[];
   /** The trace's start, ms. */
   readonly start: number;
 }
@@ -73,8 +75,23 @@ export function routeOf(
   return best.path;
 }
 
+/** Each attribute a `rows` span carries, as a column of its own (the collector keeps them as JSON). */
+const ATTRIBUTES = [
+  "class",
+  "kind",
+  "object",
+  "method",
+  "path",
+  "read",
+  "written",
+  "statements",
+  "parts",
+  "top",
+] as const;
+
 const SQL = `
-SELECT start_ms AS start, attributes FROM spans WHERE name = 'rows' ORDER BY start_ms`;
+SELECT start_ms AS start, ${ATTRIBUTES.map((a) => `json_extract(attributes, '$."rows.${a}"') AS "${a}"`).join(", ")}
+FROM spans WHERE name = 'rows' ORDER BY start_ms`;
 
 /** Every `rows` span on the counting serve at `base`, in order; `since` (trace ms) drops earlier ones. */
 export async function readRows(base: string, since = 0): Promise<Use[]> {
@@ -97,27 +114,26 @@ export async function readRows(base: string, since = 0): Promise<Use[]> {
     if (!Array.isArray(row)) continue;
     const start = Number(row[at("start")]);
     if (start < since) continue;
-    const raw: unknown = row[at("attributes")];
-    const a: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
     const str = (k: string): string | undefined => {
-      const v = field(a, k);
+      const v: unknown = row[at(k)];
       return typeof v === "string" ? v : undefined;
     };
     const num = (k: string): number => {
-      const v = field(a, k);
+      const v: unknown = row[at(k)];
       return typeof v === "number" ? v : 0;
     };
-    const parts = str("rows.parts");
+    const parts = str("parts");
     uses.push({
-      class: str("rows.class") ?? "?",
-      kind: str("rows.kind") ?? "?",
-      object: str("rows.object") ?? "",
-      method: str("rows.method"),
-      path: str("rows.path"),
-      read: num("rows.read"),
-      written: num("rows.written"),
-      statements: num("rows.statements"),
+      class: str("class") ?? "?",
+      kind: str("kind") ?? "?",
+      object: str("object") ?? "",
+      method: str("method"),
+      path: str("path"),
+      read: num("read"),
+      written: num("written"),
+      statements: num("statements"),
       parts: parts === undefined ? {} : partsOf(JSON.parse(parts)),
+      top: topOf(str("top")),
       start,
     });
   }
@@ -213,6 +229,51 @@ function partsOf(v: unknown): Record<string, Rows> {
     };
   }
   return out;
+}
+
+function topOf(text: string | undefined): (Rows & { sql: string })[] {
+  if (text === undefined) return [];
+  const v: unknown = JSON.parse(text);
+  if (!Array.isArray(v)) return [];
+  return v.map((t: unknown) => {
+    const n = (f: string): number => {
+      const x = field(t, f);
+      return typeof x === "number" ? x : 0;
+    };
+    const sql = field(t, "sql");
+    return {
+      sql: typeof sql === "string" ? sql : "",
+      read: n("read"),
+      written: n("written"),
+      statements: n("statements"),
+    };
+  });
+}
+
+/**
+ * Where two runs of a use differ: each statement's rows per use in `after` less in `before`, the
+ * largest first. What a growth failure names, so its cause is in the message.
+ */
+export function topGrowth(
+  before: readonly Use[],
+  after: readonly Use[],
+  key: string,
+): string[] {
+  const per = (uses: readonly Use[]): Map<string, number> => {
+    const of = uses.filter((u) => useKey(u) === key);
+    const m = new Map<string, number>();
+    for (const u of of)
+      for (const t of u.top)
+        m.set(t.sql, (m.get(t.sql) ?? 0) + (t.read + t.written) / of.length);
+    return m;
+  };
+  const b = per(before);
+  return [...per(after)]
+    .map(([sql, n]): [string, number] => [sql, n - (b.get(sql) ?? 0)])
+    .filter(([, d]) => d > 0)
+    .sort(([, x], [, y]) => y - x)
+    .slice(0, 3)
+    .map(([sql, d]) => `+${String(Math.round(d))} ${sql}`);
 }
 
 function field(v: unknown, key: string): unknown {

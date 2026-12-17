@@ -28,7 +28,8 @@ export type SuiteName =
   | "billing"
   | "ui"
   | "serve"
-  | "selfhost";
+  | "selfhost"
+  | "rows";
 
 /** Every suite: what a file under the shared machinery, or one no rule claims, reaches. */
 export const EVERY: readonly SuiteName[] = [
@@ -48,6 +49,7 @@ export const EVERY: readonly SuiteName[] = [
   "ui",
   "serve",
   "selfhost",
+  "rows",
 ];
 
 // What serves githost: a change to the gateway or the engine can break anything served.
@@ -64,6 +66,7 @@ const SERVED: readonly SuiteName[] = [
   "ui",
   "serve",
   "selfhost",
+  "rows",
 ];
 
 /** A path prefix ("dir/") or exact file, and the suites a change to it can make fail. */
@@ -156,6 +159,10 @@ const RULES: readonly Rule[] = [
   { paths: ["tests/gh/"], suites: ["gh", "unit"] },
   { paths: ["tests/billing/"], suites: ["billing"] },
   { paths: ["tests/serve/"], suites: ["serve"] },
+  {
+    paths: ["tests/system/rows.ts", "tests/system/rows.test.ts", "tests/system/rows.json"],
+    suites: ["rows"],
+  },
   // Fixtures and stand-ins other suites share.
   { paths: ["tests/markdown/"], suites: ["web", "ui"] },
   { paths: ["tests/push/", "tests/images/"], suites: ["unit", "web"] },

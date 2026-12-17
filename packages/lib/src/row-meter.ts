@@ -16,8 +16,8 @@
 // drain labels each message by type, so an alarm's rows split by message kind.
 //
 // Each invocation's count leaves as one trace span, `rows`, whose attributes name everything the
-// reader needs (class, kind, method, path, rows, parts), so it doesn't depend on how the trace
-// parents it. Locally, Miniflare's collector keeps it beside the subrequest spans.
+// reader needs (class, kind, method, path, rows, parts, and its costliest statements, `rows.top`), so
+// it doesn't depend on how the trace parents it. Locally, Miniflare's collector keeps it beside the subrequest spans.
 //
 // Off unless the Worker's env has GITHOST_ROW_METER=1 (a counting serve sets it): off, an entry point
 // pays one property read and nothing is patched.
@@ -100,7 +100,11 @@ function patch(storage: DurableObjectStorage): void {
           const slot = store.getStore();
           // In a meter, its count is read when the invocation ends; outside one, as it stands now.
           if (slot !== undefined)
-            slot.meter.cursors.push({ cursor, part: slot.part });
+            slot.meter.cursors.push({
+              cursor,
+              part: slot.part,
+              query: typeof args[0] === "string" ? args[0] : "",
+            });
           else add(undefined, this, cursor.rowsRead, cursor.rowsWritten);
           return cursor;
         },
@@ -170,7 +174,16 @@ function emit(
 ): void {
   const total = { ...meter.direct };
   // Cursor statements are counted by `add` only for those outside a meter; here, each cursor's.
-  for (const { cursor, part } of meter.cursors) {
+  const byQuery = new Map<string, Tally>();
+  for (const { cursor, part, query } of meter.cursors) {
+    let q = byQuery.get(query);
+    if (q === undefined) {
+      q = tally();
+      byQuery.set(query, q);
+    }
+    q.read += cursor.rowsRead;
+    q.written += cursor.rowsWritten;
+    q.statements += 1;
     total.read += cursor.rowsRead;
     total.written += cursor.rowsWritten;
     total.statements += 1;
@@ -189,8 +202,15 @@ function emit(
     url?.pathname,
     total,
     meter.parts,
+    [...byQuery]
+      .sort(([, a], [, b]) => b.read + b.written - (a.read + a.written))
+      .slice(0, TOP),
   );
 }
+
+/** How many of an invocation's costliest statements its span names, and how much of each's text. */
+const TOP = 5;
+const TOP_TEXT = 160;
 
 function span(
   className: string,
@@ -200,6 +220,7 @@ function span(
   path: string | undefined,
   total: Tally,
   parts: ReadonlyMap<string, Tally>,
+  top: readonly [string, Tally][] = [],
 ): void {
   tracing.enterSpan("rows", (s) => {
     s.setAttribute("rows.class", className);
@@ -212,6 +233,16 @@ function span(
     s.setAttribute("rows.statements", total.statements);
     if (parts.size > 0)
       s.setAttribute("rows.parts", JSON.stringify(Object.fromEntries(parts)));
+    if (top.length > 0)
+      s.setAttribute(
+        "rows.top",
+        JSON.stringify(
+          top.map(([q, t]) => ({
+            sql: q.replace(/\s+/g, " ").trim().slice(0, TOP_TEXT),
+            ...t,
+          })),
+        ),
+      );
   });
 }
 
