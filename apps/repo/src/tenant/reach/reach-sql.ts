@@ -342,6 +342,17 @@ function rankOn(
   return chainRankOn(sql, repoId, [accountId], options);
 }
 
+/** A signed-out reader's rank on one repository: read when it's public, else 0 (0 when it isn't here). */
+function publicRankOn(sql: SqlStorage, repoId: number): number {
+  const row = sql
+    .exec<{ readonly rank: number }>(
+      "SELECT " + PUBLIC_RANK.sql + " AS rank FROM repos r WHERE r.repo_id = ?",
+      repoId,
+    )
+    .toArray()[0];
+  return row?.rank ?? 0;
+}
+
 /** The lowest rank over a principal and its chain on one repository (0 when it isn't here). */
 function chainRankOn(
   sql: SqlStorage,
@@ -2229,6 +2240,7 @@ export {
   staleMemberLogins,
   lowestRank,
   chainRankOn,
+  publicRankOn,
   inherits,
   isShutOut,
   isShutOutAnywhere,
