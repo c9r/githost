@@ -68,7 +68,7 @@ const underHref = (login: string) => `/agents/tree?${new URLSearchParams({ under
     return (
       <li class:list={["at-item", { "at-parent": below.length > 0 || a.started > 0 }]}>
         <div class="at-row">
-          <span class:list={["at-mark", `at-${l.mark}`]} aria-hidden="true"></span>
+          <span class:list={["at-mark", "dot", `at-${l.mark}`]} aria-hidden="true"></span>
           <p class="at-who">
             <a class:list={["at-name", { "at-gone": a.revoked }]} href={accountPath(a.login, "agent")} title={a.login}>{agentShown(a.login, owner)}</a>
             {l.word !== null ? <span class:list={["at-state", { "at-alarm": l.alarm }]}>{l.word}</span> : <span class="sr-only">working</span>}
@@ -172,7 +172,7 @@ const underHref = (login: string) => `/agents/tree?${new URLSearchParams({ under
   .at-mark {
     grid-area: mark;
     align-self: start;
-    margin-top: calc((var(--line1) - var(--mark)) / 2);
+    margin: calc((var(--line1) - var(--mark)) / 2) 0 0; /* .dot's own margin out: the grid's gap spaces it */
     width: var(--mark);
     height: var(--mark);
     border-radius: 50%;
