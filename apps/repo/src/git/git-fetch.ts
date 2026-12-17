@@ -11,7 +11,11 @@
 // - a want that's a fork pull's head (advertised as refs/pull/<n>/head, git-sql.ts) is the engine's
 //   too, with that head's packs lent for the call, as a fork pull's read is (forks.md, fork reads):
 //   this repository's own packs lack the fork's commits.
-import type { GrantScope, UploadPackHead } from "@githost/engine/contract";
+import {
+  ENGINE_DISK,
+  type GrantScope,
+  type UploadPackHead,
+} from "@githost/engine/contract";
 import type { FetchHead } from "../packs/packs.ts";
 import * as CoverOps from "../packs/cover-ops.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
@@ -165,10 +169,23 @@ async function planFetch(
     // waits for a rest beside a base, a fetch's work, told how it goes; for a base, or with any
     // other caller, the engine builds this one, as before.
     const asked = CoverOps.ask(context, now, head.wants);
+    // Larger than any engine's disk: the engine path would fill until the disk is full and fail
+    // minutes in (it refuses at its first range now). Such a clone waits for the cover, which reads
+    // the stored packs by range, or is told to come back for it.
+    const waits = asked?.waits === true && canWait;
+    const filled = packs.reduce((n, p) => (p.hidden ? n : n + p.bytes), 0);
+    if (!waits && filled > ENGINE_DISK["standard-4"]) {
+      clonePath(
+        `refused, no cover ready and ${String(filled)} bytes is past any engine's disk: ${declined}`,
+      );
+      return {
+        error: `githost: this repository's packs (${String(filled)} bytes) are larger than an engine's disk; clone it again once its cover is ready`,
+      };
+    }
     clonePath(
-      `${asked?.waits === true && canWait ? "waits for a cover" : "built by the engine"}, no cover ready: ${declined}`,
+      `${waits ? "waits for a cover" : "built by the engine"}, no cover ready: ${declined}`,
     );
-    if (asked?.waits === true && canWait)
+    if (waits)
       return {
         wait: {
           jobId: asked.jobId,

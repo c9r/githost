@@ -1114,6 +1114,22 @@ describe("a clone's cover", () => {
     });
   });
 
+  it("never sends a clone larger than any engine's disk to the engine: it waits for the cover or is told to come back", async () => {
+    await messy(979, []);
+    await inRepo(979, (c) => {
+      c.sql.exec("UPDATE packs SET bytes = ?", 11e9);
+    });
+    const told = await (
+      await fetchPlan(979, cloneHead(979), false)
+    ).json<{ error?: string }>();
+    expect(told.error).toMatch(
+      /larger than an engine's disk; clone it again once its cover is ready/,
+    );
+    // A caller that takes lines waits for the cover, as any clone with none ready does.
+    const next = lineReader(await fetchPlan(979, cloneHead(979), true));
+    expect(await next()).toMatchObject({ wait: { stream: NEGOTIATED } });
+  });
+
   it("drops every cover, ready or building, when told to, and the waiting clone gets the engine's pack", async () => {
     await messy(955, []);
     const { base, rest } = await baseAndRest(955);

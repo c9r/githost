@@ -1856,6 +1856,13 @@ export const JOB_DEADLINE_MS = 30 * 60_000;
  * full packs at the default merge cap fit, and the bytes' CPU, at STREAM_CPU_MS_PER_GIB times
  * STREAM_CPU_MARGIN, fits each of those Workers' `cpuMs` (test/stream-cost.test.ts).
  */
+/**
+ * The largest engine disk (standard-4, a reader's too): a repository whose packs are larger can't
+ * be filled onto any engine, so RepoDomain never sends its clone there (the engine refuses one at
+ * its first range anyway: main.rs `Room`). Program cover-flight.md, "the disk ceiling".
+ */
+export { ENGINE_DISK } from "./engine-size.ts";
+
 export const MAX_STREAM_BYTES = 32 * 2 ** 30;
 
 /**
