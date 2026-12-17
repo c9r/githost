@@ -8,7 +8,8 @@ import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as ProjectsClient from "../../projects/projects-client.ts";
-import type * as Projects from "../../projects/projects.ts";
+import * as Projects from "../../projects/projects.ts";
+import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
 
@@ -69,6 +70,48 @@ function standing(access: Tenant.ContextAccess): Projects.ProjectStanding {
   }
   if (!TenantAuth.isInside(access, p)) return "outside";
   return kind === "User" ? "owner" : "member";
+}
+
+/**
+ * POST /projects/standing: the caller's standing, an agent's cap on a collaborator's role (its grant's
+ * and token's organization_projects, as GitHub's fine-grained permission bounds it), and which of `repos` (a Project's items'
+ * repositories) the caller reads here, as GET /reach/role judges it: an agent's chain, grant and token
+ * narrow it; a public one for anyone, signed out too. A repository that isn't this Tenant's isn't
+ * read here. A Project redacts an item whose repository isn't in it. No subrequests.
+ */
+function standingWith(
+  access: Tenant.ContextAccess,
+  repos: readonly number[],
+): Projects.StandingAnswer {
+  if (repos.length > Projects.MAX_STANDING_REPOS)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `at most ${String(Projects.MAX_STANDING_REPOS)} repositories`,
+    });
+  const read = ReachSql.rankOf("read");
+  const unique = [...new Set(repos)];
+  if (!TenantAuth.isPrincipal(access))
+    return {
+      standing: "outside",
+      cap: null,
+      readable: unique.filter(
+        (id) => ReachSql.publicRankOn(access.context.sql, id) >= read,
+      ),
+    };
+  const p = TenantAuth.principalOf(access);
+  return {
+    standing: standing(access),
+    cap:
+      p.kind !== "agent" || (access.grant === null && p.token === null)
+        ? null
+        : (orgProjects(access, p) ?? "none"),
+    readable: unique.filter(
+      (id) =>
+        TenantAuth.rankWithin(access, p, id, { public: true, direct: true }) >=
+        read,
+    ),
+  };
 }
 
 /** POST /projects's body: the title, and the owner's login as the front named it. */
@@ -140,4 +183,4 @@ async function create(
 }
 
 export type { ProjectMake };
-export { create, standing };
+export { create, standing, standingWith };

@@ -997,6 +997,28 @@ void describe("engine clients", () => {
         ).status,
         400,
       );
+    // A part past PART is a multipart object (flight.rs part_size): a cover of 2.3 GiB asks for
+    // parts of about 150 MiB, and is refused for nothing but its sources here; a size of 0 is.
+    const refusal = async (size: number, srcs: unknown): Promise<string> => {
+      const r = await client("startJob", {
+        grant: job,
+        scope,
+        objects: 0,
+        bytes: 0,
+        job_id: `cover-size-${String(size)}`,
+        job: {
+          kind: "cover",
+          rootsKey,
+          key: prefix + ".pack",
+          flight: { prefix, size, sources: srcs },
+        },
+      });
+      assert.equal(r.status, 400);
+      return r.text();
+    };
+    const large = await refusal(150 << 20, [sources[0], sources[0]]);
+    assert.doesNotMatch(large, /size:/, large);
+    assert.match(await refusal(0, sources), /size: a positive whole number/);
     for (const o of (await bucket.list({ prefix: `packs/${prefix}/` })).objects)
       await bucket.delete(o.key);
 

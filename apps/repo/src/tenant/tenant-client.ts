@@ -1352,6 +1352,20 @@ async function getStanding(
   }>();
 }
 
+/**
+ * `POST /projects/standing` (a principal's seal, or none): the caller's standing, and which of a
+ * Project's items' repositories it reads here.
+ */
+async function postStanding(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repos: readonly number[],
+): Promise<Projects.StandingAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/projects/standing", { repos })
+  ).json<Projects.StandingAnswer>();
+}
+
 /** `POST /projects` (a principal's seal): createProjectV2, numbered and made. */
 async function createProject(
   access: Tenant.DomainAccess,
@@ -1582,6 +1596,7 @@ async function listTenantShutOut(
 
 export {
   getStanding as standing,
+  postStanding as standingWith,
   createProject,
   listIssueTypes as issueTypes,
   createIssueType,
