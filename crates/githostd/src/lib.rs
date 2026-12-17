@@ -5,6 +5,7 @@ pub mod api;
 pub mod claude_login;
 pub mod clones;
 pub mod config;
+pub mod devcontainer;
 pub mod disk;
 pub mod ended;
 pub mod harness;
