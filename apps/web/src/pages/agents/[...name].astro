@@ -13,6 +13,11 @@ import { endDay } from "@githost/lib/end-day";
 import { HttpError } from "@githost/lib/http-error";
 import NoteBox from "../../components/agents/NoteBox.astro";
 import OnCard from "../../components/agents/OnCard.astro";
+import AgentHeader from "../../components/agents/AgentHeader.astro";
+import IdentityMark from "../../components/IdentityMark.astro";
+import StateLabel from "../../components/StateLabel.astro";
+import { agentState } from "../../lib/account/agent-state";
+import { workOf } from "../../lib/account/work";
 import Stream from "../../components/agents/Stream.astro";
 import * as Inbox from "../../lib/inbox/read";
 import { longer } from "../../lib/account/ending";
@@ -27,11 +32,10 @@ import Time from "../../components/Time.astro";
 import ActivityFeed from "../../islands/ActivityFeed.tsx";
 import Pagination from "../../components/Pagination.astro";
 import ProfileLayout from "../../layouts/ProfileLayout.astro";
-import SessionCard from "../../components/sessions/SessionCard.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import StopPanel from "../../components/sessions/StopPanel.astro";
 import { tally } from "../../lib/feed";
-import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentPath, issuePath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
 import { usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, usageWords, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
@@ -333,8 +337,12 @@ const on = a === null || a.stream === null ? null : (() => {
   const since = before?.at ?? stream.latest?.at ?? Infinity;
   const notes = stream.entries.filter((e): e is Extract<StreamEntry, { kind: "note" }> => e.kind === "note" && e.at > since);
   const shown = new Set([...notes.map((n) => n.id), ...(notes.length > 0 && before !== null ? [before.id] : [])]);
-  return { latest: stream.latest, notes, before: notes.length > 0 ? before : null, rest: { ...stream, entries: stream.entries.filter((e) => !shown.has(e.id)) } };
+  return { latest: stream.latest, notes, before: notes.length > 0 ? before : null, rest: { ...stream, unheard: 0, entries: stream.entries.filter((e) => !shown.has(e.id)) } };
 })();
+// Its state, said once in the header; the "On" card says why it isn't working (lib/account/agent-state.ts).
+const st = agentState({ compact, newest: sessions[0], budget, gone: retired !== null ? "Retired" : revoked ? "Revoked" : null });
+// Its work in people's terms, from the events the page read (lib/account/work.ts).
+const work = workOf(events);
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
@@ -347,7 +355,9 @@ const haltRunner = live === undefined ? null : (() => {
     {a?.creator && a.creator !== agentPerson && <><dt>Made by</dt><dd><a href={profilePath(a.creator)}>{a.creator}</a></dd></>}
     {a && a.chain.some((l) => l !== agentPerson) && <><dt>Limited to</dt><dd>what {a.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
-  {(sess !== null || revoked) && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess?.usage ?? null} budget={budget} canAct={canAct} starting={sessionForm === "start"} canFund={canFund} revoked={revoked ? { restore: restoreAt } : null} halted={halt !== null} />}
+  {a !== null && !imported && (
+    <AgentHeader slot="header" login={login} short={short} name={a.name !== null && a.name !== login && a.name !== short ? a.name : null} state={st} viewer={me.name} creator={a.creator ?? null} person={agentPerson} org={a.agent.ownerType === "Organization" ? a.agent.owner : null} budget={budget} live={live} runner={live ? runnerName(live.runner) : null} labels={labels} canAct={canAct} canFund={canFund} halted={halt !== null} revoked={revoked} retired={retired !== null} tokens={tokens !== null && !isSelf ? manageTokens : null} mayRevoke={!isSelf && !gone && tokens !== null} />
+  )}
   {imported && (
     <Flash title="From before githost." class="profile-flash retired-at">
       This name stands for someone who wrote here before githost, brought in with the record so its history keeps its author. It was never an agent on githost, and can't act here.
@@ -422,26 +432,54 @@ const haltRunner = live === undefined ? null : (() => {
   )}
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus class="profile-flash">{note.text}</Flash>}
 
-  {tab === "overview" && (
+  {tab === "overview" && a !== null && (
     <div class="pf">
-      {a !== null && canAct && !revoked && noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
-      {a !== null && on !== null && (
-        <OnCard status={on.latest} login={login} short={short} compact={compact} newest={sessions[0]} budget={budget} gone={retired !== null ? "Retired" : revoked ? "Revoked" : null} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} before={on.before} live={live}>
+      {confirm === "revoke" && !isSelf && !gone && (
+        <Confirm id="revoke" title={revokeTitle} action={here} value="revoke" confirm={madeCount === null ? `Revoke ${short} and its agents` : madeCount === 0 ? `Revoke ${short}` : `Revoke all ${madeCount + 1}`} cancel={here}>
+          {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
+        </Confirm>
+      )}
+      {canAct && !revoked && noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
+      {on !== null && (
+        <OnCard status={on.latest} login={login} short={short} state={st} showState={false} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} before={on.before} live={live}>
           {canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} inCard />}
         </OnCard>
       )}
-      {a !== null && on === null && canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />}
-      {a !== null && on !== null && on.rest.entries.length > 0 && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
+      {on === null && canAct && !revoked && <NoteBox to={login} short={short} action={here} draft={noteRefused?.text ?? ""} />}
       <section aria-labelledby="work-h" class="pf-sec">
-        <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {who}'s latest {events.length === 1 ? "event" : `${events.length} events`}</span>}</div>
-        {counts.size === 0 ? (
-          <Blankslate icon="pulse" title="No activity yet">{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
+        <div class="pf-head"><h2 id="work-h">Its work</h2></div>
+        {work.length === 0 ? (
+          <p class="pf-quiet">{retired !== null ? `Nothing ${who} did is in a repository you can see.` : `Nothing yet in a repository you can see.`}</p>
         ) : (
-          <>
-            <ul class="pf-stats" style={`--n: ${counts.size}; --n-phone: ${counts.size === 4 ? 2 : Math.min(counts.size, 3)}`}>{[...counts.values()].map(({ words, n }) => <li><span class="pf-num">{n}</span> <span class="pf-what">{words[n === 1 ? 0 : 1]}</span></li>)}</ul>
-          </>
+          <ul class="sheet sheet-rows work-list">
+            {work.map((w) => (
+              <li class="item-row work-row">
+                <span class:list={["work-kind", { "is-done": w.tone === "done" }]}>{w.kind}</span>
+                <span class="work-what"><a href={w.href}>{w.title}</a>{w.times > 1 && <span class="muted"> · {w.times} times</span>} <span class="muted">{w.repo} · <Time at={w.at} /></span></span>
+              </li>
+            ))}
+          </ul>
         )}
+        <p class="pf-links"><a href={tabPath("activity")}>Everything it did</a> · <a href={sessionsPath(name)}>Its sessions</a></p>
       </section>
+      {on !== null && on.rest.entries.length > 0 && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
+      {a.started.length > 0 && (
+        <section aria-labelledby="started-h" class="pf-sec">
+          <div class="pf-head"><h2 id="started-h">Agents it started</h2></div>
+          <ul class="sheet sheet-rows started-list">
+            {a.started.map((c) => (
+              <li class="item-row started-row">
+                <a class="started-who" href={agentPath(c.login)}><IdentityMark name={c.login} kind="Bot" size={24} />{c.name}</a>
+                <div class="started-said">
+                  <p class="started-text">{c.said !== null ? c.said.text : <span class="muted">Hasn't said what it's on yet.</span>}</p>
+                  <p class="started-meta"><StateLabel kind="session" state={c.state} size="sm" />{c.said !== null && <> · <Time at={c.said.at} /></>}{c.said !== null && c.said.issue !== null && <> · <a href={"number" in c.said.issue ? issuePath(c.said.issue.repo, c.said.issue.number) : repoPath(c.said.issue.repo)}>{"number" in c.said.issue ? `${c.said.issue.repo}#${c.said.issue.number}` : c.said.issue.path}</a></>}</p>
+                </div>
+                {c.spent !== null && <span class="started-spend">{usd(c.spent)}{c.budget !== null && <span class="muted"> of {usd(c.budget)}</span>}</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {a && a.narrowed.length > 0 && (
         <section aria-labelledby="narrow-h" class="pf-sec">
           <div class="pf-head"><h2 id="narrow-h">Limited permissions</h2></div>
@@ -455,6 +493,20 @@ const haltRunner = live === undefined ? null : (() => {
           </Box>
         </section>
       )}
+    </div>
+  )}
+  {tab === "overview" && a === null && (
+    <div class="pf">
+      <section aria-labelledby="work-h" class="pf-sec">
+        <div class="pf-head"><h2 id="work-h">Recent work</h2>{counts.size > 0 && <span class="pf-sub">in {who}'s latest {events.length === 1 ? "event" : `${events.length} events`}</span>}</div>
+        {counts.size === 0 ? (
+          <Blankslate icon="pulse" title="No activity yet">{who} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
+        ) : (
+          <>
+            <ul class="pf-stats" style={`--n: ${counts.size}; --n-phone: ${counts.size === 4 ? 2 : Math.min(counts.size, 3)}`}>{[...counts.values()].map(({ words, n }) => <li><span class="pf-num">{n}</span> <span class="pf-what">{words[n === 1 ? 0 : 1]}</span></li>)}</ul>
+          </>
+        )}
+      </section>
       {events.length > 0 && (
         <section aria-labelledby="act-h" class="pf-sec">
           <div class="pf-head"><h2 id="act-h">Latest activity</h2><a class="pf-more" href={tabPath("activity")}>All activity</a></div>
@@ -739,6 +791,29 @@ const haltRunner = live === undefined ? null : (() => {
   .pf-head h2 { margin: 0; font-size: var(--text-md); }
   /* The live feed's island has no box, so section-head.css can't see the sheet after the head. */
   .pf-head:has(~ astro-island) { padding-inline: var(--head-inset); }
+  /* Nothing to show: one quiet line, not a box. */
+  .pf-quiet { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .pf-links { margin: 0; font-size: var(--text-meta); color: var(--fg-muted); }
+  .pf-links a { color: var(--fg-muted); }
+  .work-list, .started-list { list-style: none; margin: 0; padding: 0; }
+  /* Its work: what it did in a word, then to what, the way a person says it. */
+  .work-row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: var(--space-3); align-items: baseline; font-size: var(--text-sm); }
+  .work-kind { color: var(--fg-muted); }
+  .work-kind.is-done { color: var(--fg-done); }
+  .work-what { min-width: 0; overflow-wrap: anywhere; }
+  .work-what a { font-size: var(--text-body); }
+  .started-row { display: grid; grid-template-columns: 10rem minmax(0, 1fr) auto; gap: var(--space-3); align-items: start; }
+  .started-who { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: var(--fw-medium); color: var(--fg-default); min-width: 0; overflow-wrap: anywhere; }
+  .started-said { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .started-said p { margin: 0; }
+  .started-text { font-size: var(--text-body); overflow-wrap: anywhere; }
+  .started-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); font-size: var(--text-meta); color: var(--fg-muted); }
+  .started-spend { font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  @media (max-width: 47.99rem) {
+    .work-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .started-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .started-said { grid-column: 1 / -1; grid-row: 2; }
+  }
   .pf-sub { font-size: var(--text-meta); color: var(--fg-muted); margin-right: auto; }
   .pf-more { font-size: var(--text-meta); color: var(--fg-muted); }
   /* What it did lately, counted: a strip of figures on one sheet, each with its words under it. */

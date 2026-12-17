@@ -5,6 +5,9 @@
  * owner, and a facts list (slot `facts`), plus anything in slot `aside`. Right: the tabs and the
  * page. Below 768px the column stacks above the tabs.
  *
+ * With a `header` slot (an agent's page, journey 3): one column instead, the header first, then the
+ * tabs and the page, so what it's on comes right after its name at every width.
+ *
  * @example
  * <ProfileLayout login={p.name} kind={p.kind} tab="overview" tabs={profileTabs}>
  *   <Fragment slot="facts"><dt>Joined</dt><dd><Time at={p.createdAt} /></dd></Fragment>
@@ -45,6 +48,13 @@ const { login, kind, name, owner, person, bio, title, section = kind === "Organi
 const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : kind === "unknown" ? "Imported" : "Agent";
 ---
 <Layout title={title ?? login} section={section}>
+  {Astro.slots.has("header") ? (
+    <div class="profile-solo">
+      <slot name="header" />
+      {tabs.length > 1 && <UnderlineNav label={`${login}'s pages`} items={tabs} class="profile-tabs" />}
+      <slot />
+    </div>
+  ) : (
   <div class="profile">
     <aside class="profile-card" aria-label={`About ${login}`}>
       <div class="profile-id">
@@ -70,6 +80,7 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
       <slot />
     </div>
   </div>
+  )}
 </Layout>
 <style>
   .profile {
@@ -137,6 +148,9 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
   .profile-main {
     min-width: 0;
   }
+  /* One column, as a page read top to bottom: narrow enough that a status reads as prose. */
+  .profile-solo { max-width: 46rem; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
+  .profile-solo > :global(.profile-tabs) { border-bottom: 1px solid var(--border-default); margin-bottom: calc(var(--space-1) * -1); }
   .profile-main > :global(.profile-tabs) {
     border-bottom: 1px solid var(--border-default);
     margin-bottom: var(--space-5);

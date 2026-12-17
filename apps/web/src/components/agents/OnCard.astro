@@ -12,13 +12,13 @@
  * sent since its status before this one sit on it too, each with whether it heard them, and that
  * earlier status under them in gray: what was said, and how its words changed after.
  *
- * @example <OnCard status={a.stream.latest} short="builder-7" compact={c} newest={sessions[0]} budget={b} />
+ * @example <OnCard status={a.stream.latest} login="ines/builder-7" short="builder-7" state={agentState(f)} viewer="ines" />
  */
 import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
 import type { StreamEntry, StreamStatus } from "../../lib/account/profile";
 import { issueFilePath } from "../../lib/record";
-import * as Ending from "@githost/auth/ending";
-import { type AgentSession, type Budget, type Compact } from "../../lib/sessions";
+import type { AgentState } from "../../lib/account/agent-state";
+import type { AgentSession } from "../../lib/sessions";
 import Button from "../Button.astro";
 import IdentityMark from "../IdentityMark.astro";
 import StateLabel from "../StateLabel.astro";
@@ -31,12 +31,10 @@ interface Props {
   login: string;
   /** How it goes by in sentences. */
   short: string;
-  compact: Compact;
-  /** Its newest session, live or ended; undefined where it never had one on githost. */
-  newest?: AgentSession | undefined;
-  budget?: Budget | null | undefined;
-  /** Retired or revoked: what it is now, whatever its last session was. */
-  gone?: "Retired" | "Revoked" | null | undefined;
+  /** Its state (lib/account/agent-state.ts): why it isn't working, and the one next act. */
+  state: AgentState;
+  /** Say the state on the card too: where no header above says it. */
+  showState?: boolean | undefined;
   /** Who's reading, so a stop of theirs reads "you". */
   viewer: string;
   /** The viewer may start it again or fund it (the server still decides). */
@@ -48,45 +46,16 @@ interface Props {
   /** Its status before this one, shown under the notes when there are some. */
   before?: StreamStatus | null | undefined;
 }
-const { status, login, short, compact, newest, budget = null, gone = null, viewer, canAct = false, notes = [], before = null, live } = Astro.props;
+const { status, login, short, state: shown, showState = true, viewer, canAct = false, notes = [], before = null, live } = Astro.props;
 // Remote Control: the link only reaches whoever the session reads it to (its person); others see
 // that it's on.
-const remote = gone === null && live !== undefined && live.remoteControl ? live.remoteControlUrl : undefined;
-
-/** Its state as a label (a StateLabel's state and word), when since, and who, for a stop someone chose. */
-interface Shown {
-  readonly state: string;
-  readonly label?: string | undefined;
-  readonly at: number | null;
-  readonly by: string | null;
-  readonly why: string | null;
-  readonly session: string | null;
-  /** The one act beside it: start it again, fund it, or nothing (githost wakes it itself). */
-  readonly next: "restart" | "fund" | "wait" | "none";
-}
-const shown = ((): Shown => {
-  if (gone !== null) return { state: "none", label: gone, at: null, by: null, why: null, session: null, next: "none" };
-  if (compact.state !== "none") {
-    // Out of budget is seen through its live session, as the session card says it.
-    const out = budget?.exhausted === true && compact.state !== "stopping";
-    return { state: out ? "exhausted" : compact.state, at: out ? (budget.exhaustedAt ?? compact.since) : compact.since, by: null, why: null, session: compact.session, next: out ? "fund" : "none" };
-  }
-  if (newest === undefined) return { state: "none", at: null, by: null, why: null, session: null, next: "none" };
-  // How it ended, in a person's words (@githost/auth/ending); the runner's own text is the stream's.
-  const e = Ending.endingOf({ state: "ended", endedWhy: newest.endedWhy, wakeRefused: null, waitsUntil: null, exhausted: false, by: newest.endedBy });
-  const asked = e === null || e.cause === "stopped" || e.cause === "stop-unconfirmed" || e.cause === "renewed" || e.cause === "retired" || e.cause === "revoked";
-  const why = e === null ? null : e.why.charAt(0).toUpperCase() + e.why.slice(1);
-  return asked
-    ? { state: "none", label: "Stopped", at: newest.endedAt, by: e?.cause === "stopped" ? newest.endedBy : null, why: e?.cause === "stop-unconfirmed" ? why : null, session: newest.id, next: e?.next ?? "restart" }
-    : { state: e.cause === "budget" ? "exhausted" : "failed", label: e.cause === "budget" ? undefined : "Failed", at: newest.endedAt, by: null, why, session: newest.id, next: e.next };
-})();
+const remote = shown.label !== "Retired" && shown.label !== "Revoked" && live !== undefined && live.remoteControl ? live.remoteControlUrl : undefined;
 const href = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? issuePath(on.repo, on.number) : issueFilePath(on.repo, on.path));
 const named = (on: NonNullable<StreamStatus["issue"]>) => ("number" in on ? `${on.repo}#${on.number}` : `${on.repo}/${on.path}`);
-const running = compact.state !== "none" && gone === null;
 // What went wrong is fixed from here, in one step: a failed or stopped one started again, an
 // exhausted one funded. The Sessions tab has the forms.
 const next =
-  !canAct || gone !== null ? null
+  !canAct ? null
   : shown.next === "fund" ? { label: "Fund…", href: `${sessionsPath(login, { fund: "1" })}#fund` }
   : shown.next === "restart" ? { label: "Start it again…", href: sessionsPath(login, { start: "1" }) }
   : null;
@@ -94,10 +63,10 @@ const next =
 <section class="on" aria-labelledby="on-h">
   <header class="on-head">
     <h2 id="on-h">On</h2>
-    <p class="on-state">
+    {showState && <p class="on-state">
       {shown.session !== null ? <a class="on-state-link" href={sessionPath(login, shown.session)}><StateLabel kind="session" state={shown.state} label={shown.label} size="sm" /></a> : <StateLabel kind="session" state={shown.state} label={shown.label} size="sm" />}
-      {shown.at !== null && <span class="on-since">{running ? "since " : ""}{shown.by !== null && <>by {shown.by === viewer ? "you" : shown.by} </>}<Time at={shown.at} /></span>}
-    </p>
+      {shown.at !== null && <span class="on-since">{shown.live ? "since " : ""}{shown.by !== null && <>by {shown.by === viewer ? "you" : shown.by} </>}<Time at={shown.at} /></span>}
+    </p>}
   </header>
   {status !== null ? (
     <>

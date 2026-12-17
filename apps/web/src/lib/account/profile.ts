@@ -438,6 +438,8 @@ export interface AgentProfile {
    * viewer its whole timeline (only those it answers to read it).
    */
   readonly stream: AgentStream | null;
+  /** The agents it made and still has, with their state, spend and newest words; overview only. */
+  readonly started: readonly StartedAgent[];
 }
 
 /** How many of its stream's newest entries the overview reads, and how many it shows. */
@@ -491,6 +493,17 @@ export interface StreamStatus {
     | { readonly repo: string; readonly number: number }
     | { readonly repo: string; readonly path: string }
     | null;
+}
+
+/** An agent it made, as the overview's "Agents it started" shows it. */
+export interface StartedAgent {
+  readonly login: string;
+  readonly name: string;
+  readonly state: string;
+  /** Dollars spent, and its budget; null for none. */
+  readonly spent: number | null;
+  readonly budget: number | null;
+  readonly said: StreamStatus | null;
 }
 
 export interface AgentStream {
@@ -811,7 +824,8 @@ export async function agentProfile(
       }),
     ),
     wantsFeed ? feedOf(feedAt) : Promise.resolve(null),
-    tab === "overview" && revoking
+    // The agents it made: the overview's "Agents it started", its Revoke confirm, and a stop's.
+    tab === "overview"
       ? unlessRefused(
           onAccount(s, "auth agents it made", (a) =>
             AgentsClient.listAgents(
@@ -875,8 +889,13 @@ export async function agentProfile(
   const latestRead = streamRead?.latest ?? null;
   const streamEvents =
     streamRead === null ? [] : streamShown(streamRead.events, latestRead?.id);
+  // What each agent it made said last: the stream's own read carries it (Timeline.Page.made).
+  const madeSaid = new Map(
+    (streamRead?.made ?? []).map((st) => [st.agentId, st] as const),
+  );
   const saidOn = [
     ...(latestRead === null ? [] : [latestRead]),
+    ...madeSaid.values(),
     ...streamEvents.flatMap((e) => (e.kind === "status" ? [e.status] : [])),
   ];
   const ids = [
@@ -1130,6 +1149,27 @@ export async function agentProfile(
               .map((m) => m.key.name),
             total: made.total,
           },
+    started:
+      made === null
+        ? []
+        : made.agents
+            .filter((m) => !m.key.revoked)
+            .map((m): StartedAgent => {
+              const said = madeSaid.get(m.key.accountId);
+              return {
+                login: m.key.login,
+                name: m.key.name,
+                state: m.session.state,
+                spent: m.budget === null ? null : m.budget.spent / 1_000_000,
+                budget:
+                  m.budget === null || m.budget.budget === null
+                    ? null
+                    : m.budget.budget / 1_000_000,
+                said: said === undefined ? null : statusOf(said),
+              };
+            })
+            // Who said something lately first, then the rest by name.
+            .sort((x, y) => (y.said?.at ?? 0) - (x.said?.at ?? 0)),
     stream:
       streamRead === null
         ? null

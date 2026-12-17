@@ -4566,6 +4566,7 @@ const TENANTS: Record<
       );
       return json({
         latest: newest.status,
+        made: [],
         events: [
           message(
             "m3",

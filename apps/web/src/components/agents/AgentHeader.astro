@@ -1,0 +1,151 @@
+---
+/**
+ * An agent's page header (journey 3, projects/design/journeys/j3-agent): its name; its state in one
+ * line, with who started it and whose it is where that isn't the viewer; what it may use; its
+ * spend against its budget; then the one act people take often (Change goal, or Start a session)
+ * and More for the rarer ones (Wake, Renew, Stop, Fund, Suspend, its tokens, Revoke). The acts are
+ * the Sessions tab's forms and the page's own posts: this only points at them.
+ *
+ * The `acts` slot sits beside Change goal, for an act another page owns (its machine, #394).
+ *
+ * @example <AgentHeader login="ines/builder-7" short="builder-7" state={s} viewer="ines" … />
+ */
+import type { AgentState } from "../../lib/account/agent-state";
+import { agentPath, orgPath, profilePath, sessionPath, sessionsPath } from "../../lib/format";
+import { usd, type AgentSession, type Budget } from "../../lib/sessions";
+import Button from "../Button.astro";
+import Icon from "../Icon.astro";
+import IdentityMark from "../IdentityMark.astro";
+import Label from "../Label.astro";
+import Menu from "../Menu.astro";
+import StateLabel from "../StateLabel.astro";
+import Time from "../Time.astro";
+
+interface Props {
+  /** `owner/name`. */
+  login: string;
+  short: string;
+  /** Its display name, where it has one other than its login. */
+  name?: string | null | undefined;
+  state: AgentState;
+  viewer: string;
+  /** Who made it, by login: a person or an agent. */
+  creator: string | null;
+  /** Its person, the root of its chain. */
+  person: string | null;
+  /** Its organization, for an organization's agent; null for a person's. */
+  org: string | null;
+  budget: Budget | null;
+  live?: AgentSession | undefined;
+  runner?: string | null | undefined;
+  /** Labels after its name: Retired, Revoked, administrator. */
+  labels?: readonly { text: string; variant?: "default" | "danger" | "attention" | "accent" }[] | undefined;
+  /** The viewer may steer it: start, stop, renew, set its goal (the server still decides). */
+  canAct: boolean;
+  canFund: boolean;
+  /** Someone suspended it: the stop panel offers what to do instead. */
+  halted: boolean;
+  revoked: boolean;
+  retired: boolean;
+  /** Where its tokens are managed, for the viewer; null where they aren't the viewer's to see. */
+  tokens: string | null;
+  /** The viewer may revoke it (its person or chain, not itself). */
+  mayRevoke: boolean;
+}
+const { login, short, name = null, state, viewer, creator, person, org, budget, live, runner = null, labels = [], canAct, canFund, halted, revoked, retired, tokens, mayRevoke } = Astro.props;
+const here = agentPath(login);
+const who = (l: string) => (l === viewer ? "you" : l);
+const whoHref = (l: string) => (l.includes("/") ? agentPath(l) : profilePath(l));
+// Whose it is, only where it isn't the viewer's own and nothing else on the line says so.
+const forWhom = person !== null && person !== viewer && person !== creator ? person : null;
+const limited = budget !== null && budget.budget !== null;
+const spentShare = limited && budget.budget !== null && budget.budget > 0 ? Math.min(1, (budget.spent + budget.allotted) / budget.budget) : 1;
+const gone = revoked || retired;
+const steer = canAct && !gone;
+const asleep = state.live && state.state === "asleep" && live !== undefined;
+const running = state.live && state.state !== "stopping";
+// What it may use, in a line: its machine, and a person's Claude login it holds for Remote Control.
+const remote = live !== undefined && live.remoteControl;
+---
+<header class="ah">
+  <div class="ah-top">
+    <IdentityMark name={login} kind="Bot" size={48} class="ah-mark" />
+    <div class="ah-names">
+      <h1 class="ah-name">{name ?? short}{labels.map((l) => <> <Label variant={l.variant ?? "default"}>{l.text}</Label></>)}</h1>
+      <p class="ah-line">
+        <span class="ah-state">
+          {state.session !== null ? <a href={sessionPath(login, state.session)} class="ah-state-link"><StateLabel kind="session" state={state.state} label={state.label} size="sm" /></a> : <StateLabel kind="session" state={state.state} label={state.label} size="sm" />}
+          {state.at !== null && <span>{state.live ? "since " : ""}{state.by !== null && <>by {who(state.by)} </>}<Time at={state.at} /></span>}
+        </span>
+        {creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
+        {forWhom !== null && <span class="ah-sep">for <a href={profilePath(forWhom)}>{forWhom}</a></span>}
+        {org !== null && <span class="ah-sep">in <a href={orgPath(org)}>{org}</a></span>}
+      </p>
+      {(runner !== null || remote) && state.live && (
+        <p class="ah-uses">
+          {runner !== null && <>Runs on {live !== undefined ? <a href={sessionPath(login, live.id)}>{runner}</a> : runner}.</>}
+          {remote && <> Holds {person === viewer ? "your" : person !== null ? `${person}'s` : "its person's"} Claude login for Remote Control.</>}
+        </p>
+      )}
+    </div>
+    {budget !== null && (budget.spent > 0 || limited) && (
+      <div class="ah-spend" id="budget">
+        <p><span class="ah-usd">{usd(budget.spent)}</span>{limited && budget.budget !== null && <span class="ah-of"> of {usd(budget.budget)}</span>}</p>
+        {limited && <div class="ah-meter" aria-hidden="true"><span style={`--spent: ${spentShare}`} class:list={{ out: budget.exhausted }}></span></div>}
+      </div>
+    )}
+  </div>
+  {(steer || (canFund && limited) || tokens !== null || mayRevoke || Astro.slots.has("acts")) && (
+    <div class="ah-acts">
+      {steer && !halted && (running
+        ? <Button size="sm" href={sessionsPath(login, { goal: "1" })} icon="pencil">Change goal</Button>
+        : !state.live && <Button size="sm" href={sessionsPath(login, { start: "1" })} icon="play">Start a session…</Button>)}
+      {canFund && limited && budget.exhausted && <Button size="sm" variant="primary" href={`${sessionsPath(login, { fund: "1" })}#fund`}>Fund…</Button>}
+      <slot name="acts" />
+      <Menu label="More" caret class="ah-more">
+        <ul class="menu-list">
+          {steer && !halted && asleep && <li><form method="post" action={sessionsPath(login)}><input type="hidden" name="session" value={live.id} /><button type="submit" class="menu-item" name="action" value="wake"><Icon name="play" />Wake</button></form></li>}
+          {steer && !halted && running && <li><a href={sessionsPath(login, { confirm: "renew" })}><Icon name="history" />Renew…</a></li>}
+          {steer && !halted && state.live && state.state !== "stopping" && <li><form method="post" action={here}><button type="submit" class="menu-item" name="action" value="stop"><Icon name="stop" />Stop its session</button></form></li>}
+          {canFund && limited && !budget.exhausted && <li><a href={`${sessionsPath(login, { fund: "1" })}#fund`}><Icon name="plus" />Fund…</a></li>}
+          <li><a href={sessionsPath(login)}><Icon name="history" />Its sessions</a></li>
+          {tokens !== null && !gone && <li><a href={tokens}><Icon name="key" />Its tokens…</a></li>}
+          {steer && !halted && <li><a href={`${here}?confirm=suspend#suspend`} class="ah-danger"><Icon name="stop" />Suspend…</a></li>}
+          {mayRevoke && !gone && <li><a href={`${here}?confirm=revoke#revoke`} class="ah-danger"><Icon name="x-circle" />Revoke…</a></li>}
+        </ul>
+      </Menu>
+    </div>
+  )}
+</header>
+<style>
+  .ah { display: flex; flex-direction: column; gap: var(--space-4); }
+  .ah-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-4); align-items: start; }
+  .ah-names { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+  .ah-name { margin: 0; font-size: var(--text-title); line-height: 1.2; overflow-wrap: anywhere; }
+  .ah-name :global(.label) { vertical-align: middle; font-size: var(--text-xs); }
+  .ah-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
+  .ah-state { display: inline-flex; align-items: center; gap: var(--space-2); }
+  .ah-state-link { text-decoration: none; }
+  /* A middle dot between the line's facts, drawn so it never starts a wrapped line. */
+  .ah-sep::before { content: "·"; margin-right: var(--space-2); }
+  .ah-line a, .ah-uses a { color: var(--fg-default); }
+  .ah-uses { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .ah-spend { text-align: right; min-width: 7rem; }
+  .ah-spend p { margin: 0; }
+  .ah-usd { font-size: var(--text-lg); font-variant-numeric: tabular-nums; color: var(--fg-default); }
+  .ah-of { font-size: var(--text-sm); color: var(--fg-muted); }
+  /* What's gone of its budget: a quiet bar under the figure that backs up the words. */
+  .ah-meter { height: 4px; margin-top: var(--space-1); border-radius: 2px; background: var(--border-muted); overflow: hidden; }
+  .ah-meter span { display: block; height: 100%; width: calc(var(--spent) * 100%); background: var(--fg-accent); }
+  .ah-meter span.out { background: var(--fg-attention); }
+  .ah-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+  .ah-acts form { margin: 0; }
+  .ah-danger { color: var(--fg-danger) !important; }
+  @media (max-width: 47.99rem) {
+    .ah-top { grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); }
+    .ah-top :global(.ah-mark) { --size: 40px !important; }
+    .ah-name { font-size: var(--text-xl); }
+    .ah-spend { grid-column: 2; text-align: left; }
+    .ah-spend .ah-meter { max-width: 10rem; }
+  }
+</style>

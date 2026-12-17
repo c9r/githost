@@ -197,6 +197,11 @@ interface TimelinePage {
    * reaches; null where it has none, or its newest was removed. Null otherwise.
    */
   readonly latest: Status.Val | null;
+  /**
+   * One agent's whole timeline: the newest status of each agent it made, newest first (at most
+   * MADE_SAID). Empty otherwise.
+   */
+  readonly made: readonly Status.Val[];
 }
 
 export type {
