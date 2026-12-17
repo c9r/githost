@@ -45,6 +45,21 @@ const tokens = (f: DiffFile, i: number, text: string) => {
   const t = f.hl?.[i];
   return t && t.map((x) => x[1]).join("") === text ? t : null;
 };
+// Long changes start folded, as GitHub folds them, so the page shows what changed rather than one
+// file's whole length: a file over FILE_ROWS lines folds, and once FILE_BUDGET lines are open the
+// rest fold too, as do deleted files and lockfiles (their lines say nothing a reader reviews). Each
+// fold's head is the file's head, a click away; the file tree links to it.
+const FILE_ROWS = 200;
+const FILE_BUDGET = 400;
+const quiet = (path: string) => /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|[^/]+\.lock)$/.test(path);
+const parsed = files.map((f) => (f.patch === null ? null : parsePatch(f.patch)));
+let opened = 0;
+const folded = files.map((f, i) => {
+  const rows = parsed[i]?.length ?? 0;
+  const fold = rows > 0 && (rows > FILE_ROWS || opened + rows > FILE_BUDGET || f.status === "deleted" || quiet(f.path));
+  if (!fold) opened += rows;
+  return fold;
+});
 const status = { added: "added", modified: "modified", deleted: "deleted", renamed: "renamed", copied: "copied" } as const;
 // Five blocks, GitHub's diffstat: green for added, red for removed, gray for the rest.
 const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ?? 0); if (!t) return Array(5).fill("n"); const a = Math.round(((f.additions ?? 0) / t) * 5); return [...Array(a).fill("a"), ...Array(5 - a).fill("d")]; };
@@ -66,11 +81,13 @@ const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ??
   )}
   {files.map((f, i) => (
     <section class="file" id={`${idPrefix}${i}`} aria-labelledby={`${idPrefix}${i}-h`}>
-      <header>
+      <details class="fd" open={!folded[i]}>
+      <summary class="fd-head">
         <h3 id={`${idPrefix}${i}-h`} class="fd-path">{f.oldPath && f.oldPath !== f.path && <span class="fd-dir">{f.oldPath} → </span>}{split(f.path)[0] && <span class="fd-dir">{split(f.path)[0]}</span>}<span class="fd-name">{split(f.path)[1]}</span></h3>
         <Label size="sm">{status[f.status]}</Label>
         {f.additions !== null && <span class="fd-stat"><span class="adds">+{f.additions}<span class="sr-only"> lines added</span></span> <span class="dels">−{f.deletions}<span class="sr-only"> lines removed</span></span><span class="fd-bar" aria-hidden="true">{blocks(f).map((b) => <span class={`fd-b fd-${b}`} />)}</span></span>}
-      </header>
+        {folded[i] && <span class="fd-shut small muted">{plural(parsed[i]?.length ?? 0, "line")} folded</span>}
+      </summary>
       {fileNotes(f.path).map((c) => <div class="panel-pad small"><Who name={c.author} kind={c.authorKind} /> <span class="muted"><Time at={c.at} /></span><p class="prose">{c.body}</p></div>)}
       <div class="body" {...(f.binary || f.patch === null ? {} : { tabindex: "0", role: "region", "aria-label": `Diff of ${f.path}, scrollable` })}>
         {f.patch === null ? (() => {
@@ -86,7 +103,7 @@ const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ??
             <caption class="sr-only">Changes to {f.path}</caption>
             <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>
             <tbody>
-              {parsePatch(f.patch).map((l, k) =>
+              {(parsed[i] ?? []).map((l, k) =>
                 l.t === "hunk" || l.t === "meta" ? (
                   <tr class="hunk"><td colspan="4">{l.text}</td></tr>
                 ) : (
@@ -107,6 +124,7 @@ const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ??
           </table>
         )}
       </div>
+      </details>
     </section>
   ))}
   </div>
@@ -126,4 +144,11 @@ const blocks = (f: DiffFile) => { const t = (f.additions ?? 0) + (f.deletions ??
   .budget-note { margin: 0; }
   .left-out { margin: 0; }
   .left-out a { white-space: nowrap; }
+  /* The file's head is its fold's summary: the same head (content.css), with the app's disclosure
+     chevron (components.css) before the path. */
+  .fd-head { cursor: pointer; }
+  details:not([open]) > .fd-head { border-bottom: 0; }
+  .fd-shut { flex-basis: 100%; }
+  @media (min-width: 48rem) { .fd-shut { flex-basis: auto; } }
+
 </style>
