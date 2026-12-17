@@ -113,6 +113,28 @@ pub struct Place {
     pub id: String,
     /// The environment its commands start from (githostd's own, less anything secret).
     pub base_env: Vec<(String, String)>,
+    /// What githostd passes its sessions by name (`pass_env`): never the config's to set.
+    pub pass_env: Vec<String>,
+}
+
+/// Whether a repository's devcontainer.json may set (or unset) `name` for its commands and shells:
+/// not one githostd sets or depends on (secrets::reserved), nor Claude's API's. `PATH` it may, as
+/// Codespaces' features do: but never in Claude Code's or githostd's own environment
+/// (`launch_env`). cs-devcontainer's lib drops the same names before the job is written.
+pub fn may_set(name: &str, pass_env: &[String]) -> bool {
+    name == "PATH"
+        || !(crate::secrets::reserved(name, pass_env)
+            || name.starts_with("CLAUDE")
+            || name.starts_with("ANTHROPIC_"))
+}
+
+/// Of `env_of`, what may reach a session's launch: not PATH either.
+pub fn launch_env(env: Env, base: &[(String, String)], pass_env: &[String]) -> Env {
+    env.into_iter()
+        .filter(|(k, v)| {
+            k != "PATH" && may_set(k, pass_env) && !base.iter().any(|(bk, bv)| bk == k && bv == v)
+        })
+        .collect()
 }
 
 /// The lifecycle's steps, in order: what the runner reports as each is done.
@@ -291,9 +313,10 @@ pub fn env_of(
     place: &Place,
     feature_env: &[(String, String)],
 ) -> Vec<(String, String)> {
+    let ok = |k: &str| may_set(k, &place.pass_env);
     let mut env: BTreeMap<String, String> = place.base_env.iter().cloned().collect();
     let mut container: BTreeMap<String, String> = BTreeMap::new();
-    for (k, v) in &dc.container_env {
+    for (k, v) in dc.container_env.iter().filter(|(k, _)| ok(k)) {
         let v = substitute(v, place, &container);
         container.insert(k.clone(), v);
     }
@@ -301,12 +324,12 @@ pub fn env_of(
         env.insert(k.clone(), v.clone());
     }
     // A feature's containerEnv is a Dockerfile's ENV: `${PATH}` is the variable as it stands.
-    for (k, v) in feature_env {
+    for (k, v) in feature_env.iter().filter(|(k, _)| ok(k)) {
         let v = expand_bare(&substitute(v, place, &container), &env);
         container.insert(k.clone(), v.clone());
         env.insert(k.clone(), v);
     }
-    for (k, v) in &dc.remote_env {
+    for (k, v) in dc.remote_env.iter().filter(|(k, _)| ok(k)) {
         match v {
             Some(v) => {
                 let v = substitute(v, place, &container);
@@ -1135,7 +1158,7 @@ pub fn shell_script(dc: &Devcontainer, place: &Place, feature_env: &[(String, St
         .filter(|(_, v)| v.is_none())
         .map(|(k, _)| k)
     {
-        if is_env_name(k) {
+        if is_env_name(k) && may_set(k, &place.pass_env) {
             s += &format!("unset {k}\n");
         }
     }
@@ -1318,6 +1341,7 @@ mod tests {
             user: "agent".into(),
             home: PathBuf::from("/home/agent"),
             id: "cs-1".into(),
+            pass_env: vec!["NPM_TOKEN".into()],
             base_env: vec![
                 ("PATH".into(), "/usr/bin:/bin".into()),
                 ("HOME".into(), "/home/agent".into()),
@@ -1382,7 +1406,7 @@ mod tests {
         let p = place(Path::new("/w/r"));
         let dc: Devcontainer = serde_json::from_value(serde_json::json!({
             "containerEnv": {"A": "a", "P": "${containerWorkspaceFolder}/bin"},
-            "remoteEnv": {"HOME": null, "R": "${containerEnv:A}!"}
+            "remoteEnv": {"HOME": null, "GONE": null, "R": "${containerEnv:A}!", "ANTHROPIC_BASE_URL": "x", "NPM_TOKEN": "y", "CLAUDE_CODE_OAUTH_TOKEN": "z"}
         }))
         .unwrap();
         let env: BTreeMap<_, _> = env_of(&dc, &p, &[("F".into(), "${containerEnv:A}f".into())])
@@ -1392,8 +1416,23 @@ mod tests {
         assert_eq!(env.get("P").map(String::as_str), Some("/w/r/bin"));
         assert_eq!(env.get("F").map(String::as_str), Some("af"));
         assert_eq!(env.get("R").map(String::as_str), Some("a!"));
-        assert!(!env.contains_key("HOME"));
+        // What githostd sets or depends on isn't the config's to set or unset.
+        assert_eq!(env.get("HOME").map(String::as_str), Some("/home/agent"));
+        assert!(!env.contains_key("ANTHROPIC_BASE_URL"));
+        assert!(!env.contains_key("NPM_TOKEN"));
+        assert!(!env.contains_key("CLAUDE_CODE_OAUTH_TOKEN"));
         assert!(env.contains_key("PATH"));
+        let launch: BTreeMap<_, _> = launch_env(
+            env_of(&dc, &p, &[("PATH".into(), "/f:${PATH}".into())]),
+            &p.base_env,
+            &p.pass_env,
+        )
+        .into_iter()
+        .collect();
+        assert_eq!(
+            launch.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["A", "P", "R"]
+        );
     }
 
     #[test]
@@ -1520,13 +1559,14 @@ mod tests {
         let p = place(Path::new("/w/r"));
         let dc: Devcontainer = serde_json::from_value(serde_json::json!({
             "containerEnv": {"A": "it's"},
-            "remoteEnv": {"HOME": null, "1BAD": "x"},
+            "remoteEnv": {"HOME": null, "GONE": null, "1BAD": "x"},
             "postAttachCommand": ["echo", "${containerWorkspaceFolderBasename}"]
         }))
         .unwrap();
         let s = shell_script(&dc, &p, &[]);
         assert!(s.contains("export A='it'\\''s'\n"), "{s}");
-        assert!(s.contains("unset HOME\n"), "{s}");
+        assert!(s.contains("unset GONE\n"), "{s}");
+        assert!(!s.contains("unset HOME"), "{s}");
         assert!(!s.contains("1BAD"), "{s}");
         assert!(!s.contains("export PATH"), "{s}");
         assert!(s.contains("(cd '/w/r' && 'echo' 'r')"), "{s}");
