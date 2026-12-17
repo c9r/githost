@@ -208,8 +208,8 @@ export async function identify(
   },
   deps: IdentityDeps,
 ): Promise<Identity> {
-  const { token } = request;
-  if (request.cookie === null || request.cookie === "")
+  const { token, cookie } = request;
+  if (cookie === null || cookie === "")
     return { kind: "anonymous", dropCookie: false };
   const key = addressKey(request.ip);
   if (isOver(deps.over, key, deps.now))
@@ -221,14 +221,14 @@ export async function identify(
         : { kind: "anonymous", dropCookie: true }
       : { kind: "limited", retryAfter: ANON_PERIOD_S, by: "address" };
   // A cookie that names no account is refused here, as auth would refuse it, without asking.
-  const named = verifiable(request.cookie);
+  const named = verifiable(cookie);
   if (named === null) return refused();
   let v: Credential.Verified;
   try {
     deps.spend("auth verify");
     const verify = () =>
       verifyCredential(
-        { AccountDomain: deps.AccountDomain, token: request.cookie },
+        { AccountDomain: deps.AccountDomain, token: cookie },
         { accountId: named.accountId },
         {
           aud: ["repo", "auth"],
