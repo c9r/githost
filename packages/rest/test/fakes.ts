@@ -1625,16 +1625,25 @@ function collabHandler(calls: CollabCall[]): Handler {
       };
     if (method === "POST" && /^\/issues\/\d+\/comments$/.test(url.pathname))
       return COLLAB_FIXTURES.anAgentComments.answer;
-    if (method === "POST" && url.pathname.endsWith("/reactions"))
-      return {
-        subject: url.pathname.includes("/comments/")
-          ? "issue-comment"
-          : "issue",
-        subjectId: 1,
-        account: MONA,
-        content: (body as { content: string }).content,
-        at: 1_700_000_000_000,
-      };
+    // A new reaction is 201; "+1" stands for one the caller had already made (200).
+    if (method === "POST" && url.pathname.endsWith("/reactions")) {
+      const content = (body as { content: string }).content;
+      return new Response(
+        JSON.stringify({
+          subject: url.pathname.includes("/comments/")
+            ? "issue-comment"
+            : "issue",
+          subjectId: 1,
+          account: MONA,
+          content,
+          at: 1_700_000_000_000,
+        }),
+        {
+          status: content === "+1" ? 200 : 201,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    }
     if (method === "PUT" && url.pathname.startsWith("/labels/"))
       return {
         repoId: KIOSK,
