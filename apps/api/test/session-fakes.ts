@@ -88,7 +88,7 @@ function sessionAccount(s: Sent): Answer | undefined {
   if (path === "/session" && s.method === "DELETE")
     return { status: 204, body: null };
   if (path === "/session/wake") return { status: 204, body: null };
-  if (path.startsWith("/transcripts/" + SESSION + "/whole"))
+  if (path === "/transcripts/" + SESSION + "/whole")
     return {
       status: 200,
       body: null,
