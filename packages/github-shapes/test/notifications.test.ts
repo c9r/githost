@@ -4,6 +4,7 @@ import {
   doneWords,
   muteShape,
   notificationSummary,
+  changeWords,
   repoSubscriptionShape,
   thingOf,
   thingShape,
@@ -304,6 +305,38 @@ void describe("threads", () => {
 });
 
 void describe("the summary", () => {
+  void it("names where a reference was written, as GitHub does, in plain words", () => {
+    const ref = (from: "here" | "public", repoId?: number) =>
+      changeWords({
+        reason: "subscribed",
+        repoName: (id) => (id === 9 ? "octo/other" : undefined),
+        change: {
+          by: [],
+          items: [
+            {
+              kind: "referenced",
+              from,
+              number: 114,
+              title: "Spend",
+              words: "*hooks-lead, 2026-12-17.* See `#393`.",
+              ...(repoId === undefined ? {} : { repoId }),
+            },
+          ],
+        },
+      });
+    assert.equal(
+      ref("here"),
+      "mentioned in #114: hooks-lead, 2026-12-17. See #393.",
+    );
+    assert.equal(
+      ref("public", 9),
+      "mentioned in octo/other#114: hooks-lead, 2026-12-17. See #393.",
+    );
+    assert.equal(
+      ref("public", 10),
+      "mentioned in another repository's #114: hooks-lead, 2026-12-17. See #393.",
+    );
+  });
   void it("says the gateway's words", () => {
     const s = (
       reason: string,

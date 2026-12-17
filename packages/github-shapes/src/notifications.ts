@@ -27,6 +27,8 @@ export type ChangeFacts =
       readonly number: number;
       readonly title: string;
       readonly words: string;
+      /** Another repository's id, when `from` is "public": its name is said with the number. */
+      readonly repoId?: number | undefined;
     }
   | { readonly kind: "referenced"; readonly from: "private" }
   | { readonly kind: "assigned"; readonly on: boolean }
@@ -158,6 +160,8 @@ export interface ThreadShaping<R> {
   readonly people: (id: number) => Account | undefined;
   /** The reader's login, to quote the passage that mentions them; undefined when unknown. */
   readonly reader?: string | undefined;
+  /** A repository's `owner/name` by id, for a reference from another one (the directory batch). */
+  readonly repoName?: ((repoId: number) => string | undefined) | undefined;
   /** Whether an id names a retired agent (the directory batch knows); absent: none is. */
   readonly retired?: ((id: number) => boolean) | undefined;
 }
@@ -268,6 +272,7 @@ export function threadShape<R>(t: ThreadFacts, s: ThreadShaping<R>) {
       : {
           reason: t.reason,
           actor: actor ?? undefined,
+          repoName: s.repoName,
           change: {
             by: t.change.by.flatMap((id) => {
               const p = s.people(id);
@@ -763,6 +768,8 @@ export interface SummaryFacts {
   };
   /** The reader's login, when known. */
   readonly login?: string | undefined;
+  /** A repository's `owner/name` by id, for a reference from another one; undefined when unknown. */
+  readonly repoName?: ((repoId: number) => string | undefined) | undefined;
 }
 
 /** Why it's yours, in GitHub's words for the reason. */
@@ -853,8 +860,31 @@ function plainWords(md: string): string {
     .trim();
 }
 
+/**
+ * Where a reference was written, as GitHub writes it: "#12" here, "owner/name#12" from another
+ * repository; "another repository's #12" only when its name isn't known.
+ */
+function referenceOf(
+  c: {
+    readonly from: "here" | "public";
+    readonly number: number;
+    readonly repoId?: number | undefined;
+  },
+  repoName?: (repoId: number) => string | undefined,
+): string {
+  if (c.from === "here") return "#" + String(c.number);
+  const name = c.repoId === undefined ? undefined : repoName?.(c.repoId);
+  return name === undefined
+    ? "another repository's #" + String(c.number)
+    : name + "#" + String(c.number);
+}
+
 /** One change as a phrase; undefined when the reason already says it. */
-function changeOf(c: ChangeFacts, reason: string): string | undefined {
+function changeOf(
+  c: ChangeFacts,
+  reason: string,
+  repoName?: (repoId: number) => string | undefined,
+): string | undefined {
   switch (c.kind) {
     case "assigned":
       if (c.on && reason === "assign") return undefined;
@@ -871,9 +901,8 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
     case "referenced":
       return c.from === "private"
         ? "mentioned in a private repository"
-        : "mentioned in #" +
-            String(c.number) +
-            (c.from === "public" ? " of another repository" : "") +
+        : "mentioned in " +
+            referenceOf(c, repoName) +
             ": " +
             plainWords(c.words);
     case "edited":
@@ -963,7 +992,7 @@ export function notificationSummary(s: SummaryFacts, shown?: string): string {
  */
 export function changeWords(s: SummaryFacts, shown?: string): string {
   const said = s.change.items
-    .map((c) => changeOf(c, s.reason))
+    .map((c) => changeOf(c, s.reason, s.repoName))
     .filter((p): p is string => p !== undefined)
     .slice(0, 2);
   // Comments alone: no more names than comments (one comment has one author).

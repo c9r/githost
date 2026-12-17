@@ -13,12 +13,15 @@ import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
 import Icon from "../../components/Icon.astro";
 import NoticeRow from "../../components/NoticeRow.astro";
+import Time from "../../components/Time.astro";
+import Who from "../../components/Who.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Pagination from "../../components/Pagination.astro";
 import Layout from "../../layouts/Layout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import * as Inbox from "../../lib/inbox/read";
-import { notificationsPath } from "../../lib/format";
+import { myOrgs } from "../../lib/account/orgs";
+import { notificationsPath, ownerObvious } from "../../lib/format";
 import { flash, load } from "../../lib/page";
 
 const s = Astro.locals.services;
@@ -72,7 +75,7 @@ if (Astro.request.method === "POST") {
   return Astro.redirect(`${back}${sep}${new URLSearchParams({ done })}`, 303);
 }
 
-// Two Inbox reads: this view's page of threads, and the newest 100 for the repository filter and its
+// Two Inbox reads and the reader's orgs: this view's page of threads, the newest 100 for the repository filter and its
 // counts. Messages (from anyone, an agent or a person) and account notices (a plan's
 // warnings, billing) are the threads with no repository, in the same list; account notices aren't
 // "participating".
@@ -80,10 +83,13 @@ const data = await load(Astro, () =>
   Promise.all([
     Inbox.threads(s, { all: view === "all", participating: view === "participating", repo, cursor, limit: PER_PAGE }),
     Inbox.threads(s, { all: true, participating: false, repo: null, cursor: undefined, limit: RECENT }),
+    // The orgs the reader is in: their agents go by their own names (whose, below). None for an agent.
+    myOrgs(s),
   ]),
 );
 if (data instanceof Response) return data;
-const [listed, { items: recentAll }] = data;
+const [listed, { items: recentAll }, myOrgList] = data;
+const me = Astro.locals.me ?? null;
 type RepoThread = Inbox.Thread & { repository: NonNullable<Inbox.Thread["repository"]> };
 const inRepo = (t: Inbox.Thread): t is RepoThread => t.repository !== null;
 const recent = recentAll.filter(inRepo);
@@ -102,8 +108,22 @@ const shown = listed.items.filter(
  */
 const RANK: Record<string, number> = { Incident: 0, InstanceNotice: 1, AccountNotice: 1 };
 const rank = (t: Inbox.Thread): number => RANK[t.subject.type] ?? (t.reason === "ci_activity" ? 1 : 2);
-const ready = shown.filter((t) => t.tier === "ready_for_you").toSorted((a, b) => rank(a) - rank(b));
-const info = shown.filter((t) => t.tier !== "ready_for_you");
+const isMessage = (t: Inbox.Thread): boolean => t.repository === null && t.subject.type === "Message";
+const ready = shown.filter((t) => t.tier === "ready_for_you" && !isMessage(t)).toSorted((a, b) => rank(a) - rank(b));
+const info = shown.filter((t) => t.tier !== "ready_for_you" && !isMessage(t));
+/**
+ * Messages, one line per sender (design-head, from the owner's own inbox: 44 agents' messages, 8,500
+ * px at 390). An agent's report is information; what it asks of a person belongs on its issue, where
+ * it reaches them as a mention. Each sender's line opens to its messages, newest first; senders by
+ * their newest message.
+ */
+const senders = new Map<string, Inbox.Thread[]>();
+for (const t of shown.filter(isMessage)) {
+  const from = t.actor?.login ?? "";
+  senders.set(from, [...(senders.get(from) ?? []), t]);
+}
+const messages = [...senders].map(([from, list]) => ({ from, list, unread: list.filter((t) => t.unread).length }));
+const messageCount = messages.reduce((n, m) => n + m.list.length, 0);
 const note = flash(Astro.url);
 
 const inbox = [...new Set(recent.map((t) => t.repository.full_name))].sort();
@@ -114,15 +134,16 @@ const orgs = inbox.filter(isOrg);
 if (repo !== null && !repos.includes(repo) && !orgs.includes(repo)) repos.unshift(repo);
 
 /**
- * Whom an agent acts for, said only where it isn't obvious (#392 item 4): in its owner's own
- * repository, or when its owner is one whose repositories fill this inbox (the reader works there),
- * the agent goes by its own name.
+ * Whom an agent acts for, said only for someone else's agent (design-head on #392 item 4): never for
+ * the reader's own, an agent's fellow agents of its owner, or an org's the reader is in. The owner's
+ * sixty agents read "lead", not "lead for githost" on every line.
  */
-const workIn = new Set(recent.map((t) => t.repository.full_name.split("/")[0] ?? ""));
-const whose = (actor: { readonly login: string; readonly owner?: string | undefined }, where?: string): { forWhom?: string; saidFor?: string; where?: string } => {
+const mine = new Set([me?.name ?? "", ...myOrgList.map((o) => o.org)].map((x) => x.toLowerCase()));
+const whose = (actor: { readonly login: string; readonly owner?: string | undefined }): { forWhom?: string; saidFor?: string } => {
   const owner = actor.owner ?? (actor.login.includes("/") ? actor.login.split("/")[0] : undefined);
   if (owner === undefined) return {};
-  return workIn.has(owner) ? { saidFor: owner } : where === undefined ? { forWhom: owner } : { forWhom: owner, where };
+  const obvious = mine.has(owner.toLowerCase()) || ownerObvious(owner, undefined, me);
+  return obvious ? { saidFor: owner } : { forWhom: owner };
 };
 
 /** The UI names acceptance repositories by their bare name (lib/format.ts). */
@@ -205,6 +226,34 @@ const self = here();
           </ul>
         </section>
       )}
+      {messages.length > 0 && (
+        <section class="nt-group" aria-labelledby="g-messages">
+          <div class="nt-group-head">
+            <h2 id="g-messages">Messages</h2>
+            <span class="nt-group-n">{messageCount}{listed.next !== null ? "+" : ""}</span>
+          </div>
+          <ul class="nt-rows nt-senders">
+            {messages.map((m) => {
+              const newest = m.list[0];
+              const actor = newest?.actor ?? null;
+              return (
+                <li class:list={["nt-sender", { unread: m.unread > 0 }]}>
+                  <details>
+                    <summary>
+                      <span class="nt-sender-who">{actor !== null ? <Who name={actor.login} kind={actor.type === "Bot" ? "Bot" : "User"} size={20} link={false} {...whose(actor)} /> : "Someone"}</span>
+                      <span class="nt-sender-n">{m.list.length === 1 ? "1 message" : `${m.list.length} messages`}{m.unread > 0 && m.unread < m.list.length ? `, ${m.unread} unread` : ""}</span>
+                      {newest !== undefined && newest.updated_at !== null && <span class="nt-sender-at"><Time at={Date.parse(newest.updated_at)} /></span>}
+                    </summary>
+                    <ul class="nt-rows">
+                      {m.list.map((t) => <NoticeRow thread={t} back={self} whose={whose} />)}
+                    </ul>
+                  </details>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       {info.length > 0 && (
         <section class="nt-group" aria-labelledby="g-info">
           <div class="nt-group-head">
@@ -216,7 +265,7 @@ const self = here();
           </ul>
         </section>
       )}
-      {ready.length === 0 && info.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>}
+      {ready.length === 0 && info.length === 0 && messages.length === 0 && <Blankslate icon="inbox" title={empty.title} level={2}>{empty.text}</Blankslate>}
       {(older !== undefined || cursor !== undefined) && <Pagination label="Notification pages" newest={cursor !== undefined ? here({ cursor: null }) : undefined} older={older} />}
     </div>
   </div>
@@ -330,6 +379,40 @@ const self = here();
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+  /* A sender's line: who, how many, when; it opens to their messages. */
+  .nt-sender + .nt-sender {
+    border-top: 1px solid var(--border-muted);
+  }
+  .nt-sender summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+    min-height: 2.75rem;
+    padding: var(--space-3) var(--card-pad);
+    cursor: pointer;
+  }
+  .nt-sender summary:hover {
+    background: var(--bg-hover);
+  }
+  .nt-sender-who {
+    font-weight: var(--fw-normal);
+  }
+  .nt-sender.unread .nt-sender-who {
+    font-weight: var(--fw-medium);
+  }
+  .nt-sender-n,
+  .nt-sender-at {
+    font-size: var(--text-meta);
+    color: var(--fg-muted);
+  }
+  .nt-sender-at {
+    margin-inline-start: auto;
+  }
+  .nt-sender details[open] > .nt-rows {
+    border-top: 1px solid var(--border-muted);
+    background: var(--bg-subtle);
   }
   @media (max-width: 47.99rem) {
     .nt {

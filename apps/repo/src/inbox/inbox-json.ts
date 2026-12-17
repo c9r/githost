@@ -221,6 +221,9 @@ function changeOf(v: unknown): Inbox.Change | undefined {
             number: v.number,
             title: v.title,
             words: v.words,
+            ...(v.from === "public" && isInt(v.repoId)
+              ? { repoId: v.repoId }
+              : {}),
           }
         : undefined;
     case "mentioned":

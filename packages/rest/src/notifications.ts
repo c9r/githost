@@ -106,6 +106,19 @@ function threadIdOf(id: number): number {
   return id;
 }
 
+/** Every repository a thread names: its own, and another one a reference was written in. */
+function reposOf(t: Thread): number[] {
+  const ids = t.repo === null ? [] : [t.repo.repoId];
+  for (const c of t.change?.items ?? [])
+    if (
+      c.kind === "referenced" &&
+      c.from === "public" &&
+      c.repoId !== undefined
+    )
+      ids.push(c.repoId);
+  return ids;
+}
+
 /** Every account id a thread names: its actor, the actor's owner, a retired mention, the change's authors. */
 function peopleOf(t: Thread): number[] {
   const ids: number[] = [...(t.change?.by ?? [])];
@@ -159,6 +172,10 @@ function shapeThread(
     fullName: repository === null ? null : repository.full_name,
     people: (id) => names.accounts.get(id),
     reader: names.accounts.get(reader)?.login,
+    repoName: (id) => {
+      const d = names.repos.get(id);
+      return d === undefined ? undefined : d.owner + "/" + d.name;
+    },
     retired: (id) => names.retired.has(id),
   });
 }
@@ -172,11 +189,10 @@ export async function shapeThreads(
   threads: readonly Thread[],
   reader: number,
 ): Promise<NotificationThread[]> {
-  const names = await namesOf(
-    deps,
-    threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
-    [...readerOf(reader, threads), ...threads.flatMap(peopleOf)],
-  );
+  const names = await namesOf(deps, threads.flatMap(reposOf), [
+    ...readerOf(reader, threads),
+    ...threads.flatMap(peopleOf),
+  ]);
   return threads.flatMap((t) => shapeThread(deps, t, names, reader) ?? []);
 }
 
@@ -208,14 +224,10 @@ async function threadPage(
     limit,
     skip,
   });
-  const names = await namesOf(
-    deps,
-    answer.threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
-    [
-      ...readerOf(ref.accountId, answer.threads),
-      ...answer.threads.flatMap(peopleOf),
-    ],
-  );
+  const names = await namesOf(deps, answer.threads.flatMap(reposOf), [
+    ...readerOf(ref.accountId, answer.threads),
+    ...answer.threads.flatMap(peopleOf),
+  ]);
   return {
     // A thread whose repository has left the directory (a deletion in flight) is left out.
     items: answer.threads.flatMap(
@@ -289,7 +301,7 @@ export async function getThread(
 ): Promise<NotificationThread> {
   const ref = inboxOf(deps);
   const t = await inboxThread(deps.inbox, ref, threadIdOf(threadId));
-  const names = await namesOf(deps, t.repo === null ? [] : [t.repo.repoId], [
+  const names = await namesOf(deps, reposOf(t), [
     ...readerOf(ref.accountId, [t]),
     ...peopleOf(t),
   ]);
@@ -420,11 +432,10 @@ export async function namedDelivery(
   reader: number,
 ): Promise<DeliveryAnswer> {
   const threads = taken.delivery?.threads ?? [];
-  const names = await namesOf(
-    deps,
-    threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
-    [...readerOf(reader, threads), ...threads.flatMap(peopleOf)],
-  );
+  const names = await namesOf(deps, threads.flatMap(reposOf), [
+    ...readerOf(reader, threads),
+    ...threads.flatMap(peopleOf),
+  ]);
   return {
     delivery: deliveryShape(taken.delivery, {
       origin: deps.origin,

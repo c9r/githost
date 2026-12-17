@@ -15,13 +15,14 @@ import Time from "./Time.astro";
 import Who from "./Who.astro";
 import * as Inbox from "../lib/inbox/read";
 import { notificationsPath } from "../lib/format";
+import { plain } from "../lib/record";
 
 interface Props {
   thread: Inbox.Thread;
   /** The page's own URL, where its forms post. */
   back: string;
   /** Whom an agent acts for, said only where it isn't obvious (the page decides). */
-  whose: (actor: { readonly login: string; readonly owner?: string | undefined }, where?: string) => { forWhom?: string; saidFor?: string; where?: string };
+  whose: (actor: { readonly login: string; readonly owner?: string | undefined }) => { forWhom?: string; saidFor?: string };
   /** Offer Mute: for what's only information, never for what's ready for you. */
   mutable?: boolean;
 }
@@ -87,6 +88,9 @@ const what =
       ? changed.charAt(0).toUpperCase() + changed.slice(1)
       : (HAPPENED[t.reason] ?? null);
 
+/** Markdown as words: plain()'s pass, then what a cut line leaves unpaired (a "**" or tick). */
+const asWords = (md: string): string => plain(md).replace(/\*\*|__|`/g, "");
+
 /** One line of what was said: the passage that names you, else the newest words; a message's text. */
 function quoted(): string {
   const said = t.said ?? [];
@@ -96,22 +100,24 @@ function quoted(): string {
     const first = m.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
     return m.startsWith(first) ? m.slice(first.length) : m;
   })();
-  const one = text.replace(/\s+/g, " ").trim();
+  // Agents write Markdown; a line of it reads as words, never asterisks and ticks.
+  const one = asWords(text.replace(/\s+/g, " ").trim());
   return one.length > 200 ? `${one.slice(0, 199).trimEnd()}…` : one;
 }
 const quote = quoted();
 const href = `${notificationsPath()}/${encodeURIComponent(t.id)}`;
-const label = t.subject.title;
+// A message's title is its first line, as its sender wrote it: Markdown and all.
+const label = t.subject.type === "Message" ? asWords(t.subject.title) : t.subject.title;
 const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
 ---
-<li class:list={["notice", { unread: t.unread }]}>
+<li class:list={["nt-row", { unread: t.unread }]}>
   <span class="n-kind" aria-hidden="true"><Icon name={icon} /></span>
   <div class="n-body">
     <a class="n-title" href={href}>{t.unread && <span class="sr-only">Unread: </span>}{label}</a>
     {quote !== "" && <p class="n-quote">{quote}</p>}
     <p class="n-meta">
       {what !== null && <span class="n-what">{what}</span>}
-      {t.actor && <span class="n-dot n-by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor, full)} /></span>}
+      {t.actor && <span class="n-dot n-by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /></span>}
       {t.retired_mention && <span class="n-dot">meant for {t.retired_mention.login}, since retired</span>}
       {place !== null && <span class="n-dot n-where">{place}</span>}
       {at > 0 && <span class="n-dot"><Time at={at} /></span>}
@@ -135,14 +141,14 @@ const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
   </div>
 </li>
 <style>
-  .notice {
+  .nt-row {
     display: grid;
     grid-template-columns: 1.25rem minmax(0, 1fr) auto;
     gap: var(--space-1) var(--space-3);
     align-items: start;
     padding: var(--space-3) var(--card-pad);
   }
-  .notice + .notice {
+  .nt-row + .nt-row {
     border-top: 1px solid var(--border-muted);
   }
   /* Unread: the title at full weight and a clay icon; read ones are quieter. */
@@ -239,7 +245,7 @@ const at = t.updated_at === null ? 0 : Date.parse(t.updated_at);
   }
   /* Narrow: Done goes under the meta, so the words keep the width. */
   @media (max-width: 599.98px) {
-    .notice {
+    .nt-row {
       grid-template-columns: 1.25rem minmax(0, 1fr);
       padding: var(--space-3) var(--space-4);
     }

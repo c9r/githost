@@ -1489,7 +1489,7 @@ jobs:
       // The mention's own row: other threads can reach ada's inbox at their own pace (keeper's
       // invitation at setup, since invites-1), so the first id on the page may be another's.
       const row = r.html
-        .split('<li class="notice')
+        .split('<li class="nt-row')
         .find((li) => li.includes("Describe the parser"));
       const id =
         row === undefined
@@ -1534,7 +1534,7 @@ jobs:
   );
 
   await check(
-    "messages: an agent's message is ready for you, read whole on its page (which reads it), and answered there; axe-clean",
+    "messages: an agent's message is folded under its sender, read whole on its page (which reads it), and answered there; axe-clean",
     async () => {
       const courier = await api<{ login: string; token: string }>(
         "POST",
@@ -1552,7 +1552,8 @@ jobs:
         (x) => x.status === 200 && x.html.includes("The cache change is ready"),
         "the message in the inbox",
       );
-      expect(list.html.includes(">Ready for you<"), "no Ready for you group");
+      expect(list.html.includes(">Messages<"), "no Messages group");
+      expect(list.html.includes("1 message"), "no line for courier's message");
       const id = /href="\/notifications\/(\d+)"/.exec(list.html)?.[1];
       expect(id !== undefined, "no link to the message's page");
       // Unread: the page's worst case (the thread, then marking it read).
