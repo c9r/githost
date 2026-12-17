@@ -271,6 +271,8 @@ interface Report {
     readonly bytes: number;
   }[];
   readonly disk_free?: number | undefined;
+  /** The filesystem's whole size, as githostd reads it; left out, the size's nominal disk. */
+  readonly disk_total?: number | undefined;
   /** It has githost's plugin, which counts what an agent spends and stops it at its budget. */
   readonly budgets: boolean;
 }

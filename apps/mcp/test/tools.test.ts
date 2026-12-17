@@ -2975,6 +2975,60 @@ describe("the issue tools", () => {
     ]);
   });
 
+  it("issue says when the agents a comment mentioned heard it: to a reader who isn't its author, only their own (program#379)", async () => {
+    const w = fakeWorld({
+      repo: (s) => {
+        const answer = repoAnswer(s);
+        if (!s.path.startsWith("/issues/7/page")) return answer;
+        const page = issuePage(s.path);
+        const mentioned: Issues.CommentVal = {
+          ...COMMENT,
+          mentioned: [
+            {
+              accountId: SCOUT,
+              heard: { at: Date.UTC(2026, 11, 3), session: "s-1" },
+            },
+            { accountId: 2 ** 40 + 9, heard: null },
+          ],
+        };
+        return {
+          ...answer,
+          body: {
+            ...page,
+            timeline: {
+              ...page.timeline,
+              head: [{ kind: "comment", comment: mentioned }],
+            },
+          },
+        };
+      },
+    });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const items = at(
+      r.body,
+      "result",
+      "structuredContent",
+      "timeline",
+      "items",
+    );
+    // Mona didn't write it (102 did): she sees her own agent, heard, and not someone else's.
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: 9,
+        mentioned: [
+          {
+            login: "mona/scout",
+            heard_at: "2026-12-03T00:00:00.000Z",
+            heard_in: "s-1",
+          },
+        ],
+      }),
+    ]);
+  });
+
   it("issue answers an issue file's number: its file, its names as written, its File notification read", async () => {
     const file = {
       path: "issues/flaky.md",
