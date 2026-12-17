@@ -609,6 +609,30 @@ describe("a site administrator sets a restored agent's grant once (B-22)", () =>
       await principalSeal("person", "session"),
     );
     expect(field(read.body, "chosen")).toEqual(kept);
+    // Only while the restore's empty grant stands: after that, a site admin can't put a wider one
+    // over the person's, since only a person lifts it.
+    const again = await at(id, "PUT", "/grant", {
+      ...grant([7, 8]),
+      chosen: { ...kept, grant: grant([7, 8]).grant },
+    });
+    expect([again.status, field(again.body, "type")]).toEqual([
+      409,
+      "grant-set",
+    ]);
+    expect(
+      field(
+        (
+          await at(
+            id,
+            "GET",
+            "/grant",
+            undefined,
+            await principalSeal("person", "session"),
+          )
+        ).body,
+        "chosen",
+      ),
+    ).toEqual(kept);
     // The person's own PUT /grant can't write a choice as such: setting the grant is the choice.
     const own = await at(
       id,
