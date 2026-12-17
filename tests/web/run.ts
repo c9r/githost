@@ -490,6 +490,7 @@ interface PageNode {
   parentElement: PageNode | null;
   type: string;
   matches(selector: string): boolean;
+  closest(selector: string): PageNode | null;
   getAttribute(name: string): string | null;
   append(...nodes: PageNode[]): void;
   prepend(node: PageNode): void;
@@ -507,6 +508,7 @@ declare const document: {
   body: PageNode;
   createElement(tag: string): PageNode;
   querySelector(selector: string): PageNode | null;
+  getElementById(id: string): PageNode | null;
 };
 declare const axe: {
   run(context: unknown, options: unknown): Promise<AxeResults>;
