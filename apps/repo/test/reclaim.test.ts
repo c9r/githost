@@ -269,6 +269,71 @@ describe("reclaim and repack", () => {
       expect(queued(c.sql, "packs/reclaim")).toBe(1);
     });
   });
+
+  it("marks the visible packs after a hidden one as holding duplicates when a rewrite makes it visible", async () => {
+    const [p0, p1] = await repository(9268, 2, []);
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    await inRepo(9268, (c) => {
+      const hidden = "r9268/1700000000005-h.pack";
+      const later = "r9268/1700000000006-later.pack";
+      const cut = { bottom: [], heads: ["a".repeat(40)] };
+      c.storage.transactionSync(() => {
+        listPack(
+          c.sql,
+          {
+            key: hidden,
+            objects: 4,
+            bytes: 400,
+            duplicates: 0,
+            agent: "x",
+            cut: null,
+            merged: null,
+            hidden: true,
+          },
+          1,
+        );
+        // Counted without the hidden pack, as insertPack and a scan count it.
+        listPack(
+          c.sql,
+          {
+            key: later,
+            objects: 4,
+            bytes: 400,
+            duplicates: 0,
+            agent: "x",
+            cut,
+            merged: null,
+          },
+          2,
+        );
+        PacksSql.replaceInPlace(c.sql, hidden, {
+          key: "r9268/1700000000007-out.pack",
+          objects: 3,
+          bytes: 300,
+          deduplicated: 0,
+        });
+      });
+      const byKey = new Map(PacksSql.select(c.sql).map((p) => [p.key, p]));
+      // Older than the hidden pack: counted against it as against any.
+      expect(byKey.get(p0)?.duplicates).toBe(0);
+      expect(byKey.get(later)).toMatchObject({ duplicates: 1, cut });
+      expect(byKey.get("r9268/1700000000007-out.pack")).toMatchObject({
+        duplicates: 0,
+        hidden: false,
+      });
+      // A visible pack's rewrite marks nothing.
+      c.sql.exec("UPDATE packs SET duplicates = 0 WHERE key = ?", later);
+      PacksSql.replaceInPlace(c.sql, p1, {
+        key: "r9268/1700000000008-p1.pack",
+        objects: 9,
+        bytes: 900,
+        deduplicated: 0,
+      });
+      expect(
+        PacksSql.select(c.sql).find((p) => p.key === later)?.duplicates,
+      ).toBe(0);
+    });
+  });
 });
 
 describe("reclaim", () => {
