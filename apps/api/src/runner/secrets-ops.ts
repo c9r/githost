@@ -4,8 +4,9 @@
 //
 // The agent, the person it answers to (P), its goal's repository (R) and Remote Control come only from auth,
 // at the agent's owner (POST /runner/start-secrets, which reads the agent: 1), never from the engine or the
-// container. Then R from the directory (1), and the keys objects of P (user secrets), of R's owner when it's
-// an organization, and of R (1 each), on api's own `codespaces-start` claim for the agent. At most 5.
+// container. Then R from the directory (1), and R's Repo (1): R counts only if the agent may write it as it
+// stands. Then the keys objects of P (user secrets), of R's owner when it's an organization, and of R (1
+// each), on api's own `codespaces-start` claim for the agent. At most 6.
 //
 // GitHub's precedence: a repository's secret over an organization's over a user's, each name once. A secret
 // with "where it may go" carries no box: its value goes only through the key door, never in the environment.
@@ -18,6 +19,7 @@ import type * as Runner from "@githost/auth/runner";
 import { reads, repoByName } from "@githost/directory/read";
 import * as Codespaces from "@githost/repo/codespaces";
 import * as CodespacesClient from "@githost/repo/codespaces-client";
+import * as CodespacesRepo from "@githost/repo/codespaces-repo-client";
 import type * as KeyPlace from "@githost/lib/key-place";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
@@ -89,23 +91,34 @@ async function startSecrets(call: SecretsCall): Promise<StartSecretsAnswer> {
     call.ref,
   );
   const [owner, name, ...rest] = (start.repo ?? "").split("/");
-  const repo =
+  const named =
     owner !== undefined && name !== undefined && rest.length === 0
       ? await repoByName(reads(env.directory), owner, name)
       : undefined;
-  const keys: CodespacesClient.Access = {
-    KeysDomain: env.KeysDomain,
-    token: await serviceClaim(
-      env.SERVICE_KEYS,
-      {
-        callee: "repo",
-        purpose: "codespaces-start",
-        acting: { kind: "for", id: start.agentId },
-        rid: crypto.randomUUID(),
-      },
-      Date.now(),
-    ),
-  };
+  const token = await serviceClaim(
+    env.SERVICE_KEYS,
+    {
+      callee: "repo",
+      purpose: "codespaces-start",
+      acting: { kind: "for", id: start.agentId },
+      rid: crypto.randomUUID(),
+    },
+    Date.now(),
+  );
+  const keys: CodespacesClient.Access = { KeysDomain: env.KeysDomain, token };
+  // A goal can name any repository. Its secrets, and its organization's, go only to an agent that may write
+  // it as it stands, as GitHub gives them only to codespaces of those with write access (rev-auth).
+  const repo =
+    named !== undefined &&
+    (
+      await CodespacesRepo.mayWrite(
+        { RepoDomain: env.RepoDomain, token },
+        named.id,
+        { ownerId: start.ownerId, chain: start.chain },
+      )
+    ).may
+      ? named
+      : undefined;
   const query: Codespaces.StartQuery = {
     repoId: repo?.id ?? null,
     private: false,

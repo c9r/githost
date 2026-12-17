@@ -103,6 +103,15 @@ const CODESPACES_ROUTES: readonly Route[] = [
 const REPO_CODESPACES_ROUTES: readonly Route[] = [
   {
     aspect: "codespaces",
+    method: "POST",
+    path: "/codespaces/may-write",
+    accepts: [service(["api"], "codespaces-start")],
+    subrequests: 1,
+    summary:
+      "As an agent's container starts: may the claim's agent write here as it stands ({ownerId, chain}: can(contents:write) for it, its chain capping its role, 1)? {may}. Only then does its start get this repository's Codespaces secrets, and its organization's, as GitHub gives them only to those with write access.",
+  },
+  {
+    aspect: "codespaces",
     method: "GET",
     path: "/codespaces/public-key",
     accepts: [principal],

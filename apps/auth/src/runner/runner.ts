@@ -170,6 +170,8 @@ interface RunnerStartSecrets {
   readonly agentId: number;
   readonly ownerId: number;
   readonly personId: number;
+  /** Who caps its role, nearest first (Session.StartOf). */
+  readonly chain: readonly number[];
   readonly repo: string | null;
   readonly remoteControl: boolean;
   readonly remoteControlBy: number | null;

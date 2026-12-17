@@ -113,6 +113,21 @@ void describe("CodespaceSecrets.forStart", () => {
       GITHOST_SECRET_ENV: "API_TOKEN ORG_THING",
     });
     assert.deepEqual(got.secretNames, ["API_TOKEN", "ORG_THING"]);
+    assert.equal(got.userOf, null);
+  });
+
+  void it("says whose user secrets it holds, only once one of theirs opens", async () => {
+    const mine = await entry("MINE", "a101", "made-up-user-value", "user");
+    const { githost } = githostWith(() => answered([mine]));
+    const got = await CodespaceSecrets.forStart(githost, OF, OPENS);
+    assert.equal(got.userOf, 101);
+    const moved = { ...mine, scope: "a102" };
+    const none = await CodespaceSecrets.forStart(
+      githostWith(() => answered([moved])).githost,
+      OF,
+      OPENS,
+    );
+    assert.equal(none.userOf, null);
   });
 
   void it("opens a box only for the scope and name it was sealed for", async () => {
