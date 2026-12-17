@@ -54,6 +54,13 @@ struct CoverReq {
 struct CoverFlight {
     prefix: String,
     size: u64,
+    /// Re-headed from the stored packs (rehead.rs) rather than counted and built: RepoDomain found
+    /// every visible pack clean, with its index stored (cover-ops.ts `reheadable`).
+    #[serde(default)]
+    reheaded: bool,
+    /// A re-head's: each of `packs`' length in bytes, as listed.
+    #[serde(default)]
+    sizes: Vec<u64>,
 }
 
 /// Whether `prefix` names a cover's parts of `repo`: `<repo>/cover-<name>`, the name URL- and
@@ -276,6 +283,9 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     if wants.is_empty() {
         return Err("a cover of nothing".into());
     }
+    if fl.reheaded {
+        return reheaded(cfg, repo, r, fl);
+    }
     let t = std::time::Instant::now();
     let _using = ensure_packs(cfg, repo, &r.packs)?;
     crate::verify_filled(cfg, repo, &r.packs)?;
@@ -331,6 +341,77 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
         "key": fl.prefix, "parted": {"prefix": fl.prefix, "parts": parts, "total": total},
         "objects": objects, "bytes": total,
         "ms": {"fill": ms(filled), "wait": ms(admitted - filled), "build": ms(t.elapsed() - admitted)},
+    }))
+}
+
+/// A whole cover re-headed from the stored packs (rehead.rs) as a flight: nothing filled, counted or
+/// built, so its first part goes out once the packs' indexes are read and merged. Weighed at the
+/// largest pack's table and what it reads ahead. → as [`flown`].
+fn reheaded(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_json::Value> {
+    use crate::flight::{self, Start};
+    if fl.sizes.len() != r.packs.len() || r.packs.is_empty() {
+        return Err("a re-head names each pack's size".into());
+    }
+    for k in &r.packs {
+        // A key a rewrite replaced holds what it dropped (reclaim.rs `forget`): never sent.
+        if !crate::valid_key(k, repo) || crate::reclaim::tombstone(cfg, repo, k).exists() {
+            return Err(format!("{k} isn't a pack a cover can be re-headed from").into());
+        }
+    }
+    let t = std::time::Instant::now();
+    let keys: Vec<&str> = r.packs.iter().map(String::as_str).collect();
+    let mut idxs = Vec::with_capacity(keys.len());
+    for (k, i) in keys.iter().zip(ranged::each(&keys, crate::rehead::AT_ONCE, |k| ranged::index(cfg, repo, k))) {
+        idxs.push(i?.ok_or_else(|| format!("{k} has no index stored"))?);
+    }
+    let indexed = t.elapsed();
+    let largest = idxs.iter().map(gix_pack::index::File::num_objects).max().unwrap_or(0);
+    let start = flight::begin(flight::Plan {
+        repo: repo.to_owned(),
+        key: Some(fl.prefix.clone()),
+        r2: true,
+        weight: crate::rehead::table_bytes(largest) + crate::rehead::READ_AHEAD,
+        bytes: fl.sizes.iter().sum(),
+        cap: flight::WAIT_CAP,
+        fetch: false,
+    })
+    .map_err(|b| b.to_string())?;
+    let admitted = t.elapsed();
+    match &start {
+        Start::Lead(..) => {}
+        Start::Follow(_) => {
+            start.fly(&crate::GatewayParts(cfg, Some(&fl.prefix)), fl.size, |_| Ok(()))?;
+            return Err(format!("{} is being built already", fl.prefix).into());
+        }
+        Start::Alone(_, why) => return Err(format!("the cover's flight couldn't start ({why})").into()),
+    }
+    let sources: Vec<crate::rehead::Source<'_>> = keys
+        .iter()
+        .zip(&fl.sizes)
+        .zip(&idxs)
+        .map(|((key, &len), idx)| crate::rehead::Source { key, len, idx })
+        .collect();
+    let mut made: Option<(ObjectId, u32, Vec<u8>, u64)> = None;
+    start.fly(&crate::GatewayParts(cfg, Some(&fl.prefix)), fl.size, |w| {
+        let mut tee = Tee { inner: w, head: Vec::new(), total: 0 };
+        let (checksum, objects) = crate::rehead::write(&sources, &ranged::Gateway(cfg), &mut tee)?;
+        made = Some((checksum, objects, tee.head, tee.total));
+        Ok(())
+    })?;
+    let (checksum, objects, head, total) = made.ok_or("the cover's re-head didn't run")?;
+    let parts = if total <= flight::PART0 {
+        store_part(cfg, &fl.prefix, &head, total, &checksum)?;
+        1
+    } else {
+        parts_of(fl.size, total)
+    };
+    eprintln!("cover {repo}: re-headed {objects} objects, {total} bytes from {} packs in {parts} parts at {} in {:?}", keys.len(), fl.prefix, t.elapsed());
+    let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+    // `fill` is the indexes' read: a re-head fills nothing else.
+    Ok(serde_json::json!({
+        "key": fl.prefix, "parted": {"prefix": fl.prefix, "parts": parts, "total": total},
+        "objects": objects, "bytes": total, "reheaded": true,
+        "ms": {"fill": ms(indexed), "wait": ms(admitted - indexed), "build": ms(t.elapsed() - admitted)},
     }))
 }
 

@@ -68,6 +68,7 @@ mod config;
 mod mirror;
 mod push;
 mod reclaim;
+mod rehead;
 mod reaches;
 mod cover;
 mod flight;
@@ -941,7 +942,7 @@ pub(crate) fn valid_cover_key(key: &str, repo: &str) -> bool {
 }
 
 /// Pack keys look like `<repo>/<name>.pack`, with a URL- and path-safe name.
-fn valid_key(key: &str, repo: &str) -> bool {
+pub(crate) fn valid_key(key: &str, repo: &str) -> bool {
     key.strip_prefix(repo).and_then(|k| k.strip_prefix('/')).and_then(|k| k.strip_suffix(".pack")).is_some_and(|n| {
         !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
     })
