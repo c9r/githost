@@ -61,7 +61,7 @@ function cloneDeclined(all: readonly PacksSql.Val[]): string | undefined {
     return `${String(duplicated.length)} packs hold duplicates (${duplicated[0]?.key ?? "?"})`;
   const stray = packs.filter(isStray);
   if (stray.length > 0)
-    return `${String(stray.length)} packs are marked (${stray[0]?.key ?? "?"}: ${stray[0]?.stray?.join(",") ?? ""})`;
+    return `${String(stray.length)} packs are marked (${stray[0]?.key ?? "?"}: ${stray[0]?.stray?.slice(0, 3).join(",") ?? ""})`;
   if (objectsOf(packs) >= MAX_PACK_OBJECTS)
     return `${String(objectsOf(packs))} objects, more than a pack holds`;
   if (bytesOf(packs) > MAX_STREAM_BYTES)

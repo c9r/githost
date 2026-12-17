@@ -38,12 +38,7 @@ import {
   type PackJobReport,
   type PartedPack,
 } from "@githost/engine/contract";
-import {
-  PART0_BYTES,
-  PARTS_MAX,
-  PARTS_PLANNED,
-  PART_MAX_BYTES,
-} from "@githost/engine/flights";
+import { PART0_BYTES, PARTS_MAX, PARTS_PLANNED } from "@githost/engine/flights";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -137,12 +132,13 @@ const COVER_PARTS = 16;
 /** The least a whole cover's part is: the engine's own floor for a flight's (flight.rs part_size). */
 const COVER_PART_MIN = 8 << 20;
 
-/** A whole cover's part size, for an estimate of `bytes` (the live packs it's built from). */
+/**
+ * A whole cover's part size, for an estimate of `bytes` (the live packs it's built from): with no
+ * cap, so a cover of any size is about COVER_PARTS parts, each past 64 MiB a multipart object
+ * (flight-bounds.ts PIECE_BYTES).
+ */
 function coverPartSize(bytes: number): number {
-  return Math.min(
-    PART_MAX_BYTES,
-    Math.max(COVER_PART_MIN, Math.ceil(bytes / COVER_PARTS)),
-  );
+  return Math.max(COVER_PART_MIN, Math.ceil(bytes / COVER_PARTS));
 }
 
 /** A cover that's ready: its count and length known. */

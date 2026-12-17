@@ -280,8 +280,9 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     if r.exclude.is_some() || r.index || !r.haves.is_empty() {
         return Err("only a whole cover is built as a flight".into());
     }
-    if fl.size == 0 || fl.size > flight::PART_MAX {
-        return Err(format!("a cover's parts are 1 to {} bytes", flight::PART_MAX).into());
+    // Any size past 0: a part past one request's body goes up as a multipart object (flight.rs PIECE).
+    if fl.size == 0 {
+        return Err("a cover's parts are at least a byte".into());
     }
     let wants = oids(&r.roots, "a root")?;
     if wants.is_empty() {

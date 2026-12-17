@@ -9,7 +9,6 @@
 // the seal carries their digest, so the seal's size is fixed and no list meets a header's limit.
 // Every route verifies the seal and the digest before anything else.
 
-import { PART_MAX_BYTES } from "./flight-bounds.ts";
 import type {
   DurableObjectNamespace,
   Fetcher,
@@ -366,12 +365,13 @@ export type FlightEvent =
 
 /**
  * Part n's size in a flight's plan: part 0 small; then `size` up to the planned count; past the
- * estimate, each part twice the one before, up to PART_MAX_BYTES. The last part holds the rest.
+ * estimate, each part twice the one before, with no cap (a large part is a multipart upload,
+ * flight-bounds.ts PIECE_BYTES): flight.rs part_len. The last part holds the rest.
  */
 export function flightPartSize(plan: FlightPlan, n: number): number {
   if (n === 0) return plan.part0;
   if (n < plan.count) return plan.size;
-  return Math.min(plan.size * 2 ** (n - plan.count + 1), PART_MAX_BYTES);
+  return plan.size * 2 ** Math.min(n - plan.count + 1, 16);
 }
 
 /** What a follow asks: the flight, and the first part not yet seen stored. */
