@@ -17,3 +17,4 @@ gix-pack = { version = "0.78", default-features = false, features = ["generate",
 gix-actor = "0.45"
 gix-date = "0.19"
 gix-zlib = "0.4"
+crc32fast = "1.5"

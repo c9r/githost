@@ -2078,7 +2078,7 @@ await orbit(
   "main",
   "Status: where the launch stands",
   {
-    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Waiting on ines\n\n- Decide how far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
+    "STATUS.md": `# Status\n\nReverse geocoding is on track for the 20th. atlas at ${atlasAt} has forward lookups live; radius search is in review there.\n\n## Open questions\n\n- How far reverse lookups reach: [2 km or 5](projects/geocoding/decisions/reverse-radius.md).\n\n## Projects\n\n- **geocoding:** plan v2 merged; warm tiles first, then the antimeridian.\n- **billing:** the invoice line is in the dry run; the runbook waits on pat's cutover week.\n\n## Main issues\n\n- [Reverse geocoding GA](issues/reverse-ga.md)\n- [Write the launch note](issues/launch-note.md)\n`,
   },
   30,
 );

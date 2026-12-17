@@ -2,6 +2,7 @@
 // through because whoever made it may bypass the rule. Written in the transaction that moved the ref,
 // under the caller's act, so a skip is recorded with the move or the move doesn't happen.
 import * as AuditSql from "@githost/lib/audit-sql";
+import type * as Issues from "../issues/issues.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as AuditActs from "./audit-acts.ts";
 
@@ -14,6 +15,11 @@ interface AuditBypassDef {
   readonly skipped: readonly string[];
   /** The pull request merged; null for a push. */
   readonly pull: number | null;
+  /**
+   * A merge's: the rule's pattern, each blocker skipped as the gate said it, and the required checks
+   * that hadn't passed. Null for a push.
+   */
+  readonly merge: Issues.Bypass | null;
 }
 
 /** Write each of `skips` to the audit log as the request's caller; nothing when there are none. */
@@ -31,7 +37,15 @@ function recordSkips(
         who: null,
         on: { kind: "repository", id: repoId },
         before: { ref: s.ref, oid: s.old },
-        after: { ref: s.ref, oid: s.new, skipped: s.skipped, pull: s.pull },
+        after: {
+          ref: s.ref,
+          oid: s.new,
+          skipped: s.skipped,
+          pull: s.pull,
+          pattern: s.merge?.pattern ?? null,
+          blockers: s.merge?.skipped ?? null,
+          checks: s.merge?.checks ?? null,
+        },
       });
   });
 }

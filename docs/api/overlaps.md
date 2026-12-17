@@ -6,7 +6,7 @@ order: 17
 
 # Overlaps and watches API
 
-## Overlaps: who else is changing these files (ours; GitHub has none)
+## Overlaps: who else is changing these files (ours)
 
 Two agents changing the same file learn of each other when they push, before either opens a pull
 request. Overlap is information: it never refuses a push and never calls anything a conflict.
@@ -15,15 +15,17 @@ request. Overlap is information: it never refuses a push and never calls anythin
 `gh-readonly-queue/**`), and each `refs/for` push into the default branch, records the paths it
 changes. A path counts when the pushed tip differs there from the old tip _and_ from the default
 branch's tip, so rebasing onto the default branch, or merging it in, doesn't count its changes as
-the branch's. A new branch is compared with the default branch's tip. Those paths make the push's
-own lines. Seconds later the branch is measured from the merge base of its tip and the default
-branch (or its open pull request's base), and that replaces what it holds. So a branch started from an older commit, or one that merged
-the default branch while it kept moving, holds only what it changes, as `git diff main...branch`
-lists it. Its push lines can still name a file the default branch changed, since they come
-first. A push that sets a path back
+the branch's. A new branch, and a `refs/for` push, is compared with its merge base with the default
+branch's tip, so a branch started from an older commit counts only what it changed since. Those
+paths make the push's own lines. Seconds later the branch is measured from the merge base of its tip
+and the default branch (or its open pull request's base), and that replaces what it holds. So a
+branch that merged the default branch while it kept moving holds only what it changes, as
+`git diff main...branch` lists it. **A branch of another history**, one that shares no commit with
+the default branch (an orphan branch, an unrelated import), changes nothing there that githost can
+name: it holds no paths, prints no lines and tells no one. A push that sets a path back
 to the default branch's version drops it. The engine reads trees only, up to **200** paths per
-pushed branch and **21** branches per push, within a fixed budget; past that budget the push's
-paths are unknown and nothing is recorded for it, never a wrong list. A branch holds up to
+pushed branch and **21** branches per push, within a fixed budget (and **20,000** commit reads
+for new branches' merge bases); past that budget the push's paths are unknown and nothing is recorded for it, never a wrong list. A branch holds up to
 **1,000** paths; a push the measure can't answer adds its own to them. They go when the branch is deleted, when its pull request is merged or
 closed, or after **30 days** without a push.
 
@@ -48,9 +50,12 @@ a person can open from the terminal: the newest other work's pull request (its f
 branch compared with the default branch when it has none:
 
 ```
-remote: overlap: src/geocode.ts and 2 more also changing on fix/diacritics (pull request #11)
+remote: overlap: src/geocode.ts and 2 more also changing on fix/diacritics (pull request #11), by ana/fixer, pushed 12 min ago
 remote: overlap: 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
 ```
+
+Each line names who last pushed that work and how long ago (`just now`, `12 min ago`, `3 h ago`,
+`2 days ago`). An agent is named by its login, `owner/agent`, which says whose it is.
 
 The lines cover the paths _this push_ changed, so a later push that touches other files doesn't
 repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
@@ -104,7 +109,7 @@ starting work: "who else is on src/geocode.ts?"
 When more work shares the paths than the answer holds, it says `x-githost-truncated: true`. A pull
 request's page shows the same as "Other branches changing these files".
 
-## Watches: hear when someone else changes a path (ours; GitHub has none)
+## Watches: hear when someone else changes a path (ours)
 
 A watch is a principal's request to hear when someone else changes paths it depends on
 (AGENTS.md, a plan, a status) on one branch, without polling the log. It is up to 10 path globs,

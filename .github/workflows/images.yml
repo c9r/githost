@@ -1,4 +1,4 @@
-# The engine, CI runner and agent Container images, built for linux/amd64 on every push to main that
+# The engine, CI runner, agent and backup Container images, built for linux/amd64 on every push to main that
 # changes them, and pushed to the Cloudflare account's own registry:
 #
 #   registry.cloudflare.com/<account>/githost-{engine,runner,agent,agent-web}:src-<hash>
@@ -8,8 +8,15 @@
 # image uses it; otherwise it builds the image itself with Docker, under the same tag. When the tag
 # is already in the registry, nothing is rebuilt.
 #
+# It runs where main is pushed on githost, whose job containers have Docker and sudo, so a step
+# starts the daemon. GitHub's copy of the repository builds only when started by hand (a fallback):
+# githost's own runs have built every image since run 270, and check out a commit main has moved
+# past since the 2026-12-16 deploy of readable-1 and scan-turn-1 (githost#28). Wherever an image is
+# built first, a later run finds its tag and builds nothing.
+#
 # Secrets: CLOUDFLARE_IMAGES_TOKEN, an API token for the account that may generate push
-# credentials for its registry, and CLOUDFLARE_ACCOUNT_ID. Without them the job does nothing.
+# credentials for its registry, and CLOUDFLARE_ACCOUNT_ID. Without them nothing is pushed, and the
+# job does nothing unless started by hand with `build`, which builds each image and keeps none.
 name: images
 
 on:
@@ -25,21 +32,31 @@ on:
       - ".dockerignore"
       - ".github/workflows/images.yml"
       - "scripts/selfhost/images.ts"
+      - "scripts/backup.Dockerfile"
+      - "scripts/backup*.ts"
+      - "scripts/env.ts"
   workflow_dispatch:
+    inputs:
+      build:
+        description: Build even without the registry's secrets, and push nothing (to check the Dockerfiles, or time them)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-concurrency:
-  group: images-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   image:
-    # GitHub only: it needs Docker, which githost's own runner doesn't have.
-    if: github.server_url == 'https://github.com'
+    if: github.server_url != 'https://github.com' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # One build of each image at a time, and the newest push's waiting in line (an older one waiting
+    # is replaced: tags are content-addressed, so the newer builds a superset). Per image, not per
+    # run: a deploy waits on the engine far more often than on the agent images, and a group for the
+    # whole run held the engine's next build behind the slowest image of the last.
+    concurrency:
+      group: images-${{ github.ref }}-${{ matrix.key }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +71,9 @@ jobs:
           - key: agent-web
             dockerfile: crates/githostd/Dockerfile
             target: web
+          # The scheduled backup's Container (the engine Worker's BackupDomain): Node and four scripts.
+          - key: backup
+            dockerfile: scripts/backup.Dockerfile
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_IMAGES_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -62,10 +82,12 @@ jobs:
         id: configured
         run: |
           if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "push=true" >> "$GITHUB_OUTPUT"
             echo "yes=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::CLOUDFLARE_IMAGES_TOKEN or CLOUDFLARE_ACCOUNT_ID isn't set: nothing pushed."
-            echo "yes=false" >> "$GITHUB_OUTPUT"
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            echo "yes=${{ inputs.build == true }}" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: actions/checkout@v7
@@ -81,14 +103,30 @@ jobs:
         id: tag
         if: steps.configured.outputs.yes == 'true'
         run: |
-          echo "::add-mask::$CLOUDFLARE_ACCOUNT_ID"
+          [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || echo "::add-mask::$CLOUDFLARE_ACCOUNT_ID"
           src="$(node scripts/selfhost/images.ts tag ${{ matrix.dockerfile }} ${{ matrix.target }})"
+          CLOUDFLARE_ACCOUNT_ID="${CLOUDFLARE_ACCOUNT_ID:-unpushed}" # a build by hand pushes nothing
           echo "image=registry.cloudflare.com/${CLOUDFLARE_ACCOUNT_ID}/githost-${{ matrix.key }}:${src}" >> "$GITHUB_OUTPUT"
+
+      # githost's job container has Docker and sudo, and no daemon running: this starts one. A
+      # microVM of its own, so no iptables or bridge (builds use the host's network), and overlay2
+      # where the kernel takes it.
+      - name: Docker
+        if: steps.configured.outputs.yes == 'true' && github.server_url != 'https://github.com'
+        run: |
+          start() {
+            sudo sh -c "dockerd --iptables=false --ip6tables=false --bridge=none --storage-driver=$1 > /tmp/dockerd.log 2>&1 &"
+            for _ in $(seq 30); do sudo docker info > /dev/null 2>&1 && return 0; sleep 1; done
+            sudo pkill dockerd; sleep 2; return 1
+          }
+          start overlay2 || start vfs || { tail -40 /tmp/dockerd.log; exit 1; }
+          sudo chmod 666 /var/run/docker.sock
+          docker info --format 'Docker {{.ServerVersion}}, {{.Driver}}, {{.NCPU}} CPU, {{.MemTotal}} bytes'
 
       # Short-lived push credentials for the account's registry, from cf (the same call
       # `pnpm selfhost` makes), straight into docker login.
       - name: Registry login
-        if: steps.configured.outputs.yes == 'true'
+        if: steps.configured.outputs.push == 'true'
         run: |
           creds="$(npx --yes cf@1.1.0 containers registries credentials generate registry.cloudflare.com --expiration-minutes 60 --permissions push --permissions pull)"
           user="$(printf '%s' "$creds" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(j.username??"v1")})')"
@@ -96,20 +134,31 @@ jobs:
           echo "::add-mask::$pass"
           printf '%s' "$pass" | docker login registry.cloudflare.com --username "$user" --password-stdin
 
+      # githost's daemon builds with its own builder; GitHub's runs BuildKit in a container, for the cache.
       - uses: docker/setup-buildx-action@v4
         if: steps.configured.outputs.yes == 'true'
+        with:
+          driver: ${{ github.server_url == 'https://github.com' && 'docker-container' || 'docker' }}
 
       - name: Already built?
         id: existing
         if: steps.configured.outputs.yes == 'true'
         run: |
+          if [ "${{ steps.configured.outputs.push }}" != true ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if docker buildx imagetools inspect "${{ steps.tag.outputs.image }}" > /dev/null 2>&1; then
             echo "found=true" >> "$GITHUB_OUTPUT"
           else
             echo "found=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # A build fails now and then for nothing of ours (a mirror that swapped a package between apt's
+      # update and its fetch): once, it's tried again.
       - name: Build and push
+        id: build
+        continue-on-error: true
         if: steps.configured.outputs.yes == 'true' && steps.existing.outputs.found == 'false'
         uses: docker/build-push-action@v7
         with:
@@ -117,12 +166,40 @@ jobs:
           file: ${{ matrix.dockerfile }}
           target: ${{ matrix.target }}
           platforms: linux/amd64
-          push: true
+          # githost's daemon has no bridge (its microVM is the job's own): RUN steps use the host's network.
+          network: ${{ github.server_url == 'https://github.com' && 'default' || 'host' }}
+          push: ${{ steps.configured.outputs.push == 'true' }}
           # One plain image manifest, no attestation index: what Cloudflare's registry takes.
           provenance: false
           tags: ${{ steps.tag.outputs.image }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=githost-${{ matrix.key }}
-          cache-to: type=gha,scope=githost-${{ matrix.key }},mode=max,ignore-error=true
+          # GitHub's builder keeps layers in Actions' cache; githost's daemon builds without one.
+          cache-from: ${{ github.server_url == 'https://github.com' && format('type=gha,scope=githost-{0}', matrix.key) || '' }}
+          cache-to: ${{ github.server_url == 'https://github.com' && format('type=gha,scope=githost-{0},mode=max,ignore-error=true', matrix.key) || '' }}
+
+      - name: Build and push, again
+        if: steps.build.outcome == 'failure'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          # githost's daemon has no bridge (its microVM is the job's own): RUN steps use the host's network.
+          network: ${{ github.server_url == 'https://github.com' && 'default' || 'host' }}
+          push: ${{ steps.configured.outputs.push == 'true' }}
+          # One plain image manifest, no attestation index: what Cloudflare's registry takes.
+          provenance: false
+          tags: ${{ steps.tag.outputs.image }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # GitHub's builder keeps layers in Actions' cache; githost's daemon builds without one.
+          cache-from: ${{ github.server_url == 'https://github.com' && format('type=gha,scope=githost-{0}', matrix.key) || '' }}
+          cache-to: ${{ github.server_url == 'https://github.com' && format('type=gha,scope=githost-{0},mode=max,ignore-error=true', matrix.key) || '' }}
+
+      - name: Disk
+        if: always() && steps.configured.outputs.yes == 'true' && github.server_url != 'https://github.com'
+        run: df -h / | tail -1

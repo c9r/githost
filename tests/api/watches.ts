@@ -1,11 +1,11 @@
-// Watches (apps/gateway/src/watches/store.ts, docs/api/record.md "Watches"), end to end through
+// Watches (apps/repo/src/watches/, docs/api/record.md "Watches"), end to end through
 // real git pushes and server-side commits on a real serve: an agent watches AGENTS.md, another
 // agent's push rings it once (reason `watch`, one thread per watch), later pushes only widen that
 // thread, its own push never rings it, reading the thread re-arms it, a watch on a branch hears
 // only that branch, and a reader can watch too. Read markers (PUT /user/marks) only move forward.
-// The routes' subrequests are held by tests/api/audit.ts and budget.ts; the ring's (the notify
-// queues' invocations, from serve's audit log) here: a push adds none of its own.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// (The gateway's bounds on the notify queues' subrequests read its audit log; serve:system has none, so
+// they're retired.)
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Helpers } from "./types.ts";
 import { NOTIFIED_MS } from "./waits.ts";
@@ -49,7 +49,8 @@ export async function run(t: Helpers) {
     f: () => Promise<T>,
     done: (v: T) => boolean,
     what: string,
-    ms = 30_000,
+    // A watch rings once the pushes settle, about a minute (docs/api/overlaps.md).
+    ms = 150_000,
   ): Promise<T> => {
     const t0 = Date.now();
     for (;;) {
@@ -67,9 +68,7 @@ export async function run(t: Helpers) {
   const wb = await mk("wt-b");
   const reader = await mk("wt-r");
   const outsider = await mk("wt-o");
-  await ok("POST", "/api/repos", {
-    body: { name: R, writers: [wa.name, wb.name], readers: [reader.name] },
-  });
+  await t.mkRepo(R, { writers: [wa.name, wb.name], readers: [reader.name] });
   const work = join(tmp, "wt");
   await git(tmp, "init", "-q", "-b", "main", work);
   const put = (f: string, s: string) => {
@@ -113,7 +112,18 @@ export async function run(t: Helpers) {
       eq(r.status, 201, `PUT: ${r.text}`);
       eq(r.json.paths, ["AGENTS.md"], "paths");
       eq(r.json.ref, null, "ref: the default branch");
-      eq(r.json.last_rang_at, null, "never rang");
+      // The repository's reads leave out last_rang_at; the inbox's list has it (docs/api/overlaps.md).
+      // The Inbox's copy follows the write, so the list may not have it yet.
+      const listed = await poll(
+        async () =>
+          (await ok<WatchOut[]>("GET", "/api/v3/user/watches", as(wa))).find(
+            (w) => w.id === "rules",
+          ),
+        (w) => w !== undefined,
+        "the watch in /user/watches",
+        20_000,
+      );
+      eq(listed?.last_rang_at, null, "never rang");
       const again = await call<WatchOut>("PUT", `${V}/watches/rules`, {
         ...as(wa),
         body: { paths: ["AGENTS.md"] },
@@ -301,40 +311,11 @@ export async function run(t: Helpers) {
   );
 
   await check(
-    "watches: the ring's queue invocations stay within their bounds (notify ≤ 14, notify-deliver ≤ 10: one Inbox call per delivery)",
-    async () => {
-      const log = join(tmp, "serve.log");
-      if (!existsSync(log)) return; // a host this run didn't start: its log isn't here
-      const most = new Map<string, number>();
-      for (const m of readFileSync(log, "utf8").matchAll(
-        /audit queue (githost-notify(?:-deliver)?)(?:-\d+)?(?:-preview)? \S+ (\d+)/g,
-      )) {
-        const [, q = "", n = "0"] = m;
-        most.set(q, Math.max(most.get(q) ?? 0, Number(n)));
-      }
-      expect(
-        most.has("githost-notify-deliver"),
-        `deliveries seen: ${JSON.stringify([...most])}`,
-      );
-      for (const [q, ceiling] of [
-        ["githost-notify", 14],
-        ["githost-notify-deliver", 10],
-      ] as [string, number][])
-        expect(
-          (most.get(q) ?? 0) <= ceiling,
-          `${q}: ${most.get(q)} subrequests, ceiling ${ceiling}`,
-        );
-    },
-  );
-
-  await check(
     "watches: reordering is quiet: a rank-only edit to an issue file rings no one; a move to another column rings; a rank and body edit rings",
     async () => {
       const B = `wt-board-${base}`;
       const VB = `/api/v3/repos/acceptance/${B}`;
-      await ok("POST", "/api/repos", {
-        body: { name: B, writers: [wa.name, wb.name], readers: [] },
-      });
+      await t.mkRepo(B, { writers: [wa.name, wb.name] });
       const bw = join(tmp, "wt-board");
       await git(tmp, "init", "-q", "-b", "main", bw);
       const bput = (f: string, s: string) => {
@@ -355,16 +336,9 @@ export async function run(t: Helpers) {
       await git(bw, "push", "-q", remote(B, wa), "main");
       // The issue index is built by the record pass after the push.
       await poll(
-        () =>
-          call<{ columns?: { cards?: unknown[] }[] }>(
-            "GET",
-            `/api/repos/${B}/record/board`,
-            as(wa),
-          ),
-        (r) =>
-          r.status === 200 &&
-          (r.json.columns ?? []).some((c) => (c.cards ?? []).length === 2),
-        "the board's two cards",
+        () => ok<unknown[]>("GET", `${VB}/issues?state=all`, as(wa)),
+        (r) => r.length === 2,
+        "the issue files' two issues",
       );
       await ok("PUT", `${VB}/watches/issues`, {
         ...as(wa),
@@ -435,9 +409,7 @@ export async function run(t: Helpers) {
     async () => {
       const N = `wt-net-${base}`;
       const VN = `/api/v3/repos/acceptance/${N}`;
-      await ok("POST", "/api/repos", {
-        body: { name: N, writers: [wa.name, wb.name], readers: [] },
-      });
+      await t.mkRepo(N, { writers: [wa.name, wb.name] });
       const nw = join(tmp, "wt-net");
       await git(tmp, "init", "-q", "-b", "main", nw);
       const nput = (f: string, s: string) => {
@@ -457,16 +429,9 @@ export async function run(t: Helpers) {
       await git(nw, "commit", "-qm", "board");
       await git(nw, "push", "-q", remote(N, wa), "main");
       await poll(
-        () =>
-          call<{ columns?: { cards?: unknown[] }[] }>(
-            "GET",
-            `/api/repos/${N}/record/board`,
-            as(wa),
-          ),
-        (r) =>
-          r.status === 200 &&
-          (r.json.columns ?? []).some((c) => (c.cards ?? []).length === 2),
-        "the board's two cards",
+        () => ok<unknown[]>("GET", `${VN}/issues?state=all`, as(wa)),
+        (r) => r.length === 2,
+        "the issue files' two issues",
       );
       await ok("PUT", `${VN}/watches/issues`, {
         ...as(wa),

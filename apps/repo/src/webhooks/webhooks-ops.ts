@@ -336,6 +336,8 @@ const DELIVERED_KINDS: ReadonlySet<string> = new Set<SubjectKind>([
   "suite",
   "check",
   "status",
+  "commit",
+  "budget",
 ]);
 
 function isDeliveredKind(kind: Events.SubjectKind): kind is SubjectKind {

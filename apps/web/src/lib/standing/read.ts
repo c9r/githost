@@ -13,8 +13,6 @@ import * as RecordClient from "@githost/repo/record-client";
 import * as ReadsClient from "@githost/repo/reads";
 import type { User } from "../collab";
 import { firstsOf, inRankOrder, type Account } from "../board-order";
-import type { Decision } from "../record";
-import { decisionOf } from "../repo/decision";
 import { onRepo, peopleAndNames } from "../repo/collab";
 import { recordPeople } from "../repo/record-summary";
 import type { FoundRepo } from "../repo/page";
@@ -67,7 +65,6 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly under: (a: Assumption<Record_.Card>) => Under;
   /** The board, just after a push, is still being read. */
   readonly pending: boolean;
-  readonly decisions: readonly Decision[];
   readonly pulls: readonly ReadyPull[];
   readonly who: (id: number) => User;
   readonly named: (name: string) => Account | undefined;
@@ -176,7 +173,6 @@ export async function readStanding(
   const put =
     top === undefined || history === null ? null : putFirst(top.rank, history);
   const pulls = reviews.reviews.filter((e) => isReady(e, s.viewerId));
-  const asked = summary?.decisions?.forYou ?? [];
   const { who, named, revoked } = await peopleAndNames(
     s,
     [
@@ -289,7 +285,6 @@ export async function readStanding(
     answerTo: (g) => under(g).answer,
     unranked: open.length - standing.rows.length,
     pending: board?.pending ?? false,
-    decisions: asked.map((d) => decisionOf(d, d.decision, who)),
     pulls: ready,
     who,
     named,

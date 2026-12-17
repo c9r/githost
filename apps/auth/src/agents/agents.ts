@@ -11,6 +11,7 @@ import {
   GRANT_PERMISSIONS,
   TOKEN_PERMISSIONS,
 } from "@githost/lib/claims";
+import type * as Audit from "@githost/lib/audit";
 import type * as Budget from "../budget/budget.ts";
 import type * as Credential from "../credential/credential.ts";
 import type * as Session from "../session/session.ts";
@@ -190,6 +191,13 @@ interface AgentsInTree extends AgentsListed {
   readonly depth: number;
   readonly children: number;
   readonly goal: string | null;
+  /**
+   * Whether the caller may start it (StopOps.standingOf, judged once for the page): its person
+   * owner; an owner of its organization, signed in; a member heading its chain; an agent above it.
+   * A site administrator's isn't counted here. Its start may still be refused, as when a stop only
+   * someone else may lift stands, or an agent lacks `agents: write`.
+   */
+  readonly mayStart: boolean;
 }
 
 /** GET /agents?tree=1: a page of a tree, depth first by name. */
@@ -243,8 +251,25 @@ type TreeCascade =
  * adopts it or they rejoin. That one is asked of the organization's Tenant each time, never kept.
  */
 type TreeStopped =
-  | { readonly reason: "stopped"; readonly at: number; readonly by: string }
+  | {
+      readonly reason: "stopped";
+      readonly at: number;
+      readonly by: string;
+      readonly why: string;
+    }
   | { readonly reason: "creator_left"; readonly orgId: number };
+
+/**
+ * That the agent was retired: when, and who did it by login as it was then (null: auth did, for
+ * nobody named). `returned` is what its budget had left, given back when it retired: to its creator
+ * when that's an agent, whose budget holds it again; when a person made it, it's simply not spent. Null when it had
+ * no budget. Its ledger's `return` row says the same.
+ */
+interface TreeRetired {
+  readonly at: number;
+  readonly by: string | null;
+  readonly returned: number | null;
+}
 
 /** Most narrowings one tree answer lists; `narrowedMore` says there are more. */
 const MAX_NARROWED_SHOWN = 50;
@@ -261,7 +286,7 @@ interface AgentsTree {
   readonly chain: readonly number[];
   /** Its owner, a person or an organization: a message wakes an agent from one of the same owner's. */
   readonly ownerId: number;
-  readonly retiredAt: number | null;
+  readonly retired: TreeRetired | null;
   readonly cascade: TreeCascade | null;
   readonly stopped: TreeStopped | null;
   readonly grant?: AgentsGrantView | undefined;
@@ -280,6 +305,19 @@ interface TreeRechainBody {
   readonly to: number;
   /** The new creator first, up to the root: the retired creator's own chain. */
   readonly chain: readonly number[];
+  /** Why it moves, for the child's record of it; absent: its creator retired. */
+  readonly move?: TreeRechainMove | undefined;
+}
+
+/** A child's move other than by its creator's retirement, as the child records it (TreeRechainBody). */
+interface TreeRechainMove {
+  readonly kind: TreeMoveKind;
+  /** Who moved it: who reassigned it, or who stopped its creator; null: not known. */
+  readonly byId: number | null;
+  /** Its creator until now. */
+  readonly from: number;
+  /** The act that moved it, which its audit entries for the move are part of; null: not known. */
+  readonly cause: Audit.Cause | null;
 }
 
 /** PUT /creator, at the agent's object: adopt it. The adopter is the caller, named again. */
@@ -294,12 +332,28 @@ interface TreeAdopted {
   readonly chain: readonly number[];
 }
 
+/**
+ * Why a child moves to another creator: absent, its creator retired and it moves up; "reassigned", its
+ * creator handed it to another of its own agents; "passed", its creator was stopped and it moves up.
+ */
+type TreeMoveKind = "reassigned" | "passed";
+
+/** POST /tree/children/:id/reassign, at a creator: the child is to answer to `to`, another of its own. */
+interface TreeReassignBody {
+  readonly to: number;
+}
+
+/** POST /tree/children/:id/reassign's answer (202): the child, and the creator it moves to. */
+interface TreeReassigned {
+  readonly agent: number;
+  readonly to: number;
+}
+
 /** POST /tree/children, at the creator's object. */
 interface TreeChildBody {
   readonly childId: number;
   /** The creator's personal token that made it, recorded with it; null: none did (or it moved). */
   readonly tokenId: string | null;
-        readonly from: number;
   /** The creator's grant version the child's grant was checked against (TreeMaking); absent: none was. */
   readonly grantVersion?: number | undefined;
   /** It moved here and now answers to this account, which tells it its grant; nothing else is recorded. */
@@ -539,6 +593,7 @@ export type {
   TreeNarrowed as Narrowed,
   TreeCascade as Cascade,
   TreeStopped as Stopped,
+  TreeRetired as Retired,
   AgentsCreateBody as CreateBody,
   AgentsCreated as Created,
   AgentsRebuildBody as RebuildBody,
@@ -551,6 +606,10 @@ export type {
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,
   TreeChildBody as ChildBody,
+  TreeMoveKind as MoveKind,
+  TreeRechainMove as RechainMove,
+  TreeReassignBody as ReassignBody,
+  TreeReassigned as Reassigned,
   TreeMakingBody as MakingBody,
   TreeMaking as Making,
   TreeNarrowBody as NarrowBody,

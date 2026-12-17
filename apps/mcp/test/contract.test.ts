@@ -37,7 +37,14 @@ const REPLAYS: readonly Replay[] = [
     tool: "notifications",
     args: {},
     purpose: "inbox",
-    result: { threads: thread, next: null },
+    // GET /notifications' names, the repository by its full name (tools.test.ts has the rest).
+    result: {
+      threads: thread.map(
+        (t): unknown =>
+          expect.objectContaining({ id: String(t.threadId) }) as unknown,
+      ),
+      next: null,
+    },
   },
   {
     f: INBOX_FIXTURES.theAgentAcksATakenDelivery,
@@ -66,7 +73,8 @@ describe("repo's fixtures, replayed through mcp's tools", () => {
       const answer = { status: c.f.status, body: c.f.answer };
       const w = fakeWorld({ inbox: () => answer, reads: () => answer });
       const r = await callTool(w, w.accounts[c.as].token, c.tool, c.args);
-      const sent = w.repoCalls();
+      // The Domain's call; a tool's directory reads of names (BATCH) aren't the fixture's.
+      const sent = w.repoCalls().filter((s) => s.to !== "directory");
       expect(
         sent.map((s) => ({
           name: s.name,

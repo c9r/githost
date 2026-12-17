@@ -1,5 +1,5 @@
 // What the For you and project views share: building the DOM, reading a tool's answer, and the
-// host's tools. The decision view has its own (decision-view.ts), from before these.
+// host's tools.
 import type { Bridge, ToolResult } from "./bridge.ts";
 
 export type Json = { [key: string]: unknown };

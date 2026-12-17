@@ -1,0 +1,357 @@
+// `node --test tests/backup/upload.test.ts`: backup-upload.ts against a bucket that speaks just
+// enough of the S3 API (HEAD, GET and PUT of an object), in memory, locked as githost-backups is. The layout and index.json are
+// what a deploy's backup check reads (projects/selfhost/notebooks/restore-plan.md in the program
+// repository), so they're pinned here.
+import assert from "node:assert/strict";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { test } from "node:test";
+import {
+  download,
+  s3Target,
+  upload,
+  weekOf,
+  type IndexEntry,
+} from "../../scripts/backup-upload.ts";
+
+const SHA = "0123456789abcdef0123456789abcdef01234567";
+
+/** A bucket in memory, and every request it was sent (method and key, in order). */
+async function bucket(): Promise<{
+  endpoint: string;
+  objects: Map<string, Buffer>;
+  seen: string[];
+  close: () => Promise<void>;
+}> {
+  const objects = new Map<string, Buffer>();
+  const seen: string[] = [];
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const parts: Buffer[] = [];
+    req.on("data", (c: Buffer) => parts.push(c));
+    req.on("end", () => {
+      // /<bucket>/<key>: the key as it was sent, decoded.
+      const key = decodeURIComponent(
+        new URL(req.url ?? "", "http://x").pathname
+          .split("/")
+          .slice(2)
+          .join("/"),
+      );
+      seen.push(`${req.method} ${key}`);
+      if (
+        !/^AWS4-HMAC-SHA256 Credential=id\//.test(
+          req.headers.authorization ?? "",
+        )
+      ) {
+        res.writeHead(403).end("unsigned");
+        return;
+      }
+      const held = objects.get(key);
+      // As githost-backups' bucket locks: what's under backups/ and packs/ can't be overwritten.
+      if (
+        req.method === "PUT" &&
+        held !== undefined &&
+        /\/(backups|packs)\//.test(key)
+      ) {
+        res.writeHead(409).end("<Code>ObjectLockedByBucketPolicy</Code>");
+        return;
+      }
+      if (req.method === "PUT") {
+        objects.set(key, Buffer.concat(parts));
+        res.writeHead(200).end();
+      } else if (held === undefined) res.writeHead(404).end("<NoSuchKey/>");
+      else if (req.method === "HEAD")
+        res.writeHead(200, { "content-length": String(held.length) }).end();
+      else res.writeHead(200).end(held);
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  return {
+    endpoint: `http://127.0.0.1:${port}`,
+    objects,
+    seen,
+    close: () =>
+      new Promise<void>((r) => {
+        server.closeAllConnections();
+        server.close(() => r());
+      }),
+  };
+}
+
+/** A backup folder as backupAll leaves one: two repositories, one pack each, and backup.json. */
+function backupFolder(
+  root: string,
+  at: string,
+  packs: Record<string, string>,
+): string {
+  const dir = join(root, at.replace(/:/g, ""));
+  for (const [repo, pack] of Object.entries(packs)) {
+    mkdirSync(join(dir, repo, "objects", "packs"), { recursive: true });
+    mkdirSync(join(dir, repo, "tables"), { recursive: true });
+    writeFileSync(
+      join(dir, repo, "objects", "packs", pack),
+      `bytes of ${pack}`,
+    );
+    writeFileSync(
+      join(dir, repo, "tables", "issues.jsonl"),
+      `{"at":"${at}"}\n`,
+    );
+    writeFileSync(join(dir, repo, "contents.json"), "{}\n");
+  }
+  writeFileSync(
+    join(dir, "backup.json"),
+    JSON.stringify({ at, done: Object.keys(packs), failed: [] }),
+  );
+  writeFileSync(join(dir, "accounts.jsonl"), "{}\n");
+  return dir;
+}
+
+const whole = async (): Promise<string[]> => [];
+
+function tree(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (d: string): void => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else out[relative(dir, p)] = readFileSync(p, "utf8");
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+void test("a backup goes up with packs once and its index entry last, and comes back whole", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-upload-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    const first = backupFolder(root, "2026-12-16T10:00:00.000Z", {
+      "acme/web": "1-a.pack",
+      "acme/api": "1-b.pack",
+    });
+    const u1 = await upload(first, "git.example.com", SHA, target, whole);
+    assert.equal(u1.packsSent, 2);
+    assert.equal(u1.entry.dir, "backups/20261216T100000Z-0123456789ab");
+    // The index is the last thing written: an entry means the rest is there.
+    assert.equal(b.seen.at(-1), "PUT git.example.com/index.json");
+    assert.ok(
+      b.objects.has("git.example.com/packs/2026-12-14/acme/web/1-a.pack"),
+    );
+    assert.ok(
+      b.objects.has(
+        "git.example.com/backups/20261216T100000Z-0123456789ab/acme/web/tables/issues.jsonl",
+      ),
+    );
+
+    // A day later: one new pack, the old ones not sent again.
+    const second = backupFolder(root, "2026-12-17T10:00:00.000Z", {
+      "acme/web": "1-a.pack",
+      "acme/api": "2-c.pack",
+    });
+    const u2 = await upload(second, "git.example.com", SHA, target, whole);
+    assert.deepEqual([u2.packsSent, u2.packsHeld], [1, 1]);
+    // Uploading the same backup again replaces its entry rather than adding one.
+    await upload(second, "git.example.com", SHA, target, whole);
+    const index = JSON.parse(
+      b.objects.get("git.example.com/index.json")!.toString(),
+    ) as { backups: IndexEntry[] };
+    assert.deepEqual(
+      index.backups.map((e) => [
+        e.at,
+        e.sha,
+        e.verified,
+        e.repositories,
+        e.failed,
+      ]),
+      [
+        ["2026-12-17T10:00:00.000Z", SHA, true, 2, 0],
+        ["2026-12-16T10:00:00.000Z", SHA, true, 2, 0],
+      ],
+    );
+
+    // The newest comes back as it went up, ready for restore-all.
+    const back = join(root, "back");
+    const d = await download("git.example.com", back, target, whole);
+    assert.equal(d.entry.at, "2026-12-17T10:00:00.000Z");
+    assert.deepEqual(d.repositories.sort(), ["acme/api", "acme/web"]);
+    assert.deepEqual(tree(back), tree(second));
+    // Again into the same folder: nothing is fetched twice.
+    const again = await download("git.example.com", back, target, whole);
+    assert.equal(again.fetched, 0);
+    // An older one by name.
+    const older = await download(
+      "git.example.com",
+      join(root, "older"),
+      target,
+      whole,
+      "backups/20261216T100000Z-0123456789ab",
+    );
+    assert.deepEqual(tree(join(root, "older")), tree(first));
+    assert.equal(older.entry.at, "2026-12-16T10:00:00.000Z");
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test("a backup that doesn't verify sends nothing", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-upload-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    const dir = backupFolder(root, "2026-12-16T10:00:00.000Z", {
+      "acme/web": "1-a.pack",
+    });
+    await assert.rejects(
+      upload(dir, "git.example.com", SHA, target, async () => [
+        "tables/issues.jsonl has changed",
+      ]),
+      /1 repositories don't verify, so nothing was uploaded/,
+    );
+    assert.equal(b.seen.length, 0);
+    await assert.rejects(
+      upload(dir, "git.example.com", "0123abc", target, whole),
+      /12 to 40 hex/,
+    );
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test("a download says so when there's nothing to restore", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-upload-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    await assert.rejects(
+      download("git.example.com", join(root, "x"), target, whole),
+      /git\.example\.com has no backups in this bucket/,
+    );
+    b.objects.set(
+      "git.example.com/index.json",
+      Buffer.from(
+        JSON.stringify({
+          backups: [
+            {
+              at: "x",
+              sha: SHA,
+              dir: "backups/a",
+              verified: true,
+              repositories: 1,
+              failed: 1,
+            },
+          ],
+        }),
+      ),
+    );
+    await assert.rejects(
+      download("git.example.com", join(root, "x"), target, whole),
+      /no verified backup without failures/,
+    );
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test("packs go in the week of the backup, so a new week sends them all again", async () => {
+  assert.equal(weekOf("2026-12-14T00:00:00.000Z"), "2026-12-14"); // a Monday
+  assert.equal(weekOf("2026-12-20T23:59:59.000Z"), "2026-12-14"); // its Sunday
+  assert.equal(weekOf("2026-12-21T00:00:00.000Z"), "2026-12-21");
+  assert.equal(weekOf("2027-01-01T12:00:00.000Z"), "2026-12-28"); // across a year
+  const root = mkdtempSync(join(tmpdir(), "backup-upload-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    const sunday = backupFolder(root, "2026-12-20T10:00:00.000Z", {
+      "acme/web": "1-a.pack",
+    });
+    const monday = backupFolder(root, "2026-12-21T10:00:00.000Z", {
+      "acme/web": "1-a.pack",
+    });
+    assert.equal((await upload(sunday, "h", SHA, target, whole)).packsSent, 1);
+    const u = await upload(monday, "h", SHA, target, whole);
+    assert.deepEqual([u.packsSent, u.packsHeld], [1, 0]);
+    assert.ok(b.objects.has("h/packs/2026-12-14/acme/web/1-a.pack"));
+    assert.ok(b.objects.has("h/packs/2026-12-21/acme/web/1-a.pack"));
+    // Each backup reads back its own week's copy.
+    await download("h", join(root, "back"), target, whole);
+    assert.deepEqual(tree(join(root, "back")), tree(monday));
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test("a backup's version is its 12-hex tag, given or as backup.json recorded it", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-upload-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    const dir = backupFolder(root, "2026-12-16T10:00:00.000Z", {
+      "acme/web": "1-a.pack",
+    });
+    // No version recorded and none given: nothing goes up.
+    await assert.rejects(
+      upload(dir, "h", null, target, whole),
+      /backup\.json has no version/,
+    );
+    assert.equal(b.seen.length, 0);
+    // The tag a deploy's Workers carry (codeVersionOf), recorded by the backup.
+    const json = join(dir, "backup.json");
+    writeFileSync(
+      json,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(json, "utf8")),
+        version: "0123456789ab",
+      }),
+    );
+    const u = await upload(dir, "h", null, target, whole);
+    assert.equal(u.entry.sha, "0123456789ab");
+    assert.equal(u.entry.dir, "backups/20261216T100000Z-0123456789ab");
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

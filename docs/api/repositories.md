@@ -71,7 +71,7 @@ Each protected pattern has a branch protection rule (below), written with
 
 A whole repository, out and back in bounded pieces. `pnpm backup` drives these, and [Backups](../selfhost/backup.md) describes the format and what a restore keeps.
 
-- `POST …/export` → `201` manifest: `{format, id, repo, exported_at, migrations, r2_layout, tables: [{name, columns, rows}], packs: [{key, r2, bytes, objects}], prefixes, not_exported}`. The repository's tables are snapshotted in one transaction, and the snapshot is kept for a day.
+- `POST …/export` → `201` manifest: `{format, id, repo, exported_at, migrations, r2_layout, tables: [{name, columns, rows}], packs: [{key, r2, bytes, objects}], prefixes, not_exported}`. The repository's tables are snapshotted in one transaction, and the snapshot is kept for 30 minutes after its last read (of the manifest, a page or the keys), so a client that dies mid-export frees the repository by itself.
 - `GET …/export/:id/tables/:table?after=<n>` → `{columns, rows, next}`, at most 4 MiB of rows. Pass `next` as `after` until it's `null`.
 - `GET …/export/:id/objects?prefix=<i>&cursor=` → `{objects: [{path, size}], cursor}`, the R2 objects under `prefixes[i]`, 1,000 at a time.
 - `GET …/export/:id/object?path=<path>` → the bytes of a pack (`packs/{key}/…`) or an object.
@@ -169,6 +169,11 @@ for where they put it. Tokens that only carry authority someone delegated can't 
 agent's token, one made for you by someone else, or a connected app's. Nobody who delegates work to an
 agent has chosen to let it hand their keys to others or send them somewhere new. Taking a use away needs
 only `secrets: write`, since it only makes things safer.
+
+A script gets a token that counts in either of two ways: make one in Settings → Tokens while you're signed in,
+or sign in by device, as `gh auth login` does ([Signing in](gh.md)): it asks `POST /login/device/code`, you
+approve the code in your signed-in browser, and the token it takes is yours, made signed in. Without one, saving
+or giving answers 403 `sign-in-needed`.
 
 ### Kept tips (`…/archived-refs`)
 
@@ -279,9 +284,13 @@ with one table of what each action needs: roles are
 ### `GET /api/v3/repos/:owner/:repo/activity?ref=&direction=&per_page=`
 
 Every ref update, newest first, as GitHub's repository activities: `[{"id", "before", "after",
-"ref", "timestamp", "activity_type", "actor"}]`. `activity_type` is `push`, `force_push`,
+"ref", "timestamp", "activity_type", "actor", "reason"}]`. `activity_type` is `push`, `force_push`,
 `branch_creation`, `branch_deletion`, `pr_merge` or `merge_queue_merge`. `actor` is the account that
-made the update (for a merge, whoever merged), whatever the commits claim. `ref` keeps one ref's, newest
+made the update (for a merge, whoever merged; for the merge queue, whoever queued it or turned on
+auto-merge; for a CI job's token, `github-actions[bot]`), whatever the commits claim. `reason`,
+githost's own, says why the ref moved as the ref log records it: `push`, `merge`, `queue`, `review`,
+`release`, `fork`, `suggestion`, `restore`, or `bypass` for an update its branch protection would
+have refused but for the actor's bypass. `ref` keeps one ref's, newest
 first only. Follow `Link` for more.
 
 ### History and files

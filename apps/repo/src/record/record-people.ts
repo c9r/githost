@@ -1,8 +1,8 @@
 // Commit authors as accounts. A commit's email names an account on this host when it's one of the
 // addresses githost writes: `<id>+<login>@noreply.<host>` (the id is the account), `<login>@noreply.<host>`
 // (GitHub's `users.noreply.` forms too), or an agent's `<name>@agents.invalid` or
-// `<owner>/<name>@agents.invalid`. Logins without an id are resolved in one directory batch. Display
-// and notification only: anyone can write any email into a commit, so this is never used for access.
+// `<owner>/<name>@agents.invalid`, a bare name being the owner's agent of that name first, as a mention
+// is. Logins without an id are resolved in one directory batch. Display and notification only: anyone can write any email into a commit, so this is never used for access.
 import type * as Repo from "../repo/repo.ts";
 import * as DirectoryPort from "../repo/directory-port.ts";
 import type * as Record_ from "./record.ts";
@@ -19,7 +19,7 @@ interface GitAuthor {
 
 type Claim =
   | { readonly id: Repo.AccountId }
-  | { readonly login: string }
+  | { readonly login: string; readonly agent?: true }
   | null;
 
 function hostOf(origin: string): string {
@@ -34,7 +34,7 @@ function hostOf(origin: string): string {
 function claimOf(email: string, host: string): Claim {
   const e = email.trim().toLowerCase();
   const agent = AGENT.exec(e)?.[1];
-  if (agent !== undefined) return { login: agent };
+  if (agent !== undefined) return { login: agent, agent: true };
   const m = NOREPLY.exec(e);
   if (m === null) return null;
   const [, id, login, at] = m;
@@ -94,7 +94,14 @@ async function people(
           context.entity.ownerId,
           logins,
         );
-  const bare = named.filter((n) => !n.includes("/"));
+  const bare = [
+    ...new Set([
+      ...named,
+      ...[...claims.values()].flatMap((c) =>
+        c !== null && "agent" in c ? [c.login] : [],
+      ),
+    ]),
+  ].filter((n) => !n.includes("/"));
   const ownerLogin = first.owner?.login.toLowerCase();
   const agents =
     bare.length === 0 || ownerLogin === undefined
@@ -107,21 +114,28 @@ async function people(
               .slice(0, DirectoryPort.MAX_OWNER_NAMES),
           )
         ).ids;
+  const account = (name: string): Repo.AccountId | null => {
+    const n = name.toLowerCase();
+    if (!n.includes("/") && ownerLogin !== undefined) {
+      const agent = agents.get(ownerLogin + "/" + n);
+      if (agent !== undefined) return agent;
+    }
+    return first.ids.get(n) ?? null;
+  };
   const found: People = {
     who: (a) => {
       const c = claims.get(a.email.trim().toLowerCase()) ?? null;
       const accountId =
-        c === null ? null : "id" in c ? c.id : (first.ids.get(c.login) ?? null);
+        c === null
+          ? null
+          : "id" in c
+            ? c.id
+            : "agent" in c
+              ? account(c.login)
+              : (first.ids.get(c.login) ?? null);
       return { accountId, name: a.name };
     },
-    account: (name) => {
-      const n = name.toLowerCase();
-      if (!n.includes("/") && ownerLogin !== undefined) {
-        const agent = agents.get(ownerLogin + "/" + n);
-        if (agent !== undefined) return agent;
-      }
-      return first.ids.get(n) ?? null;
-    },
+    account,
     ended: new Set(),
     owner:
       first.owner === null ? null : { organization: first.owner.organization },

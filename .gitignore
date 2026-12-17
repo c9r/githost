@@ -14,14 +14,9 @@ gate.*/
 # pnpm selfhost (docs/selfhost/index.md): the instance's settings and the configs rendered from them.
 /githost.config.jsonc
 /githost.*.jsonc
-apps/gateway/wrangler.selfhost*.jsonc
 
 # pnpm ui:same: the base tree's shots and the harness it was shot with.
 .ui-same/
-
-# The MCP views (apps/gateway/src/mcp/views/build.ts): each view bundled into one .html, built, never committed.
-apps/gateway/src/mcp/views/*.html
-apps/gateway/src/mcp/views/*.tmp
 
 # tests/web/run.ts: a failed run's serve log, kept for reading.
 .web-logs/

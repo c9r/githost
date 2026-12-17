@@ -6,11 +6,23 @@ order: 3
 
 # Upgrading
 
-**There's no way to upgrade an instance yet.** Rerunning [`pnpm selfhost`](deploy.md) from a newer
-checkout deploys it. The only check against what the instance ran before is this: before uploading
-anything, the plan and the deploy confirm that Cloudflare will accept each Worker's upload in turn
-(see [Durable Object classes](#durable-object-classes)). Nothing checks the data. The steps will be
-here once something does.
+**There's no way to upgrade an instance in place yet.** Rerunning [`pnpm selfhost`](deploy.md)
+from a newer checkout deploys it, and the way back from a deploy that goes wrong is a backup. So
+take one first, with an administrator's token, and name it to the deploy:
+
+```sh
+GITHOST_URL=https://git.example.com GITHOST_TOKEN=<admin token> pnpm backup backup ./backups
+pnpm selfhost --host git.example.com … --backup ./backups
+```
+
+The deploy won't go over a live instance without a backup from the last 24 hours, and it checks
+every file of the one you name ([Before a deploy](deploy.md#before-a-deploy-a-recent-backup)). If
+the new version turns out wrong, deploy the version the backup records and [restore the backup onto
+it](backup.md#restore-a-whole-instance).
+
+Beyond that, the only check against what the instance ran before is this: before uploading anything,
+the plan and the deploy confirm that Cloudflare will accept each Worker's upload in turn (see
+[Durable Object classes](#durable-object-classes)). Nothing checks the data itself.
 
 The rest of this page is for whoever changes githost's storage.
 

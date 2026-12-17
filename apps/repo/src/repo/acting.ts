@@ -1,7 +1,8 @@
 // Acting: who is doing a collab write and what they may do, built in one place from can()'s answer.
 // The issues and pulls ops decide their per-field rules from it inside one transaction (issues-ops.ts
-// says why they don't call can() themselves), so their trust in Acting is trust in can(): no route
-// assembles a role by hand.
+// says why they don't call can() themselves), so their trust in Acting is trust in can(): the type
+// itself can be made here alone, from an answer (actingOf), or for an act githost records that was
+// judged when it was made (recorded).
 import { JOB_ID } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as Acts from "../acts/acts.ts";
@@ -77,6 +78,7 @@ function actingOf(
     act: answer.act,
     role: answer.role,
     relation: relationOf(access, answer),
+    paths: answer.paths,
   };
 }
 

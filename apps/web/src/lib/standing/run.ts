@@ -1,0 +1,119 @@
+// Whether a status still speaks for an agent at work: where the session it was said in stands, and
+// whether the agent has been at work in another since. A status from a session that ended says what
+// the agent was on, not what it's on, so the count reads it as no word yet; the page shows both the
+// words and why. No imports, so node:test can test it as it is.
+
+/** A session's newest moment, as the agent's home keeps it (repo's Status.SessionNow). */
+export interface Moment {
+  readonly moment: "started" | "resumed" | "waiting" | "failed" | "ended";
+  readonly why: string | null;
+  readonly until: number | null;
+  readonly detail: string | null;
+  readonly at: number;
+}
+
+/** What a status's reader knows of its sessions: none for an agent read through a repository. */
+export interface Sessions {
+  /** The session it was said in. */
+  readonly session: string | null;
+  readonly sessionNow: Moment | null;
+  /** The agent's newest moment, whichever session. */
+  readonly agentNow: (Moment & { readonly session: string }) | null;
+}
+
+/**
+ * Where a status's agent stands now:
+ * - `unknown`: githost knows of no session for it, or the reader may not see it;
+ * - `at-work`: the session it spoke in is running, or asleep until there's something for it;
+ * - `waiting`: asleep until `until`, when githost wakes it itself;
+ * - `back`: at work in a newer session since, and hasn't said what on;
+ * - `over`: its session ended or failed, and nothing has run since.
+ */
+export type Run =
+  | { readonly kind: "unknown" }
+  | { readonly kind: "at-work" }
+  | { readonly kind: "waiting"; readonly until: number }
+  | { readonly kind: "back"; readonly at: number }
+  | {
+      readonly kind: "over";
+      readonly words: string;
+      readonly at: number;
+      /** The runner's own first line, where a turn failed: said after the time. */
+      readonly detail: string | undefined;
+    };
+
+const live = (m: Moment): boolean =>
+  m.moment === "started" || m.moment === "resumed" || m.moment === "waiting";
+
+/** Whether its words still say what it's on: not once its session is over, or it has moved on. */
+export const speaksNow = (r: Run): boolean =>
+  r.kind !== "over" && r.kind !== "back";
+
+export function runOf(s: Sessions): Run {
+  const { sessionNow, agentNow } = s;
+  const newer =
+    agentNow !== null &&
+    agentNow.session !== s.session &&
+    (sessionNow === null || agentNow.at >= sessionNow.at)
+      ? agentNow
+      : null;
+  if (newer !== null) {
+    if (!live(newer)) return over(newer);
+    // A renewed session starts from the record with the same goal: what it said still stands.
+    if (sessionNow?.moment === "ended" && sessionNow.why === "renewed")
+      return here(newer);
+    return { kind: "back", at: newer.at };
+  }
+  if (sessionNow === null) return { kind: "unknown" };
+  return live(sessionNow) ? here(sessionNow) : over(sessionNow);
+}
+
+const here = (m: Moment): Run =>
+  m.moment === "waiting" && m.until !== null
+    ? { kind: "waiting", until: m.until }
+    : { kind: "at-work" };
+
+const over = (m: Moment): Run => ({
+  kind: "over",
+  words: overWords(m),
+  at: m.at,
+  detail:
+    m.moment === "failed" && m.why === "turn" ? firstLine(m.detail) : undefined,
+});
+
+/** The most of the runner's own words a line carries: its first line, cut here. */
+const DETAIL = 80;
+
+/** The runner's words' first line, cut to DETAIL; undefined when there are none. */
+function firstLine(detail: string | null): string | undefined {
+  const said = (detail ?? "").split("\n")[0]?.trim() ?? "";
+  if (said === "") return undefined;
+  return said.length > DETAIL
+    ? `${said.slice(0, DETAIL - 1).trimEnd()}…`
+    : said;
+}
+
+/** Why it stopped, after "·", in lower case: the fixed word. */
+function overWords(m: Moment): string {
+  if (m.moment === "failed") {
+    if (m.why === "start") return "its session couldn't start";
+    if (m.why === "wake-refused") return "its runner wouldn't wake it";
+    return "its last turn failed";
+  }
+  switch (m.why) {
+    case "stopped":
+      return "stopped";
+    case "budget":
+      return "out of budget";
+    case "runner-lost":
+      return "its runner was lost";
+    case "renewed":
+      return "its session ended for a fresh one";
+    case "retired":
+      return "retired";
+    case "revoked":
+      return "revoked";
+    default:
+      return "its session ended";
+  }
+}

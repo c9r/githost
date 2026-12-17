@@ -6,7 +6,6 @@ import { ApiError, type Api } from "./api";
 import { formText } from "./form";
 import type { ReactionContent } from "./collab";
 import { REACTIONS } from "./collab";
-import { reachChoices, type Choice } from "./reach";
 
 export type Outcome = { done: string; anchor?: string | undefined };
 
@@ -25,6 +24,8 @@ export interface IssueUpdate {
   labels?: string[] | undefined;
   assignees?: string[] | undefined;
   milestone?: number | null | undefined;
+  /** Its issue type by name; null takes it off. */
+  type?: string | null | undefined;
 }
 
 /**
@@ -32,12 +33,19 @@ export interface IssueUpdate {
  * client (lib/repo/collab-writes.ts), or the gateway's for a page not yet ported.
  */
 export interface IssueWrites {
-  /** A comment, and how each agent it mentions hears it (`reach`, from the reach line: lib/reach.ts). */
-  comment(body: string, reach: Record<string, Choice>): Promise<{ id: number }>;
+  /** A comment. Who it mentions is read from its text; who wrote it decides how each agent hears it. */
+  comment(body: string): Promise<{ id: number }>;
   update(patch: IssueUpdate): Promise<void>;
   /** A conversation comment's new text, or null to delete it. */
   changeComment(entry: string, markdown: string | null): Promise<void>;
   react(target: ReactTarget, content: ReactionContent): Promise<void>;
+  /** The viewer subscribes to it (Subscribe), or unsubscribes (docs/using/notifications.md#subscriptions). */
+  subscribe(on: boolean): Promise<void>;
+  /**
+   * Make it a sub-issue of `to` (moving it from any parent it has), or take it from `from`, the
+   * parent the page showed, with `to` null.
+   */
+  setParent(to: number | null, from: number | null): Promise<void>;
 }
 
 /** The gateway's conversation writes, for a page not yet ported (pending-pages.ts). */
@@ -47,7 +55,7 @@ export function gatewayIssueWrites(
   n: string,
 ): IssueWrites {
   return {
-    comment: (body, reach) => api.issueComment(repo, n, body, reach),
+    comment: (body) => api.issueComment(repo, n, body),
     update: async (patch) => {
       await api.updateIssue(repo, n, patch);
     },
@@ -57,6 +65,14 @@ export function gatewayIssueWrites(
     react: async (target, content) => {
       await api.react(repo, target, content);
     },
+    subscribe: () => {
+      throw new ApiError(
+        422,
+        "Subscribe is on the ported issue and pull request pages",
+      );
+    },
+    setParent: () =>
+      Promise.reject(new ApiError(422, "Sub-issues are a numbered issue's.")),
   };
 }
 
@@ -262,12 +278,10 @@ export async function issueAction(
 ): Promise<Outcome | null> {
   const action = formText(form, "action");
   const body = formText(form, "body").trim();
-  // How each mentioned agent hears the comment, when the reach line was there (lib/reach.ts).
-  const reach = reachChoices(form);
   switch (action) {
     case "comment": {
       if (body === "") throw new ApiError(422, "A comment needs some text.");
-      const c = await w.comment(body, reach);
+      const c = await w.comment(body);
       return { done: "Comment posted.", anchor: `issuecomment-${c.id}` };
     }
     case "close":
@@ -277,7 +291,7 @@ export async function issueAction(
         formText(form, "reason") === "not_planned"
           ? "not_planned"
           : "completed";
-      if (body !== "") await w.comment(body, reach);
+      if (body !== "") await w.comment(body);
       await w.update({
         state: "closed",
         ...(noun === "issue" ? { state_reason: reason } : {}),
@@ -292,7 +306,7 @@ export async function issueAction(
       };
     }
     case "reopen": {
-      if (body !== "") await w.comment(body, reach);
+      if (body !== "") await w.comment(body);
       await w.update({ state: "open" });
       return { done: "Reopened." };
     }
@@ -361,12 +375,42 @@ export async function issueAction(
             : "No one is assigned now.",
       };
     }
+    // Subscribe and Unsubscribe in the sidebar (components/collab/SideSubscribe.astro).
+    case "subscribe":
+    case "unsubscribe": {
+      await w.subscribe(action === "subscribe");
+      // The sidebar says what it means now; the flash only confirms it.
+      return {
+        done: action === "subscribe" ? "Subscribed." : "Unsubscribed.",
+        anchor: "side-notify",
+      };
+    }
     case "milestone": {
       const m = formText(form, "milestone");
       await w.update({
         milestone: m !== "" ? Number(m) : null,
       });
       return { done: m !== "" ? "Milestone set." : "Milestone removed." };
+    }
+    case "parent": {
+      const raw = formText(form, "parent").trim().replace(/^#/, "");
+      const was = formText(form, "from");
+      if (raw !== "" && !/^[1-9]\d{0,15}$/.test(raw))
+        throw new ApiError(422, "A parent is an issue's number.");
+      const from = /^[1-9]\d{0,15}$/.test(was) ? Number(was) : null;
+      if (raw === "" && from === null) return { done: "It has no parent." };
+      await w.setParent(raw === "" ? null : Number(raw), from);
+      return {
+        done:
+          raw === ""
+            ? "Removed from its parent."
+            : `Now a sub-issue of #${raw}.`,
+      };
+    }
+    case "type": {
+      const t = formText(form, "type");
+      await w.update({ type: t !== "" ? t : null });
+      return { done: t !== "" ? `Type set: ${t}.` : "Type removed." };
     }
     default:
       return null;

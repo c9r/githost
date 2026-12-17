@@ -41,7 +41,6 @@ import {
   openCache,
   toolchainId,
 } from "./bin-cache.ts";
-import { buildView, VIEWS } from "../apps/gateway/src/mcp/views/build.ts";
 import { fileURLToPath } from "node:url";
 import { env } from "./env.ts";
 import { sourceHash } from "./source-hash.ts";
@@ -291,8 +290,7 @@ export function staleBinary(name: string, bin: string): string | null {
 }
 
 /**
- * apps/gateway/build/wire.wasm and commit.wasm, apps/git/build/wire.wasm, apps/repo/build/commit.wasm and
- * apps/engine/build/workflow.wasm (scripts/wasm.ts stages them). From the bin cache when another
+ * apps/git/build/wire.wasm, apps/repo/build/commit.wasm and apps/engine/build/workflow.wasm (scripts/wasm.ts stages them). From the bin cache when another
  * checkout built them from these sources, else compiled once and published there, so a cleanup
  * that removes the staged copies costs a copy, not a build.
  */
@@ -335,14 +333,12 @@ export async function buildWasm(): Promise<void> {
   log(built ? `wasm ${since(t0)}` : `wasm from the bin cache (${since(t0)})`);
 }
 
-// What the web UI's build reads: its own sources and config, the gateway sources it imports
-// types from, the documentation it serves at /docs (docs/, ARCHITECTURE.md), and the lockfile
-// (the versions of Astro and everything else in node_modules).
+// What the web UI's build reads: its own sources and config, the documentation it serves at /docs
+// (docs/, ARCHITECTURE.md), and the lockfile (the versions of Astro and everything else in node_modules).
 const webInputs = [
   "apps/web",
   "docs",
   "ARCHITECTURE.md",
-  "apps/gateway/src",
   "pnpm-lock.yaml",
   "package.json",
   "pnpm-workspace.yaml",
@@ -462,52 +458,6 @@ export async function lock(): Promise<() => void> {
   }
 }
 
-/** The MCP views (apps/gateway/src/mcp/views): each bundled into one .html the gateway serves. A
- * fraction of a second, so built every time rather than stamped. */
-export async function buildViews(): Promise<void> {
-  const t0 = performance.now();
-  for (const v of VIEWS) await buildView(v);
-  log(`views built in ${since(t0)}`);
-}
-
-/** The gateway's Build Output (apps/gateway/.cloudflare/output/v1), `cf build --mode local` through
- * Wrangler's bundler (apps/gateway/wrangler.config.ts has its module rules). It bundles wire.wasm,
- * commit.wasm and the views' pages, so it runs after buildWasm and buildViews. esbuild takes a few
- * seconds, so it's built every time rather than stamped. */
-export const gatewayOutput = join(
-  root,
-  "apps/gateway/.cloudflare/output/v1/workers/default",
-);
-export async function buildGateway(): Promise<void> {
-  const t0 = performance.now();
-  await run(
-    "[gateway]",
-    process.execPath,
-    [
-      join(root, "apps/gateway/node_modules/cf/bin/cf"),
-      "build",
-      "--mode",
-      "local",
-    ],
-    {
-      cwd: join(root, "apps/gateway"),
-      env: {
-        ...process.env,
-        CF_SEND_TELEMETRY: "false",
-        WRANGLER_SEND_METRICS: "false",
-        WRANGLER_HIDE_BANNER: "true",
-      },
-    },
-  );
-  log(`gateway built in ${since(t0)}`);
-}
-
-/** The gateway's own inputs, then the gateway. */
-export async function buildGatewayAll(): Promise<void> {
-  await all([buildWasm(), buildViews()]);
-  await buildGateway();
-}
-
 /** Wait for every promise; then throw the first failure, if any. */
 export async function all(promises: Promise<unknown>[]): Promise<void> {
   const failed = (await Promise.allSettled(promises)).find(
@@ -521,7 +471,7 @@ export async function build(): Promise<void> {
   const t0 = performance.now();
   const unlock = await lock();
   try {
-    await all([buildNative(), buildGatewayAll(), buildWeb()]);
+    await all([buildNative(), buildWasm(), buildWeb()]);
   } finally {
     unlock();
   }

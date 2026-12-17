@@ -26,6 +26,7 @@ import migration0015 from "../../../migrations/reach/0015-agent-keys.sql";
 import migration0016 from "../../../migrations/reach/0016-audit.sql";
 import migration0017 from "../../../migrations/reach/0017-agent-resumed.sql";
 import migration0018 from "../../../migrations/reach/0018-made-repos.sql";
+import migration0019 from "../../../migrations/reach/0019-maker-only.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -60,6 +61,7 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 16, name: "audit", sql: migration0016 },
   { aspect: "reach", version: 17, name: "agent-resumed", sql: migration0017 },
   { aspect: "reach", version: 18, name: "made-repos", sql: migration0018 },
+  { aspect: "reach", version: 19, name: "maker-only", sql: migration0019 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -177,7 +179,8 @@ function reachRank(options: RankOptions): Rank {
 /** A rank as SQL over a `repos` row `r`, bound: what a list selects per row. */
 interface RankSql {
   readonly sql: string;
-  readonly args: readonly number[];
+  /** Ids, and a list of them as JSON where one bind stands for several. */
+  readonly args: readonly (number | string)[];
 }
 
 /** A link that limits nothing: above every role's rank. */
@@ -283,6 +286,34 @@ function otherLinkRank(
 }
 
 /**
+ * Link `i` as the lowest-over-chain rule counts it. An agent above an agent of the chain that made
+ * the repository (agent_made_repos) neither raises nor lowers the rank there: a chain answers for
+ * an agent, it doesn't own what the agent makes (product-head), so the maker keeps what it made
+ * whatever the agents above it reach. The person at the chain's root still caps it, so an agent
+ * whose person leaves loses what it made too (rev-auth).
+ */
+function chainLinkRank(
+  accounts: readonly number[],
+  i: number,
+  options: RankOptions,
+): RankSql {
+  const link = linkRank(accounts, i, options);
+  const below = accounts.slice(0, i).filter(isAgentId);
+  if (!isAgentId(accounts[i] ?? 0) || below.length === 0) return link;
+  return {
+    sql:
+      // The agents below, one bind (DO SQL binds 100 at most, and a chain has MAX_CHAIN links).
+      "(CASE WHEN EXISTS (SELECT 1 FROM agent_made_repos m WHERE m.repo_id = r.repo_id" +
+      " AND m.agent_id IN (SELECT value FROM json_each(?))) THEN " +
+      String(NO_LIMIT) +
+      " ELSE " +
+      link.sql +
+      " END)",
+    args: [JSON.stringify(below), ...link.args],
+  };
+}
+
+/**
  * The lowest rank over a principal and each link of its chain, as SQL over a `repos` row `r` (a
  * list computes it per row). One account's is its own rank; MIN over several is SQLite's scalar
  * MIN, which a single argument would make an aggregate.
@@ -291,7 +322,7 @@ function lowestRank(
   accounts: readonly number[],
   options: RankOptions,
 ): RankSql {
-  const links = accounts.map((_, i) => linkRank(accounts, i, options));
+  const links = accounts.map((_, i) => chainLinkRank(accounts, i, options));
   const args = links.flatMap((l) => l.args);
   const [only] = links;
   if (only !== undefined && links.length === 1) return only;
@@ -2063,7 +2094,11 @@ function selectGiven(
     .toArray()[0]?.given;
 }
 
-/** Set an agent's effective limits, its grant as given with what it made, keeping its version. */
+/**
+ * Set an agent's effective limits, its grant as given with what it made, keeping its version. The
+ * grant as given is kept beside them first (`given`, where it was the same as `limits`), so what it
+ * made is never taken for what it was given.
+ */
 function updateLimits(
   sql: SqlStorage,
   agentId: number,
@@ -2071,7 +2106,7 @@ function updateLimits(
 ): void {
   sql
     .exec(
-      "UPDATE agent_grants SET limits = ? WHERE account_id = ? RETURNING account_id",
+      "UPDATE agent_grants SET given = COALESCE(given, limits), limits = ? WHERE account_id = ? RETURNING account_id",
       limits,
       agentId,
     )

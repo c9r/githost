@@ -28,7 +28,8 @@ function directory(): SqliteD1 {
     "INSERT INTO accounts (id, login, login_lc, type, created_at) VALUES " +
       "(2, 'Ines', 'ines', 'User', 1), (3, 'acme', 'acme', 'Organization', 1), (4, 'bob', 'bob', 'User', 1);" +
       "INSERT INTO owner_redirects (login_lc, account_id, at) VALUES ('ines-old', 2, 1);" +
-      `INSERT INTO id_blocks (b, owner_id) VALUES (${blockOf(AGENT)}, 3);`,
+      `INSERT INTO id_blocks (b, owner_id) VALUES (${blockOf(AGENT)}, 3);` +
+      `INSERT INTO agents (id, owner_id, name, name_lc) VALUES (${AGENT}, 3, 'builder', 'builder');`,
   );
   return d1;
 }
@@ -74,21 +75,24 @@ void test("people by login, through an old login, checked against the id; never 
   assert.equal(person("bob@example.com"), null);
 });
 
-void test("an agent is a Bot when its id is in the block of the owner its login names", async () => {
+void test("an agent is a Bot when its owner has an agent of that name, with the address's id", async () => {
+  // githost writes a scoped agent's `/` as `.` (docs/api/auth.md); the `/` form reads the same.
   const person = await commitPeople(reads(directory()), ORIGIN, [
+    `${AGENT}+acme.builder@noreply.githost.example`,
     `${AGENT}+acme/builder@noreply.githost.example`,
-    `${AGENT}+bob/builder@noreply.githost.example`,
-    `${AGENT + BLOCK_SIZE}+acme/builder@noreply.githost.example`,
+    `${AGENT}+bob.builder@noreply.githost.example`,
+    `${AGENT + BLOCK_SIZE}+acme.builder@noreply.githost.example`,
     `${AGENT}+builder@noreply.githost.example`,
   ]);
-  assert.deepEqual(person(`${AGENT}+acme/builder@noreply.githost.example`), {
-    login: "acme/builder",
-    type: "Bot",
-  });
-  // Another owner's name on acme's agent id, an id in no one's block, and no owner at all.
-  assert.equal(person(`${AGENT}+bob/builder@noreply.githost.example`), null);
+  for (const e of [
+    `${AGENT}+acme.builder@noreply.githost.example`,
+    `${AGENT}+acme/builder@noreply.githost.example`,
+  ])
+    assert.deepEqual(person(e), { login: "acme/builder", type: "Bot" });
+  // Another owner's name on acme's agent id, an id that isn't the agent's, and no owner at all.
+  assert.equal(person(`${AGENT}+bob.builder@noreply.githost.example`), null);
   assert.equal(
-    person(`${AGENT + BLOCK_SIZE}+acme/builder@noreply.githost.example`),
+    person(`${AGENT + BLOCK_SIZE}+acme.builder@noreply.githost.example`),
     null,
   );
   assert.equal(person(`${AGENT}+builder@noreply.githost.example`), null);

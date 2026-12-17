@@ -49,13 +49,23 @@ interface FilesOutput {
   removes: [dir: string, name: string][];
   /** Each written file's blob. */
   blobs: [path: string, oid: string][];
+  /** Each edit's blob in the parent and in this commit, the zero id where there's no file. */
+  changed: [path: string, before: string, after: string][];
   objects: number;
   largest_tree: number;
   pack_bytes: number;
+  /** The pack's version 2 index, after the pack in the answer. */
+  index_bytes: number;
 }
 
 type FilesResult =
-  | { out: FilesOutput; pack: Uint8Array; trees: Record<string, Uint8Array> }
+  | {
+      out: FilesOutput;
+      pack: Uint8Array;
+      /** The pack's index, stored beside it (engine.ts PutRequest). */
+      index: Uint8Array;
+      trees: Record<string, Uint8Array>;
+    }
   | { conflicts: { path: string; blob: string | null }[] }
   | { refused: string };
 
@@ -133,12 +143,15 @@ class Committer {
         conflicts: out.conflicts!.map(([path, blob]) => ({ path, blob })),
       };
     if (out.error !== undefined) return { refused: out.error };
-    const pack = all.subarray(4 + jlen, 4 + jlen + out.pack_bytes);
-    const tail = 4 + jlen + out.pack_bytes;
+    const packAt = 4 + jlen;
+    const indexAt = packAt + out.pack_bytes;
+    const pack = all.subarray(packAt, indexAt);
+    const index = all.subarray(indexAt, indexAt + out.index_bytes);
+    const tail = indexAt + out.index_bytes;
     const trees: Record<string, Uint8Array> = {};
     for (const [d, o, l] of out.trees_out)
       trees[d] = all.subarray(tail + o, tail + o + l);
-    return { out, pack, trees };
+    return { out, pack, index, trees };
   }
 
   /** A tree's bytes, as git encodes it, from its rows. */

@@ -43,13 +43,17 @@ const accountAccess = async (s: Services, on: string | null) => ({
   token: on ?? undefined,
 });
 
-/** The agent `login` names (`owner/name`), from the directory; 404 when there's none. */
+/**
+ * The agent `login` names (`owner/name`), from the directory; 404 when there's none. Pages that
+ * only read ask for a retired one too: its record stays readable, and nothing on them acts on it.
+ */
 export async function agentNamed(
   s: Services,
   login: string,
+  which: "live" | "retired-too" = "live",
 ): Promise<DirectoryAgent> {
   s.budget.spend("directory agent by login");
-  const found = (await agentsByLogins(await s.directory(), [login])).get(
+  const found = (await agentsByLogins(await s.directory(), [login], which)).get(
     login.toLowerCase(),
   );
   if (found === undefined) throw notFound();
@@ -120,7 +124,7 @@ export async function transcriptChunk(
   session: string,
   from: number,
 ): Promise<TranscriptChunk> {
-  const agent = await agentNamed(s, login);
+  const agent = await agentNamed(s, login, "retired-too");
   return transcriptPage(s, agent.id, session, from);
 }
 
@@ -248,7 +252,7 @@ export async function sessionPage(
   id: string,
   from: number,
 ): Promise<SessionPage> {
-  const agent = await agentNamed(s, login);
+  const agent = await agentNamed(s, login, "retired-too");
   const ref = { accountId: agent.id };
   const d = await onAccount(s, "auth session by id", (a) =>
     SessionClient.getSessionById(a, ref, id),
@@ -345,7 +349,7 @@ export async function sessionTick(
   login: string,
   id: string,
 ): Promise<SessionTick> {
-  const agent = await agentNamed(s, login);
+  const agent = await agentNamed(s, login, "retired-too");
   const ref = { accountId: agent.id };
   const [d, budget, feed] = await Promise.all([
     onAccount(s, "auth session by id", (a) =>

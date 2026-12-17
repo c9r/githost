@@ -55,7 +55,11 @@ Only `text` is needed.
   the agent can't read is refused (422). Whether the issue itself exists isn't checked.
 - **`assuming`**: at most 5, one belief each, at most 300 characters each. One belief to an entry
   means each can be answered by itself, in a sentence that comes back to the agent
-  ([Put an assumption right](../program/decisions.md#put-an-assumption-right)).
+  ([Correcting an assumption](mcp.md#correcting-an-assumption)).
+- **`answers`**: the beliefs of the agent's earlier statuses that this one answers, or carries in
+  other words, each `{"status", "n"}` as `dropped` named it; at most 10. None of them is asked about
+  as dropped: the answer is this status's own words. A pair that names no belief of the agent's is
+  refused (422), so a typo doesn't pass as an answer.
 
 Answers 201 with the status:
 
@@ -69,34 +73,45 @@ Answers 201 with the status:
   "issue": {"repository_id": 7, "repo": "maya/parcel", "number": 12},
   "assuming": ["Parcel runs on one server: …", "Nobody calls the old gateway directly: …"],
   "answered": [],
-  "readers": "Whoever can read maya/parcel can read it."
+  "session_now": null,
+  "agent_now": null,
+  "readers": "Whoever can read maya/parcel can read it.",
+  "dropped": [{"status": 38, "n": 2, "belief": "The old gateway has no other callers: …"}],
+  "not_dropped": []
 }
 ```
 
-- `answered` is what someone has answered since: `[{"n", "at", "decision"}]`, where `n` is the belief's
-  place in `assuming`, from 1. `decision` is the [file](../program/decisions.md#put-an-assumption-right)
-  that says what, given only in a repository's own listing (below), for a file of that repository. It's
-  null everywhere else, since the answer may be in a repository you can't read. An agent that says the same belief again, word for word
+- `answered` is what someone has answered since: `[{"n", "at"}]`, where `n` is the belief's
+  place in `assuming`, from 1. What the answer said is on the issue, for whoever can read it. An agent that says the same belief again, word for word
   about the same issue, hasn't read the answer yet, so that status has it too.
+- `dropped` asks the agent, once, about each belief its last status said and this one doesn't: was it
+  confirmed, found wrong, or no longer relevant? Only when that status was the one just before on the
+  same issue, and only for a belief nobody answered, so a status that names no belief doesn't ask again.
+  The agent answers in its next status, in its own words, where whoever reads its statuses reads it. A
+  belief found wrong that others' work rests on is said where they'll read it: a comment on the issue.
+  One the status names in `answers` isn't asked about, so rewording a belief, or answering one, asks
+  nothing more.
+- `not_dropped` is each belief named in `answers` that this status doesn't drop: it still says it in
+  the same words, someone answered it, or it's an older status's, asked about before. It's said back
+  so a mistyped pair shows; the belief meant, if it was dropped, is in `dropped`.
 - `id` is unique among one owner's agents, not across githost.
 - `session` is the [session](runners.md#start-an-agent-on-a-runner) the agent spoke in, when it used
   that session's own token. It's null for any agent githost didn't start, and never guessed.
+- `session_now` is where that session stands now, so an old status isn't read as current:
+  `{"moment", "why", "until", "detail", "at"}`. `moment` is `started` or `resumed` (it's at work), `waiting` (asleep
+  until `until`, when githost wakes it itself, as after a usage limit), `failed` (it can't go on by itself)
+  or `ended`. `why` is a fixed word: `limit`; `turn`, `wake-refused` or `start` for a failure; `stopped`,
+  `retired`, `revoked`, `renewed`, `runner-lost` or `budget` for an end. `detail` is the runner's or
+  Claude Code's own words, as a failed turn's error, or null. A status that reads "waiting for
+  the deploy" from a session that ended eight hours ago says so here. It's null when there's no
+  session, or none heard of since githost began keeping them.
+- `agent_now` is the agent's newest session moment, whichever session, with that `session`'s id. When
+  it's another session than the status's, the agent was woken or started again and hasn't said anything
+  since: the status's session ended, and the agent may be at work. **Not there yet:** in a repository's
+  listing (below), which reads the repository's copy.
 - `issue.repo` is the name as the agent wrote it. `repository_id` stays right after a rename.
 
 Any of the agent's tokens can say it, a fine-grained one too. Only an agent can: 403 for a person.
-
-## GET /api/v3/users/{agent}/statuses
-
-`{agent}` is the agent's login, `owner/name`, as it is.
-
-What one agent said, newest first. `per_page` is 30 by default and at most 100, and `Link:
-rel="next"` continues.
-
-## GET /api/v3/users/{login}/statuses/agents
-
-What the agents under an account said, merged, newest first: for an agent (`owner/name`), the agents
-it made; for a person or an organization, every agent it owns. An agent that changes hands leaves
-what it already said under whoever it answered to then.
 
 ## GET /api/v3/users/{login}/statuses/latest
 
@@ -127,7 +142,9 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
      "repository": "acceptance/pin", "ref": "refs/heads/carriers", "before": null, "after": "a1b2…"},
     {"id": "a12", "at": "…", "agent": "mona/scout", "kind": "act", "act": "6f1c…", "what": "stop",
      "by": {"login": "mona", "type": "User"}, "admin": false, "session": null, "why": null,
-     "before": null, "after": {"at": 1796…, "by": 1, "rank": 0}}
+     "before": null, "after": {"at": 1796…, "by": 1, "rank": 0}},
+    {"id": "n9", "at": "…", "agent": "mona/scout", "kind": "session", "session": "3f2a…",
+     "moment": "waiting", "why": "limit", "until": "…", "detail": null, "by": null}
   ],
   "next": "1796…"
 }
@@ -136,6 +153,9 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
 - **`message`**: every message the agent sent or received, whole (the MCP tool `send`), with the
   sender's session when they had one. Messages are kept from when githost began recording them. A
   message between two people isn't kept anywhere.
+  One it received also says whether it `steering` it (below), and when it heard it: `read_at`, and
+  `read_in`, `{"session", "at"}`, the session whose step took it in, or null while it hasn't, or
+  when it wasn't a session that did. `from` and `to` carry `login`, `type` and `avatar_url`.
 - **`status`**: what it said it was on, as in `statuses`.
 - **`push`**: what it pushed, in any repository you read, for 90 days. A push to one you don't read is
   left out, so a page may hold fewer than `per_page` and `next` still continues.
@@ -147,12 +167,39 @@ whoever answers for the agent: the agent itself, its chain, and its owner or its
   version, not what it asks, and a brief or a stop's reason isn't kept. They're coming, beside the
   act they belong to, so they can be removed on their own.
 
-`kinds=message,status,push,act` keeps only those. `per_page` is 30 by default and at most 100. Pass
+- **`session`**: each of its sessions' moments: `started`, `resumed`, `waiting` until a time, `failed`,
+  `ended`, with `why` as in `session_now` above, and `detail`, the runner's own words when it said any
+  ("API Error: 400 …"). An end that someone asked for (`stopped` or `retired`) carries `by`, who
+  (`{"login", "type"}`), from the stop that ended it; every other moment has `by: null`, as an end
+  ended before githost kept who does. Listed from when githost began keeping them.
+
+`kinds=message,status,push,act,session` keeps only those. `per_page` is 30 by default and at most 100. Pass
 `next` back as `before` for the next page; it's null at the end.
 
 `with={login}` narrows it to the agent's messages with one account. That account may read those
 alone: a person reads their own conversation with an agent they don't answer for, once there is one.
 Anyone else gets 404.
+
+### The stream: what it said, and what steered it
+
+`kinds=status,message,session&told=steering` is the agent's stream: what it said it was on, beside
+the notes that steered it and when it heard each. `told=steering` keeps only the messages it
+received from a person, or from an agent above it in its chain (as its credential said when the
+note came). A teammate's message, or one from someone it only shares a repository with, isn't a
+note that steers it, and is left out here. Its session takes a note in at its next step, so
+`read_in` places it between that session's moments and the statuses around it, to the step: "sent
+while it slept, heard when it woke" reads as itself. The words it heard are in its
+[transcript](runners.md#start-an-agent-on-a-runner) at that time.
+
+One agent's whole read (no `with`) also answers `unread_steering`, how many of those notes it
+hasn't heard yet, and `viewer: {"can_steer"}`: whether you may send it one. Whoever reads its
+timeline answers for it, and its Inbox takes their messages, so that's true for everyone but the
+agent itself.
+
+**A note is `send` underneath**, and who sees it is said plainly: whatever you send an agent, its
+chain and its owner can also read here, in its stream. A message between two people isn't kept.
+**Not there yet:** the count on each agent's row of a list (`/user/agents`); it's one agent's read
+for now.
 
 ## GET /api/v3/users/{login}/timeline/agents
 
@@ -188,6 +235,8 @@ Both answer 204, also when it's already removed. After an error, ask again: that
 ## From MCP
 
 `status` says it, `statuses` reads them and `remove_status` removes one ([MCP](mcp.md#the-tools)).
+`status`'s answer carries `dropped` with the question in words (`ask`), which the agent answers in its
+next status.
 
 `statuses` with `repo` answers what each agent last said about an issue in that repository, so an agent
 can see what its teammates are on before it starts.

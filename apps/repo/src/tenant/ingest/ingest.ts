@@ -87,7 +87,8 @@ interface AccountRevokedEvent extends StreamEventBase {
 
 /**
  * An agent retired (retire's hand-back follows). Its home's members, teams and lists of agents at work
- * lose it, and no list names it as its maker's; never refused.
+ * lose it, no list names it as its maker's, and its home tells the other organizations it's in; never
+ * refused.
  */
 interface AccountRetiredEvent extends StreamEventBase {
   readonly type: "account/retired";
@@ -129,7 +130,79 @@ interface AccountChainEvent extends StreamEventBase {
   readonly chain: readonly number[] | "unreadable";
 }
 
+/** What happened to an agent's session that its supervisors need to know, at its Account (auth's session-ops.ts). */
+type SessionMoment =
+  /** Its first running move. */
+  | "started"
+  /** Running again after waiting, or after a refused wake: back at work. */
+  | "resumed"
+  /** Asleep until `until`, when githost wakes it itself (a usage limit); again, with a new `until`, if it still holds. */
+  | "waiting"
+  /** It can't go on by itself: its last turn failed for good, its runner refused to wake it, or its start failed. */
+  | "failed"
+  | "ended";
+
+/** Why, in a fixed word: never free text (that's `detail`). */
+type SessionWhy =
+  /** waiting */
+  | "limit"
+  /** failed: a turn the API refused for good; the runner wouldn't wake it; the start's job failed. */
+  | "turn"
+  | "wake-refused"
+  | "start"
+  /** ended: someone asked; retired; revoked; a renew's old session; a stop not confirmed, an end the runner reported unasked, or an overdue one; its budget. */
+  | "stopped"
+  | "retired"
+  | "revoked"
+  | "renewed"
+  | "runner-lost"
+  | "budget";
+
+const SESSION_MOMENTS: readonly SessionMoment[] = [
+  "started",
+  "resumed",
+  "waiting",
+  "failed",
+  "ended",
+];
+const SESSION_WHYS: readonly SessionWhy[] = [
+  "limit",
+  "turn",
+  "wake-refused",
+  "start",
+  "stopped",
+  "retired",
+  "revoked",
+  "renewed",
+  "runner-lost",
+  "budget",
+];
+/** `detail`'s most characters. */
+const MAX_SESSION_DETAIL = 200;
+
+/**
+ * A moment of an agent's session, delivered to its home Tenant: the timeline lists it, and every
+ * status says from it whether the session it was said in is live, waiting or ended.
+ */
+interface AccountSessionEvent extends StreamEventBase {
+  readonly type: "account/session";
+  /** The agent. */
+  readonly accountId: number;
+  /** The session's id, as the Account mints them. */
+  readonly session: string;
+  readonly moment: SessionMoment;
+  /** Null for started and resumed, and where no word fits. */
+  readonly why: SessionWhy | null;
+  /** When it carries on by itself (ms): `waiting` only, null otherwise. */
+  readonly until: number | null;
+  /** The runner's own words, as it said them ("API Error: 400 …"), at most MAX_SESSION_DETAIL; null when none. */
+  readonly detail: string | null;
+  /** Who stopped or retired it, by account id: an ended moment's, when someone did. Null otherwise. */
+  readonly by: number | null;
+}
+
 type AccountEvent =
+  | AccountSessionEvent
   | AccountChainEvent
   | AccountCreatedEvent
   | AccountRenamedEvent
@@ -343,6 +416,9 @@ export type {
   StreamRef,
   StreamEvent,
   AccountEvent,
+  AccountSessionEvent,
+  SessionMoment,
+  SessionWhy,
   AccountChainEvent,
   AccountCreatedEvent,
   AccountRenamedEvent,
@@ -370,4 +446,10 @@ export type {
   DeliverBody,
   DeliverAnswer,
 };
-export { MAX_DELIVER_EVENTS, SEARCH_TEXT };
+export {
+  MAX_DELIVER_EVENTS,
+  MAX_SESSION_DETAIL,
+  SEARCH_TEXT,
+  SESSION_MOMENTS,
+  SESSION_WHYS,
+};

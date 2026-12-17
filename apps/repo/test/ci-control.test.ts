@@ -8,6 +8,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it, vi } from "vitest";
 import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
+import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
 import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
@@ -203,6 +204,10 @@ describe("run control", () => {
       lint: ["completed", "success"],
     });
     expect((await runNow(w)).conclusion).toBe("failure");
+    // lint's log is stored, as its runner would.
+    await withAccess(w, (a) =>
+      CiRunsSql.setJobLog(a.context.sql, idOf("lint"), 1234, Date.now()),
+    );
 
     const before = (await eventTypes(w)).length;
     expect(await rerun(w, runId, { kind: "failed" })).toMatchObject({
@@ -237,6 +242,15 @@ describe("run control", () => {
       test: ["queued", null],
       lint: ["completed", "success"],
     });
+    // lint, carried over, reads the log it stored the first time: the same key, nothing copied.
+    const carried = (await jobsNow(w))["lint"]?.id ?? 0;
+    expect(carried).not.toBe(idOf("lint"));
+    expect(
+      await withAccess(w, async (a) => {
+        const plan = await CiLogsOps.downloadPlan(a, carried, Date.now());
+        return [plan.key, plan.size];
+      }),
+    ).toEqual([CiLogsOps.logKey(w.repoId, idOf("lint")), 1234]);
     // The first attempt's jobs are over: nothing more is heard of them.
     expect(
       (await says(w, idOf("build"), { status: "in_progress" })).status,
@@ -534,6 +548,19 @@ describe("runs of code that isn't the repository's own", () => {
     await drive(w);
     expect(await runNow(w)).toMatchObject({ runId, attempt: 2 });
     expect(await handed(w)).toEqual(READ_ONLY);
+    // The stand-in no longer stands for the commit: its newest checks are the run's jobs.
+    const newest = await withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ name: string; attempt: number }>(
+          "SELECT c.name, c.attempt FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
+            "WHERE c.run_id = ? ORDER BY c.name",
+          runId,
+        )
+        .toArray(),
+    );
+    expect(newest.length).toBeGreaterThan(0);
+    expect(newest.every((c) => c.attempt === 2)).toBe(true);
+    expect(newest.map((c) => c.name)).not.toContain("Approval required");
   });
 
   it("lets only someone who can write the whole repository approve a held run", async () => {
@@ -783,6 +810,24 @@ describe("a job and the agent that set its run going", () => {
           .toArray(),
       ),
     );
+  /** Each job's check run as GitHub's readers see it: when it started, and what it says. */
+  const shown = (w: World) =>
+    withAccess(w, ({ context }) =>
+      Promise.resolve(
+        context.sql
+          .exec<{
+            key: string;
+            startedAt: number | null;
+            completedAt: number | null;
+            title: string | null;
+            summary: string | null;
+          }>(
+            "SELECT job_key AS key, started_at AS startedAt, completed_at AS completedAt, " +
+              "output_title AS title, output_summary AS summary FROM ci_checks ORDER BY check_id",
+          )
+          .toArray(),
+      ),
+    );
   /** An agent's push, whose second job waits for the first, with both reading a secret. */
   async function agentPushed(): Promise<World> {
     const w = await world();
@@ -820,6 +865,15 @@ describe("a job and the agent that set its run going", () => {
         ) as string,
       },
     ]);
+    // Its check run says so too, and never started: GitHub leaves started_at null for such a job.
+    const [ended] = await shown(w);
+    expect(ended).toMatchObject({ startedAt: null, title: "Not started" });
+    expect(ended?.completedAt).not.toBeNull();
+    expect(ended?.summary).toEqual(
+      expect.stringMatching(
+        /^octo stopped the agent .*before it was given any secrets\./,
+      ) as string,
+    );
     // A re-run is whoever's asked for it: the agent isn't asked about.
     const reads = w.homeReads.length;
     expect(await rerun(w, run.runId, { kind: "all" })).toMatchObject({
@@ -830,6 +884,24 @@ describe("a job and the agent that set its run going", () => {
       ["build", { ONE: "first" }],
     ]);
     expect(w.homeReads).toHaveLength(reads);
+  });
+
+  it("ends a job its run's cancel stopped before it started with no start time, saying so", async () => {
+    const w = await world();
+    w.files = [THREE];
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await drive(w);
+    const { runId } = await runNow(w);
+    // test waits for build; cancelling the run ends it where it stands.
+    expect((await jobsNow(w))["test"]?.status).toBe("queued");
+    await withAccess(w, (a) => CiControlOps.cancel(a, runId, Date.now()));
+    const test = (await shown(w)).find((j) => j.key === "test");
+    expect(test).toMatchObject({
+      startedAt: null,
+      title: "Not started",
+      summary: "This job was cancelled before it started, so none of it ran.",
+    });
+    expect(test?.completedAt).not.toBeNull();
   });
 
   it("is cancelled when the agent is stopped between the run's jobs, and still when it has begun again since", async () => {

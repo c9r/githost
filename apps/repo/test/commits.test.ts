@@ -7,7 +7,7 @@ import { actOf } from "./fixtures/acts.ts";
 import type {
   CodeAction,
   CodeActions,
-  Granted,
+  CodeGranted,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import { parseCommit } from "../src/commits/commits-http.ts";
@@ -28,7 +28,14 @@ import type { Claims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
-import { OWNER, eventTypes, withCollab } from "./fixtures/collab-world.ts";
+import {
+  OTHER,
+  OWNER,
+  acting,
+  eventTypes,
+  withCollab,
+} from "./fixtures/collab-world.ts";
+import * as WatchesOps from "../src/watches/watches-ops.ts";
 
 type Rows = [name: string, mode: number, oid: string][];
 
@@ -53,7 +60,7 @@ function world(
   const strangers = new Set<string>();
   const engine: Engine.Port = {
     ...noEngine,
-    code<T>(_granted: Granted, action: CodeAction, params: Engine.Params) {
+    code<T>(granted: CodeGranted, action: CodeAction, params: Engine.Params) {
       if (action === "reach") {
         const oid = String(params["oid"]);
         const found: CodeActions["reach"]["answer"] = {
@@ -77,14 +84,38 @@ function world(
               ok: true,
               value: {
                 dirs: Object.fromEntries(
-                  dirs.map((d) => [d, d === "" ? root : null]),
+                  // A folder below the root is `roots`' `<commit>:<folder>`, where a test sets one.
+                  dirs.map((d) => [
+                    d,
+                    d === "" ? root : (roots.get(commit + ":" + d) ?? null),
+                  ]),
                 ),
               },
             };
       // The fake's answer is the engine's JSON for dirs, which the caller types.
       return Promise.resolve(answer as Engine.Answer<T>);
     },
-    putPack(_granted, key) {
+    putPack(_granted, key, pack, index) {
+      // Every commit's pack comes with its index: a version 2 index of as many objects, naming the
+      // pack's own checksum (crates/commit checks it byte for byte against git index-pack's).
+      const view = new DataView(
+        index.buffer,
+        index.byteOffset,
+        index.byteLength,
+      );
+      const objects = new DataView(pack.buffer, pack.byteOffset).getUint32(8);
+      const same = (a: Uint8Array, b: Uint8Array): boolean =>
+        a.length === b.length && a.every((x, i) => x === b[i]);
+      if (
+        view.getUint32(0) !== 0xff744f63 ||
+        view.getUint32(4) !== 2 ||
+        view.getUint32(8 + 255 * 4) !== objects ||
+        !same(
+          index.subarray(index.length - 40, index.length - 20),
+          pack.subarray(pack.length - 20),
+        )
+      )
+        return Promise.reject(new Error("a pack put without its index"));
       calls.push("put " + key);
       onPut(key);
       return Promise.resolve();
@@ -153,6 +184,28 @@ const edit = (
   content: content === null ? null : enc.encode(content),
   ...(base !== undefined ? { base } : {}),
 });
+
+/** Git's id for an object of `kind`: sha1 over `<kind> <length>\0` and the bytes. */
+async function objectOid(kind: string, body: Uint8Array): Promise<string> {
+  const head = enc.encode(kind + " " + String(body.length) + "\0");
+  const all = new Uint8Array(head.length + body.length);
+  all.set(head);
+  all.set(body, head.length);
+  const digest = await crypto.subtle.digest("SHA-1", all);
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/** A tree of one entry, as git writes it: `<mode in octal> <name>\0` and the id's 20 bytes. */
+const treeOid = (mode: number, name: string, oid: string): Promise<string> => {
+  const head = enc.encode(mode.toString(8) + " " + name + "\0");
+  const id = Uint8Array.from(oid.match(/../g) ?? [], (h) => parseInt(h, 16));
+  const body = new Uint8Array(head.length + id.length);
+  body.set(head);
+  body.set(id, head.length);
+  return objectOid("tree", body);
+};
 
 async function refused(p: Promise<unknown>): Promise<{
   status: number;
@@ -451,7 +504,11 @@ describe("POST /commits", () => {
               hooks: leaf,
               engine: {
                 ...engine,
-                code<T>(g: Granted, action: CodeAction, params: Engine.Params) {
+                code<T>(
+                  g: CodeGranted,
+                  action: CodeAction,
+                  params: Engine.Params,
+                ) {
                   if (action !== "push-hooks")
                     return engine.code<T>(g, action, params);
                   asked.push(
@@ -517,6 +574,45 @@ describe("POST /commits", () => {
     expect(yes.made.ok).toBe(true);
     expect(yes.moved).toBe(true);
     expect(yes.runs).toEqual([["no-notes", "pass"]]);
+  });
+
+  it("tells watches each edited file's blob before and after, so an edit set back can settle as none", async () => {
+    const rows = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      WatchesOps.put(
+        w.access,
+        acting(OTHER, "read"),
+        "w",
+        { ref: null, paths: ["**"] },
+        Date.now(),
+      );
+      const two = await CommitsOps.commitFiles(w.access, owner(), {
+        branch: "main",
+        expect: one.commit,
+        message: "Edit\n",
+        edits: [edit("README.md", "# web, edited\n"), edit("a.md", "a\n")],
+      });
+      return {
+        one,
+        two,
+        pending: w.access.context.sql
+          .exec<{ paths: string; oids: string | null }>(
+            "SELECT paths, oids FROM watch_pending",
+          )
+          .toArray(),
+      };
+    });
+    const zero = "0".repeat(40);
+    expect(rows.pending).toEqual([
+      {
+        paths: JSON.stringify(["README.md", "a.md"]),
+        oids: JSON.stringify([
+          [rows.one.blobs["README.md"], rows.two.blobs["README.md"]],
+          [zero, rows.two.blobs["a.md"]],
+        ]),
+      },
+    ]);
   });
 
   it("names its author in the ref log, and as the pusher of the hooks it sets off", async () => {
@@ -624,6 +720,53 @@ describe("POST /commits", () => {
     ]);
     // Who pushed the commit, as a decision's page reads it.
     expect(out.push).toEqual({ agentId: OWNER, login: "octo" });
+  });
+
+  it("asked again for a commit it made (its answer lost), answers its tip as already there and writes nothing", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const one = await first(w);
+      const ask = {
+        branch: "main",
+        message: "Edit README.md\n",
+        edits: [edit("README.md", "# web\n\nMore.\n", one.blobs["README.md"])],
+      };
+      const two = await CommitsOps.commitFiles(w.access, owner(), ask);
+      // The engine's root at the new tip: README.md at its new blob.
+      w.roots.set(two.commit, [
+        ["README.md", 0o100644, two.blobs["README.md"] ?? ""],
+      ]);
+      const before = w.calls.length;
+      const again = await CommitsOps.commitFiles(w.access, owner(), ask);
+      // Another content on the same stale base is still refused.
+      const other = await refused(
+        CommitsOps.commitFiles(w.access, owner(), {
+          ...ask,
+          edits: [
+            edit("README.md", "# web\n\nOther.\n", one.blobs["README.md"]),
+          ],
+        }),
+      );
+      return {
+        two,
+        again,
+        other,
+        tip: tipOf(w.access),
+        puts: w.calls.slice(before).filter((c) => c.startsWith("put")),
+        settles: settles(w.access),
+      };
+    });
+    expect(out.again).toEqual({
+      commit: out.two.commit,
+      tree: out.two.tree,
+      old: out.two.commit,
+      blobs: out.two.blobs,
+      already: true,
+    });
+    expect(out.tip).toBe(out.two.commit);
+    expect(out.puts).toEqual([]);
+    expect(out.other.status).toBe(409);
+    expect(out.settles.at(-1)).toBe(0);
   });
 
   it("refuses a delete of a file that isn't there as gone, naming it", async () => {
@@ -897,7 +1040,11 @@ describe("POST /commits", () => {
               },
               engine: {
                 ...engine,
-                code<T>(g: Granted, action: CodeAction, params: Engine.Params) {
+                code<T>(
+                  g: CodeGranted,
+                  action: CodeAction,
+                  params: Engine.Params,
+                ) {
                   if (action !== "push-hooks")
                     return engine.code<T>(g, action, params);
                   judged.push(action);
@@ -1139,12 +1286,40 @@ describe("POST /record/projects", () => {
           parent: "",
         }),
       );
-      return { empty, start, made, tip: tipOf(w.access), nameless };
+      const tip = tipOf(w.access);
+      // The engine's tree at the new tip, as git ids it: projects/web-header/STATUS.md beside
+      // README.md, so the start below finds the file already as it would write it.
+      const blob = await objectOid(
+        "blob",
+        enc.encode("# Web header\n\nJust started.\n"),
+      );
+      const header = await treeOid(0o100644, "STATUS.md", blob);
+      const projects = await treeOid(0o40000, "web-header", header);
+      w.roots.set(made.commit, [
+        ...(w.roots.get(start.commit) ?? []),
+        ["projects", 0o40000, projects],
+      ]);
+      w.roots.set(made.commit + ":projects", [["web-header", 0o40000, header]]);
+      w.roots.set(made.commit + ":projects/web-header", [
+        ["STATUS.md", 0o100644, blob],
+      ]);
+      // Started again with the same name, the file is already as start writes it: still refused.
+      const again = await refused(
+        RecordProjects.createProject(w.access, owner(), {
+          name: "Web header",
+          parent: "projects",
+        }),
+      );
+      return { empty, start, made, tip, nameless, again };
     });
     expect(out.empty.status).toBe(409);
     expect(out.made.path).toBe("projects/web-header/STATUS.md");
     expect(out.made.commit).not.toBe(out.start.commit);
     expect(out.tip).toBe(out.made.commit);
     expect(out.nameless.status).toBe(422);
+    expect(out.again.status).toBe(409);
+    expect(out.again.message).toBe(
+      "projects/web-header already holds a status file (projects/web-header/STATUS.md)",
+    );
   });
 });

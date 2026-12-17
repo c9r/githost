@@ -238,7 +238,8 @@ async function patchRepo(
 ): Promise<Response> {
   const deps = await writer(call);
   const body = await bodyOf(call.request);
-  return json((await Repos.editRepo(deps, owner, name, body)).repository);
+  const edited = await Repos.editRepo(deps, owner, name, body);
+  return json(edited.repository);
 }
 
 /** @route DELETE /api/v3/repos/:owner/:repo */

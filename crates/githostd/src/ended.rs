@@ -15,6 +15,11 @@
 //! files that aren't ignored). Its first parent is HEAD and its further parents are the tips of
 //! every other local branch that githost doesn't have, so one branch holds everything. When the
 //! worktree is clean and only one tip is unpushed, the branch points at that tip itself.
+//!
+//! When githost refuses the push (too big, a write fault, githost away), the same pack goes into a
+//! git bundle in the agent's folder, [`KEPT_DIR`], saved with it and named in the answer and the
+//! next session's first words. A clone whose history githost no longer has (a rewritten remote)
+//! has nothing githost holds to build on, so that bundle holds all of it; its size says so.
 
 use githost_commit::{Obj, encode_tree, pack};
 use gix::ObjectId;
@@ -83,6 +88,79 @@ pub struct Kept {
     pub sha: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// When githost refused the push: the bundle in the agent's folder (relative to it) holding
+    /// just what wasn't pushed, and its size, so the work is found in one place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_bytes: Option<u64>,
+}
+
+/// Where in an agent's folder an end keeps, as git bundles, what githost wouldn't take.
+pub const KEPT_DIR: &str = ".githost-kept";
+
+/// Room a bundle leaves free on the disk, so writing it never fills the disk the session's
+/// memory is saved from.
+const BUNDLE_HEADROOM: u64 = 256 << 20;
+
+/// The pack that couldn't be pushed, as a git bundle (v2) in [`KEPT_DIR`]: `prereqs` are the
+/// commits githost has that it builds on, and `refname` names `target`. `git fetch <bundle>
+/// <refname>` in the clone (or any clone of the same repository) takes it back. Written beside and
+/// renamed, so a bundle that's there is whole. Ok: its path relative to the folder, and its size.
+fn write_bundle(
+    workdir: &Path,
+    name: &str,
+    prereqs: &[ObjectId],
+    target: ObjectId,
+    refname: &str,
+    pack: &[u8],
+) -> Res<(String, u64)> {
+    let mut head = String::from("# v2 git bundle\n");
+    for p in prereqs {
+        head += &format!("-{p}\n");
+    }
+    head += &format!("{target} {refname}\n\n");
+    let bytes = (head.len() + pack.len()) as u64;
+    let dir = workdir.join(KEPT_DIR);
+    let free = crate::disk::free(workdir);
+    if free != u64::MAX && free < bytes.saturating_add(BUNDLE_HEADROOM) {
+        return Err(format!(
+            "no room for a bundle of it ({} needed, {} free)",
+            crate::disk::human(bytes),
+            crate::disk::human(free)
+        ));
+    }
+    std::fs::create_dir_all(&dir).map_err(e)?;
+    let file = dir.join(format!("{name}.bundle"));
+    let part = dir.join(format!("{name}.bundle.part"));
+    let wrote = (|| {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&part)?;
+        f.write_all(head.as_bytes())?;
+        f.write_all(pack)?;
+        f.sync_all()?;
+        std::fs::rename(&part, &file)
+    })();
+    if let Err(x) = wrote {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("its bundle couldn't be written: {x}"));
+    }
+    Ok((format!("{KEPT_DIR}/{name}.bundle"), bytes))
+}
+
+/// A file name from free text: letters, digits, `-` and `_`, the rest as `-`.
+fn file_name(s: &str) -> String {
+    let n: String = s
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    n.trim_matches('-').to_string()
 }
 
 /// Every git repository in an agent's folder: the folder itself or directories up to three deep
@@ -110,6 +188,37 @@ pub fn find_repos(workdir: &Path) -> Vec<PathBuf> {
         }
     }
     walk(workdir, 3, &mut out);
+    // Linked worktrees are found from the repository they share: an agent makes them beside its
+    // clone or inside it (where the walk doesn't look). Each names its own folder in
+    // `.git/worktrees/<name>/gitdir`; those outside the agent's folder are left alone.
+    let root = workdir
+        .canonicalize()
+        .unwrap_or_else(|_| workdir.to_path_buf());
+    let mut linked = Vec::new();
+    for r in &out {
+        let Ok(rd) = std::fs::read_dir(r.join(".git").join("worktrees")) else {
+            continue;
+        };
+        for w in rd.flatten() {
+            let Ok(text) = std::fs::read_to_string(w.path().join("gitdir")) else {
+                continue;
+            };
+            let Some(dir) = Path::new(text.trim()).parent() else {
+                continue;
+            };
+            if let Ok(dir) = dir.canonicalize()
+                && dir.starts_with(&root)
+                && std::fs::symlink_metadata(dir.join(".git")).is_ok_and(|m| m.is_file())
+            {
+                let dir = workdir.join(dir.strip_prefix(&root).unwrap_or(&dir));
+                if !out.contains(&dir) && !linked.contains(&dir) {
+                    linked.push(dir);
+                }
+            }
+        }
+    }
+    out.extend(linked);
+    out.sort();
     out
 }
 
@@ -129,6 +238,8 @@ pub fn keep(workdir: &Path, repo_dir: &Path, ctx: &Ctx, http: &ureq::Agent) -> K
         ref_name: None,
         sha: None,
         notes: Vec::new(),
+        bundle: None,
+        bundle_bytes: None,
     };
     match keep_inner(workdir, repo_dir, ctx, http, &mut k) {
         Ok(()) => {}
@@ -142,34 +253,76 @@ pub fn keep(workdir: &Path, repo_dir: &Path, ctx: &Ctx, http: &ureq::Agent) -> K
     k
 }
 
-/// Refuse object stores that reach outside the agent's folder.
+/// Where a `.git` file points (`gitdir: <path>`, as a linked worktree's or a submodule's does),
+/// resolved against the folder it's in.
+fn gitdir_of(dot_git: &Path) -> Res<PathBuf> {
+    let text = std::fs::read_to_string(dot_git).map_err(e)?;
+    let to = text
+        .strip_prefix("gitdir:")
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .ok_or(".git is a file that doesn't say `gitdir:`; not read")?;
+    let to = Path::new(to);
+    Ok(if to.is_absolute() {
+        to.to_path_buf()
+    } else {
+        dot_git.parent().unwrap_or(Path::new(".")).join(to)
+    })
+}
+
+/// Whether the folder is a linked worktree (or a submodule): its `.git` a file pointing elsewhere.
+fn linked(repo_dir: &Path) -> bool {
+    std::fs::symlink_metadata(repo_dir.join(".git")).is_ok_and(|m| m.is_file())
+}
+
+/// Refuse object stores that reach outside the agent's folder. A linked worktree's `.git` is a file
+/// naming its git folder, whose `commondir` names the repository it shares objects and refs with:
+/// all of them must be in the agent's folder too.
 fn contained(workdir: &Path, repo_dir: &Path) -> Res<PathBuf> {
     let root = workdir.canonicalize().map_err(e)?;
-    let git = repo_dir.join(".git");
-    let md = std::fs::symlink_metadata(&git).map_err(e)?;
-    if !md.is_dir() {
-        return Err(
-            ".git is a file or symlink (a linked worktree or a pointer elsewhere); not read".into(),
-        );
-    }
-    for f in [
-        "commondir",
-        "objects/info/alternates",
-        "objects/info/http-alternates",
-    ] {
-        if std::fs::symlink_metadata(git.join(f)).is_ok() {
+    let dot_git = repo_dir.join(".git");
+    let md = std::fs::symlink_metadata(&dot_git).map_err(e)?;
+    let inside = |p: &Path, what: &str| -> Res<PathBuf> {
+        let c = p.canonicalize().map_err(e)?;
+        if c.starts_with(&root) {
+            Ok(c)
+        } else {
+            Err(format!(
+                "{what} resolves outside the agent's folder; not read"
+            ))
+        }
+    };
+    let (git, common) = if md.is_dir() {
+        if std::fs::symlink_metadata(dot_git.join("commondir")).is_ok() {
+            return Err(
+                ".git/commondir exists: its objects could come from outside the agent's folder; not read"
+                    .into(),
+            );
+        }
+        (dot_git.clone(), dot_git.clone())
+    } else if md.is_file() {
+        let git = inside(&gitdir_of(&dot_git)?, "the git folder its .git names")?;
+        let common = match std::fs::read_to_string(git.join("commondir")) {
+            Ok(c) => inside(&git.join(c.trim()), "its commondir")?,
+            Err(_) => git.clone(),
+        };
+        (git, common)
+    } else {
+        return Err(".git is a symlink; not read".into());
+    };
+    for f in ["objects/info/alternates", "objects/info/http-alternates"] {
+        if std::fs::symlink_metadata(common.join(f)).is_ok() {
             return Err(format!(
                 ".git/{f} exists: its objects could come from outside the agent's folder; not read"
             ));
         }
     }
-    for d in ["objects", "refs", "."] {
-        let p = git.join(d).canonicalize().map_err(e)?;
-        if !p.starts_with(&root) {
-            return Err(format!(
-                ".git/{d} resolves outside the agent's folder; not read"
-            ));
-        }
+    for (p, d) in [
+        (common.join("objects"), "objects"),
+        (common.join("refs"), "refs"),
+        (git.clone(), "."),
+    ] {
+        inside(&p, &format!(".git/{d}"))?;
     }
     Ok(git)
 }
@@ -302,6 +455,8 @@ fn keep_inner(
     let mut objects: Vec<Obj> = Vec::new();
     let mut queued: HashSet<ObjectId> = HashSet::new();
 
+    // And the commits githost has that what's sent builds on: a bundle's prerequisites.
+    let mut prereqs: Vec<ObjectId> = Vec::new();
     let new_commits = commits_between(&repo, unpushed.iter().map(|(_, t)| *t), &hidden, k);
     for c in &new_commits {
         for p in parents(&repo, c) {
@@ -309,6 +464,9 @@ fn keep_inner(
                 && let Some(t) = tree_of(&repo, &p)
             {
                 mark_known(&repo, t, &mut known);
+                if !prereqs.contains(&p) {
+                    prereqs.push(p);
+                }
             }
         }
     }
@@ -317,6 +475,9 @@ fn keep_inner(
         && let Some(t) = tree_of(&repo, &h)
     {
         mark_known(&repo, t, &mut known);
+        if !prereqs.contains(&h) {
+            prereqs.push(h);
+        }
     }
     for c in &new_commits {
         add_object(&repo, *c, &known, &mut queued, &mut objects)?;
@@ -406,11 +567,58 @@ fn keep_inner(
         id
     };
 
-    let refname = format!("refs/heads/{}", ctx.branch);
-    let p = pack(&objects)?;
-    push(http, &url, ctx, &refname, target, &p)?;
+    // A linked worktree shares its repository's remote, and so would its ended branch: it gets
+    // one of its own, named for its folder.
+    let branch = if linked(repo_dir) {
+        let name: String = repo_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        format!("{}-{}", ctx.branch, name.trim_matches('-'))
+    } else {
+        ctx.branch.to_string()
+    };
+    let refname = format!("refs/heads/{branch}");
+    let (p, _) = pack(&objects)?;
+    // Refused (too big for githost, a write fault, githost away): the same commits go into a
+    // bundle in the folder, which is saved with it, so they're in one file someone can fetch from.
+    if let Err(why) = push(http, &url, ctx, &refname, target, &p) {
+        let name = file_name(&format!(
+            "{}-{}",
+            branch.rsplit('/').next().unwrap_or(&branch),
+            k.repo
+        ));
+        k.ref_name = Some(branch);
+        k.sha = Some(target.to_string());
+        return Err(
+            match write_bundle(workdir, &name, &prereqs, target, &refname, &p) {
+                Ok((path, bytes)) => {
+                    k.notes.push(format!(
+                        "kept instead in {path} ({}): `git fetch {path} {refname}` in this clone takes it back",
+                        crate::disk::human(bytes)
+                    ));
+                    k.bundle = Some(path);
+                    k.bundle_bytes = Some(bytes);
+                    why
+                }
+                Err(b) => format!(
+                    "{why}; not kept: {b}. The work is still in {} in the agent's folder, as its memory last saved it",
+                    k.repo
+                ),
+            },
+        );
+    }
     k.result = "kept";
-    k.ref_name = Some(ctx.branch.to_string());
+    k.ref_name = Some(branch);
     k.sha = Some(target.to_string());
     Ok(())
 }

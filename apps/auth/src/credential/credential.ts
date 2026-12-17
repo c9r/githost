@@ -27,20 +27,29 @@ import type * as Routes from "../routes.ts";
  * p: a personal access token; s: a web session (`gho_`, GitHub's OAuth user-token prefix); u, r and
  * c: the connector's access token, refresh token and authorization code; a: an agent's session
  * token, minted for its runner; n: a runner's credential, whose tail is its owner's id (a Runner
- * row's hash, src/runner/). Only p and s are Token rows.
+ * row's hash, src/runner/); w: an agent's session in its browser, the page cookie (`ghw_`); b: the
+ * one-time code a session's token gets to sign a browser in with (`ghb_`, only /signin/session takes
+ * it). Only p and s are Token rows; a, w and b are kept beside their session (credential/0002, 0009).
  */
-type TokenKind = "p" | "s" | "u" | "r" | "c" | "a" | "n";
+type TokenKind = "p" | "s" | "u" | "r" | "c" | "a" | "n" | "w" | "b";
 
 /** The kinds kept in the Token table. */
 type StoredTokenKind = "p" | "s";
 
 /**
  * The kinds POST /verify takes as its bearer: personal tokens, web sessions, the connector's access
- * tokens (mcp's OAuth clients), and agents' session tokens (an agent working on its runner).
+ * tokens (mcp's OAuth clients), agents' session tokens (an agent working on its runner), and an
+ * agent's browser session (only for web's pages: verify refuses it to any other caller).
  */
-type VerifiedTokenKind = "p" | "s" | "u" | "a";
+type VerifiedTokenKind = "p" | "s" | "u" | "a" | "w";
 
-const VERIFIED_KINDS: ReadonlySet<TokenKind> = new Set(["p", "s", "u", "a"]);
+const VERIFIED_KINDS: ReadonlySet<TokenKind> = new Set([
+  "p",
+  "s",
+  "u",
+  "a",
+  "w",
+]);
 
 /** The format version this release mints. */
 const TOKEN_VERSION = 1;
@@ -54,6 +63,8 @@ const PREFIX_OF_KIND: Readonly<Record<TokenKind, string>> = {
   c: "ghc_",
   a: "gha_",
   n: "ghn_",
+  w: "ghw_",
+  b: "ghb_",
 };
 const KIND_OF_LETTER: Readonly<Record<string, TokenKind>> = {
   p: "p",
@@ -63,11 +74,13 @@ const KIND_OF_LETTER: Readonly<Record<string, TokenKind>> = {
   c: "c",
   a: "a",
   n: "n",
+  w: "w",
+  b: "b",
 };
 const TOKEN_FORMAT =
-  /^gh([pourcan])_([A-Za-z0-9_-]{43})\.([1-9][0-9]{0,5})\.([1-9][0-9]{0,15})$/;
+  /^gh([pourcanwb])_([A-Za-z0-9_-]{43})\.([1-9][0-9]{0,5})\.([1-9][0-9]{0,15})$/;
 /** The format before phase 2: the secret, then a login (an owned agent's included). */
-const LOGIN_TAILED_FORMAT = /^gh[pourcan]_[A-Za-z0-9_-]{43}.+$/;
+const LOGIN_TAILED_FORMAT = /^gh[pourcanwb]_[A-Za-z0-9_-]{43}.+$/;
 
 /** What a token names, read from its text alone. */
 interface ParsedToken {
@@ -191,6 +204,7 @@ function decodeMadeWith(text: string | null): MadeWith | null {
     case "signed-in":
     case "token":
     case "session":
+    case "browser":
     case "connector":
       return text;
     default:
@@ -325,8 +339,25 @@ function isTokenLive(token: TokenVal, now: number): boolean {
 /** Most a token may live: a year. People's default: 90 days. */
 const MAX_TOKEN_MS = 366 * 24 * 3600 * 1000;
 const DEFAULT_TOKEN_MS = 90 * 24 * 3600 * 1000;
-/** A web session. */
-const SESSION_MS = 7 * 24 * 3600 * 1000;
+/**
+ * A web session a person opened by signing in ends after this long unused: each use slides its end
+ * forward (SLIDE_MS), so someone who keeps using githost stays signed in, as on GitHub. Sign-out and
+ * every revocation still delete the row at once. A session a token opened ends with that token, and
+ * never later than this after it opened.
+ */
+const SESSION_MS = 30 * 24 * 3600 * 1000;
+/**
+ * However it's used, a sliding session ends this long after its sign-in: a stolen cookie in daily
+ * use still dies, and a person signs in afresh once a quarter.
+ */
+const SESSION_MAX_MS = 90 * 24 * 3600 * 1000;
+/** A sliding session's end is written forward at most this often (once a day of use). */
+const SLIDE_MS = 24 * 3600 * 1000;
+/**
+ * A sliding session's cookie lasts as long as the session can: its hard end. The row is what ends the
+ * session sooner; a cookie that outlives it is refused and dropped on its next use.
+ */
+const SESSION_COOKIE_S = SESSION_MAX_MS / 1000;
 /** last_used_at is written at most this often per token. */
 const TOUCH_MS = 60 * 1000;
 
@@ -343,6 +374,12 @@ interface CredentialVerifyBody {
   readonly aud: readonly Routes.Issuer[];
   readonly rid: string;
   readonly meter: Rate.Meter | null;
+  /**
+   * True from web's page identity alone (the session cookie of a page or a form): the only verify an
+   * agent's browser session (`ghw_`) passes. Absent everywhere else: git, the API, MCP and a
+   * download's Authorization never take it.
+   */
+  readonly page?: true | undefined;
 }
 
 /**
@@ -410,6 +447,8 @@ interface CredentialVerified {
 interface CredentialSessionOpened {
   readonly session: string;
   readonly expiresAt: number;
+  /** A person's own sign-in: its end slides forward with use, so its cookie is kept long. */
+  readonly slides: boolean;
   readonly account: Account.PublicView;
 }
 
@@ -580,6 +619,43 @@ type CredentialSessionTokenVal = {
   readonly expiresAt: number;
 };
 
+/**
+ * An agent's browser session or sign-in code as kept (credential/0009): its hash and the session it
+ * stands for. A code's `next` is the page its sign-in goes on to; a browser session's is null.
+ */
+type CredentialBrowserVal = {
+  readonly accountId: number;
+  readonly hash: string;
+  readonly session: string;
+  readonly next: string | null;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+};
+
+/** POST /browser/code's body: the caller's own session, and where its browser goes once signed in. */
+interface CredentialBrowserCodeBody {
+  readonly session: string;
+  readonly next: string;
+}
+
+/** A browser sign-in code minted (once, to the session that asked) and when it stops. */
+interface CredentialBrowserCode {
+  readonly code: string;
+  readonly expiresAt: number;
+}
+
+/** POST /browser/sessions's body: the one-time code, at its account. */
+interface CredentialBrowserSignInBody {
+  readonly code: string;
+}
+
+/** A browser signed in: the cookie's token, when it ends, and the page to go on to. */
+interface CredentialBrowserOpened {
+  readonly token: string;
+  readonly expiresAt: number;
+  readonly next: string;
+}
+
 /** A session token minted: its text, shown once to the runner, and when it stops. */
 interface CredentialSessionTokenMinted {
   readonly token: string;
@@ -587,6 +663,11 @@ interface CredentialSessionTokenMinted {
 }
 
 export type {
+  CredentialBrowserVal as BrowserVal,
+  CredentialBrowserCodeBody as BrowserCodeBody,
+  CredentialBrowserCode as BrowserCode,
+  CredentialBrowserSignInBody as BrowserSignInBody,
+  CredentialBrowserOpened as BrowserOpened,
   CredentialSessionTokenVal as SessionTokenVal,
   CredentialSessionTokenMinted as SessionTokenMinted,
   TokenView as View,
@@ -647,5 +728,8 @@ export {
   MAX_TOKEN_MS,
   DEFAULT_TOKEN_MS,
   SESSION_MS,
+  SLIDE_MS,
+  SESSION_MAX_MS,
+  SESSION_COOKIE_S,
   TOUCH_MS,
 };

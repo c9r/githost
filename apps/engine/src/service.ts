@@ -4,7 +4,7 @@
 // (streamPacks) and internal.ts (delete, list), minus the side-band framing, which git does now.
 // An engine-built fetch pack never passes here: the engine streams it as it writes it.
 //
-// Calls, each fixed: concat ≤ MAX_CONCAT R2 gets; delete 1; list 1; put 1.
+// Calls, each fixed: concat ≤ MAX_CONCAT R2 gets; delete 1; list 1; put ≤ 2 (the pack, and its index when it has one).
 
 import type { R2Bucket } from "@cloudflare/workers-types";
 import type { IssuerKeys } from "@githost/lib/claims";
@@ -23,6 +23,7 @@ import {
   validRootsKey,
 } from "./packstore.ts";
 import { MAX_CONCAT } from "./routes.ts";
+import { splitAt } from "./split-stream.ts";
 
 /** Most packs a streamed clone concatenates (the route table's, src/routes.ts). */
 export { MAX_CONCAT, concatenated };
@@ -33,6 +34,12 @@ export const MAX_DELETE = 1000;
 const R2_DELETE = 1000;
 /** Most bytes one put stores: a server-side commit's pack (git's own push cap). */
 export const MAX_PUT = 100 * 1024 * 1024;
+/**
+ * The bounds of a put pack's index: a version 2 index of no objects (8 header bytes, the 1,024 of
+ * its fan-out and two checksums) up to one of ~37k, far past a commit of MAX_EDITS files.
+ */
+export const MIN_INDEX = 1072;
+export const MAX_INDEX = 1024 * 1024;
 /** Objects a page of the orphan sweep lists. */
 const LIST_PAGE = 1000;
 
@@ -189,8 +196,10 @@ async function deleteKeys(
   const prefix = writePrefix(v);
   if (!isStrings(keys) || keys.length > MAX_DELETE)
     throw bad(`A delete takes at most ${String(MAX_DELETE)} keys`);
+  // A segment's and a flight part's R2 key is its own: under the area, then the repository.
   const segment = (k: string): boolean =>
-    k.startsWith(`search/${prefix}/`) && SEGMENT_KEY.test(k);
+    (k.startsWith(`search/${prefix}/`) && SEGMENT_KEY.test(k)) ||
+    (k.startsWith(`flights/${prefix}/`) && FLIGHT_PART_KEY.test(k));
   for (const k of keys)
     if (
       !segment(k) &&
@@ -201,7 +210,9 @@ async function deleteKeys(
           validReachKey(k)
         ))
     )
-      throw outside(`${k} isn't one of this repository's packs or segments`);
+      throw outside(
+        `${k} isn't one of this repository's packs, segments or flight parts`,
+      );
   // A segment's R2 key is its own (egress.ts); a pack's sits under packs/ (packKey).
   const stored = keys.flatMap((k) => {
     if (segment(k)) return [k];
@@ -216,12 +227,17 @@ async function deleteKeys(
 /** A code search segment's key, which is its R2 key (search.rs key_name; egress.ts). */
 const SEGMENT_KEY = /^search\/[^/]+\/[A-Za-z0-9-]+\.seg$/;
 
+/** A flight's part, which is its R2 key: `flights/<repo>/<flight>/<part>` (clone-via-r2.md). */
+const FLIGHT_PART_KEY = /^flights\/[^/]+\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/;
+
 /** A stored pack's key: `<repo>/<name>.pack`, one segment under the prefix. */
 const PACK_KEY = /^[^/]+\/[A-Za-z0-9._-]+\.pack$/;
 
 /**
  * POST /packs/put: the framed head (PutRequest) verified, then the pack's bytes streamed to R2 at
  * its key, which must sit under the push grant's write prefix (its own repository) and not exist.
+ * With `index`, its index comes first in the body and is stored beside the pack once the pack is:
+ * so no reader indexes it (engine-reads.md I1), and none sees an index without its pack.
  */
 export async function putRoute(
   body: ReadableStream<Uint8Array>,
@@ -231,9 +247,21 @@ export async function putRoute(
   const v = await verifyGranted(head, ctx.keys, PURPOSES.put ?? []);
   const key: unknown = Reflect.get(Object(head), "key");
   const bytes: unknown = Reflect.get(Object(head), "bytes");
+  const index: unknown = Reflect.get(Object(head), "index");
   const roots = typeof key === "string" && validRootsKey(key);
   if (typeof key !== "string" || !(roots || PACK_KEY.test(key)))
     throw bad("Not a pack's key, or a job's roots");
+  if (
+    index !== undefined &&
+    (roots ||
+      typeof index !== "number" ||
+      !Number.isSafeInteger(index) ||
+      index < MIN_INDEX ||
+      index > MAX_INDEX)
+  )
+    throw bad(
+      `A pack's index is ${String(MIN_INDEX)} to ${String(MAX_INDEX)} bytes, and only a pack has one`,
+    );
   if (
     typeof bytes !== "number" ||
     !Number.isSafeInteger(bytes) ||
@@ -250,6 +278,30 @@ export async function putRoute(
     throw outside(`A ${v.claim.purpose} grant doesn't store ${key}`);
   if (v.claim.write === null || prefixOf(key) !== v.claim.write)
     throw outside(`${key} isn't under the grant's write prefix`);
+  const split =
+    typeof index === "number"
+      ? await splitAt(rest, index).catch(() => {
+          throw bad("The body ended inside the pack's index");
+        })
+      : undefined;
+  if (split !== undefined && !(await wholeIndex(split.first)))
+    throw bad("Not a version 2 pack index, or not whole");
+  // The pack's last 20 bytes, its checksum, kept as it streams: the index must name it.
+  let trailer = new Uint8Array(0);
+  const source =
+    split === undefined
+      ? rest
+      : split.rest.pipeThrough(
+          new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, c) {
+              const joined = new Uint8Array(trailer.length + chunk.length);
+              joined.set(trailer, 0);
+              joined.set(chunk, trailer.length);
+              trailer = joined.slice(Math.max(0, joined.length - 20));
+              c.enqueue(chunk);
+            },
+          }),
+        );
   const sized = new FixedLengthStream(bytes);
   // Together: a body of the wrong length fails the pipe and the put at once, and neither failure
   // is left unhandled.
@@ -257,7 +309,7 @@ export async function putRoute(
     ctx.packs.put(packKey(key), sized.readable, {
       onlyIf: new Headers({ "If-None-Match": "*" }),
     }),
-    rest.pipeTo(sized.writable),
+    source.pipeTo(sized.writable),
   ]);
   if (stored === null)
     throw new HttpError({
@@ -265,7 +317,33 @@ export async function putRoute(
       type: "exists",
       message: `${key} is already stored`,
     });
+  const at = indexKey(key);
+  if (split !== undefined && at !== undefined) {
+    // Another pack's index would fail every read of this one (main.rs fetch_stored checks the
+    // pair): refused, and the pack, stored, is the caller's to collect as a failed try's.
+    const named = split.first.subarray(
+      split.first.length - 40,
+      split.first.length - 20,
+    );
+    if (!sameBytes(named, trailer))
+      throw bad("The index names another pack's checksum");
+    await ctx.packs.put(packKey(at), split.first);
+  }
   return Response.json({ key, bytes: stored.size });
+}
+
+/** Whether `idx` is a version 2 pack index whose own trailing SHA-1 is of the bytes before it. */
+async function wholeIndex(idx: Uint8Array): Promise<boolean> {
+  const view = new DataView(idx.buffer, idx.byteOffset, idx.byteLength);
+  if (view.getUint32(0) !== 0xff744f63 || view.getUint32(4) !== 2) return false;
+  const own = new Uint8Array(
+    await crypto.subtle.digest("SHA-1", idx.subarray(0, idx.length - 20)),
+  );
+  return sameBytes(own, idx.subarray(idx.length - 20));
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 /** POST /logs/put: the framed head read, then the log stored (logs.ts storeLog). */
@@ -281,8 +359,9 @@ export async function logPutRoute(
 const STORED = "packs/";
 
 /**
- * POST /packs/list: one page of the repository's stored packs, or of its code search segments
- * (`area: "search"`, keys whole), for the orphan sweep and the purge. A pack's index is listed as its
+ * POST /packs/list: one page of the repository's stored packs, of its code search segments
+ * (`area: "search"`, keys whole), or of its flights' parts (`area: "flights"`, keys whole), for the
+ * orphan sweep and the purge. A pack's index is listed as its
  * pack: left out when the page has the pack, else under the pack's key, so one left without its pack
  * is collected as an orphan pack is.
  */
@@ -295,10 +374,11 @@ async function list(
   const prefix = writePrefix(v);
   if (cursor !== null && typeof cursor !== "string")
     throw bad("cursor isn't a string or null");
-  if (area !== undefined && area !== "search")
-    throw bad('area is "search" or absent');
-  const strip = area === "search" ? "" : STORED;
-  const root = area === "search" ? `search/${prefix}/` : `${STORED}${prefix}/`;
+  if (area !== undefined && area !== "search" && area !== "flights")
+    throw bad('area is "search", "flights" or absent');
+  const strip = area === undefined ? STORED : "";
+  const root =
+    area === undefined ? `${STORED}${prefix}/` : `${area}/${prefix}/`;
   const page = await packs.list({
     prefix: root,
     limit: LIST_PAGE,

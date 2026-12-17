@@ -151,7 +151,7 @@ const timeline: Tool = {
   name: "timeline",
   title: "What your agents said and did",
   description:
-    "What the agents below you said they were on (statuses), were told and told others (messages, whole), pushed, and what was done to them (acts: made, its grant or goal set, stopped, funded, moved to another creator, each with `what`, `by`, `why`, `before` and `after`), one list newest first: those you made and those below them, to `depth` (a person: all of yours, from the top; `org`: an organization's, if you're one of its owners; a member who isn't sees its agents in `agents` but none of their events here). Read it to follow your agents' work, or to see why one did what it did. `agent` reads one agent's alone; `under` starts below another agent below you. `kinds` narrows it. `next` continues, as `before`. A tree of more than 100 agents is read 100 at a time, in `agents`' order: `more_agents` is the next 100's `agents_after`. Pushes to repositories you can't read are left out.",
+    "What the agents below you said they were on (statuses), were told and told others (messages, whole), pushed, and what was done to them (acts: made, its grant or goal set, stopped, funded, moved to another creator, each with `what`, `by`, `why`, `before` and `after`), one list newest first: those you made and those below them, to `depth` (a person: all of yours, from the top; `org`: an organization's, if you're one of its owners; a member who isn't sees its agents in `agents` but none of their events here). Read it to follow your agents' work, or to see why one did what it did. `agent` reads one agent's alone; `under` starts below another agent below you. `kinds` narrows it; `told` set to `steering` keeps only the messages that steer an agent (from a person or its chain), each with when it heard it (`read_at`, `read_in`), and with `agent` says how many it hasn't heard yet. `next` continues, as `before`. A tree of more than 100 agents is read 100 at a time, in `agents`' order: `more_agents` is the next 100's `agents_after`. Pushes to repositories you can't read are left out.",
   inputSchema: object(
     {
       org: ORG,
@@ -174,6 +174,11 @@ const timeline: Tool = {
         type: "array",
         items: { enum: [...KINDS] },
         description: "Only these: message, status, push, act. Default: all.",
+      },
+      told: {
+        enum: ["steering"],
+        description:
+          "Only the messages that steer the agent: received from a person or an agent above it in its chain.",
       },
       before: {
         type: "string",
@@ -204,6 +209,9 @@ const timeline: Tool = {
     if (typeof kinds === "string") return badArguments(kinds);
     const limit = int(a, "limit", 1, 100);
     if (typeof limit === "string") return badArguments(limit);
+    const told = str(a, "told");
+    if (told !== undefined && told !== "steering")
+      return badArguments('told is "steering", or not given');
     const whose = await whoseOf(ctx, a);
     if (isRefusal(whose)) return whose;
     if (whose.ids.length === 0)
@@ -222,6 +230,7 @@ const timeline: Tool = {
             : { agentIds: whose.ids }),
           with: null,
           kinds,
+          steering: told === "steering",
           before: str(a, "before") ?? null,
           limit: limit ?? PAGE,
         },
@@ -275,6 +284,13 @@ const timeline: Tool = {
               },
               to: { login: loginOf(named, e.toId), type: typeOf(e.toKind) },
               text: e.text,
+              ...(e.direction === "received"
+                ? {
+                    steering: e.steering,
+                    read_at: e.heard === null ? null : iso(e.heard.at),
+                    read_in: e.heard?.session ?? null,
+                  }
+                : {}),
             },
           ];
         case "status": {
@@ -331,6 +347,7 @@ const timeline: Tool = {
       events,
       next: page.next,
       ...(whose.moreAgents === null ? {} : { more_agents: whose.moreAgents }),
+      ...(page.unheard === null ? {} : { unread_steering: page.unheard }),
       pushes_since: iso(page.retainedSince),
     });
   },

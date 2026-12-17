@@ -85,7 +85,9 @@ function world(base: Repo.ContextAccess): World {
     [STRANGER, "commit"],
   ]);
   const reached = new Set<string>();
-  const w = { during: () => {} };
+  const w: Pick<World, "during" | "scan"> = {
+    during: () => {},
+  };
   const made = {
     blob: { oid: BLOB, names: [] },
     tree: { oid: TREE, names: [BLOB] },
