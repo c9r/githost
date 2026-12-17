@@ -19,7 +19,11 @@ import type * as Credential from "@githost/auth/credential";
 import * as CredentialClient from "@githost/auth/credential-client";
 import type * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
-import { accountByLogin, type DirectoryAgent } from "@githost/directory/read";
+import {
+  accountByLogin,
+  isAgentId,
+  type DirectoryAgent,
+} from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as ReadsClient from "@githost/repo/reads";
 import * as Tenant from "@githost/repo/tenant";
@@ -1261,11 +1265,23 @@ export async function agentAct(
   const none: Acted = { resumed: false, session: null };
   switch (act.kind) {
     case "fund": {
+      // The same act as MCP's fund, for whoever may fund: an agent viewer (its maker, say) hands a
+      // part of its own budget on, anyone else funds it directly (BudgetClient.fundBy).
+      const by = s.viewerId;
+      if (by === null)
+        throw new HttpError({
+          status: 401,
+          type: "unauthorized",
+          message: "Sign in to fund an agent",
+        });
       const r = await onAccount(s, "auth fund budget", (a) =>
-        BudgetClient.fundBudget(a, ref, {
+        BudgetClient.fundBy(
+          a,
+          { kind: isAgentId(by) ? "agent" : "user", id: by },
+          ref,
           // auth keeps micro-dollars.
-          amount: Math.round(act.dollars * 1_000_000),
-        }),
+          Math.round(act.dollars * 1_000_000),
+        ),
       );
       return { resumed: r.resumed, session: null };
     }
