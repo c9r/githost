@@ -445,7 +445,8 @@ function idsParam(url: URL, name: string): number[] | null {
 
 /**
  * GET /views/:n/grid's query: `filter`, `sortBy` (`12:asc,13:desc`), `groupBy` and
- * `verticalGroupBy` override the saved view (empty: none); `perCell`; `after` pages the groups, or
+ * `verticalGroupBy` override the saved view (empty: none); `slice` picks a slice value; `perCell`;
+ * `after` pages the groups, or
  * `group`, `column` and `after` together page one cell.
  */
 function parseGridQuery(url: URL): Projects.GridQuery {
@@ -482,12 +483,41 @@ function parseGridQuery(url: URL): Projects.GridQuery {
     groupBy: idsParam(url, "groupBy"),
     verticalGroupBy: idsParam(url, "verticalGroupBy"),
     perCell,
+    slice: p.get("slice"),
     page:
       group !== null && column !== null
         ? after === null
           ? contract("a cell's page needs after")
           : { cell: { group, column, after } }
         : { groups: { after } },
+  };
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * GET /views/:n/roadmap's query: the grid's (parseGridQuery; a group's next page is `group`,
+ * `column=all` and `after`), with `startField` and `targetField` overrides and `from`/`to`
+ * (YYYY-MM-DD, together) for the milestones' window.
+ */
+function parseRoadmapQuery(url: URL): Projects.RoadmapQuery {
+  const p = url.searchParams;
+  const field = (name: string): number | null => {
+    const v = p.get(name);
+    return v === null ? null : id(Number(v), name);
+  };
+  const from = p.get("from");
+  const to = p.get("to");
+  if ((from === null) !== (to === null))
+    return contract("from and to give the window together");
+  if (from !== null && to !== null && (!DAY_RE.test(from) || !DAY_RE.test(to)))
+    return contract("from and to are YYYY-MM-DD");
+  return {
+    ...parseGridQuery(url),
+    verticalGroupBy: null,
+    startField: field("startField"),
+    targetField: field("targetField"),
+    window: from !== null && to !== null ? { from, to } : null,
   };
 }
 
@@ -502,6 +532,7 @@ function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
 
 export {
   parseGridQuery,
+  parseRoadmapQuery,
   parseViewItemsQuery,
   parseViewCreate,
   parseViewPatch,

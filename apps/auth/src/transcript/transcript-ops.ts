@@ -25,6 +25,7 @@
 // .githost/config), read once as the session starts (session-ops.ts keptDays) and kept with it
 // (begin): a later change is for later sessions, and deletes nothing already kept. Off (0 days),
 // every append is refused as closed, whatever the runner sends.
+import type { R2UploadedPart } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -597,8 +598,310 @@ async function mergeParts(context: Account.Context): Promise<void> {
   });
 }
 
+// ---- The whole transcript (program#390)
+
+/** Queue the one transcript/whole message, unless its mark says it's queued. */
+function scheduleWhole(context: Account.Context): void {
+  if (
+    TranscriptSql.markWhole(context.sql, context.entity.accountId, Date.now())
+  )
+    QueueSql.enqueue(
+      context.sql,
+      { type: "transcript/whole" },
+      { priority: Queue.PRIORITY_BACKGROUND },
+    );
+}
+
+/**
+ * GET /transcripts/:session/whole: where the session's whole transcript stands. Ready when its
+ * assembly reached where the transcript ends now, or, for a session still writing, within
+ * WHOLE_FRESH_MS of being assembled (so a reader of a live one isn't chased by its appends). A
+ * stale or failed one is assembled again, from where the transcript is kept to its end now; one
+ * being assembled says how far it is. No subrequest past the reader's check.
+ */
+async function askWhole(
+  access: Account.ContextAccess,
+  session: string,
+  now: number,
+  /** A download link's key (linkWhole), the authority in place of the caller's. */
+  key?: string,
+): Promise<Transcript.WholeState> {
+  const { context } = access;
+  const ref = { accountId: context.entity.accountId, session };
+  if (key === undefined) await requireReader(access);
+  else {
+    const w = TranscriptSql.selectWhole(context.sql, ref);
+    if (
+      w === undefined ||
+      w.linkHash === null ||
+      w.linkUntil === null ||
+      w.linkUntil <= now ||
+      w.linkHash !== (await sha256(key))
+    )
+      throw noSession();
+  }
+  if (
+    SessionSql.select(context.sql, {
+      accountId: ref.accountId,
+      id: session,
+    }) === undefined
+  )
+    throw noSession();
+  return context.storage.transactionSync((): Transcript.WholeState => {
+    const t = transcriptOf(context, session);
+    const final = t.finalAt !== null;
+    if (t.bytes === t.keptFrom)
+      return {
+        ready: true,
+        objectKey: null,
+        from: t.keptFrom,
+        to: t.bytes,
+        final,
+      };
+    const w = TranscriptSql.selectWhole(context.sql, ref);
+    if (w !== undefined && w.failed === null && w.keptFrom === t.keptFrom) {
+      if (
+        w.readyAt !== null &&
+        (w.upTo === t.bytes ||
+          (!final && now - w.readyAt < Transcript.WHOLE_FRESH_MS))
+      )
+        return {
+          ready: true,
+          objectKey: w.objectKey,
+          from: w.keptFrom,
+          to: w.upTo,
+          final: final && w.upTo === t.bytes,
+        };
+      if (w.readyAt === null)
+        return {
+          ready: false,
+          done: w.done,
+          of: w.upTo - w.keptFrom,
+          failed: null,
+        };
+    }
+    TranscriptSql.startWhole(
+      context.sql,
+      {
+        ...ref,
+        keptFrom: t.keptFrom,
+        upTo: t.bytes,
+        objectKey: Transcript.wholeKey(ref, crypto.randomUUID()),
+        askedAt: now,
+      },
+      now + Transcript.GONE_GRACE_MS,
+    );
+    scheduleAfterChange(context);
+    scheduleWhole(context);
+    return {
+      ready: false,
+      done: 0,
+      of: t.bytes - t.keptFrom,
+      failed: w?.failed ?? null,
+    };
+  });
+}
+
+/** The hex SHA-256 of `text`. */
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * POST /transcripts/:session/whole/link: a key that opens the session's whole transcript for
+ * WHOLE_LINK_MS to whoever holds it (GET …/whole?key=, through api), for a reader that will save it
+ * to a file without passing its own token on (MCP's transcript, program#390). Its assembly is asked
+ * for too. A transcript with no bytes has nothing to link: 404.
+ */
+async function linkWhole(
+  access: Account.ContextAccess,
+  session: string,
+  now: number,
+): Promise<{
+  readonly key: string;
+  readonly until: number;
+  readonly state: Transcript.WholeState;
+}> {
+  const state = await askWhole(access, session, now);
+  const ref = { accountId: access.context.entity.accountId, session };
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const key = btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  const until = now + Transcript.WHOLE_LINK_MS;
+  const hash = await sha256(key);
+  if (!TranscriptSql.linkWhole(access.context.sql, ref, hash, until))
+    throw noSession();
+  return { key, until, state };
+}
+
+/**
+ * The bytes `from` to `to` of a transcript, from the parts holding them (one ranged R2 get each,
+ * WHOLE_GETS at most), or why not: more parts than that (the run waits for its merge), or a part
+ * gone from R2 or short.
+ */
+async function readWindow(
+  context: Account.Context,
+  ref: Transcript.Ref,
+  from: number,
+  to: number,
+): Promise<
+  | { readonly bytes: Uint8Array }
+  | { readonly wait: true }
+  | { readonly missing: string }
+> {
+  const parts = TranscriptSql.selectPartsIn(
+    context.sql,
+    ref,
+    from,
+    to,
+    Transcript.WHOLE_GETS + 1,
+  );
+  if (parts.length > Transcript.WHOLE_GETS) return { wait: true };
+  const bodies = await Promise.all(
+    parts.map(async (p) => {
+      const at = Math.max(from, p.start);
+      const end = Math.min(to, p.start + p.length);
+      const object = await context.env.transcripts.get(p.objectKey, {
+        range: { offset: at - p.start, length: end - at },
+      });
+      return {
+        at,
+        end,
+        body:
+          object === null ? null : new Uint8Array(await object.arrayBuffer()),
+      };
+    }),
+  );
+  const bytes = new Uint8Array(to - from);
+  let expect = from;
+  for (const [i, b] of bodies.entries()) {
+    const key = parts[i]?.objectKey ?? "";
+    if (
+      b.at !== expect ||
+      b.body === null ||
+      b.body.byteLength !== b.end - b.at
+    )
+      return { missing: key };
+    bytes.set(b.body, b.at - from);
+    expect = b.end;
+  }
+  if (expect !== to) return { missing: "the bytes up to " + String(to) };
+  return { bytes };
+}
+
+/**
+ * The transcript/whole message: one step of one assembly, WHOLE_COST R2 calls at most. Its mark
+ * clears first. The window after what's done is read from the parts; a whole of one window is one
+ * put, a longer one an R2 multipart upload, created at its first step, a part a step, completed at
+ * its last. A part gone from R2 fails it (asking again starts over); a window over more parts than
+ * a step reads waits for the merge. Then the next step is queued while any assembly is due.
+ */
+async function stepWholes(
+  context: Account.Context,
+  now: number,
+): Promise<void> {
+  const { sql } = context;
+  const accountId = context.entity.accountId;
+  const w = context.storage.transactionSync(() => {
+    TranscriptSql.clearWholeMark(sql, accountId);
+    return TranscriptSql.selectWholeDue(sql, accountId);
+  });
+  if (w === undefined) return;
+  const ref = { accountId, session: w.session };
+  const from = w.keptFrom + w.done;
+  const to = Math.min(w.upTo, from + Transcript.WHOLE_PART);
+  const read = await readWindow(context, ref, from, to);
+  if ("wait" in read) {
+    context.storage.transactionSync(() => {
+      scheduleMerge(context);
+      scheduleWhole(context);
+    });
+    return;
+  }
+  if ("missing" in read) {
+    console.error(
+      "transcript/whole: " +
+        read.missing +
+        " is missing from R2; " +
+        w.objectKey +
+        " fails",
+    );
+    context.storage.transactionSync(() => {
+      TranscriptSql.failWhole(sql, w, "a part of it is gone from storage");
+      if (TranscriptSql.selectWholeDue(sql, accountId) !== undefined)
+        scheduleWhole(context);
+    });
+    return;
+  }
+  const last = to === w.upTo;
+  const bucket = context.env.transcripts;
+  let uploadId = w.uploadId;
+  let etags = w.etags;
+  if (w.done === 0 && last)
+    await bucket.put(w.objectKey, read.bytes, {
+      httpMetadata: { contentType: "application/x-ndjson" },
+    });
+  else {
+    const upload =
+      uploadId === null
+        ? await bucket.createMultipartUpload(w.objectKey, {
+            httpMetadata: { contentType: "application/x-ndjson" },
+          })
+        : bucket.resumeMultipartUpload(w.objectKey, uploadId);
+    uploadId = upload.uploadId;
+    const put: unknown = JSON.parse(etags);
+    const parts: R2UploadedPart[] = Array.isArray(put)
+      ? put.filter(isUploaded)
+      : [];
+    const part = await upload.uploadPart(parts.length + 1, read.bytes);
+    parts.push({ partNumber: part.partNumber, etag: part.etag });
+    if (last) await upload.complete(parts);
+    etags = JSON.stringify(parts);
+  }
+  context.storage.transactionSync(() => {
+    const kept = TranscriptSql.stepWhole(sql, w, {
+      done: to - w.keptFrom,
+      uploadId,
+      etags,
+      readyAt: last ? now : null,
+    });
+    // Asked again meanwhile (a new key): what this step put is let go.
+    if (!kept)
+      TranscriptSql.markGone(
+        sql,
+        accountId,
+        w.objectKey,
+        now + Transcript.GONE_GRACE_MS,
+      );
+    scheduleAfterChange(context);
+    if (TranscriptSql.selectWholeDue(sql, accountId) !== undefined)
+      scheduleWhole(context);
+  });
+}
+
+/** A part as an earlier step kept it. */
+function isUploaded(v: unknown): v is R2UploadedPart {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    typeof Reflect.get(v, "partNumber") === "number" &&
+    typeof Reflect.get(v, "etag") === "string"
+  );
+}
+
 export {
   appendTranscript,
+  askWhole,
+  linkWhole,
+  stepWholes,
   begin,
   checkTranscript,
   mergeParts,
