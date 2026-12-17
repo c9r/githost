@@ -1124,6 +1124,86 @@ export async function run(t: Helpers): Promise<void> {
   );
 
   await check(
+    "mcp: save_wiki_page merges edits to different lines; overlapping ones answer a draft with the passages",
+    async () => {
+      type Saved = {
+        saved: boolean;
+        blob: string;
+        merged: boolean;
+        draft: string;
+        current: { blob: string; content: string } | null;
+        passages: {
+          line: number;
+          draftLine: number;
+          theirs: string;
+          ours: string;
+        }[];
+      };
+      const save = (page: string, content: string, base: string | null) =>
+        tool<Saved>(w, "save_wiki_page", { repo, page, content, base });
+      const { out: first } = await save(
+        "Merging",
+        "one\ntwo\nthree\nfour\nfive\n",
+        null,
+      );
+      expect(first.isError !== true, `first ${first.content[0]?.text}`);
+      const read = first.structuredContent.blob;
+      // Two people edit what they both read: the first lands as is, the second is merged with it.
+      const { out: a } = await save(
+        "Merging",
+        "ONE\ntwo\nthree\nfour\nfive\n",
+        read,
+      );
+      const { out: b } = await save(
+        "Merging",
+        "one\ntwo\nthree\nfour\nFIVE\n",
+        read,
+      );
+      eq(
+        [a.structuredContent.merged, b.isError, b.structuredContent.merged],
+        [false, undefined, true],
+        "the second edit merged with the first",
+      );
+      const page = await tool<{ content: string }>(w, "read_file", {
+        repo: repo + ".wiki",
+        path: "Merging.md",
+      });
+      eq(
+        page.out.structuredContent.content,
+        "ONE\ntwo\nthree\nfour\nFIVE\n",
+        "both edits are in the page",
+      );
+      // A third, from the same old read, changes the first line too: refused, with a draft to settle.
+      const { out: c } = await save(
+        "Merging",
+        "uno\ntwo\nthree\nfour\nfive\n",
+        read,
+      );
+      eq(
+        [
+          c.isError,
+          c.structuredContent.saved,
+          c.structuredContent.draft,
+          c.structuredContent.passages.map((p) => [
+            p.draftLine,
+            p.theirs,
+            p.ours,
+          ]),
+          c.structuredContent.current?.blob,
+        ],
+        [
+          true,
+          false,
+          "uno\ntwo\nthree\nfour\nFIVE\n",
+          [[1, "ONE\n", "uno\n"]],
+          b.structuredContent.blob,
+        ],
+        "overlapping lines: not saved; the draft keeps their other change and this one's passage",
+      );
+    },
+  );
+
+  await check(
     "mcp: commit_files with a stale base is refused with what's there; a reader is refused",
     async () => {
       const before = (

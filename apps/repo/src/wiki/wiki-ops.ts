@@ -9,7 +9,12 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import type { CodeGranted, CodeTreeEntry } from "@githost/engine/contract";
+import type {
+  CodeActions,
+  CodeGranted,
+  CodeTreeEntry,
+} from "@githost/engine/contract";
+import { readableFor } from "../packs/readable-ops.ts";
 import * as CommitsOps from "../commits/commits-ops.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import { can } from "../repo/can.ts";
@@ -281,8 +286,9 @@ async function current(
 
 /**
  * `POST /wiki/pages` in a wiki: the page as one commit by the caller on the default branch. A page
- * that moved since `base` answers saved: false with the page as it is now; the three-way merge
- * comes in its own change (program#395).
+ * that moved since `base` is merged three ways with the edit that landed (merge3), and lands when
+ * they changed different lines; where they overlap it answers saved: false, with the page now, the
+ * draft (merged as far as it goes, ours in each overlap) and the passages (program#395).
  */
 async function savePage(
   access: Repo.ContextAccess,
@@ -307,29 +313,114 @@ async function savePage(
   const page = (path.split("/").at(-1) ?? path).slice(0, -".md".length);
   const message =
     save.message ?? (save.base === null ? "Create " : "Update ") + page;
-  try {
-    const committed = await CommitsOps.commitFiles(access, answer, {
-      branch,
-      message: message.endsWith("\n") ? message : message + "\n",
-      edits: [{ path, content, base: save.base }],
-    });
-    const blob = committed.blobs[path];
-    if (blob === undefined) throw new Error("commit answered no blob");
-    return { saved: true, path, commit: committed.commit, blob, merged: false };
-  } catch (error) {
-    if (
-      !(error instanceof HttpError) ||
-      error.status !== 409 ||
-      (error.type !== "changed" && error.type !== "gone")
-    )
-      throw error;
+  // Two tries: as given, then once merged with the edit that landed since `base`. A page that moves
+  // again in between answers unsaved, merged as far as it goes against the newest, never a third
+  // commit, so the save's work stays fixed (≤2 commits, ≤2 reads and merges).
+  let base = save.base;
+  let bytes = content;
+  let merged = false;
+  for (let round = 0; ; round++) {
+    try {
+      const committed = await CommitsOps.commitFiles(access, answer, {
+        branch,
+        message: message.endsWith("\n") ? message : message + "\n",
+        edits: [{ path, content: bytes, base }],
+      });
+      const blob = committed.blobs[path];
+      if (blob === undefined) throw new Error("commit answered no blob");
+      return { saved: true, path, commit: committed.commit, blob, merged };
+    } catch (error) {
+      if (
+        !(error instanceof HttpError) ||
+        error.status !== 409 ||
+        (error.type !== "changed" && error.type !== "gone")
+      )
+        throw error;
+    }
     const tip = RefsSql.select(context.sql, "refs/heads/" + branch)?.oid;
     const now =
       tip === undefined
         ? null
         : await current(context, await grant(), tip, path);
-    return { saved: false, path, current: now, passages: [] };
+    // Deleted since: nothing to merge with; the editor decides whether to make it again.
+    if (now === null)
+      return {
+        saved: false,
+        path,
+        current: null,
+        draft: save.content,
+        passages: [],
+      };
+    const m = await merge3(context, await grant(), base, now.blob, bytes);
+    if ("passages" in m || round === 1)
+      return {
+        saved: false,
+        path,
+        current: now,
+        draft: "passages" in m ? m.draft : dec.decode(m.merged),
+        passages: "passages" in m ? m.passages : [],
+      };
+    base = now.blob;
+    bytes = m.merged;
+    merged = true;
   }
+}
+
+/**
+ * The engine's three-way merge of one page (merge3.rs): `base` the blob the editor read (from the
+ * client, so listed for the engine's read-by-id check: a blob the repository doesn't reach is never
+ * read back), `theirs` the page now (read here), `ours` the save's bytes. One call.
+ */
+async function merge3(
+  context: Repo.Context,
+  grant: CodeGranted,
+  base: Repo.Oid | null,
+  theirs: Repo.Oid,
+  ours: Uint8Array,
+): Promise<
+  | { readonly merged: Uint8Array<ArrayBuffer> }
+  | { readonly draft: string; readonly passages: readonly Wiki.Passage[] }
+> {
+  const readable = base === null ? undefined : readableFor(context, [base]);
+  const r = await context.ports.engine.code<CodeActions["merge3"]["answer"]>(
+    grant,
+    "merge3",
+    {
+      base,
+      theirs,
+      ours: toBase64(ours),
+      ...(readable === undefined ? {} : { readable }),
+    },
+  );
+  if (!r.ok) {
+    // The base isn't a blob here (or not one the caller may read): saved over nothing it read.
+    if (r.status === 404)
+      return refuse(409, "changed", "base: not a blob of this wiki's pages");
+    return refuse(503, "unavailable", "engine: " + r.message);
+  }
+  const v = r.value;
+  if ("merged" in v) return { merged: fromBase64(v.merged) };
+  return {
+    draft: dec.decode(fromBase64(v.draft)),
+    passages: v.passages.map((p) => ({
+      line: p.line,
+      draftLine: p.draftLine,
+      draftLines: p.draftLines,
+      base: p.base,
+      theirs: p.theirs,
+      ours: p.ours,
+    })),
+  };
+}
+
+const fromBase64 = (b64: string): Uint8Array<ArrayBuffer> =>
+  Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+function toBase64(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
 }
 
 export type { WikiSyncMessage as SyncMessage };

@@ -22,7 +22,7 @@ const saveWikiPage: Tool = {
   name: "save_wiki_page",
   title: "Save a wiki page",
   description:
-    'One page of a repository\'s wiki saved as one commit by you. `repo` is the repository ("owner/name"); its wiki is the repository "owner/name.wiki", which read_file, list_tree, log and search read. A page is a Markdown file named for it, as on GitHub: the page `Product-Status` is `Product-Status.md`, at the root or in a folder. The first page makes the wiki. Give `base`, the page\'s blob as you read it (read_file\'s `sha`), or null for a new page: if someone saved it since, your edit is merged with theirs when you changed different lines, and when you changed the same lines nothing is saved and you get the page as it is now to merge by hand and save again with its blob as `base`.',
+    'One page of a repository\'s wiki saved as one commit by you. `repo` is the repository ("owner/name"); its wiki is the repository "owner/name.wiki", which read_file, list_tree, log and search read. A page is a Markdown file named for it, as on GitHub: the page `Product-Status` is `Product-Status.md`, at the root or in a folder. The first page makes the wiki. Give `base`, the page\'s blob as you read it (read_file\'s `sha`), or null for a new page: if someone saved it since, your edit is merged with theirs when you changed different lines, and when you changed the same lines nothing is saved: you get `draft`, the page merged as far as it goes with your version of each overlapping passage, and `passages`, each with their version beside yours, to settle and save again with `current.blob` as `base`.',
   inputSchema: object(
     {
       repo: S.repo,
@@ -105,7 +105,7 @@ const saveWikiPage: Tool = {
       { ...saved, wiki, page: link },
       saved.current === null
         ? "not saved: the page was deleted since you read it"
-        : "not saved: someone changed the same lines since you read it. Merge `current.content` with your edit and save again with base " +
+        : "not saved: someone changed the same lines since you read it. `draft` is the page with their other changes and yours, and your version of each passage in `passages` (with theirs beside it): settle each, then save `draft` with base " +
             saved.current.blob,
     );
   },

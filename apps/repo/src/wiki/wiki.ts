@@ -44,8 +44,11 @@ interface WikiSave {
 
 /** A passage both edits changed: the lines as the base had them, as the other saver left them, and as this save has them. */
 interface WikiPassage {
-  /** The first line of the passage in the page as it is now (1-based). */
+  /** Its first line in the page as it is now (1-based). */
   readonly line: number;
+  /** Its first line in the draft (1-based), and how many lines it has there (this save's). */
+  readonly draftLine: number;
+  readonly draftLines: number;
   readonly base: string;
   readonly theirs: string;
   readonly ours: string;
@@ -72,6 +75,12 @@ type WikiSaved =
         readonly blob: Repo.Oid;
         readonly content: string;
       } | null;
+      /**
+       * The page merged as far as it goes: the other edit's changes that don't overlap, this one's
+       * everywhere else, each passage as this save has it. No conflict markers: an editor reopens
+       * on it with `base` = current.blob and offers each passage's `theirs` beside it.
+       */
+      readonly draft: string;
       readonly passages: readonly WikiPassage[];
     };
 
