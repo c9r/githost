@@ -1227,6 +1227,9 @@ export default {
       const cursor = url.searchParams.get("cursor");
       if (cursor === "c1.more")
         return json({ repos: [], cursor: null, omitted: 2 });
+      // A refusal no page catches (middleware's refusedPage): said as one, never a 500.
+      if (cursor === "c1.refused")
+        return json({ type: "forbidden", message: "Forbidden" }, 403);
       if (cursor === "c1.some")
         return json({ repos: [atlasEntry], cursor: null, omitted: 2 });
       return json({ repos: [atlasEntry], cursor: null });

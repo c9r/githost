@@ -456,6 +456,68 @@ describe("cross-references over HTTP", () => {
       ),
     ]).toEqual([204, 404, 401, 401]);
   });
+
+  it("records a public source's writer as the reference's actor, and a private one's as no one; being the actor confers nothing here", async () => {
+    // A private target, and a writer (OTHER) with no access to it.
+    const f = fakes(new Map());
+    const { stub } = await repo("private", f);
+    expect(
+      (await call(stub, OWNER, "POST", "/issues", { title: "T" })).status,
+    ).toBe(201);
+    const headers = {
+      Authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "repo",
+          key: TEST_KEYS.repoPrivate,
+          sub: { kind: "service", purpose: "cross-reference", anonymous: true },
+        })),
+      "Content-Type": "application/json",
+    };
+    const post = async (source: unknown): Promise<number> => {
+      const res = await stub.fetch("https://repo/issues/1/cross-references", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(source),
+      });
+      await res.arrayBuffer();
+      return res.status;
+    };
+    const by = { accountId: OTHER, ownerId: null };
+    expect(
+      await post({
+        repoId: 900,
+        number: 7,
+        isPull: false,
+        said: { title: "Wire it up", sentence: "As acme/self#1 says." },
+        by,
+      }),
+    ).toBe(204);
+    // A private source sends no words, and a writer sent beside none is not taken.
+    expect(await post({ repoId: 901, number: 8, isPull: false, by })).toBe(204);
+    const actors = await runInDurableObject(
+      stub,
+      (_i, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ actor_id: number | null }>(
+            "SELECT actor_id FROM issue_events WHERE event = 'cross-referenced' ORDER BY event_id",
+          )
+          .toArray()
+          .map((r) => r.actor_id),
+    );
+    expect(actors).toEqual([OTHER, null]);
+    // The writer is only left out: no subscription here, and nothing told them.
+    await drained(stub);
+    const subscribed = await runInDurableObject(
+      stub,
+      (_i, state: DurableObjectState) =>
+        state.storage.sql
+          .exec("SELECT 1 FROM issue_subscriptions WHERE account_id = ?", OTHER)
+          .toArray().length,
+    );
+    expect(subscribed).toBe(0);
+    expect(f.told.filter((t) => t.startsWith(String(OTHER) + " "))).toEqual([]);
+  });
 });
 
 describe("team mentions over HTTP", () => {

@@ -1,0 +1,22 @@
+---
+// A refusal no page caught: a service answered 403 while the page was built, and the middleware
+// rewrites here (middleware.ts, refusedPage) in place of the 500 that said "Something went wrong …
+// report this message: Forbidden" (walker's walks: /orgs/<org>/agents, settings/mirror,
+// settings/keys). It's a refusal, said as one: the viewer is signed in and their access doesn't
+// reach this. The service's own message isn't shown: it's written for programs, and names grants
+// and permissions in their wire words. A page that knows better says so itself (mirror.astro).
+import Button from "../../components/Button.astro";
+import ErrorState from "../../components/ErrorState.astro";
+import Layout from "../../layouts/Layout.astro";
+import { dashboardPath } from "../../lib/format";
+Astro.response.status = 403;
+const me = Astro.locals.me;
+---
+<Layout title="Not yours to see">
+  <ErrorState status={403} title="Not yours to see" icon="alert">
+    <p>{me?.kind === "agent"
+      ? "Your access doesn’t reach this page. Whoever made you can give you more."
+      : "Your access doesn’t reach this page. Someone who manages it can give you more."}</p>
+    <Fragment slot="actions"><Button variant="primary" href={dashboardPath()}>Go home</Button></Fragment>
+  </ErrorState>
+</Layout>

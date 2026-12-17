@@ -10,11 +10,13 @@ import {
   momentDay,
   relative,
   relativeWords,
+  timeOfDay,
 } from "./format.ts";
 
 const write: Record<string, (ms: number) => string> = {
   moment,
   clock,
+  time: timeOfDay,
   long: longDate,
   words: relativeWords,
   date: momentDay,

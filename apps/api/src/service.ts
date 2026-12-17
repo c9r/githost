@@ -57,6 +57,7 @@ import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as ClaudeKeyOps from "./rest/claude-key-ops.ts";
+import * as CodespacesSecretsOps from "./rest/codespaces-secrets-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
@@ -635,6 +636,24 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       { kind: "org", login: b },
       s[3],
       s.length === 5 ? undefined : s.slice(5).join("/"),
+    );
+  // GitHub's Codespaces secrets at a person's and an organization's level (codespaces-secrets-ops.ts).
+  if (a === "user" && b === "codespaces" && c === "secrets")
+    return await CodespacesSecretsOps.accountRoute(
+      call,
+      { kind: "user" },
+      s.slice(3),
+    );
+  if (
+    a === "orgs" &&
+    b !== undefined &&
+    c === "codespaces" &&
+    s[3] === "secrets"
+  )
+    return await CodespacesSecretsOps.accountRoute(
+      call,
+      { kind: "org", login: b },
+      s.slice(4),
     );
   // The Claude key its agents run on in githost's containers (claude-key-ops.ts).
   if (a === "user" && b === "claude-key" && s.length === 2)
@@ -1442,6 +1461,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       (tail.length === 2 || tail.length === 3)
     )
       return await routeCaches(call, routing.request.method, b, c, tail);
+    // Codespaces secrets: …/codespaces/secrets[/public-key|/:name] (codespaces-secrets-ops.ts).
+    if (tail[0] === "codespaces" && tail[1] === "secrets")
+      return await CodespacesSecretsOps.repoRoute(call, b, c, tail.slice(2));
     // Secrets and variables: …/actions/secrets[/public-key|/:name], …/actions/variables[/:name].
     if (
       tail[0] === "actions" &&
