@@ -3099,15 +3099,6 @@ jobs:
           />User</.test(una.html),
         `/una: ${una.status}, a User profile: ${/>User</.test(una.html)}`,
       );
-      // Signed out, una's profile is public all the same, with no repository of her own: as on
-      // GitHub, and as GET /api/v3/users/una answers anyone.
-      const unaOut = await browser().get("/una");
-      expect(
-        unaOut.status === 200 &&
-          />User</.test(unaOut.html) &&
-          unaOut.html.includes("No public repositories"),
-        `/una signed out: ${unaOut.status}, a User profile: ${/>User</.test(unaOut.html)}`,
-      );
       for (const [from, to] of [
         ["/agents/una", "/una"],
         ["/agents/una?tab=activity", "/una?tab=activity"],
@@ -3142,6 +3133,27 @@ jobs:
         const v = await audit(path, html);
         expect(v.length === 0, `${path}: ${v.join("\n    ")}`);
       }
+    },
+  );
+
+  await check(
+    "profiles: signed out, a person with no repository of their own has a profile all the same",
+    async () => {
+      // As on GitHub, and as GET /api/v3/users/<login> answers anyone.
+      // Only the account is needed, not a sign-in: an administrator makes it.
+      await api("POST", "/api/v3/admin/users", {
+        auth: `Bearer ${adaClaimed.session}`,
+        body: { login: "vera" },
+      });
+      const out = await browser().get("/vera");
+      expect(
+        out.status === 200 &&
+          />User</.test(out.html) &&
+          out.html.includes("No public repositories"),
+        `/vera signed out: ${out.status}, a User profile: ${/>User</.test(out.html)}`,
+      );
+      const v = await audit("/vera (signed out)", out.html);
+      expect(v.length === 0, v.join("\n    "));
     },
   );
 

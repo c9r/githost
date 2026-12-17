@@ -100,8 +100,9 @@ export async function getUser(deps: Deps, login: string) {
         owner: { login: agent.owner, type: agent.ownerType },
         ...profileOf(view),
       });
-    // A stranger (no account) reads its public face, as the web's profile shows it: who it is,
-    // whose, and when it retired, from the directory. Its tree is auth's for those signed in.
+    // A stranger (no account) reads its public face, as the web's profile shows it: who it is and
+    // when it retired, from the directory (api's rest/strangers.ts leaves its owner out on the way).
+    // Its tree is auth's for those signed in.
     if (deps.viewer === undefined)
       return {
         ...user(await getAccount(deps.auth, ref)),

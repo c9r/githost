@@ -5,9 +5,9 @@
 //   directory, their Account's public view, and their Tenant's directory (lib/account/profile.ts,
 //   3 calls). A person's profile is public whatever they own, as on GitHub: with no public
 //   repository it says so.
-// - an agent's (`owner/name`, retired too): who it is, whose, and since and until when, from the
-//   directory and its Account's public view (2 calls). Its work, sessions and budget are for those
-//   signed in.
+// - an agent's (`owner/name`, retired too): who it is, and since and until when, from the
+//   directory and its Account's public view (2 calls). Whose it is, its work, sessions and budget
+//   are for those signed in.
 // The full profile's reads (activity, what they hold) are for those signed in. pages/[org].astro
 // and pages/agents/[...name].astro rewrite a stranger here, and the middleware lets a stranger
 // through (middleware.ts profileRead). The not-found page is for a login that names no person and
@@ -38,10 +38,9 @@ if (read === null) return Astro.rewrite("/404");
 const here = Astro.locals.profileAt ?? (read.kind === "agent" ? agentPath(read.agent.agent.login) : Astro.url.pathname);
 const tabs = [{ label: "Overview", href: here, icon: "book" as const, current: true }];
 const signIn = `/signin?next=${encodeURIComponent(here)}`;
-// An agent: whose it is ("for <person>", or "Works with <organization>"), and whether it's retired.
+// An agent: who it is, and whether it's retired. Whose it is stays behind sign-in, as the API
+// leaves agent_owner out for a stranger (apps/api/src/rest/strangers.ts).
 const a = read.kind === "agent" ? read.agent.agent : null;
-const agentPerson = a !== null && a.ownerType === "User" ? a.owner : null;
-const agentOrg = a !== null && a.ownerType === "Organization" && a.owner !== "acceptance" ? a.owner : null;
 const agentLabels = a === null || a.placeholder ? [] : a.retiredAt !== undefined ? [{ text: "Retired" }] : a.revoked ? [{ text: "Revoked", variant: "danger" as const }] : [];
 ---
 {read.kind === "person" ? (
@@ -52,7 +51,7 @@ const agentLabels = a === null || a.placeholder ? [] : a.retiredAt !== undefined
     <AccountRepos login={read.person.login} publicOnly page={read.repos.page} cursor={{ newest: after !== null ? withParam(Astro.url, "after", null) : undefined, older: read.repos.next !== null ? withParam(Astro.url, "after", read.repos.next) : undefined }} />
   </ProfileLayout>
 ) : a !== null && (
-  <ProfileLayout login={a.login} name={read.agent.name} kind={a.placeholder ? "unknown" : "Bot"} owner={agentOrg} person={agentPerson} bio={read.agent.bio !== "" ? read.agent.bio : null} labels={agentLabels} tabs={tabs}>
+  <ProfileLayout login={a.login} name={read.agent.name} kind={a.placeholder ? "unknown" : "Bot"} owner={null} bio={read.agent.bio !== "" ? read.agent.bio : null} labels={agentLabels} tabs={tabs}>
     <Fragment slot="facts">
       {a.createdAt !== undefined && <><dt>Since</dt><dd><Time at={a.createdAt} /></dd></>}
       {a.retiredAt !== undefined && <><dt>Retired</dt><dd><Time at={a.retiredAt} /></dd></>}

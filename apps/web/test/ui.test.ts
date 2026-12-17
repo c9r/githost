@@ -965,8 +965,8 @@ void describe("server rendering", () => {
       assert.match(page, /No public repositories/, path);
       assert.doesNotMatch(page, /diary/, path);
     }
-    // An agent: its public face, as GET /api/v3/users/acceptance/scout answers anyone (who it is
-    // and whose), with nothing of its work, sessions or budget.
+    // An agent: its public face, as GET /api/v3/users/acceptance/scout answers anyone (who it is),
+    // with nothing of whose it is, its work, sessions or budget.
     const agent = await get("/agents/acceptance/scout");
     assert.equal(agent.status, 200, "/agents/acceptance/scout");
     const agentPage = await agent.text();
@@ -984,6 +984,12 @@ void describe("server rendering", () => {
     assert.doesNotMatch(
       agentPage,
       /Sessions|Budget/,
+      "/agents/acceptance/scout",
+    );
+    // Whose it is stays behind sign-in, as the API leaves agent_owner out for a stranger.
+    assert.doesNotMatch(
+      agentPage,
+      /class="profile-owner"/,
       "/agents/acceptance/scout",
     );
     // No such login, and no such agent: the not-found page.

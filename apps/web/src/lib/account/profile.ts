@@ -141,7 +141,7 @@ export async function personRead(
   };
 }
 
-/** An agent as anyone sees it: who it is, whose, and since and until when. */
+/** An agent as anyone sees it: who it is, and since and until when (its owner is the page's to leave out). */
 export interface AgentPublicRead {
   readonly agent: DirectoryAgent;
   /** The display name, when it's more than the login. */
