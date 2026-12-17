@@ -9816,11 +9816,12 @@ jobs:
         (await b.get(`${tab}&start=1`)).html.includes("web box"),
         "the Start form doesn't offer the runner",
       );
-      // A refusal is said beside its field, with what was written kept.
+      // A refusal is said beside its field, with what was written kept. Words are a goal; one word with
+      // a # is an issue mistyped.
       const bad = await b.post(tab, {
         action: "start",
         where: id,
-        goal: "not a goal",
+        goal: "ada/notes#twelve",
         message: "Read the index first.",
         amount: "20",
       });
@@ -9828,7 +9829,7 @@ jobs:
         bad.status === 422 &&
           bad.html.includes("An issue is owner/repo#12") &&
           bad.html.includes("Read the index first.") &&
-          bad.html.includes('value="not a goal"'),
+          bad.html.includes('value="ada/notes#twelve"'),
         `a bad goal: ${bad.status} ${bad.location}`,
       );
       const noAmount = await b.post(tab, {
@@ -9843,10 +9844,11 @@ jobs:
           noAmount.html.includes("a number of dollars above zero"),
         `no amount: ${noAmount.status}`,
       );
+      // A goal in words is a goal: the session starts on it, and its page says it.
       const started = await b.post(tab, {
         action: "start",
         where: id,
-        goal: "",
+        goal: "Find why the index is slow",
         message: "Read the index first.",
         amount: "20",
       });
@@ -9867,6 +9869,10 @@ jobs:
       expect(
         r.status === 200 && r.html.includes("Starting"),
         `${page} while starting: ${r.status}`,
+      );
+      expect(
+        /<q[^>]*>Find why the index is slow<\/q>/.test(r.html),
+        `${page} doesn't say its goal in words`,
       );
       const job = (await runner("POST", "/jobs/take", { wait: 0 })).job as {
         id: string;
