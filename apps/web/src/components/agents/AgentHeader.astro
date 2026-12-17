@@ -132,7 +132,7 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
       <div class="ah-spend" id="budget">
         <p><span class="ah-usd">{usd(budget.spent)}</span>{limited && budget.budget !== null && <span class="ah-of"> of {usd(budget.budget)}</span>}</p>
         {limited && <div class="ah-meter" aria-hidden="true"><span style={`--spent: ${spentShare}`} class:list={{ out: budget.exhausted }}></span>{givenShare > 0 && <span class="given" style={`--spent: ${givenShare}`}></span>}</div>}
-        {limited && budget.allotted > 0 && <p class="ah-given">and {usd(budget.allotted)} given to the agents it started</p>}
+        {limited && budget.allotted > 0 && <p class="ah-given">{usd(budget.allotted)} with the agents it started · {usd(Math.max(0, budget.headroom ?? 0))} left</p>}
       </div>
     )}
   </div>
