@@ -2,6 +2,7 @@
 // deadline that frees the place, and builds too large for a reader never admitted.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { ENGINE_CLASSES } from "../src/engine-classes.ts";
 import {
   Admission,
   buildWeight,
@@ -35,10 +36,23 @@ function manualTimers(): {
 
 void describe("reader admission", () => {
   void it("weighs a build by its objects, as eng-flight's bound does", () => {
-    assert.equal(buildWeight(undefined), 100 * 2 ** 20);
-    assert.equal(buildWeight(1000), 100 * 2 ** 20 + 2_048_000);
-    assert.ok(fitsReader(5_000_000));
-    assert.ok(!fitsReader(40_000_000), "that one is the writer's");
+    assert.equal(buildWeight(undefined), 400 * 2 ** 20);
+    assert.equal(buildWeight(1000), 400 * 2 ** 20 + 256_000);
+    assert.ok(fitsReader(30_000_000));
+    assert.ok(!fitsReader(60_000_000), "that one is the writer's");
+  });
+
+  void it("lets every engine class hold one build of its most objects", () => {
+    // A build past a class's memory would be admitted alone and run it out of memory: its object
+    // limit (set by a push's memory) has to hold a clone of that many objects too, with the
+    // process's own share and the gate's pressure margin left.
+    for (const c of ENGINE_CLASSES) {
+      if (c.maxObjects === null) continue;
+      assert.ok(
+        buildWeight(c.maxObjects) <= 0.9 * c.memory,
+        `${c.instance}: a build of ${c.maxObjects} objects is ${buildWeight(c.maxObjects)} bytes, past 90% of ${c.memory}`,
+      );
+    }
   });
 
   void it("admits while there's room, then queues in order, and a release lets the next in", async () => {
