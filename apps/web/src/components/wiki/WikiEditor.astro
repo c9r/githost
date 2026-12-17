@@ -43,7 +43,7 @@ const previewing = preview !== undefined;
       <div class="wk-moved" role="alert">
         {overlap.by !== undefined && <Who name={overlap.by} size={20} />}
         <div>
-          <p><span class="ink">{overlap.by ?? "Someone"} saved this page while you were writing, and changed the same {overlap.passages.length === 1 ? "lines" : "passages"} you did.</span> Nothing is saved yet. The editor has the page with both edits, and yours where they overlap. Here is each overlap as they left it and as you have it: make the page say what it should, then save.</p>
+          <p><span class="ink">{overlap.passages.length === 0 ? `${overlap.by ?? "Someone"} saved this page again while yours was saving.` : `${overlap.by ?? "Someone"} saved this page while you were writing, and changed the same ${overlap.passages.length === 1 ? "lines" : "passages"} you did.`}</span> Nothing is saved yet. The editor has the page with both edits, and yours where they overlap. Here is each overlap as they left it and as you have it: make the page say what it should, then save.</p>
           <ol class="wk-passages">
             {overlap.passages.map((p) => (
               <li>
