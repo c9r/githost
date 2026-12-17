@@ -203,6 +203,7 @@ function selectAgentNow(
         why: row.why,
         until: row.until,
         detail: row.detail,
+        by: row.byId,
         at: row.at,
       };
 }

@@ -314,9 +314,12 @@ of the default branch and pins it to that commit:
 1. the role's file, `<roles>/<role>.md`, where `.githost/config` names the folder as `roles:`
    (`roles` without one);
 2. githost's own section: what an agent can do on githost, versioned with githost;
-3. the program's `CLAUDE.md`, with its `@path` imports read in place, one level deep and at most
-   four, each where it's first named. Claude Code loads CLAUDE.md only from a session's folder and its parents, and a runner
-   starts a session in the agent's folder, so the guide carries the program's.
+3. the program's `AGENTS.md`, with its `@path` imports read in place, one level deep and at most
+   four, each where it's first named. A harness loads its agent file only from a session's folder
+   and its parents, and a runner starts a session in the agent's folder, so the guide carries the
+   program's. A program that keeps a `CLAUDE.md` has it read too: instead of `AGENTS.md` where
+   there's none, with `AGENTS.md` in its place where it imports it (`@AGENTS.md`), and after it
+   otherwise.
 
 At most 64 KB: a longer guide is cut on a line and says so at the cut. The caller must be able to
 read the program's repository: one they can't, or a role with no program to read it from, is a 422

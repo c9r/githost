@@ -42,6 +42,7 @@ import * as JobsOps from "../packs/jobs-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import { holdsUnreadable } from "../packs/plan.ts";
 import * as Protection from "../protection/protection.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as ProvenanceOps from "../provenance/provenance-ops.ts";
@@ -666,6 +667,13 @@ function applyReceive(
     // gone otherwise asks the client to push again.
     const packs = PacksSql.select(sql);
     const live = new Set(packs.map((p) => p.key));
+    // Packs whose every object names only what packs a clone is given hold: unmarked or a move's,
+    // and what a repack merged into one.
+    const closed = new Set(
+      packs
+        .filter((p) => !p.hidden && !holdsUnreadable(p))
+        .flatMap((p) => [p.key, ...(p.merged ?? [])]),
+    );
     const merged = new Set(packs.flatMap((p) => p.merged ?? []));
     const repacked = PacksSql.selectRepacked(
       sql,
@@ -791,8 +799,10 @@ function applyReceive(
       // looked for the hooks there.
       choosesDefault:
         req.choosesDefault && req.refused.length + refusals.length === 0,
-      // Its check saw no hidden pack, and what it brought named nothing only one holds.
-      ...(req.stored === true ? {} : { visibleOnly: true }),
+      // Its check saw no hidden pack. A listed pack with a mark other than a move's (a made object's, a
+      // refused push's) may itself name what only a hidden one holds, so what it relied on there
+      // (a thin pack's base, a tip pointed at with no pack) leaves the hidden packs to be marked.
+      ...(o.used.every((k) => closed.has(k)) ? { visibleOnly: true } : {}),
     };
     const results =
       going.length === 0
@@ -1040,13 +1050,14 @@ function applyReceive(
 
 /**
  * What a push that took commits back (a forced update or a deletion) tells the pusher, who may have
- * done it to remove a secret: clones and fetches by SHA still carry them, until when, and where an administrator
- * ends that now. One line however many refs. Pure.
+ * done it to remove a secret: until when githost keeps them, that anyone who reads the repository can
+ * still get them meanwhile, where they're listed, and, if they held a secret, to change it first
+ * and then remove them for good (rev-auth's line). Two lines however many refs. Pure.
  */
 function keptLinks(
   applied: readonly Refs.Command[],
   now: number,
-): { text: string; path: string }[] {
+): { text: string; path: string; root?: true }[] {
   const [first, ...more] = applied.filter(RefsSql.keeps);
   if (first === undefined) return [];
   const until = new Date(now + RESTORE_WINDOW_MS).toLocaleDateString("en-US", {
@@ -1058,12 +1069,17 @@ function keptLinks(
   return [
     {
       text:
-        "New clones, and anyone with a SHA, can still get the old commits until " +
+        "githost keeps the replaced commits until " +
         until +
-        ". An administrator can remove them now",
+        ", and anyone who can read this repository can still get them",
       path:
         "/log" +
         (more.length === 0 ? "?ref=" + encodeURIComponent(first.name) : ""),
+    },
+    {
+      text: "If they held a secret, change it first, then have an administrator remove them for good",
+      path: "/docs/api/archived-refs#removing-one-for-good",
+      root: true,
     },
   ];
 }
