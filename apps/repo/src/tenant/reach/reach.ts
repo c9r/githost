@@ -88,6 +88,7 @@ interface RoleAnswer {
    * agent and for a person. An agent whose home holds no grant row isn't answered: 403 `no-grant`.
    */
   readonly grant: RoleGrant | null;
+  readonly stopped: AgentStop | null;
   /** The principal's teams in the org that owns the repository (protection's team bypass); empty otherwise. */
   readonly teams: readonly number[];
 }
