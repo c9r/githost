@@ -1,0 +1,43 @@
+# One-off (sh-cfdeploy, 2026-12-17; never for main): build plat-pack's egress probe image with a fresh
+# stamp, so its digest has never been prepared for Cloudflare Containers, and push it to the account's
+# registry as probe-egress:<stamp>. Deleted with its branch after the test.
+name: probe-image
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: githost
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_IMAGES_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Docker
+        run: |
+          start() {
+            sudo sh -c "dockerd --iptables=false --ip6tables=false --bridge=none --storage-driver=$1 > /tmp/dockerd.log 2>&1 &"
+            for _ in $(seq 30); do sudo docker info > /dev/null 2>&1 && return 0; sleep 1; done
+            sudo pkill dockerd; sleep 2; return 1
+          }
+          start overlay2 || start vfs || { tail -40 /tmp/dockerd.log; exit 1; }
+          sudo chmod 666 /var/run/docker.sock
+      - name: Registry login
+        run: |
+          creds="$(npx --yes cf@1.1.0 containers registries credentials generate registry.cloudflare.com --expiration-minutes 60 --permissions push --permissions pull)"
+          user="$(printf '%s' "$creds" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(j.username??"v1")})')"
+          pass="$(printf '%s' "$creds" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).password)})')"
+          echo "::add-mask::$pass"
+          printf '%s' "$pass" | docker login registry.cloudflare.com --username "$user" --password-stdin
+      - name: Build and push
+        run: |
+          stamp="$(date -u +%Y%m%dT%H%M%S)"
+          image="registry.cloudflare.com/${CLOUDFLARE_ACCOUNT_ID}/probe-egress:${stamp}"
+          docker build --build-arg STAMP="$stamp" -t "$image" scripts/probe-egress
+          docker push "$image"
+          echo "pushed probe-egress:${stamp} $(docker image inspect --format '{{join .RepoDigests " "}}' "$image" | sed "s#${CLOUDFLARE_ACCOUNT_ID}#ACCOUNT#g")"
