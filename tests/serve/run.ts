@@ -144,24 +144,41 @@ const child = spawn(process.execPath, [join(root, "scripts/serve-system.ts")], {
 });
 serverPid = child.pid;
 child.stderr.pipe(log);
+/** The serve's last lines, for a failure to say where it got to. */
+const serveTail = (): string =>
+  readFileSync(join(tmp, "serve.log"), "utf8")
+    .split("\n")
+    .slice(-30)
+    .join("\n");
+// A serve that says nothing for STALL is stuck. Not a deadline on "ready": the cold build before it
+// (cargo, release) takes what the machine gives it, minutes alone and many more beside a gate's
+// other suites and other agents' gates (a 10-minute deadline failed so, 2026-12-17, at a load
+// average near 400 on 10 cores). Cargo prints as each crate finishes, but nothing while one
+// compiles, and the engine's own crate, alone and under that load, can take a quarter of an hour.
+const STALL = 30 * 60_000;
+let heard = Date.now();
+child.stderr.on("data", () => (heard = Date.now()));
 await new Promise<void>((resolve, reject) => {
-  const t = setTimeout(
-    () => reject(new Error("no ready line in 10 min")),
-    600_000,
-  );
+  const t = setInterval(() => {
+    if (Date.now() - heard > STALL) {
+      clearInterval(t);
+      reject(
+        new Error(
+          `no ready line, and nothing from serve for ${STALL / 60_000} min:\n${serveTail()}`,
+        ),
+      );
+    }
+  }, 5_000);
   createInterface({ input: child.stdout }).on("line", (l) => {
+    heard = Date.now();
     log.write(l + "\n");
     if (l.includes("ready")) {
-      clearTimeout(t);
+      clearInterval(t);
       resolve();
     }
   });
   child.on("exit", (c) =>
-    reject(
-      new Error(
-        `serve exited ${c}:\n${readFileSync(join(tmp, "serve.log"), "utf8").split("\n").slice(-30).join("\n")}`,
-      ),
-    ),
+    reject(new Error(`serve exited ${c}:\n${serveTail()}`)),
   );
 });
 
