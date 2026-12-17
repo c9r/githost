@@ -1431,6 +1431,8 @@ describe("an agent revoked or retired while its session runs", () => {
       ),
     ).toEqual([
       ["billing/stripe", true, false],
+      // A look past the stop bound, in case its runner never says it ended.
+      ["session/stuck", false, true],
       ["session/stop", false, true],
     ]);
   });
@@ -1538,6 +1540,38 @@ describe("an agent revoked or retired while its session runs", () => {
     ).toBeLessThan(300);
     await runDurableObjectAlarm(stubOf("agent"));
     expect((await jobs()).slice(before)).toHaveLength(2);
+  });
+
+  it("still stopping past the stop bound, tells whoever made it, once, unless it moved on", async () => {
+    const { id } = await running();
+    await call(AGENT, await seal("person"), "PUT", "/stop", {});
+    expect(await newest()).toMatchObject({ id, state: "stopping" });
+    const since = await inAccount(AGENT, (c) => {
+      const s = SessionSql.select(c.sql, { accountId: AGENT, id })?.since ?? 0;
+      // Looked at again past the stop bound.
+      expect(
+        c.sql
+          .exec(
+            "SELECT scheduled FROM actor_queue WHERE type = 'session/stuck'",
+          )
+          .toArray(),
+      ).toEqual([{ scheduled: s + 30 * 60_000 }]);
+      return s;
+    });
+    const before = (await makerHeard()).length;
+    // A look for an earlier move tells no one.
+    await inAccount(AGENT, (c) =>
+      SessionOps.tellStuck(c, { session: id, since: since - 1 }),
+    );
+    expect((await makerHeard()).slice(before)).toEqual([]);
+    await inAccount(AGENT, (c) =>
+      SessionOps.tellStuck(c, { session: id, since }),
+    );
+    expect((await makerHeard()).slice(before)).toEqual([
+      expect.stringMatching(
+        /^mona\/scout's session has been stopping for .* and its runner hasn't said it ended/,
+      ),
+    ]);
   });
 
   it("retired, ends when its runner hasn't stopped it in an hour, and its home hears", async () => {
@@ -2950,7 +2984,7 @@ describe("a stall: what's sent to it goes untaken while its session runs", () =>
         title:
           "mona/scout hasn't taken in what was sent to it for 6 minutes, though its session is running: it may be in one long command, or stuck.",
       },
-      state: { now: { stall: String(since) } },
+      state: { now: { stalled: String(since) } },
     });
     expect(JSON.stringify(lines[0])).toMatch(/\/agents\/mona\/scout#stalled"/);
     // A stranger who messaged it learns nothing of its session.
@@ -2961,7 +2995,7 @@ describe("a stall: what's sent to it goes untaken while its session runs", () =>
     expect((await told(ACCOUNTS.person)).at(-1)).toMatchObject({
       reason: "stalled",
       subject: { title: "mona/scout is taking in what's sent to it again." },
-      state: { now: { stall: "" } },
+      state: { now: { stalled: "" } },
     });
   });
 });

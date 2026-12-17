@@ -73,6 +73,7 @@ async function receiveAccountMessage(
     case "session/stop":
     case "session/waited":
     case "session/retire":
+    case "session/stuck":
       return await SessionActor.receive(access, message);
     case "stream/deliver":
       return await StreamActor.receive(access, message);

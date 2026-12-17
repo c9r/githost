@@ -5,7 +5,7 @@
 // agent's own Inbox that its goal or role was set anew (session/line), after the request that set
 // it, so the request's calls stay its own. And the stop of a revoked or retired agent's session, to its
 // runner (session/stop), and a retired agent's folder reclaimed there when no session was open to stop
-// (session/retire).
+// (session/retire). And a look past the stop bound at a session still stopping (session/stuck).
 import type * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import type * as Session from "./session.ts";
@@ -54,6 +54,17 @@ interface SessionRetireMessage {
 }
 
 /**
+ * Look, past the stop bound, whether a session that moved to stopping at `since` still is: its runner
+ * never said it ended (a move dead-lettered, a runner gone), and whoever made the agent is told.
+ */
+interface SessionStuckMessage {
+  readonly type: "session/stuck";
+  readonly session: string;
+  readonly since: number;
+  readonly attempt?: number | undefined;
+}
+
+/**
  * Prepare a start or recast: read its role's guide, then queue a start's job on its runner
  * (SessionPrepare holds what's left); `attempt`: failures before it.
  */
@@ -69,7 +80,8 @@ type SessionMessage =
   | SessionLineMessage
   | SessionStopMessage
   | SessionWaitedMessage
-  | SessionRetireMessage;
+  | SessionRetireMessage
+  | SessionStuckMessage;
 
 const sessionPolicies: Queue.Policies<SessionMessage> = {
   "session/prepare": {
@@ -95,6 +107,11 @@ const sessionPolicies: Queue.Policies<SessionMessage> = {
   "session/waited": {
     kind: "must-not-be-lost",
     why: "Scheduled for when its owner's Claude limit resets: an agent asleep on it is woken only by this, since its Inbox's wakes are held until then. The receiver never throws: a wake that may pass later queues its own successor with backoff; one refused for good ends the wait.",
+    cost: 1,
+  },
+  "session/stuck": {
+    kind: "must-not-be-lost",
+    why: "Scheduled past the stop bound when a session moves to stopping: a session whose runner never says it ended (its move dead-lettered, its runner gone) stays stopping, reads as not working, and nothing else tells anyone. The receiver never throws: a failed delivery queues its own successor with backoff, a few times; a session that moved on since tells no one.",
     cost: 1,
   },
   "session/retire": {
@@ -125,6 +142,8 @@ async function receiveSessionMessage(
       return await SessionOps.tellWaited(access.context, message);
     case "session/retire":
       return await SessionOps.tellRetire(access.context, message);
+    case "session/stuck":
+      return await SessionOps.tellStuck(access.context, message);
   }
 }
 
@@ -136,5 +155,6 @@ export type {
   SessionStopMessage as StopMessage,
   SessionWaitedMessage as WaitedMessage,
   SessionRetireMessage as RetireMessage,
+  SessionStuckMessage as StuckMessage,
 };
 export { sessionPolicies as policies, receiveSessionMessage as receive };

@@ -1259,8 +1259,10 @@ async function startAs(
   };
   const lifted = AuditActs.byCaller(access, now, () => {
     StopOps.requireSameStop(context, was.mark);
-    if (renewed !== undefined)
+    if (renewed !== undefined) {
       SessionSql.move(sql, renewed, "stopping", now, { by: by.id });
+      watchStopping(context, renewed.id, now);
+    }
     if (body.remoteControl !== undefined)
       SessionSql.setRemoteControl(
         sql,
@@ -1929,8 +1931,10 @@ async function stopAgent(
   const changed = AuditActs.byCaller(access, now, () => {
     const stopped = StopOps.putStop(context, by, params.why, now);
     const stopping = open !== undefined && open.state !== "stopping";
-    if (stopping)
+    if (stopping) {
       SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
+      watchStopping(context, open.id, now);
+    }
     if (stopped || stopping) AgentsOps.bumpGrantVersion(context, now);
     if (overdue) endOverdue(context, open, now);
     recompact(context);
@@ -2015,8 +2019,10 @@ async function endSession(
   const overdue = isOverdue(open, now);
   const changed = AuditActs.byCaller(access, now, () => {
     const stopping = open.state !== "stopping";
-    if (stopping)
+    if (stopping) {
       SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
+      watchStopping(context, open.id, now);
+    }
     if (overdue) endOverdue(context, open, now);
     recompact(context);
     return stopping || overdue;
@@ -2163,8 +2169,10 @@ function stopEnded(
 ): boolean {
   const open = SessionSql.selectOpen(context.sql, context.entity.accountId);
   if (open === undefined) return false;
-  if (open.state !== "stopping")
+  if (open.state !== "stopping") {
     SessionSql.move(context.sql, open, "stopping", now, { by: by.id });
+    watchStopping(context, open.id, now);
+  }
   recompact(context);
   QueueSql.enqueue(
     context.sql,
@@ -3694,19 +3702,39 @@ async function sessionStall(
         : agent.login +
           "'s session stopped running with what was sent to it untaken.";
   const told = stallTold(context, agent, body.senders);
+  const line = {
+    title,
+    anchor: "stalled",
+    value: since === null ? "" : String(since),
+    event:
+      "stalled:" +
+      String(agent.accountId) +
+      ":" +
+      (since === null ? "over:" + String(body.at) : String(since)),
+    v: body.at,
+  };
+  // A failure is logged, and the rest are still told.
   for (const to of told)
-    await tellStall(access, agent, to, title, since, body.at, now);
+    await tellStall(access, agent, to, line, now).catch(() => undefined);
   return { told: told.length };
 }
 
-/** One stall line to `to`, about the agent (1): one thread per agent, its `stall` facet the wait. */
+/** One `stalled` line to `to`, about the agent (1): one thread per agent and anchor, its facet the cause. */
 async function tellStall(
   access: RunnerAccess,
   agent: Account.BotDef,
   to: number,
-  title: string,
-  since: number | null,
-  at: number,
+  line: {
+    readonly title: string;
+    /** The thread's anchor on the agent's page, and the facet's name: `stalled`, `stopping`. */
+    readonly anchor: string;
+    /** What the facet says now: the cause's time, or "" once it's over. */
+    readonly value: string;
+    /** Unique to this delivery. */
+    readonly event: string;
+    /** The facet's version: later causes, later versions. */
+    readonly v: number;
+  },
   now: number,
 ): Promise<void> {
   const { context } = access;
@@ -3722,16 +3750,12 @@ async function tellStall(
       { InboxDomain: context.env.InboxDomain, token },
       { accountId: to },
       {
-        event:
-          "stalled:" +
-          String(agent.accountId) +
-          ":" +
-          (since === null ? "over:" + String(at) : String(since)),
+        event: line.event,
         repo: null,
         subject: {
           type: "Session",
-          title,
-          url: agentPage(agent.login) + "#stalled",
+          title: line.title,
+          url: agentPage(agent.login) + "#" + line.anchor,
         },
         reason: "stalled",
         involved: null,
@@ -3742,11 +3766,11 @@ async function tellStall(
         },
         retiredMentionId: null,
         watch: null,
-        // The wait it names, or none: a stall over before it's read nets to nothing.
+        // The cause it names, or none: one over before it's read nets to nothing.
         state: {
-          v: at,
-          now: { stall: since === null ? "" : String(since) },
-          was: { stall: "" },
+          v: line.v,
+          now: { [line.anchor]: line.value },
+          was: { [line.anchor]: "" },
         },
         look: false,
         admin: false,
@@ -3755,6 +3779,92 @@ async function tellStall(
     );
   } catch (error) {
     console.error("session: telling of a stall", error);
+    throw error;
+  }
+}
+
+/** Past this, a session still stopping is stuck: the runner queue's own stop bound (25 min), and a margin. */
+const STUCK_STOPPING_MS = 30 * 60_000;
+/** Tries to tell of a stuck stop before it's let go (logged). */
+const STUCK_TRIES = 5;
+
+/**
+ * The session just moved to stopping: look again past the stop bound (session/stuck). Call it in the
+ * move's transaction.
+ */
+function watchStopping(
+  context: Account.Context,
+  session: string,
+  now: number,
+): void {
+  QueueSql.enqueue(
+    context.sql,
+    { type: "session/stuck", session, since: now },
+    {
+      priority: Queue.PRIORITY_BACKGROUND,
+      scheduled: now + STUCK_STOPPING_MS,
+    },
+  );
+}
+
+/**
+ * The session/stuck message, at the agent: a session still stopping since the move that queued it has
+ * outlived the stop bound, so its runner never said it ended. Whoever made the agent hears it (1);
+ * one that moved on since tells no one. Never throws: a failed delivery queues a successor.
+ */
+async function tellStuck(
+  context: Account.Context,
+  message: {
+    readonly session: string;
+    readonly since: number;
+    readonly attempt?: number | undefined;
+  },
+): Promise<void> {
+  const agent = context.entity;
+  if (agent.type !== "Bot") return;
+  const session = SessionSql.select(context.sql, {
+    accountId: agent.accountId,
+    id: message.session,
+  });
+  if (session?.state !== "stopping" || session.since !== message.since) return;
+  const to = AgentsSql.selectTree(context.sql, agent.accountId)?.creatorId;
+  if (to === undefined) return;
+  const now = Date.now();
+  try {
+    await tellStall(
+      { context, rid: crypto.randomUUID() },
+      agent,
+      to,
+      {
+        title:
+          agent.login +
+          "'s session has been stopping for " +
+          minutesWords(now - session.since) +
+          " and its runner hasn't said it ended: it may still be running there, and githost reads it as not working. Stop it again, or renew it.",
+        anchor: "stopping",
+        value: String(session.since),
+        event:
+          "stopping:" + String(agent.accountId) + ":" + String(session.since),
+        v: session.since,
+      },
+      now,
+    );
+  } catch {
+    const attempt = message.attempt ?? 0;
+    if (attempt + 1 >= STUCK_TRIES) return;
+    QueueSql.enqueue(
+      context.sql,
+      {
+        type: "session/stuck",
+        session: message.session,
+        since: message.since,
+        attempt: attempt + 1,
+      },
+      {
+        priority: Queue.PRIORITY_BACKGROUND,
+        scheduled: now + Session.listedRetryMs(attempt),
+      },
+    );
   }
 }
 
@@ -3969,6 +4079,7 @@ export {
   tellRetire,
   tellLine,
   tellStop,
+  tellStuck,
   tellWaited,
   turnRan,
   tellListed,
