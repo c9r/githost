@@ -503,8 +503,7 @@ const showOpen: Tool = {
                 t.subject.type,
                 t.subject.url,
                 t.subject.number,
-              )
-                .html_url
+              ).html_url
             : ctx.links + "/" + repo,
         at: iso(t.updatedAt) ?? "",
       });

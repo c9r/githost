@@ -194,7 +194,7 @@ export function subjectLinks(
   fullName: string | null,
   type: string,
   stored: string,
-  number?: number | undefined,
+  number?: number,
 ): { readonly url: string | null; readonly html_url: string } {
   if (!stored.startsWith("/")) return { url: null, html_url: stored };
   if (!BY_ID.test(stored)) return { url: null, html_url: origin + stored };
