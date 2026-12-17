@@ -356,6 +356,35 @@ void describe("git on serve:system", () => {
     }
   });
 
+  void it("streams the cover just built beside a branch pushed since from an older main, strict", async () => {
+    // The last clone waited for a rest. A branch cut from main two pushes back, pushed since, bottoms
+    // on a tip main has moved past: the cover holds it (the ref log proves main was there), so the
+    // next clone streams the cover and the branch's pack, waiting for no new one, and git takes
+    // the whole as strictly as any pack (cover-ops.ts streamSince).
+    const work = join(tmp, "work");
+    await git(work, "checkout", "-q", "-b", "from-older", "HEAD~2");
+    writeFileSync(join(work, "from-older.txt"), "older\n");
+    await git(work, "add", ".");
+    await git(work, "commit", "-m", "from an older main");
+    await git(work, "push", "origin", "HEAD:refs/heads/from-older");
+    const tip = (await git(work, "rev-parse", "HEAD")).trim();
+    await git(work, "checkout", "-q", "-");
+    const dir = join(tmp, "from-older");
+    const stderr = await gitStderr(
+      tmp,
+      "clone",
+      "--progress",
+      as(reader, repo),
+      dir,
+    );
+    ok(
+      !stderr.includes("building one pack for this repository's clones"),
+      `the clone waited for a new cover:\n${stderr}`,
+    );
+    await git(dir, "fsck", "--strict");
+    strictEqual((await git(dir, "rev-parse", "origin/from-older")).trim(), tip);
+  });
+
   void it("kept every invocation within its route's subrequest bound", async (t) => {
     const count = await countSubrequests(base);
     for (const line of summarizeCount(count)) t.diagnostic(line);

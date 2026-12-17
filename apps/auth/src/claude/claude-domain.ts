@@ -2,6 +2,8 @@
 // container's leave to spend on it.
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as Claude from "./claude.ts";
+import * as LoginOps from "./claude-login-ops.ts";
 import * as ClaudeOps from "./claude-ops.ts";
 
 /** PUT /claude-key: give a key, or replace the one there. */
@@ -37,4 +39,72 @@ async function postSpend(
   return AccountOps.json(await ClaudeOps.spend(access, call));
 }
 
-export { deleteKey, getKey, postSpend, putKey };
+/**
+ * POST /claude-login: the owner's sign-in, sealed, for a container start that hasn't had it, and the lease. Every
+ * outcome is 200 with its kind (Claude.LoginGiven), so the engine says what the container hears.
+ */
+async function postLogin(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = Claude.parseLoginAsk(await AccountOps.readJson(request));
+  return AccountOps.json(await LoginOps.ask(access, body, Date.now()));
+}
+
+/** PUT /claude-login: a refreshed pair from the holder, kept if it's later (Claude.LoginHeld). */
+async function putLogin(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = Claude.parseLoginPut(await AccountOps.readJson(request));
+  const put = { box: body.box, expiresAt: body.expiresAt };
+  return AccountOps.json(
+    await LoginOps.hold(
+      access,
+      body.seed,
+      body.boot,
+      body.generation,
+      put,
+      Date.now(),
+    ),
+  );
+}
+
+/** POST /claude-login/lease: the holder, still there (Claude.LoginHeld). */
+async function renewLogin(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = Claude.parseLoginRenew(await AccountOps.readJson(request));
+  return AccountOps.json(
+    await LoginOps.hold(
+      access,
+      body.seed,
+      body.boot,
+      body.generation,
+      undefined,
+      Date.now(),
+    ),
+  );
+}
+
+/** DELETE /claude-login/lease: the container start in the body lets it go ({boot}). */
+async function releaseLogin(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = Claude.parseLoginRelease(await AccountOps.readJson(request));
+  LoginOps.release(access, body.boot, Date.now());
+  return new Response(null, { status: 204 });
+}
+
+export {
+  deleteKey,
+  getKey,
+  postLogin,
+  postSpend,
+  putKey,
+  putLogin,
+  releaseLogin,
+  renewLogin,
+};
