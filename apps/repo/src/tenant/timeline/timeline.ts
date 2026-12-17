@@ -200,6 +200,11 @@ interface TimelineQuery {
   readonly with: number | null;
   /** Empty for every kind. */
   readonly kinds: readonly TimelineKind[];
+  /**
+   * Acts only of these audit `what`s (`machine`: a person in its codespace, folded into visits); empty for
+   * every act. Other kinds aren't narrowed by it.
+   */
+  readonly what: readonly string[];
   /** The last page's `next`; null from the newest. */
   readonly before: string | null;
   /** 1–MAX_PAGE. */

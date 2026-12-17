@@ -65,9 +65,16 @@ function askOf(url: URL): Omit<Timeline.Query, "of" | "with"> {
   );
   if (known.length !== kinds.length)
     throw fail(422, "kinds are " + KINDS.join(", "));
+  const what = (url.searchParams.get("what") ?? "")
+    .split(",")
+    .map((w) => w.trim())
+    .filter((w) => w !== "");
+  if (what.length > 8 || what.some((w) => !/^[a-z][a-z-]{0,31}$/.test(w)))
+    throw fail(422, "what is up to 8 comma-separated act kinds");
   const per = Number(url.searchParams.get("per_page") ?? PAGE);
   return {
     kinds: known,
+    what,
     steering: told === "steering",
     before: url.searchParams.get("before"),
     limit: Number.isInteger(per) && per > 0 ? Math.min(per, 100) : PAGE,
