@@ -463,9 +463,9 @@ Each part is credited by the commit it came from:
    agent, refuses the import (409) rather than being half taken. At most 100 identities (413). It
    maps only commits githost recorded pushed at or before the mapping's own push: an email is
    anyone's to write in a later commit. It may name a githost noreply address too
-   (`<id>+<owner>.<name>@noreply.githost.ai`), for an agent's own commits that someone else pushed,
+   of this deployment (`<id>+<owner>.<name>@noreply.githost.ai`), for an agent's own commits that someone else pushed,
    as a history push does, but only to the account that address names, by id and login (409
-   otherwise).
+   otherwise). Another host's noreply address, GitHub's included, is an ordinary email to map.
 3. Otherwise, a commit by a legacy agent address, `<name>@agents.invalid`, is credited to the owner's
    imported identity of that name, a placeholder agent (`POST /api/v3/orgs/:org/agents/placeholders`),
    never to a real agent of the name. Only for commits githost recorded pushed before the import

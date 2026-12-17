@@ -7,6 +7,7 @@ import type {
   CodeEngineCommit,
   Granted,
 } from "@githost/engine/contract";
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import * as IssuesImport from "../src/issues/issues-import.ts";
 import * as IssuesImportSql from "../src/issues/issues-import-sql.ts";
@@ -561,9 +562,16 @@ describe("issues import", () => {
   it("credits a noreply address the mapping names to that account only, and finds a comment's commit the record has stale", async () => {
     const MAP = "9".repeat(40);
     const LEAD = 66;
-    const builder = String(AGENT) + "+acme.builder@noreply.githost.test";
+    // This deployment's own noreply address for the builder, on its commits here.
+    const host = new URL(env.PUBLIC_ORIGIN).hostname;
+    const builder = String(AGENT) + "+acme.builder@noreply." + host;
+    const own = (c: CodeEngineCommit): CodeEngineCommit => ({
+      ...c,
+      author: { ...c.author, email: builder },
+    });
     const mapping = (text: string): Story => ({
       ...PLAIN,
+      history: [own(closed), own(added)],
       mapping: commit(
         MAP,
         String(OWNER) + "+owner@noreply.githost.test",
@@ -668,11 +676,21 @@ describe("issues import", () => {
     // A noreply address mapped to any other account is refused, whole.
     for (const wrong of [
       builder + ": acme/sweep",
-      String(SWEEP) + "+acme.builder@noreply.githost.test: acme/builder",
+      String(SWEEP) + "+acme.builder@noreply." + host + ": acme/builder",
     ])
       expect(
         await run(mapping("identities:\n  " + wrong + "\n")),
       ).toMatchObject({ status: 409 });
+    // Another host's noreply (GitHub's) is an ordinary email to map, whatever its id.
+    expect(
+      await run(
+        mapping(
+          "identities:\n  " +
+            String(SWEEP) +
+            "+builder@users.noreply.github.com: acme/builder\n",
+        ),
+      ),
+    ).toMatchObject({ issue: { importedFrom: { credit: "ghost" } } });
   });
 
   it("maps only commits githost recorded pushed by the mapping's own push", async () => {

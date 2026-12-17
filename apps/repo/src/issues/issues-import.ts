@@ -34,6 +34,7 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import { parse as parseYaml } from "yaml";
 import * as AuditActs from "../audit/audit-acts.ts";
 import { codeGrant } from "../code/code-ops.ts";
+import { noreplyHost } from "../merge/merge-path.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RecordOps from "../record/record-ops.ts";
 import * as RecordPeople from "../record/record-people.ts";
@@ -58,8 +59,8 @@ const GHOST: Repo.Actor = { accountId: 0, ownerId: null };
 /** githost's noreply address with its account id: `<id>+<login>@noreply.<host>`. */
 const NOREPLY_ID = /^(\d+)\+[^@\s]+@(?:users\.)?noreply\.[^@\s]+$/i;
 
-/** A noreply address as a mapping key, lowercased: its account id and its login. */
-const NOREPLY_KEY = /^(\d+)\+([^@\s]+)@(?:users\.)?noreply\.[^@\s]+$/;
+/** A noreply address as a mapping key, lowercased: its account id, its login and its host. */
+const NOREPLY_KEY = /^(\d+)\+([^@\s]+)@noreply\.([^@\s]+)$/;
 
 const fail = (status: number, type: string, message: string): never => {
   throw new HttpError({ status, type, message });
@@ -341,6 +342,7 @@ async function mappingOf(
     pairs.map(([, name]) => name),
   );
   const owner = found.owner?.login.toLowerCase();
+  const host = noreplyHost(context.env.PUBLIC_ORIGIN);
   const to = new Map<string, Repo.Actor>();
   for (const [email, name] of pairs) {
     const account = found.ids.get(name);
@@ -355,9 +357,11 @@ async function mappingOf(
     // A githost noreply address names its account by construction: the mapping may say it's that
     // account only, by id and by login (`owner.name` for an agent), never another's (rev-auth). It's
     // how an owner speaks for its agents' own commits that someone else pushed, as a history push is.
+    // Only this deployment's own: another host's noreply (GitHub's) is an ordinary email to map.
     const noreply = NOREPLY_KEY.exec(email);
     if (
       noreply !== null &&
+      noreply[3] === host &&
       (Number(noreply[1]) !== account || noreply[2] !== name.replace("/", "."))
     )
       return refuse(
