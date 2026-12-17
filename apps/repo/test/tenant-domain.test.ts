@@ -3494,6 +3494,43 @@ describe("roles for an Inbox's settle", () => {
     }
   });
 
+  it("never answers a retired agent assignable or asked", async () => {
+    const o = tenantName("org");
+    await ok(
+      o,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
+    const asked = (only: "assignable" | "people"): Promise<unknown> =>
+      ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.person, A.orgAgent],
+        [only]: true,
+      });
+    const roles = (ids: readonly number[]) => ({
+      roles: ids.map((accountId) => ({
+        repoId: REPOS.orgRepo,
+        accountId,
+        role: "admin",
+      })),
+    });
+    expect(await asked("assignable")).toEqual(roles([A.person, A.orgAgent]));
+    await deliver(o, { kind: "account", id: A.orgAgent }, [
+      { type: "account/retired", seq: 3, at: 0, accountId: A.orgAgent },
+    ]);
+    expect(await asked("assignable")).toEqual(roles([A.person]));
+    expect(await asked("people")).toEqual(roles([A.person]));
+    // Its role is still what it held, for history: only being named for work is refused.
+    expect(
+      await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.orgAgent],
+      }),
+    ).toEqual(roles([A.orgAgent]));
+  });
+
   it("answers only the assignable pairs when asked: no organization, a reader from outside not, a writer so", async () => {
     // Agents hold their owner's repositories by explicit grants (A-339).
     await ok(
