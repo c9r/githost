@@ -67,12 +67,27 @@ function noteWriter(sql: SqlStorage, now: number): void {
   else PacksSql.setWork(sql, "orphans-last", now);
 }
 
-/** A pack's key under `repo`'s prefix, as a job stores one (`<repo>/<id>.pack`). */
+/**
+ * A pack's key under `repo`'s prefix, as a job stores one (`<repo>/<id>.pack`), or a part of a cover
+ * built as a flight (`<repo>/cover-<id>/<n>`).
+ */
 function isPackOf(repo: string, key: string): boolean {
-  return (
-    key.startsWith(repo + "/") &&
-    /^[A-Za-z0-9-]+\.pack$/.test(key.slice(repo.length + 1))
-  );
+  if (!key.startsWith(repo + "/")) return false;
+  const rest = key.slice(repo.length + 1);
+  return /^[A-Za-z0-9-]+\.pack$/.test(rest) || COVER_PART.test(rest);
+}
+
+/** A cover part's name below the repository's prefix: the cover's own name, then the part's index. */
+const COVER_PART = /^(cover-[A-Za-z0-9-]+)\/[0-9]+$/;
+
+/**
+ * The cover a part belongs to (`<repo>/cover-<id>`), which is the key its row and its listing name,
+ * or undefined for a key that isn't a part.
+ */
+function coverOfPart(repo: string, key: string): string | undefined {
+  if (!key.startsWith(repo + "/")) return undefined;
+  const name = COVER_PART.exec(key.slice(repo.length + 1))?.[1];
+  return name === undefined ? undefined : `${repo}/${name}`;
 }
 
 /** A code search segment's key under `repo`'s prefix, as an index build stores one. */
@@ -142,8 +157,21 @@ async function sweep(context: Repo.Context): Promise<void> {
       )
       .map((o) => o.key)
       .filter((k) => !kept.has(k));
-    const named = PacksSql.selectNamed(sql, aged);
-    const orphans = aged.filter((k) => !named.has(k));
+    // A cover's part is named by its cover: its row, a listing or the garbage keep the prefix.
+    const covers = new Map<string, string>();
+    for (const k of aged) {
+      const cover = coverOfPart(repo, k);
+      if (cover !== undefined) covers.set(k, cover);
+    }
+    const named = PacksSql.selectNamed(sql, [
+      ...aged,
+      ...new Set(covers.values()),
+    ]);
+    const orphans = aged.filter((k) => {
+      if (named.has(k)) return false;
+      const cover = covers.get(k);
+      return cover === undefined || !named.has(cover);
+    });
     // Already past the grace: nothing has read it for a day, so the next collect takes it.
     for (const k of orphans)
       PacksSql.insertGarbage(
