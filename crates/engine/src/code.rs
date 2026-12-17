@@ -333,18 +333,19 @@ fn commits_by_prefix(cfg: &Cfg, repo: &str, view: &View, o: &Value) -> Res<Out> 
             g.objects.lookup_prefix(prefix, Some(&mut found)).map_err(|e| format!("prefix: {e}"))?;
             Ok(found.into_iter().collect())
         },
-        |id| g.find_header(*id).ok().map(|h| h.kind()),
+        |id| Ok(g.try_find_header(*id)?.map(|h| h.kind())),
         |id| judge.as_ref().is_none_or(|j| j.holds(id)),
     )
 }
 
 /// The `prefix` action's answer, wherever the objects are read: `candidates` lists the ids that
 /// start with a prefix (in any order, at least the first PREFIX_HEADERS of them), `kind` reads
-/// one's kind, and `readable` says whether it may be read by its id. 400 for prefixes that aren't.
+/// one's kind (an error fails the answer: a candidate left out could make an ambiguous prefix look
+/// unique), and `readable` says whether it may be read by its id. 400 for prefixes that aren't.
 pub(crate) fn prefix_answer(
     o: &Value,
     candidates: impl Fn(gix::hash::Prefix) -> Res<Vec<ObjectId>>,
-    kind: impl Fn(&ObjectId) -> Option<gix::object::Kind>,
+    kind: impl Fn(&ObjectId) -> Res<Option<gix::object::Kind>>,
     readable: impl Fn(&ObjectId) -> bool,
 ) -> Res<Out> {
     let asked: Vec<&str> = o.get("prefixes").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
@@ -357,7 +358,7 @@ pub(crate) fn prefix_answer(
     let mut commits = serde_json::Map::new();
     for p in asked {
         let prefix = gix::hash::Prefix::from_hex(&p.to_ascii_lowercase()).map_err(|e| format!("prefix: {e}"))?;
-        let found = commits_among(candidates(prefix)?, &kind, &readable);
+        let found = commits_among(candidates(prefix)?, &kind, &readable)?;
         commits.insert(p.to_string(), json!(found));
     }
     Ok(Out::Json(200, json!({ "commits": commits })))
@@ -367,14 +368,19 @@ pub(crate) fn prefix_answer(
 /// the commit, two or more are ambiguous, as git has it. Other objects that share the prefix don't
 /// count, as git's commit-ish lookup doesn't count them. Objects ground onto one prefix are cheap
 /// to push, so only the first PREFIX_HEADERS ids have their kind read.
-fn commits_among(mut ids: Vec<ObjectId>, kind: impl Fn(&ObjectId) -> Option<gix::object::Kind>, readable: impl Fn(&ObjectId) -> bool) -> Vec<String> {
+fn commits_among(mut ids: Vec<ObjectId>, kind: impl Fn(&ObjectId) -> Res<Option<gix::object::Kind>>, readable: impl Fn(&ObjectId) -> bool) -> Res<Vec<String>> {
     ids.sort();
     ids.dedup();
     ids.truncate(PREFIX_HEADERS);
-    let mut commits: Vec<String> =
-        ids.into_iter().filter(|id| kind(id) == Some(gix::object::Kind::Commit)).filter(|id| readable(id)).map(|id| id.to_string()).collect();
+    let mut commits = Vec::new();
+    // Readable first: it's a lookup, a kind may be gets.
+    for id in ids.into_iter().filter(|id| readable(id)) {
+        if kind(&id)? == Some(gix::object::Kind::Commit) {
+            commits.push(id.to_string());
+        }
+    }
     commits.truncate(PREFIX_MAX);
-    commits
+    Ok(commits)
 }
 
 /// Every full object id a code body names, outside the fields that aren't the read's (its packs,
@@ -2150,7 +2156,7 @@ mod tests {
         let find = |p: &str, keep: &dyn Fn(&ObjectId) -> bool| {
             let mut ids = HashSet::new();
             g.objects.lookup_prefix(gix::hash::Prefix::from_hex(p).unwrap(), Some(&mut ids)).unwrap();
-            commits_among(ids.into_iter().collect(), |id| g.find_header(*id).ok().map(|h| h.kind()), keep)
+            commits_among(ids.into_iter().collect(), |id| Ok(g.find_header(*id).ok().map(|h| h.kind())), keep).unwrap()
         };
         let sharing = |p: &str| {
             let mut v: Vec<String> = all.iter().filter(|c| c.starts_with(p)).cloned().collect();
@@ -2158,6 +2164,12 @@ mod tests {
             v
         };
         let head = r.head().to_string();
+        // A kind that can't be read fails the answer, never leaves a candidate out: two commits
+        // with one unread would look like one, unique where git says ambiguous.
+        let two: Vec<ObjectId> = all.iter().take(2).map(|c| ObjectId::from_hex(c.as_bytes()).unwrap()).collect();
+        let first = two[0];
+        let failing = commits_among(two, |id| if *id == first { Err("a get failed".into()) } else { Ok(Some(gix::object::Kind::Commit)) }, |_| true);
+        assert!(failing.is_err());
         // Seven digits of one commit: that commit alone.
         assert_eq!(find(&head[..7], &|_| true), vec![head.clone()]);
         // A prefix two commits share: both, so ambiguous.

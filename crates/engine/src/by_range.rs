@@ -102,7 +102,9 @@ fn prefix(store: &Store, o: &Value, judge: Option<&Judge>) -> Res<Out> {
             }
             Ok(ids)
         },
-        |id| gix::objs::FindHeader::try_header(store, id).ok().flatten().map(|h| h.kind),
+        // A failed read fails the answer (the fill answers then): a candidate left out could
+        // make an ambiguous prefix look unique.
+        |id| Ok(gix::objs::FindHeader::try_header(store, id)?.map(|h| h.kind)),
         |id| judge.is_none_or(|j| j.holds(id)),
     )
 }
