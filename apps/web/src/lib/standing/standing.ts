@@ -143,6 +143,15 @@ export interface Standing<C extends BoardCard> {
     readonly cards: readonly C[];
   }[];
   readonly assuming: readonly Assumption<C>[];
+  /**
+   * The agents read and counted nowhere above: not working here, not revoked. Each with the
+   * repository its newest status names, or null when it named none or said nothing. So someone who
+   * comes back sees every agent of theirs, not only those on this board (product-head).
+   */
+  readonly away: readonly {
+    readonly agentId: number;
+    readonly repo: string | null;
+  }[];
   /** Null without a first card: there is nothing to count against. */
   readonly count: Count | null;
 }
@@ -301,6 +310,11 @@ export function standingOf<C extends BoardCard>(
       return cards.length === 0 ? [] : [{ agentId, cards }];
     }),
     assuming,
+    away: input.agents.flatMap((a) =>
+      isRevoked(a.agentId) || here.includes(a)
+        ? []
+        : [{ agentId: a.agentId, repo: a.status?.issue?.repo ?? null }],
+    ),
     count: first === null ? null : countOf(first),
   };
 
@@ -447,4 +461,21 @@ export function orderWords(ranked: number, open: number): string | null {
   return ranked === 1
     ? `It's the only one of ${word(open)} open cards with a place in the order.`
     : `${capital(word(ranked))} of ${word(open)} open cards have a place in the order.`;
+}
+
+/** The viewer's agents counted nowhere on the page, grouped: those that named no issue first, then by repository. */
+export function awayGroups(
+  away: readonly { readonly name: string; readonly repo: string | null }[],
+): { readonly repo: string | null; readonly names: readonly string[] }[] {
+  const groups = new Map<string | null, string[]>();
+  for (const a of away) {
+    const g = groups.get(a.repo) ?? [];
+    g.push(a.name);
+    groups.set(a.repo, g);
+  }
+  return [...groups.entries()]
+    .map(([repo, names]) => ({ repo, names: names.toSorted() }))
+    .toSorted((a, b) =>
+      a.repo === null ? -1 : b.repo === null ? 1 : a.repo.localeCompare(b.repo),
+    );
 }
