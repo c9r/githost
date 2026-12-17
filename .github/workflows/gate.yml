@@ -56,8 +56,40 @@ jobs:
         run: |
           node -e 'const [a, b] = process.versions.node.split(".").map(Number);
             if (!(a >= 26 || (a === 24 && b >= 15))) { console.error(`githost needs Node ^24.15.0 || >=26.0.0 (package.json engines); this runner has ${process.version}`); process.exit(1); }'
+      # pnpm as package.json pins it (packageManager), from Node's corepack, where the machine has
+      # none of its own: githost's job Containers (crates/runner/Dockerfile) carry Node and corepack
+      # but no pnpm, like GitHub's runners. Every gate there failed here, `pnpm: command not found`.
+      - name: pnpm
+        run: |
+          if ! command -v pnpm > /dev/null; then
+            mkdir -p "$HOME/.githost-bin"
+            corepack enable --install-directory "$HOME/.githost-bin" pnpm
+            echo "$HOME/.githost-bin" >> "$GITHUB_PATH"
+          fi
+      # Rust where the machine has none: a job Container's rustup comes without a toolchain, and the
+      # install's postinstall runs cargo. Stable, as the program builds with, and the wasm target
+      # the build needs. The repository's variables, unset, reach the job as '' (above): each falls
+      # back to where the tool would put it in the job's own home.
+      - name: Rust
+        run: |
+          for v in CARGO_HOME:.cargo RUSTUP_HOME:.rustup CARGO_TARGET_DIR:target XDG_CACHE_HOME:.cache; do
+            name="${v%%:*}"
+            if [ -z "${!name}" ]; then
+              case "$name" in CARGO_TARGET_DIR) d="$PWD/${v#*:}" ;; *) d="$HOME/${v#*:}" ;; esac
+              export "$name=$d"
+              echo "$name=$d" >> "$GITHUB_ENV"
+            fi
+          done
+          if ! cargo --version > /dev/null 2>&1; then
+            rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+            rustup default stable
+          fi
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          cargo --version
+      # From the store when it has what the lockfile names (a machine keeping one, PNPM_STORE), and
+      # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
-        run: pnpm install --frozen-lockfile --offline
+        run: pnpm install --frozen-lockfile --prefer-offline
       - name: Gate
         run: |
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
