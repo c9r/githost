@@ -3,6 +3,7 @@
 // object's; its membership, teams and base role are its Tenant's (`t<orgId>`), never the Account's.
 
 import { getAccount } from "@githost/auth/account-client";
+import { HttpError } from "@githost/lib/http-error";
 import {
   accountsByIds,
   accountsByLogins,
@@ -69,10 +70,11 @@ async function standing(
   const baseRole = null;
   const v = deps.viewer;
   if (v === undefined) return { member: false, role: null, baseRole };
-  const which = await membersWhich(
-    deps.tenant,
-    { tenantId: org.id },
-    { ids: [v.accountId] },
+  // The Tenant tells only those inside who's a member; to anyone else it isn't there, which here
+  // means the caller isn't one.
+  const which = await outsideIsNone(
+    membersWhich(deps.tenant, { tenantId: org.id }, { ids: [v.accountId] }),
+    { owners: [] as number[], members: [] as number[] },
   );
   const role = which.owners.includes(v.accountId)
     ? "owner"
@@ -80,6 +82,16 @@ async function standing(
       ? "member"
       : null;
   return { member: role !== null, role, baseRole };
+}
+
+/** What a Tenant read answers, or `none` where the Tenant answers 404: the caller is outside it. */
+async function outsideIsNone<T, N>(read: Promise<T>, none: N): Promise<T | N> {
+  try {
+    return await read;
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return none;
+    throw e;
+  }
 }
 
 /**
@@ -94,7 +106,10 @@ export async function getOrg(deps: Deps, login: string) {
     standing(deps, org),
     deps.viewer === undefined
       ? null
-      : getTenant(deps.tenant, { tenantId: org.id }).then((t) => t.base),
+      : outsideIsNone(
+          getTenant(deps.tenant, { tenantId: org.id }).then((t) => t.base),
+          null,
+        ),
   ]);
   return orgShape(
     deps.origin,
@@ -184,6 +199,7 @@ export async function orgTeams(
 ): Promise<Page<ReturnType<typeof teamShape>>> {
   const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
+  signedIn(deps);
   const org = await orgNamed(deps, login);
   if (!(await standing(deps, org)).member) throw notFound();
   const answer = await tenantTeams(
@@ -223,8 +239,8 @@ export async function userOrgs(
 ): Promise<Page<ReturnType<typeof orgListShape>>> {
   const { limit, skip } = spanOf(q);
   const after = idKeyOf(q);
-  const v = deps.viewer;
-  if (v === undefined || isAgentId(v.accountId)) return emptyPage();
+  const v = signedIn(deps);
+  if (isAgentId(v.accountId)) return emptyPage();
   const { sources } = await viewSources(deps.tenant, {
     tenantId: v.accountId,
   });
