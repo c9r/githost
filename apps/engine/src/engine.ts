@@ -432,6 +432,7 @@ export type CodeAction =
   | "reach"
   | "tags"
   | "mergeability"
+  | "overlap-paths"
   | "hunks"
   | "suggest"
   | "dirs"
@@ -1281,6 +1282,30 @@ export interface CodeActions {
         /** The commit both share; absent when they share none. */
         base?: string | undefined;
       };
+    };
+  };
+  /**
+   * The overlap index's measure (crates/engine/src/overlap.rs held_pairs; githost#95): for each of
+   * ≤ 25 pairs, the paths `theirs` changed since its merge base with `ours` that `ours` doesn't
+   * already have the same way, ≤ `paths` of them. Null: the call's time ran out first (ask again);
+   * `error`: the merge base is past compare's caps, or an object is missing.
+   */
+  "overlap-paths": {
+    params: {
+      pairs: { ours: string; theirs: string }[];
+      paths?: number;
+    };
+    answer: {
+      answers: (
+        | {
+            paths: string[];
+            truncated: boolean;
+            /** The two share no commit: nothing is held. */
+            unrelated?: true | undefined;
+          }
+        | { error: string }
+        | null
+      )[];
     };
   };
   /**

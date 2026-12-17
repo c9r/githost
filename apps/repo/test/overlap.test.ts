@@ -28,6 +28,7 @@ import {
 } from "./fixtures/collab-world.ts";
 import {
   engineAnswering,
+  engineHolding,
   noEngine,
   type EngineCall,
 } from "./fixtures/engine-fake.ts";
@@ -549,7 +550,7 @@ describe("overlap: reads", () => {
   });
 });
 
-/** `access` answering mergeability's paths with `paths` (or failing), recording calls. */
+/** `access` answering the measure (overlap-paths) with `paths` (or failing), recording calls. */
 function measuring(
   access: Repo.ContextAccess,
   paths:
@@ -565,38 +566,21 @@ function measuring(
       ? {
           ...noEngine,
           code(): Promise<never> {
-            calls.push({ action: "mergeability", params: null });
+            calls.push({ action: "overlap-paths", params: null });
             return Promise.reject(new Error("engine unreachable"));
           },
         }
       : paths === "refused"
-        ? engineAnswering({ ok: false, status: 413, message: "too big" }, calls)
-        : Array.isArray(paths)
-          ? engineAnswering(
-              { ok: true, value: { paths: { paths, truncated: false } } },
-              calls,
-            )
-          : "unrelated" in paths
-            ? engineAnswering(
-                {
-                  ok: true,
-                  value: {
-                    paths: {
-                      paths: paths.unrelated,
-                      truncated: false,
-                      unrelated: true,
-                    },
-                  },
-                },
-                calls,
-              )
-            : engineAnswering(
-                {
-                  ok: true,
-                  value: { paths: { paths: paths.truncated, truncated: true } },
-                },
-                calls,
-              );
+        ? engineHolding({ ok: false, status: 413, message: "too big" }, calls)
+        : engineHolding(
+            () =>
+              Array.isArray(paths)
+                ? { paths, truncated: false }
+                : "unrelated" in paths
+                  ? { paths: paths.unrelated, truncated: false, unrelated: true }
+                  : { paths: paths.truncated, truncated: true },
+            calls,
+          );
   return {
     ...access,
     context: { ...access.context, ports: { ...access.context.ports, engine } },
@@ -634,8 +618,7 @@ describe("overlap: review round 1", () => {
       await foldAll(access);
       expect(calls).toHaveLength(1);
       expect(calls[0]?.params).toMatchObject({
-        ours: A,
-        theirs: C,
+        pairs: [{ ours: A, theirs: C }],
         paths: Overlap.REF_PATHS,
       });
       expect(rowsOf(access, "feature")).toEqual(["kept.ts", "new.ts"]);
@@ -652,13 +635,13 @@ describe("overlap: review round 1", () => {
       push(access, agent, "feature", B, changed("own.ts", "mains-since.ts"));
       await foldAll(access);
       expect(calls).toHaveLength(1);
-      expect(calls[0]?.params).toMatchObject({ ours: A, theirs: B });
+      expect(calls[0]?.params).toMatchObject({ pairs: [{ ours: A, theirs: B }] });
       expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
       // It merges main in, and main moves on: the push's paths hold main's, the measure doesn't.
       push(access, agent, "feature", C, changed("mains-merged.ts"));
       await foldAll(access);
       expect(calls).toHaveLength(2);
-      expect(calls[1]?.params).toMatchObject({ ours: A, theirs: C });
+      expect(calls[1]?.params).toMatchObject({ pairs: [{ ours: A, theirs: C }] });
       expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
       // Main changes the merged-in file again, and the branch pushes on: it doesn't stick.
       access.context.sql.exec(
@@ -667,7 +650,7 @@ describe("overlap: review round 1", () => {
       );
       push(access, agent, "feature", D, changed("mains-merged.ts", "own.ts"));
       await foldAll(access);
-      expect(calls[2]?.params).toMatchObject({ ours: B, theirs: D });
+      expect(calls[2]?.params).toMatchObject({ pairs: [{ ours: B, theirs: D }] });
       expect(rowsOf(access, "feature")).toEqual(["own.ts"]);
     });
   });
@@ -763,7 +746,7 @@ describe("overlap: review round 1", () => {
       openPull(access, "feature", B, "stable", D);
       push(access, agent, "feature", C, changed("next.ts", "stables.ts"));
       await foldAll(access);
-      expect(calls.at(-1)?.params).toMatchObject({ ours: D, theirs: C });
+      expect(calls.at(-1)?.params).toMatchObject({ pairs: [{ ours: D, theirs: C }] });
     });
   });
 
@@ -1117,6 +1100,167 @@ describe("overlap: the feed's row (the gateway's collab.overlap)", () => {
       push(access, agent2, "nav", D, changed("src/map.ts"));
       await foldAll(access);
       expect(found()).toHaveLength(1);
+    });
+  });
+});
+
+/** Run overlap/remeasure until the pass ends: one that never ends fails, rather than hang. */
+async function remeasureAll(
+  access: Repo.ContextAccess,
+  now = T0 + 1,
+): Promise<number> {
+  for (let step = 1; step <= 1_000; step++)
+    if (!(await OverlapOps.remeasureStep(access, now))) return step;
+  throw new Error("overlap/remeasure didn't finish in 1,000 steps");
+}
+
+const oidOf = (n: number): string => n.toString(16).padStart(40, "e");
+
+describe("overlap: the default branch takes the work in (githost#95)", () => {
+  it("a branch in main, or whose change main has, leaves the index when main moves; saved work's old rows go too", async () => {
+    const calls: EngineCall[] = [];
+    // What each tip holds against main: B landed whole, C still changes a.ts (main squashed its
+    // b.ts in), D another file nobody else touches.
+    const holds: Record<string, string[]> = {
+      [B]: [],
+      [C]: ["a.ts"],
+      [D]: ["d.ts"],
+    };
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      const access = plain;
+      const engine = engineHolding(
+        (p) => ({ paths: holds[p.theirs] ?? [], truncated: false }),
+        calls,
+      );
+      const real: Repo.ContextAccess = {
+        ...access,
+        context: {
+          ...access.context,
+          ports: { ...access.context.ports, engine },
+        },
+      };
+      // Pushed before main took them in: each measured as it was then.
+      const before = engineHolding(
+        (p) => ({
+          paths:
+            p.theirs === B
+              ? ["a.ts", "b.ts"]
+              : p.theirs === C
+                ? ["a.ts", "b.ts"]
+                : ["d.ts"],
+          truncated: false,
+        }),
+        calls,
+      );
+      const early: Repo.ContextAccess = {
+        ...access,
+        context: {
+          ...access.context,
+          ports: { ...access.context.ports, engine: before },
+        },
+      };
+      push(early, agent, "landed", B, changed("a.ts", "b.ts"));
+      push(early, agent2, "squashed", C, changed("a.ts", "b.ts"));
+      push(early, agent2, "other", D, changed("d.ts"));
+      await foldAll(early);
+      // Saved work indexed before it was left out (#40's time), as githost.ai still has it.
+      real.context.sql.exec(
+        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'a.ts', ?, ?, ?)",
+        HEADS + "ended/githost/x/20261216T000000Z",
+        AGENT2,
+        PERSON,
+        T0,
+      );
+      expect(rowsOf(real, "landed")).toEqual(["a.ts", "b.ts"]);
+      expect(
+        OverlapOps.byRef(real, "squashed", null).hits.map((h) => h.ref),
+      ).toEqual([HEADS + "landed", HEADS + "landed"]);
+
+      // Main takes them in: a pass is armed, once however often main moves meanwhile.
+      push(real, agent, "main", oidOf(1), changed("a.ts", "b.ts"));
+      push(real, agent, "main", oidOf(2), changed("x.ts"));
+      expect(
+        queued(real).filter((m) => m.type === "overlap/remeasure"),
+      ).toHaveLength(1);
+      calls.length = 0;
+      await remeasureAll(real);
+      expect(rowsOf(real, "landed")).toEqual([]);
+      expect(rowsOf(real, "squashed")).toEqual(["a.ts"]);
+      expect(rowsOf(real, "other")).toEqual(["d.ts"]);
+      expect(rowsOf(real, "ended/githost/x/20261216T000000Z")).toEqual([]);
+      // One engine read a step, every pair against main's tip as the pass began.
+      expect(calls.map((c) => c.action)).toEqual(["overlap-paths"]);
+      expect(calls[0]?.params).toMatchObject({
+        pairs: [
+          { ours: oidOf(2), theirs: B },
+          { ours: oidOf(2), theirs: D },
+          { ours: oidOf(2), theirs: C },
+        ],
+      });
+      expect(OverlapOps.byRef(real, "squashed", null).hits).toEqual([]);
+      expect(OverlapOps.byRef(real, "landed", null).hits).toEqual([]);
+    });
+  });
+
+  it("pages through many refs, picks up after a read that ran out of time, and starts again when main moved during the pass", async () => {
+    const calls: EngineCall[] = [];
+    let first = true;
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      const engine = engineHolding((p) => {
+        // The first call runs out of time at its third pair.
+        if (first && calls.length === 1 && p.theirs === oidOf(102)) {
+          first = false;
+          return null;
+        }
+        // The last branch still holds its path.
+        return { paths: p.theirs === oidOf(129) ? ["x.ts"] : [], truncated: false };
+      }, calls);
+      const access: Repo.ContextAccess = {
+        ...plain,
+        context: {
+          ...plain.context,
+          ports: { ...plain.context.ports, engine },
+        },
+      };
+      const n = 30;
+      for (let i = 0; i < n; i++) {
+        const name = "b" + String(i).padStart(2, "0");
+        plain.context.sql.exec(
+          "INSERT INTO refs (name, oid) VALUES (?, ?)",
+          HEADS + name,
+          oidOf(100 + i),
+        );
+        plain.context.sql.exec(
+          "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'x.ts', ?, ?, ?)",
+          HEADS + name,
+          AGENT,
+          OWNER,
+          T0,
+        );
+      }
+      push(access, agent, "main", oidOf(1), changed("y.ts"));
+      // A first step, then main moves again mid-pass: the pass ends by starting over.
+      calls.length = 0;
+      expect(await OverlapOps.remeasureStep(access, T0 + 1)).toBe(true);
+      plain.context.sql.exec(
+        "UPDATE refs SET oid = ? WHERE name = 'refs/heads/main'",
+        oidOf(3),
+      );
+      await remeasureAll(access);
+      for (let i = 0; i < n - 1; i++)
+        expect(rowsOf(access, "b" + String(i).padStart(2, "0"))).toEqual([]);
+      expect(rowsOf(access, "b29")).toEqual(["x.ts"]);
+      // The restart measured against the new tip.
+      const ours = calls.flatMap(
+        (c) => (c.params as { pairs: { ours: string }[] }).pairs,
+      );
+      expect(ours.at(-1)?.ours).toBe(oidOf(3));
+      // The pair that ran out of time was asked again, after the ones before it.
+      expect(
+        ours.filter((p) => (p as { theirs?: string }).theirs === oidOf(102)),
+      ).toHaveLength(2);
     });
   });
 });

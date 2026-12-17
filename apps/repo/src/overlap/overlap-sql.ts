@@ -5,11 +5,13 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/overlap/0001-overlap.sql";
 import migration0002 from "../../migrations/overlap/0002-watched.sql";
+import migration0003 from "../../migrations/overlap/0003-remeasure.sql";
 import type * as Repo from "../repo/repo.ts";
 
 const overlapMigrations: readonly Migration[] = [
   { aspect: "overlap", version: 1, name: "overlap", sql: migration0001 },
   { aspect: "overlap", version: 2, name: "watched", sql: migration0002 },
+  { aspect: "overlap", version: 3, name: "remeasure", sql: migration0003 },
 ];
 
 /** A JSON column holding a list of strings (written by this module); [] if it isn't one. */
@@ -547,8 +549,110 @@ function setSweepDue(sql: SqlStorage, due: number | null): void {
     .toArray();
 }
 
-export type { PathRow, PendingInsert, PendingKind, PendingRow, Pusher };
+/** The indexed refs after `after` in name order, ≤ `limit`: one seek of the primary key each. */
+function selectRefsAfter(
+  sql: SqlStorage,
+  after: string,
+  limit: number,
+): string[] {
+  const refs: string[] = [];
+  let at = after;
+  while (refs.length < limit) {
+    const row = sql
+      .exec<{
+        ref: string;
+      }>("SELECT ref FROM branch_paths WHERE ref > ? ORDER BY ref LIMIT 1", at)
+      .toArray()[0];
+    if (row === undefined) break;
+    refs.push(row.ref);
+    at = row.ref;
+  }
+  return refs;
+}
+
+/** `ref`'s rows other than `paths` (≤ REF_PATHS by construction): what its base now has. */
+function keepPaths(
+  sql: SqlStorage,
+  ref: string,
+  paths: readonly string[],
+): number {
+  return sql
+    .exec(
+      "DELETE FROM branch_paths WHERE ref = ? AND path NOT IN (SELECT value FROM json_each(?)) RETURNING path",
+      ref,
+      JSON.stringify(paths),
+    )
+    .toArray().length;
+}
+
+/** Whether a push of `ref` waits to fold (its own measure will answer for it). */
+function anyPendingOf(sql: SqlStorage, ref: string): boolean {
+  return (
+    sql
+      .exec("SELECT 1 FROM overlap_pending WHERE ref = ? LIMIT 1", ref)
+      .toArray().length > 0
+  );
+}
+
+type Remeasure = {
+  readonly armed: boolean;
+  readonly base: string | null;
+  readonly after: string;
+};
+
+function selectRemeasure(sql: SqlStorage): Remeasure {
+  const row = sql
+    .exec<{
+      remeasure: number | null;
+      base: string | null;
+      after: string;
+    }>(
+      "SELECT remeasure, remeasure_base AS base, remeasure_after AS after FROM overlap_marks WHERE one = 1",
+    )
+    .one();
+  return { armed: row.remeasure !== null, base: row.base, after: row.after };
+}
+
+/** Arm a pass from the start; true when it wasn't armed (the caller enqueues overlap/remeasure). */
+function armRemeasure(sql: SqlStorage): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE overlap_marks SET remeasure = 1, remeasure_base = NULL, remeasure_after = '' " +
+          "WHERE one = 1 AND remeasure IS NULL RETURNING one",
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The pass's place: its base and the last ref measured. */
+function setRemeasure(sql: SqlStorage, base: string | null, after: string): void {
+  sql
+    .exec(
+      "UPDATE overlap_marks SET remeasure_base = ?, remeasure_after = ? WHERE one = 1 RETURNING one",
+      base,
+      after,
+    )
+    .toArray();
+}
+
+function clearRemeasure(sql: SqlStorage): void {
+  sql
+    .exec(
+      "UPDATE overlap_marks SET remeasure = NULL, remeasure_base = NULL, remeasure_after = '' WHERE one = 1 RETURNING one",
+    )
+    .toArray();
+}
+
+export type { PathRow, PendingInsert, PendingKind, PendingRow, Pusher, Remeasure };
 export {
+  selectRefsAfter,
+  keepPaths,
+  anyPendingOf,
+  selectRemeasure,
+  armRemeasure,
+  setRemeasure,
+  clearRemeasure,
   overlapMigrations as migrations,
   setPushers,
   setPendingCursor,

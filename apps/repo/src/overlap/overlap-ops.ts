@@ -54,6 +54,8 @@ const LINE_REFS = 50;
 const STALE_REFS = 20;
 /** Told overlaps one forget step removes per side. */
 const FORGET_PAGE = 200;
+/** Refs one remeasure step reads, in one engine call (the engine's MEASURE_PAIRS). */
+const REMEASURE_REFS = 25;
 /** Engine reads a measure may fail before it folds as a push. */
 const MAX_ATTEMPTS = 5;
 /** The pause before a failed engine read is tried again. */
@@ -181,7 +183,7 @@ function live(context: Context, ref: string): boolean {
 
 function enqueue(
   context: Context,
-  type: "overlap/fold" | "overlap/sweep",
+  type: "overlap/fold" | "overlap/sweep" | "overlap/remeasure",
   at?: number,
 ): void {
   QueueSql.enqueue(
@@ -229,6 +231,8 @@ function refMoved(
   const { context } = access;
   if (command.name === HEADS + context.entity.defaultBranch) {
     watchedMoved(context, write, command, now);
+    // What the default branch took in is no one's work any more: the index is measured again.
+    if (command.new !== ZERO_OID) queueRemeasure(context);
     return;
   }
   if (!indexed(context, command.name)) return;
@@ -640,8 +644,9 @@ function announce(
   }
 }
 
-/** The engine's answer for a measure: mergeability's `paths` (merge base..the new tip). */
-type PathsAnswer = CodeActions["mergeability"]["answer"];
+/** The engine's answer for a measure: what each tip holds against its base (overlap-paths). */
+type HeldAnswer = CodeActions["overlap-paths"]["answer"];
+type Held = HeldAnswer["answers"][number];
 
 /**
  * A branch push's measure (one engine read, none when its pull request measured that commit): the
@@ -671,23 +676,28 @@ async function measure(
     answer = "refused";
   else
     try {
-      const a = await context.ports.engine.code<PathsAnswer>(
+      const a = await context.ports.engine.code<HeldAnswer>(
         await codeGrant(context, null),
-        "mergeability",
-        { ours, theirs: row.oid, methods: [], paths: Overlap.REF_PATHS },
+        "overlap-paths",
+        {
+          pairs: [{ ours, theirs: row.oid }],
+          paths: Overlap.REF_PATHS,
+        },
       );
       // A truncated list isn't the branch's whole change: fold the push's paths instead. Another
       // history (an orphan branch, an unrelated import) isn't work on the base at all: it holds
-      // nothing, rather than every file it has.
-      const paths = a.ok ? a.value.paths : undefined;
+      // nothing, rather than every file it has. Null (out of time) is tried again.
+      const held: Held | undefined = a.ok ? a.value.answers[0] : undefined;
       answer =
-        paths === undefined
+        held === undefined || (held !== null && "error" in held)
           ? "refused"
-          : paths.unrelated === true
-            ? { paths: [] }
-            : paths.truncated
-              ? "refused"
-              : { paths: paths.paths };
+          : held === null
+            ? null
+            : held.unrelated === true
+              ? { paths: [] }
+              : held.truncated
+                ? "refused"
+                : { paths: held.paths };
     } catch (error) {
       console.error(
         "overlap/fold: the engine's paths failed:",
@@ -887,6 +897,114 @@ function pullClosed(
   if (others.length === 0) queueForget(context, HEADS + row.headRef, now);
 }
 
+/** The remeasure pass armed (the default branch moved), unless it's under way: its end looks again. O(1). */
+function queueRemeasure(context: Context): void {
+  if (OverlapSql.armRemeasure(context.sql)) enqueue(context, "overlap/remeasure");
+}
+
+/** A ref's tip, and its base's: its open pull request's base, else the default branch. Null when it isn't measurable work. */
+function pairOf(
+  context: Context,
+  ref: string,
+): { readonly ours: string; readonly theirs: string } | null {
+  const { sql } = context;
+  const n = pullOfRef(ref);
+  const pull = n ?? prOf(context, ref);
+  const row = pull === null ? undefined : PullsSql.selectRow(sql, pull);
+  const theirs =
+    n !== undefined ? (row?.headOid ?? null) : (RefsSql.select(sql, ref)?.oid ?? null);
+  const base = row?.baseRef ?? context.entity.defaultBranch;
+  const ours = RefsSql.select(sql, HEADS + base)?.oid ?? null;
+  return theirs === null || ours === null ? null : { ours, theirs };
+}
+
+/**
+ * overlap/remeasure (githost#95): the next ≤ REMEASURE_REFS indexed refs by name, each measured
+ * again against its base in one engine read (overlap-paths), keep only the paths they still hold:
+ * a branch whose work the default branch took in (merged, squashed, cherry-picked) leaves the index,
+ * path by path. Never adds a path: a push does that. A ref that isn't indexed work (saved work under
+ * ended/, rows from before it was left out), or no longer live, is forgotten. A ref with a push
+ * waiting, or whose tip or base moved during the read, is left to its own measure. When the pass
+ * reaches the end and the default branch moved since it began, it starts again. One engine read a
+ * step, ≤ REMEASURE_REFS seeks and indexed reads per ref. Returns whether more is left.
+ */
+async function remeasureStep(
+  access: Repo.ContextAccess,
+  now: number,
+): Promise<boolean> {
+  const { context } = access;
+  const { sql } = context;
+  const main = HEADS + context.entity.defaultBranch;
+  type Asked = { ref: string; ours: string; theirs: string };
+  const plan = context.storage.transactionSync(() => {
+    const at = OverlapSql.selectRemeasure(sql);
+    const base = at.base ?? RefsSql.select(sql, main)?.oid ?? null;
+    const refs = OverlapSql.selectRefsAfter(sql, at.after, REMEASURE_REFS);
+    const asked: Asked[] = [];
+    for (const ref of refs) {
+      if (!indexed(context, ref) || !live(context, ref)) {
+        OverlapSql.deleteRefRows(sql, ref);
+        queueForget(context, ref, now);
+        continue;
+      }
+      if (OverlapSql.anyPendingOf(sql, ref)) continue;
+      const pair = pairOf(context, ref);
+      if (pair !== null) asked.push({ ref, ...pair });
+    }
+    OverlapSql.setRemeasure(sql, base, at.after);
+    return { base, refs, asked };
+  });
+  let answers: readonly Held[] = [];
+  if (plan.asked.length > 0) {
+    const a = await context.ports.engine.code<HeldAnswer>(
+      await codeGrant(context, null),
+      "overlap-paths",
+      {
+        pairs: plan.asked.map(({ ours, theirs }) => ({ ours, theirs })),
+        paths: Overlap.REF_PATHS,
+      },
+    );
+    if (!a.ok) throw new Error("overlap-paths answered " + String(a.status));
+    answers = a.value.answers;
+  }
+  return context.storage.transactionSync(() => {
+    // Where this step got to: past the last ref it read, or before the first the engine ran out of time for.
+    let after = plan.refs.at(-1) ?? null;
+    for (const [i, q] of plan.asked.entries()) {
+      const held = answers[i] ?? null;
+      if (held === null) {
+        const k = plan.refs.indexOf(q.ref);
+        after = k > 0 ? (plan.refs[k - 1] ?? null) : OverlapSql.selectRemeasure(sql).after;
+        break;
+      }
+      if ("error" in held || held.truncated) continue;
+      const current = pairOf(context, q.ref);
+      if (
+        current === null ||
+        current.ours !== q.ours ||
+        current.theirs !== q.theirs ||
+        OverlapSql.anyPendingOf(sql, q.ref)
+      )
+        continue;
+      OverlapSql.keepPaths(sql, q.ref, held.unrelated === true ? [] : held.paths);
+    }
+    const done = plan.refs.length < REMEASURE_REFS && after === (plan.refs.at(-1) ?? null);
+    if (!done) {
+      OverlapSql.setRemeasure(sql, plan.base, after ?? "");
+      enqueue(context, "overlap/remeasure");
+      return true;
+    }
+    const tip = RefsSql.select(sql, main)?.oid ?? null;
+    if (tip !== null && tip !== plan.base) {
+      OverlapSql.setRemeasure(sql, tip, "");
+      enqueue(context, "overlap/remeasure");
+      return true;
+    }
+    OverlapSql.clearRemeasure(sql);
+    return false;
+  });
+}
+
 /** overlap/sweep: ≤ STALE_REFS refs with no push for STALE_MS queued to forget; the next due time, or null. */
 function sweep(access: Repo.ContextAccess, now: number): number | null {
   const { context } = access;
@@ -1035,8 +1153,9 @@ function hitsOf(
     if (!prs.has(r.ref)) prs.set(r.ref, prOf(context, r.ref));
   // A ref that became the default branch keeps rows until its next fold or forget: not shown.
   const main = HEADS + context.entity.defaultBranch;
+  // Nor saved work (ended/) indexed before it was left out: the next remeasure pass forgets it.
   return rows
-    .filter((r) => r.ref !== main)
+    .filter((r) => r.ref !== main && !isEnded(r.ref))
     .map((r) => ({ ...r, pull: prs.get(r.ref) ?? null }))
     .toSorted((a, b) =>
       a.pushedAt !== b.pushedAt
@@ -1208,6 +1327,7 @@ export {
   pullClosed,
   pullMerged,
   sweep,
+  remeasureStep,
   byRef,
   byPath,
   forPull,
