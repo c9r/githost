@@ -538,9 +538,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/codespaces",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "The caller's agents' machines whose latest goal is in this repository: the person's GET /codespaces?repo= (1), names and repositories (2). rest listOwnCodespaces.",
+      "The caller's agents' machines whose latest goal is in this repository: the person's GET /codespaces?repo= (1), names and repositories (2). rest listOwnCodespaces (its bound counts a repository_id's lookup this path doesn't make).",
   },
   {
     aspect: "rest",

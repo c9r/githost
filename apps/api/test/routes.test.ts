@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { agentAccount, messageInbox } from "./agent-fakes.ts";
 import * as Orgs from "@githost/rest/orgs";
+import * as CodespacesRest from "@githost/rest/codespaces";
 import * as Archived from "@githost/rest/archived";
 import * as Actions from "@githost/rest/actions";
 import * as Ci from "@githost/rest/ci";
@@ -343,6 +344,57 @@ const USER_INBOX_CALLS: readonly (readonly [
     { at: 1 },
   ],
 ];
+
+/** GitHub's codespaces over agents' machines (codespaces-ops.ts). */
+const CODESPACES_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+])[] = [
+  ["GET", "/api/v3/user/codespaces", "/api/v3/user/codespaces", undefined],
+  [
+    "GET",
+    "/api/v3/repos/:owner/:repo/codespaces",
+    "/api/v3/repos/mona/pin/codespaces",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/repos/:owner/:repo/codespaces/machines",
+    "/api/v3/repos/mona/pin/codespaces/machines",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/user/codespaces/:codespace_name",
+    "/api/v3/user/codespaces/mona-scout-1",
+    undefined,
+  ],
+  [
+    "POST",
+    "/api/v3/user/codespaces/:codespace_name/start",
+    "/api/v3/user/codespaces/mona-scout-1/start",
+    undefined,
+  ],
+  [
+    "POST",
+    "/api/v3/user/codespaces/:codespace_name/stop",
+    "/api/v3/user/codespaces/mona-scout-1/stop",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/user/codespaces/:codespace_name/machines",
+    "/api/v3/user/codespaces/mona-scout-1/machines",
+    undefined,
+  ],
+];
+
+/** A codespaces route (codespaces-ops.ts). */
+const codespacesRoute = (path: string): boolean =>
+  path.startsWith("/api/v3/user/codespaces") ||
+  path.startsWith("/api/v3/repos/:owner/:repo/codespaces");
 
 /** The caller's own agents (user-agents-ops.ts). */
 const USER_AGENTS_CALLS: readonly (readonly [
@@ -3417,6 +3469,7 @@ const CASES: readonly Case[] = [
     ...ACCOUNT_CALLS,
     ...USER_INBOX_CALLS,
     ...USER_AGENTS_CALLS,
+    ...CODESPACES_CALLS,
     ...DELETED_CALLS,
   ].map(([method, route, path, body]): Case => ({
     method,
@@ -4093,6 +4146,28 @@ describe("each route's subrequest bound", () => {
     });
   });
 
+  it("codespaces: the caller's 3 and rest's codespaces BOUNDS", () => {
+    const B = CodespacesRest.BOUNDS;
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => codespacesRoute(r.path)).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      "GET /api/v3/user/codespaces": 3 + B.listOwnCodespaces,
+      "GET /api/v3/repos/:owner/:repo/codespaces": 3 + B.listOwnCodespaces,
+      "GET /api/v3/repos/:owner/:repo/codespaces/machines": 3 + B.repoMachines,
+      "GET /api/v3/user/codespaces/:codespace_name": 3 + B.getOwnCodespace,
+      "POST /api/v3/user/codespaces/:codespace_name/start":
+        3 + B.actOnCodespace,
+      "POST /api/v3/user/codespaces/:codespace_name/stop": 3 + B.actOnCodespace,
+      "GET /api/v3/user/codespaces/:codespace_name/machines":
+        3 + B.codespaceMachines,
+    });
+  });
+
   it("the caller's own Inbox: the caller's 3 and rest's push and watches BOUNDS", () => {
     expect(
       Object.fromEntries(
@@ -4153,6 +4228,7 @@ describe("each route's subrequest bound", () => {
             r.path !== "/api/repos/:repo/teams/:slug" &&
             !userInboxRoute(r.path) &&
             !userAgentsRoute(r.method + " " + r.path) &&
+            !codespacesRoute(r.path) &&
             !deletedRoute(r.path) &&
             !accountRoute(r.method + " " + r.path) &&
             !notificationsRoute(r.path) &&
