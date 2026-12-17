@@ -9,6 +9,7 @@ import type {
 } from "@githost/engine/contract";
 import type { Claims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as Objects from "../src/objects/objects.ts";
 import { MADE_KEPT_MS, MAX_UNUSED_OBJECTS } from "../src/objects/objects.ts";
@@ -56,6 +57,8 @@ interface World {
   readonly reached: Set<string>;
   /** Run as the engine makes an object. */
   during: () => void;
+  /** What `make` answers instead of making, when set: the engine's refusal. */
+  refuse: Engine.Answer<unknown> | null;
 }
 
 /** A repository with main at MAIN in one pack, and an engine that makes BLOB, TREE and COMMIT. */
@@ -85,8 +88,9 @@ function world(base: Repo.ContextAccess): World {
     [STRANGER, "commit"],
   ]);
   const reached = new Set<string>();
-  const w: Pick<World, "during" | "scan"> = {
+  const w: Pick<World, "during" | "refuse"> = {
     during: () => {},
+    refuse: null,
   };
   const made = {
     blob: { oid: BLOB, names: [] },
@@ -100,6 +104,7 @@ function world(base: Repo.ContextAccess): World {
     calls.push([action, params]);
     if (action === "make") {
       w.during();
+      if (w.refuse !== null) return w.refuse;
       const { kind } = params["object"] as Objects.MakeObject;
       if (kind === "tag") throw new Error("no tags here");
       kinds.set(made[kind].oid, kind);
@@ -288,6 +293,45 @@ describe("POST /objects", () => {
     if (author?.kind !== "commit") throw new Error("no commit made");
     expect(author.author.name).toBe("octo");
     expect(author.committer).toEqual(author.author);
+  });
+
+  it("secret scanning: an object the engine refuses for holding a githost credential is refused by where it is, and the holder's Account is sent its hash", async () => {
+    const HASH = "5".repeat(64);
+    const HOLDER = 4242;
+    const sent: unknown[] = [];
+    const spy = vi
+      .spyOn(env.CredentialLeakedQueue, "sendBatch")
+      .mockImplementation(async (messages) => {
+        sent.push(...[...messages].map((m) => m.body));
+        return { metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } } };
+      });
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      w.refuse = {
+        ok: false,
+        status: 422,
+        message: "this write holds githost credentials (1 found)",
+        detail: {
+          tokens: [{ account: HOLDER, hash: HASH, object: BLOB }],
+          tokensMore: false,
+        },
+      };
+      const found = await refused(make(w, blob));
+      return { found, kept: ObjectsSql.isMade(w.access.context.sql, BLOB) };
+    }).finally(() => spy.mockRestore());
+    expect(out.found).toMatch(
+      /^422 Secret scanning refused a git object: it holds a githost credential/,
+    );
+    expect(out.found).toContain("object " + BLOB.slice(0, 12));
+    expect(out.kept).toBe(false);
+    expect(JSON.stringify(sent)).toContain('"where":"in a git object to ');
+    expect(sent).toEqual([
+      expect.objectContaining({
+        kind: "credential-leaked",
+        accountId: HOLDER,
+        hashes: [HASH],
+      }),
+    ]);
   });
 
   it("refuses past the repository's limit of unused objects, before it reserves anything", async () => {
