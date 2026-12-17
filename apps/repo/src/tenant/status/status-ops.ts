@@ -123,6 +123,9 @@ function parseUserBody(body: Json): Status.UserDef {
   if (expiresAt !== null && !isInt(expiresAt))
     throw invalid("expiresAt: when it stops, in ms, or null");
   if (typeof limited !== "boolean") throw invalid("limited: true or false");
+  const orgId = body.orgId ?? null;
+  if (orgId !== null && !(isInt(orgId) && orgId > 0))
+    throw invalid("orgId: an organization's account id, or null");
   const words = isStr(body.text) ? line(body.text) : "";
   if (words === "" && said === null)
     throw invalid("text or emoji: a status says something");
@@ -130,7 +133,7 @@ function parseUserBody(body: Json): Status.UserDef {
     words === ""
       ? { text: "", issue: parseIssueBody(body.issue ?? null) }
       : parseBody(body);
-  return { ...def, emoji: said, expiresAt, limited };
+  return { ...def, orgId, emoji: said, expiresAt, limited };
 }
 
 /**
@@ -162,8 +165,17 @@ function changeUser(
   now: number,
 ): Status.UserVal {
   const p = requireHome(access);
-  const { sql } = access.context;
+  const { sql, entity } = access.context;
   const { emoji, expiresAt, limited } = def;
+  // GitHub's default is public; an agent a person owns is read by that person and their agents, as
+  // its `status` tool says it, since GitHub has no agents to follow.
+  const scope: Status.Scope =
+    def.orgId === entity.tenantId ||
+    (def.orgId === null && p.kind === "agent" && entity.kind === "User")
+      ? { kind: "home" }
+      : def.orgId === null
+        ? { kind: "public" }
+        : { kind: "org", orgId: def.orgId };
   const said = StatusSql.insert(sql, {
     text: def.text,
     issue: def.issue,
@@ -174,7 +186,7 @@ function changeUser(
         ? (DirectorySql.selectChain(sql, p.id)?.[0] ?? null)
         : null,
     session: p.session,
-    user: { emoji, expiresAt, limited },
+    user: { scope, emoji, expiresAt, limited },
   });
   if (p.kind === "agent") DirectorySql.setSaid(sql, p.id, said.id);
   return { status: said, emoji, expiresAt, limited };
@@ -187,40 +199,19 @@ function clearUser(access: Tenant.ContextAccess, now: number): void {
 }
 
 /**
- * Whether the caller answers for the account homed here: for an agent, who reads its statuses
- * (requireAgent); for the person this Tenant is, themselves and the agents homed here.
- */
-function answersFor(access: Tenant.ContextAccess, accountId: number): boolean {
-  const { entity } = access.context;
-  if (accountId === entity.tenantId && entity.kind !== "Organization") {
-    const p = TenantAuth.principalOf(access);
-    return p.kind === "agent" ? p.owner === accountId : p.id === accountId;
-  }
-  try {
-    requireAgent(access, accountId);
-    return true;
-  } catch (error) {
-    if (error instanceof HttpError && error.status === 404) return false;
-    throw error;
-  }
-}
-
-/**
- * `GET /user-status`: an account's GitHub user status now. To whoever answers for it, whatever it
- * says; to anyone else, only one that names an issue, for the front to show where the caller reads
- * that issue (StatusUserNow).
+ * `GET /user-status`: an account's GitHub user status now, as the caller sees it (seenBy): null for
+ * one it doesn't, and what's left to judge for one only the front can (StatusUserNow).
  */
 function userNow(
   access: Tenant.ContextAccess,
   accountId: number,
   now: number,
 ): Status.UserNow {
-  const answers = answersFor(access, accountId);
   const user = StatusSql.selectUser(access.context.sql, accountId, now);
-  return {
-    now: answers || user?.status.issue != null ? user : null,
-    answers,
-  };
+  if (user === null) return { now: null, judge: null };
+  const seen = seenBy(access)(user.status);
+  if (seen === false) return { now: null, judge: null };
+  return { now: user, judge: seen === true ? null : seen };
 }
 
 /**
@@ -282,47 +273,102 @@ function requireAllWords(access: Tenant.ContextAccess): void {
 }
 
 /**
- * Which statuses the caller sees, of those it may read: the Tenant's owners and an agent's chain see
- * all of that agent's; someone who reads them only for being inside sees one that names an issue only
- * where they read its repository, as a comment there would be (#105). That's this Tenant's own
- * repositories, from its own rows (no call); one of another owner's is left out. Each agent and each
- * repository is judged once a read.
+ * Whether the caller reads a repository whose issue a status names, from this Tenant's own rows (no
+ * call): its rank there, or the chain's above it, or the public floor. A repository of another owner
+ * has no rows here, so it reads as no: seenBy leaves that to the front.
+ */
+function readsRepoHere(
+  access: Tenant.ContextAccess,
+  p: Principal,
+  repoId: number,
+): boolean {
+  return (
+    ReachSql.chainRankOn(access.context.sql, repoId, [p.id, ...p.chain], {
+      public: true,
+      direct: true,
+    }) > 0
+  );
+}
+
+/**
+ * Whether the caller answers for an account homed here, and so sees all it says: for an agent, its
+ * chain or the Tenant's owners (requireAgent); for the person this Tenant is, themselves and the
+ * agents they own.
+ */
+function answersFor(access: Tenant.ContextAccess, accountId: number): boolean {
+  const { entity } = access.context;
+  if (accountId === entity.tenantId && entity.kind !== "Organization") {
+    const p = TenantAuth.principalOf(access);
+    return p.kind === "agent" ? p.owner === accountId : p.id === accountId;
+  }
+  try {
+    requireAgent(access, accountId);
+    return true;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return false;
+    throw error;
+  }
+}
+
+/**
+ * Whether the caller sees a status (#105, #118): whoever answers for its account sees all of it. One
+ * that names an issue is seen where the caller reads that repository, as a comment there would be,
+ * whatever its scope; one that names none, by its scope: the people and agents of whoever owns the
+ * account (`home`, isInside), anyone (`public`), or an organization's (`org`). What only another
+ * owner's Tenant knows (its repository, its members) is answered as a Status.Seen to judge. Each
+ * account, repository and the caller's standing is judged once a read.
+ */
+function seenBy(
+  access: Tenant.ContextAccess,
+): (status: Status.Val) => Status.Seen {
+  const p = TenantAuth.principalOf(access);
+  const tenantId = access.context.entity.tenantId;
+  const once = <K, V>(read: (k: K) => V): ((k: K) => V) => {
+    const held = new Map<K, V>();
+    return (k) => {
+      if (held.has(k)) return held.get(k) as V;
+      const v = read(k);
+      held.set(k, v);
+      return v;
+    };
+  };
+  // A token narrowed to some repositories reads no one's words that name none, since they can be
+  // about any repository, unless they're public or its own.
+  const narrowed = p.token !== null && p.token.repos !== "all";
+  const answers = once(
+    (accountId: number) =>
+      accountId === p.id || (!narrowed && answersFor(access, accountId)),
+  );
+  const reads = once((repoId: number) => readsRepoHere(access, p, repoId));
+  const inside = once(() => !narrowed && TenantAuth.isInside(access, p));
+  return (status) => {
+    if (answers(status.agentId)) return true;
+    const { issue, scope } = status;
+    if (issue !== null)
+      return reads(issue.repoId) || { kind: "repo", repoId: issue.repoId };
+    switch (scope.kind) {
+      case "public":
+        return true;
+      case "home":
+        return inside(null);
+      case "org":
+        return scope.orgId === tenantId
+          ? inside(null)
+          : { kind: "org", orgId: scope.orgId };
+    }
+  };
+}
+
+/**
+ * Which statuses a list shows: those seenBy sees. What it would leave to the front (another owner's
+ * repository or organization) is left out here, as lists have always left another owner's out.
  */
 function wordsShown(
   access: Tenant.ContextAccess,
 ): (status: Status.Val) => boolean {
   if (readsAll(access)) return () => true;
-  const p = TenantAuth.principalOf(access);
-  const chain = new Map<number, boolean>();
-  const answersFor = (agentId: number): boolean => {
-    const held = chain.get(agentId);
-    if (held !== undefined) return held;
-    let reads = true;
-    try {
-      requireAgent(access, agentId);
-    } catch (error) {
-      if (!(error instanceof HttpError) || error.status !== 404) throw error;
-      reads = false;
-    }
-    chain.set(agentId, reads);
-    return reads;
-  };
-  const repos = new Map<number, boolean>();
-  const readsRepo = (repoId: number): boolean => {
-    const held = repos.get(repoId);
-    if (held !== undefined) return held;
-    const reads =
-      ReachSql.chainRankOn(access.context.sql, repoId, [p.id, ...p.chain], {
-        public: true,
-        direct: true,
-      }) > 0;
-    repos.set(repoId, reads);
-    return reads;
-  };
-  return (status) =>
-    answersFor(status.agentId) ||
-    status.issue === null ||
-    readsRepo(status.issue.repoId);
+  const seen = seenBy(access);
+  return (status) => seen(status) === true;
 }
 
 /** The agent itself, its chain, or the Tenant's owners: 404 for anyone else. */

@@ -12,3 +12,10 @@ CREATE TABLE status_cleared (
   seq INTEGER NOT NULL,
   at INTEGER NOT NULL
 );
+-- Who reads a status that names no issue, past whoever answers for its account: GitHub's scope.
+-- `home`: the people and agents of whoever owns the account (the `status` tool's, and every status
+-- said before this); `public`: anyone (changeUserStatus's default for a person or an organization's
+-- agent); `org`: the members and agents of `scope_org_id`. A status that names an issue is read by
+-- whoever reads that issue's repository, whatever its scope.
+ALTER TABLE status ADD COLUMN scope TEXT NOT NULL DEFAULT 'home' CHECK (scope IN ('home', 'public', 'org'));
+ALTER TABLE status ADD COLUMN scope_org_id INTEGER;

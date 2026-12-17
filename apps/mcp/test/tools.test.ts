@@ -1491,6 +1491,7 @@ const SAID: Tenant.Status.Val = {
   text: "Moving the carriers",
   issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
   removed: null,
+  scope: { kind: "home" },
   sessionNow: null,
   agentNow: null,
 };

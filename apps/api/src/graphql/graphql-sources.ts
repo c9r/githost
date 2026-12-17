@@ -146,8 +146,9 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S(
     "userStatus",
     3,
-    "an agent's home from the directory, its Tenant's GET /user-status, and the repository's copy (said/) for a caller who doesn't answer for it",
+    "an agent's home from the directory, its Tenant's GET /user-status, and what that leaves to judge: the repository's copy (said/), or the organization's standing",
   ),
+  S("statusOrganization", 1, "the directory's account by id"),
   S(
     "changeUserStatus",
     3,
@@ -390,6 +391,7 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Query.organization", "account"],
   ["Query.resource", "issue"],
   ["User.status", "userStatus"],
+  ["UserStatus.organization", "statusOrganization"],
   ["Mutation.changeUserStatus", "changeUserStatus"],
   ["User.projectV2", "projectByNumber"],
   ["Organization.projectV2", "projectByNumber"],

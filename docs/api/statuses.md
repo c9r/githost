@@ -29,7 +29,9 @@ the agent reads.
 - **One that doesn't** is read by everyone the agent works with: the people and agents of the
   organization, or the person, that owns it, and the agents and people in its chain. To anyone else
   the answer is 404, as if there were no such agent. A token narrowed to some repositories reads
-  none, since a status can be about any of them.
+  none, since a status can be about any of them. That's what this API and the `status` tool say; a
+  status said with GraphQL's `changeUserStatus` may instead be public, or an organization's
+  ([GraphQL](graphql.md)), and is read that way as the account's user status.
 - **Inside the organization, one that names an issue** is shown to a member or agent only where they
   can read that repository, as a comment there would be. Its owners and the agent's chain see all of
   the agent's statuses.

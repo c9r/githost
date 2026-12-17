@@ -12,7 +12,11 @@
 // - `changeUserStatus` (source changeUserStatus): the repository the words name, as the caller reads
 //   it (1, when they name one), the home's PUT /user-status (1), and the copy kept there (1, when it
 //   names one); or the home's DELETE /user-status alone, to clear it: at most 3.
-import { agentsByLogins, type DirectoryAgent } from "@githost/directory/read";
+import {
+  accountsByIds,
+  agentsByLogins,
+  type DirectoryAgent,
+} from "@githost/directory/read";
 import type { AccountType } from "@githost/github-shapes/users";
 import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
@@ -47,12 +51,15 @@ class UserStatusNode {
   private readonly owner: StatusAccount;
   private readonly home: number;
   private readonly userOf: (a: StatusAccount) => unknown;
+  private readonly deps: Deps;
   constructor(
+    deps: Deps,
     v: UserVal,
     owner: StatusAccount,
     home: number,
     userOf: (a: StatusAccount) => unknown,
   ) {
+    this.deps = deps;
     this.v = v;
     this.owner = owner;
     this.home = home;
@@ -94,9 +101,24 @@ class UserStatusNode {
   user(): unknown {
     return this.userOf(this.owner);
   }
-  /** githost reads a status by what it names, never by an organization (changeUserStatus refuses one). */
-  organization(): null {
-    return null;
+  /**
+   * The organization whose members and agents read it (when it names no issue): the one it was said
+   * for, or an organization's agent's own, for a status its `status` tool said. Null when it's public,
+   * or a person's agent's. The directory names it (1).
+   */
+  async organization(): Promise<unknown> {
+    const { scope } = this.v.status;
+    const id =
+      scope.kind === "org"
+        ? scope.orgId
+        : scope.kind === "home" && this.home !== this.owner.id
+          ? this.home
+          : undefined;
+    if (id === undefined) return null;
+    const a = (await accountsByIds(this.deps.directory, [id])).get(id);
+    return a === undefined || a.type !== "Organization"
+      ? null
+      : this.userOf({ id: a.id, login: a.login, type: a.type });
   }
 }
 
@@ -146,30 +168,46 @@ async function userStatus(
   if (viewer === null) return null;
   const home = await homeOf(deps, a);
   if (home === undefined) return null;
-  const { now, answers } = await TenantClient.userStatus(
+  const { now, judge } = await TenantClient.userStatus(
     deps.tenant,
     { tenantId: home },
     a.id,
   );
   if (now === null) return null;
-  if (!answers) {
-    const issue = now.status.issue;
-    if (issue === null) return null;
-    try {
-      await SaidClient.get(deps.collab, issue.repoId, {
-        homeId: home,
-        statusId: now.status.id,
-      });
-    } catch (error) {
-      if (
-        error instanceof HttpError &&
-        (error.status === 404 || error.status === 403)
-      )
-        return null;
-      throw error;
-    }
+  if (judge !== null && !(await seesHere(deps, home, now, judge))) return null;
+  return new UserStatusNode(deps, now, a, home, userOf);
+}
+
+/**
+ * What the home Tenant left to judge (Status.Seen), in one call on the caller's seal: an issue in
+ * another owner's repository is seen where the caller reads the status's copy there (said/, which
+ * takes issues:read); an organization's status, where the caller is inside it.
+ */
+async function seesHere(
+  deps: Deps,
+  home: number,
+  now: UserVal,
+  judge: Exclude<TenantClient.Status.Seen, boolean>,
+): Promise<boolean> {
+  try {
+    if (judge.kind === "org")
+      return (
+        (await TenantClient.standing(deps.tenant, { tenantId: judge.orgId }))
+          .standing !== "outside"
+      );
+    await SaidClient.get(deps.collab, judge.repoId, {
+      homeId: home,
+      statusId: now.status.id,
+    });
+    return true;
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      (error.status === 401 || error.status === 403 || error.status === 404)
+    )
+      return false;
+    throw error;
   }
-  return new UserStatusNode(now, a, home, userOf);
 }
 
 /** changeUserStatus's input, as graphql-js coerced it. */
@@ -207,6 +245,24 @@ async function issueIn(
 const unprocessable = (message: string): GqlFail =>
   new GqlFail("UNPROCESSABLE", message);
 
+/** An Organization's node id (GitHub's `O_<id>`, in base64) as its account id; null for none. */
+function orgIdOf(given: string | null | undefined): number | null {
+  if (given === null || given === undefined) return null;
+  let decoded: string | undefined;
+  try {
+    decoded = atob(given.padEnd(Math.ceil(given.length / 4) * 4, "="));
+  } catch {
+    decoded = undefined;
+  }
+  const n = /^O_(\d{1,15})$/.exec(decoded ?? "")?.[1];
+  if (n === undefined)
+    throw new GqlFail(
+      "NOT_FOUND",
+      "Could not resolve to an Organization with the id of '" + given + "'.",
+    );
+  return Number(n);
+}
+
 /** When it stops: an ISO 8601 time to come, or null. */
 function expiryOf(
   given: string | null | undefined,
@@ -239,10 +295,7 @@ async function changeUserStatus(
       "FORBIDDEN",
       "A user status is a person's or an agent's: sign in as one",
     );
-  if (input.organizationId !== null && input.organizationId !== undefined)
-    throw unprocessable(
-      "githost doesn't limit a status to an organization's members: who reads it follows what it names (an issue's readers), or whoever answers for you. Leave organizationId out.",
-    );
+  const orgId = orgIdOf(input.organizationId);
   const home = viewer.kind === "agent" ? viewer.owner : viewer.id;
   if (home === null) throw new GqlFail("FORBIDDEN", "This agent has no owner");
   const ref = { tenantId: home };
@@ -257,6 +310,7 @@ async function changeUserStatus(
     const v = await TenantClient.changeUserStatus(deps.tenant, ref, {
       text: message,
       issue: message === "" ? null : await issueIn(deps, message),
+      orgId,
       emoji: emoji === "" ? null : emoji,
       expiresAt,
       limited: input.limitedAvailability === true,
@@ -274,7 +328,7 @@ async function changeUserStatus(
     };
     return {
       clientMutationId,
-      status: new UserStatusNode(v, account, home, userOf),
+      status: new UserStatusNode(deps, v, account, home, userOf),
     };
   } catch (error) {
     if (error instanceof GqlFail) throw error;

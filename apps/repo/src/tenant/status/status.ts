@@ -33,6 +33,27 @@ interface StatusDef {
   readonly issue: StatusIssue | null;
 }
 
+/**
+ * Who reads a status that names no issue, past whoever answers for its account (GitHub's user status
+ * scope): the people and agents of whoever owns the account (`home`, the `status` tool's); anyone
+ * (`public`); or an organization's members and agents (`org`). One that names an issue is read by
+ * whoever reads that issue's repository, whatever its scope.
+ */
+type StatusScope =
+  | { readonly kind: "home" }
+  | { readonly kind: "public" }
+  | { readonly kind: "org"; readonly orgId: number };
+
+/**
+ * Whether a caller sees a status: yes, no, or not judged here, for the front to judge with one call:
+ * whether it reads an issue in another owner's repository (its copy there, said/), or is inside
+ * another organization.
+ */
+type StatusSeen =
+  | boolean
+  | { readonly kind: "repo"; readonly repoId: number }
+  | { readonly kind: "org"; readonly orgId: number };
+
 /** Who removed a status, and when. */
 interface StatusRemoved {
   readonly by: number;
@@ -54,6 +75,7 @@ interface StatusVal extends StatusDef {
   readonly session: string | null;
   /** Set once it's removed: `text` is then empty. */
   readonly removed: StatusRemoved | null;
+  readonly scope: StatusScope;
   /**
    * Where the session it was said in stands now: its newest moment, as its Account delivered it.
    * Null with no session, or none heard of yet (a status said before githost kept them).
@@ -90,6 +112,12 @@ interface StatusSessionNow {
  * "busy" (indicatesLimitedAvailability). Words or an emoji: with neither, it's a clear.
  */
 interface StatusUserDef extends StatusDef {
+  /**
+   * GitHub's organizationId, as an account id: null for the default, public for a person or an
+   * organization's agent and `home` for a person's agent (GitHub has no agents to follow). The
+   * account's own owner is `home`.
+   */
+  readonly orgId: number | null;
   readonly emoji: string | null;
   /** When it stops being the account's user status (ms); null for never. */
   readonly expiresAt: number | null;
@@ -105,14 +133,13 @@ interface StatusUserVal {
 }
 
 /**
- * `GET /user-status`: an account's user status now, or null (none said, cleared, removed or expired).
- * `answers` says whether the caller answers for the account and so reads it whatever it names. When
- * it doesn't, the status is answered only when it names an issue, and the front shows it only to a
- * caller that reads it there (the repository's copy, said/), as a status's other readers do.
+ * `GET /user-status`: an account's user status now, or null (none said, cleared, removed or expired,
+ * or one the caller doesn't see). `judge` is what the Tenant couldn't judge (StatusSeen), for the
+ * front to before it shows it; null when it's seen.
  */
 interface StatusUserNow {
   readonly now: StatusUserVal | null;
-  readonly answers: boolean;
+  readonly judge: Exclude<StatusSeen, boolean> | null;
 }
 
 /** Whose statuses: one agent's, those of the agents one account made, or every agent's here. */
@@ -297,6 +324,8 @@ export type {
   StatusNamed as Named,
   StatusIssue as Issue,
   StatusDef as Def,
+  StatusScope as Scope,
+  StatusSeen as Seen,
   StatusUserDef as UserDef,
   StatusUserVal as UserVal,
   StatusUserNow as UserNow,

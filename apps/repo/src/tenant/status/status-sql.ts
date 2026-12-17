@@ -38,6 +38,8 @@ type StatusRow = {
   readonly issuePath: string | null;
   readonly removedBy: number | null;
   readonly removedAt: number | null;
+  readonly scope: "home" | "public" | "org";
+  readonly scopeOrgId: number | null;
   /** JSON of its session's newest moment (SESSION_NOW), or null. */
   readonly sessionNow: string | null;
   /** JSON of the agent's newest moment, any session (AGENT_NOW), or null. */
@@ -63,6 +65,7 @@ const AGENT_NOW =
 const COLUMNS =
   "seq AS id, at, agent_id AS agentId, session, text, issue_repo_id AS issueRepoId, issue_repo AS issueRepo, " +
   "issue_number AS issueNumber, issue_path AS issuePath, removed_by AS removedBy, removed_at AS removedAt, " +
+  "scope, scope_org_id AS scopeOrgId, " +
   SESSION_NOW +
   ", " +
   AGENT_NOW;
@@ -96,6 +99,12 @@ function fromRow(row: StatusRow): Status.Val {
       row.removedBy === null || row.removedAt === null
         ? null
         : { by: row.removedBy, at: row.removedAt },
+    scope:
+      row.scope === "org" && row.scopeOrgId !== null
+        ? { kind: "org", orgId: row.scopeOrgId }
+        : row.scope === "public"
+          ? { kind: "public" }
+          : { kind: "home" },
   };
 }
 
@@ -107,6 +116,7 @@ interface StatusSaid extends Status.Def {
   readonly session: string | null;
   /** GitHub's user status's own parts, when changeUserStatus said it; absent through `status`. */
   readonly user?: {
+    readonly scope: Status.Scope;
     readonly emoji: string | null;
     readonly expiresAt: number | null;
     readonly limited: boolean;
@@ -120,8 +130,8 @@ function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Val {
     sql
       .exec<StatusRow>(
         "INSERT INTO status (at, agent_id, creator_id, session, text, issue_repo_id, issue_repo, " +
-          "issue_number, issue_path, emoji, expires_at, limited) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+          "issue_number, issue_path, emoji, expires_at, limited, scope, scope_org_id) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
           COLUMNS,
         said.at,
         said.agentId,
@@ -135,6 +145,8 @@ function insertStatus(sql: SqlStorage, said: StatusSaid): Status.Val {
         user?.emoji ?? null,
         user?.expiresAt ?? null,
         user?.limited === true ? 1 : 0,
+        user?.scope.kind ?? "home",
+        user?.scope.kind === "org" ? user.scope.orgId : null,
       )
       .one(),
   );

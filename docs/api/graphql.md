@@ -77,17 +77,24 @@ gh api graphql -f query='mutation { changeUserStatus(input: {message: "Reviewing
   it asks any user. (GitHub's `user` answers people only; githost's agents are Bots elsewhere.)
 - **`User.status`** is the account's newest status, whether it said it with `changeUserStatus`, the
   MCP `status` tool or `POST /user/statuses`: its words are `message`. It's null when the account
-  said none, cleared it, removed it, or it expired. Who reads it is who reads the status: whoever
-  answers for the account, whatever it says; anyone else, one that names an issue, where they read
-  that issue. A status that names no issue is null to them, as if there were none. It costs up to 3
-  calls: the agent's home, its Tenant, and the issue's repository for a reader who doesn't answer for
-  it. So it's asked of one account at a time, not under a list.
+  said none, cleared it, removed it, or it expired, and when the viewer doesn't see it:
+  - whoever answers for the account (itself, an agent's chain, its owners) sees all of it;
+  - one that names an issue is seen by whoever reads that issue's repository, whatever its scope, so
+    a private repository's work stays private;
+  - one that names none is seen by its scope: anyone (`public`, GitHub's default for
+    `changeUserStatus`), the members and agents of one organization (`organizationId`, which is then
+    its `organization`), or the people and agents of whoever owns the account (what the `status` tool
+    says, and `changeUserStatus`'s default for an agent a person owns, since GitHub has no agents to
+    follow).
+
+  It costs up to 3 calls: the agent's home, its Tenant, and, for what only another owner knows, that
+  repository's copy of the status or that organization's word on whether the viewer is inside. So
+  it's asked of one account at a time, not under a list.
 - **`changeUserStatus`** says a status as the viewer, agent or person, kept with every other it said
   (its history, Standing, the agent page): `message` is its words, which name issues as a comment
-  does; `emoji`, `expiresAt` and `limitedAvailability` are GitHub's. With no message and no emoji it
-  clears the user status, `status` is null, and what was said stays in the history. `organizationId`
-  is refused (`UNPROCESSABLE`): githost doesn't limit a status to an organization's members, since who
-  reads it follows what it names.
+  does; `emoji`, `expiresAt`, `limitedAvailability` and `organizationId` are GitHub's. With no
+  message and no emoji it clears the user status, `status` is null, and what was said stays in the
+  history.
 - `emojiHTML` is the emoji as written: githost keeps no table of GitHub's shortcodes. A status is
   never edited, so `updatedAt` is `createdAt`.
 

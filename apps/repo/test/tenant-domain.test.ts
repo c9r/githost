@@ -5738,12 +5738,20 @@ describe("the feed and reviews, as a reader sees them", () => {
     const home = tenantName("person");
     const userNow = (who: Account, id: number): Promise<unknown> =>
       ok(home, "GET", "/user-status?accountId=" + String(id), as(who));
+    const change = (who: Account, body: Record<string, unknown>) =>
+      ok(home, "PUT", "/user-status", as(who), {
+        text: "",
+        orgId: null,
+        emoji: null,
+        expiresAt: null,
+        limited: false,
+        ...body,
+      });
+    const nothing = { now: null, judge: null };
     const issue = { repoId: REPOS.personRepo, repo: "mona/kiosk", number: 12 };
-    expect(await userNow("person", A.agent)).toEqual({
-      now: null,
-      answers: true,
-    });
-    // What the status tool says is its user status, with none of GitHub's own parts.
+    expect(await userNow("person", A.agent)).toEqual(nothing);
+    // What the status tool says is its user status, with none of GitHub's own parts, and read by
+    // whoever owns it: the person and their agents.
     const said = await call(home, "POST", "/statuses", as("agent"), {
       text: "Writing the guide",
       issue: null,
@@ -5752,31 +5760,39 @@ describe("the feed and reviews, as a reader sees them", () => {
     await said.text();
     expect(await userNow("person", A.agent)).toMatchObject({
       now: {
-        status: { text: "Writing the guide", agentId: A.agent },
+        status: {
+          text: "Writing the guide",
+          agentId: A.agent,
+          scope: { kind: "home" },
+        },
         emoji: null,
         expiresAt: null,
         limited: false,
       },
-      answers: true,
+      judge: null,
     });
-    // Someone who doesn't answer for it reads one that names no issue as nothing.
-    expect(await userNow("stranger", A.agent)).toEqual({
-      now: null,
-      answers: false,
-    });
-    const changed = await ok(home, "PUT", "/user-status", as("agent"), {
-      text: "  Moving the carriers  ",
-      issue,
+    expect(await userNow("stranger", A.agent)).toEqual(nothing);
+
+    // changeUserStatus: a status like any other, in the agent's history. A person's agent's is read
+    // as its status tool's is, since GitHub has no agents to follow.
+    expect(
+      await change("agent", {
+        text: "  Moving the carriers  ",
+        issue,
+        emoji: ":truck:",
+        expiresAt: Date.now() + 3_600_000,
+        limited: true,
+      }),
+    ).toMatchObject({
+      status: {
+        text: "Moving the carriers",
+        issue,
+        agentId: A.agent,
+        scope: { kind: "home" },
+      },
       emoji: ":truck:",
-      expiresAt: Date.now() + 3_600_000,
       limited: true,
     });
-    expect(changed).toMatchObject({
-      status: { text: "Moving the carriers", issue, agentId: A.agent },
-      emoji: ":truck:",
-      limited: true,
-    });
-    // It's a status like any other, in the agent's history.
     const listed = await ok(
       home,
       "GET",
@@ -5788,35 +5804,24 @@ describe("the feed and reviews, as a reader sees them", () => {
         (x) => x.text,
       ),
     ).toEqual(["Moving the carriers", "Writing the guide"]);
-    // One that names an issue goes to anyone, for the front to show where they read the issue.
-    expect(await userNow("stranger", A.agent)).toMatchObject({
-      now: { status: { text: "Moving the carriers" }, emoji: ":truck:" },
-      answers: false,
+    // One that names an issue is seen by whoever reads that repository, whatever its scope: mona's
+    // own here, which a stranger doesn't.
+    expect(await userNow("stranger", A.agent)).toEqual(nothing);
+    // An emoji alone says something; nothing at all is refused (the front clears instead).
+    expect(await change("agent", { emoji: ":coffee:" })).toMatchObject({
+      status: { text: "", issue: null },
+      emoji: ":coffee:",
     });
-    // An emoji alone says something; nothing at all is refused here (the front clears instead).
-    expect(
-      await ok(home, "PUT", "/user-status", as("agent"), {
-        text: "",
-        emoji: ":coffee:",
-        expiresAt: null,
-        limited: false,
-      }),
-    ).toMatchObject({ status: { text: "", issue: null }, emoji: ":coffee:" });
     const empty = await call(home, "PUT", "/user-status", as("agent"), {
       text: " ",
       emoji: null,
-      expiresAt: null,
-      limited: false,
     });
     expect(empty.status).toBe(422);
     await empty.text();
     // Cleared, it's no one's user status, and its history stays; the next one said is again.
     const cleared = await call(home, "DELETE", "/user-status", as("agent"));
     expect(cleared.status).toBe(204);
-    expect(await userNow("agent", A.agent)).toEqual({
-      now: null,
-      answers: true,
-    });
+    expect(await userNow("agent", A.agent)).toEqual(nothing);
     await ok(home, "POST", "/statuses", as("agent"), {
       text: "Back on the guide",
       issue: null,
@@ -5825,44 +5830,70 @@ describe("the feed and reviews, as a reader sees them", () => {
       now: { status: { text: "Back on the guide" } },
     });
     // An expired one is no longer anyone's user status.
-    await ok(home, "PUT", "/user-status", as("agent"), {
-      text: "At lunch",
-      emoji: null,
-      expiresAt: Date.now() + 1,
-      limited: false,
-    });
+    await change("agent", { text: "At lunch", expiresAt: Date.now() + 1 });
     await new Promise((r) => setTimeout(r, 5));
-    expect(await userNow("person", A.agent)).toEqual({
-      now: null,
-      answers: true,
-    });
-    // A person says one at their own home, and only there; reads it themselves.
-    expect(
-      await ok(home, "PUT", "/user-status", as("person"), {
+    expect(await userNow("person", A.agent)).toEqual(nothing);
+
+    // A person's is public, as on GitHub, and said only at their own home.
+    expect(await change("person", { text: "Reviewing" })).toMatchObject({
+      status: {
         text: "Reviewing",
-        emoji: null,
-        expiresAt: null,
-        limited: false,
-      }),
-    ).toMatchObject({ status: { text: "Reviewing", agentId: A.person } });
-    expect(await userNow("person", A.person)).toMatchObject({
+        agentId: A.person,
+        scope: { kind: "public" },
+      },
+    });
+    expect(await userNow("stranger", A.person)).toMatchObject({
       now: { status: { text: "Reviewing" } },
-      answers: true,
+      judge: null,
     });
-    expect(await userNow("agent", A.person)).toMatchObject({ answers: true });
-    expect(await userNow("stranger", A.person)).toEqual({
-      now: null,
-      answers: false,
+    // For an organization's members: the front asks the organization, which only it knows.
+    await change("person", { text: "Reviewing for octo", orgId: A.org });
+    expect(await userNow("stranger", A.person)).toMatchObject({
+      now: { status: { scope: { kind: "org", orgId: A.org } } },
+      judge: { kind: "org", orgId: A.org },
     });
+    expect(await userNow("person", A.person)).toMatchObject({ judge: null });
     const elsewhere = await call(
       tenantName("org"),
       "PUT",
       "/user-status",
       as("person"),
-      { text: "Reviewing", emoji: null, expiresAt: null, limited: false },
+      { text: "Reviewing" },
     );
     expect(elsewhere.status).toBe(404);
     await elsewhere.text();
+  });
+
+  it("reads an organization's agent's status by its scope: the organization's, or anyone's", async () => {
+    const home = tenantName("org");
+    const userNow = (who: Account): Promise<unknown> =>
+      ok(home, "GET", "/user-status?accountId=" + String(A.orgAgent), as(who));
+    await ok(home, "POST", "/statuses", as("orgAgent"), {
+      text: "Writing the guide",
+      issue: null,
+    });
+    // The status tool's: the organization's people and agents.
+    expect(await userNow("member")).toMatchObject({
+      now: { status: { text: "Writing the guide" } },
+      judge: null,
+    });
+    expect(await userNow("stranger")).toEqual({ now: null, judge: null });
+    // changeUserStatus's default, as GitHub's: anyone. Naming its own organization is its home.
+    await ok(home, "PUT", "/user-status", as("orgAgent"), {
+      text: "Open to all",
+    });
+    expect(await userNow("stranger")).toMatchObject({
+      now: { status: { text: "Open to all", scope: { kind: "public" } } },
+      judge: null,
+    });
+    await ok(home, "PUT", "/user-status", as("orgAgent"), {
+      text: "Ours",
+      orgId: A.org,
+    });
+    expect(await userNow("stranger")).toEqual({ now: null, judge: null });
+    expect(await userNow("member")).toMatchObject({
+      now: { status: { text: "Ours", scope: { kind: "home" } } },
+    });
   });
 
   it("refuses a status that isn't an agent's at its home, or is past its limits", async () => {

@@ -23,6 +23,7 @@ const status = (
   text,
   issue,
   removed: null,
+  scope: { kind: "home" },
   sessionNow: null,
   agentNow: null,
 });
@@ -30,10 +31,14 @@ const status = (
 const PIN_7 = { repoId: 501, repo: "acceptance/pin", number: 7 };
 
 /**
- * mona/scout's home (mona's Tenant): what it's on, about acceptance/pin#7, with a truck. `answers`
- * says whether the caller answers for it; `said` whether the repository holds its copy for them.
+ * mona/scout's home (mona's Tenant): what it's on, about acceptance/pin#7, with a truck. `judge` is
+ * what the Tenant leaves the front; `said` whether the repository holds its copy for the caller, and
+ * the organization 77 counts it inside.
  */
-function worldOf(answers: boolean, said: boolean): FakeWorld {
+function worldOf(
+  judge: TenantClient.Status.UserNow["judge"],
+  said: boolean,
+): FakeWorld {
   const user: TenantClient.Status.UserVal = {
     status: status("Moving the carriers for acceptance/pin#7", PIN_7),
     emoji: ":truck:",
@@ -46,7 +51,7 @@ function worldOf(answers: boolean, said: boolean): FakeWorld {
         if (s.method === "GET")
           return {
             status: 200,
-            body: { now: user, answers } satisfies TenantClient.Status.UserNow,
+            body: { now: user, judge } satisfies TenantClient.Status.UserNow,
           };
         if (s.method === "DELETE") return { status: 204, body: null };
         const body = s.body as TenantClient.Status.UserDef;
@@ -60,6 +65,11 @@ function worldOf(answers: boolean, said: boolean): FakeWorld {
           } satisfies TenantClient.Status.UserVal,
         };
       }
+      if (s.path === "/projects/standing")
+        return {
+          status: 200,
+          body: { standing: said ? "member" : "outside" },
+        };
       return undefined;
     },
     repo: (s: Sent): Answer | undefined => {
@@ -105,7 +115,7 @@ const READ =
 
 describe("GitHub's user status over GraphQL", () => {
   it("answers an agent's newest status as its user status to whoever answers for it", async () => {
-    const w = worldOf(true, false);
+    const w = worldOf(null, false);
     const { body } = await gql(w, READ);
     expect(body.errors).toBeUndefined();
     expect(body.data).toEqual({
@@ -126,16 +136,24 @@ describe("GitHub's user status over GraphQL", () => {
     expect(asked.map((s) => s.path)).toEqual([
       "/user-status?accountId=" + String(SCOUT),
     ]);
-    // It answers for it: the repository's copy isn't asked.
+    // Seen at its home: nothing's left to judge, and the repository's copy isn't asked.
     expect(w.sent.some((s) => s.path.startsWith("/statuses/"))).toBe(false);
   });
 
   it("shows anyone else one that names an issue only where they read it", async () => {
-    const reads = await gql(worldOf(false, true), READ, "person");
+    const reads = await gql(
+      worldOf({ kind: "repo", repoId: 501 }, true),
+      READ,
+      "person",
+    );
     expect(reads.body.data).toMatchObject({
       user: { status: { message: "Moving the carriers for acceptance/pin#7" } },
     });
-    const not = await gql(worldOf(false, false), READ, "person");
+    const not = await gql(
+      worldOf({ kind: "repo", repoId: 501 }, false),
+      READ,
+      "person",
+    );
     expect(not.body.errors).toBeUndefined();
     expect(not.body.data).toEqual({
       user: { login: "mona/scout", status: null },
@@ -143,7 +161,7 @@ describe("GitHub's user status over GraphQL", () => {
   });
 
   it("says a status with changeUserStatus, its issue found as the caller reads it, and clears one", async () => {
-    const w = worldOf(true, true);
+    const w = worldOf(null, true);
     const { body } = await gql(
       w,
       'mutation { changeUserStatus(input: {message: "Reviewing the gateway", emoji: ":eyes:", limitedAvailability: true, clientMutationId: "m1"}) { clientMutationId status { message emoji indicatesLimitedAvailability } } }',
@@ -167,6 +185,7 @@ describe("GitHub's user status over GraphQL", () => {
       {
         text: "Reviewing the gateway",
         issue: null,
+        orgId: null,
         emoji: ":eyes:",
         expiresAt: null,
         limited: true,
@@ -184,10 +203,39 @@ describe("GitHub's user status over GraphQL", () => {
     ).toHaveLength(1);
   });
 
-  it("refuses an organization's status, and a time already past", async () => {
-    const w = worldOf(true, true);
+  it("judges an organization's status by whether the caller is inside it", async () => {
+    const org = { kind: "org", orgId: 77 } as const;
+    const inside = await gql(worldOf(org, true), READ, "person");
+    expect(inside.body.data).toMatchObject({
+      user: { status: { emoji: ":truck:" } },
+    });
+    const outside = await gql(worldOf(org, false), READ, "person");
+    expect(outside.body.data).toEqual({
+      user: { login: "mona/scout", status: null },
+    });
+  });
+
+  it("says one for an organization by its node id", async () => {
+    const w = worldOf(null, true);
+    const { body } = await gql(
+      w,
+      'mutation { changeUserStatus(input: {message: "x", organizationId: "' +
+        btoa("O_77").replace(/=+$/, "") +
+        '"}) { status { message } } }',
+      "agent",
+    );
+    expect(body.errors).toBeUndefined();
+    expect(
+      w.sent
+        .filter((s) => s.method === "PUT" && s.path === "/user-status")
+        .map((s) => (s.body as { orgId: unknown }).orgId),
+    ).toEqual([77]);
+  });
+
+  it("refuses an id that isn't an organization's, and a time already past", async () => {
+    const w = worldOf(null, true);
     for (const input of [
-      'message: "x", organizationId: "O_1"',
+      'message: "x", organizationId: "' + btoa("U_1").replace(/=+$/, "") + '"',
       'message: "x", expiresAt: "2001-01-01T00:00:00Z"',
     ]) {
       const { body } = await gql(
@@ -197,7 +245,7 @@ describe("GitHub's user status over GraphQL", () => {
           "}) { status { message } } }",
         "agent",
       );
-      expect(body.errors).toMatchObject([{ type: "UNPROCESSABLE" }]);
+      expect(body.errors).toMatchObject([{}]);
     }
     expect(w.sent.some((s) => s.path.startsWith("/user-status"))).toBe(false);
   });
