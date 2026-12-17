@@ -1,7 +1,7 @@
 ---
 /**
  * A Project's views as tabs, GitHub's: one per view, in order, each a link with its layout's icon.
- * The current tab has a ▾ that opens its view menu (Layout, then Save, Save as a new view and
+ * The current tab has a ▾ that opens its view menu (Layout, then Save changes, Save changes to new view and
  * Discard while the address changes it, then Rename, Duplicate, Delete), and "+ New view" ends the
  * strip, offering GitHub's three layouts. A reader gets the tabs, the Layout choices (an unsaved
  * change, theirs alone) and Copy link.
@@ -117,16 +117,16 @@ const only = views.length <= 1;
               <button class="menu-item" type="submit"><Icon name="check" />Save changes</button>
             </form>
           </li>
-          <li><button type="button" class="menu-item" popovertarget="vt-save-new"><Icon name="plus" />Save as a new view…</button></li>
+          <li><button type="button" class="menu-item" popovertarget="vt-save-new"><Icon name="plus" />Save changes to new view…</button></li>
         </>
       )}
       {changed && <li><a href={href.saved()}><Icon name="x" />{canWrite ? "Discard changes" : `Back to ${view.name} as saved`}</a></li>}
       {changed && <li class="vt-sep" role="separator"></li>}
       {canWrite && (
         <>
-          <li><button type="button" class="menu-item" popovertarget="vt-rename"><Icon name="pencil" />Rename…</button></li>
-          <li><button type="button" class="menu-item" popovertarget="vt-dup"><Icon name="copy" />Duplicate…</button></li>
-          {!only && <li><button type="button" class="menu-item vt-danger" popovertarget="vt-delete"><Icon name="trash" />Delete…</button></li>}
+          <li><button type="button" class="menu-item" popovertarget="vt-rename"><Icon name="pencil" />Rename view…</button></li>
+          <li><button type="button" class="menu-item" popovertarget="vt-dup"><Icon name="copy" />Duplicate view…</button></li>
+          {!only && <li><button type="button" class="menu-item vt-danger" popovertarget="vt-delete"><Icon name="trash" />Delete view…</button></li>}
           <li class="vt-sep" role="separator"></li>
         </>
       )}
@@ -137,8 +137,8 @@ const only = views.length <= 1;
   {canWrite && (
     <>
       {([
-        ["vt-save-new", "Save as a new view", `${view.name} (changed)`, true, "Save view"],
-        ["vt-dup", "Duplicate", `Copy of ${view.name}`, false, "Duplicate view"],
+        ["vt-save-new", "Save changes to new view", `${view.name} (changed)`, true, "Save view"],
+        ["vt-dup", "Duplicate view", `Copy of ${view.name}`, false, "Duplicate view"],
       ] as const).map(([id, title, value, changes, submit]) => (
         <div id={id} class="pop-panel vt-form align-start" popover="auto" style="position-anchor: --vt-anchor">
           <form method="post" action={action} class="vt-form-body">
