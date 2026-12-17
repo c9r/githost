@@ -1264,6 +1264,7 @@ const candidateOf = (r: Directory.RepoEntry): RankCandidate => ({
     lastPush: r.lastPush,
     refs: r.refs,
     openPulls: r.openPulls,
+    archived: r.archived,
   },
   local: r.pushedAt ?? 0,
 });
@@ -1286,6 +1287,7 @@ function entryOf(c: RankCandidate): Directory.RepoEntry | null {
     lastPush: c.entry.lastPush,
     refs: c.entry.refs,
     openPulls: c.entry.openPulls,
+    archived: c.entry.archived,
     role: null,
   };
 }

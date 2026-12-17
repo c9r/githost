@@ -111,4 +111,31 @@ void describe("listed repositories", () => {
     assert.equal("default_branch" in r, false);
     assert.equal("description" in r, false);
   });
+
+  void it("says the facts a listing carries, as GitHub's repository object does", () => {
+    const r = repoListShape(
+      {
+        repoId: 42,
+        name: "cat",
+        visibility: "public",
+        createdAt: Date.UTC(2026, 0, 2),
+        role: "read",
+        description: "Cats",
+        defaultBranch: "refs/heads/main",
+        parentId: 41,
+        updatedAt: Date.UTC(2026, 0, 3),
+        pushedAt: null,
+      },
+      {
+        origin: ORIGIN,
+        owner: { id: 7, login: "octo", type: "User" },
+        cloneUrl: ORIGIN + "/octo/cat.git",
+      },
+    );
+    assert.equal(r.default_branch, "main");
+    assert.equal(r.description, "Cats");
+    assert.equal(r.fork, true);
+    assert.equal(r.updated_at, "2026-01-03T00:00:00Z");
+    assert.equal(r.pushed_at, null);
+  });
 });

@@ -24,6 +24,8 @@ export interface PublicEntry {
   } | null;
   readonly refs: number;
   readonly openPulls: number;
+  /** Archived (the Tenant's entry's `archived`); a row stored before the store kept it reads false. */
+  readonly archived: boolean;
 }
 
 /** A repository's facts as its Tenant knows them, with the versions they're from. */

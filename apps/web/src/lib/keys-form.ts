@@ -95,14 +95,16 @@ export function typedOf(place: KeyPlace.Place): KeyTyped {
 export const callText = (call: KeyPlace.Call): string =>
   call.method + " " + call.path;
 
-/** "Authorization: Bearer", as a person meets it in a service's documentation. */
+/** How the key goes, in words ("a bearer token", "the X-Api-Key header"), after "Sent as". */
 export function headerText(h: KeyPlace.Header): string {
   const name = h.header.replace(/(^|-)[a-z]/g, (x) => x.toUpperCase());
   return h.how === "bearer"
-    ? name + ": Bearer"
+    ? name === "Authorization"
+      ? "a bearer token"
+      : `a bearer token in ${name}`
     : h.how === "basic"
-      ? "Basic sign-in"
-      : name;
+      ? "a Basic sign-in"
+      : `the ${name} header`;
 }
 
 const isHow = (v: string): v is KeyHow =>

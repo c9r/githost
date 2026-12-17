@@ -1082,6 +1082,19 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
           expiresAt: null,
           makesRepos: false,
         },
+        // mona (101) chose it narrower than it holds, on one repository and a time limit.
+        chosen: {
+          by: 101,
+          at: Date.UTC(2026, 11, 16, 9),
+          grant: {
+            scopes: { contents: "read" },
+            repos: [501],
+            refs: null,
+            paths: null,
+            expiresAt: Date.UTC(2027, 0, 1),
+            makesRepos: false,
+          },
+        },
       } satisfies Agents.GrantAnswer,
     };
   if (s.method === "GET" && s.path === "/plan/usage")
@@ -1880,6 +1893,7 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       lastPush: null,
       refs: 1,
       openPulls: 0,
+      archived: false,
       role: "write",
     };
     return {
@@ -2117,6 +2131,32 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
         role: memberRoleOf(field(s.body, "role")),
         state: "active",
       } satisfies Reach.Member,
+    };
+  // The events the Tenant refused: one, and its replay applies.
+  if (s.method === "GET" && s.path.startsWith("/ingest/refused"))
+    return {
+      status: 200,
+      body: {
+        refused: [
+          {
+            stream: { kind: "account", id: 9 },
+            seq: 3,
+            type: "account/grant",
+            refused_at: "2026-12-17T10:00:00.000Z",
+            event: { type: "account/grant", seq: 3 },
+          },
+        ],
+        next: null,
+      },
+    };
+  if (s.method === "POST" && s.path === "/ingest/replay")
+    return {
+      status: 200,
+      body: {
+        applied: true,
+        stream: field(s.body, "stream"),
+        seq: field(s.body, "seq"),
+      },
     };
   // The org's audit log: one repository made by mona, and more before it.
   if (
@@ -2639,6 +2679,7 @@ async function fakeTenant(
         invitations: all.filter((i) => kind === null || i.kind === kind),
         more: false,
         omitted: false,
+        administers: true,
       } satisfies Reach.InvitationsAnswer,
     };
   }

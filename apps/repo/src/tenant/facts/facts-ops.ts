@@ -185,6 +185,7 @@ async function write(context: Tenant.Context): Promise<void> {
                 : { accountId: repo.lastPushId, ref: repo.lastPushRef },
             refs: repo.refs,
             openPulls: repo.openPulls,
+            archived: repo.archived === 1,
           }
         : undefined,
     });

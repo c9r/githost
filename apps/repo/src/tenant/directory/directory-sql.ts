@@ -11,6 +11,7 @@ import migration0007 from "../../../migrations/directory/0007-creator.sql";
 import migration0008 from "../../../migrations/directory/0008-retired.sql";
 import migration0009 from "../../../migrations/directory/0009-said.sql";
 import migration0010 from "../../../migrations/directory/0010-revoked.sql";
+import migration0011 from "../../../migrations/directory/0011-archived.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -26,6 +27,7 @@ const directoryMigrations: readonly Migration[] = [
   { aspect: "directory", version: 8, name: "retired", sql: migration0008 },
   { aspect: "directory", version: 9, name: "said", sql: migration0009 },
   { aspect: "directory", version: 10, name: "revoked", sql: migration0010 },
+  { aspect: "directory", version: 11, name: "archived", sql: migration0011 },
 ];
 
 /** A repository as stored: the entry without its owner's login, which accounts or the reader resolves. */
@@ -49,10 +51,13 @@ type RepoFacts = {
   readonly lastPushId: number | null;
   readonly refs: number;
   readonly openPulls: number;
+  /** Archived (Repo's settings.archived): read-only, and nobody is asked anything there. */
+  readonly archived: boolean;
 };
 
-/** A repository as a list reads it: the row and its facts. */
-type RepoFull = RepoRow & Omit<RepoFacts, "repoId">;
+/** A repository as a list reads it: the row and its facts, `archived` as SQLite keeps it (1: archived). */
+type RepoFull = RepoRow &
+  Omit<RepoFacts, "repoId" | "archived"> & { readonly archived: 0 | 1 };
 
 type AccountRow = {
   readonly accountId: number;
@@ -66,7 +71,7 @@ const REPO_COLUMNS =
   "r.repo_id AS repoId, r.name AS name, r.owner_id AS ownerId, r.visibility AS visibility, " +
   "r.created_at AS createdAt, r.description AS description, r.default_branch AS defaultBranch, " +
   "r.parent_id AS parentId, r.updated_at AS updatedAt, r.pushed_at AS pushedAt, " +
-  "r.last_push_ref AS lastPushRef, r.last_push_id AS lastPushId, r.refs AS refs, r.open_pulls AS openPulls";
+  "r.last_push_ref AS lastPushRef, r.last_push_id AS lastPushId, r.refs AS refs, r.open_pulls AS openPulls, r.archived AS archived";
 /** The same columns, unqualified, for RETURNING. */
 const REPO_RETURNING =
   "repo_id AS repoId, name, owner_id AS ownerId, visibility, created_at AS createdAt";
@@ -97,7 +102,7 @@ function setFacts(sql: SqlStorage, f: RepoFacts): RepoRow | undefined {
   return sql
     .exec<RepoRow>(
       "UPDATE repos SET description = ?, default_branch = ?, parent_id = ?, updated_at = ?, " +
-        "pushed_at = ?, last_push_ref = ?, last_push_id = ?, refs = ?, open_pulls = ? WHERE repo_id = ? RETURNING " +
+        "pushed_at = ?, last_push_ref = ?, last_push_id = ?, refs = ?, open_pulls = ?, archived = ? WHERE repo_id = ? RETURNING " +
         REPO_RETURNING,
       f.description,
       f.defaultBranch,
@@ -108,6 +113,7 @@ function setFacts(sql: SqlStorage, f: RepoFacts): RepoRow | undefined {
       f.lastPushId,
       f.refs,
       f.openPulls,
+      f.archived ? 1 : 0,
       f.repoId,
     )
     .toArray()[0];

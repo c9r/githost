@@ -3,15 +3,18 @@
 # backup.ts as it is, with no build step and no dependencies beyond Node itself. Built from the
 # repository root.
 #
-# It holds no githost credential: its requests to the instance leave through its Durable Object's
-# egress, which signs them. Its environment carries only where to send them and the backup bucket's
-# own token, which can write backups and nothing else.
+# It holds no credential at all: its requests to the instance and to the backup bucket leave through
+# its Durable Object's egress (the engine's BackupEgress), which signs the one and holds the binding to
+# the other. Its environment carries only where to send them.
 FROM node:24-trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tini \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/githost
 COPY scripts/backup.ts scripts/backup-upload.ts scripts/backup-scheduled.ts scripts/env.ts ./scripts/
+# The report's shape, shared with the engine: imported for its types only, so Node strips it, but
+# copied all the same so the image's tag changes with it (scripts/selfhost/images.ts hashes what's copied).
+COPY packages/lib/src/backup-run.ts ./packages/lib/src/
 # The scratch folder: a whole copy of the instance while a run lasts, removed at its end.
 RUN mkdir -p /backup && chown node:node /backup
 USER node
