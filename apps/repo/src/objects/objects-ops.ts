@@ -25,7 +25,8 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { leafOf } from "../pushhooks/pushhooks-write.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
-import { can } from "../repo/can.ts";
+import * as ForksSql from "../forks/forks-sql.ts";
+import { callerOf, can, sameCaller } from "../repo/can.ts";
 import { overLimit } from "../repo/over-limit.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Objects from "./objects.ts";
@@ -41,6 +42,13 @@ const MIN_RESERVE = 64 * 1024;
 /** git's pack of no objects. */
 const EMPTY_PACK_BYTES = 32;
 const FOR = "refs/for/";
+/**
+ * Most repositories a fork's make that names objects by id asks whether its writer reads them (one
+ * subrequest each): a network this deep is refused rather than asked of more.
+ */
+const MAX_LENDERS = 4;
+/** A pack key's owner: the repository whose prefix it's under (git-fetch.ts storageKey). */
+const OWNER_PREFIX = /^r(\d+)\//;
 
 function fail(status: number, type: string, message: string): never {
   throw new HttpError({ status, type, message });
@@ -79,6 +87,84 @@ function unreadableOf(
       (p.stray ?? []).some((t) => !PacksSql.isMoveMark(t) && !made.has(t)),
     )
     .map((p) => p.key);
+}
+
+/** Whether `ask` names a stored object by its id, which then has to be one its writer may read. */
+function namesById(ask: Objects.Ask): boolean {
+  switch (ask.kind) {
+    case "blob":
+      return false;
+    case "tree":
+      // A submodule's commit is another repository's, never looked up here (make.rs).
+      return (
+        ask.base !== null ||
+        ask.entries.some((e) => e.sha !== undefined && e.mode !== "160000")
+      );
+    case "commit":
+    case "tag":
+      return true;
+  }
+}
+
+/**
+ * In a fork, the keys of `packs` it borrowed from repositories its writer can't read: they hold that
+ * repository's history beyond what the fork took, which naming an id mayn't tell of any more than a
+ * read may give it. Asked of each owner with its loan's own check (forks-ops lend, `track` null: 1
+ * subrequest each, at most MAX_LENDERS, else 422). None outside a network, or when nothing is named
+ * by id. A writer who reads the parent, the usual case, is refused nothing; one who doesn't is
+ * refused what only borrowed packs hold, even what the fork's own refs reach (no walk tells them apart).
+ */
+async function lentUnreadable(
+  access: Repo.ContextAccess,
+  actor: Repo.Actor,
+  act: Acts.Def,
+  ask: Objects.Ask,
+  packs: readonly PacksSql.Val[],
+): Promise<string[]> {
+  const { context } = access;
+  const networkId = ForksSql.selectNetwork(context.sql);
+  if (networkId === undefined || !namesById(ask)) return [];
+  const own = storageKey(context.entity.repoId) + "/";
+  const byOwner = new Map<number, string[]>();
+  const unowned: string[] = [];
+  for (const { key } of packs) {
+    if (key.startsWith(own)) continue;
+    const owner = OWNER_PREFIX.exec(key)?.[1];
+    if (owner === undefined) unowned.push(key);
+    else
+      byOwner.set(Number(owner), [...(byOwner.get(Number(owner)) ?? []), key]);
+  }
+  if (byOwner.size > MAX_LENDERS)
+    invalid(
+      "this fork's history is held by more repositories than a write naming objects by id may look in (" +
+        String(MAX_LENDERS) +
+        "): send their content instead",
+    );
+  const caller = sameCaller(callerOf(access), actor);
+  const borrower = {
+    repoId: context.entity.repoId,
+    visibility: context.entity.visibility,
+  };
+  const refused = await Promise.all(
+    [...byOwner].map(async ([owner, keys]) => {
+      try {
+        const lent = await context.ports.forks.lend(
+          owner,
+          borrower,
+          networkId,
+          null,
+          act,
+          caller,
+        );
+        return lent === "unreadable" || lent === "refused" ? keys : [];
+      } catch (error) {
+        // The owner lends no wider than its own readers (its visibility narrowed since): not theirs.
+        if (error instanceof HttpError && error.status === 422) return keys;
+        throw error;
+      }
+    }),
+  );
+  return [...unowned, ...refused.flat()];
 }
 
 /** The engine's object: the people `ask` leaves out filled in. */
@@ -152,6 +238,13 @@ async function make(
     (await context.ports.directory.logins([id])).get(id) ??
     fail(403, "forbidden", "making an object needs an account with a login");
   const strangers = strangersOf(context, object);
+  const lent = await lentUnreadable(
+    access,
+    { accountId: id, ownerId: subject.ownerId },
+    answer.act,
+    object,
+    PacksSql.select(sql),
+  );
   const tips = strangers.length === 0 ? [] : tipsOf(context);
 
   const repo = context.entity;
@@ -182,7 +275,10 @@ async function make(
           ),
           tips,
           strangers,
-          unreadable: unreadableOf(context, packs),
+          unreadable: [
+            ...unreadableOf(context, packs),
+            ...lent.filter((k) => listed.includes(k)),
+          ],
         },
       );
       if (!r.ok) {

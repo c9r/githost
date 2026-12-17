@@ -16,6 +16,7 @@ import { MADE_KEPT_MS, MAX_UNUSED_OBJECTS } from "../src/objects/objects.ts";
 import * as ObjectsActor from "../src/objects/objects-actor.ts";
 import * as ObjectsOps from "../src/objects/objects-ops.ts";
 import * as ObjectsSql from "../src/objects/objects-sql.ts";
+import * as ForksSql from "../src/forks/forks-sql.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
@@ -238,6 +239,77 @@ const settled = (w: World): number[] =>
 afterEach(() => vi.restoreAllMocks());
 
 describe("POST /objects", () => {
+  it("in a fork, fences out what's borrowed from a repository its writer can't read, asking only when an id is named", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const { context } = w.access;
+      const { sql } = context;
+      ForksSql.setNetwork(sql, 77);
+      const own = `r${String(context.entity.repoId)}/`;
+      const add = (key: string) =>
+        PacksSql.insert(
+          sql,
+          {
+            key,
+            objects: 1,
+            bytes: 100,
+            agent: "fork",
+            cut: null,
+            merged: null,
+          },
+          PacksSql.UNCOUNTED,
+          0,
+        );
+      add("r7/parent.pack");
+      add("r8/grandparent.pack");
+      const asked: number[] = [];
+      const as = (readable: ReadonlySet<number>): Repo.ContextAccess => ({
+        ...w.access,
+        context: {
+          ...context,
+          ports: {
+            ...context.ports,
+            forks: {
+              ...context.ports.forks,
+              lend: (owner: number) => {
+                asked.push(owner);
+                return Promise.resolve(
+                  readable.has(owner) ? { keys: [] } : ("unreadable" as const),
+                );
+              },
+            },
+          },
+        },
+      });
+      const fenced = () =>
+        w.calls
+          .filter(([a]) => a === "make")
+          .map(([, p]) => p["unreadable"])
+          .at(-1);
+      const made = (access: Repo.ContextAccess, object: Objects.Ask) =>
+        ObjectsOps.make(access, { object, api: "https://x/api" }, 10);
+      await made(as(new Set([8])), blob);
+      const byContent = { asked: [...asked], fenced: fenced() };
+      await made(as(new Set([8])), tree);
+      const byId = { asked: [...asked].sort((a, b) => a - b), fenced: fenced() };
+      asked.length = 0;
+      await made(as(new Set([7, 8])), tree);
+      const reading = { asked: [...asked].sort((a, b) => a - b), fenced: fenced() };
+      for (const n of [9, 10, 11]) add(`r${String(n)}/more.pack`);
+      const deep = await refused(made(as(new Set([7, 8, 9, 10, 11])), tree));
+      return { own, byContent, byId, reading, deep };
+    });
+    expect(out.own).not.toBe("r7/");
+    // Content alone names nothing: nobody is asked.
+    expect(out.byContent).toEqual({ asked: [], fenced: [] });
+    // The parent can't be read by this writer: what only its packs hold is answered as not here.
+    expect(out.byId).toEqual({ asked: [7, 8], fenced: ["r7/parent.pack"] });
+    expect(out.reading).toEqual({ asked: [7, 8], fenced: [] });
+    expect(out.deep).toMatch(
+      /^422 this fork's history is held by more repositories/,
+    );
+  });
+
   it("fences out the packs a reader mayn't be given, never one only what's made here marks", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
