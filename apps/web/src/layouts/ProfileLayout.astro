@@ -39,8 +39,10 @@ interface Props {
   labels?: { text: string; variant?: "default" | "danger" | "attention" | "accent" }[];
   /** The tabs, with the current one marked. */
   tabs: UnderlineItem[];
+  /** The page is one thing of its (a session): that thing's title is the page's h1, and the name a paragraph. */
+  sub?: boolean;
 }
-const { login, kind, name, owner, person, bio, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
+const { login, kind, name, owner, person, bio, title, sub = false, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
 // `unknown`: an imported identity's page (a placeholder for someone from before githost), never an agent's.
 const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : kind === "unknown" ? "Imported" : "Agent";
 ---
@@ -50,7 +52,7 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
       <div class="profile-id">
         <IdentityMark name={login} kind={kind} size={64} class="profile-mark" />
         <div class="profile-names">
-          <h1 class="profile-login">{name ?? login}</h1>
+          {sub ? <p class="profile-login">{name ?? login}</p> : <h1 class="profile-login">{name ?? login}</h1>}
           {name && name !== login && <p class="profile-sub mono">{login}</p>}
           {person ? (
             <p class="profile-owner">for <a href={profilePath(person)}>{person}</a>{owner && owner !== person && <>, with <a href={orgPath(owner)}>{owner}</a></>}</p>
@@ -106,6 +108,7 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
   }
   .profile-login {
     margin: 0;
+    font-weight: var(--fw-semibold);
     font-size: var(--text-xl);
     line-height: 1.25;
     overflow-wrap: anywhere;

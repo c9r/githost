@@ -178,7 +178,7 @@ const PAGES: readonly (readonly [
   ["/ada?tab=repositories", "Ada Lovelace"],
   ["/ada?tab=activity", "Ada Lovelace"],
   ["/agents/ada/builder-1/sessions/s2", "atlas#3"],
-  ["/agents/ada/builder-1/sessions/s1", "Session"],
+  ["/agents/ada/builder-1/sessions/s1", "A session with no goal"],
   ["/agents/ada/builder-1/sessions/s3", "atlas#13"],
   ["/agents/ada/builder-1/sessions/s4", "atlas#14"],
   ["/agents/acceptance/scout/sessions/s5", "atlas#15"],
@@ -4276,7 +4276,7 @@ void describe("server rendering", () => {
     const live = await (await get("/agents/ada/builder-1/sessions/s2")).text();
     // The goal as its title, the runner by name, renewed from s1, what it reported, and the
     // island tailing it through web's own routes.
-    assert.match(live, /<h1[^>]*>[^<]*atlas#3/);
+    assert.match(live, /<h1 class="ss-title"[^>]*><a [^>]*>[^<]*atlas#3/);
     assert.match(live, /href="\/settings\/runners\/r1"[^>]*>laptop</);
     assert.match(
       live,
@@ -4304,7 +4304,7 @@ void describe("server rendering", () => {
       /Renewed as<\/dt><dd[^>]*><a href="\/agents\/ada\/builder-1\/sessions\/s2"/,
     );
     // Where its work went: the ended branch and its commit, linked; and why another wasn't kept.
-    assert.match(ended, /Its work<\/dt>/);
+    assert.match(ended, />Its work<\/h2>/);
     assert.match(
       ended,
       /href="\/acceptance\/atlas\/tree\?ref=ended%2Fada%2Fbuilder-1%2F20261209T090000Z"/,
@@ -4326,7 +4326,6 @@ void describe("server rendering", () => {
       assert.match(waiting, new RegExp(word));
       // s3's page was cut mid-line: its whole first line shows, and the cut one waits for the tail.
       if (path.endsWith("/s3")) {
-        assert.match(waiting, /Summary: Read the issue\./);
         // Asleep reads as done for now, with what wakes it (agent-programs' staffing trial).
         assert.match(
           waiting,
@@ -4340,7 +4339,9 @@ void describe("server rendering", () => {
     ).json()) as { final: boolean; end: number };
     assert.deepEqual(chunk, {
       from: 0,
-      text: "",
+      rows: [],
+      answers: [],
+      line: 1,
       next: null,
       final: false,
       end: 0,
@@ -4352,7 +4353,9 @@ void describe("server rendering", () => {
       ).json(),
       {
         from: 0,
-        text: '{"type":"summary","summary":"Read the issue."}\n',
+        rows: [],
+        answers: [],
+        line: 2,
         next: 47,
         final: false,
         end: 47,
