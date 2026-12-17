@@ -72,6 +72,15 @@ export interface WorkerSpec {
 /** The binding a Worker with `version` reads its version's metadata from. */
 export const VERSION_BINDING = "VERSION";
 
+/**
+ * The commit a deploy uploaded from, as a plain var on every Worker it deploys. It says the same as
+ * VERSION's tag, and outlives it: a version made by setting a secret (`wrangler secret put`, the
+ * dashboard) carries the previous version's bindings, plain vars included, but no tag. So a reader of
+ * the deployed commit (the backup, /version) takes the tag, then this. The deploy sets it from the
+ * environment of `cf build` and `cf deploy` (scripts/selfhost/cf.ts deployArgs), never from what's live.
+ */
+export const COMMIT_VAR = "GITHOST_COMMIT";
+
 /** repo's Domains, as the Workers that call them directly bind them. */
 const REPO_DOMAINS = [
   "RepoDomain",

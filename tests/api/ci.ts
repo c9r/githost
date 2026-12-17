@@ -230,7 +230,7 @@ interface Pull {
 }
 interface Notification {
   reason: string;
-  subject: { type: string; title: string };
+  subject: { type: string; title: string; url?: string | null };
   repository: { full_name: string };
 }
 interface FileAnnotation {
@@ -1820,8 +1820,22 @@ export async function ciChecks(t: Helpers) {
       2,
       "a suite for the agent",
     );
-    // Last, so what's above is checked whatever these answer: ours, sort=state, and GitHub's
-    // ?check_name= filter.
+    // check_name narrows the list to that name's newest run (docs/api/ci.md:76).
+    eq(
+      (
+        await api<CheckRuns>(
+          "GET",
+          `/commits/${c1}/check-runs?check_name=review-bot`,
+          rita,
+          undefined,
+          200,
+        )
+      ).json.check_runs.map((x) => x.id),
+      [c.id],
+      "by name",
+    );
+    // Last, so what's above is checked whatever it answers: ours, sort=state (docs/contributing/ui.md:799;
+    // gap #10).
     eq(
       byState.map(rank),
       byState.map(rank).toSorted((a, b) => a - b),
@@ -1834,27 +1848,13 @@ export async function ciChecks(t: Helpers) {
       true,
       "the newest success after an older failure",
     );
+    // An unknown sort is refused, which the system answers only once it keeps sort at all (#10).
     await api(
       "GET",
       `/commits/${c1}/check-runs?sort=newest`,
       rita,
       undefined,
       422,
-    );
-
-    const all = (
-      await api<CheckRuns>(
-        "GET",
-        `/commits/${c1}/check-runs?check_name=review-bot`,
-        rita,
-        undefined,
-        200,
-      )
-    ).json;
-    eq(
-      all.check_runs.map((x) => x.id),
-      [c.id],
-      "by name",
     );
   });
 
@@ -3368,9 +3368,9 @@ export async function ciChecks(t: Helpers) {
           ref: "refs/heads/main",
           key: "big",
           version: V,
-          size_in_bytes: 20,
-          created_at: bigEntry?.created_at,
           last_accessed_at: bigEntry?.last_accessed_at,
+          created_at: bigEntry?.created_at,
+          size_in_bytes: 20,
         },
         "GitHub's shape",
       );
@@ -3880,12 +3880,17 @@ export async function ciChecks(t: Helpers) {
       await git(cw, "push", "-q", remote(C, alice), "main");
       const get = async <T>(p: string) =>
         (await call<T>("GET", VC + p, { auth: bearer(rita) })).json;
-      const runsOf = async (file: string) =>
-        (
-          await call<Runs>("GET", `${VC}/actions/workflows/${file}/runs`, {
-            auth: bearer(rita),
-          })
-        ).json.workflow_runs;
+      const runsOf = async (file: string) => {
+        const r = await call<Runs>(
+          "GET",
+          `${VC}/actions/workflows/${file}/runs`,
+          { auth: bearer(rita) },
+        );
+        // A workflow file that has never run isn't a workflow yet: 404 until its first dispatch.
+        if (r.status === 404) return [];
+        eq(r.status, 200, `${file}'s runs: ${JSON.stringify(r.json)}`);
+        return r.json.workflow_runs;
+      };
       /** Dispatch `file` with `inputs`: its run, once listed. */
       const dispatch = async (
         file: string,
@@ -4135,12 +4140,16 @@ export async function ciChecks(t: Helpers) {
       await git(tw, "commit", "-qm", "t");
       await git(tw, "push", "-q", remote(T, alice), "main");
       const VT = `/api/v3/repos/acceptance/${T}`;
-      const runsOf = async (file: string) =>
-        (
-          await call<Runs>("GET", `${VT}/actions/workflows/${file}/runs`, {
-            auth: bearer(rita),
-          })
-        ).json.workflow_runs;
+      const runsOf = async (file: string) => {
+        const r = await call<Runs>(
+          "GET",
+          `${VT}/actions/workflows/${file}/runs`,
+          { auth: bearer(rita) },
+        );
+        if (r.status === 404) return [];
+        eq(r.status, 200, `${file}'s runs: ${JSON.stringify(r.json)}`);
+        return r.json.workflow_runs;
+      };
       for (const file of ["bad1.yml", "bad2.yml"]) {
         eq(
           (
@@ -5272,7 +5281,7 @@ async function realRunnerChecks(
     );
 
     await check(
-      "ci: end to end: a failed run notifies whoever triggered it, and a pull request's author",
+      "ci: end to end: a failed run notifies whoever triggered it (GitHub's rule: not the pull request's author)",
       async () => {
         const A = `/api/v3/repos/acceptance/${NT}`;
         const w = join(tmp, "nt");
@@ -5317,7 +5326,7 @@ async function realRunnerChecks(
           throw new Error(`no notification ${re} for ${who.name}`);
         };
         const mine = must(
-          (await inbox(alice, /^Fail #\d+ failed on main$/))[0],
+          (await inbox(alice, /^Fail workflow run failed for main branch$/))[0],
           "alice's notification",
         );
         eq(
@@ -5326,28 +5335,45 @@ async function realRunnerChecks(
           "alice hears that her push's run failed",
         );
 
-        // Alice opens a pull request; bob pushes a commit to it; that run fails: bob (who pushed) and alice (the author) hear.
+        // Alice opens a pull request; bob pushes a commit to it; that run fails: bob, who pushed, hears;
+        // alice, the author, doesn't (docs/using/ci.md, plat-actors on githost#7: GitHub tells the
+        // triggering actor only). The title names the head branch.
         await git(w, "checkout", "-q", "-b", "topic");
         writeFileSync(join(w, "a.txt"), "a\n");
         await git(w, "add", ".");
         await git(w, "commit", "-qm", "a");
         await git(w, "push", "-q", remote(NT, alice), "topic");
-        const pr = await ok<Pull>("POST", `${A}/pulls`, {
+        await ok<Pull>("POST", `${A}/pulls`, {
           auth: bearer(alice),
           body: { title: "Topic", head: "topic", base: "main" },
         });
+        // Alice's own push to topic failed too, and told her: what she has from it, before bob's push.
+        const title = /^Fail workflow run failed for topic branch$/;
+        const alicesBefore = (await inbox(alice, title)).length;
         writeFileSync(join(w, "b.txt"), "b\n");
         await git(w, "add", ".");
         await git(w, "commit", "-qm", "b");
         await git(w, "push", "-q", remote(NT, bob), "topic");
         const sha = await git(w, "rev-parse", "HEAD");
-        const title = new RegExp(`^Fail #\\d+ failed on #${pr.number}$`);
         const b = must((await inbox(bob, title))[0], "bob's notification");
-        const a = must((await inbox(alice, title))[0], "alice's notification");
         eq(
-          [b.reason, a.reason],
-          ["ci_activity", "ci_activity"],
-          "both, as ci_activity",
+          [b.reason, b.subject.type, b.subject.url],
+          ["ci_activity", "CheckSuite", null],
+          "bob hears, as ci_activity, with no subject url (a check suite's)",
+        );
+        const alices = (
+          await ok<Notification[]>("GET", "/api/v3/notifications?all=true", {
+            auth: bearer(alice),
+          })
+        ).filter(
+          (t) =>
+            t.repository.full_name === `acceptance/${NT}` &&
+            title.test(t.subject.title),
+        );
+        eq(
+          alices.length,
+          alicesBefore,
+          "alice, the author who didn't push, hears nothing more",
         );
         const run = must(
           (

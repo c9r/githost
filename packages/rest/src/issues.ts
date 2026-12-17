@@ -33,14 +33,15 @@ import {
   type Page,
   type PageQuery,
 } from "./page.ts";
+import { RENDER_CALLS, withBodyHtml, withOneBodyHtml } from "./rendered.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   createIssue: 3,
-  getIssue: 3,
+  getIssue: 3 + RENDER_CALLS,
   editIssue: 3,
   createComment: 3,
-  listComments: 3,
+  listComments: 3 + RENDER_CALLS,
   createReaction: 3,
   createLabel: 2,
   createMilestone: 3,
@@ -60,6 +61,7 @@ export const BOUNDS = {
   addSubIssue: 3,
   removeSubIssue: 3,
   reprioritizeSubIssue: 3,
+  importIssue: 3,
   lockIssue: 2,
   listEvents: 3,
   listTimeline: 3,
@@ -140,7 +142,44 @@ const issueIds = (i: Issues.Val): number[] => [
 const commentIds = (c: Issues.CommentVal): number[] => [
   ...actorIds(c.author),
   ...(c.reach ?? []).map((m) => m.accountId),
+  ...(c.mentioned ?? []).map((m) => m.accountId),
 ];
+
+/** The caller, named beside a page's people when its comments mention agents (mentionedFor). */
+const viewerIds = (
+  deps: Deps,
+  comments: readonly Issues.CommentVal[],
+): number[] =>
+  deps.viewer !== undefined && comments.some((c) => c.mentioned !== undefined)
+    ? [deps.viewer.accountId]
+    : [];
+
+/**
+ * A comment as the caller may see whom it mentioned and whether each heard it (program#379): all of
+ * them to its author, or to the person an author agent works for; to anyone else, the agents they
+ * own (`owner/…`); to a stranger, none.
+ */
+function mentionedFor(
+  deps: Deps,
+  s: Shaping,
+  c: Issues.CommentVal,
+): Issues.CommentVal {
+  const { mentioned, ...rest } = c;
+  if (mentioned === undefined) return c;
+  const v = deps.viewer;
+  if (v === undefined) return rest;
+  if (v.accountId === c.author.accountId || v.accountId === c.author.ownerId)
+    return c;
+  const mine = s.people(v.accountId).login.toLowerCase() + "/";
+  const own = mentioned.filter((m) =>
+    s.people(m.accountId).login.toLowerCase().startsWith(mine),
+  );
+  return own.length === 0 ? rest : { ...rest, mentioned: own };
+}
+
+/** A comment shaped for the caller. */
+const commentFor = (deps: Deps, s: Shaping, c: Issues.CommentVal) =>
+  commentShape(s, mentionedFor(deps, s, c));
 
 const collab = (deps: Deps) => deps.collab;
 
@@ -184,11 +223,14 @@ export async function getIssue(
   owner: string,
   name: string,
   number: number,
+  /** GitHub's `Accept: …html+json`: its body rendered too, as `body_html` (≤3 calls more). */
+  html = false,
 ) {
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const issue = await IssuesClient.get(collab(deps), repo.id, number);
-  return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
+  const shaped = issueShape(await shaping(deps, repo, issueIds(issue)), issue);
+  return await withOneBodyHtml(deps, repo, shaped, issue.body, html);
 }
 
 const STATES = ["open", "closed"] as const;
@@ -246,7 +288,14 @@ export async function createComment(
     body,
     ...mentionsIn(body),
   });
-  return commentShape(await shaping(deps, repo, commentIds(comment)), comment);
+  return commentFor(
+    deps,
+    await shaping(deps, repo, [
+      ...commentIds(comment),
+      ...viewerIds(deps, [comment]),
+    ]),
+    comment,
+  );
 }
 
 /** `GET /repos/:owner/:repo/issues/:number/comments`: a page of the comments, oldest first. 3 calls. */
@@ -256,6 +305,8 @@ export async function listComments(
   name: string,
   number: number,
   q: PageQuery,
+  /** GitHub's `Accept: …html+json`: each body rendered too, as `body_html` (≤3 calls more). */
+  html = false,
 ): Promise<Page<ReturnType<typeof commentShape>>> {
   const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
@@ -266,9 +317,18 @@ export async function listComments(
     limit,
     skip,
   });
-  const s = await shaping(deps, repo, page.items.flatMap(commentIds));
+  const s = await shaping(deps, repo, [
+    ...page.items.flatMap(commentIds),
+    ...viewerIds(deps, page.items),
+  ]);
   return {
-    items: page.items.map((c) => commentShape(s, c)),
+    items: await withBodyHtml(
+      deps,
+      repo,
+      page.items.map((c) => commentFor(deps, s, c)),
+      page.items.map((c) => c.body),
+      html,
+    ),
     next: page.next === null ? null : cursorOf("pulls", page.next),
   };
 }
@@ -465,19 +525,28 @@ export async function listRepoComments(
   owner: string,
   name: string,
   q: PageQuery,
+  /** GitHub's `since`: only comments changed at or after it (ISO 8601). */
+  sinceAsked: string | null = null,
 ): Promise<Page<ReturnType<typeof commentShape>>> {
   const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
+  const since = sinceAsked === null ? undefined : Date.parse(sinceAsked);
+  if (since !== undefined && Number.isNaN(since))
+    throw invalid("since must be an ISO 8601 time");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const page = await IssuesClient.listRepoComments(collab(deps), repo.id, {
     cursor,
     limit,
     skip,
+    since,
   });
-  const s = await shaping(deps, repo, page.items.flatMap(commentIds));
+  const s = await shaping(deps, repo, [
+    ...page.items.flatMap(commentIds),
+    ...viewerIds(deps, page.items),
+  ]);
   return {
-    items: page.items.map((c) => commentShape(s, c)),
+    items: page.items.map((c) => commentFor(deps, s, c)),
     next: page.next === null ? null : cursorOf("pulls", page.next),
   };
 }
@@ -492,7 +561,11 @@ export async function getComment(
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const c = await IssuesClient.getComment(collab(deps), repo.id, commentId);
-  return commentShape(await shaping(deps, repo, commentIds(c)), c);
+  return commentFor(
+    deps,
+    await shaping(deps, repo, [...commentIds(c), ...viewerIds(deps, [c])]),
+    c,
+  );
 }
 
 /** `PATCH /repos/:owner/:repo/issues/comments/:id {body}`: its author or triage. 3 calls. */
@@ -510,7 +583,11 @@ export async function editComment(
     body,
     ...mentionsIn(body),
   });
-  return commentShape(await shaping(deps, repo, commentIds(c)), c);
+  return commentFor(
+    deps,
+    await shaping(deps, repo, [...commentIds(c), ...viewerIds(deps, [c])]),
+    c,
+  );
 }
 
 /** `DELETE /repos/:owner/:repo/issues/comments/:id`. 2 calls. */
@@ -791,6 +868,29 @@ export async function addSubIssue(
   );
 }
 
+/**
+ * `POST /repos/:owner/:repo/issues/import {path}` (githost's): the issue file at `path` made a
+ * numbered issue, by a repository admin; the issue, and whether this call made it. 3 calls.
+ */
+export async function importIssue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  b: Body,
+) {
+  const path = text(b, "path");
+  if (path === undefined || path === "") throw invalid("path is required");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const { issue, status } = await IssuesClient.importIssue(
+    collab(deps),
+    repo.id,
+    path,
+    flag(b, "partial") ?? false,
+  );
+  return { issue: await shapedIssue(deps, repo, issue), status };
+}
+
 /** `DELETE /repos/:owner/:repo/issues/:number/sub_issue {sub_issue_id}`: the parent after. 3 calls. */
 export async function removeSubIssue(
   deps: Deps,
@@ -883,6 +983,7 @@ function sourceShape(s: Shaping, source: Issues.Source) {
       number,
       title: source.title,
       state: source.state,
+      closed_at: source.closedAt === null ? null : iso(source.closedAt),
       url: `${api}/issues/${number}`,
       html_url: `${s.origin}/${s.repo.owner}/${s.repo.name}/${source.isPull === true ? "pull" : "issues"}/${number}`,
       ...(source.isPull === true
@@ -971,6 +1072,10 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
       ? { reason: d.code, detail: d.detail }
       : {}),
     ...(d.event === "auto_merge_refused" ? { reason: d.reason } : {}),
+    // Ours: a commit closes it by its words, and the path rule held it open (issues-closing.ts).
+    ...(d.event === "referenced" && d.heldOpen !== undefined
+      ? { held_open: d.heldOpen }
+      : {}),
     // Ours: a merge past its base's rule, what it skipped and the required checks that hadn't passed.
     ...(d.event === "merged" && d.bypass !== undefined
       ? { bypass: d.bypass }

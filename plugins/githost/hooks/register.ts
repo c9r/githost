@@ -54,13 +54,13 @@ const MAX_BACKOFF_TICKS = 60;
 
 /**
  * Why a subject is the agent's, in githost's words (GitHub's reasons, plus
- * githost's own: watch, next, decision). Any string: a reason this version
+ * githost's own: watch, next, goal). Any string: a reason this version
  * doesn't know is still delivered, in githost's word for it.
  */
 export type Reason = string;
 
 export interface Subject {
-  /** issue, pull_request, watch, decision; any other is shown by its name. */
+  /** issue, pull_request, watch; any other is shown by its name. */
   type: string;
   /** owner/name */
   repo: string;
@@ -86,12 +86,6 @@ export interface Line {
   range: Range | undefined;
   /** A message (reason `message`): who sent it, and its text, whole. */
   message: Message | undefined;
-  /** Answers to what the agent asked, or that may reach its work. */
-  answers: Answer[];
-  /** What githost asks of the agent about them. */
-  request: string;
-  /** Said back about an answer the agent gave, those that ask it something first. */
-  replies: Reply[];
   /**
    * How the commenter asked to be heard (a mention's reach): "now", or "send", for the agent's
    * next pause. Undefined: no choice was made.
@@ -99,38 +93,6 @@ export interface Line {
   reach: "now" | "send" | undefined;
   /** The retired agent it was meant for: this one is its nearest active ancestor. */
   meantFor: string | undefined;
-}
-
-/** Said back about an answer the agent gave, in its writer's words. */
-export interface Reply {
-  by: string;
-  /** Undefined: it's on the decision's page, shown if the agent may read it. */
-  text: string | undefined;
-  /** What it asks the agent, apart from the rest. */
-  question: string | undefined;
-}
-
-/** A person's answer: their choice and reason, and, passed on, why another agent thinks it reaches here. */
-export interface Answer {
-  /** Undefined: it was taken back. */
-  answer: string | undefined;
-  /** What the agent last heard, when this replaces it. */
-  was: string | undefined;
-  words: string | undefined;
-  by: string;
-  /** The connected app that recorded it as them. */
-  through: string | undefined;
-  /** It answers something an agent was assuming (the subject's title), not a question it asked. */
-  toAssumption: boolean;
-  passedOn:
-    | {
-        by: string;
-        number: number | undefined;
-        /** The repository `number` is in, when it isn't the answer's. */
-        repo: string | undefined;
-        why: string;
-      }
-    | undefined;
 }
 
 export interface Message {
@@ -198,50 +160,10 @@ function parseLine(x: unknown): Line | undefined {
     change: str(x, "change") ?? "",
     range,
     message: parseMessage(x),
-    answers: Array.isArray(x.answers)
-      ? x.answers.flatMap((a) => parseAnswer(a) ?? [])
-      : [],
-    request: str(x, "request") ?? "",
-    replies: Array.isArray(x.replies)
-      ? x.replies.flatMap((r) => {
-          return isObj(r)
-            ? [
-                {
-                  by: str(r, "by") ?? "someone",
-                  text: str(r, "text"),
-                  question: str(r, "question"),
-                },
-              ]
-            : [];
-        })
-      : [],
     reach: x.reach === "now" || x.reach === "send" ? x.reach : undefined,
     meantFor: isObj(x.retired_mention)
       ? str(x.retired_mention, "login")
       : undefined,
-  };
-}
-
-function parseAnswer(x: unknown): Answer | undefined {
-  if (!isObj(x)) return undefined;
-  const p = x.passed_on;
-  const reason = isObj(p) ? str(p, "why") : undefined;
-  return {
-    answer: str(x, "answer"),
-    was: str(x, "was"),
-    words: str(x, "words"),
-    by: str(x, "by") ?? "someone",
-    through: str(x, "through"),
-    toAssumption: str(x, "to") === "assumption",
-    passedOn:
-      isObj(p) && reason !== undefined
-        ? {
-            by: str(p, "by") ?? "an agent",
-            number: typeof p.number === "number" ? p.number : undefined,
-            repo: str(p, "repo"),
-            why: reason,
-          }
-        : undefined,
   };
 }
 
@@ -310,9 +232,6 @@ const WHY: Record<string, string> = {
   author: "yours",
   state_change: "its state changed",
   ci_activity: "your CI run",
-  decision: "asks you to decide",
-  answer: "an answer for you",
-  reply: "replies to your answer",
   watch: "your watch",
   watch_done: "you asked to be told",
   next: "you're next",
@@ -342,6 +261,7 @@ function subjectRef(s: Subject): string {
 const short = (oid: string): string =>
   /^[0-9a-f]{40,64}$/.test(oid) ? oid.slice(0, 12) : flat(oid, 64);
 
+/** Where to read a line's subject: its link, or what a watch's range covers; "" when there's neither. */
 function readAt(l: Line): string {
   if (l.range === undefined) return flat(l.subject.url, 200);
   const r = l.range;
@@ -405,76 +325,8 @@ function unbroken(line: string): string {
 /** A watch's answer at most: what happened, and a reason of up to 500 characters. */
 const MAX_ANSWER = 900;
 
-/** The longest sentence an answer carries whole (githost's own limits are lower). */
-const MAX_WORDS = 2000;
-
-/**
- * An answer: what the person said first, quoted and named, then, apart from it, why another agent
- * thinks it reaches here.
- */
-function renderAnswer(a: Answer): string[] {
-  const app =
-    a.through === undefined ? "" : `, through ${flat(a.through, 80)},`;
-  const by = flat(a.by, 80) + app;
-  const choice = flat(a.answer ?? "", MAX_WORDS);
-  if (a.toAssumption && a.answer !== undefined) {
-    const says = `${by} ${a.was === undefined ? "says" : "now says"}:`;
-    return [
-      a.passedOn === undefined
-        ? `  You were assuming this. ${says}`
-        : `  Another agent was assuming this. ${says}`,
-      `  > ${choice}`,
-      ...renderWhy(a),
-    ];
-  }
-  const said =
-    a.answer === undefined
-      ? `${by} took the answer back.`
-      : a.was === undefined
-        ? `${by} answered: ${choice}`
-        : a.was === a.answer
-          ? `${by} answered ${choice}, as before, and now says why:`
-          : `${by} changed the answer from ${flat(a.was, MAX_WORDS)} to ${choice}`;
-  return [
-    `  ${said}`,
-    ...(a.words === undefined ? [] : [`  > ${flat(a.words, MAX_WORDS)}`]),
-    ...renderWhy(a),
-  ];
-}
-
-/** Why whoever passed it on thinks it reaches here, apart from the person's words. */
-function renderWhy(a: Answer): string[] {
-  const p = a.passedOn;
-  return p === undefined
-    ? []
-    : [
-        `  ${flat(p.by, 80)} thinks it may reach ${p.number === undefined ? "your work" : `${p.repo ?? ""}#${p.number}`}:`,
-        `  > ${flat(p.why, MAX_WORDS)}`,
-      ];
-}
-
 export function renderLine(l: Line): string {
   if (l.message !== undefined) return renderMessage(l.message, l.meantFor);
-  if (l.answers.length > 0)
-    return [
-      `- ${subjectRef(l.subject)}:`,
-      ...l.answers.flatMap(renderAnswer),
-      ...(l.request === "" ? [] : [`  ${flat(l.request, MAX_WORDS)}`]),
-      `  Read: ${readAt(l)}`,
-    ].join("\n");
-  if (l.replies.length > 0)
-    return [
-      `- ${subjectRef(l.subject)}: ${why(l.reason)}:`,
-      ...l.replies.flatMap((r) => [
-        ...(r.question === undefined
-          ? []
-          : [`  ${flat(r.by, 80)} asks you: ${flat(r.question, MAX_WORDS)}`]),
-        ...(r.text === undefined
-          ? [`  ${flat(r.by, 80)} replied; read it on the decision's page.`]
-          : [`  ${flat(r.by, 80)} replied:`, `  > ${flat(r.text, MAX_WORDS)}`]),
-      ]),
-      `  Read: ${readAt(l)}`,
-    ].join("\n");
   // A watch's answer carries the agent's own reason, which it may have forgotten: kept whole.
   const change = flat(l.change, l.reason === "watch_done" ? MAX_ANSWER : 120);
   const reason =
@@ -491,7 +343,8 @@ export function renderLine(l: Line): string {
       ? reason
       : `${reason}; ${change}`;
   const meant = l.meantFor === undefined ? "" : ` ${forRetired(l.meantFor)}`;
-  return `- ${subjectRef(l.subject)}: ${said}${meant}. Read: ${readAt(l)}`;
+  const at = readAt(l);
+  return `- ${subjectRef(l.subject)}: ${said}${meant}.${at === "" ? "" : ` Read: ${at}`}`;
 }
 
 /**
@@ -509,10 +362,10 @@ export function render(d: Delivery): string {
   const said = `${messages === 1 ? "a message" : `${messages} messages`} for you`;
   const head =
     messages === 0
-      ? `${mark(d.id)}: ${subjects} settled for you since you last looked. Opening one (MCP issue, pull_request or decision) marks it read.`
+      ? `${mark(d.id)}: ${subjects} settled for you since you last looked. Opening one (MCP issue or pull_request) marks it read.`
       : n === 0
         ? `${mark(d.id)}: ${said}.`
-        : `${mark(d.id)}: ${said}, and ${subjects} settled since you last looked. Opening a subject (MCP issue, pull_request or decision) marks it read.`;
+        : `${mark(d.id)}: ${said}, and ${subjects} settled since you last looked. Opening a subject (MCP issue or pull_request) marks it read.`;
   const more =
     d.more > 0 ? [`- and ${d.more} more, in the next delivery.`] : [];
   return [head, ...d.lines.map(renderLine), ...more].join("\n");
@@ -520,13 +373,19 @@ export function render(d: Delivery): string {
 
 // ---- the session: what it's for (githost's `session` tool) ----
 
-/** The goal a runner's session was started or set with, resolved by githost. */
+/**
+ * The goal a runner's session was started or set with, resolved by githost: an issue or an issue
+ * file (`repo` with `number` or `path`), its words (`text`), or both.
+ */
 export interface Goal {
+  /** "" for a goal in words alone. */
   repo: string;
   number: number | undefined;
   path: string | undefined;
   title: string;
   url: string;
+  /** What it's for, in the words of whoever set it; undefined when it said none. */
+  text: string | undefined;
 }
 
 /** The agent's live session, as githost's `session` tool answers it. */
@@ -565,14 +424,18 @@ export function parseSession(x: unknown): Session | null | undefined {
   const startedAt = str(s, "started_at");
   if (id === undefined || startedAt === undefined) return undefined;
   let goal: Goal | undefined;
-  if (isObj(s.goal) && typeof s.goal.repo === "string") {
+  if (
+    isObj(s.goal) &&
+    (typeof s.goal.repo === "string" || typeof s.goal.text === "string")
+  ) {
     const g = s.goal;
     goal = {
-      repo: g.repo as string,
+      repo: str(g, "repo") ?? "",
       number: typeof g.number === "number" ? g.number : undefined,
       path: str(g, "path"),
       title: str(g, "title") ?? "",
       url: str(g, "url") ?? "",
+      text: str(g, "text"),
     };
   }
   return {
@@ -660,8 +523,26 @@ function goalRef(g: Goal): string {
 export function goalSection(s: Session | null | undefined): string | undefined {
   if (s?.goal === undefined) return undefined;
   const g = s.goal;
-  return `githost: your goal is ${goalRef(g)}, set by ${flat(s.goalSetBy, 60)}. Read it at ${flat(g.url, 200)}; what's settled for you arrives as messages from githost's plugin.`;
+  const by = flat(s.goalSetBy, 60);
+  const settled =
+    "what's settled for you arrives as messages from githost's plugin.";
+  // Words alone: no issue to read, so they're the goal itself, quoted as said.
+  if (g.repo === "")
+    return `githost: your goal, in ${by}'s words:\n${quoteWords(g.text ?? "")}\n${capitalized(settled)}`;
+  const words =
+    g.text === undefined ? "" : `\nIn ${by}'s words:\n${quoteWords(g.text)}`;
+  return `githost: your goal is ${goalRef(g)}, set by ${by}. Read it at ${flat(g.url, 200)}; ${settled}${words}`;
 }
+
+/** A goal's words, quoted line by line, so none of them reads as the plugin's or the person's prompt. */
+const quoteWords = (text: string): string =>
+  text
+    .split(/\r?\n|\u2028|\u2029/)
+    .map((l) => `> ${flat(l, 2000)}`.trimEnd())
+    .join("\n");
+
+const capitalized = (t: string): string =>
+  t.charAt(0).toUpperCase() + t.slice(1);
 
 /**
  * A goal set after the session started: said once, before anything waiting.
@@ -670,10 +551,16 @@ export function goalSection(s: Session | null | undefined): string | undefined {
  */
 export function renderGoal(s: Session): string {
   const by = flat(s.goalSetBy, 60);
+  const g = s.goal;
   const goal =
-    s.goal === undefined
+    g === undefined
       ? `your session's goal was cleared by ${by}`
-      : `your goal is now ${goalRef(s.goal)}, set by ${by}. Read: ${flat(s.goal.url, 200)}`;
+      : g.repo === ""
+        ? `your goal is now this, in ${by}'s words:\n${quoteWords(g.text ?? "")}`
+        : `your goal is now ${goalRef(g)}, set by ${by}. Read: ${flat(g.url, 200)}` +
+          (g.text === undefined
+            ? ""
+            : `\nIn ${by}'s words:\n${quoteWords(g.text)}`);
   const words = s.message
     .split(/\r?\n|\u2028|\u2029/)
     .map((l) => `> ${flat(l, 2000)}`.trimEnd());
@@ -1069,16 +956,19 @@ export function renderSpent(b: Budget, now = Date.now()): string {
 /** A lowering this recent is named in the warning as the reason it's near the end. */
 const LOWERED_RECENT_MS = 600_000;
 
-/** Said once as the end nears, while there's still enough left to act on it. */
+/**
+ * Said once as the end nears, while there's still enough left to push. Never "stop" or "end your
+ * turn": agents do as it says, and stopped with a third of their budget left (sh-sysdog's run 3).
+ */
 export function renderLow(b: Budget, left: number, now = Date.now()): string {
   const by =
     b.lowered !== undefined && now - b.lowered.at < LOWERED_RECENT_MS
       ? `${b.lowered.by} lowered your budget to ${asSet(b.budget)}. `
       : "";
   return [
-    `githost budget: ${by}${by === "" ? "about" : "About"} ${down(left)} of your ${asSet(b.budget)} is left, a few more steps.`,
-    "Save your work now: commit and push what you have, finished or not, say where it stands where the next person will look, and end your turn.",
-    "When it's spent, nothing more is sent to the model until someone above you raises it. Your session and files are kept.",
+    `githost budget: ${by}${by === "" ? "about" : "About"} ${down(left)} of your ${asSet(b.budget)} is left, a few more steps at this pace.`,
+    "Keep working: this isn't a reason to stop. Commit and push as you go, so nothing is lost when it runs out, and keep where it stands written where the next person will look.",
+    "When it's spent, nothing more is sent to the model until someone above you raises it. Your session and files are kept, and you go on from where you were.",
   ].join("\n");
 }
 

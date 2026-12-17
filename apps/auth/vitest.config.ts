@@ -95,6 +95,7 @@ export default defineConfig({
           SERVICE_PUBLIC_KEYS: keys.servicePublic,
           CLAUDE_PUBLIC_KEYS: keys.shared["CLAUDE_PUBLIC_KEYS"] ?? "",
           CLAUDE_TOKEN_ACCOUNT: "",
+          // The site administrator: not the test agent's owner, so the two cases differ.
           AGENT_CONTAINERS: "on",
           CLAUDE_API: "https://claude.test",
           PUBLIC_ORIGIN: "http://127.0.0.1:8787",

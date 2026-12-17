@@ -2,7 +2,6 @@
 // transactionSync that also lists the pack (or writes the merge), so a ref never names an object the
 // repository doesn't hold. All-or-nothing, as git's atomic push: one stale `old` refuses every
 // command, and nothing moves.
-import { pastCounting } from "@githost/lib/page-skip";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -19,6 +18,7 @@ import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
 import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
+import migration0014 from "../../migrations/refs/0014-squashed.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -61,6 +61,7 @@ const refsMigrations: readonly Migration[] = [
     name: "commit-stands-for",
     sql: migration0013,
   },
+  { aspect: "refs", version: 14, name: "squashed", sql: migration0014 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -121,6 +122,16 @@ const TOP = "\u{10FFFF}";
 
 /** Refs under `prefix`, by name, after `after`, at most `limit`: one range of the primary key. */
 function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
+  if (q.descending === true)
+    return sql
+      .exec<RefRow>(
+        "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name < ? ORDER BY name DESC LIMIT ? OFFSET ?",
+        q.prefix,
+        q.after === "" ? q.prefix + TOP : q.after,
+        q.limit,
+        q.skip ?? 0,
+      )
+      .toArray();
   return sql
     .exec<RefRow>(
       "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ? OFFSET ?",
@@ -777,16 +788,79 @@ function selectLogSeq(sql: SqlStorage): number {
  * update (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
  * cover holds (packs/cover-ops.ts) may be unreachable then. A range of the primary key.
  */
-function movedAwaySince(
+/** A ref_log row a ref moved away by: its seq, the ref, the tip it left, and how. */
+interface MovedAway {
+  readonly seq: number;
+  readonly ref: string;
+  readonly old: string;
+  readonly how: string;
+}
+
+/**
+ * The first `limit` ref_log rows after `seq` that moved a ref under `prefixes` away from its tip
+ * (movedAwaySince's), oldest first.
+ */
+function movedAwayRows(
   sql: SqlStorage,
   seq: number,
-): { readonly ref: string; readonly how: string } | undefined {
-  const row = sql
-    .exec<{ ref: string; new: string; replaced: number }>(
-      "SELECT ref, new, replaced FROM ref_log WHERE seq > ? AND (replaced = 1 OR (ref LIKE ? AND old != ?)) ORDER BY seq LIMIT 1",
+  prefixes: readonly string[],
+  limit: number,
+): MovedAway[] {
+  const within = prefixes
+    .map(
+      (_, i) =>
+        `(ref >= ?${String(5 + 2 * i)} AND ref < ?${String(6 + 2 * i)})`,
+    )
+    .join(" OR ");
+  return sql
+    .exec<{
+      seq: number;
+      ref: string;
+      old: string;
+      new: string;
+      replaced: number;
+    }>(
+      `SELECT seq, ref, old, new, replaced FROM ref_log WHERE seq > ?1 AND (replaced = 1 OR (ref LIKE ?2 AND old != ?3)) AND (${within}) ORDER BY seq LIMIT ?4`,
       seq,
       QUEUE_REFS + "%",
       ZERO_OID,
+      limit,
+      ...prefixes.flatMap((p) => [p, p + TOP]),
+    )
+    .toArray()
+    .map((row) => ({
+      seq: row.seq,
+      ref: row.ref,
+      old: row.old,
+      how:
+        row.new === ZERO_OID
+          ? "deleted"
+          : row.replaced === 1
+            ? "forced"
+            : "moved (a queue ref)",
+    }));
+}
+
+function movedAwaySince(
+  sql: SqlStorage,
+  seq: number,
+  prefixes: readonly string[] = [""],
+): { readonly ref: string; readonly how: string } | undefined {
+  // Only refs under `prefixes` (a clone's cover: the branches and tags a clone is given), each a
+  // range of names, so the ref_log rows of other refs (land.ts's queue refs, review refs) don't count.
+  const within = prefixes
+    .map(
+      (_, i) =>
+        `(ref >= ?${String(4 + 2 * i)} AND ref < ?${String(5 + 2 * i)})`,
+    )
+    .join(" OR ");
+  const row = sql
+    .exec<{ ref: string; new: string; replaced: number }>(
+      `SELECT ref, new, replaced FROM ref_log WHERE seq > ?1 AND (replaced = 1 OR (ref LIKE ?2 AND old != ?3)) AND (${within}) ORDER BY seq LIMIT 1`,
+      seq,
+      QUEUE_REFS + "%",
+      ZERO_OID,
+      ...prefixes.flatMap((p) => [p, p + TOP]),
     )
     .toArray()[0];
   if (row === undefined) return undefined;
@@ -933,6 +1007,8 @@ export type {
   RefLogRow as LogRow,
   KeptRow,
   AcceptanceLogRow,
+  LastMove,
+  MovedAway,
 };
 /**
  * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
@@ -971,10 +1047,52 @@ function selectPusherLogin(
   );
 }
 
+/** A ref's last move, when it moved to `oid`: when, its place in the log, and who (undefined for githost). */
+interface LastMove {
+  readonly at: number;
+  readonly seq: number;
+  readonly by: Repo.Actor | undefined;
+  readonly act: Acts.Id;
+}
+
+/** `ref`'s last logged move, if it moved to `oid`; undefined when the log ends elsewhere or is empty. */
+function selectLastMove(
+  sql: SqlStorage,
+  ref: string,
+  oid: string,
+): LastMove | undefined {
+  const row = sql
+    .exec<{
+      seq: number;
+      new: string;
+      at: number;
+      agentId: number | null;
+      agentOwnerId: number | null;
+      act: number;
+    }>(
+      "SELECT seq, new, at, agent_id AS agentId, agent_owner_id AS agentOwnerId, act FROM ref_log " +
+        "WHERE ref = ? ORDER BY seq DESC LIMIT 1",
+      ref,
+    )
+    .toArray()[0];
+  if (row === undefined || row.new !== oid) return undefined;
+  return {
+    at: row.at,
+    seq: row.seq,
+    act: row.act,
+    by:
+      row.agentId === null
+        ? undefined
+        : { accountId: row.agentId, ownerId: row.agentOwnerId },
+  };
+}
+
 export {
+  selectLastMove,
   selectPusherLogin,
   iterateBranches,
   selectLogSeq,
+  movedAwayRows,
   movedAwaySince,
   ROOTS,
   REF_ROOTS,

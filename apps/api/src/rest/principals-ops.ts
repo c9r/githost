@@ -21,6 +21,7 @@
 import {
   createAgent,
   getGrant,
+  makePlaceholder,
   replaceAgentTokens,
   reassignAgent,
   resolveAgent,
@@ -305,6 +306,8 @@ async function postAgent(
   return json(
     {
       ...agentAnswer(call, made.agent, made.token),
+      // Named as the list names it: its display name, null without one (rest agentShape).
+      name: displayName,
       creator:
         creator === undefined ? null : { login: creator.login, id: creator.id },
       chain,
@@ -326,6 +329,41 @@ async function postAgent(
       budget: budgetOut({ ...NONE, budget: asked?.budget ?? null }),
     },
     201,
+  );
+}
+
+/**
+ * @route POST /api/v3/orgs/:org/agents/placeholders
+ * `{name, created_at?}`: a placeholder agent `org/name` for an identity from before githost (an
+ * import's author), made already retired, with no token, session, grant or budget (auth decides who
+ * may: an owner, or an org agent with agents: write). 201 made, 200 there already; 409 names a
+ * real agent of that name, live or retired, to map to instead.
+ */
+async function postPlaceholder(call: RestCall, org: string): Promise<Response> {
+  const body = await bodyOf(call.request);
+  requireKnown(body, ["name", "created_at"], "");
+  const name = requiredText(body, "name");
+  const shown = optionalText(body, "created_at");
+  const createdAt = shown === undefined ? null : Date.parse(shown);
+  if (createdAt !== null && !Number.isFinite(createdAt))
+    throw invalid("created_at: an ISO 8601 time");
+  const caller = await signedIn(call);
+  const o = await accountByLogin(reads(call.env.directory), org);
+  if (o?.type !== "Organization") throw notFound();
+  const made = await makePlaceholder(
+    { AccountDomain: call.env.AccountDomain, token: caller.seal },
+    { accountId: o.id },
+    { name, createdAt },
+  );
+  return json(
+    {
+      ...agentAnswer(call, made.agent, undefined),
+      name: null,
+      // githost's own: an identity from before githost, never one that acted here.
+      placeholder: true,
+      created: made.created,
+    },
+    made.created ? 201 : 200,
   );
 }
 
@@ -593,6 +631,7 @@ export {
   postAgent,
   postAgentState,
   postAdopt,
+  postPlaceholder,
   postReassign,
   postImpersonationToken,
   postRetire,

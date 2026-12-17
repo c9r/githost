@@ -75,6 +75,16 @@ export default {
                 "x-forgotten": JSON.stringify(r.forgotten),
               },
             });
+          if (r.kind === "flight")
+            return new Response(null, {
+              headers: {
+                "x-kind": "flight",
+                "x-lines": JSON.stringify([...r.lines]),
+                "x-sideband": String(r.sideband),
+                "x-flight": JSON.stringify(r.flight),
+                "x-forgotten": JSON.stringify(r.forgotten),
+              },
+            });
           // The pack as the body, still streaming; the lines before it in a header.
           return new Response(r.pack, {
             headers: {
@@ -132,14 +142,19 @@ export default {
           return Response.json(
             await engineService.list(service, head as ListRequest),
           );
-        case "put":
+        case "put": {
+          // `x-index`: the body's first that many bytes are the pack's index, the rest the pack.
+          const body = new Uint8Array(await req.arrayBuffer());
+          const n = Number(req.headers.get("x-index") ?? "0");
           return Response.json(
             await engineService.put(
               service,
-              head as Omit<PutRequest, "bytes">,
-              new Uint8Array(await req.arrayBuffer()),
+              head as Omit<PutRequest, "bytes" | "index">,
+              body.subarray(n),
+              n > 0 ? body.subarray(0, n) : undefined,
             ),
           );
+        }
         case "deleteKeys":
           return Response.json(
             await engineService.deleteKeys(service, head as DeleteRequest),

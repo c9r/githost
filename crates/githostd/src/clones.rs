@@ -399,6 +399,42 @@ fn readable(git_dir: &Path, why: &str) -> Vec<String> {
     drop_broken_remotes(git_dir)
 }
 
+/// The tips of the refs of the repository at `git_dir` whose history it has, each once: one walk of
+/// them all, and only when that fails, one each.
+fn whole_tips(git_dir: &Path) -> Vec<String> {
+    let Ok(refs) = refs_of(git_dir, &[], &[]) else {
+        return Vec::new();
+    };
+    let ids: std::collections::BTreeSet<&str> = refs.iter().map(|(_, id)| id.as_str()).collect();
+    let ids: Vec<&str> = ids.into_iter().collect();
+    let Ok(have) = held(git_dir, &ids, &[]) else {
+        return Vec::new();
+    };
+    let present: Vec<&str> = ids
+        .iter()
+        .zip(have)
+        .filter_map(|(id, h)| h.then_some(*id))
+        .collect();
+    let walks = |ids: &[&str]| {
+        let tips: String = ids.iter().map(|id| format!("{id}\n")).collect();
+        git(
+            git_dir,
+            &["rev-list", "--quiet", "--stdin"],
+            &[],
+            Some(tips.as_bytes()),
+        )
+        .is_ok()
+    };
+    if walks(&present) {
+        return present.into_iter().map(String::from).collect();
+    }
+    present
+        .into_iter()
+        .filter(|id| walks(&[*id]))
+        .map(String::from)
+        .collect()
+}
+
 /// Take off the remote-tracking refs whose commits, or the history before them, the repository at
 /// `git_dir` doesn't have, noting each in [`DROPPED`]. The names taken off.
 fn drop_broken_remotes(git_dir: &Path) -> Vec<String> {
@@ -472,6 +508,37 @@ fn wake_into(git_dir: &Path, env: &[(String, String)], limit: Duration) -> Res<V
             "git init: {}",
             String::from_utf8_lossy(&init.stderr).trim()
         ));
+    }
+    // A clone an earlier wake left readable has objects, often all of them by now (the agent
+    // fetched since). Whole, it needs nothing: fetching origin's history again into an empty
+    // repository took longer than the bound on every wake, for ever (keys-lead's program clones).
+    // Not whole, its whole refs go to the new repository as what it has, over its objects, so the
+    // fetch brings only what's missing.
+    let objects = git_dir.join("objects");
+    if objects.is_dir() {
+        if git(
+            git_dir,
+            &["rev-list", "--objects", "--all", "--quiet"],
+            &[],
+            None,
+        )
+        .is_ok()
+        {
+            let _ = fs::remove_dir_all(&waking);
+            return Ok(Vec::new());
+        }
+        let info = waking.join("objects/info");
+        fs::create_dir_all(&info).map_err(|e| at(&info, e))?;
+        let alt = info.join("alternates");
+        fs::write(&alt, format!("{}\n", objects.display())).map_err(|e| at(&alt, e))?;
+        for (i, id) in whole_tips(git_dir).iter().enumerate() {
+            git(
+                &waking,
+                &["update-ref", &format!("refs/had/{i}"), id],
+                &[],
+                None,
+            )?;
+        }
     }
     let in_waking = [(
         "GIT_OBJECT_DIRECTORY".to_string(),

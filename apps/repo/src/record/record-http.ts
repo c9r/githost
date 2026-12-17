@@ -23,7 +23,6 @@ import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Record_ from "./record.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
-import * as RecordAsk from "./record-ask.ts";
 import type * as RecordBoard from "./record-board.ts";
 import * as RecordCounts from "./record-counts.ts";
 import * as RecordGuide from "./record-guide.ts";
@@ -69,11 +68,11 @@ function projectParam(url: URL): string {
 function parseFiles(url: URL): Record_.FilesQuery {
   const q = url.searchParams;
   const kind = q.get("kind") ?? "issue";
-  if (kind !== "issue" && kind !== "decision")
+  if (kind !== "issue")
     throw new HttpError({
       status: 400,
       type: "validation",
-      message: "kind: issue or decision",
+      message: "kind: issue",
     });
   const state = q.get("state");
   const is = q.get("is");
@@ -617,6 +616,9 @@ async function routeRecord(
           login: reader.subject.login,
         }),
       );
+    case "GET /record/guide/check":
+      RecordGuide.checkGuide(access, url.searchParams.get("role") ?? "");
+      return new Response(null, { status: 204 });
     case "GET /record/guide":
       return json(
         await RecordGuide.guide(
@@ -839,24 +841,6 @@ function pushesTo(
   };
 }
 
-/** A question's parts, each of its type; what they may say is RecordAsk's to judge. */
-function questionOf(body: unknown): Record_.Question {
-  const b = Parse.record(body);
-  const means = b["means"] === undefined ? {} : Parse.record(b["means"]);
-  return {
-    path: Parse.str(b["path"], "path"),
-    title: Parse.str(b["title"], "title"),
-    question: Parse.str(b["question"], "question"),
-    options: Parse.strs(b["options"], "options"),
-    recommend: Parse.optStr(b["recommend"], "recommend") ?? null,
-    for: Parse.optStrs(b["for"], "for") ?? [],
-    means: new Map(
-      Object.entries(means).map(([k, v]) => [k, Parse.str(v, "means." + k)]),
-    ),
-    message: Parse.optStr(b["message"], "message") ?? null,
-  };
-}
-
 /** The writes: can()'s contents:write, then one commit on the branch it's to, judged there (record-writes.ts). */
 async function routeWrite(
   access: Repo.ContextAccess,
@@ -887,15 +871,6 @@ async function routeWrite(
         201,
       );
     }
-    case "POST /record/decisions":
-      return json(
-        await RecordAsk.ask(
-          access,
-          questionOf(await readBody(request)),
-          Date.now(),
-        ),
-        201,
-      );
     case "PATCH /record/file": {
       const edit = parseIssueEdit(await readBody(request));
       return json(

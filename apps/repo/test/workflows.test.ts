@@ -1657,7 +1657,7 @@ describe("a hook that starts an agent", () => {
       );
       expect(runs(w).find((r) => r.hook === "fix")).toMatchObject({
         outcome: "pass",
-        message: "started octo/fixer",
+        message: "asked githost to start octo/fixer (session s1)",
       });
     });
   });
@@ -1895,7 +1895,7 @@ describe("a hook that starts the agent the event names", () => {
         Date.now(),
       );
       expect(runs(w).find((r) => r.hook === "go")?.message).toBe(
-        "started octo/fixer",
+        "asked githost to start octo/fixer (session s1)",
       );
     });
   });

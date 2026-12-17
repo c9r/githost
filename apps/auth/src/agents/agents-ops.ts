@@ -15,7 +15,7 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import { HttpError } from "@githost/lib/http-error";
 import { skipParam } from "@githost/lib/page-skip";
 import { reads } from "@githost/directory/d1";
-import { AGENT_IDS, accountByLogin } from "@githost/directory/read";
+import { AGENT_IDS, accountByLogin, isAgentId } from "@githost/directory/read";
 import { putAgent, markAgent, takeIdBlock } from "@githost/directory/accounts";
 import * as TenantClient from "@githost/repo/tenant";
 import * as AccountClient from "../account/account-client.ts";
@@ -25,6 +25,7 @@ import * as AuditActs from "../audit/audit-acts.ts";
 import * as Account from "../account/account.ts";
 import {
   ACCEPTANCE_AGENTS,
+  reservedAgentName,
   validAcceptanceLogin,
   validAgentName,
 } from "../account/names.ts";
@@ -434,12 +435,7 @@ async function setGrant(
   if (within !== undefined) requireWithinToken(within, body.grant);
   const creator = await creatorGrant(access);
   const judge = (): Agents.GrantView => {
-    if (context.entity.retiredAt !== null)
-      throw new HttpError({
-        status: 409,
-        type: "retired",
-        message: "This agent is retired for good: make a new one",
-      });
+    requireNotRetired(context);
     const held = AgentsSql.selectGrant(sql, entity.accountId);
     if (held === undefined) throw notAnAgent();
     if (held.version !== version)
@@ -490,12 +486,7 @@ async function setGrantAsAgent(
   const chain = AgentsSql.selectTree(sql, entity.accountId)?.chain ?? [];
   const bound = await setterBound(access, creator, chain, callerId, now);
   const judge = (): Agents.GrantView => {
-    if (context.entity.retiredAt !== null)
-      throw new HttpError({
-        status: 409,
-        type: "retired",
-        message: "This agent is retired for good: make a new one",
-      });
+    requireNotRetired(context);
     const held = AgentsSql.selectGrant(sql, entity.accountId);
     if (held === undefined) throw notAnAgent();
     if (held.version !== version)
@@ -604,6 +595,13 @@ async function setRestoredGrant(
 ): Promise<Agents.GrantView> {
   const { context } = access;
   if (grant === null) throw invalid("grant: required");
+  // A retired agent stays retired: its grant is never set again, even the restore's empty one.
+  if (context.entity.retiredAt !== null)
+    throw new HttpError({
+      status: 409,
+      type: "retired",
+      message: "This agent is retired for good: make a new one",
+    });
   const creator = await creatorGrant(access);
   const current = AgentsSql.selectGrant(context.sql, context.entity.accountId);
   if (current === undefined) throw notAnAgent();
@@ -615,6 +613,25 @@ async function setRestoredGrant(
     });
   requireWithinCreator(context, creator, grant);
   return await writeGrant(access, current.version, grant, now);
+}
+
+/** 409 for an agent retired for good, saying so plainly of a placeholder (it was never one that acted). */
+function requireNotRetired(context: Account.Context): void {
+  const { entity } = context;
+  if (entity.placeholder)
+    throw new HttpError({
+      status: 409,
+      type: "retired",
+      message:
+        entity.login +
+        " is a placeholder for an imported identity: it never acts here",
+    });
+  if (entity.retiredAt !== null)
+    throw new HttpError({
+      status: 409,
+      type: "retired",
+      message: "This agent is retired for good: make a new one",
+    });
 }
 
 /**
@@ -924,6 +941,8 @@ const FIRST_TOKEN: Omit<Credential.TokenCreateBody, "expires"> = {
 function parseAgentCreateBody(body: unknown, now: number): Agents.CreateBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, displayName, budget, grant } = body;
+  if (typeof name === "string" && reservedAgentName(name))
+    throw invalid(`invalid login: "${name}" is reserved`);
   if (typeof name !== "string" || !validAgentName(name))
     throw invalid(
       "name: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
@@ -1436,7 +1455,10 @@ async function makeOwned(
   const owner = context.entity;
   const login = owner.login + "/" + body.name;
   let held = AgentsSql.selectLiveByName(context.sql, body.name);
-  if (held !== undefined && (held.made || held.creatorId !== creatorId))
+  if (
+    held !== undefined &&
+    (held.made || held.placeholder || held.creatorId !== creatorId)
+  )
     throw new HttpError({
       status: 422,
       type: "already_exists",
@@ -1481,6 +1503,7 @@ async function makeOwned(
       displayName: body.displayName ?? body.name,
       creatorId,
       createdAt: now,
+      placeholder: false,
     });
   }
   const agentRef: Account.Ref = { accountId: held.accountId };
@@ -1604,6 +1627,8 @@ async function makeOwned(
 function parseRestoreBody(body: unknown): Agents.RebuildBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, displayName, creator, grant, token } = body;
+  if (typeof name === "string" && reservedAgentName(name))
+    throw invalid(`invalid login: "${name}" is reserved`);
   if (typeof name !== "string" || !validAgentName(name))
     throw invalid(
       "name: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
@@ -1721,6 +1746,206 @@ async function restoreOwned(
     body.token,
   );
   return { agent: made.agent, token: made.token, report: { creator, grant } };
+}
+
+/** POST /agents/placeholders' body: a name as an agent's, and the identity's time. 422 when malformed. */
+function parsePlaceholderBody(
+  body: unknown,
+  now: number,
+): Agents.PlaceholderBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { name, createdAt } = body;
+  if (typeof name === "string" && reservedAgentName(name))
+    throw invalid(`invalid login: "${name}" is reserved`);
+  if (typeof name !== "string" || !validAgentName(name))
+    throw invalid(
+      "name: letters, digits and single hyphens, at most 39, starting and ending with a letter or digit",
+    );
+  if (createdAt !== null && !(isId(createdAt) && createdAt <= now))
+    throw invalid(
+      "created_at: null, or a time in the past (shown as when it was made)",
+    );
+  return { name, createdAt };
+}
+
+/**
+ * Who may make a placeholder here (rev-auth): an owner of the organization (its Tenant says, 1) on a
+ * full credential or their token that manages its agents, never a session's; or one of its agents
+ * under the deputy rules: its person still an owner (1), and its own grant with agents: write that
+ * hasn't ended (its Account, 1). Who it is, for the audit log.
+ */
+async function requirePlaceholderMaker(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<number> {
+  const { context } = access;
+  const org = context.entity;
+  const principal = AccountOps.principalOf(access);
+  if (org.type !== "Organization")
+    throw invalid("Placeholders are an organization's");
+  const refused = new HttpError({
+    status: 403,
+    type: "forbidden",
+    message:
+      "Only an owner of " +
+      org.login +
+      ", or one of its agents with agents: write, makes its placeholders",
+  });
+  if (principal === undefined) throw refused;
+  if (principal.kind === "user") {
+    AccountOps.requireNotSession(access);
+    // A token: only one that manages this organization's agents (else 403 here).
+    AccountOps.agentsTokenOf(access, org.accountId);
+    if (
+      !(await AccountOps.orgStandingOf(access, org.accountId, principal.id))
+        .owner
+    )
+      throw refused;
+    return principal.id;
+  }
+  if (principal.kind !== "agent" || principal.owner !== org.accountId)
+    throw refused;
+  AccountOps.requireFullCredential(access);
+  const person = principal.chain.find(
+    (id) => !isAgentId(id) && id !== org.accountId,
+  );
+  if (
+    person === undefined ||
+    !(await AccountOps.orgStandingOf(access, org.accountId, person)).owner
+  )
+    throw refused;
+  const { covers } = await grantAt(access, principal.id);
+  if (
+    covers !== null &&
+    (covers.scopes["agents"] !== "write" ||
+      (covers.expiresAt !== null && covers.expiresAt <= now))
+  )
+    throw refused;
+  return principal.id;
+}
+
+/**
+ * POST /agents/placeholders, at an organization (product-head's import, rev-auth's conditions): an
+ * agent `org/name` for an identity from before githost, made already retired, so history can name
+ * it. It has no credential, no session, no budget and the empty grant, and every path that could
+ * revive or empower an agent refuses it, as it does any retired agent. A name a real agent has or
+ * had (live or retired) is 409, naming it, so an importer maps to that one and no twin is made; a
+ * placeholder there already is answered again (200, `created: false`). Its organization is its
+ * creator and the root of its chain; who made it, and when, is in its audit log. Calls: the
+ * maker's (1–2), the team names (1), an id block (≤1), its construction (1), the directory's index
+ * and its retirement there (2).
+ */
+async function makePlaceholder(
+  access: Account.ContextAccess,
+  raw: unknown,
+  now: number,
+): Promise<Agents.PlaceholderMade> {
+  const { context } = access;
+  const org = context.entity;
+  const body = parsePlaceholderBody(raw, now);
+  const by = await requirePlaceholderMaker(access, now);
+  const login = org.login + "/" + body.name;
+  const taken = (agent: AgentsSql.Owned, live: boolean): HttpError =>
+    new HttpError({
+      status: 409,
+      type: "already_exists",
+      message:
+        login +
+        (live ? " is an agent" : " was an agent") +
+        " (id " +
+        String(agent.accountId) +
+        "): map to it, since a placeholder never takes a real agent's name",
+    });
+  const retired = AgentsSql.selectRetiredByName(context.sql, body.name);
+  if (retired !== undefined) {
+    if (!retired.placeholder) throw taken(retired, false);
+    return { agent: keyOf(org, retired), created: false };
+  }
+  let held = AgentsSql.selectLiveByName(context.sql, body.name);
+  // Live: a real agent (409), or a placeholder a call that stopped partway left, finished here.
+  if (held !== undefined && !held.placeholder) throw taken(held, true);
+  if (held === undefined) {
+    await requireNoTeam(access, body.name);
+    const accountId = await nextId(context);
+    // After the awaits: the name may have been taken meanwhile.
+    const live = AgentsSql.selectLiveByName(context.sql, body.name);
+    const meanwhile =
+      live ?? AgentsSql.selectRetiredByName(context.sql, body.name);
+    if (meanwhile !== undefined) {
+      if (!meanwhile.placeholder) throw taken(meanwhile, meanwhile === live);
+      held = meanwhile;
+    } else
+      held = AgentsSql.insertOwned(context.sql, {
+        accountId,
+        name: body.name,
+        displayName: body.name,
+        creatorId: org.accountId,
+        createdAt: now,
+        placeholder: true,
+      });
+  }
+  if (held.made) return { agent: keyOf(org, held), created: false };
+  const agentRef: Account.Ref = { accountId: held.accountId };
+  try {
+    await AccountClient.createAccount(
+      {
+        AccountDomain: context.env.AccountDomain,
+        token: await signService({
+          keys: context.env.SERVICE_KEYS,
+          purpose: "create",
+          aud: ["auth"],
+          acting: { for: org.accountId },
+          rid: access.rid,
+        }),
+      },
+      agentRef,
+      {
+        accountId: held.accountId,
+        login,
+        type: "Bot",
+        name: held.displayName,
+        ownerId: org.accountId,
+        grant: Agents.EMPTY_GRANT,
+        creatorId: org.accountId,
+        chain: [org.accountId],
+        budget: null,
+        placeholder: { createdAt: body.createdAt ?? now, by },
+      },
+    );
+  } catch (error) {
+    // Constructed by an earlier attempt: only this owner makes this id, and only as a placeholder.
+    if (!(error instanceof HttpError && error.status === 409)) throw error;
+  }
+  const writer = {
+    reads: reads(context.env.directory),
+    expected: DIRECTORY_MIGRATIONS.length,
+  };
+  // Named in the directory's index, and retired there: a front resolves its name for history only.
+  await putAgent(
+    writer,
+    {
+      id: held.accountId,
+      ownerId: org.accountId,
+      name: body.name,
+      makerId: org.accountId,
+      placeholder: true,
+    },
+    body.createdAt ?? now,
+  );
+  await markAgent(writer, held.accountId, {
+    revoked: false,
+    retired: true,
+    makerId: org.accountId,
+    at: now,
+  });
+  const made = AgentsSql.markPlaceholderMade(context.sql, held.accountId, now);
+  return {
+    agent: keyOf(
+      org,
+      made ?? AgentsSql.selectOwned(context.sql, held.accountId) ?? held,
+    ),
+    created: true,
+  };
 }
 
 /**
@@ -2030,6 +2255,7 @@ export {
   createAgent,
   parseRestoreBody,
   restoreOwned,
+  makePlaceholder,
   listAgents,
   listTree,
   markListed,

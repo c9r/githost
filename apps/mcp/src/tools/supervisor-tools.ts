@@ -28,6 +28,7 @@ import {
   accountsByLogins,
   agentsByLogins,
   namedByIds,
+  reposByIds,
   type Named,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -131,13 +132,17 @@ const GRANT = {
 const GOAL = {
   type: ["object", "null"],
   description:
-    'Its goal: an issue `{"repo": "owner/name", "number": 12}`, or an issue file `{"repo", "path": "issues/x.md"}`.',
+    'Its goal: an issue `{"repo": "owner/name", "number": 12}`, an issue file `{"repo", "path": "issues/x.md"}`, or words `{"text": "Make the login page load under a second"}`; an issue or file can take `text` too. An issue is the better goal when there is one: its comments and subscribers carry corrections to the agent.',
   properties: {
     repo: { type: "string" },
     number: { type: "integer", minimum: 1 },
     path: { type: "string" },
+    text: {
+      type: "string",
+      maxLength: 2000,
+      description: "What it's for, in words: up to 2,000 characters.",
+    },
   },
-  required: ["repo"],
   additionalProperties: false,
 };
 const MESSAGE = {
@@ -328,13 +333,26 @@ function goalOf(a: ToolArgs): Session.Goal | null | undefined | string {
   const repo: unknown = Reflect.get(g, "repo");
   const number: unknown = Reflect.get(g, "number");
   const path: unknown = Reflect.get(g, "path");
+  const text: unknown = Reflect.get(g, "text");
+  if (
+    text !== undefined &&
+    (typeof text !== "string" ||
+      text.trim() === "" ||
+      text.length > Session.MAX_GOAL_TEXT)
+  )
+    return "goal.text is words, up to 2,000 characters";
+  const words = typeof text === "string" ? { text } : {};
+  if (repo === undefined && number === undefined && path === undefined)
+    return typeof text === "string"
+      ? { text }
+      : "goal names an issue, an issue file, or its words (text)";
   if (typeof repo !== "string" || !REPO.test(repo))
     return "goal.repo is owner/name";
   if (number !== undefined && path !== undefined)
     return "goal names a number or a path, not both";
   if (typeof number === "number" && Number.isInteger(number) && number >= 1)
-    return { repo, number };
-  if (typeof path === "string" && path !== "") return { repo, path };
+    return { repo, number, ...words };
+  if (typeof path === "string" && path !== "") return { repo, path, ...words };
   return "goal names an issue number or a file path";
 }
 
@@ -353,7 +371,9 @@ function roleOf(
   goal: Session.Goal | null | undefined,
 ): Session.StartBody["role"] | string {
   const role = str(a, "role");
-  const program = str(a, "program") ?? goal?.repo;
+  const program =
+    str(a, "program") ??
+    (goal === null || goal === undefined ? undefined : Session.goalRepo(goal));
   if (role === undefined) {
     return a.program === undefined ? null : "program goes with a role";
   }
@@ -502,7 +522,7 @@ const agents: Tool = {
   name: "agents",
   title: "Your reports",
   description:
-    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when; `now`, where its newest session stands (`moment`: `started`, `resumed`, `waiting` `until` a time, `failed` or `ended`; `why`, such as `start`, `turn`, `budget`, `stopped` or `runner-lost`; and `detail`, the runner's or Claude Code's own words), null when none is known; `may_start`, whether you may start it (`start_agent`); and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
+    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when; `now`, where its newest session stands (`moment`: `started`, `resumed`, `waiting` `until` a time, `failed` or `ended`; `why`, such as `start`, `turn`, `budget`, `stopped` or `runner-lost`; and `detail`, the runner's or Claude Code's own words), null when none is known, and left out, with `now_unread` saying why, where it couldn't be read (you don't read that agent's statuses, or its home didn't answer); `may_start`, whether you may start it (`start_agent`); and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
   inputSchema: object(
     {
       org: ORG,
@@ -563,13 +583,22 @@ const agents: Tool = {
         children: g.children,
         state: g.session.state,
         since: iso(g.session.since),
-        now: nowOut(now.get(g.key.accountId)),
+        // Absent, never null, where it couldn't be read: null says no session is known.
+        ...nowOf(now, g.key.accountId),
         may_start: g.mayStart,
-        // A goal on a repository the caller can't read says nothing of it.
-        on: g.goal !== null && reads.has(goalRepo(g.goal)) ? g.goal : null,
+        // A goal on a repository the caller can't read says nothing of it; words, to who answers for it.
+        on: goalShown(g.goal, reads, g.mayStart) ? g.goal : null,
         ...(g.usage === null ? {} : { reported_usage: g.usage }),
         ...(g.budget === null ? {} : { budget: budgetView(g.budget) }),
       })),
+      ...(now.unread.size === 0
+        ? {}
+        : {
+            now_unread:
+              "Where an agent stands now (`now`) is left out for " +
+              String(now.unread.size) +
+              " of these: its home didn't answer, or you don't read its statuses. Left out isn't idle.",
+          }),
       next: page.next,
     });
   },
@@ -577,40 +606,52 @@ const agents: Tool = {
 
 /**
  * Where each of `ids` stands now, from its owner's Tenant (1 call): its newest session moment, with
- * the runner's or Claude Code's words when it failed. None where the Tenant won't say.
+ * the runner's or Claude Code's words when it failed, for those whose statuses the caller reads.
+ * `unread` holds the rest, and every one when the Tenant didn't answer: never read as "no session
+ * known", which is what a null moment says.
  */
 async function sessionsNow(
   ctx: ToolContext,
   owner: number,
   ids: readonly number[],
-): Promise<ReadonlyMap<number, TenantClient.Status.AgentNow>> {
-  if (ids.length === 0) return new Map();
+): Promise<{
+  readonly now: ReadonlyMap<number, TenantClient.Status.AgentNow | null>;
+  readonly unread: ReadonlySet<number>;
+}> {
+  if (ids.length === 0) return { now: new Map(), unread: new Set() };
   try {
     const answer = await ctx.call(
       "repo",
       (token) =>
-        TenantClient.feedAgents(
+        TenantClient.feedAgentsNow(
           { TenantDomain: ctx.bindings.TenantDomain, token },
           { tenantId: owner },
           ids,
         ),
       "status",
     );
-    return new Map(
-      answer.agents.flatMap((s) =>
-        s.now === null ? [] : [[s.agentId, s.now]],
-      ),
-    );
+    const now = new Map(answer.agents.map((s) => [s.agentId, s.now]));
+    return { now, unread: new Set(ids.filter((id) => !now.has(id))) };
   } catch (error) {
-    // The list stands without it: refused, or the Tenant down, each is "none known".
-    if (error instanceof HttpError) return new Map();
+    // The list stands without it, said as not read: refused, or the Tenant down or on the release before.
+    if (error instanceof HttpError)
+      return { now: new Map(), unread: new Set(ids) };
     throw error;
   }
 }
 
+/** `now` for one agent, or nothing where it wasn't read (`now_unread` on the page says so). */
+function nowOf(
+  read: Awaited<ReturnType<typeof sessionsNow>>,
+  agentId: number,
+): { now?: ReturnType<typeof nowOut> } {
+  const n = read.now.get(agentId);
+  return n === undefined || read.unread.has(agentId) ? {} : { now: nowOut(n) };
+}
+
 /** A session moment as `agents` answers it: why it isn't running, in the runner's words too. */
-function nowOut(n: TenantClient.Status.AgentNow | undefined) {
-  return n === undefined
+function nowOut(n: TenantClient.Status.AgentNow | null) {
+  return n === null
     ? null
     : {
         moment: n.moment,
@@ -621,9 +662,28 @@ function nowOut(n: TenantClient.Status.AgentNow | undefined) {
       };
 }
 
-/** A goal key's repository, lower-cased: `owner/name` of `owner/name#12` or `owner/name:path`. */
+/**
+ * A goal key's repository, lower-cased: `owner/name` of `owner/name#12` or `owner/name:path`; ""
+ * for a goal in words (`"…"`, Session.goalKey), which names none.
+ */
 function goalRepo(goal: string): string {
+  if (goal.startsWith('"')) return "";
   return (/^[^#:]+/.exec(goal)?.[0] ?? "").toLowerCase();
+}
+
+/**
+ * Whether a goal key is the caller's to see: an issue's or file's when they read its repository; one
+ * in words when they answer for the agent (`may_start`: its owner, the organization's owner, or one in
+ * its chain, who read its transcript too). An organization's other members see its repositories'
+ * goals, not words said to agents they don't answer for.
+ */
+function goalShown(
+  goal: string | null,
+  reads: ReadonlySet<string>,
+  answersFor: boolean,
+): goal is string {
+  if (goal === null) return false;
+  return goal.startsWith('"') ? answersFor : reads.has(goalRepo(goal));
 }
 
 /** Which of the page's goals' repositories the caller reads, lower-cased: one read, or none. */
@@ -658,23 +718,28 @@ const agent: Tool = {
   name: "agent",
   title: "One report",
   description:
-    "How one of your reports stands: its state and live session, and its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work).",
+    "How one of your reports stands: its state and live session, its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "One report", ...READ },
   purpose: "session",
-  // The directory read, its sessions, their people's names.
-  bound: 3,
+  // Its grant is auth's `agents` route, as set_grant reads it.
+  otherPurposes: ["agents"],
+  // The directory read, its sessions, their people's names, its grant, its repositories' names.
+  bound: 5,
   write: false,
   async handler(a, ctx) {
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
-    const list = await ctx.call("auth", (token) =>
-      SessionClient.listSessions(
-        at(ctx, token),
-        { accountId: report.id },
-        { before: null, limit: SESSIONS_SHOWN },
+    const [list, held] = await Promise.all([
+      ctx.call("auth", (token) =>
+        SessionClient.listSessions(
+          at(ctx, token),
+          { accountId: report.id },
+          { before: null, limit: SESSIONS_SHOWN },
+        ),
       ),
-    );
+      grantOf(ctx, report.id),
+    ]);
     const named = await namedByIds(
       ctx.directory,
       list.sessions.flatMap(sessionIds),
@@ -688,9 +753,69 @@ const agent: Tool = {
       since: live === undefined ? null : iso(live.since),
       session: live?.id ?? null,
       sessions: list.sessions.map((s) => sessionView(s, named)),
+      ...(held === undefined
+        ? {}
+        : {
+            grant_version: held.version,
+            grant:
+              held.grant === null
+                ? null
+                : await grantView(ctx.directory, held.grant),
+          }),
     });
   },
 };
+
+/** A report's grant and its version, or undefined where the caller may not read it (403, 404). */
+async function grantOf(
+  ctx: ToolContext,
+  id: number,
+): Promise<Agents.GrantView | undefined> {
+  try {
+    return await ctx.call(
+      "auth",
+      (token) => AgentsClient.getGrant(at(ctx, token), { accountId: id }),
+      "agents",
+    );
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      (error.status === 403 || error.status === 404)
+    )
+      return undefined;
+    throw error;
+  }
+}
+
+/**
+ * A grant as set_grant's `grant` takes it, so a caller can change one part and give the rest back:
+ * repositories by name (one directory read). One gone since, or not ready, is left out of
+ * `repositories` and counted in `repositories_not_found`.
+ */
+async function grantView(
+  directory: ToolContext["directory"],
+  grant: Agents.Grant,
+): Promise<Record<string, unknown>> {
+  let repositories: readonly string[] | "all" = "all";
+  let missing = 0;
+  if (grant.repos !== "all") {
+    const found = await reposByIds(directory, grant.repos);
+    repositories = grant.repos.flatMap((id) => {
+      const r = found.get(id);
+      return r === undefined ? [] : [r.owner + "/" + r.name];
+    });
+    missing = grant.repos.length - repositories.length;
+  }
+  return {
+    permissions: grant.scopes,
+    repositories,
+    ...(missing === 0 ? {} : { repositories_not_found: missing }),
+    refs: grant.refs,
+    paths: grant.paths,
+    expires_at: grant.expiresAt === null ? null : iso(grant.expiresAt),
+    make_repositories: grant.makesRepos,
+  };
+}
 
 // ---- start, set_goal, stop, renew ----
 
@@ -739,6 +864,11 @@ const startAgent: Tool = {
           agentImagesSaid() +
           ". Left out, it keeps the image it has; a new agent gets the standard one. Ask for web only for an agent that judges pages in WebKit.",
       },
+      remote_control: {
+        type: "boolean",
+        description:
+          "true runs its sessions under Remote Control from this start on, so a person can talk to it live from the Claude app; false stops that. Only the person whose Claude login it runs on turns it on; any person who may start the agent turns it off. Left out, it keeps what it has (off for a new agent). Such a session runs on that Claude login rather than through githost, so its spend is counted from its usage reports, after the fact: a turn can go past its budget before it's stopped.",
+      },
     },
     ["agent"],
   ),
@@ -766,13 +896,16 @@ const startAgent: Tool = {
     const image = a.image;
     if (image !== undefined && !isAgentImage(image))
       return badArguments("image is one of " + agentImagesSaid());
+    const remoteControl = a.remote_control;
+    if (remoteControl !== undefined && typeof remoteControl !== "boolean")
+      return badArguments("remote_control is true or false");
     const making = makingOf(a, ctx);
     if (typeof making === "string") return badArguments(making);
     const report =
       making === null ? await reportOf(ctx, a) : await makeAgent(ctx, making);
     if (!isReport(report)) return report;
     const made = making !== null;
-    let started: Session.View;
+    let started: Session.Started;
     try {
       started = await ctx.call("auth", (token) =>
         SessionClient.startSession(
@@ -788,6 +921,7 @@ const startAgent: Tool = {
             resume: a.fresh !== true,
             ...(size === undefined ? {} : { size }),
             ...(image === undefined ? {} : { image }),
+            ...(remoteControl === undefined ? {} : { remoteControl }),
           },
         ),
       );
@@ -818,17 +952,37 @@ const startAgent: Tool = {
         state: started.state,
         runner: started.runner,
         resumes: started.resumes,
+        pending: started.pending,
       },
-      (made ? "Made and started " : "Started ") +
-        report.login +
-        " on runner " +
-        started.runner +
+      (made ? "Made " + report.login + ". " : "") +
         (started.state === "starting"
-          ? ": it starts when its runner takes it."
-          : "."),
+          ? startingWords(report.login, started.runner, started.pending)
+          : "Started " + report.login + " on runner " + started.runner + "."),
     );
   },
 };
+
+/**
+ * A start accepted and not yet running, said so it can't be read as running: what's still to do,
+ * how to watch it, and that one that can't finish says so (agents read this answer literally).
+ */
+function startingWords(
+  login: string,
+  runner: string,
+  pending: readonly Session.Pending[],
+): string {
+  const left = pending.map((p) =>
+    p === "guide" ? "its role's guide to read" : "its job to queue",
+  );
+  return (
+    "Accepted, not yet running: " +
+    login +
+    " is starting on runner " +
+    runner +
+    (left.length > 0 ? ", with " + left.join(" and ") + "," : "") +
+    " and runs when its runner takes it. Watch it with `agent`. A start that can't finish within ten minutes ends failed, `agent` says why, and its maker is told."
+  );
+}
 
 const setGoal: Tool = {
   name: "set_goal",
@@ -924,6 +1078,52 @@ const stopAgent: Tool = {
         : session.state === "ended"
           ? "Stopped."
           : "Stopped: it can change nothing on githost. Its session ends when its runner answers.",
+    );
+  },
+};
+
+const removeFolder: Tool = {
+  name: "remove_folder",
+  title: "Remove a folder from an agent's home",
+  description:
+    "Remove a folder from a report's home, as its runner sees it: `path` relative to the agent's own folder (a clone, a build's output, a cache), never the folder itself or anything outside it. For an agent whose disk is full, or whose permissions refuse `rm`: it runs while its session runs, and a container is started for it if none is up. Whoever may stop the agent may; never the agent itself. How it went, and how much it freed, reaches you and the agent as a delivery.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      path: {
+        type: "string",
+        maxLength: 1024,
+        description:
+          "The folder, relative to the agent's own: `program/.git`, `githost/target`. No `..`, not absolute.",
+      },
+    },
+    ["agent", "path"],
+  ),
+  annotations: {
+    title: "Remove a folder from an agent's home",
+    ...DESTRUCTIVE,
+  },
+  purpose: "session",
+  // The directory read, the remove.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const path = str(a, "path");
+    if (path === undefined || path === "")
+      return badArguments("path is required: a folder inside the agent's own");
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const { job } = await ctx.call("auth", (token) =>
+      SessionClient.removeFolder(
+        at(ctx, token),
+        { accountId: report.id },
+        { path },
+      ),
+    );
+    return toolResult(
+      false,
+      { agent: report.login, path, job },
+      "Asked: its runner removes it, and you and the agent hear how it went, and how much it freed.",
     );
   },
 };
@@ -1370,8 +1570,12 @@ const renewAgent: Tool = {
         session: renewed.id,
         state: renewed.state,
         renews: renewed.renews,
+        pending: renewed.pending,
       },
-      "Renewed " + report.login + " on runner " + renewed.runner + ".",
+      "Renewed " +
+        report.login +
+        ". " +
+        startingWords(report.login, renewed.runner, renewed.pending),
     );
   },
 };
@@ -1385,7 +1589,7 @@ const transcript: Tool = {
   name: "transcript",
   title: "A report's transcript",
   description:
-    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it.",
+    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it. With `save: true`, nothing of it comes back here: you get a download link, open 10 minutes, and a shell command that saves the whole transcript, byte for byte, to a file in your workspace (it waits while githost puts it together whole).",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1397,6 +1601,11 @@ const transcript: Tool = {
         type: "integer",
         minimum: 0,
         description: "The byte to read from (a read's `next`). Default 0.",
+      },
+      save: {
+        type: "boolean",
+        description:
+          "Save the whole transcript to a file instead: answers a download link and the command to run, never the transcript itself.",
       },
     },
     ["agent"],
@@ -1436,6 +1645,50 @@ const transcript: Tool = {
         );
     }
     const id = session;
+    if (a.save === true) {
+      const link = await ctx.call("auth", (token) =>
+        SessionClient.linkWholeTranscript(
+          at(ctx, token),
+          { accountId: report.id },
+          id,
+        ),
+      );
+      const url =
+        ctx.links +
+        "/api/v3/users/" +
+        report.login +
+        "/sessions/" +
+        id +
+        "/transcript.jsonl?key=" +
+        encodeURIComponent(link.key);
+      const file = id + ".jsonl";
+      return toolResult(
+        false,
+        {
+          agent: report.login,
+          session: id,
+          url,
+          expires_at: iso(link.until),
+          file,
+          // 202 while it's put together whole: asked again every 3 s, for 3 minutes at most.
+          command:
+            "for i in $(seq 60); do c=$(curl -sS -o " +
+            file +
+            " -w '%{http_code}' '" +
+            url +
+            '\'); [ "$c" = 200 ] && break; [ "$c" = 202 ] || { echo "HTTP $c"; break; }; sleep 3; done',
+        },
+        "Run `command` to save " +
+          report.login +
+          "'s transcript of session " +
+          id +
+          " to " +
+          file +
+          ". The link opens it until " +
+          (iso(link.until) ?? "") +
+          ".",
+      );
+    }
     const page = await ctx.call("auth", (token) =>
       SessionClient.getTranscript(
         at(ctx, token),
@@ -1744,6 +1997,7 @@ export {
   setGoal,
   setGrant,
   startAgent,
+  removeFolder,
   stopAgent,
   transcript,
 };

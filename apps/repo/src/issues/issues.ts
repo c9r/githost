@@ -3,6 +3,9 @@
 // by issues, pull requests and issue files). Its tables: issue_numbers, issues, labels,
 // issue_labels, milestones, issue_assignees, issue_mentions, issue_comments, reactions,
 // issue_events, issues_versions (migrations/issues).
+import type * as Acts from "../acts/acts.ts";
+import type { PathGate } from "../repo/path-gate.ts";
+import type { Judged } from "../repo/judged.ts";
 import type * as Repo from "../repo/repo.ts";
 import type { Role } from "../repo/actions.ts";
 
@@ -86,6 +89,11 @@ interface IssueActingFacts {
   readonly role: Role | null;
   /** The caller's relation, kept on what they write. */
   readonly relation: IssueAuthorRelation;
+  /**
+   * can()'s `paths`: the caller's path limits, which the path rule holds an issue's writes to
+   * (project-items-gate.ts). Absent where no can() answered: no limit.
+   */
+  readonly paths?: PathGate | undefined;
 }
 
 interface IssueRef extends Repo.Ref {
@@ -117,9 +125,27 @@ interface IssueFile {
   readonly truncated: boolean;
 }
 
+/**
+ * Where an imported issue or comment came from (issues-import.ts): the commit, the identity it
+ * named, and how githost credited it. `push`: the commit's verified pusher is the account its author
+ * names. `mapped`: the owner's identity mapping, committed at `mappedIn`, names the account.
+ * `placeholder`: the owner's imported identity of that name. `ghost`: none of these.
+ */
+interface IssueImportedFrom {
+  /** The issue file, for the issue; absent for a comment. */
+  readonly path?: string | undefined;
+  readonly sha: string | null;
+  /** The identity as the commit wrote it: `name <email>`. */
+  readonly identity: string;
+  readonly credit: "push" | "mapped" | "placeholder" | "ghost";
+  readonly mappedIn: string | null;
+}
+
 interface IssueVal extends IssueDef, Repo.Versioned {
   /** Absent for an issue that isn't a file (record/record-numbers.ts reads one by its number). */
   readonly file?: IssueFile | undefined;
+  /** Absent for an issue that wasn't imported from a file. */
+  readonly importedFrom?: IssueImportedFrom | undefined;
   /** True for a pull request's issue part. Its pull fields come from the pulls aspect. */
   readonly isPull: boolean;
   readonly authorRelation: IssueAuthorRelation;
@@ -300,6 +326,15 @@ type ReachChoice = "now" | "send";
 /** A comment's judged reach choices, by mentioned account, in mention order (issues-reach.ts). */
 type ReachChoices = ReadonlyMap<Repo.AccountId, ReachChoice>;
 
+/** An agent a comment mentions, and when it heard it: null until its session took the mention in. */
+interface MentionHeard {
+  readonly accountId: Repo.AccountId;
+  readonly heard: {
+    readonly at: Repo.Millis;
+    readonly session: string | null;
+  } | null;
+}
+
 /** An agent a comment asked to look now, as its reads show it. */
 interface ReachMark {
   readonly accountId: Repo.AccountId;
@@ -309,12 +344,19 @@ interface ReachMark {
 interface CommentVal extends CommentRef, CommentDef, Repo.Versioned {
   /** Absent for a comment that isn't a file. */
   readonly file?: IssueFile | undefined;
+  /** Absent for a comment that wasn't imported. */
+  readonly importedFrom?: IssueImportedFrom | undefined;
   readonly authorRelation: IssueAuthorRelation;
   readonly reactions: IssueReactionCounts;
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis | null;
   /** The agents it asked to look now; absent when it asked none. */
   readonly reach?: readonly ReachMark[];
+  /**
+   * The agents it mentions, in mention order, and when each heard it (program#379); absent when it
+   * mentions none. The API shows them to the comment's author, and each to its agent's owner.
+   */
+  readonly mentioned?: readonly MentionHeard[];
 }
 
 interface LabelRef extends Repo.Ref {
@@ -449,6 +491,11 @@ type IssueEventData =
   | {
       readonly event: "referenced";
       readonly commitOid: Repo.Oid;
+      /**
+       * The commit closes it by its words, and githost left it open: why (the closer's paths don't
+       * cover a folder whose Project it's an item of, or they couldn't be known). Ours; absent else.
+       */
+      readonly heldOpen?: string;
     }
   | {
       readonly event: "cross-referenced";
@@ -606,6 +653,8 @@ interface IssueSource {
   readonly state: IssueState | null;
   readonly draft: boolean | null;
   readonly mergedAt: Repo.Millis | null;
+  /** When it was closed; null while open, or when it's another repository's. */
+  readonly closedAt: Repo.Millis | null;
   /** The sentence that named this one (EventData's sourceSentence); null where none was kept. */
   readonly sentence: string | null;
 }
@@ -803,12 +852,16 @@ interface ReactionCursor {
   readonly content: string;
 }
 
-/** What subscribed an account to an issue: the first thing it did, or its own watch (`manual`). */
+/**
+ * What subscribed an account to an issue: the first thing it did, or its own watch (`manual`).
+ * `review` is a pull request's reviewer: asked for a review, or giving one, as on GitHub.
+ */
 type SubscribedBy =
   | "author"
   | "comment"
   | "assign"
   | "mention"
+  | "review"
   | "status"
   | "manual";
 const SUBSCRIBED_BY: readonly SubscribedBy[] = [
@@ -816,6 +869,7 @@ const SUBSCRIBED_BY: readonly SubscribedBy[] = [
   "comment",
   "assign",
   "mention",
+  "review",
   "status",
   "manual",
 ];
@@ -829,6 +883,7 @@ interface Subscription {
 }
 
 export type {
+  MentionHeard,
   SubscribedBy,
   Subscription,
   ReachChoice,
@@ -849,6 +904,7 @@ export type {
   IssueRef as Ref,
   IssueDef as Def,
   IssueFile as File,
+  IssueImportedFrom as ImportedFrom,
   IssueVal as Val,
   IssueSubIssues as SubIssues,
   IssueTypeVal as TypeVal,

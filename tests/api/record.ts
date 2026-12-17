@@ -113,6 +113,9 @@ interface McpCard {
   due: string | null;
   parent?: string;
   branch?: string;
+  past_due?: boolean;
+  children?: { total: number; closed: number; late: number };
+  diverged?: boolean;
 }
 interface McpBoard {
   schema: {
@@ -152,58 +155,6 @@ interface Conversation {
   /** Where the next page of the timeline starts, null at the end. */
   next: number | null;
 }
-/** Decisions (docs/API.md "Decisions"): on the record's pages, and one by path. */
-interface Decision {
-  path: string;
-  title: string;
-  options: string[];
-  recommend: string | null;
-  for: string[];
-  decided: string | null;
-  reported: boolean;
-  known: boolean;
-  decided_by: {
-    sha: string;
-    author: Author;
-    pusher: { login: string } | null;
-  } | null;
-  asked_by: Asker | null;
-  feedback: Asker | null;
-}
-interface Asker {
-  login: string | null;
-  name: string;
-  at: string;
-  pushed_by: string | null;
-}
-interface Decisions {
-  open: Decision[];
-  open_total: number;
-  for_you: Decision[];
-  decided: Decision[];
-}
-/** MCP's `decision` tool: one decision file, its asker and decider flattened (the REST page nests them). */
-interface DecisionPage {
-  path: string;
-  title: string;
-  options: string[];
-  recommend: string | null;
-  for: string[];
-  decided: string | null;
-  reported: boolean;
-  known: boolean;
-  decided_by: {
-    sha: string;
-    login: string | null;
-    name: string;
-    pusher: string | null;
-  } | null;
-  asked_by: { login: string | null; name: string } | null;
-  feedback: { login: string | null; name: string } | null;
-  oid: string;
-  body: string;
-  viewer: { can_decide: boolean; reason: string | null };
-}
 /** GET /api/repos/:repo/record (docs/api/record.md "Record"). */
 interface Record_ {
   pending: boolean;
@@ -218,7 +169,6 @@ interface Record_ {
     exclude: string[];
     branch: string | null;
     issues: string | null;
-    decisions: string | null;
   };
   config_error: string | null;
   config_warnings: string[];
@@ -244,7 +194,6 @@ interface Record_ {
     author: Author;
     date: string;
   }[];
-  decisions: Decisions | null;
 }
 
 export async function run(t: Helpers) {
@@ -299,8 +248,8 @@ export async function run(t: Helpers) {
   const rec = (auth?: string) =>
     ok<Record_>("GET", path, auth !== undefined ? { auth } : undefined);
 
-  // The reads the API leaves to MCP (docs/api/issues.md "The board"): a board, an issue file's
-  // conversation, and one decision file. Each answers as `call` does: a status and a body.
+  // The reads the API leaves to MCP (docs/api/issues.md "The board"): a board and an issue file's
+  // conversation. Each answers as `call` does: a status and a body.
   const tokenOf = (auth?: string) => ({
     token: (auth ?? bearer(adm)).replace(/^Bearer /, ""),
   });
@@ -330,6 +279,10 @@ export async function run(t: Helpers) {
       labels: c.labels,
       branch: c.branch ?? null,
       parent: c.parent,
+      // MCP's brief card leaves these out where they don't apply (docs/api/issues.md "Due dates").
+      past_due: c.past_due ?? false,
+      children: c.children ?? null,
+      diverged: c.diverged ?? false,
     });
     const columns: Board["columns"] = [];
     for (const c of top.structured.columns) {
@@ -414,16 +367,6 @@ export async function run(t: Helpers) {
             : null,
       },
     };
-  };
-  /** One decision file by MCP's `decision` tool (the REST route for it isn't served). */
-  const decision = async (p: string, auth?: string) => {
-    const r = await mcpTool<DecisionPage>(t, tokenOf(auth), "decision", {
-      repo: full,
-      path: p,
-    });
-    return r.isError
-      ? { status: 404, json: null as never }
-      : { status: 200, json: r.structured };
   };
   /** Wait until the record has read the default branch at `sha` (a board is built from the same pass). */
   const indexed = (sha: string, what: string) =>
@@ -552,7 +495,6 @@ export async function run(t: Helpers) {
             exclude: [],
             branch: "project/{name}",
             issues: "issues",
-            decisions: "decisions",
           },
           null,
           [],
@@ -1243,7 +1185,7 @@ export async function run(t: Helpers) {
           "dates as written, and not a date is none",
         );
         // docs/api/issues.md "Due dates": a card carries past_due (open, and its date has passed) and a
-        // parent's `children.late`; MCP's brief card leaves both out, and `issue` has no due at all.
+        // parent's `children.late`; MCP's brief card says `past_due: true` and `children` where they apply.
         const dated = (p: string) => {
           const k = card(p);
           return [k?.due, k?.past_due, k?.children?.late ?? null];
@@ -1679,10 +1621,12 @@ export async function run(t: Helpers) {
         404,
         "an outsider doesn't read it",
       );
+      // The file is its `# Title` heading alone: MCP's issue says that as `title`, and its `body` is
+      // the text after the heading (docs/api/issues.md "Opening"), here none.
       eq(
         v.opening,
-        "# Pick the palette\n",
-        "its body as the opening entry (MCP's issue: `body`)",
+        "",
+        "its body as the opening entry (MCP's issue: `body`, the text after the title)",
       );
     },
   );
@@ -1751,317 +1695,15 @@ export async function run(t: Helpers) {
     },
   );
 
-  await check(
-    "record: decisions: open ones, whom they ask, and who decided (the commit, and its witnessed pusher)",
-    async () => {
-      const one = (p: string, auth?: string) => decision(p, auth);
-      eq(
-        [(await rec()).decisions?.open, (await rec()).decisions?.decided],
-        [[], []],
-        "no decision files, no decisions",
-      );
-      await git(work, "checkout", "-q", "main");
-      put(
-        ".githost/config",
-        "status: STATUS.md\nbranch: project/{name}\nissues: issues/\ndecisions: decisions/\nboard:\n  column: state\n  order: rank\n",
-      );
-      put(
-        "decisions/ship.md",
-        `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.name}\n---\n# Ship on Friday?\n\n## friday\nSooner.\n`,
-      );
-      put(
-        "projects/beta/decisions/name.md",
-        `---\noptions: [gauge, meter]\nfor: [${sync.name}]\n---\n# Name the part\n`,
-      );
-      put(
-        "projects/beta/decisions/owner.md",
-        "---\noptions: [yes, no]\n---\n# Anyone's call\n",
-      );
-      const d1 = await commit("decisions", stranger);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const r1 = await poll(
-        rec,
-        (x) => x.decisions?.open_total === 3 && x.built_from === d1,
-        "three open decisions",
-      );
-      eq(r1.decisions!.decided, [], "none decided");
-      eq(
-        r1.decisions!.for_you.map((d) => d.path),
-        ["projects/beta/decisions/owner.md"],
-        "an administrator is asked what names nobody",
-      );
-      eq(
-        (await rec(bearer(ana))).decisions!.for_you.map((d) => d.title),
-        ["Ship on Friday?"],
-        "a reader is asked what names them",
-      );
-      eq(
-        (await ok<Record_>("GET", `${path}?project=projects/beta`))
-          .decisions!.open.map((d) => d.path)
-          .sort(),
-        ["projects/beta/decisions/name.md", "projects/beta/decisions/owner.md"],
-        "a project's page: its own",
-      );
-      expect(
-        !r1.notes.some((n) => n.path.includes("decisions/")),
-        "decisions aren't notes",
-      );
-      eq(
-        (await readBoard(full)).json.columns
-          .flatMap((c) => c.cards)
-          .some((k) => k.path.includes("decisions/")),
-        false,
-        "nor cards",
-      );
-      const page = (await one("projects/beta/decisions/name.md", bearer(sync)))
-        .json;
-      eq(
-        [
-          page.title,
-          page.options,
-          page.recommend,
-          page.for,
-          page.decided,
-          page.viewer,
-        ],
-        [
-          "Name the part",
-          ["gauge", "meter"],
-          null,
-          [sync.name],
-          null,
-          { can_decide: true, reason: null },
-        ],
-        "its page, for whom it asks",
-      );
-      eq(
-        [page.oid.length, page.body],
-        [40, "# Name the part\n"],
-        "its blob and body",
-      );
-      eq(
-        (await one("projects/beta/decisions/name.md", bearer(ana))).json.viewer,
-        { can_decide: false, reason: "not_asked" },
-        "a reader can't decide it",
-      );
-      eq(
-        (await one("decisions/ship.md", bearer(ana))).json.viewer,
-        { can_decide: false, reason: "no_write" },
-        "nor one asking them: they can't write",
-      );
-      eq((await one("decisions/nope.md")).status, 404, "no such decision");
-      eq(
-        (await one("decisions/ship.md", bearer(out))).status,
-        404,
-        "an outsider sees none",
-      );
-      // The tap: a /files commit by the one asked, setting `decided`, on the page's blob.
-      const r = await call<{ commit: { sha: string } }>(
-        "POST",
-        `/api/v3/repos/acceptance/${R}/files`,
-        {
-          auth: bearer(sync),
-          body: {
-            expect: d1,
-            message: "Decide: gauge",
-            edits: [
-              {
-                path: "projects/beta/decisions/name.md",
-                content: `---\noptions: [gauge, meter]\nfor: [${sync.name}]\ndecided: gauge\n---\n# Name the part\n\n## Decision\nShort.\n`,
-              },
-            ],
-          },
-        },
-      );
-      eq(r.status, 201, `the tap (${r.text})`);
-      const tap = r.json.commit.sha;
-      const done = (
-        await poll(
-          () => one("projects/beta/decisions/name.md", bearer(sync)),
-          (x) => x.json.decided === "gauge",
-          "decided",
-        )
-      ).json;
-      eq(
-        [
-          done.decided_by?.sha,
-          done.decided_by?.login,
-          done.decided_by?.pusher,
-          done.known,
-          done.reported,
-        ],
-        [tap, sync.name, sync.name, true, false],
-        "who decided: the commit, its author and its witnessed pusher",
-      );
-      // A reported answer, pushed with other work: the setter is the commit that set it.
-      await git(work, "pull", "-q", remote(R, sync), "main");
-      put(
-        "decisions/ship.md",
-        `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.name}\ndecided: friday\nreported: true\n---\n# Ship on Friday?\n`,
-      );
-      const set = await commit("Record the owner's answer: friday", bot);
-      put("STATUS.md", "# The program\n\nShipping Friday.\n");
-      const after = await commit("status", stranger);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const r2 = await poll(
-        rec,
-        (x) => x.built_from === after && x.decisions?.decided.length === 2,
-        "two decided",
-      );
-      eq(
-        r2.decisions!.decided.map((d) => [
-          d.path,
-          d.decided,
-          d.reported,
-          d.decided_by?.sha,
-          d.decided_by?.pusher?.login,
-        ]),
-        [
-          ["decisions/ship.md", "friday", true, set, sync.name],
-          ["projects/beta/decisions/name.md", "gauge", false, tap, sync.name],
-        ],
-        "most recently decided first",
-      );
-      eq(
-        [r2.decisions!.open_total, r2.decisions!.for_you.length],
-        [1, 1],
-        "one still open",
-      );
-      // Feedback: sync asks (a push after the index is built, so it's a diff that brings the file
-      // in); someone else adds text under "## Feedback"; it waits on sync until they change the file.
-      const owner = "projects/beta/decisions/budget.md";
-      const mine = async () =>
-        (await rec(bearer(sync))).decisions!.for_you.map((d) => d.path);
-      const files = async (
-        auth: string | undefined,
-        expect: string,
-        content: string,
-      ) => {
-        const w = await call<{ commit: { sha: string } }>(
-          "POST",
-          `/api/v3/repos/acceptance/${R}/files`,
-          {
-            ...(auth === undefined ? {} : { auth }),
-            body: {
-              expect,
-              message: "Feedback",
-              edits: [{ path: owner, content }],
-            },
-          },
-        );
-        eq(w.status, 201, `a /files commit (${w.text})`);
-        return w.json.commit.sha;
-      };
-      const asked = await files(
-        bearer(sync),
-        after,
-        "---\noptions: [yes, no]\n---\n# Spend it?\n",
-      );
-      await poll(
-        () => one(owner, bearer(sync)),
-        (x) => x.status === 200,
-        "asked",
-      );
-      eq(await mine(), [], "nothing waits on the asker yet");
-      const fb = await files(
-        undefined,
-        asked,
-        "---\noptions: [yes, no]\n---\n# Spend it?\n\n## Feedback\nWhat would no cost?\n",
-      );
-      const withFeedback = (
-        await poll(
-          () => one(owner, bearer(sync)),
-          (x) => x.status === 200 && x.json.feedback !== null,
-          "feedback",
-        )
-      ).json;
-      eq(
-        [
-          withFeedback.asked_by?.login,
-          withFeedback.feedback?.login === sync.name,
-        ],
-        [sync.name, false],
-        "asked by sync; the feedback is someone else's",
-      );
-      eq(await mine(), [owner], "it waits on the asker");
-      await files(
-        bearer(sync),
-        fb,
-        "---\noptions: [yes, no, later]\n---\n# Spend it?\n\n## Feedback\nWhat would no cost?\n\n## later\nAfter the launch.\n",
-      );
-      await poll(
-        () => one(owner, bearer(sync)),
-        (x) => x.json.options.length === 3,
-        "revised",
-      );
-      eq(
-        [(await one(owner, bearer(sync))).json.feedback, await mine()],
-        [null, []],
-        "the asker's revision answers it",
-      );
-      // A mirror: sync pushes every commit, but the authors are who asked and who answered.
-      await git(work, "pull", "-q", remote(R, sync), "main");
-      const mirrored = "projects/beta/decisions/mirror.md";
-      const anaLogin = ana.name;
-      const anaAuthor = `Ana <${anaLogin}@agents.invalid>`;
-      put(
-        mirrored,
-        `---\noptions: [x, y]\nfor: [${anaLogin}]\n---\n# Which?\n`,
-      );
-      await commit("Ask which", bot);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const askedM = (
-        await poll(
-          () => one(mirrored, bearer(sync)),
-          (x) => x.status === 200,
-          "mirrored ask",
-        )
-      ).json;
-      eq(
-        // The REST page's `pushed_by` on an asker is always null for now (docs/api/decisions.md), and
-        // MCP's `decision` leaves it out: the pusher is checked on who decided, above.
-        [askedM.asked_by?.login, askedM.asked_by?.name, askedM.feedback],
-        [botLogin, "Bot", null],
-        "asked by the commit's author, pushed by the mirror",
-      );
-      put(
-        mirrored,
-        `---\noptions: [x, y]\nfor: [${anaLogin}]\n---\n# Which?\n\n## Feedback\nWhat is y?\n`,
-      );
-      await commit("Feedback on which", anaAuthor);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const fedM = (
-        await poll(
-          () => one(mirrored, bearer(sync)),
-          (x) => x.status === 200 && x.json.feedback !== null,
-          "mirrored feedback",
-        )
-      ).json;
-      eq(
-        [fedM.asked_by?.login, fedM.feedback?.login],
-        [botLogin, anaLogin],
-        "the feedback is the other author's, though sync pushed both",
-      );
-      put(
-        mirrored,
-        `---\noptions: [x, y, z]\nfor: [${anaLogin}]\n---\n# Which?\n\n## Feedback\nWhat is y?\n\n## z\nNeither.\n`,
-      );
-      await commit("Add z", bot);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const revisedM = (
-        await poll(
-          () => one(mirrored, bearer(sync)),
-          (x) => x.json.options.length === 3,
-          "mirrored revision",
-        )
-      ).json;
-      eq(
-        [revisedM.asked_by?.login, revisedM.feedback],
-        [botLogin, null],
-        "the asking author's revision answers it",
-      );
-    },
+  // The later checks need the config naming each project's branch, and the stranger's authorship of it.
+  await git(work, "checkout", "-q", "main");
+  put(
+    ".githost/config",
+    "status: STATUS.md\nbranch: project/{name}\nissues: issues/\nboard:\n  column: state\n  order: rank\n",
   );
+  const configured = await commit("config", stranger);
+  await git(work, "push", "-q", remote(R, sync), "main");
+  await indexed(configured, "the config");
 
   await check(
     "record: a branched project's issues are its branch and the default branch, unioned by path against where they last met",
@@ -2117,8 +1759,8 @@ export async function run(t: Helpers) {
         after,
         "both changed u-edit: the branch's; each side's deletion since they met wins; main's new file shows",
       );
-      // "marked diverged: true" (docs/api/issues.md "The board"): MCP's brief card has no `diverged`
-      // (apps/mcp/src/tools/board-tools.ts `brief`), so the mark stays failing.
+      // "marked diverged: true" (docs/api/issues.md "The board"): MCP's brief card says `diverged: true`
+      // where it applies and leaves it out otherwise (apps/mcp/src/tools/board-tools.ts `brief`).
       const marks = (await readBoard(full, "projects/alpha")).json.columns
         .flatMap((c) => c.cards)
         .filter((k) => k.path.startsWith(`${dir}/u-`))

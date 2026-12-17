@@ -16,6 +16,7 @@ import {
   pageQueryOf,
   pageResponse,
   tellingLeftOut,
+  wantsBodyHtml,
 } from "./rest-http.ts";
 import {
   READ_METER,
@@ -85,12 +86,30 @@ async function getPull(
   // GitHub's media types for the pull request as text (gh pr diff): the engine's bytes, streamed.
   const format = PullCode.textFormatOf(call.request.headers.get("accept"));
   if (format !== undefined) {
-    const bytes = await PullCode.pullText(deps, owner, name, n, format);
+    let bytes;
+    try {
+      bytes = await PullCode.pullText(deps, owner, name, n, format);
+    } catch (error) {
+      // GitHub's 406 names what was too large, as a validation error does.
+      if (error instanceof HttpError && error.type === "too_large")
+        return json(
+          {
+            message: error.message,
+            errors: [
+              { resource: "PullRequest", field: "diff", code: "too_large" },
+            ],
+          },
+          406,
+        );
+      throw error;
+    }
     return new Response(bytes === null ? null : PullCode.streamOf(bytes), {
       headers: { "content-type": "text/plain; charset=utf-8" },
     });
   }
-  return json(await Pulls.getPull(deps, owner, name, n));
+  return json(
+    await Pulls.getPull(deps, owner, name, n, wantsBodyHtml(call.request)),
+  );
 }
 
 /** @route PATCH /api/v3/repos/:owner/:repo/pulls/:number */

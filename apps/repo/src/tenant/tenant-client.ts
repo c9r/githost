@@ -912,22 +912,6 @@ async function removeTenantStatusFrom(
   );
 }
 
-/** `PUT /statuses/:id/answered` (S(repo, status)): the answer a repository holds to one of its guesses. */
-async function markTenantStatusAnswered(
-  access: Tenant.DomainAccess,
-  ref: Tenant.Ref,
-  id: number,
-  from: Status.AnsweredFrom,
-): Promise<void> {
-  await callTenant(
-    access,
-    ref,
-    "PUT",
-    "/statuses/" + seg(id) + "/answered",
-    from,
-  );
-}
-
 /** `GET /statuses` (who answers for the agents asked about), at their home: newest first. */
 async function listTenantStatuses(
   access: Tenant.DomainAccess,
@@ -1247,6 +1231,22 @@ async function tenantFeedAgents(
       "/feed/agents" + (ids === null ? "" : "?ids=" + ids.join(",")),
     )
   ).json<Feed.AgentsAnswer>();
+}
+
+/** Where each of `ids` stands now, for the agents the caller reads statuses of; the rest refused. */
+async function tenantFeedAgentsNow(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  ids: readonly number[],
+): Promise<Feed.AgentsNowAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/feed/agents/now?ids=" + ids.join(","),
+    )
+  ).json<Feed.AgentsNowAnswer>();
 }
 
 // reviews
@@ -1640,6 +1640,7 @@ export {
   settleTenantUsage as settle,
   tenantAccountsWhich as accountsWhich,
   tenantFeedAgents as feedAgents,
+  tenantFeedAgentsNow as feedAgentsNow,
   tenantFeedEvents as feedEvents,
   tenantFeedHead as head,
   tenantGrant as grant,
@@ -1665,7 +1666,6 @@ export {
   listTenantStatuses as statuses,
   removeTenantStatus as removeStatus,
   removeTenantStatusFrom as removeStatusFrom,
-  markTenantStatusAnswered as markStatusAnswered,
   latestTenantStatuses as latestStatuses,
   statusSinceOfAgent as statusSince,
   statusesAroundAgent as statusesAround,

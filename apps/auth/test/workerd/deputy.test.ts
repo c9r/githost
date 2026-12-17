@@ -272,9 +272,15 @@ describe("an organization's agent with agents: write", () => {
     const other = await sealOf(c);
     expect((await send(a.id, other, "GET", "/budget")).status).toBe(403);
     expect((await send(a.id, other, "GET", "/session/list")).status).toBe(404);
+    // GET /budget/reader says the same, rather than refusing: a page of agents' spend asks it (program #389).
+    const reader = async (id: number, seal: string): Promise<unknown> =>
+      (await send(id, seal, "GET", "/budget/reader")).body;
+    expect(await reader(c.id, deputy)).toEqual({ reader: true });
+    expect(await reader(a.id, other)).toEqual({ reader: false });
     // Nor once its person no longer owns the organization.
     await setMembers("org", ["stranger"], ["person"]);
     expect((await send(c.id, deputy, "GET", "/budget")).status).toBe(403);
+    expect(await reader(c.id, deputy)).toEqual({ reader: false });
   });
 
   it("reads a sibling's grant it may set, and widens it within its own: lead's case, live", async () => {
@@ -462,5 +468,112 @@ describe("an organization's agent with agents: write", () => {
     expect((await send(c.id, await sealOf(a), "PUT", "/stop")).status).toBe(
       404,
     );
+  });
+});
+
+describe("which of an organization's agents a viewer may read the budget of, asked in bulk at the organization", () => {
+  // rev-auth's cases on githost#51: the bulk answer must be requireBudgetReader's at each agent.
+  it("answers as GET /budget/reader does at each agent, for (a)–(e), one who left and a lapsed deputy", async () => {
+    // The stranger makes s while an owner (only owners make an organization's agents), then is a
+    // member only.
+    const a = await ofOrg("a", A_GRANT);
+    const c = await ofOrg("c", C_GRANT);
+    const sub = await make(ACCOUNTS.org, await sealOf(a), "sub", C_GRANT);
+    expect((await construct("stranger")).status).toBe(201);
+    await setMembers("org", ["person", "stranger"], ["person", "stranger"]);
+    const s = await make(
+      ACCOUNTS.org,
+      await principalSeal("stranger", "session"),
+      "s",
+      C_GRANT,
+    );
+    await setMembers("org", ["person"], ["person", "stranger"]);
+    const own = await make(
+      ACCOUNTS.person,
+      await principalSeal("person", "session"),
+      "own",
+      C_GRANT,
+    );
+    const org = [a.id, c.id, sub.id, s.id];
+    const asked = [...org, own.id, 2 ** 40 + 999_999];
+    const bulk = async (seal: string): Promise<unknown> => {
+      const answer = await send(
+        ACCOUNTS.org,
+        seal,
+        "GET",
+        "/budget/readers?ids=" + asked.join(","),
+      );
+      expect(answer.status).toBe(200);
+      return field(answer.body, "readers");
+    };
+    // The same viewer asked at each of the organization's agents in turn.
+    const oneByOne = async (seal: string): Promise<number[]> => {
+      const readers: number[] = [];
+      for (const id of org) {
+        const answer = await send(id, seal, "GET", "/budget/reader");
+        if (field(answer.body, "reader") === true) readers.push(id);
+      }
+      return readers;
+    };
+    const viewers = async () => ({
+      person: await principalSeal("person", "session"),
+      stranger: await principalSeal("stranger", "session"),
+      a: await sealOf(a),
+      c: await sealOf(c),
+      sub: await sealOf(sub),
+    });
+    const expectAll = async (
+      want: Record<keyof Awaited<ReturnType<typeof viewers>>, number[]>,
+    ) => {
+      for (const [who, seal] of Object.entries(await viewers())) {
+        const expected = want[who as keyof typeof want];
+        expect(await oneByOne(seal), who).toEqual(expected);
+        expect(await bulk(seal), who).toEqual(expected);
+      }
+    };
+    await expectAll({
+      // (c) in the chain of all it made, (d) an owner of the rest; never its own agent here.
+      person: org,
+      // (c) a member who made s, and nothing else: no owner.
+      stranger: [s.id],
+      // (a) itself, (c) sub, which it made, (e) a deputy of c and s.
+      a: org,
+      // (a) only: no agents: write, so no deputy.
+      c: [c.id],
+      // (a) only: no deputy, and a is above it.
+      sub: [sub.id],
+    });
+    // The stranger leaves the organization: nothing over the agent it made there.
+    await setMembers("org", ["person"], ["person"]);
+    await expectAll({
+      person: org,
+      stranger: [],
+      a: org,
+      c: [c.id],
+      sub: [sub.id],
+    });
+    // The deputy lapses: its person no longer owns the organization. It keeps what it made (c),
+    // and its person keeps the chains it heads, as a member, but no longer the stranger's s.
+    await setMembers("org", ["stranger"], ["person", "stranger"]);
+    await expectAll({
+      person: [a.id, c.id, sub.id],
+      stranger: [s.id, a.id, c.id, sub.id].sort(
+        (x, y) => org.indexOf(x) - org.indexOf(y),
+      ),
+      a: [a.id, sub.id],
+      c: [c.id],
+      sub: [sub.id],
+    });
+  });
+
+  it("refuses an empty list, too many ids, and ids that aren't ids", async () => {
+    const seal = await principalSeal("person", "session");
+    const many = Array.from({ length: 101 }, (_, i) => String(i + 1)).join(",");
+    for (const ids of ["", many, "1,x", "0"])
+      expect(
+        (await send(ACCOUNTS.org, seal, "GET", "/budget/readers?ids=" + ids))
+          .status,
+        ids.slice(0, 10),
+      ).toBe(422);
   });
 });

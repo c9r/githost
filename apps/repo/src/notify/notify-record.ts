@@ -55,12 +55,10 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
   "team_mention",
   "assign",
   "comment",
-  "decision",
-  "answer",
-  "reply",
   "state_change",
   "goal_closed",
   "next",
+  "ci_activity",
 ];
 
 /** Whom an event tells by name: its payload's `tell`, `[{accountId, reason}]`, as far as it reads. */
@@ -72,7 +70,6 @@ interface Told {
   readonly accountId: number;
   readonly reason: Inbox.Reason;
   readonly reach: Inbox.ReachChoice | null;
-  readonly mine?: boolean;
 }
 
 const reachOf = (v: unknown): Inbox.ReachChoice | null =>
@@ -109,7 +106,6 @@ function toldOf(event: Events.Val): Told[] {
         accountId,
         reason,
         reach: reachOf(Reflect.get(t, "reach")),
-        ...(Reflect.get(t, "mine") === true ? { mine: true } : {}),
       });
   }
   return out;
@@ -353,7 +349,81 @@ function record(
     recordFile(context, event, outbox, null);
     return;
   }
+  if (event.subject.kind === "run") {
+    recordRun(context, event, outbox, told);
+    return;
+  }
   deliver(context, event, outbox, { kind: "all" });
+}
+
+/**
+ * A run that failed or timed out (ci-jobs-ops.ts failedTell): it tells exactly whom its payload names,
+ * whoever started it among them, with the run as its subject.
+ */
+function recordRun(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+  told: readonly Told[],
+): void {
+  const { entity } = context;
+  const runId = event.subject.id;
+  const title =
+    typeof event.payload.title === "string"
+      ? event.payload.title
+      : "Build " + runId;
+  const recipients = NotifyRecipients.recipients({
+    type: event.type,
+    actorId: event.actor?.accountId ?? null,
+    authorId: 0,
+    assignees: [],
+    mentions: [],
+    participants: [],
+    teamMentions: [],
+    // A run has no thread to unsubscribe from: whoever it tells is told.
+    unsubscribed: new Set(),
+    named: null,
+    told,
+  });
+  const id = "r" + String(entity.repoId) + "." + String(event.seq);
+  for (const [accountId, reason] of recipients)
+    outbox.put(Notify.inboxDest(accountId), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery: {
+        event: id,
+        repo: {
+          repoId: entity.repoId,
+          tenantId: entity.tenantId,
+          visibility: entity.visibility,
+        },
+        subject: {
+          type: "CheckSuite",
+          id: runId,
+          title,
+          url: "/repos/" + String(entity.repoId) + "/actions/runs/" + runId,
+        },
+        reason,
+        involved: null,
+        actor:
+          event.actor === null
+            ? null
+            : ActorRef.actorRef(event.actor.accountId, event.actor.ownerId),
+        retiredMentionId: null,
+        watch: null,
+        state: NotifyState.stateFor(
+          event,
+          id,
+          null,
+          NotifyState.UNCHANGED,
+          reason,
+        ),
+        look: false,
+        admin: false,
+        reach: null,
+        at: event.at,
+      },
+    });
 }
 
 /** A later page of the teams `event` mentions: tells those of `members` nothing else told. */
@@ -495,8 +565,6 @@ function deliver(
   for (const [accountId, reason] of recipients) {
     if (only !== null && reason !== only) continue;
     if (already?.has(accountId) === true) continue;
-    // Told what it says another way (IssuesOps.CommentPost.heard).
-    if (accountId === event.payload.heard) continue;
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,

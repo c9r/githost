@@ -1,8 +1,8 @@
 // Commit authors as accounts. A commit's email names an account on this host when it's one of the
 // addresses githost writes: `<id>+<login>@noreply.<host>` (the id is the account), `<login>@noreply.<host>`
 // (GitHub's `users.noreply.` forms too), or an agent's `<name>@agents.invalid` or
-// `<owner>/<name>@agents.invalid`. Logins without an id are resolved in one directory batch. Display
-// and notification only: anyone can write any email into a commit, so this is never used for access.
+// `<owner>/<name>@agents.invalid`, a bare name being the owner's agent of that name first, as a mention
+// is. Logins without an id are resolved in one directory batch. Display and notification only: anyone can write any email into a commit, so this is never used for access.
 import type * as Repo from "../repo/repo.ts";
 import * as DirectoryPort from "../repo/directory-port.ts";
 import type * as Record_ from "./record.ts";
@@ -19,7 +19,7 @@ interface GitAuthor {
 
 type Claim =
   | { readonly id: Repo.AccountId }
-  | { readonly login: string }
+  | { readonly login: string; readonly agent?: true }
   | null;
 
 function hostOf(origin: string): string {
@@ -34,7 +34,7 @@ function hostOf(origin: string): string {
 function claimOf(email: string, host: string): Claim {
   const e = email.trim().toLowerCase();
   const agent = AGENT.exec(e)?.[1];
-  if (agent !== undefined) return { login: agent };
+  if (agent !== undefined) return { login: agent, agent: true };
   const m = NOREPLY.exec(e);
   if (m === null) return null;
   const [, id, login, at] = m;
@@ -43,9 +43,6 @@ function claimOf(email: string, host: string): Claim {
   return id === undefined ? { login } : { id: Number(id) };
 }
 
-/** The most accounts one pass asks about: a push that answers more tells the rest as it does anyone. */
-const MAX_CHECKED = 1000;
-
 /** Authors as accounts, and the accounts @names name. */
 interface People {
   readonly who: (a: GitAuthor) => Record_.Who;
@@ -53,24 +50,20 @@ interface People {
   readonly account: (name: string) => Repo.AccountId | null;
   /** The repository's owner, when it was read (a name asked, or `owner` asked): an organization or not. */
   readonly owner: { readonly organization: boolean } | null;
-  /** Of those asked about, the accounts revoked or retired: nobody is there to hear. */
-  readonly ended: ReadonlySet<Repo.AccountId>;
 }
 
 /**
  * Authors and names → accounts: the ids emails carry, then one directory batch for the logins emails
  * and names name (with the repository's owner, read in the same batch), then, when any name is bare,
  * one more for the owner's agents of those names. At most MAX_OWNER_NAMES names a batch; past them a
- * name is unknown (null), never guessed. `owner`: read the owner even with no name to look up.
- * `check` names accounts, once the rest are known, to ask about being at work still (one more). 0 to
- * 3 subrequests.
+ * name is unknown (null), never guessed. `owner`: read the owner even with no name to look up. 0 to
+ * 2 subrequests.
  */
 async function people(
   context: Repo.Context,
   emails: readonly string[],
   names: readonly string[] = [],
   owner = false,
-  check: (found: People) => readonly Repo.AccountId[] = () => [],
 ): Promise<People> {
   const host = hostOf(context.env.PUBLIC_ORIGIN);
   const claims = new Map<string, Claim>();
@@ -94,7 +87,14 @@ async function people(
           context.entity.ownerId,
           logins,
         );
-  const bare = named.filter((n) => !n.includes("/"));
+  const bare = [
+    ...new Set([
+      ...named,
+      ...[...claims.values()].flatMap((c) =>
+        c !== null && "agent" in c ? [c.login] : [],
+      ),
+    ]),
+  ].filter((n) => !n.includes("/"));
   const ownerLogin = first.owner?.login.toLowerCase();
   const agents =
     bare.length === 0 || ownerLogin === undefined
@@ -107,29 +107,31 @@ async function people(
               .slice(0, DirectoryPort.MAX_OWNER_NAMES),
           )
         ).ids;
-  const found: People = {
+  const account = (name: string): Repo.AccountId | null => {
+    const n = name.toLowerCase();
+    if (!n.includes("/") && ownerLogin !== undefined) {
+      const agent = agents.get(ownerLogin + "/" + n);
+      if (agent !== undefined) return agent;
+    }
+    return first.ids.get(n) ?? null;
+  };
+  return {
     who: (a) => {
       const c = claims.get(a.email.trim().toLowerCase()) ?? null;
       const accountId =
-        c === null ? null : "id" in c ? c.id : (first.ids.get(c.login) ?? null);
+        c === null
+          ? null
+          : "id" in c
+            ? c.id
+            : "agent" in c
+              ? account(c.login)
+              : (first.ids.get(c.login) ?? null);
       return { accountId, name: a.name };
     },
-    account: (name) => {
-      const n = name.toLowerCase();
-      if (!n.includes("/") && ownerLogin !== undefined) {
-        const agent = agents.get(ownerLogin + "/" + n);
-        if (agent !== undefined) return agent;
-      }
-      return first.ids.get(n) ?? null;
-    },
-    ended: new Set(),
+    account,
     owner:
       first.owner === null ? null : { organization: first.owner.organization },
   };
-  const ids = [...new Set(check(found))].slice(0, MAX_CHECKED);
-  return ids.length === 0
-    ? found
-    : { ...found, ended: await context.ports.directory.ended(ids) };
 }
 
 export type { GitAuthor, People };

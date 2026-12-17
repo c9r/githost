@@ -65,7 +65,22 @@ Bytes live in R2 (`assets/r<repo id>/<release>/<asset>`: renames move nothing); 
   GitHub replaces characters it doesn't like. A name already uploaded on the release is 422
   `already_exists`. At most 1000 assets per release.
 - One request carries the whole asset, so a host behind Cloudflare also refuses one over its zone's own
-  request limit (100 MB on Cloudflare's Free and Pro plans). Uploading an asset in parts is missing.
+  request limit (100 MB on Cloudflare's Free and Pro plans). A larger asset goes in parts, each its
+  own request, as an R2 multipart upload (not GitHub's API):
+  - `POST …/releases/{id}/assets/uploads?name=&label=` `{size, content_type?}` (1 byte to 2 GiB;
+    `content_type` `application/octet-stream` when absent) → 201 asset, `starter`, with its
+    `asset_id` and `part_size`. Reserved as an upload is, with the same 422s. The upload's R2 id stays on the
+    server: only its uploader sends its parts or completes it (403 for another writer).
+  - `PUT …/releases/assets/{asset}/parts/{n}` with a part's bytes as the body (`n` 1 to 10000;
+    `Content-Length` required, 411 without; at most 64 MiB, 413 larger) → `{part_number, etag}`.
+    Every part but the last is the same size, at least 5 MiB (R2's rule); `part_size` is 64 MiB.
+    A part sent again replaces it. After the complete, 409.
+  - `POST …/releases/assets/{asset}/complete` `{parts: [{part_number, etag}]}` → 201 asset. Parts R2
+    refuses are 400, and the upload stays for a retry; a size other than the one begun is 422, and
+    the asset is removed. Completing it again answers the asset.
+  - An upload that sends nothing for an hour is removed, its name freed and its bytes uncounted; so
+    is one deleted (`DELETE …/releases/assets/{asset}`). Its parts already in R2 go by the bucket's
+    lifecycle rule, which aborts an incomplete multipart upload after 7 days by default.
 - `GET …/releases/{id}/assets` → the release's assets.
 - `GET …/releases/assets/{asset}` → the asset as JSON; with `Accept: application/octet-stream`, its
   bytes (200, streamed from one R2 get; GitHub redirects, we answer directly).
@@ -90,7 +105,7 @@ at `/<owner>/<name>.git`.
   the parent's (to `<repo>-<you>` when forking into the parent's own owner). As for creating a
   repository: site administrators fork anywhere, users into their own account, org owners into
   their org (403 otherwise; in an org you become the fork's admin). A taken name is 422
-  `already_exists`; an unknown organization 422. The fork gets the parent's branches and tags (or
+  "Repository creation failed." with a `custom` field error on `name`, as GitHub answers; an unknown organization 422. The fork gets the parent's branches and tags (or
   only the default branch), logged in its ref log as made by you (reason `fork`), and the parent's
   visibility (acceptance repositories are always private). At most 10 subrequests, none of them
   to the engine or R2.

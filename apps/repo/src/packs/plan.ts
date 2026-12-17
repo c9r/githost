@@ -38,23 +38,41 @@ const isStray = (p: PacksSql.Val): boolean =>
   p.stray !== undefined && p.stray.length > 0;
 
 /**
- * A full clone's stream: every live pack but the hidden ones, when there are a few with no
- * duplicates. Undefined when the engine must build the pack (too many packs, a duplicate, a stray
- * tip, nothing stored), or when a ref may reach into a hidden pack (one marked since a ref moved):
- * the packs streamed would then lack what it needs.
+ * Why a full clone isn't streamed from the stored packs as they are, or undefined when it is: the
+ * engine (or a cover) must build its pack when there are too many packs, a duplicate, a stray tip,
+ * nothing stored, or more than a stream carries; or when a ref may reach into a hidden pack (one
+ * marked since a ref moved), since the packs streamed would then lack what it needs. Logged with
+ * each clone that isn't streamed (git-fetch.ts), so a slow first byte says why.
+ *
+ * What is streamed is every pack that isn't hidden, whatever the clone's wants: a
+ * `--single-branch` clone gets the other branches' objects too. Meant: they're reachable from a ref,
+ * so it's bytes, never a leak, and the first byte comes at once instead of after a pack is built.
  */
-function planClone(all: readonly PacksSql.Val[]): StreamPlan | undefined {
-  if (all.some((p) => p.hidden && isStray(p))) return undefined;
+function cloneDeclined(all: readonly PacksSql.Val[]): string | undefined {
+  const marked = all.find((p) => p.hidden && isStray(p));
+  if (marked !== undefined)
+    return `a hidden pack is marked (${marked.key}): a ref may reach into it`;
   const packs = all.filter((p) => !p.hidden);
-  if (
-    packs.length === 0 ||
-    packs.length > MAX_STREAM_PACKS ||
-    packs.some((p) => p.duplicates !== 0 || isStray(p)) ||
-    objectsOf(packs) >= MAX_PACK_OBJECTS ||
-    bytesOf(packs) > MAX_STREAM_BYTES
-  )
-    return undefined;
-  return { packs, common: [] };
+  if (packs.length === 0) return "nothing stored";
+  if (packs.length > MAX_STREAM_PACKS)
+    return `${String(packs.length)} packs, more than ${String(MAX_STREAM_PACKS)}`;
+  const duplicated = packs.filter((p) => p.duplicates !== 0);
+  if (duplicated.length > 0)
+    return `${String(duplicated.length)} packs hold duplicates (${duplicated[0]?.key ?? "?"})`;
+  const stray = packs.filter(isStray);
+  if (stray.length > 0)
+    return `${String(stray.length)} packs are marked (${stray[0]?.key ?? "?"}: ${stray[0]?.stray?.join(",") ?? ""})`;
+  if (objectsOf(packs) >= MAX_PACK_OBJECTS)
+    return `${String(objectsOf(packs))} objects, more than a pack holds`;
+  if (bytesOf(packs) > MAX_STREAM_BYTES)
+    return `${String(bytesOf(packs))} bytes, more than a stream carries`;
+  return undefined;
+}
+
+/** A full clone's stream: every live pack but the hidden ones, unless cloneDeclined says why not. */
+function planClone(all: readonly PacksSql.Val[]): StreamPlan | undefined {
+  if (cloneDeclined(all) !== undefined) return undefined;
+  return { packs: all.filter((p) => !p.hidden), common: [] };
 }
 
 /**
@@ -292,6 +310,7 @@ function reclaimPick(
 export type { PackLive, StreamPlan };
 export {
   MAX_STREAM_PACKS,
+  cloneDeclined,
   isStray,
   RECLAIM_DUP_FLOOR,
   REPACK_MAX_BYTES,

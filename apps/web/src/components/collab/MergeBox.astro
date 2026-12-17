@@ -20,7 +20,6 @@ import Oid from "../Oid.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import type { Assumed } from "../../lib/standing/assumed";
-import type { Under } from "../../lib/standing/telling";
 import AssumedBlock from "../standing/Assumed.astro";
 interface Props {
   repo: string;
@@ -45,18 +44,20 @@ interface Props {
   canDraft?: boolean;
   /** What its author was assuming (lib/standing/assumed.ts), said right above the merge, in full. */
   assumed?: readonly Assumed[];
-  /** What's under each of them: what someone said to it, or the way to say it. */
-  under?: ((a: Assumed) => Under) | undefined;
   /** Where the viewer can tell the author otherwise: the page's comment box. */
   correctAt?: string | undefined;
   /** The commit approvals are of, where only issues and comments came after it, and how many (the gate's). */
   code?: { readonly oid: string; readonly since: number } | null;
 }
-const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, assumed = [], under = () => ({ answer: null, sent: false, telling: null }), correctAt, code = null } = Astro.props;
+const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, assumed = [], correctAt, code = null } = Astro.props;
 // The base branch inside a sentence built as a string (headlines, sublines, a row's tail): REF marks
 // where it goes, and the template sets it there as code (parts), so a branch called `next` reads as a name.
 const REF = "\u0000";
 const parts = (text: string) => text.split(REF);
+// The same for a reason githost wrote with the name in it ("rollout is protected: …"): the name as a
+// word of its own (not inside a longer name or a path) is set as code.
+const escaped = pull.base.ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const named = (text: string) => parts(text.replace(new RegExp(`(?<![\\w./-])${escaped}(?![\\w/-]|\\.\\w)`, "g"), REF));
 // On a merge queue base, "behind" doesn't apply: the queue builds each pull request on the base as it is.
 const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull" && !(pull.merge_queue_required && b.rule === "strict"));
 const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
@@ -97,7 +98,7 @@ const rowOf = (b: Blocker): Row =>
     : b.rule === "required_status_checks"
     ? { cls: b.reason === "checks failing" ? "bad" : "wait", icon: b.reason === "checks failing" ? "x-circle" : "clock", lead: b.reason === "checks failing" ? (blockerChecks(b).length === 1 ? "Required check failing" : "Required checks failing") : "Required checks running", names: blockerChecks(b), tail: "" }
     : b.rule === "strict"
-      ? { cls: "wait", icon: "alert", lead: "", names: [], tail: `Behind ${REF}: ${b.hint}.` }
+      ? { cls: "wait", icon: "alert", lead: "", names: [], tail: `Merge or rebase ${REF} into it and push, so checks run on what will land.` }
       : { cls: "wait", icon: "alert", lead: "", names: [], tail: `${b.reason.charAt(0).toUpperCase()}${b.reason.slice(1)}: ${b.hint}.` };
 const approved = reviews.filter((r) => r.state === "APPROVED");
 const changes = reviews.filter((r) => r.state === "CHANGES_REQUESTED");
@@ -173,7 +174,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
   <section class="merge-box merged" aria-labelledby="merge-h">
     <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
     <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}.</p>
-    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} under={under} merged />}
+    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} merged />}
   </section>
 ) : pull.state === "closed" ? (
   <section class="merge-box closed" aria-labelledby="merge-h">
@@ -282,9 +283,8 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
       )}
       {Astro.slots.has("checks") && <li class="mb-checkrow"><slot name="checks" /></li>}
     </ul>
-    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} under={under} correctAt={correctAt} />}
-    {qa ? (
-      entry || waiting ? (
+    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} correctAt={correctAt} />}
+    {qa && (entry || waiting) ? (
         <div class="mb-form mb-queue ink-links">
           {qa.dequeue.ok ? (
             <form method="post">
@@ -292,19 +292,30 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
               <input type="hidden" name="queued" value={entry ? "1" : "0"} />
               <button type="submit" class="btn">{entry ? "Remove from queue" : "Cancel"}</button>
             </form>
-          ) : Astro.locals.me !== null && <p class="mb-why-inline"><Icon name="info" /> {qa.dequeue.why}</p>}
+          ) : Astro.locals.me !== null && <p class="mb-why-inline"><Icon name="info" /> <span>{named(qa.dequeue.why).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}</span></p>}
           <a href={queuePath(repo, base)}>View <span class="ref"><span class="ref-t">{base}</span></span>'s queue</a>
         </div>
-      ) : qa.enqueue.ok ? (
+    ) : qa && qa.enqueue.ok ? (
         <form method="post" class="mb-form mb-queue">
           <input type="hidden" name="action" value="enqueue" />
           <input type="hidden" name="head" value={pull.head.sha} />
           <button type="submit" class="btn btn-merge"><Icon name={ready ? "git-merge" : "clock"} />{ready ? "Add to merge queue" : "Merge when ready"}</button>
           <p class="hint">It joins <span class="ref"><span class="ref-t">{base}</span></span>'s merge queue {ready ? "now" : "once it's ready"}. The merge is attributed to you.</p>
         </form>
-      ) : Astro.locals.me !== null && (pull.viewer?.reasons?.can_enqueue?.reason === "auto-merge off"
+    ) : conflict ? (
+      /* A conflict is said by the headline and its row, on a queue base too: what's left is asking for
+         the rebase, by anyone but its author (the subline already tells them). */
+      canComment && pull.user.login.toLowerCase() !== (Astro.locals.me?.name ?? "").toLowerCase() && (
+        <form method="post" class="mb-form">
+          <input type="hidden" name="action" value="comment" />
+          <input type="hidden" name="body" value={rebaseNote} />
+          <button type="submit" class="btn" title={rebaseNote}>Ask {sentenceName(pull.user)} to rebase</button>
+        </form>
+      )
+    ) : qa ? (
+      Astro.locals.me !== null && (pull.viewer?.reasons?.can_enqueue?.reason === "auto-merge off"
         ? <p class="mb-why ink-links"><Icon name="info" /> <span>Merge when ready needs auto-merge, which is off for this repository. Its admins turn it on in <a href={`${repoSettingsPath(repo)}#pulls-h`}>Settings › General</a>, under Pull requests.</span></p>
-        : <p class="mb-why"><Icon name="info" /> {qa.enqueue.why}</p>)
+        : <p class="mb-why"><Icon name="info" /> <span>{named(qa.enqueue.why).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}</span></p>)
     ) : can.ok ? (
       <form method="post" class="stack mb-form">
         <input type="hidden" name="action" value="merge" />
@@ -326,15 +337,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
         <div><button type="submit" class="btn btn-merge"><Icon name="git-merge" />Merge into {pull.base.ref}</button></div>
         <p class="hint">The update to <span class="ref"><span class="ref-t">{pull.base.ref}</span></span> is attributed to you.</p>
       </form>
-    ) : conflict ? (
-      canComment && (
-        <form method="post" class="mb-form">
-          <input type="hidden" name="action" value="comment" />
-          <input type="hidden" name="body" value={rebaseNote} />
-          <button type="submit" class="btn" title={rebaseNote}>Ask {sentenceName(pull.user)} to rebase</button>
-        </form>
-      )
-    ) : !repeats && Astro.locals.me !== null && <p class="mb-why"><Icon name="info" /> {can.why}</p>}
+    ) : !repeats && Astro.locals.me !== null && <p class="mb-why"><Icon name="info" /> <span>{named(can.why).map((p, i) => <>{i > 0 && <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>}{p}</>)}</span></p>}
   </section>
 )}
 <style>

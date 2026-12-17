@@ -1,6 +1,7 @@
 // The Inbox Domain's runtime shapes (backend-types): its Context, the claims a request carried, and
 // the ports through which it reaches anything outside its own storage. The contract's types are in
 // inbox.ts; these are the Domain's own.
+import type * as MentionsSql from "./mentions/mentions-sql.ts";
 import type {
   DurableObjectState,
   DurableObjectStorage,
@@ -87,6 +88,15 @@ interface HeirPort {
   ): Promise<Inbox.MessageAnswer>;
 }
 
+/** The repositories whose comments mentioned the agent: one subrequest each. */
+interface InboxRepoPort {
+  /** `POST /mentions/heard` at one repository: the agent heard these comments that mentioned it. */
+  mentionsHeard(
+    repoId: number,
+    heard: readonly MentionsSql.Heard[],
+  ): Promise<void>;
+}
+
 /** What the Inbox reaches outside its storage. The Worker wires the real ones; tests give fakes. */
 interface InboxPorts {
   /** The clock every time the Domain writes comes from. */
@@ -95,6 +105,7 @@ interface InboxPorts {
   readonly wake: WakePort;
   readonly tenant: InboxTenantPort;
   readonly heir: HeirPort;
+  readonly repo: InboxRepoPort;
 }
 
 /** The Domain's state for one invocation: what every aspect's ops read and write. */
@@ -121,6 +132,7 @@ interface InboxContextAccess {
 
 export type {
   HeirPort,
+  InboxRepoPort,
   InboxContext as Context,
   InboxContextAccess as ContextAccess,
   InboxPorts as Ports,

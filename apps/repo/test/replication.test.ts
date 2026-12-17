@@ -23,6 +23,7 @@ import type * as Events from "../src/events/events.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as ProjectItemsSql from "../src/project-items/project-items-sql.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
@@ -48,7 +49,7 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_JOBS } from "./fixtures/jobs-fake.ts";
 import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 /** One delivery either port was sent: whose (a Tenant or an Inbox), and the batch. */
@@ -91,6 +92,7 @@ async function withRepo<T>(
         ...MirrorSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
+        ...ProjectItemsSql.migrations,
         ...PullsSql.migrations,
         ...RefsSql.migrations,
         ...PacksSql.migrations,
@@ -115,6 +117,7 @@ async function withRepo<T>(
         ports: {
           beacon: NO_BEACON,
           crossRefs: NO_CROSS_REFS,
+          projectFacts: NO_PROJECTS,
           webhooks: NO_WEBHOOKS,
           forks: unusedForks,
           jobs: NO_JOBS,
@@ -129,7 +132,6 @@ async function withRepo<T>(
             admitCi: () => Promise.resolve({ ok: true as const }),
             settle: () => Promise.reject(new Error("unused")),
             removeStatus: () => Promise.resolve(),
-            markAnswered: () => Promise.resolve(),
             audit: () => Promise.resolve(),
             unlist: () => Promise.reject(new Error("unused")),
             usage: () =>
@@ -734,14 +736,14 @@ describe("replication: the feed", () => {
       RecordEvent.event(
         access.context,
         {
-          type: "answers.told",
+          type: "record.file_changed",
           actor: { accountId: OWNER, ownerId: null },
-          subject: { kind: "file", id: "decisions/ship.md" },
+          subject: { kind: "file", id: "issues/ship.md" },
           payload: {
-            path: "decisions/ship.md",
+            path: "issues/ship.md",
             title: "Ship?",
             number: null,
-            tell: [{ accountId: AGENT, reason: "answer", reach: "send" }],
+            tell: [{ accountId: AGENT, reason: "comment", reach: "send" }],
             own: { [String(AGENT)]: { why: "It reads acme/secret#12." } },
           },
         },
@@ -756,8 +758,8 @@ describe("replication: the feed", () => {
       ).findLast((e) => isObject(e) && e.type === "feed/event");
     });
     expect(out).toMatchObject({
-      kind: "answers.told",
-      payload: { path: "decisions/ship.md", title: "Ship?", number: null },
+      kind: "record.file_changed",
+      payload: { path: "issues/ship.md", title: "Ship?", number: null },
     });
     expect(JSON.stringify(out)).not.toMatch(/tell|own|secret/);
   });

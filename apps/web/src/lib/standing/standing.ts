@@ -5,8 +5,13 @@
 //
 // Pure, so the counting is tested without a server (test/standing.test.ts). ./read.ts does the reads.
 
-import { answerTo, type Answered } from "./answered.ts";
-import { runOf, speaksNow, type Sessions } from "./run.ts";
+import {
+  notNowWords,
+  runOf,
+  speaksNow,
+  type Run,
+  type Sessions,
+} from "./run.ts";
 import {
   firstDifference,
   firstsOf,
@@ -30,8 +35,6 @@ export interface Status extends Sessions {
   readonly text: string;
   readonly issue: NamedIssue | null;
   readonly assuming: readonly string[];
-  /** Which of those someone answered; an agent's next words on the issue leave them behind. */
-  readonly answered: readonly Answered[];
 }
 
 /** An agent as the statuses' reader answers: its newest status, and when it last acted in this repository. */
@@ -103,8 +106,6 @@ export interface Assumption<C extends BoardCard> {
   readonly index: number;
   readonly text: string;
   readonly card: C | null;
-  /** What someone said to it; null while nobody has. */
-  readonly answered: Answered | null;
 }
 
 /** How many agents the first line counts, and where each one says it is. They add up to `total`. */
@@ -117,11 +118,13 @@ export interface Count {
   readonly otherOnBoard: boolean;
   /** Said what it's on, and no card. */
   readonly unnamed: number;
-  /**
-   * No status, none since the first card was put first, or one from a session that has ended or been
-   * left for another since (./run.ts): not known, and not said as drift.
-   */
+  /** No status, or none since the first card was put first: not known, and not said as drift. */
   readonly silent: number;
+  /**
+   * Said something, from a session that has ended since or been left for another (./run.ts): its
+   * words don't say what it's on now, and what happened to it does.
+   */
+  readonly notNow: readonly { readonly agentId: number; readonly run: Run }[];
 }
 
 export interface Standing<C extends BoardCard> {
@@ -196,14 +199,12 @@ export interface StandingInput<C extends BoardCard> {
   /** Whether an agent's credentials are revoked: it can't be working, whatever it last said. */
   readonly isRevoked: (agentId: number) => boolean;
   readonly now: number;
-  /** The guess the viewer just answered: it keeps the place it had, so their words are where they wrote them. */
-  readonly told?: (agentId: number, status: number, index: number) => boolean;
 }
 
 export function standingOf<C extends BoardCard>(
   input: StandingInput<C>,
 ): Standing<C> {
-  const { repoId, open, firstAt, isAgent, isRevoked, now, told } = input;
+  const { repoId, open, firstAt, isAgent, isRevoked, now } = input;
   const order = inRankOrder(open);
   const place = new Map(order.map((c, i) => [c.path, i]));
   const byPath = new Map(open.map((c) => [c.path, c]));
@@ -274,10 +275,6 @@ export function standingOf<C extends BoardCard>(
       ? order.length
       : (place.get(ranked.path) ?? order.length);
   };
-  const settled = (a: Assumption<C>): number =>
-    Number(
-      a.answered !== null && told?.(a.agentId, a.said.id, a.index) !== true,
-    );
   const assuming = here
     .flatMap((a) => {
       const from = assumedIn(a);
@@ -289,13 +286,10 @@ export function standingOf<C extends BoardCard>(
             index,
             text,
             card: cardOf(from),
-            answered: answerTo(from.answered, index) ?? null,
           }));
     })
     .sort((a, b) =>
       firstDifference(
-        // What the viewer's words can still change comes first.
-        settled(a) - settled(b),
         places(a.card) - places(b.card),
         b.said.at - a.said.at,
         a.index - b.index,
@@ -330,11 +324,14 @@ export function standingOf<C extends BoardCard>(
     let otherOnBoard = true;
     let unnamed = 0;
     let silent = 0;
+    const notNow: { agentId: number; run: Run }[] = [];
     for (const a of here) {
       const { status } = a;
       const card = status === null ? null : cardOf(status);
       // Words from a session that's over, or one it has left, don't say what it's on now.
-      if (status !== null && !speaksNow(runOf(status))) silent++;
+      const run = status === null ? null : runOf(status);
+      if (run !== null && !speaksNow(run))
+        notNow.push({ agentId: a.agentId, run });
       // An agent already on this card before it was put first is still on it.
       else if (status !== null && isUnder(card, top)) onFirst++;
       else if (status === null || (firstAt !== null && status.at < firstAt))
@@ -352,6 +349,7 @@ export function standingOf<C extends BoardCard>(
       otherOnBoard,
       unnamed,
       silent,
+      notNow,
     };
   }
 }
@@ -383,12 +381,22 @@ const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
  * Null when nobody has said anything since: there is nothing to count, and the page shows the board
  * and who's assigned. `more`: there are agents the read didn't reach, so the whole is a lower bound.
  */
+/** Past this many, the agents whose sessions are over are counted, not named. */
+const NOT_NOW_NAMED = 3;
+
 export function countWords(
   c: Count,
-  opts: { readonly more: boolean; readonly yours: boolean },
+  opts: {
+    readonly more: boolean;
+    readonly yours: boolean;
+    /** What the page calls an agent. */
+    readonly name: (agentId: number) => string;
+  },
 ): string | null {
-  const { total, onFirst, other, unnamed, silent } = c;
-  const word = numbers(Math.max(onFirst, other, unnamed, silent, total));
+  const { total, onFirst, other, unnamed, silent, notNow } = c;
+  const word = numbers(
+    Math.max(onFirst, other, unnamed, silent, notNow.length, total),
+  );
   if (silent === total) return null;
   const agents = opts.yours ? "of your" : "of";
   // One agent counted is one that has said something here, not the only one at work: many may
@@ -416,6 +424,11 @@ export function countWords(
       ? `${word(unnamed)} ${unnamed === 1 ? "hasn't said which card it's" : "haven't said which card they're"} on`
       : "",
     silent > 0 ? `there's no word yet from ${word(silent)}` : "",
+    ...(notNow.length > NOT_NOW_NAMED
+      ? [
+          `${word(notNow.length)} aren't on what they said, their sessions over or moved on`,
+        ]
+      : notNow.flatMap((n) => notNowWords(opts.name(n.agentId), n.run) ?? [])),
   ].filter((x) => x !== "");
   const lead =
     onFirst === 0

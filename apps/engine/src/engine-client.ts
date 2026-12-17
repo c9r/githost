@@ -13,6 +13,7 @@ import { unb64url } from "@githost/lib/bytes";
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { MAX_PACK_HEAD, splitAt } from "./split-stream.ts";
 import { LAST_CHOICE } from "./engine.ts";
+import { PART_MAX_BYTES, PARTS_MAX } from "./flight-bounds.ts";
 import type {
   CodeRequest,
   EngineReaderClient,
@@ -25,6 +26,8 @@ import type {
   DomainAccess,
   EngineDomainClient,
   EngineServiceClient,
+  FlightPlan,
+  FollowRequest,
   Granted,
   ListPage,
   ListRequest,
@@ -300,6 +303,12 @@ async function uploadPackAnswer(
       message: "The engine's pack stream names no head",
     });
   const { first, rest } = await splitAt(await streamOf(res), bytes);
+  const flight = flightOf(res.headers);
+  if (flight !== undefined) {
+    // The answer ends after the lines: its pack is the flight's, in R2.
+    await rest.cancel();
+    return { kind: "flight", lines: first, sideband: band, flight, forgotten };
+  }
   return {
     kind: "stream",
     lines: first,
@@ -307,6 +316,62 @@ async function uploadPackAnswer(
     sideband: band,
     forgotten,
   };
+}
+
+/**
+ * A flight's plan from its answer's headers (`x-githost-flight: <hash>`,
+ * `x-githost-flight-plan: <part0>,<size>,<count>`); undefined when the pack follows in the body.
+ * A plan the follow couldn't keep to its bounds is the engine's error, said as one.
+ */
+function flightOf(headers: Headers): FlightPlan | undefined {
+  const hash = headers.get("x-githost-flight");
+  if (hash === null) return undefined;
+  const plan = (headers.get("x-githost-flight-plan") ?? "")
+    .split(",")
+    .map(Number);
+  const [part0, size, count] = plan;
+  const part = (n: number | undefined): n is number =>
+    n !== undefined && Number.isSafeInteger(n) && n > 0 && n <= PART_MAX_BYTES;
+  if (
+    !/^[0-9a-f]{64}$/.test(hash) ||
+    plan.length !== 3 ||
+    !part(part0) ||
+    !part(size) ||
+    count === undefined ||
+    !Number.isSafeInteger(count) ||
+    count < 1 ||
+    count > PARTS_MAX
+  )
+    throw new HttpError({
+      status: 502,
+      message: "The engine's flight names no plan this follow can keep to",
+    });
+  return { hash, part0, size, count };
+}
+
+/** A follow's answer: its NDJSON events, or "unknown" when the engine has no such flight. */
+async function followAnswer(
+  res: Response,
+): Promise<ReadableStream<Uint8Array> | "unknown"> {
+  if (res.status === 404) {
+    await res.body?.cancel();
+    return "unknown";
+  }
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  return await streamOf(res);
+}
+
+/** A follow's framed body: the grant's head, then what it asks. */
+function followBody(
+  head: UploadPackHead,
+  req: FollowRequest,
+): ReadableStream<Uint8Array> {
+  return framed(
+    head,
+    new TextEncoder().encode(
+      JSON.stringify({ hash: req.hash, from: req.from }),
+    ),
+  );
 }
 
 /** The readers' client (engine-reader.ts): each addressed by its name. */
@@ -325,6 +390,18 @@ export const engineReader: EngineReaderClient = {
     );
     return await uploadPackAnswer(res);
   },
+
+  async follow(access, reader, head, req) {
+    const res = await access.EngineReader.getByName(reader).fetch(
+      "https://engine/flight/follow",
+      {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: followBody(head, req),
+      },
+    );
+    return await followAnswer(res);
+  },
 };
 
 /** EngineDomain's client. */
@@ -332,6 +409,7 @@ export const engineDomain: Pick<
   EngineDomainClient,
   | "receivePack"
   | "uploadPack"
+  | "follow"
   | "code"
   | "searchCode"
   | "warm"
@@ -369,6 +447,12 @@ export const engineDomain: Pick<
       framed(head, request),
     );
     return await uploadPackAnswer(res);
+  },
+
+  async follow(access, head: UploadPackHead, req) {
+    return await followAnswer(
+      await post(domain(access, head), "/flight/follow", followBody(head, req)),
+    );
   },
 
   async code(access, req: CodeRequest): Promise<CodeResult> {
@@ -559,9 +643,22 @@ export const engineService: Pick<
     if (!res.ok) throw await fromHttpErrorResponse(res);
     return res.json<ListPage>();
   },
-  async put(access: ServiceAccess, req: Omit<PutRequest, "bytes">, pack) {
-    const head: PutRequest = { ...req, bytes: pack.byteLength };
-    const body = framed(head, pack);
+  async put(access: ServiceAccess, req, pack, index) {
+    const head: PutRequest = {
+      ...req,
+      bytes: pack.byteLength,
+      ...(index === undefined ? {} : { index: index.byteLength }),
+    };
+    // The index first (service.ts putRoute), so the pack streams on to R2 after it.
+    const both =
+      index === undefined
+        ? pack
+        : new Uint8Array(index.byteLength + pack.byteLength);
+    if (index !== undefined) {
+      both.set(index, 0);
+      both.set(pack, index.byteLength);
+    }
+    const body = framed(head, both);
     const res = await post(access.EngineService, "/packs/put", body);
     if (!res.ok) throw await fromHttpErrorResponse(res);
     const v: unknown = await res.json();

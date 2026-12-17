@@ -730,12 +730,16 @@ export async function run(t: Helpers) {
         ["session_attached", S("hook-api"), botLogin],
         "payload",
       );
+      // Gap, asserted last: docs/api/provenance.md:110 puts it in the feed, as its other own events
+      // are (`<area>.<action>`: events.md); packages/rest/src/events.ts `ours` shapes none for
+      // `provenance.session_attached`, so the feed has only the repository's pushes and branches.
       await until(
         () => ok<{ events: FeedEvent[] }>("GET", feedPath, as(rdr)),
         (f) =>
           f.events.some(
             (e) =>
-              e.type === "provenance" && e.payload?.session === S("hook-api"),
+              e.type === "provenance.session_attached" &&
+              e.payload?.session === S("hook-api"),
           ),
         "feed",
       );

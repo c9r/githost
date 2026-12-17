@@ -53,7 +53,13 @@ import {
   type GraphqlSource,
 } from "./graphql-sources.ts";
 
-/** GitHub's own limit (docs.github.com/graphql/overview/rate-limits-and-node-limits). */
+/**
+ * GitHub's own limit (docs.github.com/graphql/overview/rate-limits-and-node-limits). What's built is
+ * bounded by the data, not this count: `gh project field-list` (410,200 nodes as counted) at a
+ * Project's most, 100 items × 50 fields with 1,024-character values and 10 labels and assignees each,
+ * builds a 5.9 MB answer in about 0.3 s locally (test/projects-size.test.ts), far inside a Worker's
+ * 128 MB.
+ */
 const MAX_NODES = 500_000;
 const MAX_DEPTH = 12;
 const MAX_PAGE = 100;
@@ -380,8 +386,13 @@ function planOf(
           );
       }
       const unless = NEEDED_UNLESS.get(key);
+      // An issue's `projectItems` keeps each item's Status: gh's `fieldValueByName(name: "Status")`.
+      const statusKept =
+        key === "ProjectV2Item.fieldValueByName" &&
+        a["name"] === "Status" &&
+        w.have.has("projectMembership");
       const need =
-        counted || (unless !== undefined && w.have.has(unless))
+        counted || statusKept || (unless !== undefined && w.have.has(unless))
           ? undefined
           : NEEDS.get(key);
       const within = need === undefined ? undefined : LEVEL_WITHIN.get(need);
@@ -402,7 +413,11 @@ function planOf(
         (type.name.endsWith("Connection") &&
           (name === "nodes" || name === "edges")) ||
         (type.name.endsWith("Edge") && name === "node");
-      const provides = PROVIDES.get(key);
+      // Its Project, from an issue's `projectItems`, is its directory row (as a list's), not its view.
+      const provides =
+        key === "ProjectV2Item.project" && w.have.has("projectMembership")
+          ? ["projectCounts"]
+          : PROVIDES.get(key);
       const childHave =
         provides !== undefined
           ? new Set(provides)

@@ -139,20 +139,30 @@ async function wakeOne(
   }
 }
 
-/** One githost-session-moved message: its agent's Account applies it. */
-async function moveOne(
-  env: Env,
-  message: Inbound.SessionMovedMessage,
-): Promise<void> {
-  await SessionClient.sessionMoved(
-    {
-      AccountDomain: env.AccountDomain,
-      token: await sealFor(env, "runner-queue/moved", "auth", message.agentId),
-    },
-    { accountId: message.agentId },
-    message,
-  );
+/** One githost-session-moved message: its agent's Account applies it, a move or a disk's mark. */
+async function moveOne(env: Env, message: RunnerMessage): Promise<void> {
+  const access = {
+    AccountDomain: env.AccountDomain,
+    token: await sealFor(env, "runner-queue/moved", "auth", message.agentId),
+  };
+  const ref = { accountId: message.agentId };
+  if (message.kind === "runner/disk")
+    await SessionClient.runnerDisk(access, ref, message);
+  else if (message.kind === "runner/removed")
+    await SessionClient.runnerRemoved(access, ref, message);
+  else await SessionClient.sessionMoved(access, ref, message);
 }
+
+/** What a runner's queue puts on githost-session-moved. */
+type RunnerMessage =
+  | Inbound.SessionMovedMessage
+  | Inbound.RunnerDiskMessage
+  | Inbound.RunnerRemovedMessage;
+
+const isRunnerMessage = (v: unknown): v is RunnerMessage =>
+  Inbound.isSessionMovedMessage(v) ||
+  Inbound.isRunnerDiskMessage(v) ||
+  Inbound.isRunnerRemovedMessage(v);
 
 const RETRY_DELAYS = [2, 10, 30];
 
@@ -212,7 +222,7 @@ async function consumeSessionMoves(
   env: Env,
   batch: MessageBatch<unknown>,
 ): Promise<void> {
-  await consume(env, batch, Inbound.isSessionMovedMessage, moveOne);
+  await consume(env, batch, isRunnerMessage, moveOne);
 }
 
 export type { WakeOutcome };

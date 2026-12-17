@@ -49,6 +49,7 @@ import * as Credential from "@githost/auth/credential";
 import { nodeId } from "@githost/github-shapes/ids";
 import {
   API_ROUTES,
+  CALLER_CALLS,
   GRAPHQL_SUBREQUESTS,
   REST_ROUTES,
   apiMaxSubrequests,
@@ -80,7 +81,6 @@ const SAID = {
   text: "Moving the carriers",
   issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
   assuming: ["One server runs it; I haven't checked."],
-  answered: [{ n: 1, at: "2026-12-03T00:00:00.000Z" }],
   // Its session waits on a usage limit, until an hour later.
   session_now: {
     moment: "waiting",
@@ -673,6 +673,24 @@ const RELEASE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/releases/:release_id/assets",
     PIN_ + "/releases/1/assets?name=a.txt",
     { bytes: "x" },
+  ],
+  [
+    "POST",
+    R_ + "/releases/:release_id/assets/uploads",
+    PIN_ + "/releases/1/assets/uploads?name=big.bin",
+    { size: 9 },
+  ],
+  [
+    "PUT",
+    R_ + "/releases/assets/:asset_id/parts/:n",
+    PIN_ + "/releases/assets/1/parts/1",
+    { bytes: "x" },
+  ],
+  [
+    "POST",
+    R_ + "/releases/assets/:asset_id/complete",
+    PIN_ + "/releases/assets/1/complete",
+    { parts: [{ part_number: 1, etag: "e1" }] },
   ],
   [
     "GET",
@@ -1423,6 +1441,12 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   ],
   ["GET", R_ + "/issues/:number/parent", PIN_ + "/issues/2/parent", undefined],
   [
+    "POST",
+    R_ + "/issues/import",
+    PIN_ + "/issues/import",
+    { path: "issues/fix-it.md" },
+  ],
+  [
     "PUT",
     R_ + "/issues/:number/lock",
     PIN_ + "/issues/1/lock",
@@ -1898,6 +1922,30 @@ const PROJECTS: readonly (readonly [string, string, string, unknown])[] = [
     "/api/v3/user/:user_id/projectsV2/:project_number/drafts",
     "/api/v3/user/1/projectsV2/1/drafts",
     { title: "T" },
+  ],
+  [
+    "GET",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number/items",
+    "/api/v3/orgs/acceptance/projectsV2/1/views/1/items",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/users/:username/projectsV2/:project_number/views/:view_number/items",
+    "/api/v3/users/acceptance/projectsV2/1/views/1/items",
+    undefined,
+  ],
+  [
+    "POST",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views",
+    "/api/v3/orgs/acceptance/projectsV2/1/views",
+    { name: "Board", layout: "board" },
+  ],
+  [
+    "POST",
+    "/api/v3/users/:user_id/projectsV2/:project_number/views",
+    "/api/v3/users/1/projectsV2/1/views",
+    { name: "Board", layout: "board" },
   ],
 ];
 
@@ -3357,6 +3405,13 @@ const CASES: readonly Case[] = [
         "person",
       ],
       [
+        "GET",
+        "/:session_id/transcript.jsonl",
+        "/" + SESSION + "/transcript.jsonl",
+        undefined,
+        "person",
+      ],
+      [
         "POST",
         "/:session_id/usage",
         "/" + SESSION + "/usage",
@@ -3581,7 +3636,6 @@ const CASES: readonly Case[] = [
           text: "",
           issue: { number: 7 },
           assuming: [],
-          answered: [],
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);
@@ -3643,6 +3697,61 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "POST",
+    route: "/api/v3/orgs/:org/agents/placeholders",
+    name: "a placeholder for an identity from before githost",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/agents/placeholders"
+            ? {
+                status: 201,
+                body: {
+                  agent: {
+                    accountId: 2 ** 40 + 7,
+                    ownerId: 3,
+                    name: "sweep-account",
+                    login: "octo-org/sweep-account",
+                    revoked: false,
+                  },
+                  created: true,
+                },
+              }
+            : undefined,
+      });
+      const r = await call(
+        w,
+        "POST",
+        "/api/v3/orgs/octo-org/agents/placeholders",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { name: "sweep-account" },
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/v3/user/sessions/:session_id/web-session",
+    name: "a session's browser sign-in link (docs/api/runners.md)",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: sessionAccount });
+      const r = await call(
+        w,
+        "POST",
+        "/api/v3/user/sessions/" + SESSION + "/web-session",
+        { auth: "Bearer " + w.accounts.agent.token },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
   // An agent's budget, its adoption, and a message (sessions-ops.ts, principals-ops.ts, messages-ops.ts).
   ...(
     [
@@ -3687,6 +3796,12 @@ const CASES: readonly Case[] = [
         "/api/v3/users/:agent/stop",
         "/api/v3/users/mona/scout/stop",
         undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/remove",
+        "/api/v3/users/mona/scout/remove",
+        { path: "program/.git" },
       ],
       [
         "POST",
@@ -3889,7 +4004,8 @@ describe("each route's subrequest bound", () => {
             ? B.list
             : r.method === "POST" && r.path.endsWith("/items")
               ? B.addItem
-              : r.path.startsWith("/api/v3/user/")
+              : r.path.startsWith("/api/v3/user/") ||
+                  r.path.includes("/users/:user_id/")
                 ? B.userDraft
                 : B.one),
       );
@@ -4005,7 +4121,8 @@ describe("each route's subrequest bound", () => {
       "GET /pulls/comments": 3 + Pulls.BOUNDS.listRepoReviewComments,
       "GET /pulls/comments/:comment_id": 3 + Pulls.BOUNDS.getReviewComment,
       "GET /pulls/:number/merge": 3 + Pulls.BOUNDS.isMerged,
-      "GET /pulls/:number/requested_reviewers": 3 + Pulls.BOUNDS.getPull,
+      "GET /pulls/:number/requested_reviewers":
+        3 + Pulls.BOUNDS.requestedReviewers,
       "POST /pulls/:number/requested_reviewers":
         3 + Pulls.BOUNDS.requestReviewers,
       "DELETE /pulls/:number/requested_reviewers":
@@ -4052,7 +4169,7 @@ describe("each route's subrequest bound", () => {
         ]),
       ),
     ).toEqual({
-      "GET /actions/jobs/:job_id/logs": 3 + 2,
+      "GET /actions/jobs/:job_id/logs": 3 + 4,
       "GET /actions/jobs/:job_id/summary": 3 + 2,
       "GET /actions/jobs/:job_id": 3 + Ci.BOUNDS.getJob,
       "GET /actions/workflows": 3 + Actions.BOUNDS.listWorkflows,
@@ -4167,6 +4284,12 @@ describe("each route's subrequest bound", () => {
       "DELETE /releases/:release_id": 3 + Releases.BOUNDS.deleteRelease,
       "GET /releases/:release_id/assets": 3 + Releases.BOUNDS.listAssets,
       "POST /releases/:release_id/assets": 3 + Releases.BOUNDS.uploadAsset,
+      "POST /releases/:release_id/assets/uploads":
+        3 + Releases.BOUNDS.beginAssetUpload,
+      "PUT /releases/assets/:asset_id/parts/:n":
+        3 + Releases.BOUNDS.uploadAssetPart,
+      "POST /releases/assets/:asset_id/complete":
+        3 + Releases.BOUNDS.completeAssetUpload,
       "GET /releases/assets/:asset_id": 3 + Releases.BOUNDS.getAsset,
       "PATCH /releases/assets/:asset_id": 3 + Releases.BOUNDS.updateAsset,
       "DELETE /releases/assets/:asset_id": 3 + Releases.BOUNDS.deleteAsset,
@@ -4343,6 +4466,8 @@ describe("each route's subrequest bound", () => {
         3 + Issues.BOUNDS.reprioritizeSubIssue,
       "GET /api/v3/repos/:owner/:repo/issues/:number/parent":
         3 + Issues.BOUNDS.getParent,
+      "POST /api/v3/repos/:owner/:repo/issues/import":
+        3 + Issues.BOUNDS.importIssue,
       "PUT /api/v3/repos/:owner/:repo/issues/:number/lock":
         3 + Issues.BOUNDS.lockIssue,
       "DELETE /api/v3/repos/:owner/:repo/issues/:number/lock":
@@ -4372,7 +4497,7 @@ describe("each route's subrequest bound", () => {
     });
   });
 
-  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7, GraphQL 10; api's limit is the most", () => {
+  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, kept expiry 6, a restored grant 7, a recovery 7, GraphQL 10; a pull request with its body rendered is api's most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
@@ -4540,6 +4665,8 @@ describe("each route's subrequest bound", () => {
         ),
       ),
     });
-    expect(apiMaxSubrequests()).toBe(GRAPHQL_SUBREQUESTS);
+    // GET /pulls/:number with Accept: …html+json: the merge gate's reads and one body's render.
+    expect(apiMaxSubrequests()).toBe(CALLER_CALLS + Pulls.BOUNDS.getPull);
+    expect(apiMaxSubrequests()).toBeGreaterThanOrEqual(GRAPHQL_SUBREQUESTS);
   });
 });

@@ -498,13 +498,13 @@ export async function run(t: Helpers) {
       const pr = await branch(bot1, "main");
       const d = (
         await ask(bot1, {
-          kind: "ask",
+          kind: "merge",
           subject: pr,
           asked_of: lee.name,
-          question: "rename the module?",
+          question: "rename the module first?",
         })
       ).json;
-      eq(d.kind, "ask", "ask");
+      eq(d.kind, "merge", "a merge decision");
       await act(lee, d.id, {
         action: "delegate",
         to: kim.name,

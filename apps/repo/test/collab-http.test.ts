@@ -43,7 +43,7 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_JOBS } from "./fixtures/jobs-fake.ts";
 import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 const OWNER = 11;
@@ -82,6 +82,7 @@ function fakes(
     ports: {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
+      projectFacts: NO_PROJECTS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
       jobs: NO_JOBS,
@@ -173,11 +174,6 @@ function fakes(
         removeStatus: async (homeId, statusId, from) => {
           calls.push(
             `removeStatus ${String(homeId)}/${String(statusId)} r${String(from.repoId)} by ${String(from.by)}`,
-          );
-        },
-        markAnswered: async (homeId, statusId, from) => {
-          calls.push(
-            `markAnswered ${String(homeId)}/${String(statusId)}.${String(from.n)} r${String(from.repoId)} ${from.answer === null ? "none" : `by ${String(from.answer.byId)}`}`,
           );
         },
         audit: () => Promise.resolve(),
@@ -1567,7 +1563,7 @@ describe("decisions over HTTP", () => {
     const subject = (opened.body as Pulls.Stored).issue.number;
     const ask = (askedOf: number) =>
       call(stub, OWNER, "POST", "/decisions", {
-        kind: "ask",
+        kind: "merge",
         subject,
         askedOf,
         question: "Ship it?",
@@ -1701,7 +1697,7 @@ describe("decisions over HTTP", () => {
     const subject = (opened.body as Pulls.Stored).issue.number;
     const ask = (askedOf: number) =>
       call(stub, OWNER, "POST", "/decisions", {
-        kind: "ask",
+        kind: "merge",
         subject,
         askedOf,
         question: "Ship it?",
@@ -1841,13 +1837,13 @@ describe("decisions over HTTP", () => {
     expect(anon.status).toBe(200);
     expect(anon.body).toMatchObject({ state: "approved", viewer: null });
     const asked = await call(stub, OWNER, "POST", "/decisions", {
-      kind: "ask",
+      kind: "merge",
       subject: n,
       askedOf: MEMBER,
       question: "Ship before the freeze?",
     });
     expect(asked.status).toBe(201);
-    expect(asked.body).toMatchObject({ kind: "ask", holder: MEMBER });
+    expect(asked.body).toMatchObject({ kind: "merge", holder: MEMBER });
   });
 });
 
@@ -2278,58 +2274,6 @@ describe("what agents said, over HTTP", () => {
     await send(stub, mine, "POST", "/statuses", quiet(4, 7));
     await send(stub, mine, "DELETE", "/statuses/55/1");
     expect(await earlier()).toBeNull();
-  });
-
-  it("marks a guess answered elsewhere without saying where, from the agent's home only", async () => {
-    const { stub } = await repo("public", fakes(new Map([[AGENT, "write"]])));
-    const mine = await agent(AGENT);
-    await send(stub, mine, "POST", "/statuses", said(1, 7));
-    await send(stub, mine, "POST", "/statuses", said(2, 7));
-    const home = {
-      Authorization:
-        "Bearer " +
-        (await testSeal({
-          iss: "repo",
-          key: TEST_KEYS.repoPrivate,
-          sub: { kind: "service", purpose: "status", anonymous: true },
-        })),
-      "Content-Type": "application/json",
-    };
-    const put = async (
-      headers: Record<string, string>,
-      at: number | null,
-      agentId: number = AGENT,
-    ): Promise<number> =>
-      (
-        await send(stub, headers, "PUT", "/statuses/55/1/answered", {
-          agentId,
-          n: 1,
-          at,
-        })
-      ).status;
-    const answered = async (): Promise<unknown> =>
-      Reflect.get(
-        Object((await call(stub, null, "GET", "/statuses/55/2")).body),
-        "answered",
-      );
-    expect(await put(mine, 5)).toBeGreaterThanOrEqual(400);
-    expect(await put(home, 5, OTHER)).toBe(204);
-    expect(await answered()).toEqual([]);
-    expect(await put(home, 5)).toBe(204);
-    expect(await answered()).toEqual([
-      { n: 1, belief: { status: 1, n: 1 }, at: 5, path: null, byId: null },
-    ]);
-    await send(stub, mine, "POST", "/statuses", {
-      ...said(3, 7),
-      assuming: [],
-    });
-    // Answered before it spoke again: it has moved on.
-    const newest = await call(stub, null, "GET", "/statuses?newest=true");
-    expect(newest.body).toMatchObject({
-      statuses: [{ statusId: 3, earlier: null }],
-    });
-    expect(await put(home, null)).toBe(204);
-    expect(await answered()).toEqual([]);
   });
 
   it("gives the titles of the issues named as they stand now, by number or path, and whether each is open", async () => {
