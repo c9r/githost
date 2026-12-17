@@ -144,7 +144,7 @@ void test("the conversation: the brief without the runner's instructions, delive
   const brief =
     "Begin. You are ada/scout on githost (https://h.example).\nYour goal: acme/atlas#3: Fold.\nNo one watches this terminal.\n\nFrom ines, who started you:\nPlease **fold** it.\n\ngithostd is cloning these for you now:\n- acme/atlas";
   const delivery =
-    'githost delivery 0a1b: a message for you, and 1 subject settled since you last looked.\n- Message from ana (your person):\n  > First line.\n  >\n  > - a list\n- acme/atlas#3 "Fold": you\'re mentioned; ana commented. Read: https://h.example/acme/atlas/issues/3';
+    'githost delivery 0a1b: a message for you, and 1 subject settled since you last looked.\n- Message from ana (your person):\n  > First line.\n  >\n  > - a list\n- acme/atlas#3 "Fold": you\'re mentioned; ana commented. Read: https://h.example/acme/atlas/issues/3\n  > Looks **good**.\n  >\n  > Ship it.';
   const text =
     [
       line({
@@ -207,6 +207,7 @@ void test("the conversation: the brief without the runner's instructions, delive
       kind: "subject",
       text: 'acme/atlas#3 "Fold": you\'re mentioned; ana commented.',
       href: "https://h.example/acme/atlas/issues/3",
+      quote: "Looks **good**.\n\nShip it.",
     },
   ]);
 });
