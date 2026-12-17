@@ -344,3 +344,6 @@ try {
   log(`FAILED: ${(e as Error).stack ?? String(e)} (work kept in ${work})`);
   process.exitCode = 1;
 }
+// Done either way: a handle the run's servers leave open would otherwise keep this waiting forever,
+// and a gate waiting on it with it.
+process.exit();
