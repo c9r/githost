@@ -11,6 +11,7 @@ import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as CiSecretsOps from "../src/ci/ci-secrets-ops.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
 import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
@@ -902,6 +903,13 @@ describe("a job and the agent that set its run going", () => {
       summary: "This job was cancelled before it started, so none of it ran.",
     });
     expect(test?.completedAt).not.toBeNull();
+    // The commit's roll-up still fails, as GitHub's, and says every failing check was canceled.
+    const [state] = await withAccess(w, (a) =>
+      CiSql.commitStates(a.context.sql, [A]),
+    );
+    expect(state).toMatchObject({ state: "failure" });
+    expect(state?.failing).toBeGreaterThan(0);
+    expect(state?.canceled).toBe(state?.failing);
   });
 
   it("is cancelled when the agent is stopped between the run's jobs, and still when it has begun again since", async () => {
