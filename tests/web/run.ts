@@ -9984,19 +9984,20 @@ jobs:
       );
       v = await audit(`${tab}&fund=1`, (await b.get(`${tab}&fund=1`)).html);
       expect(v.length === 0, `${tab}&fund=1: ${v.join("\n    ")}`);
-      // Stop is one press; the agent's page then says it's asking the runner, and what's being saved.
-      // It lands on the agent's page, which says what it did: no flash.
+      // Stop is one press, and ends the session alone: it lands on the agent's page with a flash that
+      // says so, and the agent isn't suspended (no panel).
       const home = tab.slice(0, tab.indexOf("?"));
       const pressed = await b.post(tab, { action: "stop", session: sid });
       expect(
-        pressed.status === 303 && pressed.location === home,
+        pressed.status === 303 &&
+          (pressed.location ?? "").startsWith(`${home}?done=`),
         `stop: ${pressed.status} ${pressed.location}`,
       );
-      r = await b.get(home);
+      r = await b.get(pressed.location ?? home);
       expect(
-        r.html.includes('id="halt-h"') &&
-          r.html.includes("What it hadn") &&
-          r.html.includes("being saved."),
+        r.html.includes("Its session is ending") &&
+          r.html.includes("suspended.") &&
+          !r.html.includes('id="halt-h"'),
         `${home}: the page doesn't say what Stop did`,
       );
       v = await audit(home, r.html);
@@ -10011,17 +10012,48 @@ jobs:
         r.html.includes("Stopped by ada"),
         `${tab}: the session doesn't say who stopped it`,
       );
-      // Stopped, and Start it again lifts it, resuming the conversation.
+      // Its session ended, it can be started again, and suspended: Suspend… asks why first.
       r = await b.get(home);
       expect(
-        r.html.includes("Stopped.") && r.html.includes("Start it again"),
-        `${home}: the stopped agent offers no Start it again`,
+        !r.html.includes('id="halt-h"') && r.html.includes("Suspend…"),
+        `${home}: the agent whose session stopped offers no Suspend…`,
+      );
+      v = await audit(
+        `${home}?confirm=suspend`,
+        (await b.get(`${home}?confirm=suspend`)).html,
+      );
+      expect(v.length === 0, `${home}?confirm=suspend: ${v.join("\n    ")}`);
+      // Suspended, its page says by whom and why, with Lift… beside it; lifted, it's as it was.
+      const suspended = await b.post(home, {
+        action: "suspend",
+        why: "a web check",
+      });
+      expect(
+        suspended.status === 303 && suspended.location === home,
+        `suspend: ${suspended.status} ${suspended.location}`,
+      );
+      r = await b.get(home);
+      expect(
+        r.html.includes('id="halt-h"') &&
+          r.html.includes("Suspended") &&
+          r.html.includes("a web check") &&
+          r.html.includes("Lift…"),
+        `${home}: the suspended agent's page doesn't say so, with Lift…`,
       );
       v = await audit(
         `${home}?confirm=again`,
         (await b.get(`${home}?confirm=again`)).html,
       );
       expect(v.length === 0, `${home}?confirm=again: ${v.join("\n    ")}`);
+      const lifted = await b.post(home, { action: "again", how: "lift" });
+      expect(
+        lifted.status === 303 && (lifted.location ?? "").includes("done="),
+        `lift: ${lifted.status} ${lifted.location}`,
+      );
+      expect(
+        !(await b.get(home)).html.includes('id="halt-h"'),
+        `${home}: still suspended after Lift`,
+      );
 
       const one = `${list}/${id}`;
       for (const path of [one, `${one}?confirm=remove`]) {
