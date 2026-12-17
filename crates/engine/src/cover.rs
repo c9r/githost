@@ -294,7 +294,12 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     let missing = fl.bytes.saturating_sub(on_disk);
     let bytes = fl.bytes.max(on_disk);
     crate::evict::make_room_to(cfg, repo, Some(flight::room_for(bytes) + missing));
-    let start = flight::begin(flight::Plan {
+    // The fill is the flight's prepare (flight.rs begin_after): run once the flight is registered,
+    // so followers find it and hear its keepalives, and before the build's permit is taken, since
+    // a fill takes index permits of its own and holding one through it could deadlock (eng-flight).
+    let mut using = None;
+    let mut filled = std::time::Duration::ZERO;
+    let start = flight::begin_after(flight::Plan {
         repo: repo.to_owned(),
         key: Some(fl.prefix.clone()),
         r2: true,
@@ -305,10 +310,14 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
         // its followers fall back to the engine.
         cap: flight::WAIT_CAP,
         fetch: false,
-    })
-    .map_err(|b| b.to_string())?;
+    }, || {
+        using = Some(ensure_packs(cfg, repo, &r.packs)?);
+        crate::verify_filled(cfg, repo, &r.packs)?;
+        filled = t.elapsed();
+        Ok(())
+    })?;
+    let _using = using;
     let admitted = t.elapsed();
-    let mut filled = admitted;
     match &start {
         Start::Lead(..) => {}
         Start::Follow(_) => {
@@ -320,11 +329,8 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     let mut built = crate::Built::default();
     let mut made: Option<(ObjectId, Vec<u8>, u64)> = None;
     let spec = spec_of(wants.clone(), Vec::new());
+    let db = odb(cfg, repo)?;
     start.fly(&crate::GatewayParts(cfg, Some(&fl.prefix)), fl.size, |w| {
-        let _using = ensure_packs(cfg, repo, &r.packs)?;
-        crate::verify_filled(cfg, repo, &r.packs)?;
-        let db = odb(cfg, repo)?;
-        filled = t.elapsed();
         let mut tee = Tee { inner: w, head: Vec::new(), total: 0 };
         let checksum = write_pack_with(&db, &spec, None, None, None, &mut tee, &mut built)?;
         made = Some((checksum, tee.head, tee.total));
@@ -347,7 +353,7 @@ fn flown(cfg: &Cfg, repo: &str, r: &CoverReq, fl: &CoverFlight) -> Res<serde_jso
     Ok(serde_json::json!({
         "key": fl.prefix, "parted": {"prefix": fl.prefix, "parts": parts, "total": total},
         "objects": objects, "bytes": total,
-        "ms": {"fill": ms(filled - admitted), "wait": ms(admitted), "build": ms(t.elapsed() - filled)},
+        "ms": {"fill": ms(filled), "wait": ms(admitted.saturating_sub(filled)), "build": ms(t.elapsed() - admitted)},
     }))
 }
 
