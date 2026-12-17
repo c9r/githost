@@ -6,6 +6,7 @@ import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
 import { HttpError } from "@githost/lib/http-error";
 import * as ReadsClient from "@githost/repo/reads";
+import { goalOfKey } from "../goal";
 import type { Goal } from "../sessions";
 import type { Services } from "../services/request";
 import type { AgentsOwner } from "./agents";
@@ -51,6 +52,22 @@ export function goalOf(key: string): Extract<Goal, { repo: string }> | null {
   if (n !== null) return { repo: n[1]!, number: Number(n[2]) };
   const p = /^([^/\s#:]+\/[^/\s#:]+):(.+)$/.exec(key);
   return p === null ? null : { repo: p[1]!, path: p[2]! };
+}
+
+/**
+ * A list's goal, as the viewer may see it: an issue's or file's when they read its repository (`reads`,
+ * lower-cased); one in words when they answer for the agent (`mayStart`: its owner, the organization's
+ * owner, or one in its chain, who read its transcript too), never to an organization's other members.
+ */
+export function shownGoal(
+  goal: string | null,
+  reads: ReadonlySet<string>,
+  mayStart: boolean,
+): Goal | null {
+  if (goal === null) return null;
+  if (goal.startsWith('"')) return mayStart ? (goalOfKey(goal) ?? null) : null;
+  const g = goalOf(goal);
+  return g !== null && reads.has(g.repo.toLowerCase()) ? g : null;
 }
 
 /**
@@ -114,10 +131,6 @@ export async function treePage(
   });
   if (page === null) return null;
   const reads = await goalsRead(s, page.agents);
-  const shown = (goal: string | null): Goal | null => {
-    const g = goal === null ? null : goalOf(goal);
-    return g !== null && reads.has(g.repo.toLowerCase()) ? g : null;
-  };
   return {
     roots: nest(page.agents, (a: Agents.InTree, below) => ({
       login: a.key.login,
@@ -126,7 +139,7 @@ export async function treePage(
       session: compactOf(a),
       revoked: a.key.revoked,
       creatorLeft: a.creatorLeft,
-      on: shown(a.goal),
+      on: shownGoal(a.goal, reads, a.mayStart),
       below,
     })),
     count: page.agents.length,
