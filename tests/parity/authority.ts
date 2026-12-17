@@ -1249,7 +1249,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/auth/can.ts:666",
       check: "Writes to refs/archive/* (kept tips) are refused.",
-      system: "apps/repo/src/refs/refs-sql.ts:608",
+      system: "apps/repo/src/refs/refs-sql.ts:588",
       anchor: "r.agentId === null",
       status: "different",
       how: "Kept tips are rows in the Repo's SQL table, not refs, so no push to refs/archive/* can overwrite or forge one.",
@@ -3142,10 +3142,10 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:113",
       check:
         "POST /users/:login/messages: the recipient must share the sender's root (the same person's tree of agents, rootOf :29-39); anyone else is 404.",
-      system: "apps/repo/src/inbox/threads/threads-ops.ts:158",
+      system: "apps/repo/src/inbox/threads/threads-ops.ts:152",
       anchor: "async function requireMessageable(",
       status: "different",
-      how: "The directory says whose each end is (packages/directory/src/read.ts messageEnds): one owner, and the message goes. Where it differs: main had only the person at the top of both chains; here an organization's agents also reach each other and the organization's owners, both ways, and whoever made an agent there reaches it only while the organization's Tenant says they're a member. Two accounts given a role in one repository (an owner's, a team's or a direct grant, never public or base read) also reach each other, whoever owns them, asked of the Tenants at each send (apps/repo/src/tenant/reach/reach-shared-ops.ts), and such a message wakes no one. Anyone else is 404. The Inbox knows an agent's chain from the credential the agent calls it with, so a maker who isn't an owner is refused until the agent has first listened.",
+      how: "Where it differs: main had only the person at the top of both chains; here anyone may message anyone (githost#105), a person or an agent, whoever owns it and whether or not they share a repository, or their own login, as a handover to their next session, and the message wakes the recipient. The directory says only whether the recipient can hear (packages/directory/src/read.ts messageEnds): an organization or a revoked agent is 404.",
       owner: "plat-git",
     },
     {
@@ -3154,7 +3154,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:111",
       check:
         "POST /users/:login/messages: a revoked recipient, or one that is not a person or agent, is refused 404.",
-      system: "packages/directory/src/read.ts:618",
+      system: "packages/directory/src/read.ts:599",
       anchor: "(a.revoked = 0 OR a.retired_at IS NOT NULL)",
       status: "same",
       how: "",
@@ -3177,7 +3177,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/events/messages.ts:105",
       check: "POST /users/:login/messages: a message to oneself is refused.",
-      system: "apps/repo/src/inbox/threads/threads-ops.ts:263",
+      system: "apps/repo/src/inbox/threads/threads-ops.ts:252",
       anchor: "if (sender.id === context.entity.accountId)",
       status: "same",
       how: "",
@@ -3394,7 +3394,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:704",
       check:
         "hideRemoved on direct-collaborator removal (DELETE /repos/:o/:r/collaborators/:u): the owner's Tenant revokes the grant and the person's home hides that repo's fed copies (views, feed, reviews) in the request.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1442",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1434",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "same",

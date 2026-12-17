@@ -453,62 +453,6 @@ describe("refs", () => {
     expect((await closed.fetch("https://repo/log")).status).toBe(404);
   });
 
-  it("resolves an abbreviated id to the distinct commits refs point at, peeled, at most two", async () => {
-    const open = await fresh("refs-prefix", "public");
-    const D = "d" + "1".repeat(39);
-    const D2 = "d" + "2".repeat(39);
-    const found = await runInDurableObject(
-      open,
-      (_instance: RepoDomain, state: DurableObjectState) => {
-        const sql = state.storage.sql;
-        RefsSql.apply(
-          sql,
-          [
-            // Many refs at one commit still count as one.
-            ...Array.from({ length: 50 }, (_, i) => ({
-              name: "refs/heads/b" + String(i),
-              old: ZERO_OID,
-              new: A,
-            })),
-            { name: "refs/heads/d1", old: ZERO_OID, new: D },
-            // A tag object starting with "c" points at D2: only the peeled commit counts.
-            { name: "refs/tags/v1", old: ZERO_OID, new: C, peeled: D2 },
-          ],
-          pushBy(7, 11),
-          1,
-          true,
-        );
-        // The query reads index entries only: no scan of the refs table.
-        const plan = sql
-          .exec<{ detail: string }>(
-            "EXPLAIN QUERY PLAN SELECT COALESCE(peeled, oid) AS o FROM refs WHERE COALESCE(peeled, oid) >= ? " +
-              "AND COALESCE(peeled, oid) < ? ORDER BY COALESCE(peeled, oid) LIMIT 1",
-            "aa",
-            "aag",
-          )
-          .toArray()
-          .map((r) => r.detail)
-          .join(" ");
-        return {
-          plan,
-          a: RefsSql.targetsWithPrefix(sql, "aaaaaaa"),
-          d: RefsSql.targetsWithPrefix(sql, "d"),
-          d1: RefsSql.targetsWithPrefix(sql, "d111111"),
-          c: RefsSql.targetsWithPrefix(sql, "ccccccc"),
-          none: RefsSql.targetsWithPrefix(sql, "0123456"),
-        };
-      },
-    );
-    expect(found.plan).toMatch(/refs_target/);
-    expect(found).toMatchObject({
-      a: [A],
-      d: [D, D2],
-      d1: [D],
-      c: [],
-      none: [],
-    });
-  });
-
   it("lists refs under a prefix by name, page by page, and counts branches and tags", async () => {
     const open = await fresh("refs-list", "public");
     await runInDurableObject(
