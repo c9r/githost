@@ -189,6 +189,8 @@ export interface Message {
   yourPerson: boolean;
   /** An agent someone else owns. */
   otherOwner: boolean;
+  /** The program a person sent it through, their token's name (githost#112); "" for their own. */
+  via: string;
   text: string;
 }
 
@@ -265,6 +267,7 @@ function parseMessage(x: Obj): Message | undefined {
     kind: str(x.from, "kind") ?? "",
     yourPerson: x.from.your_person === true,
     otherOwner: x.from.other_owner === true,
+    via: str(x.from, "via") ?? "",
     text,
   };
 }
@@ -373,13 +376,20 @@ const MAX_MESSAGE = 16_384;
  * aren't.
  */
 export function renderMessage(m: Message, meantFor = ""): string {
-  const from = flat(m.from, 60);
+  const via = flat(m.via, 100);
   const kind = flat(m.kind, 20);
+  // A program a person sent it through comes first: who typed it is what the reader acts on.
+  const program = kind === "user" && via !== "";
+  const from = program ? `${via}, for ${flat(m.from, 60)}` : flat(m.from, 60);
   const who =
     kind === "user"
-      ? m.yourPerson
-        ? "your person"
-        : "a person, not yours"
+      ? program
+        ? m.yourPerson
+          ? "a program, for your person"
+          : "a program, for a person not yours"
+        : m.yourPerson
+          ? "your person"
+          : "a person, not yours"
       : kind === "agent"
         ? m.otherOwner
           ? "an agent of another owner"

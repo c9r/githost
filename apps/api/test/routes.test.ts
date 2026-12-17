@@ -3640,6 +3640,7 @@ const CASES: readonly Case[] = [
               type: "User",
               avatar_url: ORIGIN + "/avatars/acceptance",
             },
+            via: "agent-programs",
             to: {
               login: "mona/scout",
               type: "Bot",

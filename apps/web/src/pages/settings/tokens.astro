@@ -257,7 +257,7 @@ const endAfter = (days: number) => now + days * 86_400_000;
               <div class="field">
                 <label for="token-name">Name</label>
                 <input id="token-name" name="name" type="text" required maxlength="100" autocomplete="off" value={typed.name} placeholder="ci-deploy, laptop, review-bot" aria-describedby="token-name-hint" />
-                <span class="hint" id="token-name-hint">What it's for, so you know what breaks if you revoke it.</span>
+                <span class="hint" id="token-name-hint">The program it's for. What it does is shown as that program's, for you ("ci-deploy, for you"), and you know what breaks if you revoke it.</span>
               </div>
               <div class="field">
                 <label for="token-expires">Expiration</label>

@@ -752,8 +752,8 @@ describe("a fine-grained token", () => {
       expect(await mint({ paths: [path] })).toBe(422);
     expect(await mint({ paths: [] })).toBe(422);
     expect(await mint({ paths: Array(65).fill("docs/") })).toBe(422);
-    expect(await mint({ name: "n".repeat(200) })).toBe(201);
-    expect(await mint({ name: "n".repeat(201) })).toBe(422);
+    expect(await mint({ name: "n".repeat(100) })).toBe(201);
+    expect(await mint({ name: "n".repeat(101) })).toBe(422);
     // When it ends: a time within a year, the default or never, and nothing else.
     const year = 366 * 24 * 3600 * 1000;
     expect(
@@ -1064,6 +1064,74 @@ describe("a web session in use", () => {
     const end = await endOf(tokenId, Date.now() + Credential.SLIDE_MS);
     expect((await verify(body.session, ["auth"])).status).toBe(200);
     expect(await endOf(tokenId)).toBe(end);
+  });
+});
+
+describe("a token's name, on what's done with it (githost#112)", () => {
+  /** POST /tokens at the person's Account, signed in, named `name`. */
+  async function make(name: unknown): Promise<Response> {
+    return await stubOf("person").fetch("https://auth/tokens", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("person", "session")),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name,
+        full: false,
+        permissions: { issues: "write" },
+        repositories: "all",
+        refs: null,
+        paths: null,
+        agentsOrg: null,
+        expires: { kind: "default" },
+      }),
+    });
+  }
+
+  const credentialOf = async (text: string): Promise<unknown> => {
+    const verified = await verify(text, ["repo", "auth"]);
+    expect(verified.status).toBe(200);
+    const opened = await openAt(await sealOf(verified), "repo");
+    return Reflect.get(opened?.claims ?? {}, "credential");
+  };
+
+  it("rides in a person's seal as `via`, and in a session the token opened; never in one they signed in to", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const made = await make("  agent-programs ");
+    expect(made.status).toBe(201);
+    const { token, view } = await made.json<Credential.TokenCreated>();
+    expect(view).toMatchObject({ name: "agent-programs", ownHands: false });
+    expect(await credentialOf(token)).toMatchObject({
+      kind: "token",
+      via: "agent-programs",
+    });
+    // A web session a full token opened (a fine-grained one opens none) is still that token's.
+    const full = await rawToken("person", "personal", "person");
+    const opened = await stubOf("person").fetch("https://auth/sessions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + full },
+    });
+    expect(opened.status).toBe(201);
+    const { session } = await opened.json<Credential.SessionOpened>();
+    expect(await credentialOf(session)).toMatchObject({
+      kind: "token",
+      via: "laptop",
+    });
+    const signedIn = await rawToken("person", "session", "person");
+    expect(await credentialOf(signedIn)).toEqual({ kind: "signed-in" });
+  });
+
+  it("is required, and at most 100 characters", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    for (const name of ["", "   ", "x".repeat(101), null]) {
+      const refused = await make(name);
+      expect(refused.status).toBe(422);
+      await refused.body?.cancel();
+    }
+    const longest = await make("x".repeat(100));
+    expect(longest.status).toBe(201);
+    await longest.body?.cancel();
   });
 });
 

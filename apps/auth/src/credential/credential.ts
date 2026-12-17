@@ -123,6 +123,11 @@ interface TokenDef extends TokenRef, TokenLimits {
   readonly madeBy: number | null;
   /** What its maker presented: null with no maker, or for a token from before it was kept. */
   readonly madeWith: MadeWith | null;
+  /**
+   * Its person's own hands (gh's device flow): what they do with it is shown as theirs alone. Any
+   * other personal token's acts are shown as its name's, for its person (githost#112).
+   */
+  readonly ownHands: boolean;
 }
 
 interface TokenVal extends TokenDef {
@@ -151,6 +156,7 @@ type TokenRow = {
   readonly agentsOrg: number | null;
   readonly madeBy: number | null;
   readonly madeWith: string | null;
+  readonly ownHands: number;
 };
 
 /** A stored row that doesn't decode: the row is damaged, never the caller's error. */
@@ -217,6 +223,7 @@ function fromTokenRow(row: TokenRow): TokenVal {
   return {
     ...row,
     full: row.full !== 0,
+    ownHands: row.ownHands !== 0,
     permissions: decodePermissions(row.permissions),
     repositories: decodeRepositories(row.repositories),
     refs: decodeStrings("refs", row.refs),

@@ -231,6 +231,8 @@ const MAX_TOKEN_REF_BYTES = MAX_NORMALIZED_PATTERN;
 const MAX_TOKEN_PATH_BYTES = MAX_PATH;
 /** A seal's free-form names (a token's id, an agent's session, the signing request's rid), at most. */
 const MAX_CLAIMS_NAME = 128;
+/** A personal token's name, at most, in characters: within MAX_CLAIMS_NAME, since its seal carries it as `via`. */
+const MAX_TOKEN_NAME = 100;
 /**
  * A pack grant's storage key and write prefix, at most, in UTF-8 bytes: R2's own cap on a key. A
  * grant rides in a JSON body, never a header, so MAX_SEAL_BYTES doesn't count it.
@@ -342,8 +344,9 @@ const MAX_PRINCIPAL_JSON =
   MAX_CLAIMS_CHAIN * JSON_ID +
   // login: the longest of any kind.
   jsonStrings(1, MAX_LOGIN) +
-  // token.id, credential (a token's id or an app's name) and session.
-  jsonStrings(3, MAX_CLAIMS_NAME) +
+  // token.id, credential (a token's id or an app's name), the token's via and session.
+  jsonStrings(4, MAX_CLAIMS_NAME) +
+  '"via":'.length +
   // id, owner, token.expiresAt, token.agentsOrg and credential.expiresAt.
   5 * JSON_ID +
   // grantVersion: an agent's, at its longest (a person's or connector's null is shorter).
@@ -416,6 +419,20 @@ interface ClaimsToken {
 }
 
 /**
+ * The program a person's act was made through (githost#112): the name of the personal token they
+ * gave it, when that token's acts are shown as a program's. Undefined for a person's own act (signed
+ * in, their own Claude login through a connector, gh's device flow) and for any agent's, which is
+ * its own account already.
+ */
+function viaOf(
+  principal: Pick<ClaimsPrincipal, "kind" | "credential">,
+): string | undefined {
+  return principal.kind === "user" && principal.credential.kind === "token"
+    ? principal.credential.via
+    : undefined;
+}
+
+/**
  * What a fine-grained token may do, as GitHub names it: each permission it holds, in
  * TOKEN_PERMISSIONS' order; metadata read always, since any token sees a repository it reaches;
  * agents write for one that manages an organization's agents; and each instance permission it
@@ -459,6 +476,12 @@ type ClaimsCredential =
        * credential a person chose to make, which an agent can't. Absent otherwise. Repo's keys take it.
        */
       readonly madeSignedIn?: true;
+      /**
+       * The token's name, for a token whose acts are shown as a program's: "agent-programs, for c9r"
+       * (githost#112). Absent for one that's its person's own hands (gh's device flow), and for one
+       * whose row is gone. Only a person's is shown (viaOf).
+       */
+      readonly via?: string;
     }
   /** An agent's session token, its runner's (`session` names the session). */
   | { readonly kind: "session" }
@@ -1066,15 +1089,23 @@ function parseCredential(value: unknown): ClaimsCredential | undefined {
         ? { kind: "connector", app: value.app }
         : undefined;
     case "token":
-      return hasOnly(value, ["kind", "id", "expiresAt", "madeSignedIn"]) &&
+      return hasOnly(value, [
+        "kind",
+        "id",
+        "expiresAt",
+        "madeSignedIn",
+        "via",
+      ]) &&
         isName(value.id) &&
         (value.expiresAt === null || isId(value.expiresAt)) &&
-        (value.madeSignedIn === undefined || value.madeSignedIn === true)
+        (value.madeSignedIn === undefined || value.madeSignedIn === true) &&
+        (value.via === undefined || isName(value.via))
         ? {
             kind: "token",
             id: value.id,
             expiresAt: value.expiresAt,
             ...(value.madeSignedIn === true ? { madeSignedIn: true } : {}),
+            ...(typeof value.via === "string" ? { via: value.via } : {}),
           }
         : undefined;
     default:
@@ -1971,6 +2002,7 @@ export {
   MAX_CLAIMS_CHAIN,
   MAX_CLAIMS_KID,
   MAX_CLAIMS_NAME,
+  MAX_TOKEN_NAME,
   MAX_CLAIMS_PURPOSE,
   MAX_CLAIMS_QUEUES,
   MAX_GRANT_PATHS,
@@ -2003,6 +2035,7 @@ export {
   INSTANCE_PERMISSIONS,
   TOKEN_PERMISSIONS,
   permissionsOfToken,
+  viaOf,
   TOKEN_SCOPES,
   canonicalJson,
   capPerms,

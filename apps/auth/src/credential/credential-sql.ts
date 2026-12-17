@@ -12,6 +12,7 @@ import migration0006 from "../../migrations/credential/0006-ending.sql";
 import migration0007 from "../../migrations/credential/0007-made-with.sql";
 import migration0008 from "../../migrations/credential/0008-audit.sql";
 import migration0009 from "../../migrations/credential/0009-browser.sql";
+import migration0010 from "../../migrations/credential/0010-own-hands.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Caps from "../caps/caps.ts";
 import * as Credential from "./credential.ts";
@@ -43,11 +44,17 @@ const credentialMigrations: readonly Migration[] = [
   // After the audit log's own tables (the Domain's list has them first).
   { aspect: "credential", version: 8, name: "audit", sql: migration0008 },
   { aspect: "credential", version: 9, name: "browser", sql: migration0009 },
+  {
+    aspect: "credential",
+    version: 10,
+    name: "own-hands",
+    sql: migration0010,
+  },
 ];
 
 const TOKEN_COLUMNS =
   "accountId, tokenId, kind, name, hash, full, permissions, repositories, refs, paths, " +
-  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy, agentsOrg, madeBy, madeWith";
+  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy, agentsOrg, madeBy, madeWith, ownHands";
 
 /** When a token ended: the earlier of its revocation and its expiry (TokenEnded's expression). */
 const ENDED =
@@ -102,7 +109,7 @@ function insertToken(
     .exec<Credential.Row>(
       "INSERT INTO Token (" +
         TOKEN_COLUMNS +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         TOKEN_COLUMNS,
       params.accountId,
       params.tokenId,
@@ -122,6 +129,7 @@ function insertToken(
       params.agentsOrg,
       params.madeBy,
       params.madeWith,
+      params.ownHands ? 1 : 0,
     )
     .one();
   return Credential.fromRow(row);

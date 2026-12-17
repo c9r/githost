@@ -452,6 +452,8 @@ export type StreamEntry =
       readonly id: string;
       readonly at: number;
       readonly from: string;
+      /** The program the person sent it through, their token's name (githost#112); null for their own. */
+      readonly via: string | null;
       readonly text: string;
       readonly heard: {
         readonly at: number;
@@ -1143,6 +1145,7 @@ export async function agentProfile(
                         id: e.id,
                         at: e.at,
                         from: loginOf(e.fromId),
+                        via: e.via,
                         text: e.text,
                         heard: e.heard,
                       }

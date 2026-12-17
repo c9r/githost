@@ -263,7 +263,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                     {more !== "" && <p class="nt-preview">{more}</p>}
                     <p class="meta">
                       <span>Message</span>
-                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /></span>}
+                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} via={t.actor.via} /></span>}
                       <span class="nt-dot"><Time at={updatedAt(t)} /></span>
                     </p>
                   </div>
@@ -353,7 +353,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                       <p class="meta">
                         <span>{kindOf(t) ?? "Notification"}{numberOf(t) !== null ? ` #${numberOf(t)}` : ""}</span>
                         <span class="nt-dot">{t.summary ?? REASON[t.reason] ?? t.reason}</span>
-                        {t.actor && <span class="nt-dot by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor, full)} /></span>}
+                        {t.actor && <span class="nt-dot by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor, full)} via={t.actor.via} /></span>}
                         <span class="nt-dot"><Time at={updatedAt(t)} /></span>
                       </p>
                     </div>

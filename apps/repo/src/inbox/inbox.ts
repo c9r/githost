@@ -45,6 +45,11 @@ interface ActorRef {
    * they may ask whether it was read. Absent for anyone else's line.
    */
   readonly above?: readonly number[];
+  /**
+   * The program a person's message was sent through: their token's name, "agent-programs, for c9r"
+   * (githost#112), as it was then. Absent for anything a person did themselves, and for an agent's.
+   */
+  readonly via?: string;
 }
 
 type SubjectType =
@@ -695,11 +700,14 @@ interface MessageState {
   readonly readAt?: number | null;
 }
 
-/** Who sends a message, as their credential says. */
+/**
+ * Who sends a message, as their credential says, and the program a person sent it through (lib's
+ * viaOf), if any.
+ */
 type Sender = Pick<
   ClaimsPrincipal,
   "kind" | "id" | "login" | "owner" | "chain" | "session"
->;
+> & { readonly via?: string | undefined };
 
 /** `POST /forwarded/deliveries`: what was addressed to a retired agent, for who stands in for it. */
 interface ForwardedDeliveries {

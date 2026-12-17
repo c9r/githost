@@ -60,6 +60,7 @@ const fullToken: Credential.View = {
   createdAt: 0,
   madeBy: ACCOUNTS.person,
   madeWith: "signed-in",
+  ownHands: false,
 };
 
 const CREDENTIAL_FIXTURES = {

@@ -13,6 +13,7 @@ import {
   ISSUER_NAMES,
   MAX_GRANT_REPOS,
   MAX_SEAL_AUD,
+  MAX_TOKEN_NAME,
   TOKEN_SCOPES,
   type Credential as ClaimsCredential,
   type IssuerName,
@@ -122,8 +123,21 @@ const madeSignedIn = (
     : {};
 
 /**
+ * The name a person's acts through `token` are shown with, "agent-programs, for c9r" (githost#112):
+ * none for gh's device flow (their own hands), nor for an agent's, which acts as itself.
+ */
+const viaOf = (
+  context: Account.Context,
+  token: Credential.Val,
+): { via: string } | Record<string, never> =>
+  context.entity.type === "User" && !token.ownHands && token.name !== ""
+    ? { via: token.name }
+    : {};
+
+/**
  * What a stored token's seal says was presented: a session a token opened counts as that token, and
- * ends no later than it (openSession), so its own end stands for a token whose row is gone.
+ * ends no later than it (openSession), so its own end stands for a token whose row is gone. Its name
+ * rides as `via` for a person's (viaOf).
  */
 function credentialOf(
   context: Account.Context,
@@ -135,6 +149,7 @@ function credentialOf(
       id: token.tokenId,
       expiresAt: token.expiresAt,
       ...madeSignedIn(token),
+      ...viaOf(context, token),
     };
   if (token.openedBy === null) return { kind: "signed-in" };
   const opener = CredentialSql.select(context.sql, {
@@ -146,6 +161,7 @@ function credentialOf(
     id: token.openedBy,
     expiresAt: opener === undefined ? token.expiresAt : opener.expiresAt,
     ...(opener === undefined ? {} : madeSignedIn(opener)),
+    ...(opener === undefined ? {} : viaOf(context, opener)),
   };
 }
 
@@ -910,8 +926,23 @@ async function sealRunner(
   );
 }
 
-/** A token's name, at most (main's tokens.ts). */
-const MAX_TOKEN_NAME = 200;
+/**
+ * A token's name: required, since a person's acts through it are shown with it (githost#112), and at
+ * most lib's MAX_TOKEN_NAME, which its seal's `via` is bounded by. 422 otherwise.
+ */
+function requireTokenName(name: unknown): string {
+  if (
+    typeof name !== "string" ||
+    name.trim() === "" ||
+    name.length > MAX_TOKEN_NAME
+  )
+    throw invalid(
+      "name: what the token is for, shown on what's done with it; at most " +
+        String(MAX_TOKEN_NAME) +
+        " characters",
+    );
+  return name.trim();
+}
 
 /**
  * A full token on a seal, whoever's: one that made the next would outlive its own expiry and
@@ -967,8 +998,7 @@ function parseTokenBody(
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
   const { name, full, permissions, repositories, refs, paths, expires } = body;
   const { agentsOrg } = body;
-  if (typeof name !== "string" || name.length > MAX_TOKEN_NAME)
-    throw invalid("name: at most " + MAX_TOKEN_NAME + " characters");
+  const named = requireTokenName(name);
   if (typeof full !== "boolean") throw invalid("full");
   const scopes = Agents.readScopes(
     permissions,
@@ -996,7 +1026,7 @@ function parseTokenBody(
       "agentsOrg: a full-access token manages every organization its person owns",
     );
   return {
-    name,
+    name: named,
     full,
     permissions: scopes,
     repositories,
@@ -1029,10 +1059,10 @@ function parseFullTokenBody(
   now: number,
 ): Credential.FullTokenBody {
   if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
-  const { name, expires } = body;
-  if (typeof name !== "string" || name.length > MAX_TOKEN_NAME)
-    throw invalid("name: at most " + MAX_TOKEN_NAME + " characters");
-  return { name, expires: parseExpiry(expires, now) };
+  return {
+    name: requireTokenName(body.name),
+    expires: parseExpiry(body.expires, now),
+  };
 }
 
 /** A token as its listing shows it: never its hash. */
@@ -1054,6 +1084,7 @@ function viewOf(token: Credential.Val): Credential.View {
     createdAt: token.createdAt,
     madeBy: token.madeBy,
     madeWith: token.madeWith,
+    ownHands: token.ownHands,
   };
 }
 
@@ -1089,6 +1120,8 @@ interface CredentialMint
   readonly expiresAt: number | null;
   readonly kind: Credential.StoredKind;
   readonly openedBy: string | null;
+  /** gh's device flow's: its person's own hands (Credential.Def's ownHands). */
+  readonly ownHands: boolean;
   /** The act this token is part of (a rotation's, which ends the old one too). Undefined: its own. */
   readonly act?: string | undefined;
 }
@@ -1194,6 +1227,7 @@ function store(
         createdAt: now,
         madeBy: params.madeBy,
         madeWith: params.madeWith,
+        ownHands: params.ownHands,
       }),
   );
   if (params.kind === "p") scheduleAfterChange(context);
@@ -1315,6 +1349,8 @@ async function createToken(
   body: Credential.TokenCreateBody,
   now: number,
   by: CredentialGiver,
+  /** gh's device flow: the person's own hands, shown as theirs alone (Credential.Def's ownHands). */
+  ownHands: boolean,
   standing?: () => void,
 ): Promise<Credential.TokenCreated> {
   if (body.agentsOrg !== null && context.entity.type !== "User")
@@ -1338,6 +1374,7 @@ async function createToken(
       actor: by.actor,
       madeBy: by.madeBy,
       madeWith: by.madeWith,
+      ownHands,
       expiresAt: expiryAt(context, body, now, by.end),
     },
     now,
@@ -1410,6 +1447,7 @@ async function createDeviceToken(
       end: null,
       actor: AuditActs.selfActor(context.entity),
     },
+    true,
     () => {
       const still = CredentialSql.selectByHash(context.sql, session.hash);
       if (still === undefined || !Credential.isLive(still, now))
@@ -1459,6 +1497,7 @@ async function createFullToken(
       end: null,
       actor: AuditActs.selfActor(context.entity),
     },
+    false,
     () => {
       // Signed out (here, or everywhere) while this was under way: nothing is made.
       const still = CredentialSql.selectByHash(context.sql, session.hash);
@@ -1527,6 +1566,7 @@ async function openSession(
       actor: AuditActs.selfActor(context.entity),
       madeBy: null,
       madeWith: null,
+      ownHands: false,
     },
     now,
   );
@@ -1659,6 +1699,7 @@ async function rotateToken(
       madeBy: by.madeBy,
       madeWith: by.madeWith,
       name: old.name,
+      ownHands: old.ownHands,
       full: old.full,
       permissions: old.permissions,
       repositories: old.repositories,
@@ -1701,6 +1742,7 @@ const REPLACEMENT_TOKEN = {
   paths: null,
   agentsOrg: null,
   openedBy: null,
+  ownHands: false,
 } as const satisfies Omit<
   CredentialMint,
   "madeBy" | "madeWith" | "expiresAt" | "actor"

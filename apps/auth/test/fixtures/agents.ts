@@ -49,6 +49,7 @@ const create = {
         createdAt: 0,
         madeBy: ACCOUNTS.person,
         madeWith: "signed-in",
+        ownHands: false,
       },
     },
   },
