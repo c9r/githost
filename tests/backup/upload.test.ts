@@ -20,9 +20,12 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "node:test";
+import { Readable } from "node:stream";
 import {
   download,
+  PART_BYTES,
   s3Target,
+  targetFromEnv,
   upload,
   weekOf,
   type IndexEntry,
@@ -353,5 +356,106 @@ void test("a backup's version is its 12-hex tag, given or as backup.json recorde
   } finally {
     await b.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test("through BackupEgress's binding: the Container's upload and download, a large pack in parts, no credential", async () => {
+  const { backupEgress, PART_BYTES: EGRESS_PART } =
+    await import("../../apps/engine/src/backup-egress.ts");
+  const { memoryBucket } =
+    await import("../../apps/engine/test/backup-bucket.ts");
+  // The script cuts parts at exactly what the egress takes.
+  assert.equal(PART_BYTES, EGRESS_PART);
+  const store = memoryBucket();
+  let heard = 0;
+  // githost.internal as the Container sees it: each request handed to the egress as the Worker gets it.
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const hasBody = req.method !== "GET" && req.method !== "HEAD";
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(req.headers))
+      if (typeof v === "string") headers.set(k, v);
+    const init: RequestInit & { duplex?: "half" } = {
+      method: req.method ?? "GET",
+      headers,
+    };
+    if (hasBody) {
+      init.body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
+      init.duplex = "half";
+    }
+    void backupEgress(
+      new Request(`http://githost.internal${req.url ?? ""}`, init),
+      {
+        run: true,
+        gateway: "https://githost.example",
+        host: "githost.example",
+        mint: () => Promise.reject(new Error("the bucket needs no seal")),
+        bucket: store,
+        heard: () => {
+          heard++;
+          return Promise.resolve();
+        },
+        send: () => Promise.reject(new Error("the bucket never calls githost")),
+      },
+    ).then(async (answer) => {
+      res.writeHead(answer.status, Object.fromEntries(answer.headers));
+      res.end(Buffer.from(await answer.arrayBuffer()));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  const root = mkdtempSync(join(tmpdir(), "backup-binding-"));
+  try {
+    const at = "2026-12-16T23:00:00.000Z";
+    const dir = backupFolder(root, at, {
+      "o/a": "pack-a.pack",
+      "o/b": "pack-b.pack",
+    });
+    // One pack past a part: two whole parts and a short last one.
+    const big = join(dir, "o", "b", "objects", "packs", "pack-b.pack");
+    const bytes = Buffer.alloc(2 * PART_BYTES + 7, 1);
+    bytes[PART_BYTES] = 2;
+    writeFileSync(big, bytes);
+    const target = targetFromEnv((n) =>
+      n === "BACKUP_BUCKET_URL" ? `http://127.0.0.1:${port}/bucket` : undefined,
+    );
+    assert.ok(!Array.isArray(target));
+    const up = await upload(dir, "githost.example", SHA, target, whole);
+    assert.equal(up.packsSent, 2);
+    const key = `githost.example/packs/${weekOf(at)}/o/b/pack-b.pack`;
+    assert.deepEqual(
+      store.seen.filter((s) => s.endsWith(key) || s.includes(`${key} `)),
+      [
+        `head ${key}`,
+        `begin ${key}`,
+        `part ${key} 1`,
+        `part ${key} 2`,
+        `part ${key} 3`,
+        `complete ${key}`,
+      ],
+    );
+    assert.equal(store.objects.get(key)?.equals(bytes), true);
+    // index.json last, and every write kept the Container's run alive.
+    assert.equal(store.seen.at(-1), "put githost.example/index.json");
+    assert.ok(heard >= 6);
+    const back = join(root, "back");
+    const down = await download("githost.example", back, target, whole);
+    assert.equal(down.entry.sha, SHA);
+    assert.ok(
+      readFileSync(
+        join(back, "o", "b", "objects", "packs", "pack-b.pack"),
+      ).equals(bytes),
+    );
+    // An S3 bucket's settings beside it change nothing: the binding is the scheduled backup's way.
+    assert.ok(
+      !Array.isArray(
+        targetFromEnv((n) =>
+          n === "BACKUP_BUCKET_URL" ? "http://x/bucket" : "set",
+        ),
+      ),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
   }
 });

@@ -8,9 +8,14 @@
 // repositories it owns go to its owner, a Tenant page at a time (design/account.md, Q3).
 //
 // A reassign (POST /tree/children/:id/reassign) hands one of this account's agents to another of
-// them, and a stop (SessionOps.stopAgent) passes a stopped agent's children up to its creator, a page
-// at a time: each is a move of the child's creator, as a retirement's, written first as a TreeMove
-// with what the child takes along, then carried out from the same saga (movePage).
+// them: a move of the child's creator, as a retirement's, written first as a TreeMove, then carried
+// out from the same saga (movePage). A suspension moves no one (githost#71). A "passed" move, which a
+// stop wrote before then, is still carried out the same way, so one written before that deploy
+// finishes: that kind goes once a deploy without it has outlived the queue's retries.
+//
+// Whose budget a moved agent spends from is its own record, written as it's rechained
+// (budget-money-ops.ts moveTo): money of its own goes with it, and with none it spends from its new
+// maker's budget.
 //
 // A revoke ends the account's credentials at once (AccountOps.endAccount) and, for an agent, its
 // grant version goes up and reaches its home Tenant (1) before the answer. What it owes the rest is
@@ -76,7 +81,7 @@ const WORK_PAGE = 7;
 const WORK_GIVE_UP_AFTER = 12;
 /**
  * What one tree/step may call: the listing and a retired agent's Inbox (2) and one page of work, whichever runs: a revoke's
- * children (CASCADE_PAGE), pending moves (4 × MOVE_PAGE; a stop's page of them is written locally first), a retirement's
+ * children (CASCADE_PAGE), pending moves (4 × MOVE_PAGE), a retirement's
  * return and children (1 + 3 × MOVE_PAGE), its repositories (1 + HAND_PAGE) or its work (1 + WORK_PAGE), or children
  * told a new chain or a narrower grant (RECHAIN_PAGE).
  */
@@ -901,24 +906,13 @@ function recordChild(
 }
 
 /**
- * A child here follows what this account already did: retired, it moves on up; revoked, it's revoked;
- * stopped, it passes up too.
+ * A child here follows what this account already did: retired, it moves on up; revoked, it's revoked.
  */
 function followChild(
   context: Account.Context,
   childId: number,
   now: number,
 ): void {
-  const { entity } = context;
-  if (
-    entity.type === "Bot" &&
-    entity.retiredAt === null &&
-    entity.revokedAt === null &&
-    StopOps.markOf(context) !== undefined
-  ) {
-    TreeSql.rewindPass(context.sql, childId);
-    queueStep(context, now);
-  }
   if (context.entity.retiredAt !== null) {
     TreeSql.rewindRetire(context.sql, childId);
     queueStep(context, now);
@@ -1343,70 +1337,6 @@ async function movePage(
 }
 
 /**
- * The agent was stopped by `by` (SessionOps.stopAgent, in its transaction and under its act, which the
- * moves are part of): its children pass up to its creator, from its queue (passPage). Nothing for one
- * retired or revoked, whose saga has them, nor for one with no children. Resuming it doesn't bring
- * them back.
- */
-function startPass(context: Account.Context, by: number, now: number): void {
-  const { entity, sql } = context;
-  if (
-    entity.type !== "Bot" ||
-    entity.retiredAt !== null ||
-    entity.revokedAt !== null
-  )
-    return;
-  if (TreeSql.pageChildren(sql, 0, 1).length === 0) return;
-  TreeSql.startPass(sql, by, AuditSql.currentCause(sql));
-  queueStep(context, now);
-}
-
-/**
- * A page of a stopped agent's children (up to MOVE_PAGE) passed up to its creator, in one transaction
- * and with no calls: each one's budget row comes off this agent's (BudgetOps.passOn) and its TreeMove
- * is written, which movePage then carries out. A retired child stays (its own saga ran, and its row
- * here holds what its children have); one moving already keeps that move. A retirement or a revoke
- * meanwhile ends it: its saga has the rest.
- */
-function passPage(context: Account.Context, now: number): void {
-  const { sql } = context;
-  context.storage.transactionSync(() => {
-    const { entity } = context;
-    const self = entity.accountId;
-    const { passAfter, passBy, passCause } = TreeSql.selectState(sql);
-    if (passAfter === null) return;
-    const tree = AgentsSql.selectTree(sql, self);
-    if (
-      tree === undefined ||
-      entity.retiredAt !== null ||
-      entity.revokedAt !== null
-    ) {
-      TreeSql.advancePass(sql, passAfter, true);
-      return;
-    }
-    const children = TreeSql.pageChildren(sql, passAfter, MOVE_PAGE);
-    for (const childId of children) {
-      if (TreeSql.selectMove(sql, childId) !== undefined) continue;
-      const row = BudgetOps.passOn(context, childId, passBy, now);
-      TreeSql.insertMove(sql, {
-        childId,
-        toId: tree.creatorId,
-        chain: tree.chain,
-        allotted: row?.allotted ?? 0,
-        back: row?.back ?? 0,
-        kind: "passed",
-        byId: passBy,
-        at: now,
-        // Its creator's grant covers its own already.
-        grant: null,
-        cause: passCause,
-      });
-    }
-    TreeSql.advancePass(sql, children.at(-1) ?? passAfter, false);
-  });
-}
-
-/**
  * Hand one page of this agent's repositories to its owner (1 + up to HAND_PAGE): its owner's Tenant
  * lists them, and each Repo's transfer is guarded (still this agent's; the retirement's time as the
  * generation), so a repeat is a no-op. The next cursor when every one is done; undefined after a
@@ -1780,7 +1710,7 @@ async function narrowPage(
 /**
  * The tree/step message (must not be lost; never throws): the listing if it's owed (1), then one
  * page of work, its cursor stopping before the first that failed: a revoke's cascade (CASCADE_PAGE)
- * first, else a narrowing, else pending moves (a stop's page of them written first), else a
+ * first, else a narrowing, else pending moves, else a
  * retirement's hand-back (retirePage), else a new chain. What's left queues the next step: at once
  * after progress, with backoff after a failure.
  */
@@ -1814,9 +1744,8 @@ async function step(context: Account.Context): Promise<void> {
   } else if (!failed && state.narrowAfter !== null)
     // Before a retirement's page: its children keep no more than it held when they move up.
     failed = await narrowPage(context, state.narrowAfter, state.narrowGen, rid);
-  else if (!failed && (state.passAfter !== null || TreeSql.hasMoves(sql))) {
+  else if (!failed && TreeSql.hasMoves(sql)) {
     // Before a retirement's page, which waits for them, and so never finds a child that's moving.
-    passPage(context, Date.now());
     failed = await movePage(context, rid);
   } else if (!failed && (state.retirePhase !== null || state.workPending))
     failed = await retirePage(context, rid);
@@ -1837,7 +1766,6 @@ async function step(context: Account.Context): Promise<void> {
       next.workPending ||
       next.rechainAfter !== null ||
       next.narrowAfter !== null ||
-      next.passAfter !== null ||
       TreeSql.hasMoves(sql);
     const attempt = failed ? next.attempt + 1 : 0;
     TreeSql.setQueued(sql, owed, attempt);
@@ -1876,7 +1804,6 @@ export {
   rechainBodyOf,
   pendingMove,
   retireMove,
-  startPass,
   recordChild,
   restore,
   retire,
