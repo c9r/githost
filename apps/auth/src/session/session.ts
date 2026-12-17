@@ -604,6 +604,33 @@ interface TranscriptPage {
   readonly final: boolean;
 }
 
+/**
+ * Where a session's whole transcript stands (GET /transcripts/:session/whole, program#390): ready to
+ * read (its bytes from `from` to `to`; `objectKey` null when it has none), or being assembled, `done`
+ * of `of` bytes so far, or failed.
+ */
+type TranscriptWholeState =
+  | {
+      readonly ready: true;
+      readonly objectKey: string | null;
+      readonly from: number;
+      readonly to: number;
+      readonly final: boolean;
+    }
+  | {
+      readonly ready: false;
+      readonly done: number;
+      readonly of: number;
+      readonly failed: string | null;
+    };
+
+/** A download link's key for a session's whole transcript, open until `until` (program#390). */
+interface TranscriptWholeLink {
+  readonly key: string;
+  readonly until: number;
+  readonly state: TranscriptWholeState;
+}
+
 /** A session's address: its agent and its id. */
 interface SessionRef {
   readonly accountId: number;
@@ -1106,6 +1133,8 @@ export type {
   TranscriptCheck,
   TranscriptAppended,
   TranscriptPage,
+  TranscriptWholeLink,
+  TranscriptWholeState,
 };
 
 export type { SessionFailed as Failed, SessionFailedWhy as FailedWhy };

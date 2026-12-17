@@ -82,6 +82,7 @@ async function receiveAccountMessage(
       return await UsageActor.receive(access, message);
     case "transcript/retention":
     case "transcript/merge":
+    case "transcript/whole":
       return await TranscriptActor.receive(access, message);
   }
 }

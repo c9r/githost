@@ -185,6 +185,56 @@ describe("REST v3 agent sessions", () => {
     expect(bad.status).toBe(422);
   });
 
+  it("downloads the whole transcript byte for byte once it's assembled, and says to wait until then (program#390)", async () => {
+    const w = world();
+    const r = await call(w, "GET", `${AGENT}/${SESSION}/transcript.jsonl`, {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toBe('{"type":"user"}\n{"type":"assistant"}\n');
+    expect(r.headers.get("content-disposition")).toBe(
+      `attachment; filename="${SESSION}.jsonl"`,
+    );
+    expect(r.headers.get("x-githost-transcript-complete")).toBe("true");
+    expect(toAccount(w).at(-1)).toEqual([
+      "GET",
+      `/transcripts/${SESSION}/whole`,
+    ]);
+    const waiting = fakeWorld({
+      account: (s) =>
+        s.path === `/transcripts/${SESSION}/whole`
+          ? {
+              status: 202,
+              body: { ready: false, done: 5242880, of: 12582912, failed: null },
+            }
+          : sessionAccount(s),
+    });
+    const later = await call(
+      waiting,
+      "GET",
+      `${AGENT}/${SESSION}/transcript.jsonl`,
+      { auth: "Bearer " + waiting.accounts.person.token },
+    );
+    expect(later.status).toBe(202);
+    expect(later.headers.get("retry-after")).toBe("3");
+    expect(later.body).toMatchObject({ done: 5242880, of: 12582912 });
+  });
+
+  it("downloads it with a link's key and no credential, the key auth's to check (program#390)", async () => {
+    const w = world();
+    const r = await call(
+      w,
+      "GET",
+      `${AGENT}/${SESSION}/transcript.jsonl?key=k-1`,
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toBe('{"type":"user"}\n{"type":"assistant"}\n');
+    expect(toAccount(w).at(-1)).toEqual([
+      "GET",
+      `/transcripts/${SESSION}/whole?key=k-1`,
+    ]);
+  });
+
   it("takes the agent's usage report in main's terms, as auth's", async () => {
     const w = world();
     const r = await call(w, "POST", `/api/v3/user/sessions/${SESSION}/usage`, {

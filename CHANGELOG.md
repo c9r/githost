@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fixed — a failed agent back at work says so sooner:** after a `failed` moment, `resumed` comes at the first turn Claude answers once the session is woken again (its usage report), not when it next sleeps. An agent that worked steadily after its owner's weekly limit reset read as `failed` until then. No action needed.
 - **Fix — a container's disk warning measures the disk it has:** githostd reports its filesystem's size as `disk_total`, and the 15% and 5% marks are taken against it, not against the size's nominal disk, which a container's real disk can exceed. No action needed.
 - **Fix — a board column change outside your path grants is 403 at once:** `POST`, `PATCH` and `DELETE …/record/board/columns` judge the caller's path grants on the columns' file before anything about the record's state, so one who can't write there hears only that. It answered 409 "the record hasn't caught up" first while the index was behind.
 - **Fixed — MCP `agents` `now`:** it was null for every agent an organization's agent with a grant for some of its repositories asked about, which read as no session at all. `now` comes from the owner's new `GET /feed/agents/now`, for the agents whose statuses you read (yourself, your chain, the owners); where it couldn't be read it's left out, and `now_unread` says why. Null still means no session is known. No action needed.

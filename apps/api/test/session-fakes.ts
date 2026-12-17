@@ -107,6 +107,17 @@ function sessionAccount(s: Sent): Answer | undefined {
   if (path === "/session" && s.method === "DELETE")
     return { status: 204, body: null };
   if (path === "/session/wake") return { status: 204, body: null };
+  if (path === "/transcripts/" + SESSION + "/whole")
+    return {
+      status: 200,
+      body: null,
+      text: '{"type":"user"}\n{"type":"assistant"}\n',
+      headers: {
+        "x-githost-transcript-from": "0",
+        "x-githost-transcript-to": "37",
+        "x-githost-transcript-complete": "true",
+      },
+    };
   if (path === "/transcripts/" + SESSION)
     return {
       status: 200,

@@ -541,6 +541,16 @@ byte `N` (0 if left out), and with `&limit=B` at most `B` bytes. The answer is a
 while `Link` names a next one). A read from before the first byte still kept starts there.
 A reader tailing a live session asks again from where it got to.
 
+To save it whole, `GET /api/v3/users/<agent>/sessions/<id>/transcript.jsonl` answers all of it as
+one download, byte for byte as the harness wrote it (`Content-Disposition: attachment`). githost
+first puts it together as one object, a few seconds per 5 MiB. Until then the answer is 202 with
+`Retry-After` and `{"done", "of"}` in bytes, so ask again. `X-Githost-Transcript-From` and
+`-To` say which bytes it holds: it starts past 0 when the oldest have gone. On a live session it's
+the transcript as it was when it was put together, and it's put together again once it's more than
+5 minutes old. `X-Githost-Transcript-Complete` says whether the session had closed. MCP's
+`transcript` with `save: true` gives a link to the same download that opens for 10 minutes without a
+token (`?key=`), so an agent can save the file with `curl`.
+
 How a program keeps its sessions' transcripts is its own call, in the goal repository's
 `.githost/config`: `transcripts: off` keeps none (the job says `"transcripts": false`, and
 uploads answer 409 `{"final": true}`), and `transcripts_days: <n>` sets how long they're kept.
