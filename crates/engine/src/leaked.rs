@@ -88,6 +88,10 @@ pub struct Seen {
 impl Seen {
     /// Look through one object's bytes.
     pub fn look(&mut self, data: &[u8], object: gix::ObjectId) {
+        // Past the bound the write is refused already, and nothing more will be named.
+        if self.more {
+            return;
+        }
         for (account, token) in tokens(data) {
             let h = hash(token);
             if self.by_hash.contains_key(&h) {
@@ -141,11 +145,20 @@ impl Seen {
         db: &D,
         commits: &[gix::ObjectId],
     ) -> Result<Vec<Found>, Box<dyn std::error::Error + Send + Sync>> {
+        let commits_here: std::collections::HashSet<gix::ObjectId> = commits.iter().copied().collect();
+        let traced: std::collections::HashSet<gix::ObjectId> =
+            self.by_hash.values().map(|(_, o)| *o).filter(|o| !commits_here.contains(o)).collect();
+        // One walk for every token's object, bounded (bringing), never one a token.
+        let brought = if traced.is_empty() { std::collections::HashMap::new() } else { bringing(db, commits, &traced)? };
         let mut out = Vec::with_capacity(self.by_hash.len());
         for (h, (account, object)) in &self.by_hash {
-            let (commit, path) = if commits.contains(object) {
+            let (commit, path) = if commits_here.contains(object) {
                 (Some(object.to_string()), None)
             } else {
+                match brought.get(object) {
+                    Some((c, p)) => (Some(c.to_string()), (!p.is_empty()).then(|| p.clone())),
+                    None => (None, None),
+                }
             };
             out.push(Found { account: *account, hash: h.clone(), object: object.to_string(), commit, path });
         }
