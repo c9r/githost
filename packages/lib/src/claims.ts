@@ -462,6 +462,11 @@ type ClaimsCredential =
        * credential a person chose to make, which an agent can't. Absent otherwise. Repo's keys take it.
        */
       readonly madeSignedIn?: true;
+      /**
+       * True when what was presented is a web session the token opened, not the token itself. Such a
+       * session can't open another (auth's person sign-in link). Absent for the token.
+       */
+      readonly opened?: true;
     }
   /** An agent's session token, its runner's (`session` names the session). */
   | { readonly kind: "session" }
@@ -1071,15 +1076,23 @@ function parseCredential(value: unknown): ClaimsCredential | undefined {
         ? { kind: "connector", app: value.app }
         : undefined;
     case "token":
-      return hasOnly(value, ["kind", "id", "expiresAt", "madeSignedIn"]) &&
+      return hasOnly(value, [
+        "kind",
+        "id",
+        "expiresAt",
+        "madeSignedIn",
+        "opened",
+      ]) &&
         isName(value.id) &&
         (value.expiresAt === null || isId(value.expiresAt)) &&
-        (value.madeSignedIn === undefined || value.madeSignedIn === true)
+        (value.madeSignedIn === undefined || value.madeSignedIn === true) &&
+        (value.opened === undefined || value.opened === true)
         ? {
             kind: "token",
             id: value.id,
             expiresAt: value.expiresAt,
             ...(value.madeSignedIn === true ? { madeSignedIn: true } : {}),
+            ...(value.opened === true ? { opened: true } : {}),
           }
         : undefined;
     default:

@@ -29,6 +29,15 @@ export type DeployEnd =
   /** Stopped partway, with nothing rolled back: the Workers stand on two versions. */
   | { readonly state: "error"; readonly why: string };
 
+/** What's deployed: the commit, and how it was asked for. */
+export interface Deploying {
+  readonly commit: string;
+  /** --ref as it was named: a branch, or a commit. */
+  readonly ref?: string | undefined;
+  /** --only's Worker. */
+  readonly only?: string | undefined;
+}
+
 /** What starting the record did: the deployment's id when it was made, and the line to say. */
 export interface Started {
   readonly id: number | undefined;
@@ -114,27 +123,64 @@ const idOf = (text: string): number | undefined => {
 
 const environmentUrl = (t: DeploymentTarget): string => `https://${t.host}`;
 
+/** A commit id, whole or abbreviated, rather than a branch's name. */
+const looksLikeSha = (ref: string): boolean => /^[0-9a-f]{7,40}$/i.test(ref);
+
 /**
- * At a deploy's start: a deployment of `commit` to the host's environment, and its `in_progress`.
- * `ref` is the commit itself, which needn't be on any branch's tip: the repository must have it.
+ * The deployment's ref: --ref's branch when that branch, in the repository, is at the commit being
+ * deployed, so an admin sees which branch went up; otherwise the commit itself (a deploy of this
+ * checkout, of a commit, or of a branch that moved on or lives elsewhere), and --ref's name stays in
+ * the payload. One read, only for a branch.
+ */
+async function refFor(t: DeploymentTarget, d: Deploying): Promise<string> {
+  const branch = d.ref;
+  if (branch === undefined || branch === "" || looksLikeSha(branch))
+    return d.commit;
+  const got = await call(t, "GET", `/branches/${encodeURIComponent(branch)}`);
+  if (got.status !== 200) return d.commit;
+  try {
+    const v: unknown = JSON.parse(got.text);
+    const commit =
+      typeof v === "object" && v !== null && "commit" in v
+        ? v.commit
+        : undefined;
+    const sha =
+      typeof commit === "object" && commit !== null && "sha" in commit
+        ? commit.sha
+        : undefined;
+    return sha === d.commit ? branch : d.commit;
+  } catch {
+    return d.commit;
+  }
+}
+
+/**
+ * At a deploy's start: a deployment of the commit to the host's environment, and its `in_progress`.
+ * Its ref is --ref's branch where that's where the commit is (refFor), else the commit, which needn't
+ * be on any branch's tip: the repository must have it. The payload says how it was asked for.
  */
 export async function startDeployment(
   t: DeploymentTarget,
-  commit: string,
+  d: Deploying,
 ): Promise<Started> {
   if (t.repo === "")
     return {
       id: undefined,
       line: "not recorded: no DEPLOYMENTS_REPO names where this instance's deploys go (githost.config.jsonc's vars)",
     };
+  const ref = await refFor(t, d);
   const made = await call(t, "POST", "/deployments", {
-    ref: commit,
+    ref,
     environment: t.host,
     auto_merge: false,
     required_contexts: [],
     production_environment: true,
     description: "pnpm selfhost",
-    payload: { tool: "pnpm selfhost" },
+    payload: {
+      tool: "pnpm selfhost",
+      ...(d.ref !== undefined && d.ref !== "" ? { ref: d.ref } : {}),
+      ...(d.only !== undefined ? { only: d.only } : {}),
+    },
   });
   const id = made.status === 201 ? idOf(made.text) : undefined;
   if (id === undefined)
@@ -144,11 +190,12 @@ export async function startDeployment(
     environment_url: environmentUrl(t),
     auto_inactive: false,
   });
+  const what = ref === d.commit ? "" : ` (${ref})`;
   return {
     id,
     line:
       going.status === 201
-        ? `recording as deployment ${id} of ${t.repo} to ${t.host}`
+        ? `recording as deployment ${id}${what} of ${t.repo} to ${t.host}`
         : `deployment ${id} made, but its in_progress wasn't: ${refusedLine(going.status, going.text)}`,
   };
 }

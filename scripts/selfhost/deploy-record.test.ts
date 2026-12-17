@@ -84,7 +84,7 @@ void describe("startDeployment and endDeployment", () => {
       created({ id: 1 }),
       created({ id: 2 }),
     ]);
-    const started = await startDeployment(t, "abc123");
+    const started = await startDeployment(t, { commit: "abc123" });
     assert.equal(started.id, 7);
     assert.match(started.line, /deployment 7 of githost\/githost/);
     const line = await endDeployment(t, started.id, {
@@ -140,15 +140,15 @@ void describe("startDeployment and endDeployment", () => {
   void it("says not recorded, and never throws, for a refusal, no answer or no repository", async () => {
     const refused = await startDeployment(
       target([new Response("{}", { status: 403 })]).t,
-      "abc",
+      { commit: "abc" },
     );
     assert.equal(refused.id, undefined);
     assert.match(refused.line, /deployments: write/);
-    const down = await startDeployment(target([]).t, "abc");
+    const down = await startDeployment(target([]).t, { commit: "abc" });
     assert.match(down.line, /no answer/);
     const none = target([], "");
     assert.match(
-      (await startDeployment(none.t, "abc")).line,
+      (await startDeployment(none.t, { commit: "abc" })).line,
       /no DEPLOYMENTS_REPO/,
     );
     assert.equal(none.seen.length, 0);
@@ -176,5 +176,47 @@ void describe("findDeployment", () => {
       ),
       undefined,
     );
+  });
+
+  void it("names --ref's branch where the branch is at the commit, and the commit where it moved on", async () => {
+    const sha = "a".repeat(40);
+    const branch = (at: string): Response =>
+      Response.json({ name: "proposal/x/1", commit: { sha: at } });
+    const at = target([branch(sha), created({ id: 3 }), created({ id: 1 })]);
+    const started = await startDeployment(at.t, {
+      commit: sha,
+      ref: "proposal/x/1",
+      only: "githost-engine",
+    });
+    assert.match(started.line, /deployment 3 \(proposal\/x\/1\)/);
+    assert.equal(
+      at.seen[0]?.url,
+      "https://example.test/api/v3/repos/githost/githost/branches/proposal%2Fx%2F1",
+    );
+    assert.deepEqual(at.seen[1]?.body, {
+      ref: "proposal/x/1",
+      environment: "example.test",
+      auto_merge: false,
+      required_contexts: [],
+      production_environment: true,
+      description: "pnpm selfhost",
+      payload: {
+        tool: "pnpm selfhost",
+        ref: "proposal/x/1",
+        only: "githost-engine",
+      },
+    });
+    const moved = target([
+      branch("b".repeat(40)),
+      created({ id: 4 }),
+      created({ id: 1 }),
+    ]);
+    await startDeployment(moved.t, { commit: sha, ref: "proposal/x/1" });
+    const asked = moved.seen.at(1)?.body;
+    assert.ok(typeof asked === "object" && asked !== null && "ref" in asked);
+    assert.equal(asked.ref, sha);
+    const bySha = target([created({ id: 5 }), created({ id: 1 })]);
+    await startDeployment(bySha.t, { commit: sha, ref: sha.slice(0, 12) });
+    assert.equal(bySha.seen.length, 2);
   });
 });
