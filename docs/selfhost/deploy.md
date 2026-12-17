@@ -170,8 +170,9 @@ pnpm selfhost --remove --host git.example.com --prefix gh --confirm gh
 
 This deletes every repository, account and setting the instance holds. Nothing brings them back
 except a [backup](backup.md). It removes the Workers (their custom domains and DNS records go with
-them), the container applications, the queues, the D1 databases, the KV namespaces, the R2 buckets
-(emptied first, since R2 won't delete a bucket that holds anything) and the R2 API token. It needs
+them), the container applications, the queues, the D1 databases, the KV namespaces, the instance's
+R2 buckets (emptied first, since R2 won't delete a bucket that holds anything) and the R2 API token.
+The account's backups bucket, `githost-backups`, stays: it's the way back from exactly this. It needs
 neither the secrets folder nor the settings file: `--host` only finds the account. If Cloudflare
 refuses something, it says what's still there, and the same command picks up where it stopped.
 
@@ -234,8 +235,8 @@ recorded. Running it on a schedule (cron, a CI job) keeps a recent one at hand.
 
 Without `--backup`, the deploy looks for one in an R2 bucket, `githost-backups/<host>/index.json`,
 which lists backups by the version that took them (its 12-hex tag, or the full commit), whether
-they were verified, and how many failed. That's where githost.ai keeps its own, written by its
-scheduled backup.
+they were verified, and how many failed. That's where the instance's own scheduled backup writes
+([backup.md](backup.md#scheduled-backups)), and where githost.ai keeps its own.
 
 **What "failed" means.** A backup exports each repository on its own. One whose export failed
 (the error is in the backup's `backup.json`, under `failed`, with the repository's name) isn't in
