@@ -3,6 +3,7 @@
 // the gateway's pulls/queue.ts; GitHub's merge queue is the contract (ALLGREEN grouping).
 import type * as Acts from "../acts/acts.ts";
 import type * as Issues from "../issues/issues.ts";
+import type * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 

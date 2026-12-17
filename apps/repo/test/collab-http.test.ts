@@ -27,6 +27,7 @@ import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
+import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
 import { MAX_REQUESTED } from "../src/pulls/pulls.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { CI_RUN_FIXTURES, CI_RUNS_WORLD } from "./fixtures/ci-runs.ts";
@@ -1371,6 +1372,72 @@ describe("merge over HTTP", () => {
     expect(await leave(MEMBER, owners)).toBe(403);
     expect(await leave(OTHER, others)).toBe(204);
     expect(await leave(OWNER, owners)).toBe(204);
+  });
+
+  it("records the enqueuer's token as they enqueue, for the closing its landing arms (githost#58)", async () => {
+    const { stub, repoId } = await repo("public", fakes(new Map()));
+    await runInDurableObject(stub, (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("no context");
+      Rules.put(
+        context.sql,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          reviews: null,
+          checks: null,
+          mergeQueue: {
+            timeout: 60,
+            grouping: "ALLGREEN",
+            maxBuild: 5,
+            maxMerge: 5,
+            minMerge: 5,
+            minWait: 60,
+            method: "SQUASH",
+          },
+        },
+        OWNER,
+        Date.now(),
+      );
+    });
+    const queued = async (
+      ref: string,
+      headers: Record<string, string>,
+    ): Promise<number> => {
+      const opened = await call(stub, OWNER, "POST", "/pulls", {
+        title: "Wrap " + ref,
+        head: { ref, oid: B, repoId },
+        base: { ref: "main", oid: A, repoId },
+      });
+      const n = (opened.body as Pulls.Stored).issue.number;
+      const res = await stub.fetch(
+        "https://repo/pulls/" + String(n) + "/queue",
+        {
+          method: "PUT",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: "{}",
+        },
+      );
+      expect(res.status).toBe(200);
+      return n;
+    };
+    // Signed in, so nothing narrowed them.
+    const signedIn = await queued("wrap", await as(OWNER));
+    const credential = await runInDurableObject(
+      stub,
+      (instance: RepoDomain) => {
+        const sql = instance.context?.sql;
+        if (sql === undefined) return undefined;
+        return MergeQueueSql.selectEntry(sql, signedIn)?.by.credential;
+      },
+    );
+    expect(credential).toEqual({
+      kind: "signed-in",
+      id: null,
+      scopes: null,
+      refs: [],
+      paths: [],
+    });
   });
 
   it("reads the merge box, turns auto-merge on where allowed, shows it on the pull, and closing turns it off", async () => {

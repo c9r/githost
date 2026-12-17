@@ -1,6 +1,7 @@
 // The refs aspect's types: a repository's refs, the commands a push, merge or commit runs against
 // them, and their results. The compare-and-swap runs inside the caller's transactionSync, with the
 // pack row (plat-pack's receive) or the merge's commit, so refs never point at objects not listed.
+import type * as IssuesSql from "../issues/issues-sql.ts";
 import type { Role } from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 
