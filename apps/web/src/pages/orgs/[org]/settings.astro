@@ -177,62 +177,6 @@ const soleOwner = owners === 1;
       </form>
     </section>
 
-    <section class="set-sec" aria-labelledby="base-h">
-      <h2 id="base-h">Base role</h2>
-      <form method="post" action={here} class="set-sheet">
-        <div class="set-row">
-          <div class="set-row-main">
-            <label for="base-role" class="set-row-h">What every member gets on every {o.login} repository</label>
-            <p class="set-row-d">Teams and direct grants add to it; they never take it away.</p>
-          </div>
-          <div class="set-row-side">
-            <select id="base-role" name="role">{BASE.map((b) => <option value={b.key} selected={b.key === (o.baseRole ?? "none")}>{b.label}</option>)}</select>
-            <Button type="submit" name="action" value="base">Save</Button>
-          </div>
-        </div>
-      </form>
-    </section>
-
-    <section class="set-sec" aria-labelledby="org-runners-h">
-      <h2 id="org-runners-h">Where agents run</h2>
-      <div class="set-sheet">
-        <div class="set-row">
-          <div class="set-row-main"><p class="set-row-d">On githost with {o.login}’s Claude key, or on {o.login}’s computers.</p></div>
-          <div class="set-row-side"><Button href={runnersPath(o.login)} icon="device-desktop">Where agents run</Button></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="set-sec" aria-labelledby="org-types-h">
-      <h2 id="org-types-h">Issue types</h2>
-      <div class="set-sheet">
-        <div class="set-row">
-          <div class="set-row-main"><p class="set-row-d">The kinds of issue every {o.login} repository can use, such as Bug, Task or Feature.</p></div>
-          <div class="set-row-side"><Button href={`/orgs/${encodeURIComponent(o.login)}/settings/issue-types`} icon="issue-opened">Issue types</Button></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="set-sec" aria-labelledby="org-audit-h">
-      <h2 id="org-audit-h">Audit log</h2>
-      <div class="set-sheet">
-        <div class="set-row">
-          <div class="set-row-main"><p class="set-row-d">Who changed who may reach what in {o.login}, a rule skipped, a repository made.</p></div>
-          <div class="set-row-side"><Button href={`/orgs/${encodeURIComponent(o.login)}/settings/audit-log`} icon="shield-check">Audit log</Button></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="set-sec" aria-labelledby="org-deleted-h">
-      <h2 id="org-deleted-h">Deleted repositories</h2>
-      <div class="set-sheet">
-        <div class="set-row">
-          <div class="set-row-main"><p class="set-row-d">{o.login}'s deleted repositories stay restorable for 90 days.</p></div>
-          <div class="set-row-side"><Button href={`/orgs/${encodeURIComponent(o.login)}/settings/repositories`} icon="repo">Deleted repositories</Button></div>
-        </div>
-      </div>
-    </section>
-
     <section aria-labelledby="people-h" class="set-sec">
       <div class="set-head">
         <h2 id="people-h">Members</h2>
@@ -288,9 +232,9 @@ const soleOwner = owners === 1;
         )}
         <form method="post" action={here} class="set-add">
           <div class="field">
-            <label for="member-login">Add a person</label>
+            <label for="member-login">Add a person or agent</label>
             <input id="member-login" name="login" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="login" aria-describedby="member-login-d" />
-            <p id="member-login-d" class="set-row-d">Its agents are the ones {o.login} starts, under <a href={`/orgs/${o.login}/agents`}>Agents</a>.</p>
+            <span id="member-login-d" class="hint">A person is invited, and joins when they accept. An agent of yours or {o.login}’s joins at once, as a member.</span>
           </div>
           <div class="field">
             <label for="member-role">Role</label>
@@ -298,7 +242,6 @@ const soleOwner = owners === 1;
           </div>
           <Button type="submit" name="action" value="member">Add</Button>
         </form>
-        <p class="set-row-d">A person is invited, and joins when they accept. An agent of yours or the organization's joins at once, as a member; a team it's on can let it merge past rules and approve as a code owner.</p>
       </div>
       <Pagination label="Member pages" previous={membersLinks.previous} following={membersLinks.next} />
     </section>
@@ -402,6 +345,41 @@ const soleOwner = owners === 1;
         </div>
       </section>
     )}
+
+    <section class="set-sec" aria-labelledby="base-h">
+      <h2 id="base-h">Base role</h2>
+      <form method="post" action={here} class="set-sheet">
+        <div class="set-row">
+          <div class="set-row-main">
+            <label for="base-role" class="set-row-h">What every member gets on every {o.login} repository</label>
+            <p class="set-row-d">Teams and direct grants add to it; they never take it away.</p>
+          </div>
+          <div class="set-row-side">
+            <select id="base-role" name="role">{BASE.map((b) => <option value={b.key} selected={b.key === (o.baseRole ?? "none")}>{b.label}</option>)}</select>
+            <Button type="submit" name="action" value="base">Save</Button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    {/* The rest of an org's settings are pages of their own: one sheet of ways there, after who's in it and what they get. */}
+    <section class="set-sec" aria-labelledby="org-more-h">
+      <h2 id="org-more-h">More settings</h2>
+      <ul class="set-sheet set-rows" aria-labelledby="org-more-h">
+        <li class="set-row">
+          <div class="set-row-main"><p class="set-row-h"><a href={runnersPath(o.login)} class="set-name">Where agents run</a></p><p class="set-row-d">On githost with {o.login}’s Claude key, or on {o.login}’s computers.</p></div>
+        </li>
+        <li class="set-row">
+          <div class="set-row-main"><p class="set-row-h"><a href={`/orgs/${encodeURIComponent(o.login)}/settings/issue-types`} class="set-name">Issue types</a></p><p class="set-row-d">The kinds of issue every {o.login} repository can use, such as Bug, Task or Feature.</p></div>
+        </li>
+        <li class="set-row">
+          <div class="set-row-main"><p class="set-row-h"><a href={`/orgs/${encodeURIComponent(o.login)}/settings/audit-log`} class="set-name">Audit log</a></p><p class="set-row-d">Who gave whom what in {o.login}, a rule skipped, a repository made.</p></div>
+        </li>
+        <li class="set-row">
+          <div class="set-row-main"><p class="set-row-h"><a href={`/orgs/${encodeURIComponent(o.login)}/settings/repositories`} class="set-name">Deleted repositories</a></p><p class="set-row-d">{o.login}’s deleted repositories, restorable for 90 days.</p></div>
+        </li>
+      </ul>
+    </section>
   </div>
 </ProfileLayout>
 <style>
