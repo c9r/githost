@@ -20,6 +20,7 @@ type Row = {
   readonly created_at: number;
   readonly updated_at: number;
   readonly updated_by: number;
+  readonly selected_count: number;
 };
 
 /** A stored place was checked when it was written, so one that doesn't read is a damaged row. */
@@ -38,15 +39,18 @@ const secretOf = (r: Row): Codespaces.SecretVal => ({
   version: r.version,
   visibility: r.visibility,
   place: placeOf(r.place),
+  selectedCount: r.selected_count,
 });
+
+/** A secret's row with its selection's size: one indexed count by the selection's primary key. */
+const WITH_COUNT =
+  "SELECT s.*, (SELECT COUNT(*) FROM codespaces_selected c WHERE c.name = s.name) AS selected_count FROM codespaces_secrets s";
 
 function selectSecret(
   sql: SqlStorage,
   name: string,
 ): Codespaces.SecretVal | undefined {
-  const [row] = sql
-    .exec<Row>("SELECT * FROM codespaces_secrets WHERE name = ?", name)
-    .toArray();
+  const [row] = sql.exec<Row>(WITH_COUNT + " WHERE s.name = ?", name).toArray();
   return row === undefined ? undefined : secretOf(row);
 }
 
@@ -56,11 +60,7 @@ function selectSecrets(
   offset: number,
 ): Codespaces.SecretVal[] {
   return sql
-    .exec<Row>(
-      "SELECT * FROM codespaces_secrets ORDER BY name LIMIT ? OFFSET ?",
-      limit,
-      offset,
-    )
+    .exec<Row>(WITH_COUNT + " ORDER BY s.name LIMIT ? OFFSET ?", limit, offset)
     .toArray()
     .map(secretOf);
 }

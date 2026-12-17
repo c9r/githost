@@ -30,6 +30,9 @@ const invalid = (message: string): never => {
  * repository, whose object this is by name), an account's only on auth's claim for this very account. A
  * start's read is api's, for either. Checked after the route's own `accepts`, which names the purposes.
  */
+/** auth's purpose for a person's own account (a User), whose secrets are always "selected", as on GitHub. */
+const USER = "codespaces-user";
+
 function requireScope(
   scope: Codespaces.Scope,
   opened: ClaimsOpened | undefined,
@@ -40,8 +43,9 @@ function requireScope(
     if (opened?.iss !== "api") refused();
     return;
   }
-  if (c.purpose !== "codespaces") return refused();
+  if (c.purpose !== "codespaces" && c.purpose !== USER) return refused();
   if (scope.kind === "repository") {
+    if (c.purpose === USER) refused();
     if (opened?.iss !== "repo") refused();
     return;
   }
@@ -160,10 +164,21 @@ async function answer(
     case "GET /codespaces/secrets/:name":
       return json(CodespacesOps.getSecret(context, name));
     case "PUT /codespaces/secrets/:name": {
+      const put = putOf(await readObject(request));
+      // A person's own secret goes only where they select it, whoever calls (api's REST, the web pages):
+      // with none selected, no machine has it.
+      const isUser =
+        opened?.claims.kind === "service" && opened.claims.purpose === USER;
+      if (
+        isUser &&
+        put.visibility !== undefined &&
+        put.visibility !== "selected"
+      )
+        invalid("A user's secret is always selected: name the repositories");
       const done = await CodespacesOps.putSecret(
         context,
         name,
-        putOf(await readObject(request)),
+        isUser ? { ...put, visibility: "selected" } : put,
         Date.now(),
       );
       return json(done, done.created ? 201 : 200);
