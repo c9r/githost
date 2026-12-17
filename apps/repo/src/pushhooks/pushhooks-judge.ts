@@ -345,12 +345,28 @@ const refusalLine = (
   return `${who} refused ${ref}:\n  ${v.refuse.split("\n").join("\n  ")}`;
 };
 
-const ngOf = (v: { by: string }): string =>
-  v.by === BUILTIN
-    ? `refused by ${BUILTIN}`
-    : v.by === MODULE
-      ? `refused: ${MODULE} failed`
-      : `refused by hook ${v.by}`;
+/** The most of a refusal's first line its `ng` reason carries. */
+const REASON_MAX = 100;
+
+/**
+ * The refusal's first line, bounded: git prints the `ng` reason on the `! [remote rejected]` line,
+ * which survives a pusher's `| tail` when the `remote:` lines above it don't (program#396).
+ */
+const reasonOf = (refuse: string): string => {
+  const first = refuse.split("\n").find((l) => l.trim() !== "")?.trim() ?? "";
+  return first.length > REASON_MAX ? `${first.slice(0, REASON_MAX - 1)}…` : first;
+};
+
+const ngOf = (v: { refuse: string; by: string }): string => {
+  const said = reasonOf(v.refuse);
+  const base =
+    v.by === BUILTIN
+      ? `refused by ${BUILTIN}`
+      : v.by === MODULE
+        ? `refused: ${MODULE} failed`
+        : `refused by hook ${v.by}`;
+  return said === "" ? base : `${base}: ${said}`;
+};
 
 /** Judge `x.updates` by the stored registration, and register what the push changes in .githost/. */
 async function judge(x: JudgeInput): Promise<Verdict> {
