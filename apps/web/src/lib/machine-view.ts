@@ -1,5 +1,5 @@
 // What the machine page (program#394, journey 1) reads from an agent's machine, and how it names what it
-// shows: shared by the page (pages/agents/[...name]/machine.astro) and its island (islands/Machine.tsx),
+// shows: shared by the page (pages/agents/[...name]/codespace.astro) and its island (islands/Machine.tsx),
 // so nothing here touches the server. lib/machine.ts says what each call answers.
 
 /** One entry of a folder, as `ls` answers it. `mtime` is milliseconds since the epoch. */
@@ -50,7 +50,7 @@ export function refusalOf(
       kind: "login",
       line:
         message ??
-        "Runs on someone’s Claude login, so only they can open its machine",
+        "Runs on someone’s Claude login, so only they can open its codespace",
     };
   if (type === "machine-person-only") return { kind: "person-only" };
   if (status === 404 || status === 403) return { kind: "not-yours" };

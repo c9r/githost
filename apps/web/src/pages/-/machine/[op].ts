@@ -12,14 +12,21 @@ import {
   wakeMachine,
 } from "../../../lib/machine";
 
-const refuse = (status: number, message: string): Response =>
-  new Response(JSON.stringify({ message }), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
+const refuse = (
+  status: number,
+  message: string,
+  type?: string,
+): Response =>
+  new Response(
+    JSON.stringify(type === undefined ? { message } : { message, type }),
+    {
+      status,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+      },
     },
-  });
+  );
 
 const handle: APIRoute = async ({ params, url, request, locals }) => {
   const op = params.op ?? "";
@@ -57,7 +64,7 @@ const handle: APIRoute = async ({ params, url, request, locals }) => {
     return new Response(res.body, { status: res.status, headers });
   } catch (e) {
     if (e instanceof HttpError && e.status < 500)
-      return refuse(e.status, e.message);
+      return refuse(e.status, e.message, e.type);
     throw e;
   }
 };
@@ -82,7 +89,7 @@ export const POST: APIRoute = async ({ params, url, request, locals }) => {
     });
   } catch (e) {
     if (e instanceof HttpError && e.status < 500)
-      return refuse(e.status, e.message);
+      return refuse(e.status, e.message, e.type);
     throw e;
   }
 };

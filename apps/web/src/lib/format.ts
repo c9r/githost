@@ -266,7 +266,7 @@ export const loginParam = (s: string | undefined): string => {
  */
 export const agentPath = (login: string) => `/agents/${repoSeg(login)}`;
 /** An agent's machine: its files and a shell, for a person who may steer it (program#394). */
-export const machinePath = (login: string) => `${agentPath(login)}/machine`;
+export const codespacePath = (login: string) => `${agentPath(login)}/codespace`;
 /** An agent's Sessions tab, with an optional form or confirmation (`start`, `goal`, `confirm=renew`). Target: `/agents/<name>?tab=sessions…`. */
 export const sessionsPath = (login: string, q: Record<string, string> = {}) =>
   `${agentPath(login)}?${new URLSearchParams({ tab: "sessions", ...q })}`;

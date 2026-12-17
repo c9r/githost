@@ -21,7 +21,7 @@ const short = name.slice(name.indexOf("/") + 1);
 const back = agentPath(name);
 const mark = critter(name, false, 64, critterId());
 ---
-<Layout title={`${short}’s machine`} section="agents">
+<Layout title={`${short}’s codespace`} section="agents">
   <Machine client:load agent={name} short={short} back={back} mark={mark} />
-  <noscript><p class="mc-noscript">An agent’s machine opens in the browser, with JavaScript on. <a href={back}>Back to {short}</a></p></noscript>
+  <noscript><p class="mc-noscript">An agent’s codespace opens in the browser, with JavaScript on. <a href={back}>Back to {short}</a></p></noscript>
 </Layout>

@@ -31,7 +31,7 @@ import SessionCard from "../../components/sessions/SessionCard.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import StopPanel from "../../components/sessions/StopPanel.astro";
 import { tally } from "../../lib/feed";
-import { agentPath, loginParam, machinePath, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentPath, loginParam, codespacePath, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
 import { usd, usdDown, usdExact, usdRow, goalHref, goalWords, goalInput, parseGoal, ledgerChange, usageWords, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
@@ -339,7 +339,8 @@ const on = a === null || a.stream === null ? null : (() => {
 // session runs: an asleep agent has no machine to open until "Wake its machine" comes (plat-codespaces).
 // One whose sessions run on a Claude login opens only for that login's person; auth decides who that is, so
 // the machine page says it when auth refuses.
-const openMachine = a !== null && canAct && !revoked && me.kind === "User" && live !== undefined && live.state === "running";
+// Its machine, for a person who may steer it: open while it runs, or woken (the agent left asleep) while it sleeps.
+const openMachine = a === null || !canAct || revoked || me.kind !== "User" || live === undefined ? null : live.state === "running" ? "open" : live.state === "asleep" ? "wake" : null;
 const haltRunner = live === undefined ? null : (() => {
   const r = runners.find((x) => x.id === live.runner);
   return r === undefined ? null : { name: r.name, lastCall: r.lastUsedAt };
@@ -429,7 +430,7 @@ const haltRunner = live === undefined ? null : (() => {
 
   {tab === "overview" && (
     <div class="pf">
-      {openMachine && <div class="pf-acts"><Button href={machinePath(name)} icon="terminal">Open its machine</Button></div>}
+      {openMachine !== null && <div class="pf-acts"><Button href={openMachine === "open" ? codespacePath(name) : `${codespacePath(name)}?wake`} icon="terminal">{openMachine === "open" ? "Open its codespace" : "Wake its codespace"}</Button></div>}
       {a !== null && canAct && !revoked && noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
       {a !== null && on !== null && (
         <OnCard status={on.latest} login={login} short={short} compact={compact} newest={sessions[0]} budget={budget} gone={retired !== null ? "Retired" : revoked ? "Revoked" : null} viewer={me.name} canAct={canAct && !revoked} notes={on.notes} before={on.before} live={live}>
