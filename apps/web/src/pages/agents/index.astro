@@ -5,6 +5,7 @@
 // folded at the bottom (lib/account/at-work.ts). Other people's agents in the same repositories too.
 // A site administrator's own page is this too; ?all=1 lists everyone on the instance, by name.
 import Blankslate from "../../components/Blankslate.astro";
+import Icon from "../../components/Icon.astro";
 import AgentRow from "../../components/AgentRow.astro";
 import IdentityMark from "../../components/IdentityMark.astro";
 import Label from "../../components/Label.astro";
@@ -30,6 +31,8 @@ import { flatten, prune, withoutRevoked } from "../../lib/account/agent-tree";
 import { treePage, type TreeNode } from "../../lib/account/tree";
 import AgentTeam from "../../components/AgentTeam.astro";
 import { isAgentId } from "@githost/directory/read";
+import { HttpError } from "@githost/lib/http-error";
+import { ApiError } from "../../lib/api-error";
 import { agentShown } from "../../lib/format";
 
 const { services } = Astro.locals;
@@ -55,6 +58,11 @@ const usersAt = keyAt(Astro.url, userKey, "u");
 const ACTS = { cursor: null, after: null, wait: 0, limit: 100 } as const;
 const reading = peopleIndex(services, owner, everyone ? agentsAt.after : byName, usersAt.after, { everyone });
 const plain = (agent: Principal): WorkRow => ({ agent, said: null, silent: false, open: [] });
+/** A refusal (403, 404) reads as `none`; anything else is a failure the page can't hide (githost#135). */
+const refusedAs = <T,>(none: T) => (e: unknown): T => {
+  if ((e instanceof HttpError || e instanceof ApiError) && (e.status === 403 || e.status === 404)) return none;
+  throw e;
+};
 // The team (program#393 journey 9): the tree the viewer answers for, nested by who leads whom, read
 // once per owner on the first page. An agent's is those below it; a person's, theirs and the org's
 // they own. auth's tree carries each one's session, so no read more for state.
@@ -70,8 +78,8 @@ const teamRead = Promise.all(teamOwners.map((t) => treePage(services, t.owner, t
 const [index, work, trees] = await Promise.all([
   reading,
   everyone
-    ? Promise.all([reading, eventsPage(services, ACTS).then((p) => p.events, () => [])]).then(([x, events]): AtWork => ({ events, ready: [], rest: (x.agents?.rows ?? []).map(plain), byWord: false, next: x.agents?.next ?? null, moreReady: false, alsoSessions: new Map(), alsoTotal: 0, alsoListed: 0 }))
-    : agentsAtWork(services, owner, agentsAt.after, reading, readEvents(services, ACTS).then((a) => shownEvents(a, ACTS), () => []), { ofOwnerOnly: org !== null, also: also === null || everyone ? null : { id: also.id, login: also.org } }),
+    ? Promise.all([reading, eventsPage(services, ACTS).then((p) => p.events, refusedAs([]))]).then(([x, events]): AtWork => ({ events, ready: [], rest: (x.agents?.rows ?? []).map(plain), byWord: false, next: x.agents?.next ?? null, moreReady: false, alsoSessions: new Map(), alsoTotal: 0, alsoListed: 0 }))
+    : agentsAtWork(services, owner, agentsAt.after, reading, readEvents(services, ACTS).then((a) => shownEvents(a, ACTS), refusedAs([])), { ofOwnerOnly: org !== null, also: also === null || everyone ? null : { id: also.id, login: also.org } }),
   teamRead,
 ]);
 const agentLinks = keyLinks(Astro.url, agentsAt, work.next, "a");
@@ -121,6 +129,10 @@ const inTeam = new Set(teamNodes.map((n) => n.login.toLowerCase()));
 const onlyReady = Astro.url.searchParams.get("show") === "ready";
 const team = onlyReady ? prune(fullTeam, readyNode) : fullTeam;
 const teamMore = trees.some((t) => t !== null && t.next !== null);
+// Whose agents the viewer is entitled to read here: their own, or an org's they own. A refusal of
+// those is "couldn't read", never "none" (githost#135): the page says so in place of an empty list.
+const entitled = org === null ? !agentViewer : org.role === "owner";
+const couldntRead = entitled && (trees.some((t) => t === null) || (index.agents === null && !work.byWord));
 const teamGroups = teamNodes.map((n) => groupOf(rowOf(n), n.session, now));
 // Everyone else: rows the tree doesn't hold, by what's happening.
 const grouped: Grouped<WorkRow> = everyone
@@ -229,13 +241,16 @@ const standsOut = (r: WorkRow): boolean => r.open.length > 0 || (r.said !== null
         {work.moreReady && <p class="ag-foot ink-links">More is ready for you than this shows. <a href="/pulls">Pull requests</a> and <a href="/">Home</a> have the rest.</p>}
         <Pagination label="Agents pages" previous={agentLinks.previous} following={agentLinks.next} />
       </>
-    ) : teamNodes.length > 0 ? null : index.agents === null && !work.byWord && noAgents ? (
+    ) : teamNodes.length > 0 ? null : couldntRead ? (
+      <p class="ag-couldnt"><Icon name="alert" class="ag-couldnt-i" />Couldn't read your agents just now. <a href={`${Astro.url.pathname}${Astro.url.search}`}>Reload</a></p>
+    ) : index.agents === null && !work.byWord && noAgents ? (
       <p class="ag-note">Only {owner.login} sees {owner.login}'s agents.</p>
     ) : noAgents && work.next === null && agentsAt.after === null ? (
       <Blankslate icon="cpu" title="No agents yet" level={3}>An agent works in your repositories with its own name and token. Make one in <a href="/settings/agents">Settings › Agents</a>, then give it access to a repository.</Blankslate>
     ) : (
       <p class="ag-note">{work.next !== null ? <>None on this page. <a href={agentLinks.next}>Next</a> has more.</> : "Nobody on this page."}</p>
     )}
+    {couldntRead && teamNodes.length > 0 && <p class="ag-couldnt"><Icon name="alert" class="ag-couldnt-i" />Couldn't read some of your agents just now. <a href={`${Astro.url.pathname}${Astro.url.search}`}>Reload</a></p>}
     {grouped.revoked > 0 && <p class="ag-foot">{grouped.revoked === 1 ? "1 revoked agent isn't" : `${grouped.revoked} revoked agents aren't`} listed. Each one's own page still opens.</p>}
     {alsoUnlisted > 0 && also !== null && <p class="ag-foot ink-links">{plural(alsoUnlisted, `more of ${also.org}'s agent`)} {alsoUnlisted === 1 ? "isn't" : "aren't"} on this page. <a href={`/agents?org=${encodeURIComponent(also.org)}`}>{also.org}'s agents</a> lists every one.</p>}
     {otherOwned.length > 0 && <p class="ag-foot ink-links">{also?.org}'s agents are here with yours. {otherOwned.map((o, i) => <>{i > 0 && ", "}<a href={`/agents?org=${encodeURIComponent(o.org)}`}>{o.org}</a></>)}{otherOwned.length === 1 ? " has" : " have"} a list of {otherOwned.length === 1 ? "its" : "their"} own.</p>}
@@ -299,6 +314,9 @@ const standsOut = (r: WorkRow): boolean => r.open.length > 0 || (r.said !== null
     color: var(--fg-muted);
   }
   .ag-else { margin-bottom: calc(-1 * var(--space-3)); }
+  /* A read that failed: one quiet line in its place, never an empty state (githost#135, design-head). */
+  .ag-couldnt { margin: 0; padding-inline: var(--head-inset); display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg-default); }
+  .ag-couldnt :global(.ag-couldnt-i) { color: var(--fg-attention); flex: none; }
   .ag-foot { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   /* The count of what's happening, under the page's title (j3-agents). */
   .ag-lede { margin: 0; font-size: var(--text-lg); line-height: var(--lh-normal); color: var(--fg-muted); text-wrap: pretty; }
