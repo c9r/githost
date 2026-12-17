@@ -5,7 +5,7 @@
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import { fetchDomain, formatAuthorization } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
-import type * as Issues from "../issues/issues.ts";
+import type * as Projects from "../projects/projects.ts";
 import type * as ProjectItemsSql from "./project-items-sql.ts";
 
 interface ProjectItemsAccess {
@@ -20,7 +20,7 @@ async function join(
   repoId: number,
   number: number,
   m: ProjectItemsSql.Membership,
-): Promise<Issues.Val> {
+): Promise<Projects.JoinAnswer> {
   const res = await fetchDomain(
     access.RepoDomain.getByName("r" + String(repoId)),
     "https://repo.local/project-items/" + String(number),
@@ -34,7 +34,7 @@ async function join(
     },
   );
   if (!res.ok) throw await fromHttpErrorResponse(res);
-  return res.json<Issues.Val>();
+  return res.json<Projects.JoinAnswer>();
 }
 
 /** `PUT /project-items/:n/:projectId`: the item's Status now. */

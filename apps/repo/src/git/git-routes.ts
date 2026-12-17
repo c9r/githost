@@ -220,30 +220,38 @@ function waitLines(
         }
       }
       if (isGone()) return;
+      // The cover couldn't be built, or refs moved past the builds one clone waits for (a
+      // repository pushed to all the time): the engine builds this clone's pack, as it does for a
+      // clone no cover serves. Its negotiation is the one already sent (a full clone's), so only
+      // its pack follows (git-service.ts builtPack).
       const failed = CoverOps.failure(sql, jobId);
-      if (failed !== undefined) {
-        await put({
-          error: `githost: the pack for this clone couldn't be built (${failed}); try again`,
-        });
-        return;
-      }
       const plan = await planFetch(
         access.context,
         head,
         forId,
         [],
-        builds < MAX_BUILDS,
+        failed === undefined && builds < MAX_BUILDS,
       );
       if ("wait" in plan) {
         jobId = plan.wait.jobId;
         continue;
       }
+      if ("engine" in plan)
+        await put({
+          progress:
+            failed === undefined
+              ? "githost: this repository moved on while its clone pack was built; building this clone's pack instead"
+              : `githost: the clone pack couldn't be built (${failed}); building this clone's pack instead`,
+        });
       await put(
-        "stream" in plan && plan.concat !== null
+        ("stream" in plan && plan.concat !== null) ||
+          "engine" in plan ||
+          "refused" in plan ||
+          "error" in plan
           ? plan
           : {
               error:
-                "githost: this repository changed faster than a pack for its clones was built; try again",
+                "githost: no pack could be planned for this clone; try again",
             },
       );
       return;

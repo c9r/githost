@@ -165,6 +165,21 @@ async function promoteItem(
   ).json<Issues.Promoted>();
 }
 
+/** `POST /issues/import {path}`: the issue file made an issue (a repository admin); whether it was new. */
+async function importIssue(
+  access: CollabAccess,
+  repoId: number,
+  path: string,
+  partial: boolean,
+): Promise<{ readonly issue: Issues.Val; readonly status: 200 | 201 | 202 }> {
+  const r = await callRepo(access, repoId, "POST", "/issues/import", {
+    path,
+    partial,
+  });
+  const status = r.status === 201 ? 201 : r.status === 202 ? 202 : 200;
+  return { issue: await r.json<Issues.Val>(), status };
+}
+
 /** `PUT /issues/:n/lock`, or `DELETE` to unlock. */
 async function lockIssue(
   access: CollabAccess,
@@ -792,6 +807,7 @@ export {
   readIssuePage as page,
   editIssue as edit,
   promoteItem as promote,
+  importIssue,
   lockIssue as lock,
   labelIssue as label,
   unlabelIssue as unlabel,

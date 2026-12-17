@@ -521,7 +521,7 @@ const agents: Tool = {
   name: "agents",
   title: "Your reports",
   description:
-    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when; `now`, where its newest session stands (`moment`: `started`, `resumed`, `waiting` `until` a time, `failed` or `ended`; `why`, such as `start`, `turn`, `budget`, `stopped` or `runner-lost`; and `detail`, the runner's or Claude Code's own words), null when none is known; `may_start`, whether you may start it (`start_agent`); and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
+    "The agents below you, nested: those you made (a person: from the top, all of yours; `org`: an organization's, if you're a member), those they made, and so on, depth first by name. Each with its `depth` below where you asked, `creator`, `children` (how many it made: past `depth`, ask again with `under` it), its session's `state` (`starting`, `running`, `asleep`, `unheard`: running, but its deliveries go untaken; `stopping`, or `none`) and since when; `now`, where its newest session stands (`moment`: `started`, `resumed`, `waiting` `until` a time, `failed` or `ended`; `why`, such as `start`, `turn`, `budget`, `stopped` or `runner-lost`; and `detail`, the runner's or Claude Code's own words), null when none is known, and left out, with `now_unread` saying why, where it couldn't be read (you don't read that agent's statuses, or its home didn't answer); `may_start`, whether you may start it (`start_agent`); and what it's `on`. `under` starts at another agent below you; `depth` 1 to 8 (default 4). A page of 50; `next` continues.",
   inputSchema: object(
     {
       org: ORG,
@@ -582,13 +582,22 @@ const agents: Tool = {
         children: g.children,
         state: g.session.state,
         since: iso(g.session.since),
-        now: nowOut(now.get(g.key.accountId)),
+        // Absent, never null, where it couldn't be read: null says no session is known.
+        ...nowOf(now, g.key.accountId),
         may_start: g.mayStart,
-        // A goal on a repository the caller can't read says nothing of it.
-        on: goalShown(g.goal, reads, a["org"] === undefined) ? g.goal : null,
+        // A goal on a repository the caller can't read says nothing of it; words, to who answers for it.
+        on: goalShown(g.goal, reads, g.mayStart) ? g.goal : null,
         ...(g.usage === null ? {} : { reported_usage: g.usage }),
         ...(g.budget === null ? {} : { budget: budgetView(g.budget) }),
       })),
+      ...(now.unread.size === 0
+        ? {}
+        : {
+            now_unread:
+              "Where an agent stands now (`now`) is left out for " +
+              String(now.unread.size) +
+              " of these: its home didn't answer, or you don't read its statuses. Left out isn't idle.",
+          }),
       next: page.next,
     });
   },
@@ -596,40 +605,52 @@ const agents: Tool = {
 
 /**
  * Where each of `ids` stands now, from its owner's Tenant (1 call): its newest session moment, with
- * the runner's or Claude Code's words when it failed. None where the Tenant won't say.
+ * the runner's or Claude Code's words when it failed, for those whose statuses the caller reads.
+ * `unread` holds the rest, and every one when the Tenant didn't answer: never read as "no session
+ * known", which is what a null moment says.
  */
 async function sessionsNow(
   ctx: ToolContext,
   owner: number,
   ids: readonly number[],
-): Promise<ReadonlyMap<number, TenantClient.Status.AgentNow>> {
-  if (ids.length === 0) return new Map();
+): Promise<{
+  readonly now: ReadonlyMap<number, TenantClient.Status.AgentNow | null>;
+  readonly unread: ReadonlySet<number>;
+}> {
+  if (ids.length === 0) return { now: new Map(), unread: new Set() };
   try {
     const answer = await ctx.call(
       "repo",
       (token) =>
-        TenantClient.feedAgents(
+        TenantClient.feedAgentsNow(
           { TenantDomain: ctx.bindings.TenantDomain, token },
           { tenantId: owner },
           ids,
         ),
       "status",
     );
-    return new Map(
-      answer.agents.flatMap((s) =>
-        s.now === null ? [] : [[s.agentId, s.now]],
-      ),
-    );
+    const now = new Map(answer.agents.map((s) => [s.agentId, s.now]));
+    return { now, unread: new Set(ids.filter((id) => !now.has(id))) };
   } catch (error) {
-    // The list stands without it: refused, or the Tenant down, each is "none known".
-    if (error instanceof HttpError) return new Map();
+    // The list stands without it, said as not read: refused, or the Tenant down or on the release before.
+    if (error instanceof HttpError)
+      return { now: new Map(), unread: new Set(ids) };
     throw error;
   }
 }
 
+/** `now` for one agent, or nothing where it wasn't read (`now_unread` on the page says so). */
+function nowOf(
+  read: Awaited<ReturnType<typeof sessionsNow>>,
+  agentId: number,
+): { now?: ReturnType<typeof nowOut> } {
+  const n = read.now.get(agentId);
+  return n === undefined || read.unread.has(agentId) ? {} : { now: nowOut(n) };
+}
+
 /** A session moment as `agents` answers it: why it isn't running, in the runner's words too. */
-function nowOut(n: TenantClient.Status.AgentNow | undefined) {
-  return n === undefined
+function nowOut(n: TenantClient.Status.AgentNow | null) {
+  return n === null
     ? null
     : {
         moment: n.moment,
@@ -651,16 +672,17 @@ function goalRepo(goal: string): string {
 
 /**
  * Whether a goal key is the caller's to see: an issue's or file's when they read its repository; one
- * in words only in their own tree, where they answer for the agent (an organization's members see
- * its repositories' goals, not words said to agents they don't answer for).
+ * in words when they answer for the agent (`may_start`: its owner, the organization's owner, or one in
+ * its chain, who read its transcript too). An organization's other members see its repositories'
+ * goals, not words said to agents they don't answer for.
  */
 function goalShown(
   goal: string | null,
   reads: ReadonlySet<string>,
-  ownTree: boolean,
+  answersFor: boolean,
 ): goal is string {
   if (goal === null) return false;
-  return goal.startsWith('"') ? ownTree : reads.has(goalRepo(goal));
+  return goal.startsWith('"') ? answersFor : reads.has(goalRepo(goal));
 }
 
 /** Which of the page's goals' repositories the caller reads, lower-cased: one read, or none. */
@@ -1422,7 +1444,7 @@ const transcript: Tool = {
   name: "transcript",
   title: "A report's transcript",
   description:
-    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it.",
+    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it. With `save: true`, nothing of it comes back here: you get a download link, open 10 minutes, and a shell command that saves the whole transcript, byte for byte, to a file in your workspace (it waits while githost puts it together whole).",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1434,6 +1456,11 @@ const transcript: Tool = {
         type: "integer",
         minimum: 0,
         description: "The byte to read from (a read's `next`). Default 0.",
+      },
+      save: {
+        type: "boolean",
+        description:
+          "Save the whole transcript to a file instead: answers a download link and the command to run, never the transcript itself.",
       },
     },
     ["agent"],
@@ -1473,6 +1500,50 @@ const transcript: Tool = {
         );
     }
     const id = session;
+    if (a.save === true) {
+      const link = await ctx.call("auth", (token) =>
+        SessionClient.linkWholeTranscript(
+          at(ctx, token),
+          { accountId: report.id },
+          id,
+        ),
+      );
+      const url =
+        ctx.links +
+        "/api/v3/users/" +
+        report.login +
+        "/sessions/" +
+        id +
+        "/transcript.jsonl?key=" +
+        encodeURIComponent(link.key);
+      const file = id + ".jsonl";
+      return toolResult(
+        false,
+        {
+          agent: report.login,
+          session: id,
+          url,
+          expires_at: iso(link.until),
+          file,
+          // 202 while it's put together whole: asked again every 3 s, for 3 minutes at most.
+          command:
+            "for i in $(seq 60); do c=$(curl -sS -o " +
+            file +
+            " -w '%{http_code}' '" +
+            url +
+            '\'); [ "$c" = 200 ] && break; [ "$c" = 202 ] || { echo "HTTP $c"; break; }; sleep 3; done',
+        },
+        "Run `command` to save " +
+          report.login +
+          "'s transcript of session " +
+          id +
+          " to " +
+          file +
+          ". The link opens it until " +
+          (iso(link.until) ?? "") +
+          ".",
+      );
+    }
     const page = await ctx.call("auth", (token) =>
       SessionClient.getTranscript(
         at(ctx, token),

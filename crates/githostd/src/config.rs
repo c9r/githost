@@ -240,6 +240,13 @@ mod tests {
     }
 
     #[test]
+    fn a_container_runs_one_session_at_a_time_as_the_web_door_needs() {
+        // The web sign-in door (web_door.rs) signs in the one session a container runs. A container
+        // that runs more needs a door per session first; the runner opens none until then.
+        assert_eq!(container(&[]).capacity, 1);
+    }
+
+    #[test]
     fn a_container_wakes_its_sessions_with_the_plugin_given_again() {
         let c = container(&[]);
         assert!(c.resume_repeats_flags);

@@ -18,6 +18,9 @@ export const CONFIG_SAFE: readonly string[] = [
   "apps/repo/src/packs/jobs.ts",
   // How long a role may be held and how many are told at once, which repo's routes state bounds by.
   "apps/repo/src/tenant/reach/reach-askers.ts",
+  // A clone's flight bounds (@githost/engine/flights), which repo's git table states the follow's
+  // subrequests and invocations by: constants and one pure function, importing nothing.
+  "apps/engine/src/flight-bounds.ts",
 ];
 
 /**

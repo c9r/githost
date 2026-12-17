@@ -452,6 +452,17 @@ async function subIssueRoute(
   return json(await Issues.reprioritizeSubIssue(deps, owner, name, n, body));
 }
 
+/** @route POST /api/v3/repos/:owner/:repo/issues/import */
+async function importRoute(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const { deps, body } = await writing(call);
+  const { issue, status } = await Issues.importIssue(deps, owner, name, body);
+  return json(issue, status);
+}
+
 /**
  * @route PUT /api/v3/repos/:owner/:repo/issues/:number/lock
  * @route DELETE /api/v3/repos/:owner/:repo/issues/:number/lock
@@ -610,6 +621,7 @@ export {
   listMilestones,
   listReactions,
   listRepoComments,
+  importRoute,
   lockRoute,
   milestoneRoute,
   getIssue,

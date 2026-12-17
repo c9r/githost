@@ -174,6 +174,14 @@ type AuditWhat =
    * whoever sees an export can tell which token did it and revoke that one.
    */
   | "export"
+  /**
+   * An issue made from an issue file, or walked one more commit of it (issues-import.ts), `on` the
+   * repository: the issue's number, the commit taken, the identity mapping relied on (its commit, and
+   * the account that committed it), and how many parts were credited each way. A write of history, not
+   * of access, written so whoever reads an imported issue can tell who brought it in and on whose word
+   * its authors are named.
+   */
+  | "import";
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {

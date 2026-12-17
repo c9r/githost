@@ -386,6 +386,16 @@ export default async function project(t: GhCtx) {
         ],
         `views ${JSON.stringify(read)}`,
       );
+      // GitHub's view items: the view's filter applied (the open items).
+      const listed = JSON.parse(
+        (
+          await me.gh([
+            "api",
+            `users/${login}/projectsV2/${String(p.number)}/views/${String(made.number)}/items`,
+          ])
+        ).stdout,
+      ) as { id: number }[];
+      expect(Array.isArray(listed), "view items are a list");
     },
   );
 

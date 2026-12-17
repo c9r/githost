@@ -150,6 +150,18 @@ const ISSUES_ROUTES: readonly Route[] = [
   },
   {
     aspect: "issues",
+    method: "POST",
+    path: "/issues/import",
+    accepts: [principal, COLLAB],
+    // can() 1, the file's history 1, its comments' 1, its text when added 1, the people it names 2,
+    // the identity mapping 4 (its history, its text, its committer's ownership, the agents it names).
+    // A walk's step: can() 1, the history 1, the mapping 4, the next text 1.
+    subrequests: 10,
+    summary:
+      "{path, partial}: the issue file at `path` made a numbered issue (a repository admin), keeping its number, then walked one commit of its file per call (issues-import.ts): its text when added, its comments and its front matter's history as events, then each later commit's body change as the opener's version, another's comment or another's version. Each part is credited by its commit's verified pusher, else by the owner's identity mapping (.githost/imported-identities.yml, its last commit a person's own who owns the repository: 409 otherwise), else to ghost, and each write is in the audit log. `partial: true` is required until the rest is in (422 without). 201 with Issues.Val when made, 202 when walked one more commit, 200 when the walk is done. 413 past 100 commits, comments or mapped identities.",
+  },
+  {
+    aspect: "issues",
     method: "PUT",
     path: "/issues/:number(\\d+)/lock",
     accepts: write,

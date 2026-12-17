@@ -894,6 +894,24 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "projects",
+    method: "GET",
+    path: "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A page of the view's items, its filter applied, in its order (fields, per_page, after): the directory (1), the Project's GET /views/:n/items (1).",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
+    path: "/api/v3/users/:username/projectsV2/:project_number/views/:view_number/items",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "As the org's: the directory (1), the Project's GET /views/:n/items (1).",
+  },
+  {
+    aspect: "projects",
     method: "POST",
     path: "/api/v3/orgs/:org/projectsV2/:project_number/views",
     accepts: [raw],
@@ -4187,6 +4205,16 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/import",
+    accepts: [raw],
+    // The directory's repository 1, the Repo's import 1, the issue's people named 1.
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{path, partial} (githost's): the issue file made a numbered issue by a repository admin, keeping its number (201; 200 when imported already): rest importIssue (≤3).",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/issues/:number/lock",
     accepts: [raw],
@@ -4645,6 +4673,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "?offset=N[&limit=B]: a page of the session's transcript, Link to the next: the agent (1), auth's GET /transcripts/:session (1), which bounds the page.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/sessions/:session_id/transcript.jsonl",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The session's whole transcript as a download, byte for byte, streamed from one R2 object: the agent (1), auth's GET /transcripts/:session/whole (1), which assembles it on its queue first (202 with Retry-After until then).",
   },
   {
     aspect: "principals",

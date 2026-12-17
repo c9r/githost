@@ -1294,6 +1294,20 @@ describe("record: writes", () => {
           T0 + 2_250,
         ),
       );
+      // One whose path grants don't reach the columns' file hears that first, never the state.
+      const outside = await refused(
+        RecordWrites.changeColumns(
+          access,
+          {
+            ...owner(),
+            role: "write",
+            paths: pathGate([{ source: "this token", paths: ["src/"] }]),
+          },
+          "",
+          { from: "doing", to: "active", set: {} },
+          T0 + 2_255,
+        ),
+      );
       await caughtUp(access, fake, T0 + 2_260);
       const taken = await refused(
         RecordWrites.changeColumns(
@@ -1343,6 +1357,7 @@ describe("record: writes", () => {
         }).items.find((f) => f.path === path)?.state;
       return {
         behind,
+        outside,
         taken,
         missing,
         added,
@@ -1352,6 +1367,7 @@ describe("record: writes", () => {
       };
     });
     expect(out.behind).toBe(409);
+    expect(out.outside).toBe(403);
     expect(out.taken).toBe(422);
     expect(out.missing).toBe(404);
     // Without a file of its own, the root's columns go to a new schema.yaml in its issue folder.

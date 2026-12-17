@@ -124,7 +124,9 @@ function kindOf(reason: string): SettleKind {
     reason === "message" ||
     reason === "watch_done" ||
     // An agent stopped or goes on by it.
-    reason === "budget"
+    reason === "budget" ||
+    // Theirs to accept or decline: nothing else comes with it.
+    reason === "invitation"
   )
     return "ask";
   if (
@@ -139,6 +141,12 @@ function kindOf(reason: string): SettleKind {
   if (reason === "next" || reason === "watch") return "board";
   return "file";
 }
+
+/** The subjects an invitation is about, which its invitee hears of before they can read the repository. */
+const INVITATION_TYPES: ReadonlySet<string> = new Set([
+  "RepositoryInvitation",
+  "OrganizationInvitation",
+]);
 
 /** The facets that are what's said or done on a subject, not what's asked of whoever hears. */
 const FACET_KIND: Readonly<Record<string, SettleKind>> = {
@@ -932,9 +940,19 @@ async function settle(
   const self = context.entity.accountId;
   const chain = ChainSql.select(sql);
   const maker = ChainSql.makerOf(chain);
+  // Whether the account must read the repository for the line to reach it. An invitation is to a
+  // repository they don't read yet, and only the inviting Tenant sends one (/deliver is repo's and
+  // auth's): it's what lets them in, so it never waits for access. Only the invitation itself, so
+  // nothing richer that comes to carry the reason skips the hold.
+  const invitation = (r: SlotsSql.DueRow): boolean =>
+    r.reason === "invitation" &&
+    INVITATION_TYPES.has(r.key.split("|")[1] ?? "");
   const checked = (r: SlotsSql.DueRow): Inbox.RepoRef | undefined => {
     const repo = stored(r.repo, repoRefOf);
-    return repo !== undefined && repo.visibility !== "public" && r.admin === 0
+    return repo !== undefined &&
+      repo.visibility !== "public" &&
+      r.admin === 0 &&
+      !invitation(r)
       ? repo
       : undefined;
   };
