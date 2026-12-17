@@ -101,8 +101,13 @@ function withEngine(
   const engine: Engine.Port = {
     ...noEngine,
     code<T>(_g: Granted, action: CodeAction, params: Engine.Params) {
-      const p = params as { path?: string; commit?: string };
-      calls.push(action + " " + (p.path ?? p.commit ?? ""));
+      const p = params as { path?: string; commit?: string; start?: string[] };
+      calls.push(
+        action +
+          " " +
+          (p.path ?? p.commit ?? "") +
+          (p.start === undefined ? "" : " @" + (p.start[0] ?? "")),
+      );
       if (action === "history")
         return Promise.resolve({
           ok: true,
@@ -760,6 +765,54 @@ describe("issues import", () => {
       expect(e).toMatchObject({ status: 409 });
       // Nothing was made: the number is still the file's.
       expect(IssuesSql.selectFileNumber(access.context.sql, PATH)).toBe(number);
+    });
+  });
+
+  it("imports a file the record reads from a project's own branch, walking from the tip it pinned", async () => {
+    const BRANCH_TIP = "7".repeat(40);
+    const MOVED = "8".repeat(40);
+    await withCollab(async (plain) => {
+      const calls: string[] = [];
+      const access = withEngine(plain, calls);
+      const number = seed(access);
+      const { sql } = access.context;
+      // The record reads this project's issues from project/api (`branch: project/{name}`).
+      sql.exec(
+        "UPDATE record_files SET branch = 'project/api' WHERE path = ?",
+        PATH,
+      );
+      const move = (old: string, to: string) =>
+        access.context.storage.transactionSync(() =>
+          RefsOps.apply(
+            access,
+            [{ name: "refs/heads/project/api", old, new: to }],
+            {
+              act: actOf(AGENT, OWNER),
+              reason: "push",
+              session: null,
+            },
+            T0,
+            true,
+          ),
+        );
+      move(ZERO, BRANCH_TIP);
+      const admin = acting(OWNER, "admin");
+      expect(
+        (await IssuesImport.importIssue(access, admin, PATH, T0)).outcome,
+      ).toBe("made");
+      expect(calls).toContain("history " + PATH + " @" + BRANCH_TIP);
+      // The mapping is still the default branch's.
+      expect(calls).toContain(
+        "history .githost/imported-identities.yml @" + CLOSE,
+      );
+      // The branch moves on; the walk reads from the tip it pinned.
+      move(BRANCH_TIP, MOVED);
+      calls.length = 0;
+      await IssuesImport.importIssue(access, admin, PATH, T0);
+      expect(calls).toContain("history " + PATH + " @" + BRANCH_TIP);
+      expect(calls.some((c) => c.includes("@" + MOVED))).toBe(false);
+      expect(IssuesImportSql.selectWalk(sql, PATH)?.tip).toBe(BRANCH_TIP);
+      expect(IssuesSql.selectRow(sql, number)?.title).toBe("Fix it");
     });
   });
 
