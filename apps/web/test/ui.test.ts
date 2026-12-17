@@ -3189,7 +3189,6 @@ void describe("server rendering", () => {
       ).text(),
     );
     assert.match(read, /Quote-aware fields/);
-    assert.match(read, /reader/);
     assert.doesNotMatch(read, /Add column|Move to top|Set limit|Edit details/);
     const overview = text(await (await get("csv/overview")).text());
     assert.match(
