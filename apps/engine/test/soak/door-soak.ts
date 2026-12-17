@@ -49,7 +49,7 @@ export default {
 
 function bodyOf(seed: number): Uint8Array {
   const b = new Uint8Array(SIZE);
-  let x = seed >>> 0 || 1;
+  let x = seed >>> 0 === 0 ? 1 : seed >>> 0;
   for (let i = 0; i < b.length; i++) {
     x ^= x << 13;
     x >>>= 0;
