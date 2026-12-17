@@ -334,6 +334,39 @@ describe("followPack", () => {
     ).rejects.toThrow(/no longer has this pack's build/);
   });
 
+  it("ends a flight built in memory from its end object, whose last part carries no end of its own", async () => {
+    // The last part, 10 bytes short of its plan, without metadata: its end is `<prefix>/end`.
+    const f = await stored(34);
+    const prefix = `flights/${f.repo}/${f.plan.hash}`;
+    const follow = () =>
+      read(
+        followPack({
+          bucket: env.packs,
+          repo: f.repo,
+          prefix,
+          plan: f.plan,
+          sleep: soon,
+          open: async () => "unknown",
+        }),
+      );
+    // Without it, the engine's forgotten flight has no end to give.
+    await expect(follow()).rejects.toThrow(/no longer has this pack's build/);
+    await env.packs.put(
+      `${prefix}/end`,
+      JSON.stringify({ total: 34, trailer: f.trailer, parts: f.parts }),
+    );
+    onTestFinished(async () => {
+      await env.packs.delete(`${prefix}/end`);
+    });
+    expect(await follow()).toEqual(f.pack);
+    // One that doesn't add up is said, never taken.
+    await env.packs.put(
+      `${prefix}/end`,
+      JSON.stringify({ total: 34, trailer: "nope", parts: f.parts }),
+    );
+    await expect(follow()).rejects.toThrow(/end object doesn't add up/);
+  });
+
   it("relays a finished flight the engine forgot whole from R2, however many parts are left, within PARTS_MAX + PART_LOOKS GETs", async () => {
     const f = await stored(8 + 21 * 16, { meta: true });
     expect(f.parts).toBe(22);

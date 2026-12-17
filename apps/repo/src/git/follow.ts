@@ -56,7 +56,7 @@ export function flightPrefix(repo: string, hash: string): string {
  * Part n's R2 key: a flight's parts lie under its own `flights/` prefix; a cover's are lasting pack
  * objects, under `packs/` as every stored pack is (packstore.ts packKey, concat's readStored).
  */
-export function partKey(prefix: string, n: number): string {
+export function partKey(prefix: string, n: number | "end"): string {
   return prefix.startsWith("flights/")
     ? `${prefix}/${String(n)}`
     : `packs/${prefix}/${String(n)}`;
@@ -314,6 +314,35 @@ async function* follow(
     return f.bucket.get(key(n));
   };
 
+  /** Whether R2 has been asked for the flight's end object. */
+  let endLooked = false;
+
+  /** The flight's end object, if it has one: counted as a part's read is. */
+  const endObject = async (): Promise<End | undefined> => {
+    if (gets >= PARTS_MAX + PART_LOOKS)
+      throw new FollowError(
+        `the pack's parts took more than ${String(PARTS_MAX + PART_LOOKS)} reads`,
+      );
+    gets++;
+    const got = await f.bucket.get(partKey(f.prefix, "end"));
+    if (got === null) return undefined;
+    const told: unknown = await got.json().catch(() => undefined);
+    const total: unknown = Reflect.get(Object(told), "total");
+    const trailer: unknown = Reflect.get(Object(told), "trailer");
+    const parts: unknown = Reflect.get(Object(told), "parts");
+    if (
+      !count(total) ||
+      typeof trailer !== "string" ||
+      !/^[0-9a-f]{40}$/.test(trailer) ||
+      !count(parts) ||
+      parts < 1 ||
+      parts > PARTS_MAX ||
+      parts <= stored
+    )
+      throw new FollowError("the pack's end object doesn't add up");
+    return { total, trailer, parts };
+  };
+
   /** One event: from the follow, opened again when it's cut, or from R2 once it's unknown. */
   const take = async (): Promise<Event> => {
     const t0 = now();
@@ -371,6 +400,14 @@ async function* follow(
     const n = stored + 1;
     const got = await get(n);
     if (got === null) {
+      // A flight built in memory ends with a part whose size wasn't known when it began, so its
+      // object has no total or trailer: its end is `<prefix>/end` (eng-flight's /11). Looked for
+      // once, at the first part not there, as one of the reads `get` counts.
+      if (!endLooked) {
+        endLooked = true;
+        const told = await endObject();
+        if (told !== undefined) return { kind: "end", end: told };
+      }
       misses++;
       if (misses >= PART_LOOKS)
         throw new FollowError("the engine no longer has this pack's build");
