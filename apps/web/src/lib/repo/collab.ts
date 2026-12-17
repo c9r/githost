@@ -34,6 +34,7 @@ import {
   type PullCommit,
   type CheckSource,
   type GroupCheck,
+  type ImportedFrom,
   type Issue,
   type IssueEvent,
   type Label,
@@ -635,7 +636,24 @@ export function commentOf(
     updated_at: writtenAt(c.updatedAt ?? c.createdAt),
     reactions: reactionsOf(c.reactions),
     event: "commented",
+    ...importedOf(c.importedFrom),
   };
+}
+
+/** An imported issue's or comment's `imported_from`, present only when it was imported. */
+function importedOf(f: Issues.ImportedFrom | undefined): {
+  imported_from?: ImportedFrom;
+} {
+  return f === undefined
+    ? {}
+    : {
+        imported_from: {
+          sha: f.sha,
+          identity: f.identity,
+          credit: f.credit,
+          mapped_in: f.mappedIn,
+        },
+      };
 }
 
 /** Where the page names the repositories, for cross-references: this one. */
@@ -883,6 +901,7 @@ export function issueOf(
     closed_by: i.closedBy === null ? null : who(i.closedBy.accountId),
     reactions: reactionsOf(i.reactions),
     viewer: viewerOf(viewer),
+    ...importedOf(i.importedFrom),
   };
 }
 

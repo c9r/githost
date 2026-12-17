@@ -2773,6 +2773,88 @@ describe("a session's moments, for its supervisors", () => {
     expect(await moments()).toEqual([{ moment: "resumed", ...plain }]);
   });
 
+  /** A turn of `id`'s that Claude answered, reported by the agent's plugin at `at`. */
+  const turnAt = (id: string, turn: string, at: number): Promise<number> =>
+    seal("agent").then(
+      async (s) =>
+        (
+          await call(AGENT, s, "POST", "/session/usage", {
+            session: id,
+            turns: [
+              {
+                turn,
+                state: "idle",
+                at,
+                usage: [
+                  {
+                    model: "claude-opus-5-5",
+                    requests: 1,
+                    input: 0,
+                    output: 10,
+                    cacheCreation: 0,
+                    cacheRead: 0,
+                  },
+                ],
+              },
+            ],
+          })
+        ).status,
+    );
+
+  it("say a failed session is back at work at its first turn Claude answers, once, without waiting for it to sleep", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await move(
+      moveOf(id, 2, "asleep", {
+        why: "failed: its last turn failed: You've hit your weekly limit",
+      }),
+    );
+    // The failed turn's own report, come late: it ran before the failure, so it says nothing.
+    expect(await turnAt(id, "t1", 1)).toBe(200);
+    await move(moveOf(id, 3, "running"));
+    expect(await turnAt(id, "t1b", 2)).toBe(200);
+    // A turn since it woke, answered: back at work, while it's still running.
+    expect(await turnAt(id, "t2", Date.now() + 1_000)).toBe(200);
+    expect(await newest()).toMatchObject({ failed: null });
+    // Said once: the next turn, and the plain sleep after it, say nothing more.
+    expect(await turnAt(id, "t3", Date.now() + 2_000)).toBe(200);
+    await move(moveOf(id, 4, "asleep"));
+    const plain = { why: null, until: null, detail: null };
+    expect(await moments()).toEqual([
+      { moment: "started", ...plain },
+      {
+        moment: "failed",
+        why: "turn",
+        until: null,
+        detail: "You've hit your weekly limit",
+      },
+      { moment: "resumed", ...plain },
+    ]);
+    // Its maker heard the failure; being back is in the home's timeline, at no call.
+    expect(await toMaker()).toEqual([
+      "mona/scout couldn't be woken: its last turn failed: You've hit your weekly limit",
+    ]);
+  });
+
+  it("say nothing at a turn while the newest moment is already started or resumed", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    expect(await turnAt(id, "t1", Date.now() + 1_000)).toBe(200);
+    const until = Date.now() + 60_000;
+    await move(moveOf(id, 2, "asleep", { until }));
+    await move(moveOf(id, 3, "running"));
+    expect(await turnAt(id, "t2", Date.now() + 2_000)).toBe(200);
+    await move(moveOf(id, 4, "asleep"));
+    const plain = { why: null, until: null, detail: null };
+    expect(await moments()).toEqual([
+      { moment: "started", ...plain },
+      { moment: "waiting", why: "limit", until, detail: null },
+      { moment: "resumed", ...plain },
+    ]);
+  });
+
   it("are each queued for delivery to the home as they're kept, not left for the next thing", async () => {
     await world();
     const id = await started();
@@ -3243,7 +3325,9 @@ describe("an agent's browser session (docs/api/runners.md)", () => {
     );
     expect(page.status).toBe(200);
     expect(page.headers.get("Cache-Control")).toBe("no-store");
-    expect(page.headers.get("Referrer-Policy")).toBe("no-referrer");
+    // same-origin, not no-referrer: under no-referrer browsers post the form with `Origin: null`,
+    // which the Origin check refuses (browser-signin.ts `guarded`).
+    expect(page.headers.get("Referrer-Policy")).toBe("same-origin");
     const csp = page.headers.get("Content-Security-Policy") ?? "";
     expect(csp).toMatch(
       /default-src 'none'; script-src 'nonce-[^']+'; form-action 'self'/,
@@ -3267,6 +3351,10 @@ describe("an agent's browser session (docs/api/runners.md)", () => {
     expect(elsewhere.status).toBe(303);
     expect(elsewhere.headers.get("Location")).toBe("/signin?error=cross_site");
     expect(elsewhere.headers.getSetCookie()).toEqual([]);
+    // What a no-referrer page's own post carries: refused, which is why the page isn't no-referrer.
+    const opaque = await post("null");
+    expect(opaque.headers.get("Location")).toBe("/signin?error=cross_site");
+    expect(opaque.headers.getSetCookie()).toEqual([]);
     const done = await post(origin);
     expect(done.status).toBe(303);
     expect(done.headers.get("Location")).toBe("/mona/kiosk");
