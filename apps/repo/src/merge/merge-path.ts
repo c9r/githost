@@ -1011,6 +1011,11 @@ async function queuePrepareLand(
   return { ok: true, acting, bypass: answer.bypass !== null };
 }
 
+/** What a landing's prepare kept for `ask`, let go of when it won't apply (QueuePath.forgetLand). */
+function queueForgetLand(ask: QueuePath.LandAsk): void {
+  landing.delete(landingKey(ask));
+}
+
 /**
  * A landing's apply, inside the queue's transaction: the base from the group's base to its head
  * (RefsOps.apply, the one door), the pull merged as the enqueuer, its head deleted when the
@@ -1121,6 +1126,7 @@ function queueWriteRefs(
 export type { MergeAs as As };
 export {
   queueApplyLand,
+  queueForgetLand,
   queueGroup,
   queuePrepareLand,
   queueWriteRefs,

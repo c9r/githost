@@ -3,6 +3,7 @@
 // start during an alarm are shared. No serve: invocations as the trace would give them.
 import { deepStrictEqual } from "node:assert/strict";
 import { describe, it } from "node:test";
+import * as MergeQueueOps from "../../apps/repo/src/merge-queue/queue-land.ts";
 import * as Repo from "../../apps/repo/src/routes.ts";
 import { type Invocation, holdCount } from "./subrequests.ts";
 
@@ -101,6 +102,13 @@ void describe("a request beside an alarm", () => {
   void it("shares nothing with an alarm that ran before or after it", () => {
     const r = report(10, 50, [20]);
     deepStrictEqual(overOf([alarm(0, 5, 0), alarm(55, 60, 0), r]), [r]);
+  });
+
+  void it("holds the merge queue's landing of five entries in one step within the alarm's budget", () => {
+    // merge-queue/land: MergePath's prepare for each of MAX_LAND_TOGETHER entries landing together.
+    const a = alarm(5, 60, MergeQueueOps.LAND_SUBREQUESTS);
+    deepStrictEqual(MergeQueueOps.MAX_LAND_TOGETHER, 5);
+    deepStrictEqual(overOf([a]), []);
   });
 
   void it("holds an alarm to its own budget alone", () => {
