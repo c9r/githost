@@ -2880,7 +2880,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-queue-sql.ts:373",
     check:
       "enqueue refuses a revoked runner, and an agent whose owner isn't the runner's owner.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:74",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:78",
     anchor:
       'if (r.revokedAt !== null) return refuse("revoked", "This runner was removed");',
     status: "same",
@@ -2999,7 +2999,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/runners/runner-api.ts:254",
     check:
       "ack: a job id is 16 hex characters, and only this queue's jobs; else 404.",
-    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:420",
+    system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:440",
     anchor: "const j = JobsSql.selectJob(context.sql, id);",
     status: "same",
     how: "[G-ci-83] ",

@@ -2538,7 +2538,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-queue-sql.ts:373",
       check:
         "Enqueue (start/renew/stop/wake) refuses a removed runner and a runner whose owner isn't the agent's owner: a runner runs only its owner's agents.",
-      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:75",
+      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:79",
       anchor: "if (r.ownerId !== body.ownerId)",
       status: "same",
       how: "",
