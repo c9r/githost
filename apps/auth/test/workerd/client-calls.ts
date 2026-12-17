@@ -45,7 +45,7 @@ import {
 } from "./client-replay.ts";
 import type { Fixture } from "../fixtures/fixture.ts";
 import * as CodespacesClient from "../../src/codespaces/codespaces-client.ts";
-import type * as CodespacesOps from "../../src/codespaces/codespaces-ops.ts";
+import type * as CodespacesOps from "../../src/codespaces/codespaces.ts";
 
 const CALLS = {
   "POST /": (f: Fixture<Account.CreateBody, unknown>, sent: Sent[]) => {

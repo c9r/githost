@@ -1,6 +1,6 @@
 // The codespaces aspect's contract fixtures: who may read or change an account's Codespaces secrets, and
 // the claim auth signs for its keys object. No secret's value is ever here.
-import type * as CodespacesOps from "../../src/codespaces/codespaces-ops.ts";
+import type * as CodespacesOps from "../../src/codespaces/codespaces.ts";
 import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
 const claim = {

@@ -15,6 +15,7 @@ import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as RunnerOps from "../runner/runner-ops.ts";
 import { signService } from "../sign.ts";
+import type { ClaimAnswer, ClaimBody } from "./codespaces.ts";
 
 /** The names only a site administrator sets, at any level. */
 const SUBSCRIPTION_NAMES: readonly string[] = [
@@ -23,19 +24,6 @@ const SUBSCRIPTION_NAMES: readonly string[] = [
 ];
 /** The login a person's Remote Control sessions hold: a person's own only. */
 const LOGIN_NAME = "REMOTE_CONTROL_CREDENTIALS_JSON";
-
-interface ClaimBody {
-  /** The secret a write is of, upper-cased; absent for a read or a change of no one secret's value. */
-  readonly name?: string;
-  readonly write: boolean;
-}
-
-interface ClaimAnswer {
-  /** auth's `codespaces` claim for this account, for its keys object: as long-lived as this request. */
-  readonly token: string;
-  /** Who it's for: the person deciding, recorded as the secret's setter. */
-  readonly by: number;
-}
 
 function parseClaim(body: unknown): ClaimBody {
   const get = (k: string): unknown =>
@@ -98,5 +86,4 @@ async function claim(
   return { token, by };
 }
 
-export type { ClaimAnswer, ClaimBody };
 export { LOGIN_NAME, SUBSCRIPTION_NAMES, claim, parseClaim };
