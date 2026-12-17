@@ -284,6 +284,24 @@ export async function putRoute(
           throw bad("The body ended inside the pack's index");
         })
       : undefined;
+  if (split !== undefined && !(await wholeIndex(split.first)))
+    throw bad("Not a version 2 pack index, or not whole");
+  // The pack's last 20 bytes, its checksum, kept as it streams: the index must name it.
+  let trailer = new Uint8Array(0);
+  const source =
+    split === undefined
+      ? rest
+      : split.rest.pipeThrough(
+          new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, c) {
+              const joined = new Uint8Array(trailer.length + chunk.length);
+              joined.set(trailer, 0);
+              joined.set(chunk, trailer.length);
+              trailer = joined.slice(Math.max(0, joined.length - 20));
+              c.enqueue(chunk);
+            },
+          }),
+        );
   const sized = new FixedLengthStream(bytes);
   // Together: a body of the wrong length fails the pipe and the put at once, and neither failure
   // is left unhandled.
@@ -291,7 +309,7 @@ export async function putRoute(
     ctx.packs.put(packKey(key), sized.readable, {
       onlyIf: new Headers({ "If-None-Match": "*" }),
     }),
-    (split?.rest ?? rest).pipeTo(sized.writable),
+    source.pipeTo(sized.writable),
   ]);
   if (stored === null)
     throw new HttpError({
@@ -300,9 +318,32 @@ export async function putRoute(
       message: `${key} is already stored`,
     });
   const at = indexKey(key);
-  if (split !== undefined && at !== undefined)
+  if (split !== undefined && at !== undefined) {
+    // Another pack's index would fail every read of this one (main.rs fetch_stored checks the
+    // pair): refused, and the pack, stored, is the caller's to collect as a failed try's.
+    const named = split.first.subarray(
+      split.first.length - 40,
+      split.first.length - 20,
+    );
+    if (!sameBytes(named, trailer))
+      throw bad("The index names another pack's checksum");
     await ctx.packs.put(packKey(at), split.first);
+  }
   return Response.json({ key, bytes: stored.size });
+}
+
+/** Whether `idx` is a version 2 pack index whose own trailing SHA-1 is of the bytes before it. */
+async function wholeIndex(idx: Uint8Array): Promise<boolean> {
+  const view = new DataView(idx.buffer, idx.byteOffset, idx.byteLength);
+  if (view.getUint32(0) !== 0xff744f63 || view.getUint32(4) !== 2) return false;
+  const own = new Uint8Array(
+    await crypto.subtle.digest("SHA-1", idx.subarray(0, idx.length - 20)),
+  );
+  return sameBytes(own, idx.subarray(idx.length - 20));
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 /** POST /logs/put: the framed head read, then the log stored (logs.ts storeLog). */

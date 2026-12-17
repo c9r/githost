@@ -1297,6 +1297,42 @@ void describe("engine clients", () => {
       },
     );
     assert.equal(again.status, 409);
+    // An index that isn't whole, or is another pack's, is refused, and none is stored.
+    const blob = execFileSync(
+      "git",
+      ["-C", work, "hash-object", "-w", "--stdin"],
+      {
+        input: "another pack\n",
+        encoding: "utf8",
+      },
+    ).trim();
+    const other = join(tmp, "put-other.pack");
+    writeFileSync(
+      other,
+      execFileSync("git", ["-C", work, "pack-objects", "--stdout"], {
+        input: blob + "\n",
+      }),
+    );
+    execFileSync("git", ["index-pack", other]);
+    const otherIndex = new Uint8Array(
+      readFileSync(other.replace(/\.pack$/, ".idx")),
+    );
+    const flipped = index.slice();
+    flipped[100] = (flipped[100] ?? 0) ^ 1;
+    for (const [why, bad] of [
+      ["not whole", flipped],
+      ["another pack's", otherIndex],
+    ] as const) {
+      const k = `${REPO}/1700000000999-wrongindex-${why.replace(/\W/g, "")}.pack`;
+      const body = new Uint8Array(bad.byteLength + pack.byteLength);
+      body.set(bad, 0);
+      body.set(pack, bad.byteLength);
+      const res = await client("put", { grant: push, scope, key: k }, body, {
+        "x-index": String(bad.byteLength),
+      });
+      assert.equal(res.status, 400, why);
+      assert.equal(await r2.head(`packs/${indexOf(k)}`), null, why);
+    }
     for (const [why, n] of [
       ["short of an index", 1071],
       ["past MAX_INDEX", 1024 * 1024 + 1],
