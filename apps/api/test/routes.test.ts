@@ -3371,8 +3371,8 @@ const CASES: readonly Case[] = [
       ["PUT", "/:secret_name/repositories", { selected_repository_ids: [1] }],
       ["PUT", "/:secret_name/repositories/:repository_id", undefined],
       ["DELETE", "/:secret_name/repositories/:repository_id", undefined],
-    ] as const
-  ).flatMap(([method, suffix, body]: readonly [string, string, object?]) =>
+    ] satisfies readonly (readonly [string, string, object | undefined])[]
+  ).flatMap(([method, suffix, body]) =>
     (
       [
         ["/api/v3/user/codespaces/secrets", "/api/v3/user/codespaces/secrets"],
