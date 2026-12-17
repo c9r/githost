@@ -1393,6 +1393,12 @@ export interface CodeActions {
        * answered as one not stored, and what's sent that only they hold is stored again.
        */
       unreadable: readonly string[];
+      /**
+       * In a fork, packs borrowed from a repository its writer can't read: fenced out as `unreadable`
+       * is, but for what the fork's last scan reached (`reach`, its key; null before the first scan).
+       */
+      lent?: readonly string[] | undefined;
+      reach?: string | null | undefined;
     };
     answer: {
       oid: string;

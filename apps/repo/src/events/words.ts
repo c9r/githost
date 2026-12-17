@@ -13,13 +13,15 @@ import { readVersion } from "@githost/lib/versions";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Repo from "../repo/repo.ts";
-import { excerptOf, type Excerpt } from "./excerpt.ts";
+import { excerptOf, passagesOf, type Excerpt } from "./excerpt.ts";
 import type * as Events from "./events.ts";
 
 /** A comment's or review's opening words, and who wrote it: whose activity shows them too. */
 interface Written {
   readonly author: Repo.Actor;
   readonly excerpt: Excerpt;
+  /** Its paragraphs that @mention someone (excerpt.ts `passagesOf`). */
+  readonly passages: readonly string[];
 }
 
 type Wrote = "posted" | "changed";
@@ -53,6 +55,7 @@ const wordsOf = (row: {
   author: { accountId: row.authorId, ownerId: row.authorOwnerId },
   // A deleted comment says nothing, whatever its tombstone keeps for a restore.
   excerpt: excerptOf((row.deletedAt ?? null) === null ? row.body : ""),
+  passages: (row.deletedAt ?? null) === null ? passagesOf(row.body) : [],
 });
 
 /** The words of `event`'s comment or review as they stand: one row by key. Undefined: it has none. */

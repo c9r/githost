@@ -1311,7 +1311,6 @@ mod carry_tests {
         assert_eq!(able(false, 1).0, 200, "only a carrying pull is capped");
     }
 
-        assert!(super::super::make::make(&cfg, repo, &g(), &o).is_err());
     /// githost's own tokens in what the engine makes: a suggestion's line or a blob made
     /// over the API holding one, or a merge whose message does, is refused with its account and hash (never
     /// its text) and stores nothing. What a merge stores is only what it makes: a head's own objects were

@@ -298,7 +298,21 @@ interface Use extends KeyPlace.Request {
   readonly key: string;
 }
 
-/** An agent's ask for a key it lacks: the name, where it would go, and why, in its words. */
+/**
+ * A person told of an ask (Repo's askFor), by id and their login as it was then. `chain`: they answer for the agent,
+ * so the agent may hear it was them; false for a saver who doesn't, whom the agent never learns of (rev-auth: an
+ * agent's ask mustn't probe which keys a repository has, or who saved them).
+ */
+interface Told {
+  readonly id: number;
+  readonly login: string;
+  readonly chain: boolean;
+}
+
+/**
+ * An agent's ask for a key it lacks: the name, where it would go, and why, in its words. `told`: the people its
+ * Notifications line went to, at most MAX_TOLD.
+ */
 interface Ask {
   readonly id: number;
   readonly agentId: number;
@@ -307,6 +321,23 @@ interface Ask {
   readonly place: KeyPlace.Place;
   readonly why: string;
   readonly askedAt: number;
+  readonly told: readonly Told[];
+}
+
+/**
+ * POST /asks's answer: the ask; whether the agent had it open already (then nobody is told again); and who saved a
+ * key of that name here, when a person did, the first to ask (an agent's key is given only by that agent).
+ */
+interface Asked {
+  readonly ask: Ask;
+  readonly again: boolean;
+  readonly saver: number | null;
+}
+
+/** PUT /asks/:id's answer: the key as given, and the ask it answered, gone now. */
+interface Answered {
+  readonly key: KeyView;
+  readonly ask: Ask;
 }
 
 /** POST /asks, from Repo for the agent its claim is for. */
@@ -354,6 +385,8 @@ interface AsksAnswer {
 const MAX_ASKS = 20;
 /** Most one agent may have open in a repository, so one can't crowd out the rest. */
 const MAX_AGENT_ASKS = 3;
+/** Most people an ask's line goes to: a fixed number of calls, whatever the chain (key-asks.md). */
+const MAX_TOLD = 2;
 
 /** Who asked to use a key: an agent, a CI job by its id, or the repository's mirror by the repository's. */
 interface UsedBy {
@@ -623,10 +656,13 @@ export type {
   MirrorUseBody,
   MirrorView,
   AnswerBody,
+  Answered,
   Ask,
   AskBody,
+  Asked,
   AsksAnswer,
   AskView,
+  Told,
   ChangeBody,
   GiveBody,
   SaverKind,
@@ -676,6 +712,7 @@ export {
   CLAUDE_HOST,
   MAX_AGENT_ASKS,
   MAX_ASKS,
+  MAX_TOLD,
   KEEP_USED_MS,
   USED_PAGE,
   LISTED_USERS,

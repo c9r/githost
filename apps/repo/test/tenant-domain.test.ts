@@ -6578,6 +6578,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       why: "turn",
       until: null,
       detail: "API Error: 529 overloaded",
+      by: null,
       at: now - 10 * 60_000,
     });
     expect(byText(await list()).get("Landing the fix")).toMatchObject({
@@ -6637,6 +6638,12 @@ describe("the feed and reviews, as a reader sees them", () => {
       ["ended", A.person],
       ["resumed", null],
     ]);
+    // A status says who ended its session too, so Standing can say "stopped by" them.
+    expect(byText(await list()).get("Landing the fix")).toMatchObject({
+      moment: "ended",
+      why: "stopped",
+      by: A.person,
+    });
   });
 
   it("leaves a retired agent out of the latest, and keeps what it said", async () => {
