@@ -262,6 +262,15 @@ const PROJECTS_ROUTES: readonly Route[] = [
   {
     aspect: "projects",
     method: "GET",
+    path: "/views/:viewNumber(\\d+)/roadmap",
+    accepts: READ,
+    subrequests: 1,
+    summary:
+      "Projects.Roadmap: a roadmap's one read (projects-grid.ts roadmap). The grid's groups (one column), each with its span over the whole group and a page of rows with their start, target, marker dates and milestone; the iterations and milestones its markers draw. startField/targetField override the saved ones; from/to bound the milestones. The Tenant (1), whatever the items or groups.",
+  },
+  {
+    aspect: "projects",
+    method: "GET",
     path: "/views/:viewNumber(\\d+)/items",
     accepts: READ,
     subrequests: 1,

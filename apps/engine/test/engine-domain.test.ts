@@ -1263,6 +1263,89 @@ void describe("engine clients", () => {
         "nothing stored",
       );
     }
+    // With its index: stored beside the pack, after it; none with a refused pack, a job's roots,
+    // or a length outside an index's.
+    const file = join(tmp, "put-indexed.pack");
+    writeFileSync(file, pack);
+    execFileSync("git", ["index-pack", file]);
+    const index = new Uint8Array(readFileSync(file.replace(/\.pack$/, ".idx")));
+    const indexed = `${REPO}/1700000000999-indexed.pack`;
+    const both = new Uint8Array(index.byteLength + pack.byteLength);
+    both.set(index, 0);
+    both.set(pack, index.byteLength);
+    const withIndex = await client(
+      "put",
+      { grant: push, scope, key: indexed },
+      both,
+      {
+        "x-index": String(index.byteLength),
+      },
+    );
+    assert.equal(withIndex.status, 200, await withIndex.clone().text());
+    const r2 = await mf.getR2Bucket("packs", "githost-engine");
+    const packAt = await r2.get(`packs/${indexed}`);
+    const indexAt = await r2.get(`packs/${indexOf(indexed)}`);
+    assert.ok(packAt !== null && indexAt !== null);
+    assert.deepEqual(new Uint8Array(await packAt.arrayBuffer()), pack);
+    assert.deepEqual(new Uint8Array(await indexAt.arrayBuffer()), index);
+    const again = await client(
+      "put",
+      { grant: push, scope, key: indexed },
+      both,
+      {
+        "x-index": String(index.byteLength),
+      },
+    );
+    assert.equal(again.status, 409);
+    // An index that isn't whole, or is another pack's, is refused, and none is stored.
+    const blob = execFileSync(
+      "git",
+      ["-C", work, "hash-object", "-w", "--stdin"],
+      {
+        input: "another pack\n",
+        encoding: "utf8",
+      },
+    ).trim();
+    const other = join(tmp, "put-other.pack");
+    writeFileSync(
+      other,
+      execFileSync("git", ["-C", work, "pack-objects", "--stdout"], {
+        input: blob + "\n",
+      }),
+    );
+    execFileSync("git", ["index-pack", other]);
+    const otherIndex = new Uint8Array(
+      readFileSync(other.replace(/\.pack$/, ".idx")),
+    );
+    const flipped = index.slice();
+    flipped[100] = (flipped[100] ?? 0) ^ 1;
+    for (const [why, bad] of [
+      ["not whole", flipped],
+      ["another pack's", otherIndex],
+    ] as const) {
+      const k = `${REPO}/1700000000999-wrongindex-${why.replace(/\W/g, "")}.pack`;
+      const body = new Uint8Array(bad.byteLength + pack.byteLength);
+      body.set(bad, 0);
+      body.set(pack, bad.byteLength);
+      const res = await client("put", { grant: push, scope, key: k }, body, {
+        "x-index": String(bad.byteLength),
+      });
+      assert.equal(res.status, 400, why);
+      assert.equal(await r2.head(`packs/${indexOf(k)}`), null, why);
+    }
+    for (const [why, n] of [
+      ["short of an index", 1071],
+      ["past MAX_INDEX", 1024 * 1024 + 1],
+    ] as const) {
+      const k = `${REPO}/1700000000999-badindex-${String(n)}.pack`;
+      const res = await client(
+        "putFramed",
+        { grant: push, scope, key: k, bytes: pack.byteLength, index: n },
+        both,
+      );
+      assert.equal(res.status, 400, why);
+      assert.equal(await r2.head(`packs/${k}`), null, why);
+    }
     // A job's roots go in under the job's grant only, and only whole lines of an oid each.
     const job = await grant("job", scope, REPO);
     const rootsKey = `${REPO}/1700000000999-job.roots`;
@@ -1279,6 +1362,18 @@ void describe("engine clients", () => {
       );
     assert.equal((await putRoots(push, rootsKey, roots)).status, 403);
     assert.equal((await putRoots(job, key, roots)).status, 403);
+    const rootsIndexed = await client(
+      "putFramed",
+      {
+        grant: job,
+        scope,
+        key: rootsKey,
+        bytes: roots.byteLength,
+        index: 1072,
+      },
+      roots,
+    );
+    assert.equal(rootsIndexed.status, 400, "a job's roots have no index");
     assert.ok((await putRoots(job, rootsKey, roots.subarray(1))).status >= 400);
     const ok = await putRoots(job, rootsKey, roots);
     assert.equal(ok.status, 200, await ok.clone().text());
