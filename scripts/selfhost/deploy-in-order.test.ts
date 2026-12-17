@@ -71,3 +71,40 @@ void test("any other failure isn't tried again", async () => {
   assert.match(message ?? "", /10021/);
   assert.match(message ?? "", /Fix what's reported above first/);
 });
+
+void test("sign-in failing after an upload rolls back what went up, the last first, and stops", async () => {
+  const calls: string[] = [];
+  const back: string[] = [];
+  const message = await deployInOrder(
+    ["a", "b", "c"].map((worker): Deploy => ({
+      dir: ".",
+      worker,
+      instance: "i.json",
+    })),
+    {
+      deploy: (d) => {
+        calls.push(d.worker);
+        return Promise.resolve(ok);
+      },
+      say: () => undefined,
+      keep: (worker) => `${worker}.log`,
+      guard: (d) =>
+        Promise.resolve(
+          d.worker === "b"
+            ? { name: "GET /api/v3/user", ok: false, detail: "HTTP 401" }
+            : undefined,
+        ),
+      rollBack: (uploaded) => {
+        back.push(...uploaded.map((d) => d.worker).reverse());
+        return Promise.resolve(uploaded.map((d) => `${d.worker}: back`));
+      },
+    },
+  );
+  assert.equal(calls.join(""), "ab");
+  assert.equal(back.join(""), "ba");
+  assert.match(
+    message ?? "",
+    /after b's upload: GET \/api\/v3\/user, HTTP 401/,
+  );
+  assert.match(message ?? "", /Never uploaded: c\./);
+});

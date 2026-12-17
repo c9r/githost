@@ -793,6 +793,11 @@ interface ForksHeadGoneMessage {
   readonly type: "forks/head-gone";
   /** The last base done: the step resumes after it. */
   readonly cursor: number;
+  /**
+   * Who deleted this repository: each base's head_ref_deleted names them, as GitHub's does. Absent
+   * in a message queued before it was kept (read as null: nobody named).
+   */
+  readonly by?: Repo.Actor | null | undefined;
 }
 
 /** Pulls a base marks head-gone in one call: one transaction each, no subrequest. */
@@ -802,11 +807,11 @@ const HEAD_GONE_STEP = 100;
  * This repository is being deleted (RepoOps.removeRepo, in its transaction): when its branches
  * head pulls elsewhere, queue telling those bases.
  */
-function deleting(context: Repo.Context): void {
+function deleting(context: Repo.Context, by: Repo.Actor | null): void {
   if (ForksSql.selectOutgoingBases(context.sql, 0, 1).length === 0) return;
   QueueSql.enqueue<ForksHeadGoneMessage>(
     context.sql,
-    { type: "forks/head-gone", cursor: 0 },
+    { type: "forks/head-gone", cursor: 0, by },
     { priority: Queue.PRIORITY_BACKGROUND },
   );
 }
@@ -865,6 +870,7 @@ async function headGoneStep(
     context.entity.repoId,
     packs,
     context.entity.visibility === "public",
+    message.by ?? null,
   );
   if (
     answer !== "gone" &&
@@ -885,22 +891,24 @@ async function headGoneStep(
     context.storage.transactionSync(() =>
       QueueSql.enqueue<ForksHeadGoneMessage>(
         context.sql,
-        { type: "forks/head-gone", cursor },
+        { type: "forks/head-gone", cursor, by: message.by ?? null },
         { priority: Queue.PRIORITY_BACKGROUND },
       ),
     );
 }
 
 /**
- * POST /forks/head-gone, in a base: repository `head` was deleted. Its `packs` are listed here
- * (the head borrows a public one's for this repository next), and its pulls here are marked head-gone, ≤
- * HEAD_GONE_STEP a call (`more` when others remain). No subrequest.
+ * POST /forks/head-gone, in a base: repository `head` was deleted, by `by` (null: not known). Its
+ * `packs` are listed here (the head borrows a public one's for this repository next), and its pulls
+ * here are marked head-gone, ≤ HEAD_GONE_STEP a call (`more` when others remain), each event naming
+ * the deleter. No subrequest.
  */
 function headGone(
   access: Repo.ContextAccess,
   head: number,
   packs: readonly Forks.Pack[],
   lent: boolean,
+  by: Repo.Actor | null,
   now: number,
 ): Forks.HeadGoneAnswer {
   const { context } = access;
@@ -913,7 +921,7 @@ function headGone(
     HEAD_GONE_STEP + 1,
   );
   const marking = pulls.slice(0, HEAD_GONE_STEP);
-  for (const number of marking) PullsOps.markHeadGone(access, number, now);
+  for (const number of marking) PullsOps.markHeadGone(access, number, by, now);
   const more = pulls.length > HEAD_GONE_STEP;
   // A private head: once every pull from it is marked, each adopts its head from those packs.
   if (!lent && !more && packs.length > 0)
