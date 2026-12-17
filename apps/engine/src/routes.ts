@@ -22,11 +22,11 @@ const MAX_CONCAT = 8;
 
 /**
  * Most R2 gets one concat makes: a key's one, a parted pack's one a part. A clone streams a base
- * and a rest, each a cover that may be parted (at most about 16 parts: a cover's parts are its
- * estimate over 16, cover-flight.md), and the packs since: 2 × 16 + MAX_CONCAT. RepoDomain plans
+ * and a rest, each a cover that may be parted (at most COVER_PARTS_MAX parts: RepoDomain sizes a
+ * cover's parts so, cover-flight.md), and the packs since: 2 × 20 + MAX_CONCAT. RepoDomain plans
  * no stream past it; that clone's pack is built by the engine.
  */
-const MAX_CONCAT_GETS = 2 * 16 + MAX_CONCAT;
+const MAX_CONCAT_GETS = 2 * 20 + MAX_CONCAT;
 
 /**
  * What a Container's start waits after each /health that didn't answer, doubling from 100 ms to
