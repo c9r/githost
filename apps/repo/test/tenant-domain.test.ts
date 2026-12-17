@@ -808,6 +808,41 @@ describe("the one rule", () => {
     });
   });
 
+  it("tells whoever removes an org's agent that it still reaches the repository by its grant (#105)", async () => {
+    await buildWorld();
+    const t = tenantName("org");
+    const at =
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent);
+    await ok(t, "PUT", at, as("person"), {
+      role: "admin",
+      refs: null,
+      paths: null,
+    });
+    const removed = await ok(t, "DELETE", at, as("person"));
+    // Its grant gives it its role here, so it isn't out: never answered as out.
+    expect(removed).toMatchObject({
+      stillReaches: { maker: null },
+    });
+    const still = Reflect.get(Object(removed), "stillReaches");
+    expect(Reflect.get(Object(still), "role")).not.toBeNull();
+    // And /reach/role, which can() and the permission endpoint read, says the same.
+    expect(
+      await ok(
+        t,
+        "GET",
+        "/reach/role?repoId=" +
+          String(REPOS.orgRepo) +
+          "&accountId=" +
+          String(A.orgAgent) +
+          "&chain=" +
+          String(A.person) +
+          "&homeId=" +
+          String(A.org),
+        repoSvc("authorize"),
+      ),
+    ).toMatchObject({ role: Reflect.get(Object(still), "role") });
+  });
+
   it("gives an org's agent its grant as its role in the org's repositories, whatever the base or a direct role says", async () => {
     await buildWorld();
     const t = tenantName("org");

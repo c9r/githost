@@ -1513,12 +1513,15 @@ function stillReaches(
     const own = ReachSql.chainRankOn(sql, repoId, [accountId], options);
     return { role: own === 0 ? null : ReachSql.roleAt(own), maker: null };
   }
-  const lowest = ReachSql.chainRankOn(
-    sql,
-    repoId,
-    [accountId, ...chain],
-    options,
-  );
+  // role()'s rule, the same rows: an organization's agent ranks by its grant here (GRANT_RANK in
+  // linkRank), and one with no person in its chain has nothing.
+  const accounts = [accountId, ...chain];
+  const unrooted =
+    accounts.every((id) => isAgentId(id)) &&
+    ReachSql.grantRankOn(sql, repoId, accountId) !== undefined;
+  const lowest = unrooted
+    ? 0
+    : ReachSql.chainRankOn(sql, repoId, accounts, options);
   if (lowest === 0) return null;
   const makerId = chain[0];
   const above =
