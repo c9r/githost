@@ -503,6 +503,9 @@ void test("a body that missed its digest is described by counts: where it stops 
   assert.equal(firstInvalidUtf8(Buffer.from([0x61, 0xc3])), 1); // cut short
   assert.equal(firstInvalidUtf8(Buffer.from([0x61, 0xe2, 0x41, 0x41])), 1); // no continuation
   assert.equal(firstInvalidUtf8(Buffer.from([0x80])), 0); // a continuation alone
+  assert.equal(firstInvalidUtf8(Buffer.from([0x61, 0xe0, 0x80, 0x80])), 1); // overlong
+  assert.equal(firstInvalidUtf8(Buffer.from([0x61, 0xed, 0xa0, 0x80])), 1); // a surrogate
+  assert.equal(firstInvalidUtf8(Buffer.from([0xf4, 0x90, 0x80, 0x80])), 0); // past U+10FFFF
 });
 
 void test("an export whose start arrived changed drops what it started and starts once more; a second change fails it", async () => {
@@ -524,8 +527,14 @@ void test("an export whose start arrived changed drops what it started and start
       if (req.method === "POST") {
         posts++;
         const good = manifest(`e${String(posts)}`);
-        // The start's id still readable in what arrived, its first byte changed.
-        const sent = posts <= changes ? "X" + good.slice(1) : good;
+        // Changed and still parsing, so its id is read and the export dropped; changed twice, it no
+        // longer parses, and its id isn't trusted.
+        const sent =
+          posts > changes
+            ? good
+            : posts === 1
+              ? good.replace('"prefixes"', '"prefixez"')
+              : "X" + good.slice(1);
         res
           .writeHead(201, {
             "content-type": "application/json",
