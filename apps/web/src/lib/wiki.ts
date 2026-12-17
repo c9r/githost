@@ -21,7 +21,16 @@ import { repoPath } from "./format.ts";
 
 // The name rules are the Repo object's (apps/repo/src/wiki/wiki-links.ts), so the pages, saves and
 // MCP read a name alike; re-exported for the pages that import them from here.
-export { FOOTER, HOME, nameOfFile, nameOfTitle, resolveLink, SIDEBAR, titleOf, WikiIndex };
+export {
+  FOOTER,
+  HOME,
+  nameOfFile,
+  nameOfTitle,
+  resolveLink,
+  SIDEBAR,
+  titleOf,
+  WikiIndex,
+};
 export type { Resolved };
 
 /** The repository that holds `repo`'s wiki. */

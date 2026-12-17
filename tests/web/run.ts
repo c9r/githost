@@ -1144,11 +1144,41 @@ jobs:
     auth: `Bearer ${keeper.token}`,
     body: { has_wiki: true },
   });
-  const wikiMade = await api<{ url: string }>("POST", "/acceptance/repos", {
-    body: { name: "atlas.wiki", admins: ["keeper"], writers: ["builder"] },
-  });
+  // The wiki is made on its first page, as an agent makes it (MCP save_wiki_page), then cloned
+  // and pushed with git like any repository.
+  {
+    const r = await fetch(`${BASE}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${builder.token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "save_wiki_page",
+          arguments: {
+            repo: "acceptance/atlas",
+            page: "Home",
+            content: "# atlas\n",
+            base: null,
+          },
+        },
+      }),
+    });
+    const t = await r.text();
+    expect(
+      r.ok && !t.includes('"isError":true'),
+      `starting the wiki: ${r.status} ${t.slice(0, 300)}`,
+    );
+  }
   const ww = join(tmp, "atlas-wiki");
-  await git(tmp, "init", "-q", "-b", "main", ww);
+  const wikiRemote = remote.replace(/\.git$/, ".wiki.git");
+  await git(tmp, "clone", "-q", wikiRemote, ww);
   mkdirSync(join(ww, "product"), { recursive: true });
   writeFileSync(
     join(ww, "Home.md"),
@@ -1165,16 +1195,7 @@ jobs:
   writeFileSync(join(ww, "_Footer.md"), "Kept by the atlas team.\n");
   await git(ww, "add", ".");
   await git(ww, "commit", "-qm", "Start the wiki");
-  await git(
-    ww,
-    "push",
-    "-q",
-    wikiMade.url.replace(
-      "://",
-      `://builder:${encodeURIComponent(builder.token)}@`,
-    ),
-    "main",
-  );
+  await git(ww, "push", "-q", "origin", "HEAD");
   const pages: PageChecks = [
     // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
     ["/", [">Home</h1>", "Describe the parser", "Review<span"]],
