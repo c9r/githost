@@ -820,9 +820,7 @@ describe("the one rule", () => {
       as("agent"),
     );
     expect(Reflect.get(Object(listed), "people")).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ accountId: A.agent }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ accountId: A.agent })]),
     );
   });
 
