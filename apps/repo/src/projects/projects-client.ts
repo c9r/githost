@@ -331,13 +331,8 @@ async function deleteView(
   ).json<Projects.FramedView>();
 }
 
-/** A view's grid (GET /views/:n/grid), its query as projects-parse.ts parseGridQuery reads it. */
-async function gridOf(
-  access: Projects.ProjectAccess,
-  projectId: number,
-  number: number,
-  q: Projects.GridQuery,
-): Promise<Projects.Grid> {
+/** A grid's query as projects-parse.ts parseGridQuery reads it. */
+function gridParams(q: Projects.GridQuery): URLSearchParams {
   const p = new URLSearchParams();
   if (q.filter !== null) p.set("filter", q.filter);
   if (q.sortBy !== null)
@@ -349,19 +344,54 @@ async function gridOf(
   if (q.verticalGroupBy !== null)
     p.set("verticalGroupBy", q.verticalGroupBy.join(","));
   p.set("perCell", String(q.perCell));
+  if (q.slice !== null) p.set("slice", q.slice);
   if ("cell" in q.page) {
     p.set("group", q.page.cell.group);
     p.set("column", q.page.cell.column);
     p.set("after", q.page.cell.after);
   } else if (q.page.groups.after !== null) p.set("after", q.page.groups.after);
+  return p;
+}
+
+/** A view's grid (GET /views/:n/grid). */
+async function gridOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.GridQuery,
+): Promise<Projects.Grid> {
   return (
     await callProject(
       access,
       projectId,
       "GET",
-      "/views/" + seg(number) + "/grid?" + p.toString(),
+      "/views/" + seg(number) + "/grid?" + gridParams(q).toString(),
     )
   ).json<Projects.Grid>();
+}
+
+/** A view's roadmap (GET /views/:n/roadmap), its query as parseRoadmapQuery reads it. */
+async function roadmapOf(
+  access: Projects.ProjectAccess,
+  projectId: number,
+  number: number,
+  q: Projects.RoadmapQuery,
+): Promise<Projects.Roadmap> {
+  const p = gridParams(q);
+  if (q.startField !== null) p.set("startField", String(q.startField));
+  if (q.targetField !== null) p.set("targetField", String(q.targetField));
+  if (q.window !== null) {
+    p.set("from", q.window.from);
+    p.set("to", q.window.to);
+  }
+  return (
+    await callProject(
+      access,
+      projectId,
+      "GET",
+      "/views/" + seg(number) + "/roadmap?" + p.toString(),
+    )
+  ).json<Projects.Roadmap>();
 }
 
 /** GitHub's view items (GET /views/:n/items): a page. */
@@ -386,6 +416,7 @@ async function viewItems(
 export type { ItemWrite };
 export {
   gridOf as grid,
+  roadmapOf as roadmap,
   viewItems,
   createView,
   deleteView,
