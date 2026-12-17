@@ -47,6 +47,8 @@ interface QueueRerun {
   readonly scheduled: number;
   readonly latest: number;
   readonly priority: Queue.Priority;
+  /** A replace set its time: the later time the run had kept goes, as a replace's does on a row. */
+  readonly replaced: boolean;
 }
 
 /** The message the drain is running: claimed in memory, and what's asked of it meanwhile. */
@@ -129,17 +131,18 @@ function isRunning(memory: QueueMemory, type: string, key: string): boolean {
 }
 
 /** A trigger for the running message: it runs again, by the earliest asked and the latest. */
-function askRerun(memory: QueueMemory, ask: QueueRerun, exact: boolean): void {
+function askRerun(memory: QueueMemory, ask: QueueRerun): void {
   const running = memory.running;
   if (running === undefined) return;
   const was = running.rerun;
   running.rerun =
-    was === undefined || exact
+    was === undefined || ask.replaced
       ? ask
       : {
           scheduled: Math.min(was.scheduled, ask.scheduled),
           latest: Math.max(was.latest, ask.latest),
           priority: Math.min(was.priority, ask.priority) as Queue.Priority,
+          replaced: was.replaced,
         };
 }
 
@@ -190,11 +193,12 @@ function joinQueueMessage<M extends Queue.Message>(
   const scheduled = params.scheduled ?? now;
   const key = JSON.stringify(message);
   if (isRunning(memory, message.type, key)) {
-    askRerun(
-      memory,
-      { scheduled, latest: scheduled, priority: params.priority },
-      false,
-    );
+    askRerun(memory, {
+      scheduled,
+      latest: scheduled,
+      priority: params.priority,
+      replaced: false,
+    });
     return;
   }
   const written = sql
@@ -258,11 +262,12 @@ function replaceQueueMessage<M extends Queue.Message>(
   const scheduled = params.scheduled ?? now;
   const key = JSON.stringify(message);
   if (isRunning(memory, message.type, key)) {
-    askRerun(
-      memory,
-      { scheduled, latest: scheduled, priority: params.priority },
-      true,
-    );
+    askRerun(memory, {
+      scheduled,
+      latest: scheduled,
+      priority: params.priority,
+      replaced: true,
+    });
     return;
   }
   const written = sql
@@ -415,13 +420,20 @@ function rerunOf(
     claimed.latest !== null && claimed.latest > claimed.claimedAt
       ? claimed.latest
       : null;
-  if (later === null) return asked;
+  if (later === null || asked?.replaced === true) return asked;
   if (asked === undefined)
-    return { scheduled: later, latest: later, priority: claimed.priority };
+    return {
+      scheduled: later,
+      latest: later,
+      priority: claimed.priority,
+      replaced: false,
+    };
+  // Both run: the time asked as it ran, and the later one it kept, whichever comes first.
   return {
-    scheduled: asked.scheduled,
+    scheduled: Math.min(asked.scheduled, later),
     latest: Math.max(asked.latest, later),
     priority: asked.priority,
+    replaced: false,
   };
 }
 

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import type { DurableObjectState, SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as CollectOps from "../src/packs/collect-ops.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
 import * as RefsActor from "../src/refs/refs-actor.ts";
@@ -223,6 +224,53 @@ describe("work asked for while it waits", () => {
         },
       );
       expect(waiting(sql, "test/t")).toEqual([now, now]);
+    });
+  });
+
+  it("runs by the later time it kept, when it asks for itself later still as it runs", async () => {
+    await withSql("queue-piles-rerun", (sql) => {
+      const now = Date.now() + HOUR_MS;
+      const ask = (at: number) =>
+        QueueSql.enqueue(
+          sql,
+          { type: "test/r" },
+          { priority: 1, scheduled: at },
+        );
+      ask(now + 30);
+      ask(now + 5);
+      const first = QueueSql.claim(sql, now + 5).claimed;
+      if (first === undefined) throw new Error("nothing claimed");
+      // A receiver that arms its own next step past the time it was also asked for.
+      ask(now + 60);
+      QueueSql.ack(sql, first);
+      expect(
+        sql
+          .exec<{ scheduled: number; latest: number | null }>(
+            "SELECT scheduled, latest FROM actor_queue WHERE type = 'test/r'",
+          )
+          .toArray(),
+      ).toEqual([{ scheduled: now + 30, latest: now + 60 }]);
+      // A replace as it runs sets the time exactly, as it does on a waiting row.
+      ask(now + 90);
+      const second = QueueSql.claim(sql, now + 30).claimed;
+      if (second === undefined) throw new Error("nothing claimed");
+      QueueSql.replace(
+        sql,
+        { type: "test/r" },
+        { priority: 1, scheduled: now + 45 },
+      );
+      QueueSql.ack(sql, second);
+      expect(waiting(sql, "test/r")).toEqual([now + 45]);
+    });
+  });
+
+  it("follows a pack mark that moves later, so a step is never run after it", async () => {
+    await withSql("queue-piles-pack-marks", (sql) => {
+      const now = Date.now() + HOUR_MS;
+      for (const at of [now + 10, now + 30, now + 20])
+        CollectOps.armAt(sql, at);
+      expect(waiting(sql, "packs/collect")).toEqual([now + 20]);
+      expect(PacksSql.selectWork(sql, "collect")).toBe(now + 20);
     });
   });
 
