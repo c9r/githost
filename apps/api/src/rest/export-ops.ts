@@ -15,10 +15,10 @@
 //   GET    /api/repos/:r/export/:id/shut-out?after=n         → {agents, unnamed, next}
 //   DELETE /api/repos/:r/export/:id                          → 204
 //
-// Each JSON answer carries `Content-Digest: sha-256=:…:` (RFC 9530), of the body before the edge's
-// content coding, if any (clients check the decoded body), which backup.ts checks before it
-// parses the page and fetches again once on a mismatch: what a backup stores rests on what arrived, not
-// on every hop between (r112's commit_pushes page arrived its full length and not JSON, 2026-12-17).
+// Each JSON answer carries `Content-Digest: sha-256=:…:` (RFC 9530) and `Cache-Control: no-transform`,
+// so the edge sends the very bytes digested. backup.ts checks it before it parses a page and fetches
+// again once on a mismatch: what a backup stores rests on what arrived, not on every hop between
+// (r112's commit_pushes page arrived its full length and not JSON, 2026-12-17).
 // An object's bytes stream through unbuffered, as before.
 //
 // The last three reads are the owner's Tenant's, not the snapshot's: who has access lives there, so
@@ -231,6 +231,12 @@ async function digested(res: Response): Promise<Response> {
   const bytes = await res.arrayBuffer();
   const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   const headers = new Headers(res.headers);
+  // RFC 9530 digests the content as sent, after any content coding: so the edge mustn't recode it.
+  const cc = headers.get("Cache-Control");
+  headers.set(
+    "Cache-Control",
+    cc === null ? "no-transform" : cc + ", no-transform",
+  );
   headers.set(
     "Content-Digest",
     "sha-256=:" + btoa(String.fromCharCode(...sum)) + ":",

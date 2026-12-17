@@ -40,6 +40,7 @@ describe("export", () => {
       expect(page.headers.get("Content-Digest")).toBe(
         "sha-256=:" + btoa(String.fromCharCode(...sum)) + ":",
       );
+      expect(page.headers.get("Cache-Control")).toContain("no-transform");
       expect(
         (
           await call(w, "GET", `${base}/${ID}/objects?prefix=1&cursor=c`, {
