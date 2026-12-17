@@ -85,7 +85,7 @@ const next =
       {notes.map((n) => (
         <li class="on-note">
           <IdentityMark name={n.from} kind={n.from.includes("/") ? "Bot" : "User"} size={20} />
-          <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />: {n.text} <span class:list={["on-heard", { "is-not": n.heard === null }]}>{n.heard === null ? "Not heard yet" : <>Heard <Time at={n.heard.at} /></>}</span></p>
+          <p><strong>{n.from === viewer ? "You" : n.from}</strong>, <Time at={n.at} />: {n.text} <span class:list={["on-heard", { "is-not": n.heard === null, "ran-on": n.heard === null && status !== null && status.at > n.at }]}>{n.heard === null ? "Not heard yet" : <>Heard <Time at={n.heard.at} /></>}</span></p>
         </li>
       ))}
     </ul>
@@ -118,7 +118,9 @@ const next =
   .on-note p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .on-note strong { font-weight: var(--fw-semibold); }
   .on-heard { color: var(--fg-muted); white-space: nowrap; margin-left: var(--space-1); }
-  .on-heard.is-not { color: var(--fg-attention); font-weight: var(--fw-medium); }
+  /* Not heard yet is a fact, in ink; attention only where it said something newer without taking the note in. */
+  .on-heard.is-not { color: var(--fg-default); font-weight: var(--fw-medium); }
+  .on-heard.ran-on { color: var(--fg-attention); }
   /* The words its status replaced: gray, so the change shows. */
   .on-before { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; white-space: pre-wrap; }
   .on-box { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border-muted); }

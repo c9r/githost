@@ -14,7 +14,7 @@
  */
 import * as Ending from "@githost/auth/ending";
 import type { AgentStream, StreamEntry } from "../../lib/account/profile";
-import { issuePath, sessionPath, sessionsPath } from "../../lib/format";
+import { issuePath, sessionPath } from "../../lib/format";
 import { issueFilePath } from "../../lib/record";
 import Icon from "../Icon.astro";
 import type { IconName } from "../icons";
@@ -89,7 +89,6 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
   <div class="sx-head">
     <h2 id="stream-h">Stream</h2>
     {stream.unheard > 0 && <span class="sx-unheard"><span class="sx-dot" aria-hidden="true"></span>{stream.unheard === 1 ? "1 note" : `${stream.unheard} notes`} not heard yet</span>}
-    <a class="sx-more" href={sessionsPath(login)}>Sessions</a>
   </div>
   <ol class="sx">
     {stream.entries.map((e) => e.kind === "session" ? ((m) => (
@@ -99,7 +98,7 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
           <a href={sessionPath(login, e.session)}>{m.words}</a>{e.by !== null && <> by {e.by === viewer ? "you" : <Who name={e.by} kind={isAgent(e.by) ? "agent" : "User"} size={16} />}</>}{e.moment === "waiting" && e.until !== null && <>, until <Time at={e.until} format="moment" /></>}
           {" "}<span class="sx-when"><Time at={e.at} /></span>
           {((why) => why !== null && <span class="sx-why">{why}.</span>)(plainWhy(e))}
-          {e.detail !== null && <details class="sx-raw"><summary>What its computer said</summary><span class="sx-detail">{e.detail}</span></details>}
+          {e.detail !== null && <details class="sx-raw"><summary>What its codespace said</summary><span class="sx-detail">{e.detail}</span></details>}
         </div>
       </li>
     ))(moment(e)) : e.kind === "status" ? (
@@ -147,9 +146,9 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
 </section>
 <style>
   .sx-sec { display: flex; flex-direction: column; gap: var(--space-3); }
-  .sx-head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
+  /* On the edge the page's other section heads keep (section-head.css insets a head over a sheet). */
+  .sx-head { padding-inline: var(--head-inset); display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
   .sx-head h2 { margin: 0; font-size: var(--text-md); }
-  .sx-more { margin-left: auto; font-size: var(--text-meta); color: var(--fg-muted); }
   /* A fact: in ink, with the dot that marks it on each note. */
   .sx-unheard { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-meta); font-weight: var(--fw-medium); color: var(--fg-default); }
   .sx-dot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: var(--radius-full); background: var(--fg-attention); flex: none; }

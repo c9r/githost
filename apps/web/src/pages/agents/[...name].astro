@@ -461,7 +461,7 @@ const haltRunner = live === undefined ? null : (() => {
             ))}
           </ul>
         )}
-        <p class="pf-links"><a href={tabPath("activity")}>Everything it did</a> · <a href={sessionsPath(name)}>Its sessions</a></p>
+        <p class="pf-links"><a href={tabPath("activity")}>Everything it did</a></p>
       </section>
       {on !== null && on.rest.entries.length > 0 && <Stream stream={on.rest} login={login} short={short} viewer={me.name} />}
       {a.started.length > 0 && (

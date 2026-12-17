@@ -91,7 +91,8 @@ const usesParts = [
   ...(holds ? [`${named.length > 0 ? "holds" : "Holds"} ${whoseLogin} Claude login for Remote Control`] : []),
 ];
 // No keys and no login: said quietly, and only to those who may see its keys.
-const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : keys !== null ? "Uses no saved keys." : null;
+// None: no line (More's foot says it has none).
+const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
 ---
 <header class="ah">
   <div class="ah-top">
@@ -123,7 +124,7 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : keys !=
     <div class="ah-acts">
       {steer && !halted && (running
         ? <Button size="sm" href={sessionsPath(login, { goal: "1" })} icon="pencil">Change goal</Button>
-        : !state.live && <Button size="sm" href={sessionsPath(login, { start: "1" })} icon="play">Start a session…</Button>)}
+        : !state.live && <Button size="sm" href={sessionsPath(login, { start: "1" })} icon="play">{newest !== undefined ? "Start it again…" : "Start a session…"}</Button>)}
       {canFund && limited && budget.exhausted && <Button size="sm" variant="primary" href={`${sessionsPath(login, { fund: "1" })}#fund`}>Fund…</Button>}
       <slot name="acts" />
       <Menu label="More" caret class="ah-more" panelClass="ah-more-panel">
@@ -132,7 +133,6 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : keys !=
           {steer && !halted && running && <li><a href={sessionsPath(login, { confirm: "renew" })}><Icon name="history" />Renew…</a></li>}
           {steer && !halted && state.live && state.state !== "stopping" && <li><form method="post" action={here}><button type="submit" class="menu-item" name="action" value="stop"><Icon name="stop" />Stop its session</button></form></li>}
           {canFund && limited && !budget.exhausted && <li><a href={`${sessionsPath(login, { fund: "1" })}#fund`}><Icon name="plus" />Fund…</a></li>}
-          <li><a href={sessionsPath(login)}><Icon name="history" />Its sessions</a></li>
           {tokens !== null && !gone && <li><a href={tokens}><Icon name="key" />Its tokens…</a></li>}
           {steer && !halted && <li><a href={`${here}?confirm=suspend#suspend`} class="ah-danger"><Icon name="stop" />Suspend…</a></li>}
           {mayRevoke && !gone && <li><a href={`${here}?confirm=revoke#revoke`} class="ah-danger"><Icon name="x-circle" />Revoke…</a></li>}
