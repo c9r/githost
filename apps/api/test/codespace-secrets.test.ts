@@ -20,6 +20,8 @@ const PLACE = {
 interface Start {
   readonly repo: string | null;
   readonly remoteControl?: boolean;
+  /** Whether R's Repo says the agent may write it (default yes). */
+  readonly mayWrite?: boolean;
 }
 
 /** auth at the owner: the agent's start, as POST /runner/start-secrets answers it, on the claim alone. */
@@ -35,6 +37,7 @@ const account =
         agentId: AGENT,
         ownerId: OWNER,
         personId: 101,
+        chain: [101],
         repo: start.repo,
         remoteControl: start.remoteControl ?? false,
         remoteControlBy: start.remoteControl === true ? 101 : null,
@@ -67,7 +70,16 @@ function keys(s: Sent): Answer | undefined {
     : { status: 200, body: { secrets } };
 }
 
-const world = (start: Start) => fakeWorld({ account: account(start), keys });
+/** R's Repo: whether the agent may write it, as it stands (POST /codespaces/may-write). */
+const repo =
+  (start: Start) =>
+  (s: Sent): Answer | undefined =>
+    s.path === "/codespaces/may-write"
+      ? { status: 200, body: { may: start.mayWrite ?? true } }
+      : undefined;
+
+const world = (start: Start) =>
+  fakeWorld({ account: account(start), keys, repo: repo(start) });
 
 describe("a container start's codespace secrets", () => {
   it("are each level's, the repository's over the org's over the person's, a name once, on api's own claim", async () => {
@@ -126,8 +138,15 @@ describe("a container start's codespace secrets", () => {
         acting: "for",
       });
     }
-    // auth (1), the directory (1), and three keys objects.
-    expect(w.subrequests()).toBe(5);
+    const may = w.sent.filter((s) => s.path === "/codespaces/may-write");
+    expect(may.map((s) => s.body)).toEqual([{ ownerId: OWNER, chain: [101] }]);
+    expect(await claimAt(may[0]!, "repo")).toEqual({
+      iss: "api",
+      purpose: "codespaces-start",
+      acting: "for",
+    });
+    // auth (1), the directory (1), R's Repo (1), and three keys objects.
+    expect(w.subrequests()).toBe(6);
   });
 
   it("asks only the person's for a goal with no repository, and says Remote Control as auth read it", async () => {
@@ -142,6 +161,22 @@ describe("a container start's codespace secrets", () => {
       private: false,
     });
     expect(r.body).toMatchObject({ remoteControl: true });
+  });
+
+  it("gives a goal at a repository the agent may not write neither its secrets nor its org's", async () => {
+    const w = world({ repo: "acceptance/pin", mayWrite: false });
+    const r = await call(w, "POST", PATH, { auth: CLAIM, headers: HEADERS });
+    expect(r.status).toBe(200);
+    const asked = w.sent.filter((s) => s.to === "keys");
+    expect(asked.map((s) => s.name)).toEqual(["a101"]);
+    expect(asked[0]?.body).toEqual({ repoId: null, private: false });
+    expect(r.body).toMatchObject({
+      secrets: [
+        { name: "MINE", level: "user" },
+        { name: "ORG_ONLY", level: "user" },
+        { name: "SHARED", level: "user" },
+      ],
+    });
   });
 
   it("asks no organization for a person's repository, nor any level for one that isn't there", async () => {

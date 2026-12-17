@@ -67,9 +67,14 @@ interface StartSecrets {
   /** Each value by its name, and GITHOST_SECRET_ENV naming them; empty when there are none. */
   readonly env: Readonly<Record<string, string>>;
   readonly secretNames: readonly string[];
+  /**
+   * The person whose user-level secrets went in, from their scope `a<P>`; null when none did. Whoever else
+   * asks to open this machine is refused (container-domain's SECRETS_OF): it holds that person's secrets.
+   */
+  readonly userOf: number | null;
 }
 
-const NONE: StartSecrets = { env: {}, secretNames: [] };
+const NONE: StartSecrets = { env: {}, secretNames: [], userOf: null };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -78,6 +83,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 interface Entry {
   readonly name: string;
   readonly scope: string;
+  readonly level: string;
   readonly box: string | null;
   readonly standIn: boolean;
 }
@@ -100,6 +106,7 @@ function entriesOf(answer: unknown): {
     entries.push({
       name: s.name,
       scope: s.scope,
+      level: typeof s.level === "string" ? s.level : "",
       box: s.box,
       standIn: s.standIn !== null && s.standIn !== undefined,
     });
@@ -138,6 +145,7 @@ async function forStart(
   }
   const env: Record<string, string> = {};
   const left: string[] = [];
+  let userOf: number | null = null;
   for (const e of read.entries) {
     if (
       e.standIn ||
@@ -155,6 +163,8 @@ async function forStart(
       continue;
     }
     env[e.name] = value;
+    // A box opens only for its own scope, so a user-level one that opened is that person's.
+    if (e.level === "user") userOf = Number(e.scope.slice(1));
   }
   if (left.length > 0)
     console.log(
@@ -169,6 +179,7 @@ async function forStart(
     : {
         env: { ...env, GITHOST_SECRET_ENV: secretNames.join(" ") },
         secretNames,
+        userOf,
       };
 }
 

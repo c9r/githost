@@ -2877,6 +2877,8 @@ function startOf(access: Account.ContextAccess): Session.StartOf {
   if (open === undefined) throw notFound();
   return {
     personId: EndingOps.personOf(context, agent),
+    // Who caps its role, nearest first, as its seals carry them: R's secrets only if it may write R as it stands.
+    chain: AgentsSql.selectTree(context.sql, agent.accountId)?.chain ?? [],
     repo: open.goal === null ? null : (Session.goalRepo(open.goal) ?? null),
     ...remoteControlOf(context.sql, agent.accountId),
   };

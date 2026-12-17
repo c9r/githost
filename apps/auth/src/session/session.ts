@@ -405,6 +405,8 @@ type SessionToken =
 interface SessionStartOf {
   /** The person it answers to: the top of its chain, else its owner (ending-ops' personOf). */
   readonly personId: number;
+  /** Who caps its role, nearest first, as its seals carry them (AgentsSql's tree). */
+  readonly chain: readonly number[];
   /** The repository its open session's goal names, `owner/name`; null for words alone. */
   readonly repo: string | null;
   readonly remoteControl: boolean;
