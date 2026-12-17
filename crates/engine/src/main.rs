@@ -1869,6 +1869,12 @@ fn cached(cfg: &Cfg, repo: &str, k: &str) -> bool {
     pack_dir.join(format!("pack-{name}.idx")).exists() && pack_dir.join(format!("pack-{name}.pack")).exists()
 }
 
+/// The bytes of key `k`'s pack in the cache, or 0: what a fill says it filled.
+fn cached_bytes(cfg: &Cfg, repo: &str, k: &str) -> u64 {
+    let Ok(name) = std::fs::read_to_string(marker(cfg, repo, k)) else { return 0 };
+    std::fs::metadata(objects_dir(cfg, repo).join("pack").join(format!("pack-{}.pack", name.trim()))).map_or(0, |m| m.len())
+}
+
 /// What one ensure_packs did: time waiting on fill locks, and the packs it fetched from R2 (one
 /// streamed get each), with their time. Repack and rewrite log it beside their own work.
 #[derive(Default)]
@@ -1919,7 +1925,19 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
     // fill of a key counts against it as much as waiting for the gate, so a third request on one
     // cold key is answered busy in time, not after two others' caps.
     let until = std::time::Instant::now() + cfg.wait;
-    for one in ranged::each(&missing, FILLS, |k| fill_one(cfg, repo, k, until)) {
+    // A flight's fill says how far it is to the flight's followers (flight.rs `Filling`).
+    let shown = flight::filling();
+    if let Some(f) = &shown {
+        f.of(missing.len());
+    }
+    let one_filled = |k: &String| -> Res<Filled> {
+        let one = fill_one(cfg, repo, k, until)?;
+        if let Some(f) = &shown {
+            f.filled(cached_bytes(cfg, repo, k));
+        }
+        Ok(one)
+    };
+    for one in ranged::each(&missing, FILLS, one_filled) {
         let one = one?;
         filled.waited += one.waited;
         filled.fetched += one.fetched;
