@@ -956,6 +956,7 @@ function applyBatch(
       });
     // A newer epoch (a transfer) starts the stream over at seq 1.
     const acked = epoch > here.epoch ? 0 : here.ackedSeq;
+    if (epoch > here.epoch) IngestSql.clearLatest(context.sql, batch.stream);
     const first = batch.events[0];
     if (first === undefined) return { acked, refused: [] };
     if (first.seq > acked + 1) return { resendFrom: acked + 1 };

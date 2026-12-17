@@ -182,6 +182,15 @@ function setLatest(
   );
 }
 
+/** A stream started over (a newer epoch): what its old seqs replaced says nothing about its new ones. */
+function clearLatest(sql: SqlStorage, stream: Ingest.StreamRef): void {
+  sql.exec(
+    "DELETE FROM latest WHERE stream_kind = ? AND stream_id = ?",
+    stream.kind,
+    stream.id,
+  );
+}
+
 /** The newest seq of a state event of `type` the stream applied here; 0 when none. */
 function selectLatest(
   sql: SqlStorage,
@@ -207,6 +216,7 @@ function anyRejected(sql: SqlStorage): boolean {
 export {
   ingestMigrations as migrations,
   anyRejected,
+  clearLatest,
   deleteRejected,
   insertRejected,
   pruneRejected,
