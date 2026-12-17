@@ -874,7 +874,8 @@ function changeOf(c: ChangeFacts, reason: string): string | undefined {
     case "done":
       return c.what;
     case "event":
-      return c.reason.replace(/_/g, " ");
+      // Said once: "Subscribed · subscribed" read the reason twice.
+      return c.reason === reason ? undefined : c.reason.replace(/_/g, " ");
   }
 }
 
