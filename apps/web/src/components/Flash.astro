@@ -11,7 +11,7 @@ import type { IconName } from "./icons";
 import Icon from "./Icon.astro";
 interface Props {
   variant?: "default" | "success" | "danger" | "attention";
-  title?: string;
+  title?: string | undefined;
   /** Focus it on load (the outcome of a form post). */
   focus?: boolean;
   /** role="alert" for danger, role="status" otherwise; `false` for none (static notes). */
