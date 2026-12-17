@@ -31,6 +31,7 @@
 //    next clone asks for another.
 import {
   concatBytes,
+  jobLost,
   type Job,
   type PackJobReport,
 } from "@githost/engine/contract";
@@ -558,8 +559,8 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
       // clone, so a cover that kills its engine isn't built again and again.
       const before = CoverSql.selectPrevious(sql, cover.kind, cover.id);
       if (
-        lostByEngine(result) &&
-        !(before?.state === "failed" && lostByEngine(before.error ?? ""))
+        jobLost(result) &&
+        !(before?.state === "failed" && jobLost(before.error ?? ""))
       )
         askIn(context, now);
       return true;
@@ -625,13 +626,6 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
     return true;
   });
   if (ended) wake(message.jobId);
-}
-
-/** Whether a cover failed because its engine lost the job, not because of the cover itself. */
-function lostByEngine(why: string): boolean {
-  return (
-    why.includes("the job was lost") || why.includes("doesn't know the job")
-  );
 }
 
 /**

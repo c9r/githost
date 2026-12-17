@@ -8,10 +8,11 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type {
-  ConcatRequest,
-  JobRequest,
-  PackJobReport,
+import {
+  type ConcatRequest,
+  JOB_LOST,
+  type JobRequest,
+  type PackJobReport,
 } from "@githost/engine/contract";
 import type { Principal } from "@githost/lib/claims";
 import type { EnginePort } from "../src/packs/engine-port.ts";
@@ -527,7 +528,7 @@ describe("a clone's cover", () => {
     if (first === undefined) throw new Error("no rest asked for at the base");
     await finish(963, first.jobId, {
       ok: false,
-      error: "the engine doesn't know the job: it restarted",
+      error: JOB_LOST.restarted,
     });
     const second = await inRepo(963, (c) =>
       CoverSql.selectCoverBuilding(c.sql, "rest"),
@@ -537,7 +538,7 @@ describe("a clone's cover", () => {
     expect(second.jobId).not.toBe(first.jobId);
     await finish(963, second.jobId, {
       ok: false,
-      error: "the engine stopped: the job was lost",
+      error: JOB_LOST.stopped,
     });
     await inRepo(963, (c) => {
       expect(CoverSql.selectCoverBuilding(c.sql, "rest")).toBeUndefined();
