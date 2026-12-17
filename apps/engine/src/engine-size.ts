@@ -22,6 +22,7 @@
 // the same limit, so the refusal and the retry can be tested end to end (ENGINE_CLASS_OBJECTS), and
 // so can a class outgrown by bytes (ENGINE_CLASS_BYTES).
 
+import { LARGEST_ENGINE_DISK } from "./engine.ts";
 import { READER_MEMORY } from "./reader-admission.ts";
 
 /** The repository's object count, on calls that know it. */
@@ -105,7 +106,7 @@ export const ENGINE_DISK: Readonly<Record<EngineClass["instance"], number>> = {
   "standard-1": 8e9,
   "standard-2": 12e9,
   "standard-3": 16e9,
-  "standard-4": 20e9,
+  "standard-4": LARGEST_ENGINE_DISK,
 };
 
 /**
