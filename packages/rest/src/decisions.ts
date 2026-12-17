@@ -141,7 +141,11 @@ function decisionShape(s: Shaping, d: Decisions.Read) {
     url: `${s.base}/decisions/${String(d.id)}`,
     kind: d.kind,
     subject,
-    ref: d.ref,
+    // A full ref, as GitHub names one (docs/api/decisions.md); the Repo keeps the branch.
+    ref:
+      d.ref === null || d.ref.startsWith("refs/")
+        ? d.ref
+        : "refs/heads/" + d.ref,
     question: d.question,
     state: d.state,
     asked_by: who(d.askedBy.accountId),
@@ -312,7 +316,9 @@ export async function actOnDecision(
     !(ACTS as readonly string[]).includes(action)
   )
     throw invalid(`action must be one of ${ACTS.join(", ")}`);
-  const to = str(b, "to", MAX_LOGIN);
+  // "@asker" is the documented spelling of "let the asker decide"; "asker" is taken too.
+  const named = str(b, "to", MAX_LOGIN);
+  const to = named === "@asker" ? "asker" : named;
   const note = str(b, "note", MAX_TEXT);
   const login = to === null || to === "asker" ? null : to;
   // A note that answers a review is the review's body, so it tells whom it names.
