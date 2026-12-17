@@ -4358,7 +4358,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
         r2: follow,
         key: whole.then(|| flight::key(repo, &view_packs(&pack_dir), &spec.wants, &spec.tags)),
         weight: if spec.common.is_empty() { flight::build_weight(flight::objects_in(&pack_dir)) } else { flight::FETCH_WEIGHT },
-        bytes: flight::pack_bytes(&pack_dir),
+        bytes: if spec.common.is_empty() { flight::pack_bytes(&pack_dir) } else { flight::FETCH_BYTES },
         cap: cfg.wait,
         fetch: !spec.common.is_empty(),
     };
@@ -4369,8 +4369,8 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // ceiling (flight.rs part_size): a pack of any size is 40 parts at most.
     let size = flight::part_size(plan.bytes);
     // A flight's file needs its pack's bytes on the disk beside the cache: other repositories'
-    // folders go first (least recently used), so it needn't be built alone, its permit held at
-    // its client's pace.
+    // folders go first (least recently used), so it needn't be built in memory (an R2 flight, at
+    // its uploads' pace) or alone (a local one, its permit held at its client's pace).
     // One that will join a flight already held needs none (eng-load).
     if (plan.r2 || plan.key.is_some()) && !plan.key.as_deref().is_some_and(|k| flight::held(k, plan.r2)) {
         evict::make_room_to(cfg, repo, Some(flight::room_for(plan.bytes)));
@@ -4643,9 +4643,8 @@ impl GatewayParts<'_> {
 }
 
 impl flight::Parts for GatewayParts<'_> {
-    fn put(&self, repo: &str, hash: &str, part: flight::Part<'_>) -> Res<()> {
-        use std::os::unix::fs::FileExt;
-        let flight::Part { n, file, start, len, last } = part;
+    fn put(&self, repo: &str, hash: &str, part: flight::Part<'_>) -> Res<u64> {
+        let flight::Part { n, body: src, start, len, last, growing } = part;
         let base = self.url(repo, hash, &n.to_string());
         let egress = |r: ureq::RequestBuilder<ureq::typestate::WithBody>| r.header("x-githost-egress", &self.0.egress);
         // The last part says the pack's total and trailer, for its followers: on its put, or on the
@@ -4654,9 +4653,10 @@ impl flight::Parts for GatewayParts<'_> {
             Some(f) => r.header("x-githost-flight-total", &f.total.to_string()).header("x-githost-flight-trailer", &f.trailer),
             None => r,
         };
-        /// The file from `at`, `left` bytes of it: a part's or a piece's range, streamed.
+        /// The pack from `at`, `left` bytes of it: a part's or a piece's range, streamed from the
+        /// flight's file or (fileless) its spool.
         struct At<'f> {
-            file: &'f std::fs::File,
+            src: &'f flight::Body<'f>,
             at: u64,
             left: u64,
         }
@@ -4666,7 +4666,7 @@ impl flight::Parts for GatewayParts<'_> {
                 if take == 0 {
                     return Ok(0);
                 }
-                let n = self.file.read_at(&mut buf[..take], self.at)?;
+                let n = self.src.read_at(&mut buf[..take], self.at)?;
                 if n == 0 {
                     return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
@@ -4675,21 +4675,25 @@ impl flight::Parts for GatewayParts<'_> {
                 Ok(n)
             }
         }
-        // Once more on a failure that may pass: one put in forty shouldn't cost the clone.
+        // Once more, after a pause, on a failure that may pass: one put in forty shouldn't cost the
+        // clone. A fileless flight's piece is still held for it: let go only once it's stored.
         fn once_more<T>(send: impl Fn() -> Res<T>) -> Res<T> {
             match send() {
                 Err(e) if e.downcast_ref::<ureq::Error>().is_some_and(|u| matches!(u, ureq::Error::StatusCode(s) if *s < 500)) => Err(e),
-                Err(_) => send(),
+                Err(_) => {
+                    thread::sleep(std::time::Duration::from_secs(1));
+                    send()
+                }
                 Ok(t) => Ok(t),
             }
         }
         let put = |url: &str, at: u64, left: u64| -> Res<String> {
             let r = egress(gateway_http().put(url)).header("content-length", &left.to_string());
             let r = if url == base { finish(r) } else { r };
-            Ok(r.send(ureq::SendBody::from_reader(&mut At { file, at, left }))?.body_mut().read_to_string()?)
+            Ok(r.send(ureq::SendBody::from_reader(&mut At { src, at, left }))?.body_mut().read_to_string()?)
         };
-        if len <= flight::PIECE {
-            return once_more(|| put(&base, start, len)).map(|_| ());
+        if !growing && len <= flight::PIECE {
+            return once_more(|| put(&base, start, len)).map(|_| len);
         }
         // Past one request's body: one object still, a multipart upload of PIECE pieces, each read
         // from the file as it goes up (flight.rs PIECE). Aborted on a failure; R2's lifecycle rule
@@ -4701,12 +4705,28 @@ impl flight::Parts for GatewayParts<'_> {
         }
         let started: Started = serde_json::from_str(&once_more(|| Ok(finish(egress(gateway_http().post(format!("{base}/uploads")))).send_empty()?.body_mut().read_to_string()?))?)?;
         let up = format!("{base}/uploads/{}", started.upload_id);
-        let stored = (|| -> Res<()> {
-            let mut pieces: Vec<serde_json::Value> = Vec::new();
-            for (k, (off, piece)) in flight::pieces(len).enumerate() {
-                let url = format!("{up}/{}", k + 1);
-                pieces.push(serde_json::from_str(&once_more(|| put(&url, start + off, piece))?)?);
+        let stored = (|| -> Res<u64> {
+            let (mut pieces, mut off): (Vec<serde_json::Value>, u64) = (Vec::new(), 0);
+            // PIECE each, the rest last (R2's rule). Growing, each once it's built: the build's end
+            // makes the piece it's in the last, and the part that long.
+            while off < len {
+                let want = flight::PIECE.min(len - off);
+                let have = if growing { src.wait(start + off + want)? - (start + off) } else { want };
+                if have == 0 {
+                    break;
+                }
+                let url = format!("{up}/{}", pieces.len() + 1);
+                pieces.push(serde_json::from_str(&once_more(|| put(&url, start + off, have))?)?);
+                src.release(start + off + have);
+                off += have;
+                if have < want {
+                    break;
+                }
             }
+            if off == 0 {
+                return Err(format!("part {n} is empty").into());
+            }
+            let len = off;
             // With the part's length, so a retry whose first try completed but lost its answer
             // finds the stored object and succeeds (egress.ts objectCall).
             let body = serde_json::to_vec(&pieces)?;
@@ -4714,7 +4734,7 @@ impl flight::Parts for GatewayParts<'_> {
                 let r = egress(gateway_http().post(format!("{up}/complete"))).header("content-type", "application/json");
                 Ok(r.header("x-githost-length", &len.to_string()).send(&body[..])?)
             })?;
-            Ok(())
+            Ok(len)
         })();
         if stored.is_err() {
             gateway_http().delete(&up).header("x-githost-egress", &self.0.egress).call().ok();
@@ -5722,7 +5742,8 @@ pub(crate) mod upload_tests {
         let file = std::fs::File::options().read(true).write(true).create_new(true).open(&path).unwrap();
         file.set_len(PIECE + 7 + 100).unwrap();
         let last = Finish { total: PIECE + 107, trailer: "ab".repeat(20), parts: 3 };
-        let part = |len: u64| Part { n: 2, file: &file, start: 100, len, last: Some(&last) };
+        let body = crate::flight::file_body(file, PIECE + 107);
+        let part = |len: u64| Part { n: 2, body: &body, start: 100, len, last: Some(&last), growing: false };
         let hash = "c".repeat(64);
 
         let (url, seen) = serve(None);
