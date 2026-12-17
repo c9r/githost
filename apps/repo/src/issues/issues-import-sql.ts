@@ -1,4 +1,4 @@
-// The import's tables (migrations/issues/0019-imports.sql) and its writes to the issues aspect's own:
+// The import's tables (migrations/issues/0017-imports.sql) and its writes to the issues aspect's own:
 // an issue, its comments and assignees written as they were, with no subscription, notification or
 // event beyond the timeline's, since an import says what happened and asks nobody to act.
 import * as Acts from "../acts/acts.ts";

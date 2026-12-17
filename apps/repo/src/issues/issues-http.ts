@@ -197,7 +197,11 @@ async function routeFile(
     if (!RecordNumbers.isFileComment(id)) return undefined;
     switch (key) {
       case "GET /issues/comments/:commentId(\\d+)":
-        return json(await RecordNumbers.readComment(access, id));
+        return json(
+          IssuesSql.withMentioned(access.context.sql, [
+            await RecordNumbers.readComment(access, id),
+          ])[0],
+        );
       case "PATCH /issues/comments/:commentId(\\d+)": {
         const { body } = Parse.parseText(await readBody(request));
         return json(await RecordNumbers.editComment(access, id, body, now));
@@ -238,18 +242,20 @@ async function routeFile(
     }
     case "GET /issues/:number(\\d+)/comments": {
       const last = lastOf(url);
-      return json(
-        await RecordNumbers.comments(
-          access,
-          f,
-          last === undefined
-            ? {
-                offset: Parse.queryAfter(url) + skipParam(url),
-                limit: limit(),
-              }
-            : { last },
-        ),
+      const page = await RecordNumbers.comments(
+        access,
+        f,
+        last === undefined
+          ? {
+              offset: Parse.queryAfter(url) + skipParam(url),
+              limit: limit(),
+            }
+          : { last },
       );
+      return json({
+        ...page,
+        items: IssuesSql.withMentioned(access.context.sql, page.items),
+      });
     }
     case "POST /issues/:number(\\d+)/comments": {
       const { body, mentions } = Parse.parseText(await readBody(request));
@@ -761,20 +767,22 @@ async function routeIssues(
       const last = lastOf(url);
       if (last !== undefined) {
         return json({
-          items: IssuesSql.selectLastComments(sql, repoId, number(), last),
+          items: IssuesSql.withMentioned(
+            sql,
+            IssuesSql.selectLastComments(sql, repoId, number(), last),
+          ),
           next: null,
         });
       }
-      return json(
-        IssuesSql.selectComments(
-          sql,
-          repoId,
-          number(),
-          Parse.queryAfter(url),
-          Parse.queryLimit(url, DEFAULT_LIMIT),
-          skipParam(url),
-        ),
+      const page = IssuesSql.selectComments(
+        sql,
+        repoId,
+        number(),
+        Parse.queryAfter(url),
+        Parse.queryLimit(url, DEFAULT_LIMIT),
+        skipParam(url),
       );
+      return json({ ...page, items: IssuesSql.withMentioned(sql, page.items) });
     }
     case "POST /issues/:number(\\d+)/comments": {
       const { body, mentions, teams } = Parse.parseText(
@@ -824,15 +832,19 @@ async function routeIssues(
         items: IssuesOps.withholdItems(access, withheld, page.items),
       });
     }
-    case "GET /issues/comments":
-      return json(
-        await RecordNumbers.repoComments(access, {
-          after: Parse.queryAfter(url),
-          since: Parse.queryInt(url, "since") ?? 0,
-          limit: Parse.queryLimit(url, DEFAULT_LIMIT),
-          skip: skipParam(url),
-        }),
-      );
+    case "POST /mentions/heard": {
+      const heard = Parse.parseMentionsHeard(await readBody(request));
+      return json({ kept: IssuesSql.insertMentionsHeard(sql, heard) });
+    }
+    case "GET /issues/comments": {
+      const page = await RecordNumbers.repoComments(access, {
+        after: Parse.queryAfter(url),
+        since: Parse.queryInt(url, "since") ?? 0,
+        limit: Parse.queryLimit(url, DEFAULT_LIMIT),
+        skip: skipParam(url),
+      });
+      return json({ ...page, items: IssuesSql.withMentioned(sql, page.items) });
+    }
     case "GET /issues/:number(\\d+)/events": {
       const { withheld } = await can(
         access,
@@ -855,8 +867,10 @@ async function routeIssues(
     case "GET /issues/comments/:commentId(\\d+)": {
       await allows(access, "issues:read");
       return json(
-        IssuesSql.selectComment(sql, repoId, commentId()) ??
-          IssuesOps.notFound("comment not found"),
+        IssuesSql.withMentioned(sql, [
+          IssuesSql.selectComment(sql, repoId, commentId()) ??
+            IssuesOps.notFound("comment not found"),
+        ])[0],
       );
     }
     case "PATCH /issues/comments/:commentId(\\d+)": {

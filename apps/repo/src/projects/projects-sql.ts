@@ -410,6 +410,14 @@ function itemsOf(
     )
     .toArray();
   return rows.map((r) => ({
+    ...itemOfRow(r),
+    values: values.filter((v) => v.item_id === r.item_id).map(valueOf),
+  }));
+}
+
+/** An item's row as its value, less its values. */
+function itemOfRow(r: ItemRow): Omit<Projects.ItemVal, "values"> {
+  return {
     itemId: r.item_id,
     // Written only by insertItem and setFacts/setDraft, from checked values.
     content:
@@ -427,8 +435,7 @@ function itemsOf(
     archivedAt: r.archived_at,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
-    values: values.filter((v) => v.item_id === r.item_id).map(valueOf),
-  }));
+  };
 }
 
 const ITEM_COLUMNS =
@@ -440,6 +447,34 @@ const archivedWhere = (a: Projects.Archived): string =>
     : a === "yes"
       ? "archived_at IS NOT NULL"
       : "archived_at IS NULL";
+
+/**
+ * Every item not archived, with its values: two reads of the object's own tables, whatever the count
+ * (a view's grid filters, groups and sorts them in the object; projects-grid.ts).
+ */
+function selectLiveItems(sql: SqlStorage): Projects.ItemVal[] {
+  const rows = sql
+    .exec<ItemRow>(
+      "SELECT " +
+        ITEM_COLUMNS +
+        " FROM items WHERE archived_at IS NULL ORDER BY position, item_id",
+    )
+    .toArray();
+  const byItem = new Map<number, Projects.ItemValue[]>();
+  for (const v of sql
+    .exec<ValueRow>(
+      "SELECT v.item_id, v.field_id, v.kind, v.text, v.number FROM item_values v JOIN items i ON i.item_id = v.item_id WHERE i.archived_at IS NULL",
+    )
+    .toArray()) {
+    const list = byItem.get(v.item_id) ?? [];
+    list.push(valueOf(v));
+    byItem.set(v.item_id, list);
+  }
+  return rows.map((r) => ({
+    ...itemOfRow(r),
+    values: byItem.get(r.item_id) ?? [],
+  }));
+}
 
 /** A page of items in their order, after the cursor (`<position>:<itemId>`). */
 function selectItems(
@@ -919,6 +954,7 @@ function deleteView(sql: SqlStorage, number: number): boolean {
 }
 
 export {
+  selectLiveItems,
   countViews,
   deleteView,
   insertView,

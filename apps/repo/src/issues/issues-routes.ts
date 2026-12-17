@@ -33,6 +33,8 @@ const COLLAB = service(FRONTS, "collab");
 
 /** Another Repo telling this one of a cross-reference (issues-xref.ts): S(repo, cross-reference). */
 const CROSS_REFERENCE = service(["repo"], "cross-reference");
+/** An agent's Inbox telling this one it heard the comments that mentioned it: S(repo, mention-heard). */
+const MENTION_HEARD = service(["repo"], "mention-heard");
 
 const read = [anonymous, principal, job, COLLAB];
 const write = [principal, job, COLLAB];
@@ -100,6 +102,15 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 13,
     summary:
       "Make an unticked checklist item of the issue's body an issue of its own, {item, title?, body?, mentions?}, and the item a plain line naming it, `- item (#12)` (issues:write; the author or triage). 422 when there's no such item, or on a pull request. On an issue file, POST /record/promote against its blob. 201 with Issues.Promoted.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/mentions/heard",
+    accepts: [MENTION_HEARD],
+    subrequests: 0,
+    summary:
+      "From an agent's Inbox, {heard: [{seq, accountId, at, session}]}: the agent heard the comments whose events (seq) mentioned it, its session having acknowledged the delivery (program#379). Kept the first time only; an event that isn't a comment mentioning it keeps nothing. 200 {kept}.",
   },
   {
     aspect: "issues",

@@ -7,6 +7,7 @@ import type * as CrossRefsPort from "../repo/cross-refs-port.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_MENTION_TEAMS } from "../tenant/reach/reach.ts";
 import * as Issues from "./issues.ts";
+import type * as IssuesSql from "./issues-sql.ts";
 
 type Body = Readonly<Record<string, unknown>>;
 
@@ -597,3 +598,37 @@ export {
   parseIssueQuery,
   parseLinkNumbers,
 };
+
+/** The most mentions heard one Inbox tells a repository at once. */
+export const MAX_MENTIONS_HEARD = 100;
+
+/** POST /mentions/heard: {heard: [{seq, accountId, at, session}]}, from an agent's Inbox. */
+export function parseMentionsHeard(v: unknown): IssuesSql.MentionHeard[] {
+  const fail = (): never => {
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message:
+        "heard is a list of at most " +
+        String(MAX_MENTIONS_HEARD) +
+        " {seq, accountId, at, session}",
+    });
+  };
+  if (!isRecord(v) || !Array.isArray(v.heard)) return fail();
+  if (v.heard.length > MAX_MENTIONS_HEARD) return fail();
+  return v.heard.map((h: unknown) => {
+    if (!isRecord(h)) return fail();
+    const { seq, accountId, at, session } = h;
+    if (
+      !Number.isSafeInteger(seq) ||
+      !Number.isSafeInteger(accountId) ||
+      !Number.isSafeInteger(at) ||
+      (session !== null && typeof session !== "string") ||
+      typeof seq !== "number" ||
+      typeof accountId !== "number" ||
+      typeof at !== "number"
+    )
+      return fail();
+    return { seq, accountId, at, session };
+  });
+}

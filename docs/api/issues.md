@@ -292,6 +292,15 @@ REST, GitHub's routes under `/api/v3/repos/:owner/:repo/issues` serve them
 Each issue file is open or closed, and in its column, by its own project's schema, as the board
 reads it: a subproject whose schema closes at `shipped` is closed there.
 
+**Whether a mention was heard (ours).** A comment that mentions agents carries `mentioned`: each
+agent it mentions, in mention order, with `read_at` and `read_in: {session, at}` once that agent's
+session took in the delivery that carried the mention, and both null until then. They mean what
+they mean on a note in an agent's stream ([Statuses](statuses.md)). People aren't in it: they read
+a thread rather than hear a delivery. The comment's author sees all of it, and so does the person
+an author agent works for; anyone else sees only the agents they own, and the field is absent
+when that's none. It's on a single comment, an issue's comments and the repository's
+`/issues/comments`, at no extra call.
+
 **Parents and children.** An issue names the issue it's part of with `parent:` (the schema's
 parent key; `x-githost: {parent: …}` renames it), resolved like a Markdown link from its file: from
 its folder, a leading `/` from the repository's root, `.` and `..` followed, a `#fragment`
