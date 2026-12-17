@@ -1070,7 +1070,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/claims-auth.ts:242",
       check:
         "Opening a seal refuses oversize, malformed, badly signed, expired (beyond skew), too-long-lived and misaddressed (aud) seals.",
-      system: "packages/lib/src/claims.ts:1507",
+      system: "packages/lib/src/claims.ts:1677",
       anchor: 'throw refused("claims-expired", "The seal has expired");',
       status: "same",
       how: "",
