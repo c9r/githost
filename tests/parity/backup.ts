@@ -242,7 +242,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:93",
       check:
         "GET /api/v3/admin/accounts/:login/plan is for site administrators only (404).",
-      system: "apps/api/src/admin/admin-account-backup.ts:228",
+      system: "apps/api/src/admin/admin-account-backup.ts:240",
       anchor: "async function getAdminPlan(",
       status: "same",
       how: "siteAdminOr404 turns the site-administrator refusal into 404, as main answers, so the export reads it as plans off and continues; the plan and its assignment come from the Account object on the administrator's seal (test/admin.test.ts).",
@@ -254,7 +254,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:102",
       check:
         "PUT /api/v3/admin/accounts/:login/plan (a restore adds source and changed_at) is for site administrators only (404).",
-      system: "apps/api/src/admin/admin-account-backup.ts:243",
+      system: "apps/api/src/admin/admin-account-backup.ts:255",
       anchor: "async function putAdminPlan(",
       status: "different",
       how: "The same 404 for anyone not a site administrator, and a restore keeps its reason and changed_at; but the assignment is always recorded as the administrator's, whatever its source was, because a plan bought through billing on one instance isn't billed on another, so claiming that source would misstate who pays (test/admin.test.ts).",
@@ -266,7 +266,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:797",
       check:
         "PATCH /api/v3/admin/users/:login/rate_limit is for site administrators only (403), with the CSRF check for a cookie.",
-      system: "apps/api/src/admin/admin-account-backup.ts:290",
+      system: "apps/api/src/admin/admin-account-backup.ts:302",
       anchor: "async function patchRateLimit(",
       status: "same",
       how: "siteAdmin answers 403 for anyone not a site administrator before the Account object is touched; caps that aren't positive whole numbers are 422. There's no CSRF check because api takes bearer credentials only, never a cookie, so the cross-site request it guards against can't carry one (test/admin.test.ts).",
