@@ -497,8 +497,13 @@ const showOpen: Tool = {
         // Its web page, absolute: the Inbox keeps a by-id path (or none).
         page:
           t.subject.url !== ""
-            ? subjectLinks(ctx.links, repo, t.subject.type, t.subject.url)
-                .html_url
+            ? subjectLinks(
+                ctx.links,
+                repo,
+                t.subject.type,
+                t.subject.url,
+                t.subject.number,
+              ).html_url
             : ctx.links + "/" + repo,
         at: iso(t.updatedAt) ?? "",
       });

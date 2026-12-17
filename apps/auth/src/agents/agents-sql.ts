@@ -10,6 +10,7 @@ import migration0005 from "../../migrations/agents/0005-by-creator.sql";
 import migration0006 from "../../migrations/agents/0006-member-left.sql";
 import migration0007 from "../../migrations/agents/0007-retired-name.sql";
 import migration0008 from "../../migrations/agents/0008-placeholder.sql";
+import migration0009 from "../../migrations/agents/0009-chosen.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -22,6 +23,7 @@ const agentsMigrations: readonly Migration[] = [
   { aspect: "agents", version: 6, name: "member-left", sql: migration0006 },
   { aspect: "agents", version: 7, name: "retired-name", sql: migration0007 },
   { aspect: "agents", version: 8, name: "placeholder", sql: migration0008 },
+  { aspect: "agents", version: 9, name: "chosen", sql: migration0009 },
 ];
 
 const OWNED_COLUMNS =
@@ -384,6 +386,34 @@ function upsertGrant(
   };
 }
 
+/** A person's choice of the agent's grant (#105), or undefined: none, or no grant row. */
+function selectChosen(
+  sql: SqlStorage,
+  accountId: number,
+): Agents.Chosen | undefined {
+  const row = sql
+    .exec<{ chosen: string | null }>(
+      "SELECT chosen FROM AgentGrant WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+  if (row === undefined || row.chosen === null) return undefined;
+  return Agents.decodeChosen(row.chosen);
+}
+
+/** Record a person's choice of the agent's grant, or clear it (null). */
+function setChosen(
+  sql: SqlStorage,
+  accountId: number,
+  chosen: Agents.Chosen | null,
+): void {
+  sql.exec(
+    "UPDATE AgentGrant SET chosen = ? WHERE accountId = ?",
+    chosen === null ? null : JSON.stringify(chosen),
+    accountId,
+  );
+}
+
 /** An agent's place in its tree, at its own object. */
 interface Tree {
   readonly creatorId: number;
@@ -672,4 +702,6 @@ export {
   setBlock,
   takeId,
   upsertGrant,
+  selectChosen,
+  setChosen,
 };

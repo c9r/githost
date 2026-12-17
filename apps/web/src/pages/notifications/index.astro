@@ -72,7 +72,7 @@ if (Astro.request.method === "POST") {
 }
 
 // Two Inbox reads: this view's page of threads, and the newest 100 for the repository filter and its
-// counts. Messages (from an agent or a person under the same root) and account notices (a plan's
+// counts. Messages (from anyone, an agent or a person) and account notices (a plan's
 // warnings, billing) are the threads with no repository, in the same list; account notices aren't
 // "participating".
 const data = await load(Astro, () =>
@@ -115,6 +115,18 @@ const repos = inbox.filter((r) => !isOrg(r));
 const orgs = inbox.filter(isOrg);
 if (repo !== null && !repos.includes(repo) && !orgs.includes(repo)) repos.unshift(repo);
 
+/**
+ * Whom an agent acts for, said only where it isn't obvious (#392 item 4): in its owner's own
+ * repository, or when its owner is one whose repositories fill this inbox (the reader works there),
+ * the agent goes by its own name.
+ */
+const workIn = new Set(recent.map((t) => t.repository.full_name.split("/")[0] ?? ""));
+const whose = (actor: { readonly login: string; readonly owner?: string | undefined }, where?: string): { forWhom?: string; saidFor?: string; where?: string } => {
+  const owner = actor.owner ?? (actor.login.includes("/") ? actor.login.split("/")[0] : undefined);
+  if (owner === undefined) return {};
+  return workIn.has(owner) ? { saidFor: owner } : where === undefined ? { forWhom: owner } : { forWhom: owner, where };
+};
+
 /** The UI names acceptance repositories by their bare name (lib/format.ts). */
 const handle = (full: string) => (full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full);
 
@@ -140,7 +152,7 @@ const KIND: Record<string, string | undefined> = {
   Discussion: "Discussion",
   RepositoryInvitation: "Invitation",
   OrganizationInvitation: "Invitation",
-  KeyAsk: "Key asked for",
+  KeyAsk: "Key",
 };
 const numberOf = Inbox.numberOf;
 /** What the subject is: a record file with no number is a file, not an issue. */
@@ -157,7 +169,7 @@ const REASON: Record<string, string> = {
   ci_activity: "CI activity",
   manual: "subscribed",
   invitation: "invited",
-  key_ask: "asks you for a key",
+  key_ask: "would like a key",
   subscribed: "watching",
   reply: "replied to your answer",
 };
@@ -251,7 +263,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                     {more !== "" && <p class="nt-preview">{more}</p>}
                     <p class="meta">
                       <span>Message</span>
-                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} forWhom={t.actor.owner} /></span>}
+                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor)} /></span>}
                       <span class="nt-dot"><Time at={updatedAt(t)} /></span>
                     </p>
                   </div>
@@ -341,7 +353,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                       <p class="meta">
                         <span>{kindOf(t) ?? "Notification"}{numberOf(t) !== null ? ` #${numberOf(t)}` : ""}</span>
                         <span class="nt-dot">{t.summary ?? REASON[t.reason] ?? t.reason}</span>
-                        {t.actor && <span class="nt-dot by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} /></span>}
+                        {t.actor && <span class="nt-dot by"><Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} {...whose(t.actor, full)} /></span>}
                         <span class="nt-dot"><Time at={updatedAt(t)} /></span>
                       </p>
                     </div>

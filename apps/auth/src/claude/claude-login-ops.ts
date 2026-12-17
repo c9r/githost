@@ -125,6 +125,30 @@ function letGo(
  */
 const BOOTS_KEPT_MS = 30 * 24 * 3_600_000;
 
+/**
+ * GET /claude-login: whether the sign-in is kept here and which agent holds its lease, for the account's own
+ * people (the person itself, or an organization's member: its Tenant says, 1), as an agent's page shows it. A
+ * lapsed lease is no holder. Nothing of the pair, and nothing for an agent or a connector's narrower ask.
+ */
+async function holding(
+  access: Account.ContextAccess,
+  now: number,
+): Promise<Claude.LoginHolding> {
+  await RunnerOps.requireRole(access, "member");
+  const { context } = access;
+  const row = ClaudeSql.selectLogin(context.sql, context.entity.accountId);
+  if (row === undefined) return { kept: false, holder: null };
+  return {
+    kept: true,
+    holder:
+      row.holderAgent !== null &&
+      row.leaseUntil !== null &&
+      row.leaseUntil > now
+        ? { agentId: row.holderAgent, until: row.leaseUntil }
+        : null,
+  };
+}
+
 /** The agent the claim names may no longer hold the sign-in: any lease one of its container starts held goes. */
 function refuse(access: Account.ContextAccess, now: number): void {
   const { context } = access;
@@ -244,4 +268,4 @@ async function hold(
   return { kind: "held", until, kept: fresher !== undefined };
 }
 
-export { ask, hold, release };
+export { ask, hold, holding, release };

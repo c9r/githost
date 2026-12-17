@@ -733,6 +733,8 @@ function built(
         access,
         [{ ref: groupRef, old: null, new: answer.oid }],
         { ...e.by, login: answer.login ?? e.by.login },
+        // Judged here, in the write's transaction: `onto` may have stopped being a root meanwhile.
+        answer.from,
       );
       MergeQueueSql.markBuilt(
         sql,

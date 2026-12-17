@@ -111,8 +111,9 @@ function namesById(ask: Objects.Ask): boolean {
  * repository's history beyond what the fork took, which naming an id mayn't tell of any more than a
  * read may give it. Asked of each owner with its loan's own check (forks-ops lend, `track` null: 1
  * subrequest each, at most MAX_LENDERS, else 422). None outside a network, or when nothing is named
- * by id. A writer who reads the parent, the usual case, is refused nothing; one who doesn't is
- * refused what only borrowed packs hold, even what the fork's own refs reach (no walk tells them apart).
+ * by id. A writer who reads the parent, the usual case, is refused nothing; one who doesn't (or a fork
+ * whose parent is gone) may still name what the fork's own last scan reached (make.rs `lent`, a lookup
+ * in its reachable set), and is refused the rest of what only borrowed packs hold.
  */
 async function lentUnreadable(
   access: Repo.ContextAccess,
@@ -275,10 +276,14 @@ async function make(
           ),
           tips,
           strangers,
-          unreadable: [
-            ...unreadableOf(context, packs),
-            ...lent.filter((k) => listed.includes(k)),
-          ],
+          unreadable: unreadableOf(context, packs),
+          ...(lent.length === 0
+            ? {}
+            : {
+                lent: lent.filter((k) => listed.includes(k)),
+                // The fork's own history in them stays nameable: what its last scan reached.
+                reach: PacksSql.selectReach(sql)?.key ?? null,
+              }),
         },
       );
       if (!r.ok) {

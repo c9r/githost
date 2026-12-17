@@ -23,9 +23,9 @@ const described = (field: "hosts" | "header" | "requests", hint?: string) =>
   [problems[field] === undefined ? undefined : `key-${field}-why`, hint].filter((x) => x !== undefined).join(" ") || undefined;
 const sentAs =
   typed.how === "held" && held !== undefined ? held.headers.map(headerText).join(" or ")
-  : typed.how === "header" ? typed.header || "a header of its own"
-  : typed.how === "basic" ? "Basic sign-in"
-  : "Authorization: Bearer";
+  : typed.how === "header" ? (typed.header === "" ? "a header of its own" : `the ${typed.header} header`)
+  : typed.how === "basic" ? "a Basic sign-in"
+  : "a bearer token";
 ---
 <div class="field">
   <label for="key-hosts">{held ? "Addresses" : "Address"}</label>
@@ -41,8 +41,8 @@ const sentAs =
   <summary><span class="key-shut">Sent as {sentAs}. Change</span><span class="key-open">How it’s sent</span></summary>
   <fieldset class="key-choice key-how">
     <legend class="sr-only">How does the service take the key?</legend>
-    {held && held.headers.length > 1 && <label class="key-opt"><input type="radio" name="how" value="held" checked={typed.how === "held"} /><span><b>As it is now</b><span>{held.headers.map(headerText).join(" or ")}</span></span></label>}
-    <label class="key-opt"><input type="radio" name="how" value="bearer" checked={typed.how === "bearer"} /><span><b>Authorization: Bearer</b><span>What most services take.</span></span></label>
+    {held && held.headers.length > 1 && <label class="key-opt"><input type="radio" name="how" value="held" checked={typed.how === "held"} /><span><b>As it is now</b><span>As {held.headers.map(headerText).join(" or ")}</span></span></label>}
+    <label class="key-opt"><input type="radio" name="how" value="bearer" checked={typed.how === "bearer"} /><span><b>A bearer token</b><span>In the Authorization header, as most services take it.</span></span></label>
     <label class="key-opt"><input type="radio" name="how" value="basic" checked={typed.how === "basic"} /><span><b>Basic sign-in</b><span>As the user name or the password.</span></span></label>
     <label class="key-opt"><input type="radio" name="how" value="header" checked={typed.how === "header"} /><span><b>Another header</b><span>With the key and nothing else in it.</span></span></label>
     <div class="field key-in key-in-header">
