@@ -482,6 +482,29 @@ describe("rate limits", () => {
     expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
   });
 
+  it("answers GET /meta as GitHub Enterprise Server does: the installed version, and no passwords", async () => {
+    const w = fakeWorld({
+      version: {
+        id: "0b5e6f7a-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+        tag: "3ab1d77fd34f",
+      },
+    });
+    const r = await call(w, "GET", "/api/v3/meta");
+    expect([r.status, r.body]).toEqual([
+      200,
+      {
+        verifiable_password_authentication: false,
+        installed_version: "3ab1d77fd34f",
+      },
+    ]);
+    // Where no deploy tagged the version (development), null.
+    const bare = await call(fakeWorld(), "GET", "/api/v3/meta");
+    expect([bare.status, bare.body]).toEqual([
+      200,
+      { verifiable_password_authentication: false, installed_version: null },
+    ]);
+  });
+
   it("answers GET /rate_limit in GitHub's shape, charged nothing", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;
