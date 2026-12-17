@@ -634,10 +634,12 @@ describe("coverFollowed", () => {
     expect(String(failed.ended)).toContain("the readers are full");
     // Unknown after the wait (an engine restarted since the cover was asked for): no R2 looks.
     const unknown = await unfollowed(async () => "unknown");
-    expect(unknown).toEqual({ ended: expect.any(NotFollowed), opens: 1 });
+    expect(unknown.ended).toBeInstanceOf(NotFollowed);
+    expect(unknown.opens).toBe(1);
     // The follow's call failing before it said anything: planned again, never reopened.
     const cut = await unfollowed(() => Promise.reject(new Error("reset")));
-    expect(cut).toEqual({ ended: expect.any(NotFollowed), opens: 1 });
+    expect(cut.ended).toBeInstanceOf(NotFollowed);
+    expect(cut.opens).toBe(1);
   });
 
   it("is reopened, as a clone's flight is, once the engine has said it knows the cover", async () => {
