@@ -626,6 +626,7 @@ type CredentialSessionTokenVal = {
 type CredentialBrowserVal = {
   readonly accountId: number;
   readonly hash: string;
+  /** The agent's session it signs in for; a person's code: the full personal token that made it. */
   readonly session: string;
   readonly next: string | null;
   readonly createdAt: number;
@@ -634,7 +635,8 @@ type CredentialBrowserVal = {
 
 /** POST /browser/code's body: the caller's own session, and where its browser goes once signed in. */
 interface CredentialBrowserCodeBody {
-  readonly session: string;
+  /** The agent's own session; undefined for a person's link, made with their full personal token. */
+  readonly session: string | undefined;
   readonly next: string;
 }
 
