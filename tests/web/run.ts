@@ -11236,6 +11236,9 @@ jobs:
       await b.get(
         `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
       );
+      // Every agent here, as a site administrator reads it (/agents?everyone=1 rewrites to it, and
+      // a rewrite counts as the page asked for, so it is asked for by its own path).
+      await b.get("/agents/everyone?everyone=1");
       // The agents that aren't running, at a refused cursor; a new message, its form and its send.
       await b.get("/agents/stopped?after=stale");
       await b.get("/notifications/new?to=ada/ada-bot");

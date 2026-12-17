@@ -92,10 +92,11 @@ const facts = r.parent !== null || values.length > 0 || progress !== null || r.l
   @media (pointer: coarse) { .pj-card.steer > :is(.pj-card-m, .pj-card-t) { padding-inline-end: 3rem; } }
   .pj-card :global(.pj-card-move) { position: absolute; top: var(--space-1); right: var(--space-1); z-index: 2; }
   .pj-saving { margin: 0; }
-  /* Just moved or added: the landing edge, an accent bar at the start that eases out (still, under reduced motion). */
-  .pj-card.pj-landed { box-shadow: inset 3px 0 0 var(--fg-accent); animation: pj-land 2.4s ease-out 0.6s forwards; }
-  @keyframes pj-land { to { box-shadow: inset 3px 0 0 transparent; } }
-  @media (prefers-reduced-motion: reduce) { .pj-card.pj-landed { animation: none; } }
+  /* Just moved or added: an accent ring all round the card that eases back to its own shadow (still, under
+     reduced motion). Never a bar on one side: on a rounded card it thins and curls away at the corners. */
+  .pj-card.pj-landed { animation: pj-land 2.4s ease-out 0.6s backwards; }
+  @keyframes pj-land { from { box-shadow: 0 0 0 2px var(--fg-accent), 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { .pj-card.pj-landed { animation: none; box-shadow: 0 0 0 2px var(--fg-accent), 0 1px 0 color-mix(in srgb, var(--fg-default) 4%, transparent); } }
   .pj-card-parent { min-width: 0; overflow-wrap: anywhere; }
   .pj-card-t { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; line-height: var(--lh-tight); text-decoration: none; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: clip; }
   a.pj-card-t::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
