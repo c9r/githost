@@ -620,6 +620,7 @@ class TenantDomain extends DurableObject<Env> {
       sql: this.ctx.storage.sql,
       entity,
       activeStream: undefined,
+      askers: new Map(),
     };
     // Once an instance wakes: what its migrations left pending (search's backfill) is queued.
     FactsOps.resume(this.context, Date.now());
