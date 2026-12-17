@@ -1092,6 +1092,31 @@ fn trailer(file: &std::fs::File, total: u64) -> Res<String> {
 }
 
 /// The R2 flight `hash` of `repo`, if this process knows it.
+/// Cover flights that failed before they began (busy, a failed fill), by repository and hash, with
+/// why and when: a follow that waits for one (main.rs awaited_flight) hears it at once. Kept for
+/// [`UNFLOWN_KEPT`], a few at most per repository a minute.
+type Unflown = HashMap<(String, String), (Instant, String)>;
+
+fn unflown() -> &'static Mutex<Unflown> {
+    static U: std::sync::OnceLock<Mutex<Unflown>> = std::sync::OnceLock::new();
+    U.get_or_init(Mutex::default)
+}
+
+/// How long an unflown cover's failure is kept for its followers.
+const UNFLOWN_KEPT: Duration = Duration::from_secs(600);
+
+/// A cover flight of `repo`'s, `hash`, failed before it began, because `why`.
+pub(crate) fn note_unflown(repo: &str, hash: &str, why: &str) {
+    let mut u = lock(unflown());
+    u.retain(|_, (at, _)| at.elapsed() < UNFLOWN_KEPT);
+    u.insert((repo.to_owned(), hash.to_owned()), (Instant::now(), why.to_owned()));
+}
+
+/// Why a cover flight of `repo`'s, `hash`, failed before it began, if it did lately.
+pub(crate) fn unflown_why(repo: &str, hash: &str) -> Option<String> {
+    lock(unflown()).get(&(repo.to_owned(), hash.to_owned())).filter(|(at, _)| at.elapsed() < UNFLOWN_KEPT).map(|(_, why)| why.clone())
+}
+
 pub(crate) fn find(repo: &str, hash: &str) -> Option<Arc<Flight>> {
     lock(&flights().map).values().find(|f| f.r2 && f.repo == repo && f.hash == hash).cloned()
 }

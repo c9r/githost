@@ -4060,7 +4060,8 @@ const COVER_FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_secs(60
 const COVER_FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// A cover's flight once it's known, saying `{}` while it isn't (the follow's silence is a cut), or
-/// None after COVER_FOLLOW_WAIT or once the follower has gone.
+/// None after COVER_FOLLOW_WAIT, once the follower has gone, or once it's said the flight's job
+/// failed before it began (`{"failed"}`).
 fn awaited_flight(repo: &str, hash: &str, out: &mut dyn Write) -> Option<Arc<flight::Flight>> {
     use std::time::Instant;
     let t = Instant::now();
@@ -4068,6 +4069,12 @@ fn awaited_flight(repo: &str, hash: &str, out: &mut dyn Write) -> Option<Arc<fli
     loop {
         if let Some(f) = flight::find(repo, hash) {
             return Some(f);
+        }
+        // Its job failed before the flight began: said as the flight's own failure would be.
+        if let Some(why) = flight::unflown_why(repo, hash) {
+            let line = serde_json::json!({"failed": true, "reason": why});
+            out.write_all(format!("{line}\n").as_bytes()).and_then(|()| out.flush()).ok();
+            return None;
         }
         if t.elapsed() >= COVER_FOLLOW_WAIT {
             return None;
