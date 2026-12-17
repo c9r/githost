@@ -186,7 +186,9 @@ function enqueue(
   JobsSql.insertJob(sql, { id, agentId: body.agentId, spec }, now);
   // A container's session asleep, with nothing under way for it: nothing runs, and its home is as last
   // saved, so it's stopped now. Booting a container to stop it could only fail where its home no
-  // longer fits its disk (keys-lead's).
+  // longer fits its disk (keys-lead's). This rests on `asleep` meaning saved: githostd tells githost a
+  // session is asleep only after its save (runner.rs tell_asleep). Anything that ever set a container's
+  // session asleep before saving would lose that work here.
   if (
     r.kind === "container" &&
     spec.kind === "stop" &&

@@ -1165,8 +1165,10 @@ describe("a stop nobody answers", () => {
   it("ends it, not confirmed, past its bound, and the agent may start again", async () => {
     const f = await fresh(RN1);
     await running();
-    // The computer goes away with the session running: nothing takes the stop.
+    // The computer takes the stop and goes away with the session running: nothing answers it.
     await ok(RN1, "POST", "/jobs", session("session"), stopOf("a-1"));
+    const stop = await take();
+    expect(stop).toMatchObject({ kind: "stop", session: "a-1" });
     await later(JobsOps.STOP_BOUND_MS - 60_000);
     expect(await ok(RN1, "GET", "/", runnerSeal)).toMatchObject({
       sessions: [{ id: "a-1", state: "stopping" }],
@@ -1178,6 +1180,13 @@ describe("a stop nobody answers", () => {
       state: "ended",
       why: "stopped, not confirmed: its runner didn't answer within 25 minutes",
     });
+    // The computer comes back and answers late: settled already, nothing moves again.
+    const told = f.sent.length;
+    await ok(RN1, "POST", "/jobs/" + (stop?.id ?? "") + "/ack", runnerSeal, {
+      ok: true,
+    });
+    await drain();
+    expect(f.sent.length).toBe(told);
     const again = await call(
       RN1,
       "POST",
