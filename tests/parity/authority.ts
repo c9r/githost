@@ -2575,7 +2575,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:269",
       check:
         "message is text of at most MAX_MESSAGE (10,000) characters, else 422 (start, renew, PATCH goal).",
-      system: "apps/api/src/rest/sessions-ops.ts:307",
+      system: "apps/api/src/rest/sessions-ops.ts:311",
       anchor: "function messageOf(b: Record<string, unknown>): string | null {",
       status: "same",
       how: "The REST start, renew and PATCH (apps/api/src/rest/sessions-ops.ts messageOf) refuse it before any call; auth refuses it again on the op (parseMessage, session-ops.ts:83).",
@@ -2671,7 +2671,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:5081",
       check:
         "Funding (POST /users/:agent/budget): its creator, someone in its chain (org membership checked), its owner, an owner of the owning org, or a site admin; an agent funds only agents it made, out of its own headroom; never the agent itself (budget-routes.ts:64).",
-      system: "apps/auth/src/budget/budget-ops.ts:641",
+      system: "apps/auth/src/budget/budget-ops.ts:656",
       anchor: "async function requireFunder(",
       status: "same",
       how: "POST /users/:agent/budget reaches it through apps/api (rest/sessions-ops.ts fundBudget), as web and MCP do. Its creator by auth's own allotment; an agent only through its allotment (PUT /budget/children/:id), its maker's or, with agents: write on its organization, a deputy's outside its chain (DeputyOps.deputyOf), each funder's part kept apart.",
@@ -2706,7 +2706,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/accounts/account.ts:5098",
       check: "A retired agent can't be funded (422).",
-      system: "apps/auth/src/budget/budget-ops.ts:707",
+      system: "apps/auth/src/budget/budget-ops.ts:722",
       anchor:
         'if (context.entity.retiredAt !== null) throw invalid("This agent is retired");',
       status: "same",
@@ -7464,7 +7464,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:319",
       check:
         "Legacy /api/* (index.ts:424), /api/billing/* writes (index.ts:415) and git smart HTTP (index.ts:448) run under limited(): a core meter charged 1 per request (writes toward the secondary limit for /api), refusing 403/429 with Retry-After and X-RateLimit-* headers.",
-      system: "apps/git/src/serve.ts:633",
+      system: "apps/git/src/serve.ts:652",
       anchor: "const charged = await deps.chargeSeal(credential, cached, rid);",
       status: "different",
       how: "Every request is charged to its account's core meter, 1 each, as main's limited() does. api and mcp charge every request on a cached seal at the Account (apps/api/src/caller/caller-ops.ts:190, apps/mcp/src/caller/caller-ops.ts:189); api's writes count toward the secondary limit and it answers X-RateLimit-* headers. git charges every request it serves on a cached seal through auth's POST /service/rate/charge (apps/auth/src/ratelimit/ratelimit-service.ts), on S(git, rate) acting on that seal, because git holds no Account binding. A request on a cache miss is charged inside verify. A git refusal is 429 with the account's Retry-After. A credential revoked or expired since git cached its seal answers 401: git drops the seal and challenges, so it stops on its very next request. This is as strong as main. Git doesn't send X-RateLimit-* headers, which git clients don't read, and it answers 429 where main's git path could answer 403.",
@@ -7828,7 +7828,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/budget-routes.ts:119",
       check:
         "POST /api/v3/users/:agent/budget (fund) refuses a fine-grained token.",
-      system: "apps/auth/src/budget/budget-ops.ts:681",
+      system: "apps/auth/src/budget/budget-ops.ts:696",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -8304,7 +8304,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/supervise.ts:613",
       check:
         "transcript: offset must be a non-negative integer, and a read is at most TRANSCRIPT_BYTES 40,000 bytes.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1476",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1481",
       anchor:
         'if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0)',
       status: "same",
@@ -8316,7 +8316,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/mcp/supervise.ts:522",
       check: "fund: amount_usd must be a number before the route is called.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1625",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1674",
       anchor: "const usd = a.amount_usd;",
       status: "different",
       how: "Stricter: a positive number, and at least one micro-dollar (supervisor-tools.ts:719-723).",

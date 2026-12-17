@@ -1223,15 +1223,6 @@ fn fetch_stored(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> 
     std::fs::create_dir_all(&pack_dir)?;
     let tmp = |ext: &str| RemoveOnDrop(pack_dir.join(format!("tmp-fill-{}.{ext}", unique_id())));
     let (tmp_pack, tmp_idx) = (tmp("pack"), tmp("idx"));
-    let resp = match internal_get(cfg, &format!("{}/internal/packs/{idx_key}", cfg.gateway), &idx_key).call() {
-        Ok(r) => r,
-        Err(ureq::Error::StatusCode(404)) => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    std::io::copy(&mut resp.into_body().into_reader(), &mut std::fs::File::create(&tmp_idx.0)?)?;
-    let idx = gix_pack::index::File::at(&tmp_idx.0, gix::hash::Kind::Sha1)?;
-    idx.verify_checksum(&mut gix::progress::Discard, &AtomicBool::new(false)).map_err(|e| format!("index {idx_key}: {e}"))?;
-    let data_hash = idx.pack_checksum().to_owned();
     // One range, at `start`, written where it goes → the pack's length, from its content-range.
     let file = std::fs::File::options().read(true).write(true).create_new(true).open(&tmp_pack.0)?;
     let size = FILL_PART.load(std::sync::atomic::Ordering::Relaxed);
@@ -1271,7 +1262,29 @@ fn fetch_stored(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant) -> 
         }
         Ok(len)
     };
-    let len = part(0)?;
+    // The index and the pack's first range at once: each is a round trip to R2 through the egress
+    // (about 0.25 s live), and for the small packs most repositories list most of (an API commit's,
+    // a push's) those two are the whole fill. One after the other, r24's 31 packs took 16 s summed
+    // (githost.ai, 2026-12-17 00:12). The index decides the rest; the range is only bytes.
+    let get_index = || -> Res<Option<gix_pack::index::File>> {
+        let resp = match internal_get(cfg, &format!("{}/internal/packs/{idx_key}", cfg.gateway), &idx_key).call() {
+            Ok(r) => r,
+            Err(ureq::Error::StatusCode(404)) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        std::io::copy(&mut resp.into_body().into_reader(), &mut std::fs::File::create(&tmp_idx.0)?)?;
+        let idx = gix_pack::index::File::at(&tmp_idx.0, gix::hash::Kind::Sha1)?;
+        idx.verify_checksum(&mut gix::progress::Discard, &AtomicBool::new(false)).map_err(|e| format!("index {idx_key}: {e}"))?;
+        Ok(Some(idx))
+    };
+    let (idx, first) = std::thread::scope(|s| {
+        let first = s.spawn(|| part(0));
+        (get_index(), first.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+    });
+    // No index stored: the caller indexes the pack as it fetches it whole (the range is dropped).
+    let Some(idx) = idx? else { return Ok(None) };
+    let data_hash = idx.pack_checksum().to_owned();
+    let len = first?;
     let rest: Vec<u64> = (1..len.div_ceil(size)).map(|i| i * size).collect();
     for r in ranged::each(&rest.iter().collect::<Vec<_>>(), FILL_PARTS, |s| part(*s)) {
         r?;
@@ -1917,7 +1930,10 @@ pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], fille
 }
 
 /// Packs filled at once (`ensure_packs_counted`); each in FILL_PARTS ranges at once (`fetch_stored`).
-const FILLS: usize = 4;
+/// FILL_STREAMS bounds the ranges in flight across the process whatever this is, so it's set by the
+/// small packs, which are a round trip or two each and most of a repository's list: at 4, r24's 31
+/// cold packs went in 8 waves, 10 s (githost.ai, 2026-12-17 00:12).
+const FILLS: usize = 16;
 
 /// Fill key `k` into the cache, under its fill lock, by `until` (else busy) → what it cost, as a
 /// `Filled` of its own.
@@ -3435,6 +3451,18 @@ pub(crate) fn write_pack_with(
     }
     built.count = counting.elapsed();
     built.objects = counts.len();
+    // A fetch with haves was admitted at a fixed weight before its count; one that turns out to bring
+    // deep history (a shallow client below its line, a client back after months) waits for the rest
+    // of its weight in the builds' lane before the write, which is where that memory goes.
+    let _more = match built.admitted {
+        Some((held, cap)) => {
+            let waiting = std::time::Instant::now();
+            let more = flight::top_up(held, counts.len() as u64, cap)?;
+            built.topped = more.as_ref().map(|_| waiting.elapsed());
+            more
+        }
+        None => None,
+    };
     let writing = std::time::Instant::now();
     let done = write_counts(db, counts, out, &mut built.written, index);
     built.write = writing.elapsed();
@@ -3452,6 +3480,10 @@ pub(crate) struct Built {
     objects: usize,
     write: std::time::Duration,
     written: Written,
+    /// What a fetch's permit was admitted at before its count, and how long a top-up may wait.
+    pub(crate) admitted: Option<(u64, std::time::Duration)>,
+    /// How long a top-up waited, if the count needed one.
+    topped: Option<std::time::Duration>,
 }
 
 impl std::fmt::Display for Built {
@@ -3461,7 +3493,11 @@ impl std::fmt::Display for Built {
             f,
             "walk {:?} ({} commits), count {:?} ({} objects), write {:?} ({} copied, {} deltas, {} whole)",
             self.walk, self.commits, self.count, self.objects, self.write, w.copied, w.deltas, w.whole
-        )
+        )?;
+        match self.topped {
+            Some(t) => write!(f, ", topped up after {t:?}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -3852,7 +3888,7 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     for k in &r.merge {
         merging += u64::from(idx(k)?.num_objects());
     }
-    let permit = flight::builds().admit(flight::build_weight(merging), flight::JOB_WAIT_CAP)?;
+    let permit = flight::builds().admit_job(flight::build_weight(merging))?;
     let mut ids = HashSet::new();
     for k in &r.merge {
         for e in idx(k)?.iter() {
@@ -4239,9 +4275,13 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
         weight: if spec.common.is_empty() { flight::build_weight(flight::objects_in(&pack_dir)) } else { flight::FETCH_WEIGHT },
         bytes: flight::pack_bytes(&pack_dir),
         cap: cfg.wait,
+        fetch: !spec.common.is_empty(),
     };
     // Followed from R2 (program clone-via-r2.md): the parts are planned from the estimate, and a
     // pack past what they hold is refused now, in git's words, rather than cut at the 40th part.
+    if plan.fetch {
+        built.admitted = Some((plan.weight, cfg.wait));
+    }
     let size = flight::part_size(plan.bytes);
     if follow && plan.bytes > flight::capacity(size) {
         return refuse(req, &format!("githost: this repository's pack (about {} bytes) is larger than githost can serve in one fetch ({} bytes)", plan.bytes, flight::capacity(size)));
@@ -4249,7 +4289,8 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // A flight's file needs its pack's bytes on the disk beside the cache: other repositories'
     // folders go first (least recently used), so it needn't be built alone, its permit held at
     // its client's pace.
-    if plan.r2 || plan.key.is_some() {
+    // One that will join a flight already held needs none (eng-load).
+    if (plan.r2 || plan.key.is_some()) && !plan.key.as_deref().is_some_and(|k| flight::held(k, plan.r2)) {
         evict::make_room_to(cfg, repo, Some(flight::room_for(plan.bytes)));
     }
     let waiting = std::time::Instant::now();
@@ -6204,6 +6245,35 @@ mod fill_tests {
         verify_filled(&cfg, "r", &keys).unwrap();
         assert_eq!(marks(), 0);
         FILL_PART.store(16 << 20, std::sync::atomic::Ordering::Relaxed);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A cold fill of many small packs is about one round trip, not two per pack in waves of a few:
+    /// the packs go at once, and each one's index and first range together.
+    #[test]
+    fn a_cold_fill_of_many_small_packs_takes_about_one_round_trip() {
+        let root = std::env::temp_dir().join(format!("fill-wide-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let remote = root.join("remote");
+        std::fs::create_dir_all(&remote).unwrap();
+        let n = 16;
+        for i in 0..n {
+            let src = root.join(format!("src{i}"));
+            std::fs::create_dir_all(&src).unwrap();
+            let (pack, _) = packed(&src, i % 3 + 1);
+            std::fs::copy(pack.with_extension("pack"), remote.join(format!("r_p{i}.pack"))).unwrap();
+            std::fs::copy(pack.with_extension("idx"), remote.join(format!("r_p{i}.idx"))).unwrap();
+        }
+        let rtt = std::time::Duration::from_millis(200);
+        let url = gateway(remote, Net { rtt, mbps: None }, Arc::default());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let keys: Vec<String> = (0..n).map(|i| format!("r/p{i}.pack")).collect();
+        let (t, mut filled) = (std::time::Instant::now(), Filled::default());
+        drop(ensure_packs_counted(&cfg, "r", &keys, &mut filled).unwrap());
+        let took = t.elapsed();
+        assert_eq!(filled.fetched, n, "{filled}");
+        // Four at a time, index then range, was 4 waves of 2 round trips: 1.6 s here.
+        assert!(took < rtt * 4, "{took:?} for {n} packs at {rtt:?} a get");
         std::fs::remove_dir_all(&root).ok();
     }
 
