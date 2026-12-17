@@ -453,6 +453,13 @@ export function userSettingsNav(
       enabled: true,
     },
     {
+      key: "codespaces",
+      label: "Codespaces",
+      icon: "lock",
+      href: settingsPath("codespaces"),
+      enabled: viewer.human !== false,
+    },
+    {
       key: "runners",
       label: "Where agents run",
       icon: "device-desktop",
@@ -484,6 +491,7 @@ export type RepoSettingsKey =
   | "branches"
   | "actions"
   | "keys"
+  | "codespaces"
   | "mirror";
 /** `detail` is what the viewer may do there: a writer who can't change settings has only the last two.
  */
@@ -526,6 +534,13 @@ export function repoSettingsNav(
       label: "Keys",
       icon: "key",
       href: repoSettingsPath(repo, "keys"),
+      enabled: detail !== undefined && viewerCan(detail, "secrets:write"),
+    },
+    {
+      key: "codespaces",
+      label: "Codespaces",
+      icon: "lock",
+      href: repoSettingsPath(repo, "secrets/codespaces"),
       enabled: detail !== undefined && viewerCan(detail, "secrets:write"),
     },
     {

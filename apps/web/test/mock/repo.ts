@@ -5077,6 +5077,12 @@ export class InboxDomain {
     return json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
+/** A keys object (repo's KeysDomain): an account's Codespaces secrets, none here, so every read answers 404. */
+export class KeysDomain {
+  async fetch(): Promise<Response> {
+    return json({ type: "not-found", message: "Not Found" }, 404);
+  }
+}
 /** A Project (repo's ProjectDomain, 842e0f706): none here, so every read answers 404. */
 export class ProjectDomain {
   async fetch(): Promise<Response> {

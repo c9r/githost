@@ -11,6 +11,7 @@ import Layout from "../../layouts/Layout.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { repoPath } from "../../lib/format";
 import { viewerCan } from "../../lib/can";
+import "./key-form.css";
 
 interface Props { title: string; found: FoundRepo; shut?: boolean }
 const { title, found, shut = false } = Astro.props;
@@ -48,22 +49,4 @@ const who = !viewerCan(found.detail, "secrets:write")
   .key-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .key-requests { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); }
   .key-requests code { font-size: var(--text-meta); overflow-wrap: anywhere; }
-  /* Open, the choices say how it goes, and the line above them mustn’t say otherwise. */
-  .key-more:not([open]) .key-open, .key-more[open] .key-shut { display: none; }
-  .key-more[open] { margin-block-end: var(--space-2); }
-  .key-more .key-how { margin-block-start: var(--space-3); }
-  .key-more summary { cursor: pointer; font-size: var(--text-sm); font-weight: var(--fw-medium); min-height: 1.5rem; }
-  .key-form .field > input:not([type="radio"]), .key-form .field > textarea { font-size: var(--text-body); min-height: var(--control-lg); }
-  .key-form .hint { font-size: var(--text-sm); line-height: 1.5; text-wrap: pretty; }
-  .key-form input[aria-invalid="true"], .key-form textarea[aria-invalid="true"] { border-color: var(--border-danger); }
-  .key-form textarea { field-sizing: content; min-block-size: 3.5em; resize: vertical; }
-  .key-choice { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
-  .key-choice legend { padding: 0; margin-bottom: var(--space-3); font-size: var(--text-sm); font-weight: var(--fw-medium); }
-  .key-opt { display: flex; align-items: baseline; gap: var(--space-3); font-weight: var(--fw-normal); cursor: pointer; }
-  .key-opt b { display: block; font-weight: var(--fw-medium); }
-  .key-opt span span { display: block; color: var(--fg-muted); line-height: 1.5; text-wrap: pretty; }
-  .key-opt input { flex: none; }
-  .key-in { margin-inline-start: calc(13px + var(--space-3)); }
-  /* What belongs to a choice shows while it's the one chosen. */
-  .key-choice:has([value="any"]:checked) .key-in-named, .key-choice:has([name="how"]):not(:has([value="header"]:checked)) .key-in-header { display: none; }
 </style>

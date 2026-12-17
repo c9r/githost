@@ -142,6 +142,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/branches/index.astro": 4,
   "[owner]/[repo]/settings/branches/[...pattern].astro": 8, // the branches page's calls, plus the rule (GET …/protection) and the default branch's latest check runs (job names): two fixed calls (collab-lead's design); a save, its one PUT of the rule
   "[owner]/[repo]/settings/index.astro": 6,
+  "[owner]/[repo]/settings/secrets/codespaces.astro": 6, // the secrets (1), a save (1), plus the shell's and page's fixed calls
   "[owner]/[repo]/settings/keys/index.astro": 8, // the keys, whether workflows have secrets, agents' asks and the names, plus the shell's and page's fixed calls
   "[owner]/[repo]/settings/keys/asks/[id].astro": 9, // the keys, workflow secrets, the asks and the names (keysList), plus the shell's; answering or declining one more
   "[owner]/[repo]/settings/mirror.astro": 9, // the mirror, then the keys and the names (or, with none, the keys to choose from), plus the shell's; a change one more
@@ -158,8 +159,10 @@ export const CEILINGS: Record<string, number> = {
   "agents/index.astro": 19, // at most, whatever the number of agents: your organizations (2), the owner's agents, who else is in their repositories and the names of other owners' agents there (3), the latest events (1), each agent's newest words, the decisions and pull requests waiting on you (3), in an organization your own agents' words (1), who and which repositories they name (2), the titles of the issues named newest (3), the words of the newest answers (2, or 1 and the sentence just sent), plus the shell's 2 (lib/account/at-work.ts)
   "agents/stopped.astro": 8, // your organizations (1), the viewer as owner (1), the tree (again from the top for a refused cursor, 2), the sessions' moments (1), which goals' repositories the viewer reads (1), plus the shell's 2; a restart is one call and a redirect (lib/account/stopped.ts)
   "agents/tree.astro": 8, // your organizations (2), below one agent its name (1), the tree (again from the top for a refused cursor, 1), which of its goals' repositories the viewer reads (1), and for an agent its person (1), plus the shell's 2 (lib/account/tree.ts)
+  "orgs/[org]/settings/secrets/codespaces.astro": 12, // the org (3), auth's claim and the secrets (2), a form's repositories (3) or a save's (1 + 2), plus the shell's
   "orgs/[org]/settings/runners/index.astro": 10, // the org, its runners, its Claude key and who gave it, plus the shell's (registering adds one write)
   "orgs/[org]/settings/runners/[id].astro": 8, // the org, the runner, plus the shell's
+  "settings/codespaces.astro": 9, // auth's claim and the secrets (2), a form's repositories (3) or a save's (1 + 2), plus the shell's
   "settings/runners/index.astro": 8, // the runners, the Claude key and who gave it, plus the shell's (registering adds one write)
   "settings/runners/[id].astro": 6, // the runner, plus the shell's (a write redirects before it)
   "index.astro": 20, // web's whole budget, by design (lib/budget.ts BUDGET): the shell's calls, the review index, the feed and its marker, the decisions asked of you, whom you answer for (1) and each owner's agents' newest words (up to HOME_OWNERS, lib/home/agents.ts), the order of up to ORDER_REPOS repositories (one board each, lib/home/order.ts), the people and repositories named (lib/home/read.ts), 1 when decisions are asked (which of their repositories you still read), and the first run's two when nothing waits on you; then the feed's older pages back toward your marker, at most 4 and only what the budget leaves (lib/home/feed.ts). So it grows with how much you haven't seen, and stops at 20

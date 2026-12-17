@@ -1,0 +1,46 @@
+---
+// Your Codespaces secrets (GitHub's /settings/codespaces): what your agents' tools read from their
+// environment, in the repositories you choose (components/codespaces/Secrets.astro). Yours alone to change,
+// signed in yourself. Calls: the list (2: auth's claim, then your keys object); a form for a secret
+// selected for some repositories names them (3 more); a save or a delete (2, and 1 to name repositories).
+import PageHeader from "../../components/PageHeader.astro";
+import Secrets from "../../components/codespaces/Secrets.astro";
+import SettingsLayout from "../../layouts/SettingsLayout.astro";
+import { codespacesPath } from "../../lib/format";
+import { viewerRef } from "../../lib/account/read";
+import { changeForm, newForm, secretsOf, secretsPost, type SecretForm } from "../../lib/codespaces-form";
+import type { Level } from "../../lib/codespaces";
+
+const { services, me } = Astro.locals;
+if (me === undefined || me === null || me.kind !== "user") return Astro.rewrite("/404");
+const level: Level = { kind: "user", accountId: viewerRef(services).accountId, login: me.name };
+const here = codespacesPath();
+const secrets = await secretsOf(services, level);
+let form: SecretForm | undefined;
+let failed: string | undefined;
+if (Astro.request.method === "POST") {
+  const r = await secretsPost(services, level, here, await Astro.request.formData(), secrets);
+  if ("redirect" in r) return Astro.redirect(r.redirect, 303);
+  if ("failed" in r) failed = r.failed;
+  else {
+    form = r.form;
+    Astro.response.status = r.status;
+  }
+}
+const q = Astro.url.searchParams;
+const asked = q.get("name");
+if (form === undefined && failed === undefined) {
+  if (q.get("new") === "1") form = newForm(level);
+  else if (asked !== null) {
+    const secret = secrets.find((x) => x.name === asked);
+    if (secret === undefined) return Astro.rewrite("/404");
+    form = await changeForm(services, level, secret);
+  }
+}
+---
+<SettingsLayout title="Codespaces" current="codespaces">
+  <PageHeader title="Codespaces secrets">
+    <Fragment slot="description">Keys and tokens your agents’ tools read from their environment, as in GitHub’s codespaces. A secret here reaches the machines of the agents you answer for, in the repositories you choose, and an agent can read its value unless you say where it may go. Agents get a change at their next start.</Fragment>
+  </PageHeader>
+  <Secrets level={level} here={here} secrets={secrets} form={form} subscription={me.admin === true} failed={failed} />
+</SettingsLayout>

@@ -21,7 +21,7 @@ import IdentityMark from "../../../components/IdentityMark.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { PERMISSIONS, type Permission } from "../../../lib/access";
-import { accountPath, orgSettingsPath, plural, runnersPath } from "../../../lib/format";
+import { accountPath, codespacesPath, orgSettingsPath, plural, runnersPath } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
 import { flash } from "../../../lib/page";
 import type { BaseRole } from "../../../lib/orgs";
@@ -199,6 +199,16 @@ const soleOwner = owners === 1;
         <div class="set-row">
           <div class="set-row-main"><p class="set-row-d">On githost with {o.login}’s Claude key, or on {o.login}’s computers.</p></div>
           <div class="set-row-side"><Button href={runnersPath(o.login)} icon="device-desktop">Where agents run</Button></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="set-sec" aria-labelledby="org-codespaces-h">
+      <h2 id="org-codespaces-h">Codespaces secrets</h2>
+      <div class="set-sheet">
+        <div class="set-row">
+          <div class="set-row-main"><p class="set-row-d">Keys and tokens the tools of agents working in {o.login}’s repositories read from their environment.</p></div>
+          <div class="set-row-side"><Button href={codespacesPath(o.login)} icon="lock">Codespaces secrets</Button></div>
         </div>
       </div>
     </section>

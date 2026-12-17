@@ -309,6 +309,7 @@ export const settingsPath = (
     | "connections"
     | "agents"
     | "runners"
+    | "codespaces"
     | "billing",
 ) => `/settings${section !== undefined ? `/${section}` : ""}`;
 /** The notifications inbox (platform). */
@@ -600,8 +601,19 @@ export const ms = (at: string | null | undefined): number | null =>
 /** Target: `/<owner>/<repo>/settings[/access|branches|actions|keys]`. */
 export const repoSettingsPath = (
   repo: string,
-  section?: "access" | "branches" | "actions" | "keys" | "mirror",
+  section?:
+    | "access"
+    | "branches"
+    | "actions"
+    | "keys"
+    | "mirror"
+    | "secrets/codespaces",
 ) => `${repoPath(repo)}/settings${section !== undefined ? `/${section}` : ""}`;
+/** Codespaces secrets: a person's own (`/settings/codespaces`, as GitHub has it) or an organization's. */
+export const codespacesPath = (org?: string) =>
+  org === undefined
+    ? "/settings/codespaces"
+    : `/orgs/${seg(org)}/settings/secrets/codespaces`;
 /** Target: `/<owner>/<repo>/tree/<ref>/<path>`. */
 /** The branches page: every branch, its tip and protection. */
 /** A repository's People: everyone with a role on it, and from where (`/<owner>/<repo>/people`). */

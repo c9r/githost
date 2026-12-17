@@ -116,7 +116,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     version: true,
     binds: [
       edge("auth", ["AccountDomain"]),
-      edge("repo", REPO_DOMAINS),
+      // KeysDomain: a person's and an organization's Codespaces secrets, on auth's claim (lib/codespaces.ts).
+      edge("repo", [...REPO_DOMAINS, "KeysDomain"]),
       edge("git"),
     ],
   },

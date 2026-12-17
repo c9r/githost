@@ -14,6 +14,7 @@ const NAMESPACES = [
   "InboxDomain",
   "RunnerQueueDomain",
   "ProjectDomain",
+  "KeysDomain",
 ] as const;
 const FETCHERS = ["AuthService", "RepoService"] as const;
 
