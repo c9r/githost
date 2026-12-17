@@ -1106,7 +1106,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/jobtoken.ts:108",
       check:
         "A job token's permissions are capped (never secrets, hooks or administration) and it lives at most 24 h (jobtoken.ts:135); it verifies by HMAC (jobtoken.ts:148-172).",
-      system: "packages/lib/src/claims.ts:99",
+      system: "packages/lib/src/claims.ts:105",
       anchor: "const JOB_PERMISSIONS = [",
       status: "same",
       how: "",
