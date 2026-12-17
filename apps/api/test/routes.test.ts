@@ -949,6 +949,31 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/actions/secrets/TOKEN",
     undefined,
   ],
+  ["GET", R_ + "/codespaces/secrets", PIN_ + "/codespaces/secrets", undefined],
+  [
+    "GET",
+    R_ + "/codespaces/secrets/public-key",
+    PIN_ + "/codespaces/secrets/public-key",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    { value: "v" },
+  ],
+  [
+    "DELETE",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    undefined,
+  ],
   ["GET", R_ + "/actions/variables", PIN_ + "/actions/variables", undefined],
   [
     "POST",
@@ -3334,6 +3359,83 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  // Codespaces secrets at a person's and an organization's level (codespaces-secrets-ops.ts).
+  ...(
+    [
+      ["GET", "", undefined],
+      ["GET", "/public-key", undefined],
+      ["GET", "/:secret_name", undefined],
+      ["PUT", "/:secret_name", { value: "v", selected_repository_ids: [1] }],
+      ["DELETE", "/:secret_name", undefined],
+      ["GET", "/:secret_name/repositories", undefined],
+      ["PUT", "/:secret_name/repositories", { selected_repository_ids: [1] }],
+      ["PUT", "/:secret_name/repositories/:repository_id", undefined],
+      ["DELETE", "/:secret_name/repositories/:repository_id", undefined],
+    ] satisfies readonly (readonly [string, string, object | undefined])[]
+  ).flatMap(([method, suffix, body]) =>
+    (
+      [
+        ["/api/v3/user/codespaces/secrets", "/api/v3/user/codespaces/secrets"],
+        [
+          "/api/v3/orgs/:org/codespaces/secrets",
+          "/api/v3/orgs/acceptance/codespaces/secrets",
+        ],
+      ] as const
+    ).map(([route, path]): Case => ({
+      method,
+      route: route + suffix,
+      name: "a codespace secret's call",
+      exact: false,
+      async run() {
+        const secret = {
+          name: "TOKEN",
+          createdAt: 0,
+          updatedAt: 0,
+          updatedBy: 101,
+          version: 1,
+          visibility: "all",
+          place: null,
+        };
+        const w = fakeWorld({
+          account: (s) =>
+            s.path === "/codespaces/claim"
+              ? { status: 200, body: { token: "claim", by: 101 } }
+              : undefined,
+          keys: (s) =>
+            s.method === "DELETE" ||
+            (s.path.endsWith("/repositories") && s.method === "PUT") ||
+            /\/repositories\/\d+$/.test(s.path)
+              ? { status: 204, body: null }
+              : s.path.endsWith("/public-key")
+                ? { status: 200, body: { keyId: "1", key: "k" } }
+                : s.path.endsWith("/repositories")
+                  ? { status: 200, body: { totalCount: 1, repoIds: [1] } }
+                  : s.method === "PUT"
+                    ? { status: 201, body: { created: true, secret } }
+                    : s.path.endsWith("/secrets") ||
+                        s.path.includes("/secrets?")
+                      ? {
+                          status: 200,
+                          body: { totalCount: 1, secrets: [secret] },
+                        }
+                      : { status: 200, body: secret },
+        });
+        await call(
+          w,
+          method,
+          path +
+            suffix
+              .replace(":secret_name", "TOKEN")
+              .replace(":repository_id", "1"),
+          {
+            auth: "Bearer " + w.accounts.person.token,
+            ...(body === undefined ? {} : { body }),
+          },
+        );
+        return w;
+      },
+    })),
+  ),
   // The Claude key (claude-key-ops.ts).
   ...(["GET", "PUT", "DELETE"] as const).flatMap((method) =>
     (
@@ -3394,6 +3496,45 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  {
+    method: "POST",
+    route: "/api/runner/secrets",
+    name: "a container start's codespace secrets: auth, the directory, the repository's Repo, and three levels' keys objects",
+    exact: true,
+    async run() {
+      const claim = "Bearer v2.engine-claim.signature";
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/runner/start-secrets" && s.authorization === claim
+            ? {
+                status: 200,
+                body: {
+                  agentId: 2 ** 40 + 77,
+                  ownerId: 9,
+                  personId: 101,
+                  chain: [101],
+                  repo: "acceptance/pin",
+                  remoteControl: false,
+                  remoteControlBy: null,
+                },
+              }
+            : undefined,
+        repo: (s) =>
+          s.path === "/codespaces/may-write"
+            ? { status: 200, body: { may: true } }
+            : undefined,
+        keys: (s) =>
+          s.path === "/codespaces/start"
+            ? { status: 200, body: { secrets: [] } }
+            : undefined,
+      });
+      await call(w, "POST", "/api/runner/secrets", {
+        auth: claim,
+        headers: { "x-githost-owner": "9" },
+      });
+      return w;
+    },
+  },
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
@@ -4731,6 +4872,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/claude": 2,
       "POST /api/runner/claude/used": 2,
       "POST /api/runner/claude-login": 2,
+      "POST /api/runner/secrets": 6,
       "PUT /api/runner/claude-login": 2,
       "POST /api/runner/claude-login/lease": 2,
       "DELETE /api/runner/claude-login/lease": 2,

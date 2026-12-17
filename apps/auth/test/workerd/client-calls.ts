@@ -45,6 +45,8 @@ import {
   type Sent,
 } from "./client-replay.ts";
 import type { Fixture } from "../fixtures/fixture.ts";
+import * as CodespacesClient from "../../src/codespaces/codespaces-client.ts";
+import type * as CodespacesOps from "../../src/codespaces/codespaces.ts";
 
 const CALLS = {
   "POST /": (f: Fixture<Account.CreateBody, unknown>, sent: Sent[]) => {
@@ -571,6 +573,12 @@ const CALLS = {
   },
   "POST /runner/container": (f: AnyFixture, sent: Sent[]) =>
     RunnerClient.verifyContainer(account(f, sent), refOf(f)),
+  "POST /codespaces/claim": (
+    f: Fixture<CodespacesOps.ClaimBody, unknown>,
+    sent: Sent[],
+  ) => CodespacesClient.claim(account(f, sent), refOf(f), f.body),
+  "POST /runner/start-secrets": (f: AnyFixture, sent: Sent[]) =>
+    RunnerClient.startSecrets(account(f, sent), refOf(f)),
   "PUT /claude-key": (f: Fixture<Claude.KeyBody, unknown>, sent: Sent[]) =>
     ClaudeClient.putKey(account(f, sent), refOf(f), f.body),
   "GET /claude-key": (f: AnyFixture, sent: Sent[]) =>
@@ -708,6 +716,8 @@ const CALLS = {
   },
   "GET /session/ends": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.getEnds(account(f, sent), refOf(f)),
+  "GET /session/start-of": (f: AnyFixture, sent: Sent[]) =>
+    SessionClient.getStartOf(account(f, sent), refOf(f)),
   "POST /session/moved": (
     f: Fixture<Session.MovedBody, unknown>,
     sent: Sent[],

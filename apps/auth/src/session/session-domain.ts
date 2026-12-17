@@ -149,6 +149,11 @@ async function getEnds(access: Account.ContextAccess): Promise<Response> {
   return AccountOps.json(await SessionOps.endsOf(access));
 }
 
+/** GET /session/start-of. */
+function getStartOf(access: Account.ContextAccess): Response {
+  return AccountOps.json(SessionOps.startOf(access));
+}
+
 /** POST /session/moved: the githost-session-moved message, as its consumer passes it on. */
 async function postMoved(
   access: Account.ContextAccess,
@@ -267,6 +272,7 @@ export {
   getReach,
   getSession,
   getEnds,
+  getStartOf,
   getToken,
   postHeard,
   postMod,
