@@ -28,9 +28,9 @@ on:
   push:
     branches: [main]
 
-# A newer push to a pull request cancels its older run. One gate on the machine at a time is the
-# runner's (one job slot), not a concurrency group's: a group would cancel a waiting run whenever
-# a newer one arrived, failing a queue entry or another pull request's check. main's pushes share
+# A newer push to a pull request cancels its older run. Each job has a machine of its own, so runs
+# needn't wait on one another; a shared group would cancel a waiting run whenever a newer one
+# arrived, failing a queue entry or another pull request's check. main's pushes share
 # one group that never cancels, as suites.yml's do: the newest push waits, and replaces any older
 # one waiting, so main is gated about once per gate's length however often it moves.
 concurrency:
@@ -38,13 +38,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  gate:
-    name: gate
+  # The gate in parts side by side, each its own machine: unit, the long pole (12 to 19 minutes on
+  # one standard-4), in the parts gate.ts splits it into (`node scripts/gate.ts --unit-parts`, which
+  # this list follows), and the rest of the gate in one more. Each builds what it needs from main's
+  # build cache rather than waiting on one build to be handed round: a warm build is 2 to 5 minutes,
+  # about what moving the build's output between machines would take, and it runs in every part at
+  # once. `gate` (below) is the one check a branch rule or the merge queue requires.
+  part:
+    name: gate ${{ matrix.part }}
     if: github.server_url != 'https://github.com'
-    # standard-4 (4 vCPU): on standard-2 the gate ran from about 30 to over 60 minutes (runner-box, #76),
-    # too slow and too uneven to queue 20 groups behind.
+    # standard-4 (4 vCPU): on standard-2 the gate ran from about 30 to over 60 minutes (runner-box, #76).
     runs-on: [githost, standard-4]
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [rest, unit/1, unit/2, unit/3, unit/4, unit/5, unit/6, unit/7, unit/8]
     env:
       CARGO_HOME: ${{ vars.CARGO_HOME }}
       RUSTUP_HOME: ${{ vars.RUSTUP_HOME }}
@@ -121,17 +130,23 @@ jobs:
       # from the registry otherwise: a new Container's store is empty, and --offline fails on it.
       - name: Install
         run: pnpm install --frozen-lockfile --prefer-offline
+      # A unit part runs whole wherever it's asked. The rest is the gate as it would run, reach
+      # included, less unit; a pull request's is tsc alone (with unit's parts, its gate is tsc,unit).
       - name: Gate
+        env:
+          PART: ${{ matrix.part }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            node scripts/gate.ts
+          if [ "$PART" != rest ]; then
+            node scripts/gate.ts --only "$PART"
+          elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            node scripts/gate.ts --except unit
           else
-            node scripts/gate.ts --only tsc,unit
+            node scripts/gate.ts --only tsc
           fi
       # main's build, for the next gate to start from: after the gate, whatever it found, since the
       # build is done by then. An exact hit has nothing new, and an existing key is never overwritten.
       - name: Save the build cache
-        if: always() && github.event_name == 'push' && steps.build-cache.outputs.cache-hit != 'true'
+        if: always() && github.event_name == 'push' && matrix.part == 'rest' && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -141,3 +156,20 @@ jobs:
             target
             apps/web/.cloudflare/output
           key: ${{ steps.build-cache.outputs.cache-primary-key }}
+
+  # The gate's one check: every part passed. What a part found is in its own job.
+  gate:
+    name: gate
+    needs: part
+    if: always() && github.server_url != 'https://github.com'
+    runs-on: [githost, standard-1]
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.part.result }}
+        run: |
+          if [ "$RESULT" != success ]; then
+            echo "::error::a part of the gate didn't pass ($RESULT): its job says which"
+            exit 1
+          fi

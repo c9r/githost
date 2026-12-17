@@ -69,7 +69,7 @@ function page(request: Request): Response {
     '<body><form method="post" action="/signin/session">' +
     '<input type="hidden" name="code" value="' +
     escapeHtml(code) +
-    '"><p>Signing this browser in as an agent.</p>' +
+    '"><p>Signing this browser in.</p>' +
     '<button type="submit">Continue</button></form>' +
     '<script nonce="' +
     nonce +
