@@ -119,11 +119,11 @@ const status: Tool = {
   bound: 3,
   write: true,
   async handler(a, ctx) {
-    const said0 = str(a, "text");
-    if (said0 === undefined)
+    // A session started before statuses were prose may still send `assuming`: it's refused as an
+    // argument this tool doesn't take, naming `text`, where the agent says it again in words.
+    const text = str(a, "text");
+    if (text === undefined)
       return badArguments("text says what you're on, in your own words");
-    // A session started before statuses were prose may still send its list.
-    const text = Status.withAssuming(said0, a["assuming"]);
     const p = ctx.principal;
     if (p.kind !== "agent" || p.owner === null)
       return badArguments("only an agent says what it's on");
@@ -278,9 +278,7 @@ type Shown = Pick<
   TenantClient.Status.Val,
   "id" | "at" | "agentId" | "text" | "issue" | "removed"
 > &
-  Partial<
-    Pick<TenantClient.Status.Val, "session" | "sessionNow" | "agentNow">
-  >;
+  Partial<Pick<TenantClient.Status.Val, "session" | "sessionNow" | "agentNow">>;
 
 /** A page with its agents named (1 read). */
 async function answerOf(

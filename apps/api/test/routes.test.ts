@@ -80,7 +80,6 @@ const SAID = {
   session: null,
   text: "Moving the carriers",
   issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
-  assuming: ["One server runs it; I haven't checked."],
   // Its session waits on a usage limit, until an hour later.
   session_now: {
     moment: "waiting",
@@ -3467,26 +3466,21 @@ const CASES: readonly Case[] = [
         body: {
           text: "Moving the carriers",
           issue: "acceptance/pin#7",
-          assuming: ["One server runs it; I haven't checked."],
-          answers: [{ status: 2, n: 1 }],
+          // A client written before statuses were prose may still send its list.
+          assuming: ["One server runs it; I haven't checked"],
         },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
+      // The status and who reads it: no dropped beliefs asked about.
       expect(r.body).toEqual({
         ...SAID,
         readers: "Anyone can read it, because acceptance/pin is public.",
-        // What its last status said and this one doesn't: asked about once.
-        dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
-        // One it named as answered that this status doesn't drop: said back, so a typo shows.
-        not_dropped: [{ status: 2, n: 1 }],
       });
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
       ).toEqual({
-        text: "Moving the carriers",
+        text: "Moving the carriers. Assuming: One server runs it; I haven't checked.",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
-        assuming: ["One server runs it; I haven't checked."],
-        answers: [{ status: 2, n: 1 }],
       });
       return w;
     },
@@ -3517,7 +3511,7 @@ const CASES: readonly Case[] = [
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body).toEqual(
         path.endsWith("latest")
-          ? [{ agent: "mona/scout", status: SAID, earlier: null }]
+          ? [{ agent: "mona/scout", status: SAID }]
           : [SAID],
       );
       return w;
@@ -3648,7 +3642,6 @@ const CASES: readonly Case[] = [
           agent: "mona/scout",
           text: "",
           issue: { number: 7 },
-          assuming: [],
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);

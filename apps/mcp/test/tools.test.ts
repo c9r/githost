@@ -2066,7 +2066,7 @@ describe("each tool", () => {
     });
   });
 
-  it("status folds an `assuming` list from a session started before statuses were prose into its text", async () => {
+  it("status refuses an `assuming` list from a session started before statuses were prose, naming text, and says nothing", async () => {
     const w = fakeWorld({
       reads: answerFor,
       tenant: tenantAnswer,
@@ -2076,11 +2076,11 @@ describe("each tool", () => {
       text: "On it",
       assuming: ["One server"],
     });
-    expect(at(r.body, "result", "isError")).toBeUndefined();
-    expect(w.repoCalls().at(-1)?.body).toEqual({
-      text: "On it. Assuming: One server.",
-      issue: null,
-    });
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(JSON.stringify(at(r.body, "result", "content"))).toContain(
+      "no argument assuming: this tool takes text, issue",
+    );
+    expect(w.repoCalls()).toEqual([]);
   });
 
   it("status says who reads it where the repository refuses the copy, and never that it's private where it didn't answer", async () => {
@@ -5188,6 +5188,7 @@ describe("whoami", () => {
     expect(asked?.body).toEqual({ names: [], ids: [900, 501] });
     // Its own in full, wherever it is.
     expect(at(out, "status")).toEqual({
+      id: 9,
       text: "Moving the carriers",
       issue: "mona/kiosk#7",
       at: "1970-01-01T00:00:00.009Z",

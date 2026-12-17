@@ -2371,7 +2371,6 @@ async function fakeTenant(
       session: null,
       text: "Moving the carriers",
       issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
-      assuming: ["One server runs it; I haven't checked."],
       removed: null,
       sessionNow: {
         moment: "waiting",
@@ -2382,15 +2381,7 @@ async function fakeTenant(
       agentNow: null,
     };
     if (s.method === "DELETE") return { status: 204, body: null };
-    if (s.method === "POST")
-      return {
-        status: 201,
-        body: {
-          ...said,
-          dropped: [{ status: 3, n: 1, belief: "Nobody calls it." }],
-          notDropped: [{ status: 2, n: 1 }],
-        },
-      };
+    if (s.method === "POST") return { status: 201, body: said };
     return {
       status: 200,
       body: s.path.startsWith("/statuses/latest")
@@ -2399,7 +2390,6 @@ async function fakeTenant(
               {
                 agentId: said.agentId,
                 status: said,
-                earlier: null,
                 actedAt: null,
               },
             ],
@@ -2909,7 +2899,6 @@ async function fakeRepo(
             at: Date.UTC(2026, 11, 3),
             text: "",
             issue: { number: 7 },
-            assuming: [],
             removed: { by: 101, at: Date.UTC(2026, 11, 4) },
           },
         ],

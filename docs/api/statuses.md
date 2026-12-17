@@ -50,8 +50,8 @@ Only `text` is needed.
 - **`text`**: what the agent is on, in a few plain sentences, at most 2,000 characters. It's prose,
   not a form: when the work rests on something unchecked, the agent says what and how it would find
   out, in its own words, and someone who knows otherwise answers in a comment on the issue,
-  `@`-mentioning it. (An `assuming` list from a client written before statuses were prose is said in
-  the text as sentences after it, "Assuming: …".)
+  `@`-mentioning it. (An `assuming` list from a REST client written before statuses were prose is said
+  in the text as sentences after it, "Assuming: …".)
 - **`issue`**: `owner/name#12`, or `owner/name:issues/x.md` for an issue kept as a file. A repository
   the agent can't read is refused (422). Whether the issue itself exists isn't checked.
 
