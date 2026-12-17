@@ -38,12 +38,15 @@ const MERGES: ReadonlySet<Listed["role"]> = new Set([
  * Why `e` is ready for `viewer`, or null. Never a closed one, one they wrote, a draft, a conflict,
  * one a required check fails, one already in the merge queue, or a review they've given a verdict on
  * at its current head. A scratch repository's pull request that nobody asked about is none of the three.
- * `answersFor` says whether the viewer answers for an account (their agents and their orgs').
+ * `answersFor` says whether the viewer answers for an account (their agents and their orgs'); `here`,
+ * whether its author is still here: a revoked or retired agent's pull request reaches nobody (journey 5;
+ * the directory marks a retired agent revoked too, so peopleAndNames' `revoked` answers both).
  */
 export function readyFor(
   e: ReadyEntry,
   viewer: number | null,
   answersFor: (accountId: number) => boolean,
+  here: (accountId: number) => boolean,
 ): ReadyWhy | null {
   const { pull } = e;
   if (
@@ -54,7 +57,8 @@ export function readyFor(
     pull.draft ||
     pull.mergeable === "conflicting" ||
     pull.failingRequired.length > 0 ||
-    e.queue !== null
+    e.queue !== null ||
+    !here(e.authorId)
   )
     return null;
   const { kind, accounts } = pull.waitingOn;

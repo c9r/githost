@@ -149,7 +149,15 @@ export async function agentsAtWork(
   const alsoRows = alsoAgents?.agents?.rows ?? [];
   // Whose agents they are is known once the people are read; this keeps whatever could be ready.
   const pulls = reviews.reviews
-    .filter((e) => readyFor(e, s.viewerId, () => true) !== null)
+    .filter(
+      (e) =>
+        readyFor(
+          e,
+          s.viewerId,
+          () => true,
+          () => true,
+        ) !== null,
+    )
     .toSorted(newestFirst);
   const cards = asked.decisions.flatMap((entry) => {
     const card = cardOf(entry);
@@ -229,11 +237,8 @@ export async function agentsAtWork(
       const repo = repos.get(e.repoId);
       const agent = who(e.authorId).login;
       // Ready for them by the one rule (lib/reviews/ready.ts), by an agent that's still here.
-      const why = readyFor(e, s.viewerId, (id) => answers(who(id).login));
-      return repo === undefined ||
-        why === null ||
-        !live(e.authorId) ||
-        !mine(agent)
+      const why = readyFor(e, s.viewerId, (id) => answers(who(id).login), live);
+      return repo === undefined || why === null || !mine(agent)
         ? []
         : [
             {

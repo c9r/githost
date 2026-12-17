@@ -51,7 +51,9 @@ function entry(
 }
 
 const answers = (id: number): boolean => id === MINE;
-const why = (e: Entry) => readyFor(e, ME, answers);
+const GONE = 7001; // a retired agent
+const here = (id: number): boolean => id !== GONE;
+const why = (e: Entry) => readyFor(e, ME, answers, here);
 
 void test("ready: named by waiting-on, an agent's of mine waiting on review, or approved and mine to merge", () => {
   assert.equal(
@@ -94,7 +96,10 @@ void test("not ready: a scratch trial nobody asked about, and anything in the wa
     assert.equal(why(entry(OTHER, asked, more)), null, JSON.stringify(more));
   // My own, and signed out.
   assert.equal(why(entry(ME, asked)), null);
-  assert.equal(readyFor(entry(OTHER, asked), null, answers), null);
+  assert.equal(readyFor(entry(OTHER, asked), null, answers, here), null);
+  // A retired or revoked agent's pull request reaches nobody, asked or approved.
+  assert.equal(why(entry(GONE, asked)), null);
+  assert.equal(why(entry(GONE, { kind: "merger", accounts: [7] })), null);
   // An old verdict, at an earlier head, asks again.
   assert.equal(
     why(
