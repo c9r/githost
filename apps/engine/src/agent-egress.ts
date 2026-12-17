@@ -66,8 +66,11 @@ const DISK_NAME = /^\/disk\/([A-Za-z0-9][A-Za-z0-9._-]{0,199})$/;
 
 interface AgentEgress {
   readonly of: AgentGithost.Of;
-  /** This start of the container (ContainerDomain's). */
-  readonly boot: string;
+  /**
+   * This start of the container (ContainerDomain's); absent for one started before starts had one,
+   * whose intercept a deploy carried over with its old props: it may do everything but sign in.
+   */
+  readonly boot: string | undefined;
   readonly githost: AgentGithost.Githost;
   /** Agents' saved folders. */
   readonly folders: R2Bucket;
@@ -486,8 +489,15 @@ async function agentEgress(
   const url = new URL(request.url);
   try {
     // The owner's sign-in has a host of its own, which an RC session's sandbox denies to the agent's tools.
-    if (url.hostname === AgentLogin.LOGIN_HOST)
-      return await AgentLogin.login(request, url, egress);
+    if (url.hostname === AgentLogin.LOGIN_HOST) {
+      const { boot } = egress;
+      if (boot === undefined)
+        throw new HttpError({
+          status: 404,
+          message: "This container's start can't be given the sign-in",
+        });
+      return await AgentLogin.login(request, url, { ...egress, boot });
+    }
     if (url.hostname !== GATEWAY_HOST) throw notServed();
     if (url.pathname.startsWith("/claude/"))
       return await claude(request, url, egress);

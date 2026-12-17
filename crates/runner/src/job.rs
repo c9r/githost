@@ -153,17 +153,15 @@ impl Drop for Reports {
     }
 }
 
-struct GwSink {
-    gw: Arc<Gateway>,
-    job_id: u64,
-}
-
-impl log::Sink for GwSink {
-    fn part(&mut self, seq: u32, bytes: &[u8]) {
-        if let Err(e) = self.gw.log_part(seq, bytes) {
-            eprintln!("runner: job {}: {e}", self.job_id);
-        }
-    }
+/// The job's live log parts, posted to githost off the step's output loop (log::Poster).
+fn gw_sink(gw: &Arc<Gateway>, job_id: u64) -> log::Poster {
+    let gw = gw.clone();
+    log::Poster::new(Arc::new(move |seq, bytes| {
+        gw.log_part(seq, bytes).map_err(|e| {
+            eprintln!("runner: job {job_id}: {e}");
+            e.to_string()
+        })
+    }))
 }
 
 enum Proc {
@@ -177,7 +175,7 @@ struct Runner<'a> {
     plan: &'a Plan,
     job: &'a Job,
     job_id: u64,
-    log: JobLog<GwSink>,
+    log: JobLog<log::Poster>,
     steps: Vec<StepStatus>,
     started_at: String,
     reports: Reports,
@@ -292,7 +290,7 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
     if let Some(t) = &env.token {
         masker.add(t);
     }
-    let sink = GwSink { gw: env.gw.clone(), job_id };
+    let sink = gw_sink(&env.gw, job_id);
     // In a container of its own a job's paths are the same each time, as on GitHub's machines: what it
     // caches may hold them (a Python environment, a build's records).
     let own = matches!(env.cfg.sandbox.kind, exec::Kind::Own);
@@ -776,7 +774,7 @@ impl Runner<'_> {
         self.caches = None;
         self.stop_containers();
         self.line(&format!("Job finished: {conclusion}"));
-        let sink = GwSink { gw: self.env.gw.clone(), job_id: self.job_id };
+        let sink = gw_sink(&self.env.gw, self.job_id);
         let log = std::mem::replace(&mut self.log, JobLog::new(sink, Masker::new()));
         let whole = log.finish();
         if let Err(e) = self.env.gw.log_whole(&whole) {
@@ -810,12 +808,12 @@ impl Runner<'_> {
 
     /// The commit with every file's contents, fetched by the first step that asks: the runner's own
     /// files, so as itself, not as the job's user.
-    fn objects(&self) -> Result<Arc<crate::git::Store>, String> {
+    fn objects(&self, deadline: Instant) -> Result<Arc<crate::git::Store>, String> {
         let act = |uid| exec::act_as(uid).map_err(|e| e.to_string());
         if self.uid.is_some() {
             act(None)?;
         }
-        let full = self.env.store.full(&self.env.sha).map_err(|e| e.to_string());
+        let full = self.env.store.full(&self.env.sha, deadline).map_err(|e| e.to_string());
         if self.uid.is_some() {
             act(self.uid)?;
         }
@@ -935,7 +933,10 @@ impl Runner<'_> {
                     return self.action(action, number, step, &with, scope, env_ctx, step_env, deadline);
                 };
                 match builtin {
-                    workflow::Builtin::Checkout => self.checkout(action, &with)?,
+                    workflow::Builtin::Checkout => {
+                        let deadline = self.until(deadline);
+                        self.checkout(action, &with, deadline)?
+                    }
                     workflow::Builtin::Upload => self.upload_artifact(action, number, &with)?,
                     workflow::Builtin::Download => self.download_artifact(action, &with)?,
                     workflow::Builtin::Cache | workflow::Builtin::CacheRestore | workflow::Builtin::CacheSave => {
@@ -1674,7 +1675,7 @@ impl Runner<'_> {
         std::fs::OpenOptions::new().append(true).open(git.join("config"))?.write_all(c.as_bytes())
     }
 
-    fn checkout(&mut self, action: &str, with: &Value) -> Result<(), String> {
+    fn checkout(&mut self, action: &str, with: &Value, deadline: Instant) -> Result<(), String> {
         self.line(&format!("##[group]Run {action} (githost builtin)"));
         let w = |k: &str| with.get(k).filter(|v| !v.is_null());
         let rel = w("path").map(expr::to_string).unwrap_or_default();
@@ -1696,14 +1697,14 @@ impl Runner<'_> {
         let depth = w("fetch-depth").map(expr::to_number).filter(|n| n.is_finite() && *n >= 0.0).map(|n| n as u32).unwrap_or(1);
         let t = Instant::now();
         let result = if depth == 1 {
-            self.objects().and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()).map_err(|e| e.to_string()))
+            self.objects(deadline).and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()).map_err(|e| e.to_string()))
         } else {
             // A different depth (0 = all history): fetch it for this job.
             let dir = self.root.join("objects");
             self.line(&format!("Fetching {} with fetch-depth {depth}", self.env.sha));
             self.env
                 .store
-                .at_depth(&self.env.sha, depth, &dir)
+                .at_depth(&self.env.sha, depth, &dir, deadline)
                 .and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()))
                 .map_err(|e| e.to_string())
         };

@@ -295,5 +295,75 @@ function listSpend(access: Repo.ContextAccess, q: ListQuery): Spend.Rows {
   };
 }
 
+/** A cause's kind ("mod", "assignment"), and the longest rule name kept. */
+const KIND = /^[a-z][a-z-]{0,31}$/;
+const MAX_RULE = 400;
+
+/** POST /spend/rule's body, or null when it isn't one. */
+function parseRule(body: unknown): Spend.RuleBody | null {
+  const told = parseTold(body);
+  const kind = field(body, "kind");
+  const rule = field(body, "rule");
+  return told !== null &&
+    typeof kind === "string" &&
+    KIND.test(kind) &&
+    typeof rule === "string" &&
+    rule.length <= MAX_RULE
+    ? { ...told, kind, rule }
+    : null;
+}
+
+/**
+ * POST /spend/rule: keep the agent's spend in the sessions one rule here started. The cause is auth's
+ * own record of what started them, never the agent's words, so there's nothing here to check it
+ * against: the claim says which agent, and auth's record says which rule.
+ */
+function tellRule(access: Repo.ContextAccess, body: Spend.RuleBody): void {
+  SpendSql.put(
+    access.context.sql,
+    body.kind + "/" + body.rule,
+    agentOf(access),
+    body,
+  );
+}
+
+/** GET /spend/rules?limit=: the largest rule rows here (50 when none is asked, at most MAX_ROWS). */
+function parseRulesLimit(params: URLSearchParams): number | null {
+  const text = params.get("limit");
+  const limit = text === null ? DEFAULT_ROWS : Number(text);
+  return Number.isSafeInteger(limit) && limit >= 1
+    ? Math.min(limit, MAX_ROWS)
+    : null;
+}
+
+/** GET /spend/rules: unfiltered, as GET /spend; the reader filters before showing any. */
+function listRules(access: Repo.ContextAccess, limit: number): Spend.RuleRows {
+  const rows = SpendSql.selectTop(access.context.sql, "rules", limit + 1);
+  return {
+    rows: rows.slice(0, limit).map(({ subject, ...row }) => {
+      // A kind has no "/" (KIND).
+      const at = subject.indexOf("/");
+      return {
+        ...row,
+        kind: subject.slice(0, at),
+        rule: subject.slice(at + 1),
+      };
+    }),
+    more: rows.length > limit,
+  };
+}
+
 export type { ListQuery };
-export { listSpend, MAX_ROWS, parseGoal, parseList, tellGoal };
+export {
+  listRules,
+  listSpend,
+  MAX_ROWS,
+  parseGoal,
+  parseList,
+  parseRule,
+  parseRulesLimit,
+  parseSpent,
+  tellGoal,
+  tellRule,
+  tellSpent,
+};

@@ -131,7 +131,7 @@ const notifications: Tool = {
         : answer.threads.filter((t) => t.reason === reason);
     // As GET /notifications answers them (docs/api/v3.md): `id`, `updated_at`, `watch.id`.
     const names = { origin: ctx.links, directory: ctx.directory };
-    const shaped = await shapeThreads(names, threads);
+    const shaped = await shapeThreads(names, threads, inboxOf(ctx).accountId);
     return toolResult(false, {
       threads: shaped.map(({ repository, ...t }) => ({
         repo: repository?.full_name ?? null,
@@ -325,6 +325,7 @@ const takeDelivery: Tool = {
       ...(await namedDelivery(
         { directory: ctx.directory, origin: ctx.links },
         answer,
+        inboxOf(ctx).accountId,
       )),
     });
   },
@@ -357,7 +358,7 @@ const send: Tool = {
   name: "send",
   title: "Send a message",
   description:
-    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you. You can write to your person, to your owner's other agents, and to anyone given a role in a repository where you have one. It wakes an agent of your owner's that's asleep; another owner's agent hears it only once it's running. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
+    "A message to agents or people (an owned agent as owner/name): delivered whole into their sessions, labeled as from you. You can write to anyone: any agent or person, or your own login's next session (a handover). It wakes an agent that's asleep. Private to you and them, never part of a conversation: what belongs on the record goes in an issue, a comment or a file, linked from the message. Up to " +
     String(MAX_TO) +
     " recipients; at most 16 KB. Each recipient's Inbox decides whether to take it: a refusal names who and why. One to a retired agent goes to its nearest active supervisor, and the answer says who (`retired` is whom you named). Whether each was read: `receipts` with the `sent` list.",
   inputSchema: object(

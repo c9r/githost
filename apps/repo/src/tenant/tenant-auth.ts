@@ -81,12 +81,40 @@ function requireInsideOrAdmin(access: Tenant.ContextAccess): void {
 /**
  * The person whose Tenant this is, or an owner of the org whose Tenant it is. A person's connector
  * acts as them (its id is theirs), here as it already does in an org's member rows; what it may
- * change is held apart by requireFullCredential.
+ * change is held apart by requireFullCredential. No route makes an agent an org's owner (only a
+ * person owns one), so an agent with an owner's row holds one from before that rule or a restore:
+ * it's an owner only as far as ownsAsAgent says too, never by the row alone.
  */
 function isOwner(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
   const t = access.context.entity;
   if (t.kind === "User") return p.kind !== "agent" && p.id === t.tenantId;
-  return ReachSql.selectMember(access.context.sql, p.id)?.role === "owner";
+  if (ReachSql.selectMember(access.context.sql, p.id)?.role !== "owner")
+    return false;
+  return p.kind !== "agent" || ownsAsAgent(access, p);
+}
+
+/**
+ * Whether an agent may act with an org's owner rights: its token and grant give
+ * `administration: write` on every repository, as the org's other admin acts judge them, and it's
+ * capped by its people as its roles are: its person, when a person owns it, and every person in its
+ * chain are the org's owners, and there is at least one. A maker who is only a member makes no
+ * owner (rev-auth, githost#133).
+ */
+function ownsAsAgent(
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+): boolean {
+  if (refusalWithin(access, p, null, "administration", "write") !== null)
+    return false;
+  const { sql, entity } = access.context;
+  const people = [
+    ...(p.owner === null || p.owner === entity.tenantId ? [] : [p.owner]),
+    ...p.chain,
+  ].filter((id) => !isAgentId(id));
+  return (
+    people.length > 0 &&
+    people.every((id) => ReachSql.selectMember(sql, id)?.role === "owner")
+  );
 }
 
 /**
@@ -120,7 +148,7 @@ function isInside(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
 }
 
 /**
- * How a principal inside stands here: "owner" by its own row (isOwner), else "member". What the
+ * How a principal inside stands here: "owner" as isOwner judges it, else "member". What the
  * members routes tell a caller of itself, so rest needn't find an agent among the member rows.
  */
 function standingOf(
@@ -187,6 +215,11 @@ function refusalWithin(
             type: "not-found",
             message: "Not Found",
           });
+  // Metadata read comes with reaching a repository, whatever the scopes name, as repo's can()
+  // (actions.ts, `token: []`) and GitHub hold it. Org-wide (`repoId` null) that means lists of
+  // "all", the only ones the check above lets by: a grant that reaches every repository reads
+  // every repository's metadata, so its agent is inside as isInside says (#64).
+  if (permission === "metadata" && level === "read") return null;
   for (const scope of scopes) {
     const has = scope[permission];
     if (has === undefined || (level === "write" && has !== "write"))
@@ -431,6 +464,7 @@ export {
   reposWithin,
   refusalWithin,
   isOwner,
+  ownsAsAgent,
   isPrincipal,
   isSiteAdmin,
   notFound,

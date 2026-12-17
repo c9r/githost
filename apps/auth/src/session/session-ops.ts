@@ -362,8 +362,7 @@ function chainOf(context: Account.Context): readonly number[] {
 
 /**
  * mayRun: the principal acting when it is this agent's person owner, an account in its chain, an
- * agent of its organization outside the chain whose grant covers this one's (DeputyOps, 2; 403 when
- * it doesn't), or a site administrator (one call to its own Account, only when nothing nearer
+ * agent of its owner outside the chain with agents: write (DeputyOps, 2), or a site administrator (one call to its own Account, only when nothing nearer
  * settles it). 404 otherwise, as if there were no such agent. `what` is said in a refusal.
  */
 async function requireMayRun(
@@ -383,10 +382,7 @@ async function requireMayRun(
   if (await AccountOps.isChainMember(access, chainOf(context)))
     return principal;
   const deputy = await DeputyOps.deputyOf(access, now);
-  if (deputy !== undefined) {
-    DeputyOps.requireWithin(deputy, DeputyOps.grantHere(context), what);
-    return principal;
-  }
+  if (deputy !== undefined) return principal;
   if (await AccountOps.isSiteAdmin(access)) return principal;
   throw notFound();
 }
@@ -1159,6 +1155,10 @@ async function startAs(
       });
     renewed = live;
   } else {
+    // Asleep only for want of budget, and funded since (requireRunnable refused it otherwise): it's
+    // woken where it stopped, with its memory, rather than refused as busy (githost#126).
+    if (live !== undefined && Session.waitsOnBudget(live))
+      return await wakeFunded(access, live, by);
     if (live !== undefined) throw busy();
     resumes = resumable(sql, accountId, body);
   }
@@ -1819,6 +1819,21 @@ function requireUnspent(
         : " (it handed " + Budget.usd(state.allotted) + " to agents it made)") +
       ": fund it first",
   });
+}
+
+/** A start on a session asleep for want of budget, funded since: its wake, and the session. */
+async function wakeFunded(
+  access: Account.ContextAccess,
+  live: Session.Val,
+  by: Pick<Principal, "id" | "login">,
+): Promise<Session.Started> {
+  await enqueueWake(access, live, by);
+  const woken = SessionSql.select(access.context.sql, live) ?? live;
+  return {
+    ...Session.viewOf(woken),
+    pending: pendingOf(access.context, live),
+    again: false,
+  };
 }
 
 const busy = (): HttpError =>
@@ -2903,6 +2918,14 @@ async function tellWaiting(
       ", and carries on by itself then",
     "waiting",
     now,
+    // Every agent waiting on the same reset: one line for them all.
+    {
+      incident: "claude-limit:" + untilWords(until),
+      many:
+        "{n} of your agents are waiting on their owner's Claude usage limit until " +
+        untilWords(until) +
+        ", and carry on by themselves then",
+    },
   );
 }
 
@@ -3049,6 +3072,19 @@ async function runnerDisk(
   );
 }
 
+/**
+ * One cause that many agents' notices share, and how its one line reads for more than one
+ * (`{n}`): a person's Inbox folds them into one thread (threads-sql.ts foldNotice), so thirty agents a
+ * lost machine stopped are one line, not thirty (program#393 journey 6). An agent hears each its own.
+ */
+interface Fold {
+  readonly incident: string;
+  readonly many: string;
+}
+
+/** The page a folded line opens: the person's agents, where each one's state is. */
+const AGENTS_PAGE = "/agents";
+
 /** One delivery to whoever made the agent, about where it stands (1); a failure is logged. */
 async function tellMaker(
   access: RunnerAccess,
@@ -3056,13 +3092,14 @@ async function tellMaker(
   title: string,
   kind: string,
   now: number,
+  fold?: Fold,
 ): Promise<void> {
   const to = AgentsSql.selectTree(
     access.context.sql,
     agent.accountId,
   )?.creatorId;
   if (to === undefined) return;
-  await tellAbout(access, agent, to, title, kind, now);
+  await tellAbout(access, agent, to, title, kind, now, fold);
 }
 
 /** One delivery to `to` about the agent: its maker, or the agent itself (1); a failure is logged. */
@@ -3073,6 +3110,7 @@ async function tellAbout(
   title: string,
   kind: string,
   now: number,
+  fold?: Fold,
 ): Promise<void> {
   const { context } = access;
   const toAgent = isAgentId(to);
@@ -3091,11 +3129,16 @@ async function tellAbout(
       {
         event: kind + ":" + String(agent.accountId) + ":" + String(now),
         repo: null,
-        subject: {
-          type: toAgent ? "Session" : "AccountNotice",
-          title,
-          url,
-        },
+        subject:
+          toAgent || fold === undefined
+            ? { type: toAgent ? "Session" : "AccountNotice", title, url }
+            : {
+                type: "AccountNotice",
+                id: fold.incident,
+                title,
+                url,
+                many: { title: fold.many, url: AGENTS_PAGE },
+              },
         reason: toAgent ? "state_change" : "account",
         involved: null,
         actor: {
@@ -3468,6 +3511,13 @@ async function sessionMoved(
         (moment.detail === null ? "" : ": " + moment.detail),
       "ended",
       now,
+      // One runner's report that ended several sessions at once: their maker hears one line.
+      moment.why === "runner-lost" && body.incident !== undefined
+        ? {
+            incident: body.incident,
+            many: "{n} of your agents stopped at once, without being asked: their machine ended them",
+          }
+        : undefined,
     );
   if (moved?.state !== "asleep") return;
   if (body.why !== null) {
@@ -3505,22 +3555,10 @@ function trustedAuthors(
 ): Set<number> {
   const trusted = new Set<number>([...chain, agent.ownerId]);
   if (body.writer !== null) trusted.add(body.writer);
+  // Below the agent: its chain names the agent.
   const asked = body.asked;
-  if (asked !== null) {
-    // Below the agent: its chain names the agent. A message (reasons) wakes it from anyone under the
-    // same root: its owner, an agent of the same owner (an organization's agents, whatever member
-    // made each: the gateway's wake consumer), or an author whose chain reaches the owner or the
-    // agent's root.
-    const below = asked.chain.includes(agent.accountId);
-    const root = chain.at(-1);
-    const sameRoot =
-      body.reasons.includes("message") &&
-      (asked.id === agent.ownerId ||
-        asked.ownerId === agent.ownerId ||
-        asked.chain.includes(agent.ownerId) ||
-        (root !== undefined && asked.chain.at(-1) === root));
-    if (below || sameRoot) trusted.add(asked.id);
-  }
+  if (asked !== null && asked.chain.includes(agent.accountId))
+    trusted.add(asked.id);
   return trusted;
 }
 
@@ -3528,8 +3566,9 @@ function trustedAuthors(
  * POST /session/wake-check (the wake consumer, auth `inbox/wake` for this agent): may these authors
  * wake it, and where does its session run? Only a running or asleep session, an agent with budget
  * left, and an author (not the agent) inside its tree (V7): its chain, its owner, a teammate the
- * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent
- * (or, for a message, under its root or its owner's). An author not judged here comes back as `ask`, once.
+ * producer judged (`writer`), or one the consumer asked about whose chain puts it below the agent.
+ * A message wakes it from anyone, itself included (#105). An author not judged here comes back as
+ * `ask`, once.
  * An answer to a watch of its own (`watch_done`) needs no author's trust while it has a budget.
  * Running: nothing takes its deliveries, so it's marked unheard (unless a take came since), never
  * woken. The budget it spends from says how it stands (1 call, and 1 for each it's passed on to).
@@ -3579,7 +3618,10 @@ async function wakeCheck(
     ownerId: agent.ownerId,
     agent: jobAgentOf(context, agent),
   };
-  if (!asked && !others.some((a) => trusted.has(a))) {
+  // A message wakes it whoever sent it, itself included (a handover from its own earlier session):
+  // anyone may message anyone (githost#105).
+  const messaged = body.reasons.includes("message");
+  if (!asked && !messaged && !others.some((a) => trusted.has(a))) {
     const unknown = others.find((a) => !trusted.has(a));
     return unknown !== undefined && body.asked === null
       ? { ...go, ask: unknown }
@@ -3595,8 +3637,12 @@ async function wakeCheck(
     return { wake: false, why: "running" };
   }
   // The consumer queues this wake: the session says who it was for ("Woken by …"), the first
-  // author trusted to wake it, or itself: it asked for an answer a stranger's act gave.
-  const by = others.find((a) => trusted.has(a)) ?? agent.accountId;
+  // author trusted to wake it, else whoever messaged it, or itself: it asked for an answer a
+  // stranger's act gave, or handed over to its next session.
+  const by =
+    others.find((a) => trusted.has(a)) ??
+    (messaged ? others[0] : undefined) ??
+    agent.accountId;
   context.storage.transactionSync(() => {
     SessionSql.markWoken(context.sql, live, by, now);
   });

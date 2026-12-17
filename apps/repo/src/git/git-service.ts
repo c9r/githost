@@ -53,6 +53,7 @@ import {
   type Forgotten,
   READER_BUSY,
   type ReceiveAnswer,
+  tailBytes,
   type TipPaths,
   type UploadPackHead,
   type UploadPackResult,
@@ -187,7 +188,7 @@ async function postFetch(
         line({ stream: first.wait.stream }),
         waited(
           lines,
-          (c) => engine.service.concat(service, c),
+          (p) => storedPack(env, engine, storageKey(repoId), p, rest),
           (p) => builtPack(env, engine, storageKey(repoId), p, rest),
         ),
       ]);
@@ -216,7 +217,7 @@ async function postFetch(
       if (body === null) throw new Error("an empty replan");
       return waited(
         new Lines(body),
-        (c) => engine.service.concat(service, c),
+        (p) => storedPack(env, engine, storageKey(repoId), p, rest),
         (p) => builtPack(env, engine, storageKey(repoId), p, rest),
       );
     };
@@ -234,8 +235,22 @@ async function postFetch(
   if ("stream" in plan) {
     const negotiated = line({ stream: plan.stream });
     if (plan.concat === null) return answer([negotiated]);
-    const pack = await engine.service.concat(service, plan.concat);
-    return answer([negotiated, packLine(plan.bytes), pack]);
+    if (plan.tail === undefined) {
+      const pack = await engine.service.concat(service, plan.concat);
+      return answer([negotiated, packLine(plan.bytes), pack]);
+    }
+    // A tail is the engine's work, seconds: the negotiation goes first, as before a build.
+    const streamed = { ...plan, concat: plan.concat };
+    return answerAfter([negotiated], async () => {
+      const pack = await storedPack(
+        env,
+        engine,
+        storageKey(repoId),
+        streamed,
+        rest,
+      );
+      return ["error" in pack ? line({ error: pack.error }) : pack];
+    });
   }
   // The keys the engine says it forgot stay on the forget list until a write's transaction drops
   // them (a fetch records nothing): the next grant names them again, which the engine takes as done.
@@ -296,6 +311,61 @@ async function built(
     ...lines,
     flightPack(env, engine, repo, followHead(head, plan), b.served, r.flight),
   ];
+}
+
+/** A plan of stored packs to stream, with a pack to send: its concat, and perhaps a tail. */
+type StoredPlan = Extract<FetchPlan, { stream: unknown }> & {
+  concat: ConcatRequest;
+};
+
+/**
+ * A stored-pack plan's pack line and pack: the stored packs concatenated, and with a tail (a clone
+ * whose cover the packs since don't stream from), the tail fetched from the engine first, held
+ * whole (at most MAX_TAIL_BYTES), and spliced after them, the length grown by its entries. Nothing
+ * of the pack has gone yet when the tail can't be had (too large, the engine busy or failing), so
+ * the engine's pack for the clone goes instead (builtPack, the plan's fallback). Subrequests: the
+ * tail's one and the concat's, or the tail's and builtPack's.
+ */
+async function storedPack(
+  env: Env,
+  engine: EnginePort,
+  repo: string,
+  plan: StoredPlan,
+  rest: ReadableStream<Uint8Array>,
+): Promise<ReadableStream<Uint8Array> | { error: string }> {
+  const service = { EngineService: env.EngineService };
+  if (plan.tail === undefined)
+    return prefixed(
+      packLine(plan.bytes),
+      await engine.service.concat(service, plan.concat),
+    );
+  let tail: Uint8Array[];
+  try {
+    tail = await engine.domain.tail(
+      { EngineDomain: env.EngineDomain },
+      plan.tail.request,
+    );
+  } catch (e) {
+    console.log(
+      `fetch ${repo}: no tail beyond the cover (${e instanceof Error ? e.message : String(e)}); the engine builds the clone`,
+    );
+    return await builtPack(env, engine, repo, plan.tail.fallback, rest);
+  }
+  const bytes =
+    plan.bytes === undefined
+      ? undefined
+      : plan.bytes + tailBytes(tail.reduce((n, c) => n + c.byteLength, 0));
+  let pack: ReadableStream<Uint8Array>;
+  try {
+    pack = await engine.service.concat(service, plan.concat, tail);
+  } catch (e) {
+    // Nothing of the pack has gone yet: the engine's build serves the clone instead.
+    console.log(
+      `fetch ${repo}: the cover and its tail weren't concatenated (${e instanceof Error ? e.message : String(e)}); the engine builds the clone`,
+    );
+    return await builtPack(env, engine, repo, plan.tail.fallback, rest);
+  }
+  return prefixed(packLine(bytes), pack);
 }
 
 /** A plan for the engine's build, with the follow grant its flight's follow opens with, if any. */
@@ -597,7 +667,9 @@ export function coverFollowed(
  */
 function waited(
   lines: Lines,
-  concat: (c: ConcatRequest) => Promise<ReadableStream<Uint8Array>>,
+  stored: (
+    plan: StoredPlan,
+  ) => Promise<ReadableStream<Uint8Array> | { error: string }>,
   build: (
     plan: Extract<FetchPlan, { engine: unknown }>,
   ) => Promise<ReadableStream<Uint8Array> | { error: string }>,
@@ -636,8 +708,13 @@ function waited(
       }
       if (!isPlan(next) || !("stream" in next) || next.concat === null)
         throw new Error("repo's fetch answer after the wait isn't a pack");
-      const pack = await concat(next.concat);
-      await w.write(packLine(next.bytes));
+      const pack = await stored({ ...next, concat: next.concat });
+      if ("error" in pack) {
+        await w.write(line({ error: pack.error }));
+        await w.close();
+        return;
+      }
+      // Its pack line comes with it (storedPack).
       w.releaseLock();
       writer = null;
       // pipeTo aborts the writable itself when the pack fails.

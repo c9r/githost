@@ -350,6 +350,47 @@ describe("notify at ingest: the recorder", () => {
     expect(told(late?.puts ?? [])["inbox:" + String(AGENT)]).toBeUndefined();
   });
 
+  it("quotes a comment by its author, and the passage that mentions someone, from the row", async () => {
+    const out = await withCollab((access) => {
+      const sql = access.context.sql;
+      const n = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "Parser" }, mentions: [] },
+        T0,
+      ).number;
+      const after = EventsSql.lastSeq(sql);
+      IssuesOps.commentOn(
+        access,
+        owner,
+        {
+          number: n,
+          body: "Looked at it.\n\n@person can you take the parser?",
+          mentions: [PERSON],
+        },
+        T0 + 1,
+      );
+      return recordAll(access, after);
+    });
+    const posted = out.find((e) => e.type === "issues.comment_created");
+    const put = posted?.puts.find((p) => p.dest === "inbox:" + String(PERSON));
+    const now =
+      put?.item.type === "inbox/delivery"
+        ? put.item.delivery.state?.now
+        : undefined;
+    const key = Object.keys(now ?? {}).find((k) =>
+      k.startsWith("wrote:comment:"),
+    );
+    expect(key).toBeDefined();
+    expect(JSON.parse(now?.[key ?? ""] ?? "{}")).toEqual({
+      by: OWNER,
+      at: T0 + 1,
+      words: "Looked at it.\n\n@person can you take the parser?",
+      more: false,
+      passages: ["@person can you take the parser?"],
+    });
+  });
+
   it("tells the author of a close as a state change", async () => {
     const out = await withCollab((access) => {
       const n = IssuesOps.openIssue(

@@ -1,8 +1,8 @@
 // An administrator's reads and writes of one account, at main's paths, as scripts/backup.ts exports
 // and restores accounts (B-17..B-20):
 // - `GET /api/admin/accounts/:name` → the account as a backup carries it: its profile, a person's
-//   rate caps and sign-in identities, an agent's owner, creator and grant (repositories by
-//   owner/name, so a restore resolves them on another instance);
+//   rate caps and sign-in identities, an agent's owner, creator, grant and the ceiling a person
+//   chose for it (repositories by owner/name, so a restore resolves them on another instance);
 // - `GET /api/v3/admin/accounts/:login/plan` → its plan and usage as it sees them, and `assignment`, the plan set for it;
 // - `PUT /api/v3/admin/accounts/:login/plan {plan, reason?, changed_at?}` → {account, plan};
 // - `PATCH /api/v3/admin/users/:login/rate_limit {rate_limit}` → {login, rate_limit}, the caps by
@@ -14,6 +14,7 @@
 // calls go on S(api, instance-export) acting for the administrator it reads as (S(api, tree) for an agent's
 // tree), which the Account checks is one, as it checks a seal's.
 import { getAccount } from "@githost/auth/account-client";
+import type * as Agents from "@githost/auth/agents";
 import { getGrant, getTree } from "@githost/auth/agents-client";
 import { getPlanUsage, setPlan } from "@githost/auth/plan-client";
 import { getRate, setRateCaps } from "@githost/auth/ratelimit-client";
@@ -171,15 +172,21 @@ async function getAdminAccount(
     getGrant(access, ref),
     getRate(access, ref),
   ]);
+  const chosen = grant.chosen;
   const ids = [
     tree.ownerId,
     ...(tree.creatorId === null ? [] : [tree.creatorId]),
+    ...(chosen === null ? [] : [chosen.by]),
   ];
-  const repoIds =
-    grant.grant === null || grant.grant.repos === "all"
-      ? []
-      : [...new Set(grant.grant.repos)];
-  // Its owner, creator and granted repositories by name: one directory batch.
+  const reposOf = (g: Agents.Grant): readonly number[] =>
+    g.repos === "all" ? [] : g.repos;
+  const repoIds = [
+    ...new Set([
+      ...(grant.grant === null ? [] : reposOf(grant.grant)),
+      ...(chosen === null ? [] : reposOf(chosen.grant)),
+    ]),
+  ];
+  // Its owner, creator, chooser and granted repositories by name: one directory batch.
   const [accounts, agents, repoRows] = await batch(reads(call.env.directory), [
     accountsByIdsQuery(ids.filter((id) => !isAgentId(id))),
     agentsByIdsQuery(ids.filter(isAgentId)),
@@ -191,34 +198,39 @@ async function getAdminAccount(
   ]);
   const loginOf = (id: number): string | null => logins.get(id) ?? null;
   const repos = new Map(repoRows.map((x) => [x.id, x]));
+  /** A grant in the names its restore reads back (PUT /api/admin/accounts/:login/grant). */
+  const named = (g: Agents.Grant) => ({
+    permissions: g.scopes,
+    // By name; one gone since is left out (its id would name nothing on another instance).
+    repositories:
+      g.repos === "all"
+        ? ("all" as const)
+        : g.repos.flatMap((id) => {
+            const repo = repos.get(id);
+            return repo === undefined ? [] : [repo.owner + "/" + repo.name];
+          }),
+    refs: g.refs,
+    paths: g.paths,
+    expires_at:
+      g.expiresAt === null ? null : new Date(g.expiresAt).toISOString(),
+    make_repositories: g.makesRepos,
+  });
   return json({
     ...base,
     owner: loginOf(tree.ownerId),
     rateLimit: rate.caps,
     creator: tree.creatorId === null ? null : loginOf(tree.creatorId),
-    grant:
-      grant.grant === null
+    grant: grant.grant === null ? null : named(grant.grant),
+    // The ceiling a person chose for it (#105), which its restore sets again as it was: who chose
+    // it, when, and the grant. A chooser gone since is null, never the ceiling dropped: dropping it
+    // would let a restore widen what a person narrowed (rev-auth).
+    chosen:
+      chosen === null
         ? null
         : {
-            // In the names its restore reads back (PUT /api/admin/accounts/:login/grant).
-            permissions: grant.grant.scopes,
-            // By name; one gone since is left out (its id would name nothing on another instance).
-            repositories:
-              grant.grant.repos === "all"
-                ? "all"
-                : grant.grant.repos.flatMap((id) => {
-                    const repo = repos.get(id);
-                    return repo === undefined
-                      ? []
-                      : [repo.owner + "/" + repo.name];
-                  }),
-            refs: grant.grant.refs,
-            paths: grant.grant.paths,
-            expires_at:
-              grant.grant.expiresAt === null
-                ? null
-                : new Date(grant.grant.expiresAt).toISOString(),
-            make_repositories: grant.grant.makesRepos,
+            by: loginOf(chosen.by),
+            at: new Date(chosen.at).toISOString(),
+            grant: named(chosen.grant),
           },
     identities: [],
   });

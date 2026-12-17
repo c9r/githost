@@ -1,0 +1,266 @@
+// The instance's scheduled backup as a site administrator reads and starts it (docs/selfhost/backup.md,
+// "Scheduled backups"): the engine's BackupDomain keeps the latest run and the report its Container sent
+// at the end (scripts/backup-scheduled.ts, through BackupEgress's POST /report), and api's
+// GET and POST /api/admin/backup ask the engine for them on S(api, backup). Shared so the engine, which
+// checks a report as it arrives, and api, which reads one back, agree on its shape. Pure.
+//
+// A report names repositories and carries their errors, so it's read only through the administrator's
+// route, and the Container logs counts, never names (runner-cloud: a Container's output is published
+// to Cloudflare's logs whatever its logging is set to).
+
+/** The purpose of api's claim to the engine for an administrator's backup calls; no other caller mints it. */
+const BACKUP_PURPOSE = "backup";
+
+/** The most a report's body may be. A repository's name and a failure's error fit thousands to it. */
+const REPORT_MAX_BYTES = 1024 * 1024;
+/** The longest error kept for one failure: git's or the api's words, cut. */
+const ERROR_MAX_CHARS = 2000;
+/** The longest name kept: a repository's `owner/name`, a team's, `accounts`. */
+const NAME_MAX_CHARS = 200;
+
+/** One run, from its start: how it ended once it has (absent while it runs or when its end went unseen). */
+interface BackupRun {
+  readonly startedAt: number;
+  /** The commit the engine ran when it started the run, which a restore deploys first. */
+  readonly sha: string;
+  readonly ended?:
+    | { readonly at: number; readonly ok: boolean; readonly why: string }
+    | undefined;
+}
+
+/** A failure the backup met: what (a repository's name, `accounts`, a team), and its error, cut. */
+interface BackupFailure {
+  readonly what: string;
+  readonly error: string;
+}
+
+/** What the run's Container says it did, as it sends it. */
+interface BackupReportBody {
+  /** BACKUP_SHA: the commit it was told it backs up. */
+  readonly sha: string;
+  /** Accounts exported; null when there were none to export (not an administrator's run). */
+  readonly accounts: number | null;
+  /** The repositories exported whole, by name. */
+  readonly done: readonly string[];
+  readonly failed: readonly BackupFailure[];
+  /**
+   * Repositories the run listed that were deleted before their export started (its start answered
+   * 404), by name: neither saved nor failed, and out of the run's N of M. Absent from a Container
+   * older than this, read as none.
+   */
+  readonly gone: readonly string[];
+  /** Its folder in the bucket (`backups/<stamp>-<sha12>`), or null when nothing was uploaded. */
+  readonly uploaded: string | null;
+  /** Why the run stopped short of an upload (the disk, a failed verify), or null. */
+  readonly stopped: string | null;
+}
+
+/** A report as kept: the body, and when it came. */
+interface BackupReport extends BackupReportBody {
+  readonly at: number;
+}
+
+/** GET /api/admin/backup: whether a run is going, the latest run, and its report if it sent one. */
+interface BackupStatus {
+  readonly running: boolean;
+  readonly last: BackupRun | null;
+  readonly report: BackupReport | null;
+}
+
+/** The newest run whose upload verified: what the instance could be restored from now. Times in epoch ms. */
+interface InstanceBackup {
+  /** When its report came, at the end of its upload. */
+  readonly at: number;
+  /** Repositories saved whole. */
+  readonly repositories: number;
+  /** Repositories and the rest it tried: `repositories` and its failures, as the bucket's index counts them. */
+  readonly of: number;
+  /** What it couldn't save, by count; the report names them (GET /api/admin/backup). */
+  readonly failed: number;
+}
+
+/** How a deploy ended, as the deploying tool tells the instance (POST /api/admin/instance/deploy). */
+type DeployOutcome = "held" | "rolled_back";
+
+/**
+ * The newest verified run after a report comes `at`: the report's run when its upload verified
+ * (`uploaded` is named only then, scripts/backup-upload.ts writing the index entry last), else the
+ * one kept before, unchanged, so a run that fails never hides the last good one. Pure, so it's
+ * tested without a Container (BackupDomain.report keeps what this answers).
+ */
+function verifiedAfter(
+  kept: InstanceBackup | null,
+  report: BackupReportBody,
+  at: number,
+): InstanceBackup | null {
+  if (report.uploaded === null) return kept;
+  return {
+    at,
+    repositories: report.done.length,
+    of: report.done.length + report.failed.length,
+    failed: report.failed.length,
+  };
+}
+
+/** A deploy as the deploying tool sends it. */
+interface InstanceDeployBody {
+  /** The commit, or the tag, it deployed. */
+  readonly version: string;
+  readonly outcome: DeployOutcome;
+  /** Why it rolled back, in a sentence; null when it held. */
+  readonly why: string | null;
+}
+
+/** A deploy as kept: the body, and when it came. */
+interface InstanceDeploy extends InstanceDeployBody {
+  readonly at: number;
+}
+
+/**
+ * GET /api/admin/instance: the instance's line on Home for a site administrator (program#393, J10),
+ * in one read. Snake case and epoch ms, as Home's Time takes them.
+ */
+interface InstanceStatus {
+  /** The engine's deployed commit (its version tag, or GITHOST_COMMIT); null where none is bound (development). */
+  readonly version: string | null;
+  /** When that version was uploaded; null where none is bound. */
+  readonly deployed_at: number | null;
+  /** The newest verified run, or null when none has verified since BackupDomain began keeping it. */
+  readonly backup: InstanceBackup | null;
+  /** A run is going now. */
+  readonly backup_running: boolean;
+  /** The last deploy the deploying tool recorded, or null when none has. */
+  readonly deploy: InstanceDeploy | null;
+}
+
+/** The longest `why` kept, and the longest `version`. */
+const WHY_MAX_CHARS = 300;
+const VERSION_MAX_CHARS = 64;
+
+/** A deploy's body as sent, checked, its `why` scrubbed and cut; undefined for anything else. */
+function parseDeploy(v: unknown): InstanceDeployBody | undefined {
+  if (!isRecord(v)) return undefined;
+  const { version, outcome, why } = v;
+  if (
+    typeof version !== "string" ||
+    !/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(version) ||
+    version.length > VERSION_MAX_CHARS
+  )
+    return undefined;
+  if (outcome !== "held" && outcome !== "rolled_back") return undefined;
+  if (why !== null && typeof why !== "string") return undefined;
+  const said = why === null ? null : cut(why).slice(0, WHY_MAX_CHARS);
+  if (outcome === "rolled_back" && (said === null || said.trim() === ""))
+    return undefined;
+  return { version, outcome, why: outcome === "held" ? null : said };
+}
+
+/** POST /api/admin/backup: whether a run started, on which commit, and if not, why (the cron's words). */
+type BackupStarted =
+  | { readonly started: true; readonly sha: string }
+  | { readonly started: false; readonly why: string };
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const isName = (v: unknown): v is string =>
+  typeof v === "string" && v !== "" && v.length <= NAME_MAX_CHARS;
+
+/**
+ * What an error string could carry that reads something, each with what it becomes. Names stay: they
+ * are the report's point. Credentials go: a URL's userinfo and an absolute URL's query (a signed URL),
+ * a query parameter named as a secret, an Authorization header's value and a Bearer or Basic one,
+ * githost's tokens (credential.ts: `gh<kind>_…`, and GitHub's `github_pat_`), a seal or other JWS, and
+ * an export's id, which names a snapshot only an administrator's seal reads but has no use in a report.
+ */
+const SCRUBS: readonly (readonly [RegExp, string])[] = [
+  [/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, "$1…@"],
+  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#"']+)\?[^\s#"']*/gi, "$1?…"],
+  [
+    /\b((?:access_)?token|sig|signature|x-amz-[a-z-]+|secret|password|key|code)=[^&\s#"']+/gi,
+    "$1=…",
+  ],
+  [/\b(authorization)(["']?\s*[:=]\s*["']?)[^"'\n]+/gi, "$1$2…"],
+  [/\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 …"],
+  [/\b(?:gh[a-z]_|github_pat_)[A-Za-z0-9_]{8,}/g, "<token>"],
+  [/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "<seal>"],
+  [
+    /(\/export\/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
+    "$1<id>",
+  ],
+];
+
+/**
+ * The error with SCRUBS applied, then cut to ERROR_MAX_CHARS. Cut first to twice that, so each
+ * pattern sees a bounded string: some backtrack in proportion to the square of what they're given
+ * (rev-eng: a megabyte of `a.a.a…` would pass a Worker's CPU limit and lose the report). A secret
+ * across that first cut lies past what's kept anyway.
+ */
+function cut(s: string): string {
+  const scrubbed = SCRUBS.reduce(
+    (t, [re, to]) => t.replace(re, to),
+    s.slice(0, 2 * ERROR_MAX_CHARS),
+  );
+  return scrubbed.length <= ERROR_MAX_CHARS
+    ? scrubbed
+    : scrubbed.slice(0, ERROR_MAX_CHARS - 1) + "…";
+}
+
+/** A report's body as the Container sent it, checked, its errors scrubbed and cut; undefined for anything else. */
+function parseReport(v: unknown): BackupReportBody | undefined {
+  if (!isRecord(v)) return undefined;
+  const { sha, accounts, done, failed, gone, uploaded, stopped } = v;
+  if (typeof sha !== "string" || !/^[0-9a-f]{12,40}$/.test(sha))
+    return undefined;
+  if (
+    accounts !== null &&
+    (typeof accounts !== "number" ||
+      !Number.isSafeInteger(accounts) ||
+      accounts < 0)
+  )
+    return undefined;
+  if (!Array.isArray(done) || !done.every(isName)) return undefined;
+  if (!Array.isArray(failed)) return undefined;
+  const failures: BackupFailure[] = [];
+  for (const f of failed) {
+    if (!isRecord(f)) return undefined;
+    const { what, error } = f;
+    if (!isName(what) || typeof error !== "string") return undefined;
+    failures.push({ what, error: cut(error) });
+  }
+  if (gone !== undefined && (!Array.isArray(gone) || !gone.every(isName)))
+    return undefined;
+  if (uploaded !== null && !isName(uploaded)) return undefined;
+  if (stopped !== null && typeof stopped !== "string") return undefined;
+  return {
+    sha,
+    accounts,
+    done: [...done],
+    failed: failures,
+    gone: gone === undefined ? [] : [...gone],
+    uploaded,
+    stopped: stopped === null ? null : cut(stopped),
+  };
+}
+
+export type {
+  BackupFailure,
+  BackupReport,
+  BackupReportBody,
+  BackupRun,
+  BackupStarted,
+  BackupStatus,
+  DeployOutcome,
+  InstanceBackup,
+  InstanceDeploy,
+  InstanceDeployBody,
+  InstanceStatus,
+};
+export {
+  BACKUP_PURPOSE,
+  REPORT_MAX_BYTES,
+  parseDeploy,
+  parseReport,
+  cut as scrubError,
+  verifiedAfter,
+};

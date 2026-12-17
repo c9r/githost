@@ -949,6 +949,31 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/actions/secrets/TOKEN",
     undefined,
   ],
+  ["GET", R_ + "/codespaces/secrets", PIN_ + "/codespaces/secrets", undefined],
+  [
+    "GET",
+    R_ + "/codespaces/secrets/public-key",
+    PIN_ + "/codespaces/secrets/public-key",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    { value: "v" },
+  ],
+  [
+    "DELETE",
+    R_ + "/codespaces/secrets/:secret_name",
+    PIN_ + "/codespaces/secrets/TOKEN",
+    undefined,
+  ],
   ["GET", R_ + "/actions/variables", PIN_ + "/actions/variables", undefined],
   [
     "POST",
@@ -1573,6 +1598,7 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ],
   ["/api/v3/repos/:owner/:repo", "/api/v3/repos/acceptance/pin"],
   ["/api/v3/repositories/:id", "/api/v3/repositories/501"],
+  ["/api/v3/meta", "/api/v3/meta"],
   ["/api/v3/rate_limit", "/api/v3/rate_limit"],
   // Five repositories, each one call: the bound's worst.
   [
@@ -2425,6 +2451,84 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    method: "GET",
+    route: "/api/admin/backup",
+    name: "a site administrator not yet verified reads the scheduled backup",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({
+          status: 200,
+          body: { running: false, last: null, report: null },
+        }),
+      });
+      await call(w, "GET", "/api/admin/backup", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/admin/backup",
+    name: "a site administrator not yet verified starts the scheduled backup",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({ status: 200, body: { started: true, sha: "abc" } }),
+      });
+      await call(w, "POST", "/api/admin/backup?force=1", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/admin/instance",
+    name: "a site administrator not yet verified reads the instance's line",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({
+          status: 200,
+          body: {
+            version: null,
+            deployed_at: null,
+            backup: null,
+            backup_running: false,
+            deploy: null,
+          },
+        }),
+      });
+      await call(w, "GET", "/api/admin/instance", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/admin/instance/deploy",
+    name: "a site administrator not yet verified records a deploy",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({
+          status: 201,
+          body: { version: "abc", outcome: "held", why: null, at: 1 },
+        }),
+      });
+      const raw = '{"version":"abc","outcome":"held","why":null}';
+      await call(w, "POST", "/api/admin/instance/deploy", {
+        auth: "Bearer " + w.accounts.admin.token,
+        raw,
+        headers: { "content-length": String(raw.length) },
+      });
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/api/admin/pitr",
     name: "a site administrator not yet verified recovers a repository",
@@ -2555,7 +2659,7 @@ const CASES: readonly Case[] = [
   {
     method: "PUT",
     route: "/api/admin/accounts/:login/grant",
-    name: "a site administrator's grant naming a repository",
+    name: "a site administrator's grant naming a repository, with a choice whose chooser's chain is read",
     exact: false,
     async run() {
       const w = fakeWorld();
@@ -2569,6 +2673,11 @@ const CASES: readonly Case[] = [
           auth: "Bearer " + w.accounts.admin.token,
           body: {
             grant: { permissions: {}, repositories: ["acceptance/pin"] },
+            chosen: {
+              by: "mona",
+              at: "2026-12-01T00:00:00.000Z",
+              grant: { permissions: {}, repositories: ["acceptance/pin"] },
+            },
           },
         },
       );
@@ -2740,6 +2849,40 @@ const CASES: readonly Case[] = [
       await call(w, "GET", "/api/admin/accounts/mona%2Fscout", {
         auth: "Bearer " + w.accounts.admin.token,
       });
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/v3/admin/accounts/:login/refused",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const res = await call(w, "GET", "/api/v3/admin/accounts/mona/refused", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      expect(res.status).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/v3/admin/accounts/:login/refused/replay",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const res = await call(
+        w,
+        "POST",
+        "/api/v3/admin/accounts/mona/refused/replay",
+        {
+          auth: "Bearer " + w.accounts.admin.token,
+          body: { stream: { kind: "account", id: 9 }, seq: 3 },
+        },
+      );
+      expect(res.status).toBe(200);
       return w;
     },
   },
@@ -3221,6 +3364,83 @@ const CASES: readonly Case[] = [
       },
     })),
   ),
+  // Codespaces secrets at a person's and an organization's level (codespaces-secrets-ops.ts).
+  ...(
+    [
+      ["GET", "", undefined],
+      ["GET", "/public-key", undefined],
+      ["GET", "/:secret_name", undefined],
+      ["PUT", "/:secret_name", { value: "v", selected_repository_ids: [1] }],
+      ["DELETE", "/:secret_name", undefined],
+      ["GET", "/:secret_name/repositories", undefined],
+      ["PUT", "/:secret_name/repositories", { selected_repository_ids: [1] }],
+      ["PUT", "/:secret_name/repositories/:repository_id", undefined],
+      ["DELETE", "/:secret_name/repositories/:repository_id", undefined],
+    ] satisfies readonly (readonly [string, string, object | undefined])[]
+  ).flatMap(([method, suffix, body]) =>
+    (
+      [
+        ["/api/v3/user/codespaces/secrets", "/api/v3/user/codespaces/secrets"],
+        [
+          "/api/v3/orgs/:org/codespaces/secrets",
+          "/api/v3/orgs/acceptance/codespaces/secrets",
+        ],
+      ] as const
+    ).map(([route, path]): Case => ({
+      method,
+      route: route + suffix,
+      name: "a codespace secret's call",
+      exact: false,
+      async run() {
+        const secret = {
+          name: "TOKEN",
+          createdAt: 0,
+          updatedAt: 0,
+          updatedBy: 101,
+          version: 1,
+          visibility: "all",
+          place: null,
+        };
+        const w = fakeWorld({
+          account: (s) =>
+            s.path === "/codespaces/claim"
+              ? { status: 200, body: { token: "claim", by: 101 } }
+              : undefined,
+          keys: (s) =>
+            s.method === "DELETE" ||
+            (s.path.endsWith("/repositories") && s.method === "PUT") ||
+            /\/repositories\/\d+$/.test(s.path)
+              ? { status: 204, body: null }
+              : s.path.endsWith("/public-key")
+                ? { status: 200, body: { keyId: "1", key: "k" } }
+                : s.path.endsWith("/repositories")
+                  ? { status: 200, body: { totalCount: 1, repoIds: [1] } }
+                  : s.method === "PUT"
+                    ? { status: 201, body: { created: true, secret } }
+                    : s.path.endsWith("/secrets") ||
+                        s.path.includes("/secrets?")
+                      ? {
+                          status: 200,
+                          body: { totalCount: 1, secrets: [secret] },
+                        }
+                      : { status: 200, body: secret },
+        });
+        await call(
+          w,
+          method,
+          path +
+            suffix
+              .replace(":secret_name", "TOKEN")
+              .replace(":repository_id", "1"),
+          {
+            auth: "Bearer " + w.accounts.person.token,
+            ...(body === undefined ? {} : { body }),
+          },
+        );
+        return w;
+      },
+    })),
+  ),
   // The Claude key (claude-key-ops.ts).
   ...(["GET", "PUT", "DELETE"] as const).flatMap((method) =>
     (
@@ -3410,6 +3630,7 @@ const CASES: readonly Case[] = [
         undefined,
         "person",
       ],
+      ["GET", "/:session_id", "/" + SESSION, undefined, "person"],
       [
         "GET",
         "/:session_id/transcript",
@@ -3765,6 +3986,21 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "POST",
+    route: "/api/v3/user/web-session",
+    name: "a person's browser sign-in link (docs/api/runners.md)",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: sessionAccount });
+      const r = await call(w, "POST", "/api/v3/user/web-session", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
   // An agent's budget, its adoption, and a message (sessions-ops.ts, principals-ops.ts, messages-ops.ts).
   ...(
     [
@@ -4086,6 +4322,7 @@ describe("each route's subrequest bound", () => {
         3 + Orgs.BOUNDS.orgTeamMembership,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
+      "/api/v3/meta": 3,
       "/api/v3/rate_limit": 3,
       "/api/v3/search/code": 3 + Search.BOUNDS.searchCode,
       "/api/v3/search/commits": 3 + Search.BOUNDS.searchCommits,
@@ -4542,10 +4779,14 @@ describe("each route's subrequest bound", () => {
       "PUT /api/repos/:repo/teams/:slug": 3 + RepoTeamGrant.ROUTE_CALLS,
       "POST /api/admin/accounts/:login/identities": 4,
       "DELETE /api/principals/:name/token": 6,
-      "PUT /api/admin/accounts/:login/grant": 7,
+      "PUT /api/admin/accounts/:login/grant": 8,
       "POST /api/orgs": 7,
       "POST /api/principals": 6,
       "POST /api/admin/pitr": 7,
+      "GET /api/admin/backup": 5,
+      "POST /api/admin/backup": 5,
+      "GET /api/admin/instance": 5,
+      "POST /api/admin/instance/deploy": 5,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
       "GET /api/admin/signin": 5,

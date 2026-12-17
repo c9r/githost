@@ -166,12 +166,13 @@ type JobRow = {
   readonly cancelAt: number | null;
   readonly tries: number;
   readonly error: string | null;
+  readonly instance: Plan.Instance | null;
 };
 
 const JOB_COLUMNS =
   "job_id AS jobId, run_id AS runId, file_id AS fileId, matrix, strategy, late, phase, needs, secrets, " +
   "continues, outputs, placed_at AS placedAt, sent_at AS sentAt, next_at AS nextAt, seen_at AS seenAt, " +
-  "cancel_at AS cancelAt, tries, error";
+  "cancel_at AS cancelAt, tries, error, instance";
 
 const fromJobRow = (r: JobRow): Plans.Job => ({
   ...r,
@@ -182,6 +183,7 @@ const fromJobRow = (r: JobRow): Plans.Job => ({
   secrets: JSON.parse(r.secrets) as Plans.Job["secrets"],
   continues: r.continues !== 0,
   outputs: JSON.parse(r.outputs) as Plans.Outputs,
+  instance: r.instance ?? undefined,
 });
 
 /** A job's plan; a late job's own row is put again as the first of the jobs that take its place. */
@@ -232,11 +234,12 @@ function setReady(
   phase: "group" | "place",
 ): void {
   sql.exec(
-    "UPDATE ci_job_plans SET phase = ?, needs = ?, secrets = ?, continues = ? WHERE job_id = ? AND phase = 'waiting'",
+    "UPDATE ci_job_plans SET phase = ?, needs = ?, secrets = ?, continues = ?, instance = ? WHERE job_id = ? AND phase = 'waiting'",
     phase,
     JSON.stringify(ready.needs),
     JSON.stringify(ready.allSecrets ? "all" : ready.secrets),
     ready.continues ? 1 : 0,
+    ready.instance ?? null,
     jobId,
   );
 }

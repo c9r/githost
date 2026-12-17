@@ -157,6 +157,18 @@ interface Covered {
   /** None: the base alone, with the packs since, holds everything wanted (baseAlone). */
   readonly rest: Ready | undefined;
   readonly since: readonly PacksSql.Val[];
+  /**
+   * When the packs since don't stream from it: the engine builds what the wants reach beyond the
+   * cover (`haves`, its heads and its base's tip), less what the covers `exclude` hold (their stored
+   * indexes), and it's spliced after them (engine tail.rs). `since` is empty then.
+   */
+  readonly tail: Tail | undefined;
+}
+
+/** What a clone's tail is built beyond: the cover's heads, and the covers whose indexes it leaves out. */
+interface Tail {
+  readonly haves: readonly string[];
+  readonly exclude: readonly string[];
 }
 
 const readyOf = (c: CoverSql.Cover | undefined): Ready | undefined =>
@@ -173,11 +185,12 @@ const readyOf = (c: CoverSql.Cover | undefined): Ready | undefined =>
  * asks again then, as before, so a rest that keeps failing can't keep its engine building.
  */
 function renewDue(sql: SqlStorage, c: Covered): boolean {
-  if (c.since.length === 0) return false;
+  if (c.since.length === 0 && c.tail === undefined) return false;
   const stored =
     (c.base === undefined ? 0 : 1) + (c.rest === undefined ? 0 : 1);
   const bytes = c.since.reduce((n, p) => n + p.bytes, 0);
   if (
+    c.tail === undefined &&
     c.since.length + stored < MAX_STREAM_PACKS / 2 &&
     bytes < MAX_STREAM_BYTES / 2
   )
@@ -236,11 +249,36 @@ function baseAlone(
   const tip = base.tip;
   if (tip === null) return undefined;
   if (wants.every((w) => w === tip))
-    return { base, rest: undefined, since: [] };
+    return { base, rest: undefined, since: [], tail: undefined };
   const stream = streamSince(sql, base, packs, wants, [tip]);
+  // Never a tail here: beyond the base is every other head's history, the rest's work, not a push's.
   if (stream === undefined || stream.packs.length + 1 > MAX_STREAM_PACKS)
     return undefined;
-  return { base, rest: undefined, since: stream.packs };
+  return { base, rest: undefined, since: stream.packs, tail: undefined };
+}
+
+/**
+ * The cover with a tail the engine builds beyond `heads` (Covered's `tail`), when every cover it
+ * streams has its index stored: a base, and a rest counted and built (cover.rs store_index). A whole
+ * cover written as a flight, or re-headed from the stored packs, has none: undefined then, and the
+ * clone goes on as before.
+ */
+function tailed(
+  base: Ready | undefined,
+  rest: Ready | undefined,
+  heads: readonly string[],
+): Covered | undefined {
+  const stored = [base, rest].filter((s) => s !== undefined);
+  if (stored.some((s) => s.parts !== null || s.reheaded)) return undefined;
+  const haves = [
+    ...new Set([...heads, ...(base?.tip == null ? [] : [base.tip])]),
+  ];
+  return {
+    base,
+    rest,
+    since: [],
+    tail: { haves, exclude: stored.map((s) => s.key) },
+  };
 }
 
 /**
@@ -340,7 +378,12 @@ function restCovered(
   const gone = sourceLost(cover, packs);
   const moved =
     gone === undefined
-      ? RefsSql.movedAwaySince(sql, checkedThrough(cover), prefixesOf(cover))
+      ? RefsSql.movedAwaySince(
+          sql,
+          checkedThrough(cover),
+          prefixesOf(cover),
+          keptCounts(cover),
+        )
       : undefined;
   // Suspended while its reach check runs (refsMoved): never served unsure, and not dropped either.
   if (gone === undefined && moved !== undefined && cover.checkingSeq !== null)
@@ -358,19 +401,19 @@ function restCovered(
   }
   const heads = CoverSql.selectCoverHeads(sql, cover.id);
   const held = new Set(heads);
-  if (wants.every((w) => held.has(w))) return { base, rest: cover, since: [] };
-  // Kept, and another built beside it when none stream: say why (streamSince), since a busy
-  // repository that does this on every clone builds a whole-history pack each time.
+  if (wants.every((w) => held.has(w)))
+    return { base, rest: cover, since: [], tail: undefined };
+  // When none stream, a tail the engine builds beyond it (tailed): say why (streamSince).
   const stream = streamSince(sql, cover, packs, wants, heads);
-  if (stream === undefined) return undefined;
+  if (stream === undefined) return tailed(base, cover, heads);
   const stored = base === undefined ? 1 : 2;
   if (stream.packs.length + stored > MAX_STREAM_PACKS) {
     console.info(
-      `packs: cover ${cover.key} not served: ${String(stream.packs.length)} packs since it, more than a clone streams beside it`,
+      `packs: cover ${cover.key} not served with its packs since: ${String(stream.packs.length)} of them, more than a clone streams beside it`,
     );
-    return undefined;
+    return tailed(base, cover, heads);
   }
-  return { base, rest: cover, since: stream.packs };
+  return { base, rest: cover, since: stream.packs, tail: undefined };
 }
 
 /**
@@ -498,8 +541,12 @@ function ask(
     // following it started before the move, as any clone in progress did.
     if (
       cover === undefined ||
-      RefsSql.movedAwaySince(context.sql, cover.logSeq, prefixesOf(cover)) !==
-        undefined
+      RefsSql.movedAwaySince(
+        context.sql,
+        cover.logSeq,
+        prefixesOf(cover),
+        keptCounts(cover),
+      ) !== undefined
     )
       return { jobId: asked.jobId, waits: false, flight: undefined };
     const heads = new Set(CoverSql.selectCoverHeads(context.sql, cover.id));
@@ -593,7 +640,8 @@ function reheadWhy(
  * Refs were written, in the write's transaction (RefsOps.applyRefs). A ready base that its ref moved
  * away from since it was built is dropped now, and the next asked for at once: the clone after finds
  * it built or building, instead of paying for it. A ready rest that a clone ref moved away from (a
- * deletion, a forced update, a queue ref: what it holds may be no one's to clone) is suspended, and
+ * queue ref, or for a re-headed one a deletion or forced update too, keptCounts: what it holds may be
+ * no one's to clone) is suspended, and
  * the engine asked whether the refs as they are now still reach each tip that moved away (reach):
  * a branch deleted once it landed leaves nothing unreachable, and the rest serves again. Moved away
  * by more refs than one check asks about, it's dropped as before. A fast-forward drops nothing: the
@@ -608,6 +656,18 @@ function refsMoved(context: Repo.Context, now: number): void {
   if (rest !== undefined && rest.checkingSeq === null)
     dropped = suspend(context, rest, now) || dropped;
   if (dropped) askIn(context, now);
+}
+
+/**
+ * Whether a ref's move away from a kept tip (a deletion, a forced update) counts against `cover`.
+ * Not for one counted from the refs: what it holds past them, a kept tip reaches, and a reader it
+ * serves (no `readable` limit, nothing lent: the clone path) may read that by id (98, plan.ts
+ * holdsUnreadable), so it serves on; a kept tip taken out for good drops every cover at once
+ * (ReclaimOps.noteExpired), as a removal does. A re-headed one, the stored packs as they were,
+ * answers to every move away (rev-auth: no unadvertised ref vouches for it).
+ */
+function keptCounts(cover: CoverSql.Cover): boolean {
+  return cover.reheaded;
 }
 
 /** The last ref_log row the rest `cover` holds against: built after it, or checked through it. */
@@ -631,6 +691,7 @@ function suspend(
     checkedThrough(rest),
     prefixesOf(rest),
     MAX_REACH + 1,
+    keptCounts(rest),
   );
   const [first] = rows;
   const last = rows.at(-1);
@@ -676,6 +737,7 @@ async function reach(
       checkedThrough(rest),
       prefixesOf(rest),
       MAX_REACH,
+      keptCounts(rest),
     ).filter((r) => r.seq <= through);
     // Re-headed, what the advertised refs reach (rev-auth): no unadvertised ref vouches for anything.
     // Nor a pull's head, read from the pulls table, which moves or is let go with no ref write, so
@@ -1301,15 +1363,22 @@ function bound(sql: SqlStorage): CoverSql.Cover[] {
  * built from only some of a merge's inputs can't say what of the output it holds, so it's dropped (its
  * building one's waiter woken to ask again), as a merge did to it before; JobsOps planned keeps such
  * merges for when no other is due. A base answers only to its ref, so it keeps whatever it was built
- * from with the outputs in the inputs' place.
+ * from with the outputs in the inputs' place. A re-headed cover is kept through a merge (`by`) and
+ * dropped by a rewrite, which may leave out what nothing reaches.
  */
 function replaced(
   sql: SqlStorage,
   inputs: readonly string[],
   outputs: readonly string[],
   now: number,
+  by: "merge" | "rewrite",
 ): void {
   const merged = new Set(inputs);
+  const hidden = new Set(
+    PacksSql.select(sql)
+      .filter((p) => p.hidden)
+      .map((p) => p.key),
+  );
   const covers = (["base", "rest"] as const).flatMap((kind) => [
     CoverSql.selectCoverReady(sql, kind),
     CoverSql.selectCoverBuilding(sql, kind),
@@ -1319,17 +1388,26 @@ function replaced(
     const taken = cover.packs.filter((k) => merged.has(k)).length;
     if (taken === 0) continue;
     // Re-headed, it holds every object its packs did, and a rewrite leaves out what nothing reaches
-    // (perhaps a removed secret): dropped, whichever this was. Another is seconds to re-head.
-    if (cover.reheaded) {
+    // (perhaps a removed secret): dropped after a rewrite. A merge leaves out only what another
+    // live pack holds, so after one it holds nothing the stored packs don't: kept, as a rest is,
+    // unless an output is hidden (what only unadvertised refs reach, which it mustn't serve). A
+    // duplicate pack's merge, seconds after every push from a repository that doesn't share the
+    // remote's refs, dropped it before the repository ever settled into a base and rest (githost.ai
+    // r117, 2026-12-17: each re-headed cover dropped within seconds of being ready).
+    if (
+      cover.reheaded &&
+      (by === "rewrite" || outputs.some((k) => hidden.has(k)))
+    ) {
       drop(sql, cover, "a pack it was re-headed from was replaced", now);
       if (cover.state !== "ready") queueMicrotask(() => wake(cover.jobId));
       continue;
     }
-    if (taken < merged.size && cover.kind === "rest") {
-      drop(sql, cover, "a repack merged some of its packs with others", now);
-      if (cover.state !== "ready") queueMicrotask(() => wake(cover.jobId));
-      continue;
-    }
+    // Kept, as a base always was, its packs now the merge's outputs beside those it kept, even when
+    // the merge took others too: the outputs then hold objects it doesn't, and counted among its
+    // packs, they're never streamed beside it as packs since, so a want only they hold isn't proven
+    // there (planStream) and the clone's tail brings it instead. Dropping such a rest, as this once
+    // did, left a repository repacking every few seconds with no cover for long (githost/githost,
+    // 2026-12-17: rests dropped within a minute of being ready, clones waiting ~35 s for the next).
     const kept = cover.packs.filter((k) => !merged.has(k));
     CoverSql.setCoverPacks(sql, cover.id, [...kept, ...outputs]);
   }

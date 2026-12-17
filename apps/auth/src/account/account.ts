@@ -122,6 +122,8 @@ type AccountCreateBody =
       readonly ownerId: number;
       /** The agent's grant (null: unrestricted), delivered to its home at version 0. */
       readonly grant: Agents.Grant | null;
+      /** A person's choice it's held to (#105): its maker's, or its person's grant; null or absent: none. */
+      readonly chosen?: Agents.Chosen | null | undefined;
       /** Who made it: its person owner, or another of the owner's agents. */
       readonly creatorId: number;
       /** Its chain, creator first, up to the root (at most lib's MAX_CLAIMS_CHAIN). */

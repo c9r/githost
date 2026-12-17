@@ -1,18 +1,16 @@
 // Home's reads: the open pull requests (longest waiting first) across every repository the viewer reads, the feed since
-// they last looked, and their feed marker, on repo's merged reads and the Inbox; the people and
-// repositories both name, from the directory in one batch each; and the conflicting paths of the
-// first few pull requests that conflict, from each one's merge box.
+// they last looked, and their feed marker, on repo's merged reads and the Inbox; what the agents the
+// viewer answers for said last (./agents.ts); and the people and repositories these name, from the
+// directory in one batch each.
 //
 // Bounds, in subrequests: 6 (reviews, events, the marker, the decisions asked; people,
 // repositories), plus 1 when decisions are asked (which of their repositories the viewer still
-// reads: a card from one they've lost isn't shown, as main's list skipped it), plus at most CONFLICTS_LISTED merge boxes, plus 2 on a first run (the viewer's
-// repositories and agents), asked only when nothing waits on them; then the feed's older pages,
-// back toward the marker (./feed.ts): at most 4, and only as many as the page's budget leaves
-// after what's still to come. The depth gives way, never the budget.
+// reads: a card from one they've lost isn't shown, as main's list skipped it), plus at most
+// 1 + HOME_OWNERS for the agents' words, plus ORDER_REPOS boards for the top of the order, plus 2 on a first run (the viewer's repositories and
+// agents), asked only when nothing is ready for them; then the feed's older pages, back toward the
+// marker (./feed.ts): at most 4, and only as many as the page's budget leaves after what's still
+// to come. The depth gives way, never the budget.
 
-import { HttpError } from "@githost/lib/http-error";
-import type * as Merge from "@githost/repo/merge";
-import * as MergeClient from "@githost/repo/merge-client";
 import * as ReadsClient from "@githost/repo/reads";
 import type { AskedDecisions, GitEvent, Kind } from "../api";
 import { listOwned } from "../account/agents";
@@ -24,6 +22,8 @@ import {
   type EventsAsk,
 } from "../events/read";
 import { HOME_EVENTS, feedSince } from "./feed";
+import { agentsSaid, HOME_OWNERS, type AgentSaid } from "./agents";
+import { ORDER_REPOS, orderRepos, readOrders, type Order } from "./order";
 import { homeRow, type HomeRow } from "./row";
 import {
   cardOf,
@@ -33,7 +33,7 @@ import {
   type DecisionEntry,
 } from "../inbox/read";
 import { issuePath, pullPath, runPath } from "../format";
-import { onRepo, people, type People } from "../repo/collab";
+import { people, type People } from "../repo/collab";
 import {
   readReviews,
   namedOf,
@@ -49,8 +49,6 @@ import type { Services } from "../services/request";
 export const HOME_PULLS = 30;
 /** Subrequests a page keeps spare after the feed's pages: whatever else a render asks. */
 const FEED_SPARE = 1;
-/** The conflicting pull requests whose paths Home shows; past them, the list of conflicts. */
-export const CONFLICTS_LISTED = 5;
 /** The repositories a first-run check reads: one page. */
 const FIRST_RUN_REPOS = 100;
 
@@ -69,9 +67,15 @@ export interface Home {
   readonly omitted: number;
   /** The decisions asked of the viewer, oldest asked first, and how many are open. */
   readonly asked: AskedDecisions;
+  /** What the agents the viewer answers for said last, whoever spoke last first. */
+  readonly agents: readonly AgentSaid[];
+  /** The top of the order in the repositories the agents work in most (./order.ts). */
+  readonly orders: readonly Order[];
+  /** Names the agents' ids (and the rest Home read). */
+  readonly who: People;
 }
 
-/** Home's pull requests, feed and marker: 5 calls, and a merge box per listed conflict. */
+/** Home's pull requests, feed, marker and agents' words: see the bounds above. */
 export async function readHome(s: Services): Promise<Home> {
   const ask: EventsAsk = {
     cursor: null,
@@ -94,12 +98,10 @@ export async function readHome(s: Services): Promise<Home> {
     feedSeen(s),
     decisionsAsked(s),
   ]);
-  // Still to come once the feed is read: the people and repositories it names, a merge box per
-  // conflict listed, and a first run's two (asked only when nothing waits, so never with boxes).
-  const conflicts = reviews.reviews.filter(
-    (e) =>
-      e.pull !== null && !e.pull.draft && e.pull.mergeable === "conflicting",
-  ).length;
+  // The agents' words: asked now, beside the feed's older pages, and counted in what's still to come.
+  const saying = agentsSaid(s);
+  // Still to come once the feed is read: the people and repositories it names, the agents' words,
+  // and a first run's two (asked only when nothing is ready for the viewer).
   // The cards Home shows: a decision file's isn't one (cardOf).
   const held = decisions.decisions.flatMap((entry) => {
     const card = cardOf(entry);
@@ -107,21 +109,22 @@ export async function readHome(s: Services): Promise<Home> {
   });
   const askedIn = [...new Set(held.map(({ entry }) => entry.repoId))];
   const after =
-    2 +
-    (askedIn.length > 0 ? 1 : 0) +
-    Math.max(Math.min(conflicts, CONFLICTS_LISTED), 2);
+    2 + (askedIn.length > 0 ? 1 : 0) + 1 + HOME_OWNERS + ORDER_REPOS + 2;
   const feed = await feedSince(
     first,
     seen,
     s.budget.limit - s.budget.used - after - FEED_SPARE,
-    (cursor) => readEvents(s, { ...ask, cursor }),
+    (cursor, limit) => readEvents(s, { ...ask, cursor, limit }),
   );
   const kept = shownEvents(feed, ask);
   // Which of the decisions' repositories the viewer reads now: the Inbox keeps a card after its
   // reader loses the repository (or it's deleted), and the card must not say what's asked there.
   const reading = readableRepos(s, askedIn);
-  const [who, repo, readable] = await Promise.all([
+  const agents = await saying;
+  const [orders, who, repo, readable] = await Promise.all([
+    readOrders(s, orderRepos(agents)),
     people(s, [
+      ...agents.map((a) => a.agentId),
       ...reviewIds(reviews.reviews),
       ...eventIds(kept),
       // A held decision names its asker by id alone.
@@ -145,7 +148,7 @@ export async function readHome(s: Services): Promise<Home> {
     return row === null ? [] : [row];
   });
   return {
-    rows: await withConflicts(s, rows),
+    rows,
     truncated: reviews.cursor !== null,
     feedMore: feed.cursor !== null,
     oldest: feed.events.reduce<number | null>(
@@ -161,6 +164,9 @@ export async function readHome(s: Services): Promise<Home> {
     ),
     events: eventRows(kept, who, repo),
     seen,
+    agents,
+    orders,
+    who,
   };
 }
 
@@ -184,37 +190,6 @@ export async function readableRepos(
       `${f.repo.ownerLogin}/${f.repo.name}`,
     ]),
   );
-}
-
-/** The first CONFLICTS_LISTED conflicting rows with their paths, from each one's merge box. */
-async function withConflicts(
-  s: Services,
-  rows: readonly HomeRow[],
-): Promise<HomeRow[]> {
-  const listed = rows
-    .filter((r) => !r.draft && r.mergeable === "conflict")
-    .slice(0, CONFLICTS_LISTED);
-  const found = new Map(
-    await Promise.all(
-      listed.map(async (r): Promise<[string, Merge.MethodState | null]> => {
-        const box = await onRepo(s, "repo merge box", (a) =>
-          MergeClient.readMergeBox(a, r.repoId, r.id),
-        ).catch((e: unknown): null => {
-          // Gone or not readable since the list: its row says the files aren't listed.
-          if (e instanceof HttpError && (e.status === 403 || e.status === 404))
-            return null;
-          throw e;
-        });
-        return [`${r.repoId}#${r.id}`, box?.gate.methods?.merge ?? null];
-      }),
-    ),
-  );
-  return rows.map((r) => {
-    const m = found.get(`${r.repoId}#${r.id}`);
-    return m === undefined || m === null
-      ? r
-      : { ...r, conflicts: m.conflicts, conflictCount: m.conflictCount };
-  });
 }
 
 /** Whether the viewer has a repository they can push to and an agent of their own: 2 calls. */
