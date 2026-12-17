@@ -81,7 +81,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1330",
       check:
         "An agent's narrowed grant, revoked token or stop takes effect on its next request at its own Account.",
-      system: "apps/auth/src/agents/agents-ops.ts:809",
+      system: "apps/auth/src/agents/agents-ops.ts:814",
       anchor:
         "function requireFreshSeal(access: Account.ContextAccess): void {",
       status: "different",
@@ -730,7 +730,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         'Account-level writes on /api/v3 "user" routes, including PATCH /user (profile name/bio, api/agents.ts:828) and PATCH /orgs/:org, refuse fine-grained tokens.',
-      system: "apps/auth/src/account/account-ops.ts:648",
+      system: "apps/auth/src/account/account-ops.ts:665",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",
@@ -866,8 +866,8 @@ export const area: Area = {
         "PUT /api/admin/accounts/:name/grant: site admin on a full credential, only while the agent holds the restore's empty grant, and the grant must lie within its creator's (exceeds).",
       system: "apps/auth/src/agents/agents-ops.ts:608",
       anchor: "if (!Agents.isEmptyGrant(current.grant))",
-      status: "same",
-      how: "putAccountGrant (apps/api/src/admin/admin-accounts.ts) runs siteAdmin first: a person on their own full credential, whom auth says is a site administrator. Then setRestoredGrant, which only S(api, admin) reaches: 409 for a retired agent, and 409 unless the grant is the restore's empty one, and within the creator's when that's an agent (requireWithinCreator, 422).",
+      status: "different",
+      how: "putAccountGrant (apps/api/src/admin/admin-accounts.ts) runs siteAdmin first: a person on their own full credential, whom auth says is a site administrator. Then setRestoredGrant, which only S(api, admin) reaches: 409 for a retired agent, and 409 unless the grant is the restore's empty one. Deliberately different (githost#105): grants don't nest, so the creator's doesn't bound it.",
       owner: "plat-retire",
     },
     {
@@ -972,7 +972,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:53",
       check:
         "A token's permissions may name only TOKEN_PERMISSIONS, each read or write.",
-      system: "apps/auth/src/agents/agents.ts:552",
+      system: "apps/auth/src/agents/agents.ts:561",
       anchor:
         'if (!names.has(name) || (level !== "read" && level !== "write"))',
       status: "same",
@@ -998,7 +998,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/tokens.ts:82",
       check:
         "A token's refs: at most 20 patterns, each at most 256 bytes, with no control characters or lone surrogates (so the seal stays within MAX_SEAL_BYTES).",
-      system: "apps/auth/src/agents/agents.ts:483",
+      system: "apps/auth/src/agents/agents.ts:492",
       anchor:
         "function readRefs(value: unknown, field: string): string[] | string {",
       status: "same",
@@ -1011,7 +1011,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/paths.ts:20",
       check:
         "A token's (and grant's) paths: 1 to 64 entries, each 1-400 UTF-8 bytes, no leading slash, no wildcards, no control characters or lone surrogates, no empty, . or .. segment (api/tokens.ts:39-43).",
-      system: "apps/auth/src/agents/agents.ts:526",
+      system: "apps/auth/src/agents/agents.ts:535",
       anchor: "function pathWhy(e: string): string | null {",
       status: "same",
       how: "",
@@ -1909,7 +1909,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:148",
       check:
         "Fine-grained tokens are refused (fullCredential) on POST /user/agents and /orgs/:org/agents (create), DELETE …/agents/:login (revoke), POST …/agents/:login/restore and POST /users/:login/retire.",
-      system: "apps/auth/src/agents/agents-ops.ts:980",
+      system: "apps/auth/src/agents/agents-ops.ts:985",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "All but one: a person's token with agents: write for the organization makes, revokes, replaces the token of and sets the grant of an agent whose grant fits inside it (agentsTokenOf, requireInReach). Every other fine-grained token is refused, and no fine-grained token restores or retires.",
@@ -1921,7 +1921,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:148",
       check:
         "Fine-grained tokens are refused (fullCredential) on PATCH /api/v3/user (name, bio).",
-      system: "apps/auth/src/account/account-ops.ts:648",
+      system: "apps/auth/src/account/account-ops.ts:665",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",
@@ -1933,7 +1933,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:148",
       check:
         "Fine-grained tokens are refused (fullCredential) on PATCH /user/agents/:login and /orgs/:org/agents/:login (an agent's rate_limit caps) and POST /users/:login/adopt.",
-      system: "apps/auth/src/tree/tree-ops.ts:593",
+      system: "apps/auth/src/tree/tree-ops.ts:589",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -1968,7 +1968,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:234",
       check:
         "On /user/agents routes the owner is the caller and must be a person (403 'only people own agents'); an agent caller's list is only the agents it made (listMade).",
-      system: "apps/auth/src/agents/agents-ops.ts:996",
+      system: "apps/auth/src/agents/agents-ops.ts:1001",
       anchor: "if (!AccountOps.isSelf(access)) throw forbidden();",
       status: "same",
       how: "",
@@ -1980,7 +1980,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:247",
       check:
         "On /orgs/:org/agents routes the caller must be a member of the org to list (404 otherwise) and an owner to create, revoke, restore or cap (403 'organization owners only'); a site administrator may do any of them.",
-      system: "apps/auth/src/agents/agents-ops.ts:1018",
+      system: "apps/auth/src/agents/agents-ops.ts:1023",
       anchor: "if (!which.owners.includes(principal.id))",
       status: "different",
       how: "Checked at the org's Account DO against its Tenant: create needs Tenant owners (agents-ops.ts:381), list needs Tenant members (agents-ops.ts:614), revoke/restore need isOrgOwner (tree-ops.ts:100, 159) or a site admin (tree-ops.ts:101, 160). Site admins can no longer create or list an org's agents through these (stricter). As strong.",
@@ -2004,7 +2004,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:294",
       check:
         "GET /user/agents and /orgs/:org/agents page at most 100 per page (paging, v3.ts per_page cap) and answer empty past MAX_AGENTS rows of offset.",
-      system: "apps/auth/src/agents/agents-ops.ts:2000",
+      system: "apps/auth/src/agents/agents-ops.ts:2008",
       anchor:
         "if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE)",
       status: "same",
@@ -2017,7 +2017,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:366",
       check:
         "An agent creating an agent (POST /user/agents as a Bot) must have an owner (403), may not use /orgs/:org/agents (403, agents.ts:374), and its child's chain is at most MAX_CHAIN=8 deep (422, agents.ts:392).",
-      system: "apps/auth/src/agents/agents-ops.ts:981",
+      system: "apps/auth/src/agents/agents-ops.ts:986",
       anchor:
         'if (entity.type === "Bot" || principal.owner !== entity.accountId)',
       status: "same",
@@ -2030,10 +2030,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:398",
       check:
         "An agent making an agent must give it a grant (422) and the grant must lie within the creating agent's own grant (exceeds, 422 'the grant exceeds this agent's own').",
-      system: "apps/auth/src/tree/tree-ops.ts:1078",
-      anchor: "const excess = own === null ? [] : excessOf(own, body.grant);",
+      system: "apps/auth/src/tree/tree-ops.ts:1112",
+      anchor: "AgentsOps.requireWithinChosen(undefined, grant, [chosen]);",
       status: "different",
-      how: "An agent must give a grant (422, agents-ops createAgent), and it must lie within the maker's own as its Account holds it now (tree-ops startMaking, 422 'the grant exceeds this agent's own: …', the repository by the name the caller gave). A ref pattern must be one of the maker's own, and a path one of its own or inside one of its folders, as main. Stronger: a maker whose grant leaves out `agents: write` makes none and starts none (403), nor does one whose grant has ended; and narrowing the maker's grant afterwards narrows what it made, all the way down (tree-ops narrowPage), where main's grants never changed.",
+      how: "Deliberately different (githost#105): grants don't nest. An agent making an agent gives any grant its owner allows, or none, which gives the child its maker's own (tree-ops startMaking). What bounds it is a person's choice: when a person chose the maker's grant, the child's lies within that choice (403 `chosen`) and holds it as its own. A maker whose grant leaves out `agents: write` makes none and starts none (403), nor does one whose grant has ended. A person's later choice for the maker narrows what it made, all the way down (tree-ops narrowPage); an agent's change of the maker's grant leaves them as they are.",
       owner: "port-backup-auth",
     },
     {
@@ -2066,7 +2066,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:458",
       check:
         "POST …/agents: the agent name must be a valid login, not reserved and not a /users/{u}/… endpoint (validAgentName), and a full `owner/name` must be this owner's.",
-      system: "apps/auth/src/agents/agents-ops.ts:946",
+      system: "apps/auth/src/agents/agents-ops.ts:951",
       anchor: 'if (typeof name !== "string" || !validAgentName(name))',
       status: "same",
       how: "",
@@ -2078,7 +2078,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:473",
       check:
         "POST …/agents and PATCH /user: name at most 255 characters, bio at most 160 (agents.ts:193), refused not cut.",
-      system: "apps/auth/src/agents/agents-ops.ts:952",
+      system: "apps/auth/src/agents/agents-ops.ts:957",
       anchor:
         '(typeof displayName !== "string" || displayName.length > Account.MAX_NAME)',
       status: "same",
@@ -2188,7 +2188,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1839",
       check:
         "POST …/agents/:login/restore never restores a retired agent (404).",
-      system: "apps/auth/src/tree/tree-ops.ts:612",
+      system: "apps/auth/src/tree/tree-ops.ts:619",
       anchor: "if (agent.retiredAt !== null)",
       status: "same",
       how: "",
@@ -2224,7 +2224,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:678",
       check:
         "POST /users/:login/adopt: only a person may adopt, and only the agent's owner or an owner of the org that owns it (403); not an agent with no owner or of the acceptance org (403, agents.ts:695).",
-      system: "apps/auth/src/tree/tree-ops.ts:607",
+      system: "apps/auth/src/tree/tree-ops.ts:614",
       anchor: "!(await AccountOps.isOrgOwner(access))",
       status: "same",
       how: "",
@@ -2235,7 +2235,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/api/agents.ts:688",
       check: "POST /users/:login/adopt refuses a retired agent (409).",
-      system: "apps/auth/src/tree/tree-ops.ts:612",
+      system: "apps/auth/src/tree/tree-ops.ts:619",
       anchor: "if (agent.retiredAt !== null)",
       status: "same",
       how: "",
@@ -2297,7 +2297,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/restore-tree.ts:104",
       check:
         "POST /api/principals with `restore`: a restored agent's creator must resolve to its owner, an agent of the same owner or (org) a person, its chain capped at MAX_CHAIN, and it fails closed with an empty grant until an administrator sets it; the owner must be a user or org (422, api.ts:1307).",
-      system: "apps/auth/src/agents/agents-ops.ts:1722",
+      system: "apps/auth/src/agents/agents-ops.ts:1730",
       anchor: 'const creator: Agents.Rebuilt["report"]["creator"] =',
       status: "same",
       how: "restoredLineage takes as creator only the owner itself, another of this owner's live agents, or for an organization a person here who isn't revoked or retired, and no chain past MAX_CLAIMS_CHAIN. Anything else is unresolved, which makeOwned gives EMPTY_GRANT until an administrator sets it (A-188), as it does a grant still to come. postPrincipal refuses an owner that isn't a live user or organization (422).",
@@ -2311,8 +2311,8 @@ export const area: Area = {
         "PUT /api/admin/accounts/:name/grant: site administrators only, never a fine-grained token (api.ts:1394); only while the agent still has a restore's empty grant (409 otherwise, api.ts:1410); every repository must resolve and the grant must lie within its creator's (422, api.ts:1429).",
       system: "apps/api/src/admin/admin-accounts.ts:285",
       anchor: "const { caller, req } = await siteAdmin(call);",
-      status: "same",
-      how: "siteAdmin refuses anyone but a site administrator on their own full credential (403). A repository that isn't here is 422 before auth is asked; setRestoredGrant (apps/auth/src/agents/agents-ops.ts) answers 409 unless the grant is the restore's empty one, and 422 past the creator's. After that the owner changes it with PUT /grant (setGrant).",
+      status: "different",
+      how: "siteAdmin refuses anyone but a site administrator on their own full credential (403). A repository that isn't here is 422 before auth is asked; setRestoredGrant (apps/auth/src/agents/agents-ops.ts) answers 409 unless the grant is the restore's empty one. Deliberately different (githost#105): grants don't nest, so the creator's doesn't bound it. After that the owner changes it with PUT /grant (setGrant).",
       owner: "plat-retire",
     },
     {
@@ -2490,7 +2490,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4689",
       check:
         "Reading sessions (GET /users/:agent/sessions), a transcript page (GET .../transcript, account.ts:4859) and the budget (GET /users/:agent/budget, account.ts:5007): mayRun or the agent itself; else 404.",
-      system: "apps/auth/src/session/session-ops.ts:402",
+      system: "apps/auth/src/session/session-ops.ts:398",
       anchor:
         "async function requireReader(access: Account.ContextAccess): Promise<void> {",
       status: "different",
@@ -2503,7 +2503,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:1866",
+      system: "apps/auth/src/session/session-ops.ts:1862",
       anchor: "function requireRunnable(",
       status: "same",
       how: "",
@@ -2526,7 +2526,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4259",
       check:
         "Start refuses an agent that already has a live session (409 busy); renew needs its live, non-starting session and stays on its runner (account.ts:4261-4267).",
-      system: "apps/auth/src/session/session-ops.ts:1152",
+      system: "apps/auth/src/session/session-ops.ts:1148",
       anchor: "if (body.fresh) {",
       status: "same",
       how: "",
@@ -2587,7 +2587,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:294",
       check:
         "repos (repositories the runner clones) is at most 10 names, each owner/name matching REPO with no '..', else 422.",
-      system: "apps/auth/src/session/session-ops.ts:708",
+      system: "apps/auth/src/session/session-ops.ts:704",
       anchor: "function reposOf(",
       status: "different",
       how: "The same bound, at the fronts and again in auth (Session.parseRepos), and the job clones the repositories named, else the goal's. Different: two whose folders would be the same are refused 422, where main's runner skipped the second without a word. tests/system/session-start.test.ts.",
@@ -2599,7 +2599,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/guide.ts:127",
       check:
         "A role on start/renew/PATCH is read from its program repository as the caller: refused 422 unless the caller can contents:read that repository and roles/<role>.md exists on its default branch (sessions-routes.ts:171-198).",
-      system: "apps/auth/src/session/session-ops.ts:945",
+      system: "apps/auth/src/session/session-ops.ts:941",
       anchor: "async function readGuide(",
       status: "different",
       how: "The start, the renew and PATCH read the role from its program on the starter's own seal (the Repo's GET /record/guide: can() contents:read, then the role's file, githost's section and AGENTS.md with its imports), and refuse 422 when the caller can't read the repository or there's no such role, naming it. Different: a repository that doesn't answer refuses with 503, and a config that doesn't parse refuses with 422 and its line, since it may name another roles folder. tests/system/session-start.test.ts.",
@@ -2611,7 +2611,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:410",
       check:
         "A start with a goal reads the goal repository's .githost/config transcripts setting: keep:false means the session's transcript is closed (keepDays 0, appends refused) and the runner is told to upload none (account.ts:4292-4302).",
-      system: "apps/auth/src/session/session-ops.ts:730",
+      system: "apps/auth/src/session/session-ops.ts:726",
       anchor: "async function keptDays(",
       status: "different",
       how: "The start asks the goal's Repo (GET /record/transcripts, S(auth, session)) and keeps its days with the session: 0 closes the transcript, so every append is refused for as long as the row lasts, and the job says transcripts: false. The repository's own policy, promised by docs/api/runners.md, so it stays. Different: only a repository of the agent's owner decides it, where main took any goal repository's word; a config that doesn't parse refuses the start (422, its line), where main recorded; a repository that doesn't answer refuses it (503), where main's start failed on the RPC; transcripts_days counts, where main compared the parser's string with a number and never applied it; and a session resuming one that kept none keeps none, since its log holds that conversation, where main took the new goal's setting. tests/system/session-start.test.ts.",
@@ -2754,7 +2754,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:2740",
+      system: "apps/auth/src/session/session-ops.ts:2736",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",
@@ -3369,7 +3369,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2486",
       check:
         "readersOf: at most 100 items and 500 logins each, and at most MAX_TEAMS 10 team mentions per item (members paged TEAM_MEMBERS 50 at a time).",
-      system: "apps/repo/src/tenant/reach/reach.ts:241",
+      system: "apps/repo/src/tenant/reach/reach.ts:247",
       anchor: "const MAX_MENTION_TEAMS = 10;",
       status: "same",
       how: "",
@@ -4217,7 +4217,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3838",
       check:
         "addTeamMember refuses ('not a member', 422 at PUT /api/orgs/:org/teams/:slug/members/:login and PUT /api/v3/orgs/:org/teams/:slug/memberships/:username) a login that isn't a member of the org, so team grants reach only org members.",
-      system: "apps/repo/src/tenant/reach/reach-sql.ts:868",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:878",
       anchor:
         '"SELECT ?, ? WHERE EXISTS (SELECT 1 FROM members WHERE account_id = ?) " +',
       status: "same",
@@ -4230,7 +4230,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3534",
       check:
         "removeMember (DELETE /api/orgs/:org/members/:login, DELETE /api/v3/orgs/:org/members|memberships/:username) deletes the member's team memberships in the same transaction, so a removed member keeps no team-granted role.",
-      system: "apps/repo/src/tenant/reach/reach-sql.ts:461",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:471",
       anchor: "): MemberRow | undefined {",
       status: "same",
       how: "",
@@ -4279,7 +4279,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:3700",
       check:
         "Team ids come from a monotonic counter (nextTeamId), so a team deleted and created again (DELETE then POST /api/v3/orgs/:org/teams) never inherits the old team's id. Repo DO grants and code-owner team references keyed by that id are left matching nothing (deleteTeam's note at account.ts:3766).",
-      system: "apps/repo/src/tenant/reach/reach-sql.ts:736",
+      system: "apps/repo/src/tenant/reach/reach-sql.ts:746",
       anchor:
         '"UPDATE team_ids SET last = last + 1 WHERE k = 0 RETURNING last",',
       status: "same",
@@ -4548,7 +4548,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:395",
       check:
         "GET /users/:agent: an agent's grant and narrowings are shown only to the agent itself, its owner, a link of its chain, or a site admin.",
-      system: "apps/auth/src/agents/agents-ops.ts:897",
+      system: "apps/auth/src/agents/agents-ops.ts:902",
       anchor: "const near =",
       status: "same",
       how: "",
@@ -5079,7 +5079,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:845",
       check:
         "Issue routes exposed on REST v3 under can(issues:read/write/triage): GET /issues, GET /issues/comments, GET/PATCH/DELETE /issues/comments/:id, comment reactions GET/DELETE, GET /issues/:n/comments, GET/POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, GET /assignees, GET /assignees/:login, GET/DELETE /issues/:n/reactions, GET /issues/:n/timeline, GET /issues/:n/events, PUT/DELETE /issues/:n/lock, GET/PATCH/DELETE /labels/:name, GET /labels, GET /milestones, GET/PATCH/DELETE /milestones/:n.",
-      system: "apps/api/src/service.ts:1949",
+      system: "apps/api/src/service.ts:1937",
       anchor: "async function routeIssues(",
       status: "different",
       how: "Every route is served (api routeIssues, @githost/rest issues), each on the caller's seal to the Repo, whose issues-http.ts decides issues:read, issues:write or issues:triage (pulls:* for a pull request's issue) as main's action table did. The Repo gained GET /issues/comments, /issues/:n/events, /labels/:name and /milestones/:n. Different, and as strong: /assignees lists through the owner's Tenant's collaborator list, so it asks a signed-in caller where main let any reader list; /assignees/:login lets any reader ask, as main did. Reactions list their first per_page (Repo keys them by subject, person and content; a reaction's id carries its content).",
@@ -7104,7 +7104,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:2539",
+      system: "apps/api/src/service.ts:2530",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7522,7 +7522,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:2550",
+      system: "apps/api/src/service.ts:2541",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7571,7 +7571,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:2425",
+      system: "apps/api/src/service.ts:2413",
       anchor: "rateOf(routing.request) === undefined",
       status: "same",
       how: "",
@@ -7620,7 +7620,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:828",
       check:
         "PATCH /api/v3/user (profile) refuses a fine-grained token (router fineGrainedWrite).",
-      system: "apps/auth/src/account/account-ops.ts:648",
+      system: "apps/auth/src/account/account-ops.ts:665",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",
@@ -7632,7 +7632,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:632",
       check:
         "PATCH /api/v3/orgs/:org refuses a fine-grained token (router fineGrainedWrite).",
-      system: "apps/auth/src/account/account-ops.ts:648",
+      system: "apps/auth/src/account/account-ops.ts:665",
       anchor: "requireFullCredential(access);",
       status: "same",
       how: "",
@@ -7668,7 +7668,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:840",
       check:
         "Agent writes — POST /user/agents and /orgs/:org/agents (:888), DELETE agents (:846, :894), restore (:852, :900), POST /users/:login/retire (:870) — refuse a fine-grained token.",
-      system: "apps/auth/src/agents/agents-ops.ts:980",
+      system: "apps/auth/src/agents/agents-ops.ts:985",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "All but one: a person's token with agents: write for the organization makes, revokes, replaces the token of and sets the grant of an agent whose grant fits inside it (agentsTokenOf, requireInReach). Every other fine-grained token is refused, and no fine-grained token restores or retires.",
@@ -7680,7 +7680,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:876",
       check:
         "POST /api/v3/users/:login/adopt refuses a fine-grained token (and is a user route).",
-      system: "apps/auth/src/tree/tree-ops.ts:593",
+      system: "apps/auth/src/tree/tree-ops.ts:589",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "same",
       how: "",
@@ -8303,7 +8303,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/supervise.ts:613",
       check:
         "transcript: offset must be a non-negative integer, and a read is at most TRANSCRIPT_BYTES 40,000 bytes.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1741",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1784",
       anchor:
         'if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0)',
       status: "same",
@@ -8315,7 +8315,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/mcp/supervise.ts:522",
       check: "fund: amount_usd must be a number before the route is called.",
-      system: "apps/mcp/src/tools/supervisor-tools.ts:1934",
+      system: "apps/mcp/src/tools/supervisor-tools.ts:1985",
       anchor: "const usd = a.amount_usd;",
       status: "different",
       how: "Stricter: a positive number, and at least one micro-dollar (supervisor-tools.ts:719-723).",

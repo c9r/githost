@@ -148,6 +148,24 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "GET",
+    path: "/api/admin/instance",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The instance's line for a site administrator (program#393, Home): after the caller and auth's site-admin (1), the engine's GET /instance on S(api, backup) for them (1). 200 {version, deployed_at, backup: {at, repositories, of, failed} | null, backup_running, deploy: {at, version, outcome: held | rolled_back, why} | null}, times in epoch ms; the newest backup that verified, in counts, never names.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/instance/deploy",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{version, outcome: held | rolled_back, why}: a deploy, as the deploying tool records it at its end (why a sentence when it rolled back, null when it held). After the caller and auth's site-admin (1), the engine's POST /instance/deploy on S(api, backup) for them (1). 201 the record with its at; 400 another shape; 413 past 4 KB.",
+  },
+  {
+    aspect: "admin",
     method: "POST",
     path: "/api/admin/pitr",
     accepts: [raw],
@@ -189,7 +207,7 @@ const ADMIN_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
     summary:
-      "{grant: {permissions, repositories, refs?, paths?, expires_at?}}: a restored agent's grant (an agent as `owner%2Fname`), once its repositories are back (scripts/backup.ts's regrantAgents). After the caller and auth's site-admin (1): the agent on the directory's primary (1), its repositories by name in one batch (≤1), its Account's PUT /grant with S(api, admin) (1), which sets it only while it has the restore's empty grant (409) and within its creator's when that's an agent (422). 200 {login, grant}; 404 no such agent; 422 a grant malformed or naming a repository not here.",
+      "{grant: {permissions, repositories, refs?, paths?, expires_at?}}: a restored agent's grant (an agent as `owner%2Fname`), once its repositories are back (scripts/backup.ts's regrantAgents). After the caller and auth's site-admin (1): the agent on the directory's primary (1), its repositories by name in one batch (≤1), its Account's PUT /grant with S(api, admin) (1), which sets it only while it has the restore's empty grant (409). 200 {login, grant}; 404 no such agent; 422 a grant malformed or naming a repository not here.",
   },
   {
     aspect: "admin",
@@ -4997,7 +5015,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{name, display_name?, grant?}: an agent of the caller's, or, asked by an agent, one of its owner's that it makes (grant required, within its own; its budget_usd out of its own): the grant's repositories as the caller reads them (1), the owner's Account POST /agents (1), the chain's names (1). Its token is answered once. Any other field is 422. 201.",
+      "{name, display_name?, grant?}: an agent of the caller's, or, asked by an agent, one of its owner's that it makes (its grant: anything its owner allows, within what a person chose for the maker, if anything; left out, the maker's own; its budget_usd out of its own): the grant's repositories as the caller reads them (1), the owner's Account POST /agents (1), the chain's names (1). Its token is answered once. Any other field is 422. 201.",
   },
   {
     aspect: "principals",

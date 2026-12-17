@@ -2458,6 +2458,51 @@ const CASES: readonly Case[] = [
     },
   },
   {
+    method: "GET",
+    route: "/api/admin/instance",
+    name: "a site administrator not yet verified reads the instance's line",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({
+          status: 200,
+          body: {
+            version: null,
+            deployed_at: null,
+            backup: null,
+            backup_running: false,
+            deploy: null,
+          },
+        }),
+      });
+      await call(w, "GET", "/api/admin/instance", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/admin/instance/deploy",
+    name: "a site administrator not yet verified records a deploy",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        engine: () => ({
+          status: 201,
+          body: { version: "abc", outcome: "held", why: null, at: 1 },
+        }),
+      });
+      const raw = '{"version":"abc","outcome":"held","why":null}';
+      await call(w, "POST", "/api/admin/instance/deploy", {
+        auth: "Bearer " + w.accounts.admin.token,
+        raw,
+        headers: { "content-length": String(raw.length) },
+      });
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/api/admin/pitr",
     name: "a site administrator not yet verified recovers a repository",
@@ -4615,6 +4660,8 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/pitr": 7,
       "GET /api/admin/backup": 5,
       "POST /api/admin/backup": 5,
+      "GET /api/admin/instance": 5,
+      "POST /api/admin/instance/deploy": 5,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
       "GET /api/admin/signin": 5,

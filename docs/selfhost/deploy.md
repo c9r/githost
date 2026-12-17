@@ -266,6 +266,16 @@ everyone out until someone notices. Going back runs the earlier code on whatever
 one made, so it holds only while those tables are additions the earlier code ignores.
 Whether going back on the engine Worker also returns its Containers to their earlier images is unverified: a version carries its images, but no rollback has run yet to show it. After one, compare the engine's image digests.
 
+### The deploy's record
+
+At its end a deploy tells the instance what it did, `POST /api/admin/instance/deploy`, which site
+administrators see on Home: held, or rolled back and why. A deploy that stopped partway, on two
+versions, is recorded as rolled back with "Stopped partway: …", since that's the case an
+administrator most needs to hear about. The deploying agent's token must be a site administrator's;
+any other is told so in one line, and the deploy goes on. Recording never fails a deploy. A
+rollback to code from before the route existed (githost main 4b926f8e5) answers 404, and the line
+says so: the record is lost, and the deploy's own output is what remains.
+
 ### When the deploying machine is cut
 
 The guard runs in the deploy, so a deploy run where its own uploads can stop it (an agent's

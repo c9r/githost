@@ -140,7 +140,7 @@ async function tellAsk(
     context,
     at,
     ask,
-    agentLogin + " asks for " + ask.name,
+    agentLogin + " would like " + ask.name + " in " + at.fullName,
   );
   const actor: Inbox.ActorRef = {
     accountId: ask.agentId,

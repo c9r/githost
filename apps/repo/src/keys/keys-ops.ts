@@ -989,6 +989,7 @@ function givenTo(
   now: number,
 ): readonly Keys.Given[] {
   const { context } = access;
+  const lastSent = KeysSql.selectAgentLastSent(context.sql, agentId);
   return KeysSql.selectUsesOf(context.sql, agentId, now, Keys.MAX_KEYS).flatMap(
     (user) => {
       const key = KeysSql.selectKey(context.sql, user);
@@ -1003,6 +1004,7 @@ function givenTo(
               givenBy: user.givenBy,
               givenAt: user.givenAt,
               until: user.until,
+              lastUsedAt: lastSent.get(key.number) ?? null,
             },
           ];
     },

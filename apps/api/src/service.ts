@@ -245,6 +245,10 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
       : routing.request.method === "POST"
         ? await AdminBackup.postBackup(call)
         : notAllowed();
+  if (s.length === 2 && s[0] === "instance" && s[1] === "deploy")
+    return routing.request.method === "POST"
+      ? await AdminBackup.postDeploy(call)
+      : notAllowed();
   if (s.length === 1 && s[0] === "pitr")
     return routing.request.method === "POST"
       ? await AdminPitr.postPitr(call)
@@ -2474,10 +2478,13 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
     return await routeSignInLinks({ ...routing, path });
   if (admin === "admin" && signin === "signin")
     return await routeSignIn({ ...routing, path: p2 });
+  // The instance: its name is auth's (admin-signin.ts), its line on Home the engine's (admin-backup.ts).
   if (admin === "admin" && signin === "instance" && isPathEnd(p2))
     return routing.request.method === "PUT"
       ? await AdminSignIn.putInstance(adminCall(routing))
-      : notAllowed();
+      : routing.request.method === "GET"
+        ? await AdminBackup.getInstance(adminCall(routing))
+        : notAllowed();
   if (admin === "admin") return await routeAdmin({ ...routing, path: p1 });
   return notFound();
 }

@@ -31,8 +31,8 @@
 // API shape, {permissions, repositories: "all" | ["owner/name"], refs?, paths?, expires_at?},
 // its repositories resolved to ids here (422 for one not here). Administrators only, never on a
 // fine-grained token (adminCaller), as main. The agent's Account sets it with S(api, admin) only
-// while it has the restore's empty grant (409 after) and within its creator's when that's an agent
-// (422), as main. Subrequests: the caller's (CALLER_CALLS), auth's site-admin (1), the agent on the
+// while it has the restore's empty grant (409 after); grants don't nest (#105), so its creator's
+// doesn't bound it. Subrequests: the caller's (CALLER_CALLS), auth's site-admin (1), the agent on the
 // directory's primary (1), its repositories in one batch (≤1), its Account's PUT /grant (1).
 import { revokeAccount, setGrant } from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
