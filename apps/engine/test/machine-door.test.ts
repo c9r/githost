@@ -49,7 +49,12 @@ void describe("machine door", () => {
       async fetch(url, init) {
         seen = { url, init };
         return new Response("bytes", {
-          headers: { "x-size": "5", "set-cookie": "a=b", "x-other": "1" },
+          headers: {
+            "x-size": "5",
+            "content-digest": "sha-256=:back:",
+            "set-cookie": "a=b",
+            "x-other": "1",
+          },
         });
       },
     };
@@ -59,7 +64,11 @@ void describe("machine door", () => {
       "k",
       "file",
       new Request("https://container/machine/file?path=x", {
-        headers: { authorization: "Bearer seal", cookie: "c=d" },
+        headers: {
+          authorization: "Bearer seal",
+          cookie: "c=d",
+          "content-digest": "sha-256=:sent:",
+        },
       }),
       visits,
       () => 1_000,
@@ -67,12 +76,15 @@ void describe("machine door", () => {
     );
     assert.equal(await res.text(), "bytes");
     assert.equal(res.headers.get("x-size"), "5");
+    // RFC 9530 both ways: the door checks a write's digest, and the reader the read's.
+    assert.equal(res.headers.get("content-digest"), "sha-256=:back:");
     assert.equal(res.headers.get("set-cookie"), null);
     assert.equal(res.headers.get("x-other"), null);
     const headers = new Headers(seen?.init?.headers);
     assert.equal(headers.get(DOOR_HEADER), "k");
     assert.equal(headers.get("authorization"), null);
     assert.equal(headers.get("cookie"), null);
+    assert.equal(headers.get("content-digest"), "sha-256=:sent:");
     assert.equal(seen?.url, "http://door/file?path=x");
     assert.ok(visits.under(1_000 + VISIT_IDLE_MS - 1));
     assert.ok(!visits.under(1_000 + VISIT_IDLE_MS));
