@@ -61,6 +61,12 @@ const messageOf = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
 
 export class BackupDomain extends DurableObject<EngineEnv> {
+  /**
+   * A start under way: set before run's first await, so a cron tick and an administrator's start at
+   * the same moment can't both pass `container.running` and both record a run (rev-eng).
+   */
+  private starting = false;
+
   constructor(ctx: BackupDomain["ctx"], env: EngineEnv) {
     super(ctx, env);
     void ctx.blockConcurrencyWhile(async () => {
@@ -113,7 +119,7 @@ export class BackupDomain extends DurableObject<EngineEnv> {
         started: false,
         why: "no Container runs here: run scripts/backup-scheduled.ts itself",
       };
-    if (container.running)
+    if (container.running || this.starting)
       return { started: false, why: "a backup is running" };
     const start = backupStart(this.env, container.images["backup"]);
     if ("why" in start) {
@@ -122,11 +128,14 @@ export class BackupDomain extends DurableObject<EngineEnv> {
     }
     const why = force ? null : notDue(this.last(), Date.now(), start.sha);
     if (why !== null) return { started: false, why };
+    this.starting = true;
     try {
       await startContainer(container, this.plan(start.options));
     } catch (e) {
       console.error(`backup: not started: ${messageOf(e)}`);
       return { started: false, why: messageOf(e) };
+    } finally {
+      this.starting = false;
     }
     ctx.storage.kv.put(LAST, {
       startedAt: Date.now(),
