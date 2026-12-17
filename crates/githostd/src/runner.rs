@@ -1036,7 +1036,7 @@ impl Runner {
             setting_sources: cfg.setting_sources.clone(),
             strict_mcp: cfg.strict_mcp,
             resume_repeats_flags: cfg.resume_repeats_flags,
-            no_caps: cfg.container.is_some(),
+            no_caps: std::sync::atomic::AtomicBool::new(false),
         };
         let api = Client::new(cfg.runner_host(), runner_token);
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("githostd"));

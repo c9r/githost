@@ -102,9 +102,10 @@ pub struct Claude {
     pub setting_sources: Option<String>,
     pub strict_mcp: bool,
     /// Every claude command without the ambient capabilities a container gives each process
-    /// (`run_as`): whichever starts Claude Code's daemon, which starts the background sessions,
-    /// starts it without them, so a session's sandbox can start.
-    pub no_caps: bool,
+    /// (`run_as`), once this runner has launched a session under Remote Control: whichever starts
+    /// Claude Code's daemon, which starts the background sessions, then starts it without them,
+    /// so a session's sandbox can start. Other agents' sessions keep what the container gives.
+    pub no_caps: std::sync::atomic::AtomicBool,
 }
 
 /// Whether a process has ambient capabilities, from its status. Not there: no.
@@ -278,6 +279,8 @@ impl Claude {
 
     pub fn start(&self, l: &Launch) -> Res<Native> {
         if l.remote_control {
+            self.no_caps
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             self.daemon_without_caps(&l.env)?;
         }
         let before = crate::util::now() * 1000 - 5000;
@@ -308,7 +311,7 @@ impl Claude {
             Some(&l.workdir),
             &l.env,
             Duration::from_secs(120),
-            self.no_caps || l.remote_control,
+            l.remote_control,
         )?;
         if code != 0 {
             return Err(format!(
@@ -366,6 +369,8 @@ impl Claude {
     /// it), it's a resume, and a new link.
     pub fn wake(&self, n: &Native, l: &Launch) -> Res<Native> {
         if l.remote_control {
+            self.no_caps
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             self.daemon_without_caps(&l.env)?;
             if l.prompt.is_empty()
                 && !n.id.is_empty()
@@ -397,7 +402,7 @@ impl Claude {
             Some(&l.workdir),
             &l.env,
             Duration::from_secs(120),
-            self.no_caps || l.remote_control,
+            l.remote_control,
         )?;
         if code != 0 {
             return Err(format!(
@@ -452,8 +457,8 @@ impl Claude {
 
     /// Claude Code's background sessions are started by its daemon, not by the command that asks
     /// for one, so they have what the daemon has. A daemon with the container's ambient
-    /// capabilities (started by something other than githostd, which gives its commands none)
-    /// gives them to a session whose sandbox then can't start. It's stopped and started again
+    /// capabilities (started before this runner's first launch under Remote Control, by a listing,
+    /// or by something of the agent's) gives them to a session whose sandbox then can't start. It's stopped and started again
     /// without them, but only while no session runs under it, since stopping it stops them all:
     /// otherwise the launch fails, saying why.
     fn daemon_without_caps(&self, env: &[(String, String)]) -> Res<()> {
@@ -512,7 +517,7 @@ impl Claude {
             None,
             env,
             Duration::from_secs(30),
-            self.no_caps,
+            self.no_caps.load(std::sync::atomic::Ordering::Relaxed),
         )
         .ok()?;
         (code == 0).then(|| remote_link(&out)).flatten()
@@ -525,7 +530,7 @@ impl Claude {
             None,
             env,
             Duration::from_secs(60),
-            self.no_caps,
+            self.no_caps.load(std::sync::atomic::Ordering::Relaxed),
         )?;
         if code != 0 {
             return Err(format!(
@@ -543,7 +548,7 @@ impl Claude {
             None,
             env,
             Duration::from_secs(60),
-            self.no_caps,
+            self.no_caps.load(std::sync::atomic::Ordering::Relaxed),
         )?;
         if code != 0 {
             return Err(format!(
