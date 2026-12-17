@@ -1074,6 +1074,41 @@ export async function run(t: Helpers): Promise<void> {
         },
       );
       expect(s2.isError !== true, `second save ${s2.content[0]?.text}`);
+      // A page kept in a folder is found by its name, as GitHub reads one (spaces, any case).
+      const { out: f1 } = await tool<{
+        saved: boolean;
+        blob: string;
+        path: string;
+      }>(w, "save_wiki_page", {
+        repo,
+        page: "product/Plan-Of-Record.md",
+        content: "# Plan\n",
+        base: null,
+      });
+      expect(f1.isError !== true, `a page in a folder ${f1.content[0]?.text}`);
+      const { out: f2 } = await tool<{
+        saved: boolean;
+        path: string;
+        page: string;
+      }>(w, "save_wiki_page", {
+        repo,
+        page: "plan of record",
+        content: "# Plan\n\nAgreed.\n",
+        base: f1.structuredContent.blob,
+      });
+      eq(
+        [
+          f2.isError,
+          f2.structuredContent.path,
+          new URL(f2.structuredContent.page).pathname,
+        ],
+        [
+          undefined,
+          "product/Plan-Of-Record.md",
+          `/${repo}/wiki/Plan-Of-Record`,
+        ],
+        "a name finds its page's file wherever it is",
+      );
       const { out: s3 } = await tool<ToolError>(rd, "save_wiki_page", {
         repo,
         page: "Home",

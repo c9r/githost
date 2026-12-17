@@ -29,7 +29,7 @@ const saveWikiPage: Tool = {
       page: {
         type: "string",
         description:
-          'The page\'s name ("Home", "Product-Status"; a new page\'s file goes at the root), or its file\'s path in the wiki ("product/Product-Status.md") for a page kept in a folder.',
+          'The page\'s name ("Home", "Product-Status"), found wherever its file is (a new page\'s file goes at the root), or its file\'s path in the wiki, ending .md ("product/Product-Status.md"), to say exactly which file.',
       },
       content: {
         type: "string",
@@ -66,13 +66,8 @@ const saveWikiPage: Tool = {
         "base must be the page's blob as you read it (40 hex), or null for a new page",
       );
     const message = str(a, "message");
-    // A name is its file at the root; a path names a file kept in a folder (product-head on #395:
-    // pages are addressed by name, as GitHub's are, and folders only organize files).
-    const path = page.endsWith(".md") ? page : page + ".md";
-    if (!page.endsWith(".md") && page.includes("/"))
-      return badArguments(
-        "a page's name has no `/`: give its file's path, ending in .md, for a page in a folder",
-      );
+    // A name is found wherever its file is, by the wiki's own rules (apps/repo wiki-links.ts); a path
+    // names the file exactly (product-head on #395: pages by name, folders only organize files).
     const names = await resolve(ctx, r.owner, r.name, []);
     if (isResult(names)) return names;
     const made = await ctx.call("repo", (token) =>
@@ -80,7 +75,7 @@ const saveWikiPage: Tool = {
     );
     const saved = await ctx.call("repo", (token) =>
       WikiClient.savePage(collab(ctx, token), made.wikiId, {
-        path,
+        page,
         content,
         base,
         ...(message !== undefined ? { message } : {}),
@@ -94,18 +89,20 @@ const saveWikiPage: Tool = {
       "/" +
       names.repo.name +
       "/wiki/" +
-      encodeURIComponent((path.split("/").at(-1) ?? path).slice(0, -3));
+      encodeURIComponent(
+        (saved.path.split("/").at(-1) ?? saved.path).replace(/\.md$/i, ""),
+      );
     if (saved.saved)
       return toolResult(
         false,
-        { ...saved, wiki, path, page: link },
+        { ...saved, wiki, page: link },
         (saved.merged
           ? "merged with an edit saved since, and saved "
           : "saved ") + saved.commit,
       );
     return toolResult(
       true,
-      { ...saved, wiki, path, page: link },
+      { ...saved, wiki, page: link },
       saved.current === null
         ? "not saved: the page was deleted since you read it"
         : "not saved: someone changed the same lines since you read it. Merge `current.content` with your edit and save again with base " +

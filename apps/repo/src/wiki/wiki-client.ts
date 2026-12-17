@@ -32,4 +32,14 @@ async function savePage(
   ).json<Wiki.Saved>();
 }
 
-export { make, savePage };
+/** `GET /wiki/pages` in the wiki `wikiId`: its pages by name (a reader may). Thrown: 404. */
+async function pages(
+  access: CollabAccess,
+  wikiId: number,
+): Promise<Wiki.Pages> {
+  return (
+    await callRepo(access, wikiId, "GET", "/wiki/pages")
+  ).json<Wiki.Pages>();
+}
+
+export { make, pages, savePage };

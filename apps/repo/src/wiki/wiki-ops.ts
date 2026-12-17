@@ -9,7 +9,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import type { CodeGranted } from "@githost/engine/contract";
+import type { CodeGranted, CodeTreeEntry } from "@githost/engine/contract";
 import * as CommitsOps from "../commits/commits-ops.ts";
 import { codeGrant } from "../code/code-ops.ts";
 import { can } from "../repo/can.ts";
@@ -20,6 +20,7 @@ import { enqueueBeaconPurge } from "../repo/repo-ops.ts";
 import { wikiPort, type Port as WikiPort } from "./wiki-port.ts";
 import * as WikiTell from "./wiki-tell.ts";
 import * as Wiki from "./wiki.ts";
+import { nameOfTitle, WikiIndex } from "./wiki-links.ts";
 
 /** wiki/sync: tell the wiki what changed in its parent's row, after the change commits. */
 interface WikiSyncMessage {
@@ -149,6 +150,108 @@ function checkPath(path: string): void {
     );
 }
 
+/** The wiki's files at `tip`, at most MAX_WIKI_FILES: one call (the engine's tree, recursive). */
+async function files(
+  context: Repo.Context,
+  grant: CodeGranted,
+  tip: string,
+): Promise<{
+  readonly entries: readonly CodeTreeEntry[];
+  readonly truncated: boolean;
+}> {
+  const r = await context.ports.engine.code<{
+    readonly entries: readonly CodeTreeEntry[];
+    readonly truncated: boolean;
+  }>(grant, "tree", {
+    ref: tip,
+    recursive: true,
+    limit: Wiki.MAX_WIKI_FILES,
+  });
+  if (!r.ok) return refuse(503, "unavailable", "engine: " + r.message);
+  return {
+    entries: r.value.entries.filter((e) => e.type === "blob"),
+    truncated: r.value.truncated,
+  };
+}
+
+/** The wiki's default branch: its name, and its tip if it has one. */
+function headOf(context: Repo.Context): {
+  readonly branch: string;
+  readonly tip: string | undefined;
+} {
+  const wiki = context.entity;
+  const branch =
+    RefsSql.selectHead(context.sql, wiki.defaultBranch)?.slice(
+      "refs/heads/".length,
+    ) ?? wiki.defaultBranch;
+  return {
+    branch,
+    tip: RefsSql.select(context.sql, "refs/heads/" + branch)?.oid,
+  };
+}
+
+/** `GET /wiki/pages` in a wiki: its pages by name at the default branch's tip. can() ≤2, tree 1. */
+async function pages(access: Repo.ContextAccess): Promise<Wiki.Pages> {
+  const { context } = access;
+  if (context.entity.wikiOf === null)
+    return refuse(422, "validation", "this repository isn't a wiki");
+  const answer = await can(access, "contents:read");
+  const { tip } = headOf(context);
+  if (tip === undefined)
+    return {
+      commit: null,
+      pages: [],
+      sidebar: null,
+      footer: null,
+      truncated: false,
+    };
+  const listed = await files(
+    context,
+    await codeGrant(context, answer.subject.accountId),
+    tip,
+  );
+  const byPath = new Map(listed.entries.map((e) => [e.path, e]));
+  const index = new WikiIndex([...byPath.keys()]);
+  const list: Wiki.Page[] = [];
+  for (const [name, path] of index.files) {
+    const e = byPath.get(path);
+    if (e !== undefined)
+      list.push({ name, path, blob: e.oid, size: e.size ?? 0 });
+  }
+  return {
+    commit: tip,
+    pages: list,
+    sidebar: index.own.get("_Sidebar") ?? null,
+    footer: index.own.get("_Footer") ?? null,
+    truncated: listed.truncated,
+  };
+}
+
+/**
+ * The file a save's `page` means: a path ending `.md` as given; a name, its page's file wherever it
+ * is (wiki-links.ts), else `<Name>.md` at the root. One call for a name in a wiki with commits.
+ */
+async function fileOfPage(
+  context: Repo.Context,
+  grant: () => Promise<CodeGranted>,
+  tip: string | undefined,
+  page: string,
+): Promise<string> {
+  if (/\.md$/i.test(page)) return page;
+  const name = nameOfTitle(page);
+  if (page.includes("/") || name === "" || name.startsWith("_"))
+    return refuse(
+      422,
+      "validation",
+      "page: a page's name has no `/` and doesn't start with `_`; give its file's path, ending .md, for a page in a folder or the wiki's own files",
+    );
+  if (tip === undefined) return name + ".md";
+  const listed = await files(context, await grant(), tip);
+  const index = new WikiIndex(listed.entries.map((e) => e.path));
+  const found = index.find(name);
+  return found === undefined ? name + ".md" : index.fileOf(found);
+}
+
 /** The page at `path` on the wiki's default branch now: its blob and text, or null. One call. */
 async function current(
   context: Repo.Context,
@@ -189,29 +292,30 @@ async function savePage(
   const wiki = context.entity;
   if (wiki.wikiOf === null)
     return refuse(422, "validation", "this repository isn't a wiki");
-  checkPath(save.path);
   const content = enc.encode(save.content);
   if (content.length > Wiki.MAX_PAGE_BYTES)
     refuse(422, "validation", "content: a page is at most 1 MiB");
-  const branch =
-    RefsSql.selectHead(context.sql, wiki.defaultBranch)?.slice(
-      "refs/heads/".length,
-    ) ?? wiki.defaultBranch;
+  const { branch, tip: before } = headOf(context);
   const answer = await can(access, "contents:write", {
     ref: "refs/heads/" + branch,
   });
-  const page = save.path.slice(0, -".md".length);
+  let granted: CodeGranted | undefined;
+  const grant = async (): Promise<CodeGranted> =>
+    (granted ??= await codeGrant(context, answer.subject.accountId));
+  const path = await fileOfPage(context, grant, before, save.page);
+  checkPath(path);
+  const page = (path.split("/").at(-1) ?? path).slice(0, -".md".length);
   const message =
     save.message ?? (save.base === null ? "Create " : "Update ") + page;
   try {
     const committed = await CommitsOps.commitFiles(access, answer, {
       branch,
       message: message.endsWith("\n") ? message : message + "\n",
-      edits: [{ path: save.path, content, base: save.base }],
+      edits: [{ path, content, base: save.base }],
     });
-    const blob = committed.blobs[save.path];
+    const blob = committed.blobs[path];
     if (blob === undefined) throw new Error("commit answered no blob");
-    return { saved: true, commit: committed.commit, blob, merged: false };
+    return { saved: true, path, commit: committed.commit, blob, merged: false };
   } catch (error) {
     if (
       !(error instanceof HttpError) ||
@@ -223,15 +327,10 @@ async function savePage(
     const now =
       tip === undefined
         ? null
-        : await current(
-            context,
-            await codeGrant(context, answer.subject.accountId),
-            tip,
-            save.path,
-          );
-    return { saved: false, current: now, passages: [] };
+        : await current(context, await grant(), tip, path);
+    return { saved: false, path, current: now, passages: [] };
   }
 }
 
 export type { WikiSyncMessage as SyncMessage };
-export { make, savePage, sync, syncStep };
+export { make, pages, savePage, sync, syncStep };

@@ -1,7 +1,8 @@
 // The wiki aspect's types (program#395; program projects/platform/notebooks/wiki.md). A repository's
 // wiki is a repository of its own, `<name>.wiki`, linked to it: its own id, packs, engine and refs,
 // with who may read and write it decided as for its parent (repo/can.ts). Its pages are Markdown
-// files on its default branch, a page's address its path without `.md` (`product/Status`).
+// files on its default branch, each addressed by its name, as on GitHub: the file's name without `.md`,
+// whatever its folder (wiki-links.ts).
 import type * as Repo from "../repo/repo.ts";
 
 /** A page's file: its path in the wiki's repository, `.md` included (`product/Status.md`). */
@@ -9,6 +10,9 @@ type WikiPath = string;
 
 /** A page is at most this many bytes, so a save's merge is fixed work in the object. */
 const MAX_PAGE_BYTES = 1 << 20;
+
+/** The files one read of a wiki lists (one engine call, `tree` recursive): its pages' index. */
+const MAX_WIKI_FILES = 10_000;
 
 /** `POST /wiki` in the parent: its wiki, made now if it has none. */
 interface WikiMade {
@@ -22,7 +26,11 @@ interface WikiMade {
 
 /** `POST /wiki/pages` in the wiki: one page saved as one commit by the caller. */
 interface WikiSave {
-  readonly path: WikiPath;
+  /**
+   * The page: its name (`Product-Status`), found wherever its file is (wiki-links.ts; a new one is
+   * `<Name>.md` at the root), or its file's path, ending `.md`, to say exactly which file.
+   */
+  readonly page: string;
   /** The page's new Markdown, UTF-8, at most MAX_PAGE_BYTES. */
   readonly content: string;
   /**
@@ -47,6 +55,8 @@ interface WikiPassage {
 type WikiSaved =
   | {
       readonly saved: true;
+      /** The file the page is in. */
+      readonly path: WikiPath;
       readonly commit: Repo.Oid;
       /** The page's blob now: the next save's base. */
       readonly blob: Repo.Oid;
@@ -55,6 +65,8 @@ type WikiSaved =
     }
   | {
       readonly saved: false;
+      /** The file the page is in. */
+      readonly path: WikiPath;
       /** The page as it is now (null: deleted since), for the editor to show beside the edit. */
       readonly current: {
         readonly blob: Repo.Oid;
@@ -62,6 +74,30 @@ type WikiSaved =
       } | null;
       readonly passages: readonly WikiPassage[];
     };
+
+/** One page of the wiki, as `GET /wiki/pages` lists it. */
+interface WikiPage {
+  /** Its name, what its URL says (`Product-Status`). */
+  readonly name: string;
+  /** Its file (`product/Product-Status.md`). */
+  readonly path: WikiPath;
+  /** The file's blob now: a save's `base`. */
+  readonly blob: Repo.Oid;
+  readonly size: number;
+}
+
+/** `GET /wiki/pages` in the wiki: every page by name, and the wiki's own files, at one commit. */
+interface WikiPages {
+  /** The default branch's tip these were read at; null in a wiki with no commit yet. */
+  readonly commit: Repo.Oid | null;
+  /** By name, as wiki-links.ts's WikiIndex reads the files: one per name, the one nearer the root. */
+  readonly pages: readonly WikiPage[];
+  /** `_Sidebar.md` and `_Footer.md`, wherever they are (the root's first), or null. */
+  readonly sidebar: WikiPath | null;
+  readonly footer: WikiPath | null;
+  /** More files than one read lists (MAX_WIKI_FILES): the pages past it are missing. */
+  readonly truncated: boolean;
+}
 
 /** `POST /wiki/sync` in the wiki, from its parent: what the wiki follows of the parent's row. */
 interface WikiSync {
@@ -96,6 +132,8 @@ export type {
   WikiSave as Save,
   WikiSaved as Saved,
   WikiSync as Sync,
+  WikiPage as Page,
+  WikiPages as Pages,
   WikiPort as Port,
 };
-export { MAX_PAGE_BYTES, wikiName };
+export { MAX_PAGE_BYTES, MAX_WIKI_FILES, wikiName };

@@ -29,16 +29,17 @@ const isId = (v: unknown): v is number =>
 /** POST /wiki/pages's body, or 422. */
 function parseSave(body: unknown): Wiki.Save {
   const b = Parse.record(body);
-  const path = b["path"];
+  const page = b["page"];
   const content = b["content"];
   const base = b["base"];
   const message = Parse.optStr(b["message"], "message");
-  if (typeof path !== "string") return invalid("path must be a string");
+  if (typeof page !== "string" || page.length === 0)
+    return invalid("page must be the page's name, or its file's path");
   if (typeof content !== "string") return invalid("content must be a string");
   if (base !== null && !(typeof base === "string" && OID.test(base)))
     return invalid("base must be a 40-hex blob id, or null for a new page");
   return {
-    path,
+    page,
     content,
     base,
     ...(message !== undefined ? { message } : {}),
@@ -91,14 +92,16 @@ async function routeWiki(
   const { request, url } = routing;
   const { route } = matchRoute(WIKI_ROUTES, request.method, url.pathname);
   requireAccepted(route, openedOf(access));
-  switch (route.path) {
-    case "/wiki":
+  switch (route.method + " " + route.path) {
+    case "POST /wiki":
       return json(await WikiOps.make(access));
-    case "/wiki/pages":
+    case "GET /wiki/pages":
+      return json(await WikiOps.pages(access));
+    case "POST /wiki/pages":
       return json(
         await WikiOps.savePage(access, parseSave(await readBody(request))),
       );
-    case "/wiki/sync":
+    case "POST /wiki/sync":
       WikiOps.sync(
         access.context,
         parseSync(await readBody(request)),

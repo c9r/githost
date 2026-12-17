@@ -1211,6 +1211,7 @@ function repoAnswer(s: Sent): Answer {
       status: 200,
       body: {
         saved: true,
+        path: "Home.md",
         commit: "c".repeat(40),
         blob: "e".repeat(40),
         merged: false,

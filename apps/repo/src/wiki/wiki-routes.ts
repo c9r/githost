@@ -27,9 +27,18 @@ const WIKI_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/wiki/pages",
     accepts: [principal, COLLAB],
-    subrequests: 32,
+    subrequests: 33,
     summary:
-      "In a wiki: one page saved as one commit by the caller ({path, content, base, message?} → Wiki.Saved), on its default branch, through the commits path (commits-routes.ts's ≤32 for a try). A page that moved since `base` answers saved: false with the page as it is now (contents 1), until the merge lands. 422 a path that isn't a page's (`*.md`, no `..`), content over 1 MiB, or a repository that isn't a wiki.",
+      "In a wiki: one page saved as one commit by the caller ({page, content, base, message?} → Wiki.Saved), on its default branch, through the commits path (commits-routes.ts's ≤32 for a try). `page` is a name, found among the files (the engine's tree 1) or a new `<Name>.md` at the root, or a path ending `.md`. A page that moved since `base` answers saved: false with the page as it is now (contents 1), until the merge lands. 422 a page that can't be one (`*.md`, no `..`; a name without `/`), content over 1 MiB, or a repository that isn't a wiki.",
+  },
+  {
+    aspect: "wiki",
+    method: "GET",
+    path: "/wiki/pages",
+    accepts: [principal, COLLAB],
+    subrequests: 3,
+    summary:
+      "In a wiki: its pages by name (Wiki.Pages: each page's name, file, blob and size; _Sidebar and _Footer), at the default branch's tip, for a reader (contents:read). can() ≤2, the engine's tree 1 (recursive, at most MAX_WIKI_FILES files).",
   },
   {
     aspect: "wiki",

@@ -15,6 +15,7 @@
     "./commits-client": "./src/commits/commits-client.ts",
     "./wiki-client": "./src/wiki/wiki-client.ts",
     "./wiki": "./src/wiki/wiki.ts",
+    "./wiki-links": "./src/wiki/wiki-links.ts",
     "./decisions": "./src/decisions/decisions.ts",
     "./decisions-client": "./src/decisions/decisions-client.ts",
     "./forks": "./src/forks/forks.ts",
