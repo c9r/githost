@@ -6708,9 +6708,12 @@ mod fill_tests {
             drop(ensure_packs_counted(&cfg, "r", &keys, &mut Filled::default()).unwrap());
         }
         assert!(flight::filling().is_none());
-        // The second's first range too, fetched beside its index's 404 and dropped (all of it, at
-        // this size): bytes fetched, not bytes kept.
-        assert_eq!(filling.get(), (2, 2, bytes + second), "both packs, every byte fetched");
+        // Every byte fetched, and as much of the second's first range, fetched beside its index's
+        // 404 and dropped, as arrived before the drop: bytes fetched, not bytes kept. How much that
+        // is is a race (none, 4 KiB or all of it, on a loaded machine), so any of it is right.
+        let (packs, of, got) = filling.get();
+        assert_eq!((packs, of), (2, 2), "both packs");
+        assert!((bytes..=bytes + second).contains(&got), "every byte fetched: {got} of {bytes} (+{second})");
         std::fs::remove_dir_all(&root).ok();
     }
 

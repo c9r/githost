@@ -4,12 +4,14 @@
 // engine process's own gate (eng-flight's) is what holds. Pure: time and timers come from outside.
 
 /**
- * One build's memory: 100 MiB, and 2 KiB an object sent. eng-load measured a clone of 132k objects
- * at 464–473 MB peak RSS over a ~180 MB baseline (2026-12-16): gix's count holds more per object
- * than the 400 bytes first estimated.
+ * One build's memory: 400 MiB, and 256 bytes an object counted, as the engine's own gate weighs it
+ * (crates/engine/src/flight.rs BUILD_BASE, BUILD_PER_OBJECT, where the measurements are): r112's
+ * repack of 4.09M objects peaked at 893 MiB anon (2026-12-17), about 200 bytes an object, and a
+ * clone of 191k objects at about 100 MiB. The 2 KiB first read was RSS, mostly the packs' mapped
+ * pages.
  */
-export const BUILD_BASE_BYTES = 100 * 2 ** 20;
-export const BUILD_BYTES_PER_OBJECT = 2048;
+export const BUILD_BASE_BYTES = 400 * 2 ** 20;
+export const BUILD_BYTES_PER_OBJECT = 256;
 /** What every build shares once per process (eng-load: the block and object caches). */
 export const SHARED_BYTES = 128 * 2 ** 20;
 /** A reader's memory: standard-4's, the largest engine class (engine-size.ts ENGINE_CLASSES takes it from here). */
