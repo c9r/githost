@@ -36,6 +36,7 @@ import { exactly, type Paged } from "../paging";
 import { people } from "../repo/collab";
 import { namedOf, readReviews, repoNames } from "../reviews/read";
 import { PULLS_READ, pullOf, type AgentPull } from "./agent-pulls";
+import { readSaidTo, type SaidTo } from "../said-to";
 import type {
   AgentSession,
   Compact,
@@ -440,6 +441,11 @@ export interface AgentProfile {
    * viewer its whole timeline (only those it answers to read it).
    */
   readonly stream: AgentStream | null;
+  /**
+   * What the viewer said to it lately in comments that mention it, with whether it heard
+   * (lib/said-to.ts), newest first; null when the read failed.
+   */
+  readonly saidTo: readonly SaidTo[] | null;
   /** Its pull requests the viewer reads, newest updated first (agent-pulls.ts); null off the overview. */
   readonly pulls: readonly AgentPull[] | null;
   /** The agents it made and still has, with their state, spend and newest words; overview only. */
@@ -1005,6 +1011,17 @@ export async function agentProfile(
     });
   const leftPulls = named(left?.pulls ?? []);
   const leftRuns = named(left?.runs ?? []);
+  // What the viewer said to it in the repository its newest status names (lib/said-to.ts): 1, the
+  // overview's, beside the last round's.
+  const saidWhere = (() => {
+    const on = latestRead?.issue ?? null;
+    const name = on === null ? undefined : repo(on.repoId);
+    return on === null || name === undefined ? null : { repoId: on.repoId, repo: name };
+  })();
+  const saidToRead =
+    tab === "overview" && saidWhere !== null
+      ? readSaidTo(s, agent.id, saidWhere)
+      : Promise.resolve([]);
   const readable = await readableOf(s, [
     ...(feedRead?.home === true ? rows.map((r) => r.repo) : []),
     ...repoRows.map((r) => r.name),
@@ -1018,6 +1035,7 @@ export async function agentProfile(
       return name === undefined ? [] : [name];
     }),
   ]);
+  const saidToIt = await saidToRead;
   const reads = (n: string) => readable.has(n.toLowerCase());
   const shownRepos = repoRows.filter((r) => reads(r.name));
   const statusOf = (
@@ -1199,6 +1217,10 @@ export async function agentProfile(
             // Who said something lately first, then the rest by name.
             .sort((x, y) => (y.said?.at ?? 0) - (x.said?.at ?? 0)),
     uses,
+    saidTo:
+      saidToIt === null
+        ? null
+        : saidToIt.filter((x) => reads(x.repo)),
     pulls:
       pullsRead === null
         ? null
