@@ -4,7 +4,7 @@
 // borrows its parent's packs (repo's forks.md), so a fork answers at once, 202, its refs past the
 // first page still copying.
 
-import { repoByName, reposByIds, reposNowByIds } from "@githost/directory/read";
+import { repoByName, reposByIds } from "@githost/directory/read";
 import { repoMinimalShape } from "@githost/github-shapes/repos";
 import { iso } from "@githost/github-shapes/time";
 import type { Account } from "@githost/github-shapes/users";
@@ -139,7 +139,7 @@ export type ForkShape = ReturnType<typeof forkShape>;
  * `GET /repos/:owner/:repo/forks?sort=newest&per_page=`: the parent's direct forks the caller may
  * see (public, or its own), newest first, a page at a time with Link's next. Only `newest` is
  * kept in order (repo's keyset), so another sort is refused, never approximated. Calls: directory
- * repoByName (1), the parent's GET /forks (1), the forks as the directory has them now (1).
+ * repoByName (1), the parent's GET /forks (1), the forks' owners and names as the directory has them now (1).
  */
 export async function listForks(
   deps: Deps,
@@ -159,31 +159,27 @@ export async function listForks(
     skip,
     cursor: cursor ?? null,
   });
-  // The parent's rows are snapshots from when each fork was made: a later transfer, rename or
-  // change of visibility never reaches them. The parent let this caller see each row by the row
-  // (public, or the caller its owner or maker); the directory says what the fork is now. A fork
-  // public now is listed where it lives now. One not public now is listed only where the parent's
-  // grant still holds: the same owner, and either a row the parent showed for the caller's own
-  // reasons (not public when made) or the caller its owner.
-  const now = await reposNowByIds(
+  // The parent's rows are snapshots from when each fork was made: a later transfer or rename never
+  // reaches them. The parent let this caller see each row by the row (public, or the caller its
+  // owner or maker), under the owner it was made under. The directory says who owns each fork now
+  // and what it's called: a fork whose owner has changed is listed only if it was public, since the
+  // parent's grant to its owner or maker said nothing about the new owner's. The directory keeps no
+  // visibility, so a fork made private since it was made is judged by its row until the fact store's
+  // is read here (a follow-up).
+  const now = await reposByIds(
     deps.directory,
     page.forks.map((f) => f.repoId),
   );
-  const viewer = deps.viewer?.accountId;
   const items: ForkShape[] = [];
   for (const f of page.forks) {
     const d = now.get(f.repoId);
     if (d === undefined) continue;
-    const listed =
-      d.visibility === "public" ||
-      (d.ownerId === f.ownerId &&
-        (f.visibility !== "public" || viewer === d.ownerId));
-    if (!listed) continue;
+    if (d.ownerId !== f.ownerId && f.visibility !== "public") continue;
     items.push(
       forkShape(
         deps,
         { id: d.ownerId, login: d.owner, type: d.ownerType },
-        { ...f, name: d.name, visibility: d.visibility },
+        { ...f, name: d.name },
       ),
     );
   }
