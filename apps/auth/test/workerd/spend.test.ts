@@ -43,10 +43,12 @@ import {
   construct,
   makeWorld,
   principalSeal,
+  rawToken,
   sentTo,
   serviceSeal,
   setChain,
   setMembers,
+  stubOf,
 } from "./replay.ts";
 
 /**
@@ -841,6 +843,38 @@ describe("the engine's count, for an agent in githost's container", () => {
     expect((await stateOf(ACCOUNTS.agent)).exhaustedAt).toEqual(anyNumber);
     await tells(ACCOUNTS.agent);
     expect(await deliveries(ACCOUNTS.person)).toHaveLength(1);
+    // A spent budget stops the model, not githost: the agent's credential still seals, unstopped,
+    // so it can still message its person and its chain to be funded (githost#77).
+    const verified = await stubOf("agent").fetch("https://auth/verify", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Bearer " + (await rawToken("agent", "personal", "agent")),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ aud: ["repo"], rid: "spent", meter: null }),
+    });
+    const answer: unknown = await verified.json<unknown>();
+    expect(verified.status).toBe(200);
+    const sealed: unknown =
+      typeof answer === "object" && answer !== null
+        ? Reflect.get(answer, "seal")
+        : undefined;
+    if (typeof sealed !== "string") throw new Error("no seal");
+    const keys = await importIssuerKeys(
+      env.PRINCIPAL_PUBLIC_KEYS,
+      env.SERVICE_PUBLIC_KEYS,
+    );
+    const opened = await getAuthClaims(
+      new Request("https://x/", {
+        headers: { Authorization: "Bearer " + sealed },
+      }),
+      { keys, self: "repo" },
+    );
+    expect(opened?.claims).toMatchObject({ kind: "agent", id: ACCOUNTS.agent });
+    expect(
+      opened === undefined ? 1 : Reflect.get(opened.claims, "stopped"),
+    ).toBeUndefined();
   });
 
   it("is taken on the engine's claim for this agent's own container alone", async () => {

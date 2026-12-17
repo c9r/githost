@@ -46,13 +46,24 @@ class FakeRepoDomainBase extends DurableObject<Env> {
     }
     // A delivery (repo's ingest), answered as the Tenant does: a batch that follows on the stream's
     // last ack is applied whole; one that doesn't is answered with where to resend from. A test may
-    // make the next delivery fail (deliverFails), or move the stream's ack (ackOf).
+    // make the next delivery fail (deliverFails: true, or how many), with a Retry-After
+    // (deliverRetryAfter, seconds), or move the stream's ack (ackOf).
     if (request.method === "POST" && url.pathname === "/replication/deliver") {
-      if ((await this.ctx.storage.get<boolean>("deliverFails")) === true) {
-        await this.ctx.storage.delete("deliverFails");
+      const fails = await this.ctx.storage.get<boolean | number>(
+        "deliverFails",
+      );
+      if (fails === true || (typeof fails === "number" && fails > 0)) {
+        if (typeof fails === "number" && fails > 1)
+          await this.ctx.storage.put("deliverFails", fails - 1);
+        else await this.ctx.storage.delete("deliverFails");
+        const after = await this.ctx.storage.get<number>("deliverRetryAfter");
         return Response.json(
           { type: "unavailable", message: "The Tenant is down" },
-          { status: 503 },
+          {
+            status: 503,
+            headers:
+              after === undefined ? {} : { "Retry-After": String(after) },
+          },
         );
       }
       const body =
