@@ -24,7 +24,11 @@ const PAIR = {
   expiresAt: 1_800_000_000_000,
   scopes: ["user:inference"],
 };
-const FRESH = { ...PAIR, refreshToken: "sk-ant-ort01-stand-in-fresh", expiresAt: 1_900_000_000_000 };
+const FRESH = {
+  ...PAIR,
+  refreshToken: "sk-ant-ort01-stand-in-fresh",
+  expiresAt: 1_900_000_000_000,
+};
 const OF: AgentGithost.Of = { runnerId: "rr1", ownerId: 7, agentId: 9 };
 /** The person the agent answers to, whose secret the login is. */
 const PERSON = 5;
@@ -108,9 +112,10 @@ void describe("a person's login at login.internal", () => {
       claudeAiOauth: PAIR,
       generation: 3,
     });
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0]?.path, "/api/runner/claude-login");
-    assert.deepEqual(sent[0]?.body, { boot: BOOT });
+    const [ask, ...more] = sent;
+    assert.ok(ask !== undefined && more.length === 0);
+    assert.equal(ask.path, "/api/runner/claude-login");
+    assert.deepEqual(ask.body, { boot: BOOT });
   });
 
   void it("takes a bare claudeAiOauth too, and refuses a box bound to another person's secret", async () => {
@@ -193,17 +198,17 @@ void describe("a person's login at login.internal", () => {
       generation: 2,
     });
     assert.equal(response.status, 204);
-    assert.equal(sent.length, 2);
-    assert.equal(sent[0]?.path, "/api/runner/claude-login/lease");
-    const put = sent[1];
-    assert.equal(put?.method, "PUT");
-    assert.equal(field(put?.body, "generation"), 2);
-    assert.equal(field(put?.body, "expiresAt"), FRESH.expiresAt);
-    assert.ok(!JSON.stringify(put?.body).includes(FRESH.refreshToken));
+    const [renewal, put, ...more] = sent;
+    assert.ok(renewal !== undefined && put !== undefined && more.length === 0);
+    assert.equal(renewal.path, "/api/runner/claude-login/lease");
+    assert.equal(put.method, "PUT");
+    assert.equal(field(put.body, "generation"), 2);
+    assert.equal(field(put.body, "expiresAt"), FRESH.expiresAt);
+    assert.ok(!JSON.stringify(put.body).includes(FRESH.refreshToken));
     const kept = await openBox(
       KEYS_PRIVATE_KEYS,
       CONTEXT,
-      String(field(put?.body, "box")),
+      String(field(put.body, "box")),
     );
     assert.deepEqual(JSON.parse(kept ?? ""), { claudeAiOauth: FRESH });
   });
@@ -260,13 +265,16 @@ void describe("a person's login at login.internal", () => {
         "POST /api/runner/claude-login/lease",
       ],
     );
-    const moved = sent[2]?.body;
+    const moved = sent.at(2)?.body;
     assert.equal(field(moved, "boot"), BOOT);
     assert.ok(!JSON.stringify(moved).includes(PAIR.refreshToken));
     assert.deepEqual(
       JSON.parse(
-        (await openBox(KEYS_PRIVATE_KEYS, CONTEXT, String(field(moved, "box")))) ??
-          "",
+        (await openBox(
+          KEYS_PRIVATE_KEYS,
+          CONTEXT,
+          String(field(moved, "box")),
+        )) ?? "",
       ),
       { claudeAiOauth: PAIR },
     );

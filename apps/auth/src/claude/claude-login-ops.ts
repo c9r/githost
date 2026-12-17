@@ -30,10 +30,12 @@ import * as ClaudeSql from "./claude-sql.ts";
  * The agent the engine's claim names, and the person it answers to; `may` when it may hold that person's login
  * now. Undefined when it isn't this account's live agent with a container here.
  */
-async function standingOf(
-  access: Account.ContextAccess,
-): Promise<
-  | { readonly agentId: number; readonly personId: number; readonly may: boolean }
+async function standingOf(access: Account.ContextAccess): Promise<
+  | {
+      readonly agentId: number;
+      readonly personId: number;
+      readonly may: boolean;
+    }
   | undefined
 > {
   const { context, rid } = access;

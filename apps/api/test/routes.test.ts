@@ -3491,28 +3491,30 @@ const CASES: readonly Case[] = [
         false,
       ],
     ] as const
-  ).map(([method, path, body, exact]: readonly [
-    string,
-    string,
-    object | undefined,
-    boolean,
-  ]): Case => ({
-    method,
-    route: path,
-    name: "a container's claim that doesn't verify",
-    exact,
-    async run() {
-      const w = fakeWorld({
-        account: () => ({ status: 401, body: { message: "no" } }),
-      });
-      await call(w, method, path, {
-        auth: "Bearer v2.forged.signature",
-        headers: { "x-githost-owner": "9" },
-        body: body ?? { agent: 9 },
-      });
-      return w;
-    },
-  })),
+  ).map(
+    ([method, path, body, exact]: readonly [
+      string,
+      string,
+      object | undefined,
+      boolean,
+    ]): Case => ({
+      method,
+      route: path,
+      name: "a container's claim that doesn't verify",
+      exact,
+      async run() {
+        const w = fakeWorld({
+          account: () => ({ status: 401, body: { message: "no" } }),
+        });
+        await call(w, method, path, {
+          auth: "Bearer v2.forged.signature",
+          headers: { "x-githost-owner": "9" },
+          body: body ?? { agent: 9 },
+        });
+        return w;
+      },
+    }),
+  ),
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,

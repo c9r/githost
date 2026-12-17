@@ -154,9 +154,7 @@ describe("the engine's call for a container", () => {
         name: "CLAUDE_CODE_OAUTH_TOKEN",
       });
       expect(
-        w.sent
-          .filter((s) => s.to === "keys")
-          .map((s) => [s.name, s.path]),
+        w.sent.filter((s) => s.to === "keys").map((s) => [s.name, s.path]),
       ).toEqual([["a9", "/codespaces/claude/runtime"]]);
     } finally {
       runtime = null;

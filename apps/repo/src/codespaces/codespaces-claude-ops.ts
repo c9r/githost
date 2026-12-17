@@ -18,7 +18,10 @@
 // - The secret deleted: `gone`, and its lease with it (codespaces-ops deleteSecret).
 //
 // Interleaving: none. Every operation reads and writes in one synchronous stretch.
-import type { DurableObjectStorage, SqlStorage } from "@cloudflare/workers-types";
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import * as CodespacesClaude from "./codespaces-claude.ts";
 import * as CodespacesClaudeSql from "./codespaces-claude-sql.ts";
 import * as CodespacesSql from "./codespaces-sql.ts";

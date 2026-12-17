@@ -91,7 +91,11 @@ function insertBoot(
 
 /** A call bearing `boot`: it's remembered from now. */
 function touchBoot(sql: SqlStorage, boot: string, now: number): void {
-  sql.exec("UPDATE codespaces_login_boots SET at = ? WHERE boot = ?", now, boot);
+  sql.exec(
+    "UPDATE codespaces_login_boots SET at = ? WHERE boot = ?",
+    now,
+    boot,
+  );
 }
 
 /** Forget the starts silent since `before`. */

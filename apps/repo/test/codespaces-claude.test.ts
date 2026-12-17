@@ -5,7 +5,6 @@
 // one-time carry that never overrides the person's own. Only api's claim reaches them. Every value is made up.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import type { Sub } from "@githost/lib/claims";
 import { openBox } from "@githost/lib/sealed-box";
 import type * as CodespacesClaude from "../src/codespaces/codespaces-claude.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -49,14 +48,14 @@ const api = (): Promise<string> =>
   testSeal({
     iss: "api",
     key: TEST_KEYS.apiPrivate,
-    sub: { kind: "service", purpose: "codespaces-claude", anonymous: true } as Sub,
+    sub: { kind: "service", purpose: "codespaces-claude", anonymous: true },
   });
 
 const auth = (id: number): Promise<string> =>
   testSeal({
     iss: "auth",
     key: TEST_KEYS.authPrivate,
-    sub: { kind: "service", purpose: "codespaces", for: id } as Sub,
+    sub: { kind: "service", purpose: "codespaces", for: id },
   });
 
 /** A person's account object, and a way to set and delete its secrets as auth would. */
@@ -150,7 +149,10 @@ describe("the login's lease", () => {
   it("gives the login once per container start, to one holder at a time", async () => {
     const p = await person();
     expect((await ask(p.name, BOOT_1)).body).toEqual({ kind: "none" });
-    await p.set(LOGIN, '{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":1}}');
+    await p.set(
+      LOGIN,
+      '{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":1}}',
+    );
     const given = (await ask(p.name, BOOT_1)).body;
     expect(given).toMatchObject({ kind: "given", generation: 1 });
     // The same start again: nothing.
@@ -168,7 +170,10 @@ describe("the login's lease", () => {
     const p = await person();
     await p.set(LOGIN, "v1");
     await ask(p.name, BOOT_1);
-    const kept = await hold(p.name, 1, { box: "b1.refreshed", expiresAt: 2_000 });
+    const kept = await hold(p.name, 1, {
+      box: "b1.refreshed",
+      expiresAt: 2_000,
+    });
     expect(kept.body).toMatchObject({ kind: "held", kept: true });
     const older = await hold(p.name, 1, { box: "b1.older", expiresAt: 1_000 });
     expect(older.body).toMatchObject({ kind: "held", kept: false });
@@ -190,8 +195,9 @@ describe("the login's lease", () => {
     await p.set(LOGIN, "v1");
     await ask(p.name, BOOT_1);
     await p.set(LOGIN, "v2");
-    const reseeded = (await hold(p.name, 1, { box: "b1.old", expiresAt: 9_000 }))
-      .body;
+    const reseeded = (
+      await hold(p.name, 1, { box: "b1.old", expiresAt: 9_000 })
+    ).body;
     expect(reseeded).toMatchObject({ kind: "reseeded", generation: 2 });
     if (reseeded.kind !== "reseeded") throw new Error("not reseeded");
     expect(await opened(p.id, LOGIN, reseeded.box)).toBe("v2");

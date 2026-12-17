@@ -80,7 +80,6 @@ async function remoteControl(
   });
 }
 
-
 const standing = async (carry: boolean, boot: string | null = BOOT_1) =>
   (
     await call(await engine(), "POST", "/claude-login/standing", {
@@ -146,9 +145,17 @@ describe("the Remote Control login's standing", () => {
     await remoteControl(true);
     await oldLogin(BOOT_1);
     // Without carry: only that there's one.
-    expect(await standing(false)).toMatchObject({ may: true, old: true, carry: null });
+    expect(await standing(false)).toMatchObject({
+      may: true,
+      old: true,
+      carry: null,
+    });
     // Not a site administrator: no carry.
-    expect(await standing(true)).toMatchObject({ may: true, old: true, carry: null });
+    expect(await standing(true)).toMatchObject({
+      may: true,
+      old: true,
+      carry: null,
+    });
     await siteAdmin(true);
     const carried = await standing(true, BOOT_1);
     expect(carried).toMatchObject({

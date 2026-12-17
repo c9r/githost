@@ -38,7 +38,7 @@
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
-import * as Claude from "@githost/auth/claude";
+import type * as Claude from "@githost/auth/claude";
 import * as ClaudeClient from "@githost/auth/claude-client";
 import * as CodespacesClaudeClient from "@githost/repo/codespaces-claude-client";
 import * as RunnerClient from "@githost/auth/runner-client";
@@ -155,7 +155,9 @@ async function callOf(request: Request): Promise<Claude.Call | null> {
 }
 
 /** api's claim to an account's keys object, for Claude's two paths there (repo's codespaces-claude aspect). */
-async function keysAccess(call: ProtocolCall): Promise<CodespacesClaudeClient.Access> {
+async function keysAccess(
+  call: ProtocolCall,
+): Promise<CodespacesClaudeClient.Access> {
   return {
     KeysDomain: call.env.KeysDomain,
     token: await serviceClaim(

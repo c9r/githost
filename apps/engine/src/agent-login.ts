@@ -115,7 +115,8 @@ async function answerOf(response: Response): Promise<unknown> {
   return await response.json();
 }
 
-const part = (v: unknown, name: string): unknown => Reflect.get(Object(v), name);
+const part = (v: unknown, name: string): unknown =>
+  Reflect.get(Object(v), name);
 
 /** A container's body: JSON, at most MAX_PAIR. */
 async function bodyOf(request: Request): Promise<unknown> {
@@ -260,7 +261,12 @@ async function login(
   const { githost, of } = egress;
   switch (request.method + " " + url.pathname) {
     case "GET /claude-login": {
-      const answer = await asked(egress, "POST", "/api/runner/claude-login", {});
+      const answer = await asked(
+        egress,
+        "POST",
+        "/api/runner/claude-login",
+        {},
+      );
       const kind = part(answer, "kind");
       if (kind === "held") return json({ until: part(answer, "until") }, 409);
       if (kind !== "given") return notHere();

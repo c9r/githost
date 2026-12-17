@@ -39,7 +39,8 @@ const CODESPACES_CLAUDE_ROUTES: readonly Route[] = [
     path: "/codespaces/claude/login/release",
     accepts: API,
     subrequests: 0,
-    summary: "CodespacesClaude.LoginRelease: the holder lets the lease go. 204.",
+    summary:
+      "CodespacesClaude.LoginRelease: the holder lets the lease go. 204.",
   },
   {
     aspect: "codespaces-claude",

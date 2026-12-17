@@ -10,7 +10,10 @@ import * as CodespacesClaudeOps from "./codespaces-claude-ops.ts";
 
 const json = (body: unknown): Response =>
   new Response(JSON.stringify(body), {
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    },
   });
 
 const contract = (message: string): never => {
