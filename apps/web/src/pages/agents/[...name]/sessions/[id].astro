@@ -88,7 +88,7 @@ const goalFull = s.goal !== null && "repo" in s.goal ? s.goal.repo : null;
 const renderIn = goalFull ?? commonest(read.events.map((e) => e.repo));
 const repo = await goalRepo(services, renderIn);
 const [first, issueTitle] = await Promise.all([
-  rowsOf(services, read.transcript, 1, repo),
+  rowsOf(services, read.transcript, 1, s.harness, repo),
   goalFull !== null && repo !== null && s.goal !== null && "number" in s.goal ? goalTitle(services, repo, s.goal.number) : Promise.resolve(null),
 ]);
 // The top says what it did last where people read, and, asleep, that it's done for now and what
@@ -106,7 +106,7 @@ const tabs = [
   ...PROFILE_TABS.map((t) => ({ label: t.label, href: t.key === "overview" ? agentPath(name) : `${agentPath(name)}?tab=${t.key}`, icon: t.icon, current: false, count: null })),
   { label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: true, count: null },
 ];
-const api = `/-/read/transcript?${new URLSearchParams({ agent: name, session: id, ...(renderIn !== null ? { repo: renderIn } : {}) })}`;
+const api = `/-/read/transcript?${new URLSearchParams({ agent: name, session: id, harness: s.harness, ...(renderIn !== null ? { repo: renderIn } : {}) })}`;
 const ended = !isLive ? endedWords(s, newer?.startedBy ?? null) : null;
 const goalLink = s.goal === null ? null : goalHref(s.goal);
 const note = flash(Astro.url);

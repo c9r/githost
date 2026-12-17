@@ -2,7 +2,11 @@
 // row in place, acts placed after the line they followed, and which acts are this session's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { anchor, ownAct, parse } from "../src/lib/transcript.ts";
+import { claudeCode } from "../src/lib/harness/claude-code.ts";
+import { readerOf } from "../src/lib/harness/harnesses.ts";
+import { anchor, ownAct } from "../src/lib/transcript.ts";
+
+const parse = claudeCode.parse;
 
 const T0 = Date.UTC(2026, 11, 14, 9, 0);
 const iso = (min: number) => new Date(T0 + min * 60_000).toISOString();
@@ -264,4 +268,16 @@ void test("a delivery that wakes an idle session arrives wrapped by Claude Code,
       text: "**#111** is done:\n\n- one",
     },
   ]);
+});
+
+void test("a harness githost has no adapter for says so once, and never shows its log raw", () => {
+  const raw = '{"kind":"other"}\n{"kind":"other"}\n';
+  const first = readerOf("another-harness").parse(raw, 1);
+  assert.deepEqual(
+    first.rows.map((r) => r.kind),
+    ["note"],
+  );
+  assert.equal(first.next, 3);
+  assert.deepEqual(readerOf("another-harness").parse(raw, 3).rows, []);
+  assert.equal(readerOf("claude-code"), claudeCode);
 });

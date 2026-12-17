@@ -11,7 +11,8 @@ import { HttpError } from "@githost/lib/http-error";
 import * as IssuesClient from "@githost/repo/issues-client";
 import { bodies, onRepo } from "../repo/collab";
 import type { Services } from "../services/request";
-import { markdownOf, parse, type Answer, type Row } from "../transcript";
+import { readerOf } from "../harness/harnesses";
+import { markdownOf, type Answer, type Row } from "../transcript";
 import type { TranscriptChunk } from "./sessions";
 
 /** A chunk of a transcript as the page and its tail show it. */
@@ -66,16 +67,17 @@ export async function goalTitle(
 }
 
 /**
- * `chunk`'s rows, its lines numbered from `line`, its words rendered in `repo` (the session goal's;
- * null renders nothing, and the words read as text).
+ * `chunk`'s rows, read by `harness`'s adapter (the session's), its lines numbered from `line`, its
+ * words rendered in `repo` (where its work is; null renders nothing, and the words read as text).
  */
 export async function rowsOf(
   s: Services,
   chunk: TranscriptChunk,
   line: number,
+  harness: string,
   repo: GoalRepo | null,
 ): Promise<TranscriptRows> {
-  const parsed = parse(chunk.text, line);
+  const parsed = readerOf(harness).parse(chunk.text, line);
   const words = markdownOf(parsed.rows);
   if (repo !== null && words.length > 0) {
     try {

@@ -4353,7 +4353,9 @@ void describe("server rendering", () => {
     }
     // The tail: a chunk of the transcript, and the session's state with the agent's acts.
     const chunk = (await (
-      await get("/-/read/transcript?agent=ada/builder-1&session=s2&from=0")
+      await get(
+        "/-/read/transcript?agent=ada/builder-1&session=s2&harness=claude-code&from=0",
+      )
     ).json()) as { final: boolean; end: number };
     assert.deepEqual(chunk, {
       from: 0,
@@ -4367,7 +4369,9 @@ void describe("server rendering", () => {
     // A page cut mid-line comes back to its last newline; the next chunk starts the cut line.
     assert.deepEqual(
       await (
-        await get("/-/read/transcript?agent=ada/builder-1&session=s3&from=0")
+        await get(
+          "/-/read/transcript?agent=ada/builder-1&session=s3&harness=claude-code&from=0",
+        )
       ).json(),
       {
         from: 0,
@@ -4387,8 +4391,11 @@ void describe("server rendering", () => {
     assert.ok(tick.events.length > 0);
     assert.ok(tick.events.every((e) => e.repo === "acceptance/atlas"));
     assert.equal(
-      (await get("/-/read/transcript?agent=ada/builder-1&session=s9&from=0"))
-        .status,
+      (
+        await get(
+          "/-/read/transcript?agent=ada/builder-1&session=s9&harness=claude-code&from=0",
+        )
+      ).status,
       404,
     );
   });

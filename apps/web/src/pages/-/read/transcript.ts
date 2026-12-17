@@ -1,6 +1,7 @@
 // A session's transcript tail, same origin:
-// `GET /-/read/transcript?agent=<owner/name>&session=<id>&from=<n>&line=<n>&repo=<owner/name>`
-// answers the transcript's next chunk from byte `from`, read into the conversation's rows (lines
+// `GET /-/read/transcript?agent=<owner/name>&session=<id>&harness=<harness>&from=<n>&line=<n>&repo=<owner/name>`
+// answers the transcript's next chunk from byte `from`, read by its harness's adapter
+// (lib/harness/harnesses.ts) into the conversation's rows (lines
 // numbered from `line`) with its words rendered in `repo`, the session goal's repository, as
 // `{from, rows, answers, line, next, final, end}` (lib/account/transcript-view.ts TranscriptRows):
 // `next` the `from` for the chunk after it (null: the end so far), `final` once the session closed
@@ -33,6 +34,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
   const from = Number(url.searchParams.get("from") ?? "0");
   const line = Number(url.searchParams.get("line") ?? "1");
   const repo = url.searchParams.get("repo") ?? "";
+  const harness = url.searchParams.get("harness") ?? "";
   if (
     agent === "" ||
     session === "" ||
@@ -49,6 +51,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
         locals.services,
         await transcriptChunk(locals.services, agent, session, from),
         line,
+        harness,
         await goalRepo(locals.services, repo === "" ? null : repo),
       ),
     );
