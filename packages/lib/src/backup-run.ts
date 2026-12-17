@@ -49,6 +49,12 @@ interface BackupReportBody {
    * older than this, read as none.
    */
   readonly gone: readonly string[];
+  /**
+   * Stored pack copies the upload found weren't what their key names (their sha256 differs), by key,
+   * passed over for the pack's next key: each is a copy stored damaged, wanting a look. Absent from a
+   * Container older than this, read as none.
+   */
+  readonly damaged: readonly string[];
   /** Its folder in the bucket (`backups/<stamp>-<sha12>`), or null when nothing was uploaded. */
   readonly uploaded: string | null;
   /** Why the run stopped short of an upload (the disk, a failed verify), or null. */
@@ -209,7 +215,7 @@ function cut(s: string): string {
 /** A report's body as the Container sent it, checked, its errors scrubbed and cut; undefined for anything else. */
 function parseReport(v: unknown): BackupReportBody | undefined {
   if (!isRecord(v)) return undefined;
-  const { sha, accounts, done, failed, gone, uploaded, stopped } = v;
+  const { sha, accounts, done, failed, gone, damaged, uploaded, stopped } = v;
   if (typeof sha !== "string" || !/^[0-9a-f]{12,40}$/.test(sha))
     return undefined;
   if (
@@ -230,6 +236,11 @@ function parseReport(v: unknown): BackupReportBody | undefined {
   }
   if (gone !== undefined && (!Array.isArray(gone) || !gone.every(isName)))
     return undefined;
+  if (
+    damaged !== undefined &&
+    (!Array.isArray(damaged) || !damaged.every(isName))
+  )
+    return undefined;
   if (uploaded !== null && !isName(uploaded)) return undefined;
   if (stopped !== null && typeof stopped !== "string") return undefined;
   return {
@@ -238,6 +249,7 @@ function parseReport(v: unknown): BackupReportBody | undefined {
     done: [...done],
     failed: failures,
     gone: gone === undefined ? [] : [...gone],
+    damaged: damaged === undefined ? [] : [...damaged],
     uploaded,
     stopped: stopped === null ? null : cut(stopped),
   };

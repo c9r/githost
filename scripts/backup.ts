@@ -1824,6 +1824,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       log(
         `uploaded ${b}/${u.entry.dir}: ${u.entry.repositories} repositories, ${u.packsSent} packs sent and ${u.packsHeld} already there, ${u.others} other files, ${(u.bytes / 2 ** 20).toFixed(0)} MiB`,
       );
+      // An operator's own run: the names are theirs to see.
+      for (const k of u.damaged)
+        log(
+          `WARNING: ${k} isn't the pack its key names: passed over for the next key`,
+        );
     } else if (cmd === "download" && a !== undefined && b !== undefined) {
       const d = await downloadCopy(
         a,

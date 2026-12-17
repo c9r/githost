@@ -2,11 +2,15 @@
 // Container's calls to githost.internal become (githost's API under a seal, or the bucket's binding), and
 // what it's started with, or why it isn't.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import type { BackupReportBody } from "@githost/lib/backup-run";
 import { PART_BYTES, backupEgress } from "../src/backup-egress.ts";
 import { memoryBucket } from "./backup-bucket.ts";
 import { backupStart, notDue } from "../src/backup-start.ts";
+
+const sha256 = (b: string | Uint8Array): string =>
+  createHash("sha256").update(b).digest("hex");
 
 const GATEWAY = "https://githost.example";
 
@@ -207,6 +211,7 @@ void describe("backupEgress's bucket", () => {
                     ? Buffer.byteLength(body)
                     : body.length,
                 ),
+                "x-content-sha256": sha256(body),
               },
             }
           : {}),
@@ -222,6 +227,9 @@ void describe("backupEgress's bucket", () => {
     const head = await call(h, "HEAD", "githost.example/index.json");
     // The size in its own header, not content-length, which workerd decides from a null body.
     assert.equal(head.headers.get("x-object-size"), "2");
+    // And the sha256 R2 kept of it, with no read of its bytes.
+    assert.equal(head.headers.get("x-object-sha256"), sha256("{}"));
+    assert.ok(!h.bucket.seen.some((s) => s.startsWith("digest ")));
     const got = await call(h, "GET", "githost.example/index.json");
     assert.equal(await got.text(), "{}");
     assert.equal(
@@ -240,12 +248,39 @@ void describe("backupEgress's bucket", () => {
     assert.ok(h.bucket.objects.has("githost.example/packs/a b.pack"));
   });
 
+  void it("stores nothing that doesn't match the sha256 sent with it: a write without one is 400, one that arrived changed 502", async () => {
+    const h = harness();
+    const key = "githost.example/packs/w/o/r/p.pack";
+    const bare = await backupEgress(
+      new Request(B + key, {
+        method: "PUT",
+        body: "abc",
+        headers: { "content-length": "3" },
+      }),
+      h.to,
+    );
+    assert.equal(bare.status, 400);
+    // A hop that changes it on the way: R2 refuses it, and it's sent again.
+    h.bucket.changeNext(1);
+    const changed = await call(h, "PUT", key, "abc");
+    assert.equal(changed.status, 502);
+    assert.ok(!h.bucket.objects.has(key));
+    assert.equal((await call(h, "PUT", key, "abc")).status, 200);
+    // A part that arrived changed is 502, and sent again under its number, which replaces it.
+    const begun = await call(h, "POST", key + "2?uploads");
+    const { uploadId } = (await begun.json()) as { uploadId: string };
+    const part = `${key}2?uploadId=${uploadId}&partNumber=1`;
+    h.bucket.changeNext(1);
+    assert.equal((await call(h, "PUT", part, "xyz")).status, 502);
+    assert.equal((await call(h, "PUT", part, "xyz")).status, 200);
+  });
+
   void it("streams a body to the bucket as it came, at its stated length", async () => {
     const h = harness();
     const req = new Request(B + "githost.example/backups/1/a", {
       method: "PUT",
       body: "abc",
-      headers: { "content-length": "3" },
+      headers: { "content-length": "3", "x-content-sha256": sha256("abc") },
     });
     const stream = req.body;
     await backupEgress(req, h.to);
@@ -285,6 +320,13 @@ void describe("backupEgress's bucket", () => {
       [...(h.bucket.objects.get(key) ?? [])],
       [1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3],
     );
+    // R2 keeps no sha256 of a write in parts: a HEAD reads it back and hashes it.
+    const head = await call(h, "HEAD", key);
+    assert.equal(
+      head.headers.get("x-object-sha256"),
+      sha256(Buffer.from([1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3])),
+    );
+    assert.ok(h.bucket.seen.includes(`digest ${key}`));
     const big = await backupEgress(
       new Request(`${B}${key}2`, {
         method: "PUT",
