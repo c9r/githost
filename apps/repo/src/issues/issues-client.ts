@@ -170,8 +170,12 @@ async function importIssue(
   access: CollabAccess,
   repoId: number,
   path: string,
+  partial: boolean,
 ): Promise<{ readonly issue: Issues.Val; readonly made: boolean }> {
-  const r = await callRepo(access, repoId, "POST", "/issues/import", { path });
+  const r = await callRepo(access, repoId, "POST", "/issues/import", {
+    path,
+    partial,
+  });
   return { issue: await r.json<Issues.Val>(), made: r.status === 201 };
 }
 

@@ -350,9 +350,15 @@ function parseSaid(v: unknown): CrossRefsPort.Said {
   };
 }
 
-/** POST /issues/import: `{path}`, an issue file's path in the repository. */
-function parseImportPath(body: unknown): string {
-  const path = str(record(body)["path"], "path");
+/** POST /issues/import: `{path, partial?}`, an issue file's path in the repository. */
+function parseImport(body: unknown): {
+  readonly path: string;
+  readonly partial: boolean;
+} {
+  const b = record(body);
+  const path = str(b["path"], "path");
+  if (b["partial"] !== undefined && typeof b["partial"] !== "boolean")
+    contract("partial must be a boolean");
   if (
     path === "" ||
     path.length > MAX_PATH ||
@@ -360,7 +366,7 @@ function parseImportPath(body: unknown): string {
     path.split("/").includes("..")
   )
     contract("path must be an issue file's path in the repository");
-  return path;
+  return { path, partial: b["partial"] === true };
 }
 
 /** PUT /issues/:n/lock (an empty body locks without a reason). */
@@ -539,7 +545,7 @@ function parseSubscribed(body: unknown): boolean {
 }
 
 export {
-  parseImportPath,
+  parseImport,
   parseSubscribed,
   MAX_TEXT,
   MAX_PATH,

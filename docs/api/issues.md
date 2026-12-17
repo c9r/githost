@@ -433,7 +433,7 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
 
 ### Importing an issue file: `POST /api/v3/repos/:owner/:repo/issues/import`
 
-`{path}` makes the issue file at `path`, on the default branch, a numbered issue. It keeps the
+`{path, partial}` makes the issue file at `path`, on the default branch, a numbered issue. It keeps the
 number the file holds. Only a repository admin may do it. The caller names the file and nothing
 else; githost reads the rest from its own record of the file and from the repository's history:
 
@@ -450,7 +450,11 @@ commit names is kept beside the part.
 
 An import announces nothing: no notification, subscription, webhook or feed entry. Importing the
 same file again answers the issue (200) and changes nothing; the first import answers 201. A file
-whose history and comments together pass 100 commits is refused (413), never cut short. Once
+whose history and comments together pass 100 commits is refused (413), never cut short.
+
+Not yet carried: the body's later commits. The body is the text as the file was opened, so for now
+an import must say `partial: true` (422 without), and no real repository should be imported until
+that's done, since an import is final. Once
 imported, the path is never numbered again, so the file can be deleted when every issue is in.
 
 ### Numbers for issue files

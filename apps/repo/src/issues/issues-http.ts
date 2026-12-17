@@ -614,10 +614,16 @@ async function routeIssues(
       });
     }
     case "POST /issues/import": {
-      const path = Parse.parseImportPath(await readBody(request));
+      const { path, partial } = Parse.parseImport(await readBody(request));
       const acting = await writer(access, "members:admin");
       const before = IssuesImportSql.selectPathNumber(sql, path);
-      const issue = await IssuesImport.importIssue(access, acting, path, now);
+      const issue = await IssuesImport.importIssue(
+        access,
+        acting,
+        path,
+        partial,
+        now,
+      );
       return json(issue, before?.kind === "issue" ? 200 : 201);
     }
     case "PUT /issues/:number(\\d+)/lock": {

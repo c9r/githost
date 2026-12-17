@@ -17,6 +17,9 @@
 // - Nothing is announced: no subscription, notification, webhook or feed entry. An assignee is
 //   history, as the file named them, and nobody is asked to act.
 //
+// Until the body's later commits are walked, an import must say `partial: true` (projects-ux: an
+// import is final, so a real repository waits for the full body).
+//
 // Idempotent by number: importing a file already imported answers the issue and writes nothing.
 // Only a repository admin may import. Bounds: can() 1, then for a file not yet imported its history
 // (1 engine read) and its comment folder's (1, when it has comments), its text when it was added
@@ -124,6 +127,14 @@ async function historyOf(
     limit: MAX_IMPORT_COMMITS + 1,
   });
   if (!r.ok) return fail(503, "unavailable", "engine: " + r.message);
+  // A walk the engine stopped short of the file's first commit (its scan's cap) would misread who
+  // opened it: refused, never guessed.
+  if (r.value.next !== null && r.value.commits.length <= MAX_IMPORT_COMMITS)
+    fail(
+      503,
+      "unavailable",
+      "the engine didn't reach the start of " + path + "'s history in one read",
+    );
   return r.value.commits;
 }
 
@@ -197,8 +208,17 @@ async function importIssue(
   access: Repo.ContextAccess,
   acting: Issues.Acting,
   path: string,
+  partial: boolean,
   now: number,
 ): Promise<Issues.Val> {
+  // The body's later commits (the opener's edits, others' notes and rewrites) aren't walked yet, and
+  // an import is final: until they are, only an import that says it knows this is taken.
+  if (!partial)
+    fail(
+      422,
+      "unsupported",
+      "importing doesn't carry an issue's later edits yet; send partial: true to import the text as it was opened",
+    );
   if (!IssuesOps.atLeast(acting, "admin"))
     fail(403, "forbidden", "importing issues needs admin access");
   const { context } = access;

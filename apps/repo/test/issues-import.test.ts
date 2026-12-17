@@ -211,7 +211,13 @@ describe("issues import", () => {
       const access = withEngine(plain, calls);
       const number = seed(access);
       const admin = acting(OWNER, "admin");
-      const issue = await IssuesImport.importIssue(access, admin, PATH, T0);
+      const issue = await IssuesImport.importIssue(
+        access,
+        admin,
+        PATH,
+        true,
+        T0,
+      );
       expect(issue.number).toBe(number);
       expect(issue.title).toBe("Fix it");
       // The text as the commit that added it wrote it: no front matter, no title heading, no later note.
@@ -260,6 +266,7 @@ describe("issues import", () => {
         access,
         admin,
         PATH,
+        true,
         T0 + HOUR,
       );
       expect(again.number).toBe(number);
@@ -276,12 +283,31 @@ describe("issues import", () => {
         access,
         acting(AGENT, "write", OWNER),
         PATH,
+        true,
         T0,
       ).then(
         () => null,
         (x: unknown) => x,
       );
       expect(e).toMatchObject({ status: 403 });
+    });
+  });
+
+  it("refuses an import that doesn't say it carries only the opening text", async () => {
+    await withCollab(async (plain) => {
+      const access = withEngine(plain, []);
+      seed(access);
+      const e = await IssuesImport.importIssue(
+        access,
+        acting(OWNER, "admin"),
+        PATH,
+        false,
+        T0,
+      ).then(
+        () => null,
+        (x: unknown) => x,
+      );
+      expect(e).toMatchObject({ status: 422 });
     });
   });
 
