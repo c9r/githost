@@ -6044,10 +6044,10 @@ describe("the feed and reviews, as a reader sees them", () => {
       env.TenantDomain.getByName("status-assuming-in-words"),
       (_instance: TenantDomain, state: DurableObjectState) => {
         const { sql } = state.storage;
-        const [last, ...before] = [...StatusSql.migrations].reverse();
-        if (last === undefined || last.version !== 6)
-          throw new Error("status's newest migration isn't its 0006");
-        applyAspectMigrations(state.storage, before.reverse());
+        // Every migration before its 0006, then the rest from there.
+        const before = StatusSql.migrations.filter((m) => m.version < 6);
+        if (before.length !== 5) throw new Error("status has no 0001–0005");
+        applyAspectMigrations(state.storage, before);
         const put = (
           text: string,
           assuming: string,
