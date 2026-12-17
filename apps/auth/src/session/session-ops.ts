@@ -2545,9 +2545,7 @@ async function wakeSession(
  * and site-administrator branches), on a full credential; and where it runs on someone's Claude login, only
  * that person (Remote Control's `setBy`, as its link is shown). 404 to anyone else, as if there were no such agent.
  */
-async function requireMachineOpener(
-  access: Account.ContextAccess,
-): Promise<{
+async function requireMachineOpener(access: Account.ContextAccess): Promise<{
   readonly principal: Principal;
   readonly agent: ReturnType<typeof refreshAgent>;
 }> {
@@ -2574,7 +2572,10 @@ async function requireMachineOpener(
   const agent = refreshAgent(context);
   // On someone's Claude login, whose file a shell there can read (githost#111): only the person who turned
   // Remote Control on, whose login it runs on.
-  const loginOf = SessionSql.selectRemoteControlBy(context.sql, agent.accountId);
+  const loginOf = SessionSql.selectRemoteControlBy(
+    context.sql,
+    agent.accountId,
+  );
   if (loginOf !== undefined && loginOf !== principal.id) {
     // Said with their name, as the page says it (1, only on this refusal).
     const login = (
@@ -2588,7 +2589,11 @@ async function requireMachineOpener(
       message:
         login === undefined
           ? "It runs on someone's Claude login, so only they can open its machine"
-          : "Runs on " + login + "'s Claude login, so only " + login + " can open its machine",
+          : "Runs on " +
+            login +
+            "'s Claude login, so only " +
+            login +
+            " can open its machine",
     });
   }
   return { principal, agent };
@@ -2604,7 +2609,11 @@ async function wakeMachine(access: Account.ContextAccess): Promise<void> {
   const { principal, agent } = await requireMachineOpener(access);
   const { context } = access;
   const live = SessionSql.selectLive(context.sql, agent.accountId);
-  if (live === undefined || live.state === "starting" || live.state === "stopping")
+  if (
+    live === undefined ||
+    live.state === "starting" ||
+    live.state === "stopping"
+  )
     throw new HttpError({
       status: 409,
       type: "no-machine",
@@ -2664,7 +2673,10 @@ async function openMachine(
   const { principal, agent } = await requireMachineOpener(access);
   // Running, or asleep with its machine woken for a visit (wakeMachine): the container answers which.
   const live = SessionSql.selectLive(context.sql, agent.accountId);
-  if (live === undefined || (live.state !== "running" && live.state !== "asleep"))
+  if (
+    live === undefined ||
+    (live.state !== "running" && live.state !== "asleep")
+  )
     throw new HttpError({
       status: 409,
       type: "not-running",
@@ -2732,14 +2744,14 @@ function relayShell(door: WebSocket, ended: () => void): Response {
   };
   server.addEventListener("message", (event) => {
     try {
-      door.send(event.data);
+      door.send(event.data as string | ArrayBuffer);
     } catch {
       end(1011, "the machine went away");
     }
   });
   door.addEventListener("message", (event) => {
     try {
-      server.send(event.data);
+      server.send(event.data as string | ArrayBuffer);
     } catch {
       end(1000, "closed");
     }

@@ -37,6 +37,15 @@ function newDoorKey(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * Relays a shell's socket from the door (machine-shell.ts, which only a Worker compiles): the answer to give
+ * the caller, `touch` on each keystroke and `ended` once when either end closes.
+ */
+type ShellPipe = (
+  door: unknown,
+  on: { readonly touch: () => void; readonly ended: () => void },
+) => Response;
+
 /** What a relay uses of the container's port: workers-types' `Fetcher` from `getTcpPort`. */
 interface DoorPort {
   fetch(input: string, init?: RequestInit): Promise<Response>;
@@ -81,8 +90,8 @@ class Visits {
 }
 
 /**
- * Carry one call to the door. A shell is relayed through a pair this object holds, so the visit's end is
- * seen; everything else is passed through as it comes, body streamed both ways.
+ * Carry one call to the door. A shell is relayed by `pipe` through a pair this object holds, so the visit's
+ * end is seen; everything else is passed through as it comes, body streamed both ways.
  */
 async function relay(
   port: DoorPort,
@@ -91,6 +100,7 @@ async function relay(
   request: Request,
   visits: Visits,
   now: () => number,
+  pipe: ShellPipe,
 ): Promise<Response> {
   const url = doorUrl(op, new URL(request.url).searchParams);
   const headers = new Headers({ [DOOR_HEADER]: key });
@@ -98,58 +108,18 @@ async function relay(
   if (op === "shell") {
     headers.set("Upgrade", "websocket");
     const res = await port.fetch(url, { headers });
-    const door = res.webSocket;
-    if (res.status !== 101 || door === null) {
+    const door: unknown = Reflect.get(res, "webSocket");
+    if (res.status !== 101 || door === null || door === undefined) {
       return new Response(await res.text(), {
         status: res.status === 101 ? 502 : res.status,
         headers: { "content-type": "text/plain; charset=utf-8" },
       });
     }
-    door.accept();
-    const pair = new WebSocketPair();
-    const [client, server] = [pair[0], pair[1]];
-    server.accept();
     visits.opened(now());
-    let open = true;
-    const end = (code: number, reason: string): void => {
-      if (!open) return;
-      open = false;
-      visits.closed(now());
-      for (const ws of [door, server])
-        try {
-          ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
-        } catch {
-          // Already closed.
-        }
-    };
-    server.addEventListener("message", (event) => {
-      visits.touch(now());
-      try {
-        door.send(event.data);
-      } catch {
-        end(1011, "the machine went away");
-      }
+    return pipe(door, {
+      touch: () => visits.touch(now()),
+      ended: () => visits.closed(now()),
     });
-    door.addEventListener("message", (event) => {
-      try {
-        server.send(event.data);
-      } catch {
-        end(1000, "closed");
-      }
-    });
-    server.addEventListener("close", (e) => {
-      end(e.code, e.reason);
-    });
-    door.addEventListener("close", (e) => {
-      end(e.code, e.reason);
-    });
-    server.addEventListener("error", () => {
-      end(1011, "error");
-    });
-    door.addEventListener("error", () => {
-      end(1011, "the machine went away");
-    });
-    return new Response(null, { status: 101, webSocket: client });
   }
   for (const name of ["content-type", "content-length", "if-none-match"]) {
     const value = request.headers.get(name);
@@ -187,4 +157,5 @@ export {
   relay,
   type DoorPort,
   type MachineOp,
+  type ShellPipe,
 };

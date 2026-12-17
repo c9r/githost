@@ -103,10 +103,12 @@ void describe("ContainerDomain", () => {
       method = "GET",
       runnerId = "runner-m",
     ): Promise<number> => {
-      const res = await ns.getByName(runnerId).fetch("https://container/" + path, {
-        method,
-        headers: bearer === null ? {} : { authorization: "Bearer " + bearer },
-      });
+      const res = await ns
+        .getByName(runnerId)
+        .fetch("https://container/" + path, {
+          method,
+          headers: bearer === null ? {} : { authorization: "Bearer " + bearer },
+        });
       await res.text();
       return res.status;
     };

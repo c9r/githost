@@ -46,6 +46,7 @@ import { GATEWAY_HOST, agentStart, imageOf } from "./agent-start.ts";
 import { StartOnce } from "./container-start.ts";
 import * as ContainerLife from "./container-life.ts";
 import * as MachineDoor from "./machine-door.ts";
+import { pipeShell } from "./machine-shell.ts";
 
 /** repo's seal on a boot, acting for the agent (routes.ts CONTAINER_ROUTES). */
 const BOOT = { iss: ["repo"], purpose: "container.boot" } as const;
@@ -301,6 +302,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
       request,
       this.visits,
       Date.now,
+      pipeShell,
     );
   }
 

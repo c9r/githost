@@ -116,7 +116,12 @@ async function machine(
   });
   const url = new URL(request.url);
   const headers = new Headers({ authorization: "Bearer " + seal });
-  for (const name of ["upgrade", "content-type", "content-length", "if-none-match"]) {
+  for (const name of [
+    "upgrade",
+    "content-type",
+    "content-length",
+    "if-none-match",
+  ]) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }

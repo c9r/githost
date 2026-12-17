@@ -201,14 +201,23 @@ async function machineCall(
   const stub = access.RunnerQueueDomain.getByName(objectName(ref));
   const url = new URL(request.url);
   const headers = new Headers(formatAuthorization(access.token));
-  for (const name of ["upgrade", "content-type", "content-length", "if-none-match"]) {
+  for (const name of [
+    "upgrade",
+    "content-type",
+    "content-length",
+    "if-none-match",
+  ]) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
   const put = request.method === "PUT";
   return await stub.fetch(
     "https://runner-queue.local/machine/" + seg(op) + url.search,
-    { method: put ? "PUT" : "GET", headers, ...(put ? { body: request.body } : {}) },
+    {
+      method: put ? "PUT" : "GET",
+      headers,
+      ...(put ? { body: request.body } : {}),
+    },
   );
 }
 

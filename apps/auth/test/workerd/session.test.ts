@@ -4949,7 +4949,10 @@ describe("an agent's machine (program#394)", () => {
     await world();
     const id = await started();
     // Not running yet: no machine to open.
-    expect(await open("person")).toMatchObject({ status: 409, type: "not-running" });
+    expect(await open("person")).toMatchObject({
+      status: 409,
+      type: "not-running",
+    });
     await move(moveOf(id, 1, "running"));
     // Nobody else's, and never the agent's own.
     expect((await open("stranger")).status).toBe(404);
@@ -4961,13 +4964,15 @@ describe("an agent's machine (program#394)", () => {
         .map((r) => r.entry)
         .filter((e) => e.what === "machine"),
     );
-    expect(acts.map((e) => [e.who?.id, e.after?.["op"], e.after?.["session"]])).toEqual([
-      [ACCOUNTS.person, "open", id],
-    ]);
+    expect(
+      acts.map((e) => [e.who?.id, e.after?.["op"], e.after?.["session"]]),
+    ).toEqual([[ACCOUNTS.person, "open", id]]);
     // A file read to show it isn't recorded; nor is a path, ever.
     await open("person", "/machine/file?path=notes%2Fsecret.md");
     const after = await inAccount(AGENT, (c) =>
-      AuditSql.selectAfter(c.sql, 0, 50).filter((r) => r.entry.what === "machine"),
+      AuditSql.selectAfter(c.sql, 0, 50).filter(
+        (r) => r.entry.what === "machine",
+      ),
     );
     expect(after).toHaveLength(1);
     expect(JSON.stringify(after)).not.toContain("secret");

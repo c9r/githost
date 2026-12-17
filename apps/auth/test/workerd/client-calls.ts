@@ -642,14 +642,18 @@ const CALLS = {
   // A machine call passes its Request on as it came, and its answer back as it is (a WebSocket's too).
   "GET /machine/:op": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.machine(
-      account(f, sent) as unknown as Parameters<typeof SessionClient.machine>[0],
+      account(f, sent) as unknown as Parameters<
+        typeof SessionClient.machine
+      >[0],
       refOf(f),
       arg(f, 0),
       new Request("https://web" + f.path),
     ),
   "PUT /machine/file": (f: AnyFixture, sent: Sent[]) =>
     SessionClient.machine(
-      account(f, sent) as unknown as Parameters<typeof SessionClient.machine>[0],
+      account(f, sent) as unknown as Parameters<
+        typeof SessionClient.machine
+      >[0],
       refOf(f),
       "file",
       new Request("https://web" + f.path, { method: "PUT", body: "x" }),

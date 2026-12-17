@@ -34,7 +34,9 @@ const OPS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** The Account namespace as the binding really is: a fetch that streams a body and passes a WebSocket on. */
-type WholeNamespace = Parameters<typeof SessionClient.machine>[0]["AccountDomain"];
+type WholeNamespace = Parameters<
+  typeof SessionClient.machine
+>[0]["AccountDomain"];
 
 /**
  * env.AccountDomain as what it is at run time, a Durable Object namespace. web's Env names it only as far

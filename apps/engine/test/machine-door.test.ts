@@ -18,12 +18,22 @@ void describe("machine door", () => {
   void it("passes on only the door's own ops and query names", () => {
     assert.ok(isMachineOp("ls") && isMachineOp("shell") && isMachineOp("file"));
     assert.ok(!isMachineOp("rm") && !isMachineOp("../ls"));
-    assert.ok(allowed("file", "PUT") && !allowed("ls", "PUT") && !allowed("file", "DELETE"));
+    assert.ok(
+      allowed("file", "PUT") &&
+        !allowed("ls", "PUT") &&
+        !allowed("file", "DELETE"),
+    );
     assert.equal(
-      doorUrl("file", new URLSearchParams("path=a/b.md&offset=-10&agent=o/n&evil=1")),
+      doorUrl(
+        "file",
+        new URLSearchParams("path=a/b.md&offset=-10&agent=o/n&evil=1"),
+      ),
       "http://door/file?path=a%2Fb.md&offset=-10",
     );
-    assert.equal(doorUrl("lately", new URLSearchParams("")), "http://door/lately");
+    assert.equal(
+      doorUrl("lately", new URLSearchParams("")),
+      "http://door/lately",
+    );
   });
 
   void it("makes a fresh 256-bit key each time", () => {
@@ -52,6 +62,7 @@ void describe("machine door", () => {
       }),
       visits,
       () => 1_000,
+      () => new Response(null, { status: 500 }),
     );
     assert.equal(await res.text(), "bytes");
     assert.equal(res.headers.get("x-size"), "5");

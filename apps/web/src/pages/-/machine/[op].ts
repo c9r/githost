@@ -76,7 +76,10 @@ export const POST: APIRoute = async ({ params, url, request, locals }) => {
     return refuse(400, "agent is <owner>/<name>");
   try {
     await wakeMachine(locals.services, agent);
-    return new Response(null, { status: 202, headers: { "cache-control": "no-store" } });
+    return new Response(null, {
+      status: 202,
+      headers: { "cache-control": "no-store" },
+    });
   } catch (e) {
     if (e instanceof HttpError && e.status < 500)
       return refuse(e.status, e.message);

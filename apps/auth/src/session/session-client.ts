@@ -489,16 +489,24 @@ async function machine(
 ): Promise<Response> {
   const url = new URL(request.url);
   const headers = new Headers({ authorization: "Bearer " + access.token });
-  for (const name of ["upgrade", "content-type", "content-length", "if-none-match"]) {
+  for (const name of [
+    "upgrade",
+    "content-type",
+    "content-length",
+    "if-none-match",
+  ]) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
   const put = request.method === "PUT";
-  return await access.AccountDomain.getByName(accountObjectName(ref)).fetch("https://account.local/machine/" + segment(op) + url.search, {
-    method: put ? "PUT" : "GET",
-    headers,
-    ...(put ? { body: request.body } : {}),
-  });
+  return await access.AccountDomain.getByName(accountObjectName(ref)).fetch(
+    "https://account.local/machine/" + segment(op) + url.search,
+    {
+      method: put ? "PUT" : "GET",
+      headers,
+      ...(put ? { body: request.body } : {}),
+    },
+  );
 }
 
 /** `POST /machine/wake`: the agent's machine up for a visit, the agent left asleep. One subrequest. */
