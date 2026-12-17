@@ -119,6 +119,12 @@ pub(crate) const BUILD_BASE: u64 = 100 * MIB;
 pub(crate) const BUILD_PER_OBJECT: u64 = 2048;
 /// A fetch with haves counts what the client lacks, mostly a few commits' objects: a fixed weight.
 pub(crate) const FETCH_WEIGHT: u64 = 64 * MIB;
+/// A fetch with haves's pack, as its flight is planned before the count: what it lacks, mostly a
+/// few commits'. Never the repository's whole pack bytes, which made room on the disk for all of it
+/// (evicting others' caches for a fetch of a few MB) and, before /8, refused every fetch of a
+/// repository past 2.5 GiB (githost.ai, 2026-12-17 05:05). Planned from it, its parts are 8 MiB,
+/// doubling past the 32nd: a fetch that turns out large still fits its 40 parts.
+pub(crate) const FETCH_BYTES: u64 = 64 * MIB;
 /// What indexing a pack holds: about this plus [`INDEX_PER_OBJECT`] for each of its objects
 /// (a push's measured 100 MiB + 200 B an object, apps/gateway/src/engine-size.ts, whose 100 MiB
 /// is mostly the process's own).
@@ -2342,6 +2348,9 @@ mod tests {
     /// (the size bar: llvm-project at 3.9 GiB, past the 2.5 GiB that 64 MiB parts held).
     #[test]
     fn parts_are_bounded_in_count_not_size() {
+        // A fetch with haves, planned from FETCH_BYTES: 8 MiB parts, past 2 GiB before its 40th.
+        assert_eq!(part_size(FETCH_BYTES), 8 * MIB);
+        assert!((0..PARTS_MAX - 1).map(|n| part_len(part_size(FETCH_BYTES), n)).sum::<u64>() > 2 << 30);
         let holds = |size: u64| -> u64 { (0..PARTS_PLANNED).map(|n| part_len(size, n)).sum() };
         assert_eq!(part_size(0), 8 * MIB);
         for estimate in [1300 << 20, 3900 << 20, 10u64 << 30, 100u64 << 30] {

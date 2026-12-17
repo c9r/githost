@@ -4311,7 +4311,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
         r2: follow,
         key: whole.then(|| flight::key(repo, &view_packs(&pack_dir), &spec.wants, &spec.tags)),
         weight: if spec.common.is_empty() { flight::build_weight(flight::objects_in(&pack_dir)) } else { flight::FETCH_WEIGHT },
-        bytes: flight::pack_bytes(&pack_dir),
+        bytes: if spec.common.is_empty() { flight::pack_bytes(&pack_dir) } else { flight::FETCH_BYTES },
         cap: cfg.wait,
         fetch: !spec.common.is_empty(),
     };
