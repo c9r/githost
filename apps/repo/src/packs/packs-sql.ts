@@ -1254,7 +1254,8 @@ function selectRootsPage(
  * does. Its cut stays true when only unreachable objects left: what's kept links only to what's
  * kept or to the bottom's history; duplicates left to older packs (`deduplicated`) can break that,
  * so then it has none. `merged` gains the old pack: the copy holds only its objects, so a push
- * checked against the old pack doesn't count as overlapping it (insertPack).
+ * checked against the old pack doesn't count as overlapping it (insertPack). A hidden pack's output
+ * is visible, so the visible packs after it are marked as having duplicates.
  */
 function replaceInPlace(
   sql: SqlStorage,
@@ -1268,6 +1269,15 @@ function replaceInPlace(
   /** Whether some of it went into a hidden pack: a head among it may have, so the cut goes. */
   split = false,
 ): void {
+  // A hidden pack comes out visible, in its place. Every visible pack listed after it counted its
+  // duplicates without it (insertPack and the scan's held_older skip hidden packs), so a 0 there
+  // no longer says it shares nothing with an older pack: a stream beside this one could send an
+  // object twice, and a merge of this one would drop what the newer holds yet keep a cut (plan.ts
+  // mergedCut). Each is marked as having some until the next scan counts it exactly.
+  sql.exec(
+    "UPDATE packs SET duplicates = 1 WHERE duplicates = 0 AND hidden = 0 AND seq > (SELECT seq FROM packs WHERE key = ? AND hidden = 1)",
+    old,
+  );
   sql.exec(
     `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, stray = NULL, hidden = 0, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 || split ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
     out.key,
