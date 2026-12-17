@@ -46,7 +46,7 @@ const errorsId = "pj-filter-errors";
       </span>
       <Button type="submit" size="md">Filter</Button>
     </form>
-    <p class="pj-shown small muted">{plural(shown, "item")}</p>
+    <p class="pj-shown small">{plural(shown, "item")}</p>
     {href.unsaved && (
       <p class="pj-unsaved small">
         <span class="pj-unsaved-dot" aria-hidden="true"></span>Unsaved changes
@@ -70,8 +70,8 @@ const errorsId = "pj-filter-errors";
   .pj-shown, .pj-unsaved { margin: 0; white-space: nowrap; }
   .pj-unsaved { display: inline-flex; align-items: center; gap: var(--space-2); }
   .pj-unsaved-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-accent); }
-  .pj-errors { display: grid; gap: var(--space-1); margin: calc(-1 * var(--space-1)) 0 0; padding: 0; list-style: none; color: var(--fg-attention); }
+  /* The icon in attention marks it; the sentence reads in ink. */
+  .pj-errors { display: grid; gap: var(--space-1); margin: calc(-1 * var(--space-1)) 0 0; padding: 0; list-style: none; color: var(--fg-default); }
   .pj-errors li { display: flex; align-items: baseline; gap: var(--space-2); }
-  .pj-errors :global(.octicon) { flex: none; position: relative; top: 2px; }
-  .pj-errors code { color: var(--fg-default); }
+  .pj-errors :global(.octicon) { flex: none; position: relative; top: 2px; color: var(--fg-attention); }
 </style>

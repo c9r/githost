@@ -255,31 +255,8 @@ function collab(ctx: ToolContext, token: string): CollabAccess {
 }
 
 export type { Resolved };
-/** Guesses someone answered: here, what a status says of them (status.ts and said.ts). */
-interface Answered {
-  readonly answered: readonly {
-    readonly n: number;
-    readonly at: number;
-  }[];
-}
 
-/**
- * The guesses someone answered, as the agent put them, and when: the answer is on the issue. An
- * agent that says one again hasn't read it yet.
- */
-const answeredOf = (s: Answered & { readonly assuming: readonly string[] }) =>
-  s.answered.length === 0
-    ? {}
-    : {
-        answered: s.answered.map((a) => ({
-          assuming: s.assuming[a.n - 1],
-          at: iso(a.at),
-        })),
-      };
-
-export type { Answered };
 export {
-  answeredOf,
   UNREAD,
   COLLAB_PURPOSE,
   EDIT,

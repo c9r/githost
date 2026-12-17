@@ -146,6 +146,7 @@ type ReviewCommentRow = {
   readonly deletedAt: number | null;
   readonly version: number;
   readonly reach: string | null;
+  readonly threadResolved: number | null;
 };
 
 const COMMENT_COLUMNS =
@@ -157,7 +158,9 @@ const COMMENT_COLUMNS =
   ") AS headNow, " +
   "original_commit_oid AS originalCommitOid, original_line AS originalLine, " +
   "original_start_line AS originalStartLine, diff_hunk AS diffHunk, in_reply_to AS inReplyTo, " +
-  "created_at AS createdAt, updated_at AS updatedAt, deleted_at AS deletedAt, version, reach";
+  "created_at AS createdAt, updated_at AS updatedAt, deleted_at AS deletedAt, version, reach, " +
+  "(SELECT t.resolved_at IS NOT NULL FROM review_threads t " +
+  "WHERE t.root_id = COALESCE(review_comments.root_id, review_comments.comment_id)) AS threadResolved";
 
 type PendingReviewRow = {
   readonly reviewId: number;
@@ -313,6 +316,7 @@ function fromCommentRow(
     originalStartLine: row.originalStartLine,
     diffHunk: row.diffHunk,
     inReplyTo: row.inReplyTo,
+    threadResolved: row.threadResolved === 1,
     reactions: IssuesSql.selectReactionCounts(
       sql,
       "review-comment",
@@ -2154,6 +2158,8 @@ function selectDrafts(
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
       version: String(r.updatedAt),
+      // A draft is in no thread anyone resolved.
+      threadResolved: false,
     }));
 }
 

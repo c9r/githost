@@ -42,8 +42,8 @@ interface WatchDeleteEvent {
 
 /** One event of the stream, at its place. */
 /**
- * One decision asked of this principal, or no longer (open false), from the repository's record
- * (record-feed.ts): applied by its `v` per (repository, path), as `POST /feed` applies it.
+ * One decision held by this principal, or no longer (open false), from the repository's decisions
+ * feed (decisions-feed.ts): applied by its `v` per (repository, path), as `POST /feed` applies it.
  */
 interface DecisionEvent {
   readonly seq: number;
