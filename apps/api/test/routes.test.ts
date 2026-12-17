@@ -1899,6 +1899,18 @@ const PROJECTS: readonly (readonly [string, string, string, unknown])[] = [
     "/api/v3/user/1/projectsV2/1/drafts",
     { title: "T" },
   ],
+  [
+    "POST",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views",
+    "/api/v3/orgs/acceptance/projectsV2/1/views",
+    { name: "Board", layout: "board" },
+  ],
+  [
+    "POST",
+    "/api/v3/users/:user_id/projectsV2/:project_number/views",
+    "/api/v3/users/1/projectsV2/1/views",
+    { name: "Board", layout: "board" },
+  ],
 ];
 
 const projectsRoute = (path: string): boolean => path.includes("/projectsV2");
@@ -3889,7 +3901,8 @@ describe("each route's subrequest bound", () => {
             ? B.list
             : r.method === "POST" && r.path.endsWith("/items")
               ? B.addItem
-              : r.path.startsWith("/api/v3/user/")
+              : r.path.startsWith("/api/v3/user/") ||
+                  r.path.includes("/users/:user_id/")
                 ? B.userDraft
                 : B.one),
       );
