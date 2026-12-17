@@ -18,6 +18,7 @@ import type * as Ctx from "../src/inbox/inbox-context.ts";
 import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
 import * as ChainSql from "../src/inbox/chain/chain-sql.ts";
+import * as ThreadsSql from "../src/inbox/threads/threads-sql.ts";
 import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -1596,6 +1597,33 @@ describe("threads: settling, counts and reads", () => {
       as("stranger"),
     );
     expect(await unread(name, "stranger")).toBe(1);
+    // Every signed-in page's header asks for this count: it reads the unread open threads alone
+    // (threads_unread), never every open thread the Inbox has kept.
+    const plan = await runInDurableObject(
+      stubOf(name),
+      (_: InboxDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ detail: string }>(
+            "EXPLAIN QUERY PLAN SELECT COUNT(*) AS n FROM threads INDEXED BY threads_unread WHERE unread = 1 AND done = 0 AND 1",
+          )
+          .toArray()
+          .map((r) => r.detail)
+          .join(" "),
+    );
+    expect(plan).toMatch(/threads_unread/);
+    // Counted to at most UNREAD_MOST, whatever the Inbox holds: the header needs "99+", no more.
+    await runInDurableObject(
+      stubOf(name),
+      (_: InboxDomain, state: DurableObjectState) => {
+        for (let i = 0; i < ThreadsSql.UNREAD_MOST + 20; i++)
+          state.storage.sql.exec(
+            "INSERT INTO threads (key, subject, reason, updated_at) VALUES (?, '{}', 'mention', ?)",
+            "0|Issue|many-" + String(i),
+            i,
+          );
+      },
+    );
+    expect(await unread(name, "stranger")).toBe(ThreadsSql.UNREAD_MOST);
     const all = await threadsOf(name, "stranger", "?all=true");
     expect(all.threads.map((t) => t.threadId)).not.toContain(second.threadId);
     expect(
@@ -2152,6 +2180,64 @@ describe("threads: settling, counts and reads", () => {
       repo: null,
       reason: "account",
     });
+  });
+
+  it("folds account notices that share a cause into one line, counting the agents (program#393 journey 6)", async () => {
+    const name = await fresh("stranger");
+    const ended = (n: number, agent: number) =>
+      ok(name, "POST", "/deliver", auth("deliver"), {
+        ...delivery(0, { event: "ended:" + String(agent) + ":" + String(n) }),
+        repo: null,
+        subject: {
+          type: "AccountNotice",
+          id: "runner:r1:1000",
+          title: "agent-" + String(agent) + " stopped without being asked",
+          url: "/agents/stranger/agent-" + String(agent),
+          many: {
+            title: "{n} of your agents stopped at once, without being asked",
+            url: "/agents",
+          },
+        },
+        reason: "account",
+        actor: { accountId: agent, kind: "Bot", ownerId: null },
+      });
+    await ended(1, 2 ** 40 + 1);
+    expect((await threadsOf(name, "stranger")).threads).toMatchObject([
+      {
+        subject: {
+          title: "agent-1099511627777 stopped without being asked",
+          url: "/agents/stranger/agent-1099511627777",
+        },
+      },
+    ]);
+    await ended(2, 2 ** 40 + 2);
+    await ended(3, 2 ** 40 + 3);
+    // The same agent again counts once.
+    await ended(4, 2 ** 40 + 3);
+    const { threads } = await threadsOf(name, "stranger");
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({
+      unread: true,
+      subject: {
+        title: "3 of your agents stopped at once, without being asked",
+        url: "/agents",
+      },
+    });
+    // Another cause is a line of its own.
+    await ok(name, "POST", "/deliver", auth("deliver"), {
+      ...delivery(0, { event: "ended:9:9" }),
+      repo: null,
+      subject: {
+        type: "AccountNotice",
+        id: "runner:r2:2000",
+        title: "agent-9 stopped without being asked",
+        url: "/agents/stranger/agent-9",
+        many: { title: "{n} of your agents stopped at once", url: "/agents" },
+      },
+      reason: "account",
+      actor: { accountId: 2 ** 40 + 9, kind: "Bot", ownerId: null },
+    });
+    expect((await threadsOf(name, "stranger")).threads).toHaveLength(2);
   });
 
   it("refuses a delivery sealed for another account, and takes one sealed for its own (repo's key asks)", async () => {
@@ -3914,6 +4000,22 @@ describe("who's asking", () => {
     expect(wakes().at(-1)?.[0]).toEqual([A.stranger]);
   });
 
+  it("wakes for what's ready for the agent, never for what it's only in, until that's ready too", async () => {
+    const name = await gone();
+    // A comment on an issue it's in: it waits for the agent's next turn.
+    await deliver(
+      name,
+      delivery(1, { event: "c1", actor: member, reason: "comment" }),
+    );
+    await settle(name);
+    await settle(name, 5 * 60_000);
+    expect(wakes()).toEqual([]);
+    // A mention on another: that wakes it.
+    await deliver(name, delivery(2, { event: "m2", actor: member }));
+    await settle(name);
+    expect(wakes()).toEqual([[[A.member], []]]);
+  });
+
   it("wakes no one for what was only sent, until something else waits with it", async () => {
     const name = await gone();
     await deliver(
@@ -3931,8 +4033,8 @@ describe("who's asking", () => {
   });
 
   it("doesn't wake an agent for a register.ts's notice, though the agent's own person set the hook off", async () => {
-    // Sent with no actor and to wait (pushhooks-effects.ts). Either keeps an agent asleep: with its
-    // own person as the actor and no `reach`, it woke on their say-so, with another's words.
+    // Sent with no actor and to wait (pushhooks-effects.ts), and a hook's reason is never ready for
+    // the agent, so it stays asleep either way.
     const said = (
       event: string,
       sent: Partial<Inbox.Delivery>,
@@ -3977,10 +4079,13 @@ describe("who's asking", () => {
         ],
       },
     });
+    // Sent with its own person as the actor and no `reach`, it still waits: a hook's notice is
+    // something the agent is in, never ready for it (githost#96).
     const without = await gone();
     await deliver(without, said("h2", { actor: person }));
     await settle(without);
-    expect(wakes()).toEqual([[[A.person], []]]);
+    await settle(without, 5 * 60_000);
+    expect(wakes()).toEqual([]);
   });
 
   it("forgets how a change asked to be heard once it has been", async () => {

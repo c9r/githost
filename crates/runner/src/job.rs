@@ -153,17 +153,15 @@ impl Drop for Reports {
     }
 }
 
-struct GwSink {
-    gw: Arc<Gateway>,
-    job_id: u64,
-}
-
-impl log::Sink for GwSink {
-    fn part(&mut self, seq: u32, bytes: &[u8]) {
-        if let Err(e) = self.gw.log_part(seq, bytes) {
-            eprintln!("runner: job {}: {e}", self.job_id);
-        }
-    }
+/// The job's live log parts, posted to githost off the step's output loop (log::Poster).
+fn gw_sink(gw: &Arc<Gateway>, job_id: u64) -> log::Poster {
+    let gw = gw.clone();
+    log::Poster::new(Arc::new(move |seq, bytes| {
+        gw.log_part(seq, bytes).map_err(|e| {
+            eprintln!("runner: job {job_id}: {e}");
+            e.to_string()
+        })
+    }))
 }
 
 enum Proc {
@@ -177,7 +175,7 @@ struct Runner<'a> {
     plan: &'a Plan,
     job: &'a Job,
     job_id: u64,
-    log: JobLog<GwSink>,
+    log: JobLog<log::Poster>,
     steps: Vec<StepStatus>,
     started_at: String,
     reports: Reports,
@@ -292,7 +290,7 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
     if let Some(t) = &env.token {
         masker.add(t);
     }
-    let sink = GwSink { gw: env.gw.clone(), job_id };
+    let sink = gw_sink(&env.gw, job_id);
     // In a container of its own a job's paths are the same each time, as on GitHub's machines: what it
     // caches may hold them (a Python environment, a build's records).
     let own = matches!(env.cfg.sandbox.kind, exec::Kind::Own);
@@ -776,7 +774,7 @@ impl Runner<'_> {
         self.caches = None;
         self.stop_containers();
         self.line(&format!("Job finished: {conclusion}"));
-        let sink = GwSink { gw: self.env.gw.clone(), job_id: self.job_id };
+        let sink = gw_sink(&self.env.gw, self.job_id);
         let log = std::mem::replace(&mut self.log, JobLog::new(sink, Masker::new()));
         let whole = log.finish();
         if let Err(e) = self.env.gw.log_whole(&whole) {

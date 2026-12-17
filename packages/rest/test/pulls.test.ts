@@ -60,9 +60,16 @@ void describe("createPull", () => {
       });
       return [p.base.repo.private, p.head.repo?.private];
     };
-    // hubber/web is public; hubber/secret is one Mona can't read, so it reads private.
     assert.deepEqual(await seen("hubber/web"), [false, false]);
-    assert.deepEqual(await seen("hubber/secret"), [false, true]);
+    // hubber/secret is one Mona can't read, so she can't open from it: 422, as for none at all
+    // (docs/api/pulls.md), never the read's 404.
+    await assert.rejects(
+      seen("hubber/secret"),
+      (e: unknown) =>
+        e instanceof HttpError &&
+        e.status === 422 &&
+        e.message === "head: no repository hubber/secret",
+    );
   });
 
   void it("refuses a fork head with no such repository or branch, opening nothing (422)", async () => {

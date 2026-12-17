@@ -1714,8 +1714,10 @@ describe("when an agent's run ends", () => {
 });
 
 describe("a renewal that fails while its agent is stopped or ended", () => {
-  it("has the session it was renewing stopped, not put back to work", async () => {
-    for (const way of ["stopped", "revoked", "retired"] as const) {
+  // One test per way: each builds its own world, and three in one ran past the timeout under load.
+  it.each(["stopped", "revoked", "retired"] as const)(
+    "has the session it was renewing stopped, not put back to work: %s",
+    async (way) => {
       await world();
       const id = await started();
       await move(moveOf(id, 1, "running"));
@@ -1772,8 +1774,8 @@ describe("a renewal that fails while its agent is stopped or ended", () => {
           by: "mona",
         },
       });
-    }
-  });
+    },
+  );
 });
 
 describe("a stopped agent", () => {
@@ -2756,6 +2758,80 @@ describe("moves", () => {
   });
 });
 
+describe("a turn the model proxy refused for a spent budget (githost#126)", () => {
+  const refusedWhy =
+    "failed: its last turn failed: API Error: 400 This agent's budget is spent, so the call wasn't made: whoever is above it can raise it";
+
+  it("reads as waiting on funds, and funding it resumes it where it stopped", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    // The proxy refused with a little headroom left, so the budget never read as spent.
+    await move(moveOf(id, 2, "asleep", { why: refusedWhy }));
+    expect(await newest()).toMatchObject({
+      state: "asleep",
+      wakeRefused: refusedWhy,
+    });
+    const told = async (): Promise<unknown[]> =>
+      (await sentTo(env.InboxDomain, "i" + String(AGENT))).filter((s) =>
+        JSON.stringify(s.body).includes("Budget: funded"),
+      );
+    const before = (await told()).length;
+    const funded = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/budget/fund",
+      { amount: 1_000_000 },
+    );
+    expect(funded.body).toMatchObject({ resumed: true });
+    // Its tell is what wakes it, from the agent's queue.
+    await runDurableObjectAlarm(stubOf("agent"));
+    expect((await told()).length).toBeGreaterThan(before);
+  });
+
+  it("put to sleep plainly with less left than a call may have (githostd's hold), funding resumes it", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    // A cent left: under what the proxy lets a call have, and not yet read as spent.
+    await inAccount(AGENT, (context) => {
+      const now = Date.now();
+    });
+    await move(moveOf(id, 2, "asleep"));
+    const funded = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/budget/fund",
+      { amount: 1_000_000 },
+    );
+    expect(funded.body).toMatchObject({ resumed: true });
+    // Funded again with plenty left, it's not waiting on budget: nothing to resume.
+    const more = await call(
+      AGENT,
+      await seal("person"),
+      "POST",
+      "/budget/fund",
+      { amount: 1_000_000 },
+    );
+    expect(more.body).toMatchObject({ resumed: false });
+  });
+
+  it("started again once funded, wakes the same session rather than answering busy", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await move(moveOf(id, 2, "asleep", { why: refusedWhy }));
+    const queued = (await jobs()).length;
+    const again = await start({ message: "Carry on." });
+    expect(again.status, JSON.stringify(again.body)).toBe(202);
+    expect(again.body).toMatchObject({ id, again: false, wokenBy: 101 });
+    const woken = (await jobs()).slice(queued);
+    expect(woken).toMatchObject([{ spec: { kind: "wake", session: id } }]);
+  });
+});
+
 describe("a wake its runner refused", () => {
   it("isn't the session going to sleep: the Inbox isn't told, so its wakes keep their backoff", async () => {
     await world();
@@ -3531,6 +3607,183 @@ describe("the wake check", () => {
       spendAll(c);
     });
     expect(await wakeCheck({})).toEqual({ wake: false, why: "budget" });
+  });
+});
+
+describe("a person's web sign-in link, made with their full personal token", () => {
+  const PERSON = ACCOUNTS.person;
+  /** `as`'s raw token of this kind, verified: auth's own seal for it. */
+  async function sealOf(
+    kind: "personal" | "fine-grained" | "session",
+  ): Promise<string> {
+    const raw = await rawToken("person", kind, "person");
+    const verified = await call(PERSON, raw, "POST", "/verify", {
+      aud: ["auth"],
+      rid: "t",
+      meter: null,
+    });
+    expect(verified.status).toBe(200);
+    return text(verified.body, "seal");
+  }
+  const codeFor = (bearer: string, body: unknown = {}) =>
+    call(PERSON, bearer, "POST", "/browser/code", body);
+  const signIn = async (code: string) =>
+    call(
+      PERSON,
+      await serviceSeal("auth", "sign-in", { for: PERSON }),
+      "POST",
+      "/browser/sessions",
+      { code },
+    );
+  const linkRows = () =>
+    inAccount(PERSON, (c) =>
+      c.sql
+        .exec<{ after: string }>(
+          "SELECT json_extract(entry, '$.after') AS after FROM audit_log " +
+            "WHERE json_extract(entry, '$.what') = 'sign-in' ORDER BY seq",
+        )
+        .toArray()
+        .map((r): unknown => JSON.parse(r.after)),
+    );
+
+  it("signs a browser in once as the person, ending with the token, audited without its code", async () => {
+    await world();
+    const asked = await codeFor(await sealOf("personal"), { next: "/mona" });
+    expect(asked.status).toBe(201);
+    const code = text(asked.body, "code");
+    expect(code).toMatch(/^ghb_/);
+    expect(num(asked.body, "expiresAt")).toBeLessThanOrEqual(
+      Date.now() + 60_000,
+    );
+    const opened = await signIn(code);
+    expect(opened.status).toBe(201);
+    expect(opened.body).toMatchObject({ next: "/mona" });
+    const session = text(opened.body, "token");
+    expect(session).not.toMatch(/^ghw_/);
+    // Used once, even when asked again at once.
+    expect((await signIn(code)).status).toBe(401);
+    // A web session the token opened: a person's page, ending no later than the token.
+    const verified = await call(PERSON, session, "POST", "/verify", {
+      aud: ["auth"],
+      rid: "t",
+      meter: null,
+      page: true,
+    });
+    expect(verified.status).toBe(200);
+    expect(verified.body).toMatchObject({
+      kind: "s",
+      viewer: { signedIn: false },
+    });
+    // The link's making and its use, by the token's id; never the code.
+    const rows = await linkRows();
+    expect(rows).toMatchObject([
+      { token: "t-personal", link: "made" },
+      { token: "t-personal", link: "used", session: anyString },
+    ]);
+    const all = await inAccount(PERSON, (c) =>
+      JSON.stringify(c.sql.exec("SELECT entry FROM audit_log").toArray()),
+    );
+    expect(all).not.toContain(code);
+    expect(all).not.toContain(session);
+    // No full token comes from it: a session a token opened makes none.
+    const made = await call(
+      PERSON,
+      text(verified.body, "seal"),
+      "POST",
+      "/tokens",
+      {
+        name: "from a link",
+        full: true,
+        permissions: {},
+        repositories: "all",
+        refs: null,
+        paths: null,
+        agentsOrg: null,
+        expires: { kind: "default" },
+      },
+    );
+    expect(made.status).not.toBe(201);
+    // Nor another link: a link's session can't chain into the next.
+    const chained = await codeFor(text(verified.body, "seal"));
+    expect([401, 403]).toContain(chained.status);
+    expect(await linkRows()).toHaveLength(2);
+  });
+
+  it("is made with the person's own full token alone", async () => {
+    await world();
+    const refused: readonly [string, string][] = [
+      ["fine-grained", await sealOf("fine-grained")],
+      ["signed-in session", await principalSeal("person", "session")],
+      ["connector", await principalSeal("person", "full", true)],
+      ["agent", await principalSeal("agent", "full")],
+      [
+        "a service acting for them",
+        await serviceSeal("api", "session", { for: PERSON }),
+      ],
+    ];
+    for (const [what, bearer] of refused) {
+      const r = await codeFor(bearer);
+      expect([401, 403], what).toContain(r.status);
+    }
+    expect(await linkRows()).toEqual([]);
+  });
+
+  it("refuses a code whose token ended, or that expired; next stays on this site", async () => {
+    await world();
+    const bearer = await sealOf("personal");
+    const late = text((await codeFor(bearer)).body, "code");
+    await inAccount(PERSON, (c) => {
+      c.sql.exec("UPDATE BrowserCode SET expiresAt = ?", Date.now() - 1);
+    });
+    expect((await signIn(late)).status).toBe(401);
+    for (const next of [
+      "//evil.example/",
+      "/\\evil",
+      "https://evil.example/",
+      "javascript:alert(1)",
+      "%2F%2Fevil",
+      "/ok\n",
+      "x",
+    ]) {
+      const r = await codeFor(bearer, { next });
+      expect(r.status, next).toBe(422);
+    }
+    // Absent, it's the home page.
+    const home = await signIn(text((await codeFor(bearer)).body, "code"));
+    expect(home.body).toMatchObject({ next: "/" });
+    // An encoded slash is a path on this site, as a browser reads it.
+    const encoded = await signIn(
+      text((await codeFor(bearer, { next: "/%2F%2Fevil" })).body, "code"),
+    );
+    expect(encoded.body).toMatchObject({ next: "/%2F%2Fevil" });
+    // The token revoked between the link and its use (revoking keeps its row): refused.
+    const revoked = text((await codeFor(bearer)).body, "code");
+    const signedIn = await principalSeal("person", "session");
+    expect(
+      (await call(PERSON, signedIn, "DELETE", "/tokens/t-personal", null))
+        .status,
+    ).toBe(204);
+    expect(
+      await inAccount(PERSON, (c) =>
+        c.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM Token WHERE tokenId = 't-personal' AND revokedAt IS NOT NULL",
+          )
+          .one(),
+      ),
+    ).toEqual({ n: 1 });
+    expect((await signIn(revoked)).status).toBe(401);
+  });
+
+  it("refuses a code whose token is gone", async () => {
+    await world();
+    const bearer = await sealOf("personal");
+    // The token gone between the link and its use: refused.
+    const code = text((await codeFor(bearer)).body, "code");
+    await inAccount(PERSON, (c) => {
+      c.sql.exec("DELETE FROM Token WHERE tokenId = 't-personal'");
+    });
+    expect((await signIn(code)).status).toBe(401);
   });
 });
 

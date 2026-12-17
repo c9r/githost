@@ -162,8 +162,16 @@ void describe("issues", () => {
     const r = await createReaction(deps, "mona", "kiosk", "issue-comment", 1, {
       content: "rocket",
     });
-    assert.deepEqual([r.content, r.user.login], ["rocket", "mona"]);
+    assert.deepEqual(
+      [r.reaction.content, r.reaction.user.login, r.created],
+      ["rocket", "mona", true],
+    );
     assert.equal(collabCalls.at(-1)?.path, "/issues/comments/1/reactions");
+    // One the caller had already made: 200, as GitHub answers.
+    const again = await createReaction(deps, "mona", "kiosk", "issue", 1, {
+      content: "+1",
+    });
+    assert.equal(again.created, false);
     await assert.rejects(
       createReaction(deps, "mona", "kiosk", "issue", 1, { content: "wave" }),
       status(422),

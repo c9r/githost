@@ -27,6 +27,7 @@ import migration0016 from "../../../migrations/reach/0016-audit.sql";
 import migration0017 from "../../../migrations/reach/0017-agent-resumed.sql";
 import migration0018 from "../../../migrations/reach/0018-made-repos.sql";
 import migration0019 from "../../../migrations/reach/0019-maker-only.sql";
+import migration0020 from "../../../migrations/reach/0020-chain-roles.sql";
 import { isAgentId } from "@githost/directory/read";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
@@ -62,6 +63,7 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 17, name: "agent-resumed", sql: migration0017 },
   { aspect: "reach", version: 18, name: "made-repos", sql: migration0018 },
   { aspect: "reach", version: 19, name: "maker-only", sql: migration0019 },
+  { aspect: "reach", version: 20, name: "chain-roles", sql: migration0020 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
