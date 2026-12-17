@@ -531,6 +531,27 @@ cookie. It ends when the session stops (every page checks), at a sign-out, or af
 runner sends its browser to the URL itself and never shows it: whoever had it within its minute could
 sign a browser in as the agent before the agent does.
 
+## The Claude login under Remote Control
+
+Remote Control doesn't go through githost's door, so a session under it needs a real claude.ai login. An
+instance can keep one, `CLAUDE_LOGIN`: the `.credentials.json` of the person `CLAUDE_LOGIN_PERSON` names, for
+the agents of the account `CLAUDE_LOGIN_ACCOUNT` names. githost keeps it sealed, so that only the engine reads
+it, and hands it to one container at a time, while that agent's Remote Control is on and was turned on by that
+person. In githost's own containers, githostd reaches it at `GITHOST_LOGIN_DOOR`, outside the agent's sandbox.
+The sandbox is to deny the agent's own processes that host; until githostd's network block does, an instance
+keeps no `CLAUDE_LOGIN`.
+
+| Request                                               | Answer                                                                                                                                                                                                           |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /claude-login`                                   | `{"claudeAiOauth", "generation"}` and a lease for five minutes: once per container start, never again in that start. 409 `{"until"}` while another container holds the lease; 404 when this one may not have it. |
+| `PUT /claude-login` `{"claudeAiOauth", "generation"}` | A refreshed login, kept when it expires later than the one kept: 204, or 200 `{"kept": false}` when it doesn't. 409 `{"lost": true}` when this start no longer holds `generation`'s lease.                       |
+| `POST /claude-login/lease` `{"generation"}`           | The lease renewed for five minutes: 204. githostd renews it each minute. 409 lost; 404 when the agent may no longer hold it, so the login is to be dropped.                                                      |
+| `DELETE /claude-login/lease`                          | The lease let go, at the session's end: 204.                                                                                                                                                                     |
+
+Every call is checked against the agent as it stands: turning its Remote Control off, or stopping, retiring or
+revoking it, refuses its next call and frees the lease. A new `CLAUDE_LOGIN` replaces the kept one and ends the
+lease of whoever held the old.
+
 ## Transcripts
 
 A session's transcript is the harness's own log of it (Claude Code's `.jsonl`, newline-delimited

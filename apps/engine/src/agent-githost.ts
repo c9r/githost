@@ -31,6 +31,15 @@ interface AgentGithost {
     readonly account: string;
     readonly token: string | undefined;
   };
+  /**
+   * The owner's claude.ai sign-in for opted-in agents under Remote Control (agent-login.ts): CLAUDE_LOGIN, the one
+   * account whose agents may hold it, and the half that seals it (CLAUDE_PUBLIC_KEYS).
+   */
+  readonly login: {
+    readonly text: string | undefined;
+    readonly account: string;
+    readonly publicKeys: string;
+  };
   readonly send: (request: Request) => Promise<Response>;
 }
 
@@ -88,7 +97,7 @@ async function claimOf(
 async function callAs(
   githost: AgentGithost,
   of: AgentOf,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
   body?: unknown,
 ): Promise<Response> {
