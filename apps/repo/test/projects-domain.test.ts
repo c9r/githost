@@ -290,6 +290,113 @@ describe("a Project", () => {
       ).status,
     ).toBe(403);
   });
+
+  it("lets an organization's own agent read its Projects with organization_projects:read, and make one with write", async () => {
+    // An agent the org owns, given a grant through auth's account stream, as auth replicates it.
+    const grantAgent = (id: number, scopes: Record<string, "read" | "write">) =>
+      fromAuth(ORG, "/replication/deliver", "replication", {
+        stream: { kind: "account", id },
+        events: [
+          {
+            type: "account/created",
+            seq: 1,
+            at: 0,
+            accountId: id,
+            login: "a" + String(id),
+            kind: "Bot",
+            ownerId: ORG,
+            name: "",
+          },
+          {
+            type: "account/grant",
+            seq: 2,
+            at: 0,
+            accountId: id,
+            version: 0,
+            grant: {
+              scopes,
+              repos: "all",
+              refs: null,
+              paths: null,
+              expiresAt: null,
+              makesRepos: false,
+            },
+            stopped: null,
+          },
+        ],
+      });
+    const agentSeal = (id: number) =>
+      testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          kind: "agent",
+          id,
+          login: "a" + String(id),
+          owner: ORG,
+          chain: [OWNER],
+          token: null,
+          session: null,
+          credential: { kind: "signed-in" },
+          grantVersion: 0,
+        },
+      });
+    const NONE = 2 ** 40 + 4805;
+    const READER = 2 ** 40 + 4806;
+    const WRITER = 2 ** 40 + 4807;
+    await grantAgent(NONE, { administration: "write", contents: "write" });
+    await grantAgent(READER, { organization_projects: "read" });
+    await grantAgent(WRITER, { organization_projects: "write" });
+    const p = await makeProject(ORG, "projorg", OWNER, "Agents' board");
+    const make = async (id: number) =>
+      (
+        await call<Projects.ProjectVal>(
+          tenantOf(ORG),
+          await agentSeal(id),
+          "POST",
+          "/projects",
+          {
+            title: "By an agent",
+            ownerLogin: "projorg",
+          },
+        )
+      ).status;
+    const read = async (id: number) =>
+      (await call(projectOf(p.id), await agentSeal(id), "GET", "/")).status;
+    const draft = async (id: number) =>
+      (
+        await call(projectOf(p.id), await agentSeal(id), "POST", "/drafts", {
+          title: "From " + String(id),
+        })
+      ).status;
+    // Administration alone isn't Projects, as on GitHub: the agent is outside them.
+    expect([await read(NONE), await make(NONE)]).toEqual([404, 404]);
+    // Read reads, and writes nothing whatever the base role (write).
+    expect([
+      await read(READER),
+      await draft(READER),
+      await make(READER),
+    ]).toEqual([200, 403, 403]);
+    // Write is a member's: it writes items and makes the org's Project, the agent its creator.
+    expect([await read(WRITER), await draft(WRITER)]).toEqual([200, 201]);
+    const made = await ok(
+      call<Projects.ProjectVal>(
+        tenantOf(ORG),
+        await agentSeal(WRITER),
+        "POST",
+        "/projects",
+        {
+          title: "By an agent",
+          ownerLogin: "projorg",
+        },
+      ),
+    );
+    expect([made.ownerId, made.ownerType, made.creator.id]).toEqual([
+      ORG,
+      "Organization",
+      WRITER,
+    ]);
+  });
 });
 
 describe("its fields and items", () => {
