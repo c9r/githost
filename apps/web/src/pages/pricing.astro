@@ -70,7 +70,7 @@ const description =
     <a class="pr-all" href="/features"><span><strong>Everything githost does today</strong>{plans !== null && ", on every plan"}: {TODAY} things, in {FEATURES.length} areas, each with the page that shows how.</span><span class="pr-all-go" aria-hidden="true">→</span></a>
 
     <div class="pr-cta">
-      {canJoin ? <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button> : <Button variant="primary" size="lg" href="/signin">Sign in</Button>}
+      {canJoin ? <Button class="when-signed-out" variant="primary" size="lg" href="/signin?join=1">Get started</Button> : <Button class="when-signed-out" variant="primary" size="lg" href="/signin">Sign in</Button>}<Button class="when-signed-in" variant="primary" size="lg" href="/">Go to Home</Button>
       <a href="/docs">Read the docs</a>
     </div>
   </article>

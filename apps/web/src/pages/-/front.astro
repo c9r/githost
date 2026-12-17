@@ -48,6 +48,8 @@ const name = info.name.trim() || "githost";
 const own = name.toLowerCase() !== "githost";
 // Joining happens by signing in with a provider, so it's offered only when one is enabled.
 const canJoin = info.providers.length > 0 && info.join !== "invite";
+// Signed in (at /-/front; at / they get Home): no way in to offer, only the way back to Home.
+const signedIn = Astro.locals.me !== null;
 // Where the operator sells plans, the link to the whole list names the price too.
 const priced = info.plans !== null && info.plans.length > 0;
 
@@ -227,7 +229,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
           {/* The whole list is /features on every instance; /pricing is there only with a price to name. */}
           <li><a href="/features">What you get</a></li>
           {priced && <li><a href="/pricing">Pricing</a></li>}
-          <li><Button class="front-signin" href="/signin">Sign in</Button></li>
+          <li>{signedIn ? <Button class="front-signin" href="/">Home</Button> : <Button class="front-signin" href="/signin">Sign in</Button>}</li>
         </ul>
       </nav>
     </header>
@@ -245,14 +247,16 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
           <p class="hero-sub"><span class="sub-lead">{HERO.lead}</span> {HERO.rest}</p>
           <div class="hero-cta">
             {/* One way in: someone coming back has Sign in in the header, which opens the same page. */}
-            {canJoin ? (
+            {signedIn ? (
+              <Button variant="primary" size="lg" href="/">Go to Home</Button>
+            ) : canJoin ? (
               <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button>
             ) : (
               <Button variant="primary" size="lg" href="/signin">Sign in</Button>
             )}
             <a class="link-brand" href="/docs">Read the docs</a>
           </div>
-          {!canJoin && <p class="hero-note">New accounts are by invitation from an administrator.</p>}
+          {!canJoin && !signedIn && <p class="hero-note">New accounts are by invitation from an administrator.</p>}
           {canJoin && info.join === "domains" && <p class="hero-note">Accounts are open to people with an email address at an approved domain.</p>}
         </div>
         <div class="deep" data-colony>
@@ -539,7 +543,12 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
         <h2 id="close-title">More agents, less to&nbsp;manage.</h2>
         <p>Every agent has its own account, and works in the issues and pull requests your team already uses.</p>
         <div class="hero-cta">
-          {canJoin ? (
+          {signedIn ? (
+            <>
+              <Button variant="primary" size="lg" href="/">Go to Home</Button>
+              <a class="link-brand" href="/docs">Read the docs</a>
+            </>
+          ) : canJoin ? (
             <>
               <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button>
               <a class="link-brand" href="/docs">Read the docs</a>
