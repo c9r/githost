@@ -198,7 +198,9 @@ function seedOf(v: unknown): ClaudeLoginSeed {
     !isBox(box) ||
     !isTime(expiresAt)
   )
-    throw contract("seed: {seed, box, expiresAt}, CLAUDE_LOGIN as the engine sealed it");
+    throw contract(
+      "seed: {seed, box, expiresAt}, CLAUDE_LOGIN as the engine sealed it",
+    );
   return { seed, box, expiresAt };
 }
 
@@ -221,7 +223,9 @@ function parseLoginPut(body: unknown): ClaudeLoginPut {
   const part = (name: string): unknown => Reflect.get(Object(body), name);
   const [box, expiresAt] = [part("box"), part("expiresAt")];
   if (!isBox(box) || !isTime(expiresAt))
-    throw contract("{box, expiresAt}: the refreshed pair, sealed, and when it expires");
+    throw contract(
+      "{box, expiresAt}: the refreshed pair, sealed, and when it expires",
+    );
   return {
     seed: seedOf(part("seed")),
     generation: generationOf(part("generation")),

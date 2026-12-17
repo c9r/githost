@@ -70,7 +70,13 @@ async function renewLogin(
 ): Promise<Response> {
   const body = Claude.parseLoginRenew(await AccountOps.readJson(request));
   return AccountOps.json(
-    await LoginOps.hold(access, body.seed, body.generation, undefined, Date.now()),
+    await LoginOps.hold(
+      access,
+      body.seed,
+      body.generation,
+      undefined,
+      Date.now(),
+    ),
   );
 }
 

@@ -798,7 +798,11 @@ async function dispatch(
     if (m === "POST") return await claudeLogin(call, "ask");
     if (m === "PUT") return await claudeLogin(call, "put");
   }
-  if (parts.length === 2 && parts[0] === "claude-login" && parts[1] === "lease") {
+  if (
+    parts.length === 2 &&
+    parts[0] === "claude-login" &&
+    parts[1] === "lease"
+  ) {
     if (m === "POST") return await claudeLogin(call, "renew");
     if (m === "DELETE") return await claudeLogin(call, "release");
   }

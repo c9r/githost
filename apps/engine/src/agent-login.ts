@@ -59,19 +59,30 @@ function pairOf(v: unknown): LoginPair | undefined {
     expiresAt <= 0
   )
     return undefined;
-  return { ...Object.fromEntries(Object.entries(v)), accessToken, refreshToken, expiresAt };
+  return {
+    ...Object.fromEntries(Object.entries(v)),
+    accessToken,
+    refreshToken,
+    expiresAt,
+  };
 }
 
 const notHere = (): Response =>
   new Response(JSON.stringify({ message: "Not Found" }), {
     status: 404,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+    },
   });
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+    },
   });
 
 /**
@@ -174,26 +185,47 @@ async function login(
   switch (route) {
     case "GET /claude-login": {
       const answer = await answerOf(
-        await AgentGithost.callAs(githost, of, "POST", "/api/runner/claude-login", {
-          seed,
-          boot: egress.boot,
-        }),
+        await AgentGithost.callAs(
+          githost,
+          of,
+          "POST",
+          "/api/runner/claude-login",
+          {
+            seed,
+            boot: egress.boot,
+          },
+        ),
       );
       const kind = kindOf(answer);
-      if (kind === "held")
-        return json({ until: Reflect.get(Object(answer), "until") }, 409);
+      if (kind === "held") {
+        const until: unknown = Reflect.get(Object(answer), "until");
+        return json({ until }, 409);
+      }
       if (kind !== "given") return notHere();
       const box: unknown = Reflect.get(Object(answer), "box");
       const generation: unknown = Reflect.get(Object(answer), "generation");
       if (typeof box !== "string" || typeof generation !== "number")
-        throw new HttpError({ status: 502, message: "githost's answer has no sign-in" });
-      const text = await openBox(githost.claudeKeys, contextOf(of.ownerId), box);
+        throw new HttpError({
+          status: 502,
+          message: "githost's answer has no sign-in",
+        });
+      const text = await openBox(
+        githost.claudeKeys,
+        contextOf(of.ownerId),
+        box,
+      );
       if (text === undefined)
-        throw new HttpError({ status: 502, message: "The kept sign-in doesn't open" });
+        throw new HttpError({
+          status: 502,
+          message: "The kept sign-in doesn't open",
+        });
       const opened: unknown = JSON.parse(text);
       const pair = pairOf(opened);
       if (pair === undefined)
-        throw new HttpError({ status: 502, message: "The kept sign-in isn't a pair" });
+        throw new HttpError({
+          status: 502,
+          message: "The kept sign-in isn't a pair",
+        });
       return json({ claudeAiOauth: pair, generation });
     }
     case "PUT /claude-login": {
@@ -207,16 +239,22 @@ async function login(
         });
       return heldAnswer(
         await answerOf(
-          await AgentGithost.callAs(githost, of, "PUT", "/api/runner/claude-login", {
-            seed,
-            generation,
-            box: await sealBox(
-              githost.login.publicKeys,
-              contextOf(of.ownerId),
-              JSON.stringify(pair),
-            ),
-            expiresAt: pair.expiresAt,
-          }),
+          await AgentGithost.callAs(
+            githost,
+            of,
+            "PUT",
+            "/api/runner/claude-login",
+            {
+              seed,
+              generation,
+              box: await sealBox(
+                githost.login.publicKeys,
+                contextOf(of.ownerId),
+                JSON.stringify(pair),
+              ),
+              expiresAt: pair.expiresAt,
+            },
+          ),
         ),
         true,
       );
@@ -224,10 +262,16 @@ async function login(
     case "POST /claude-login/lease":
       return heldAnswer(
         await answerOf(
-          await AgentGithost.callAs(githost, of, "POST", "/api/runner/claude-login/lease", {
-            seed,
-            generation: generationOf(await bodyOf(request)),
-          }),
+          await AgentGithost.callAs(
+            githost,
+            of,
+            "POST",
+            "/api/runner/claude-login/lease",
+            {
+              seed,
+              generation: generationOf(await bodyOf(request)),
+            },
+          ),
         ),
         false,
       );

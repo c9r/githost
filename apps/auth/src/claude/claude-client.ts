@@ -61,9 +61,15 @@ async function askLogin(
   ref: Account.Ref,
   body: Claude.LoginAsk,
 ): Promise<Claude.LoginGiven> {
-  const response = await Client.callAccount(access, ref, "POST", "/claude-login", {
-    json: body,
-  });
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/claude-login",
+    {
+      json: body,
+    },
+  );
   return response.json<Claude.LoginGiven>();
 }
 
@@ -73,9 +79,15 @@ async function putLogin(
   ref: Account.Ref,
   body: Claude.LoginPut,
 ): Promise<Claude.LoginHeld> {
-  const response = await Client.callAccount(access, ref, "PUT", "/claude-login", {
-    json: body,
-  });
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/claude-login",
+    {
+      json: body,
+    },
+  );
   return response.json<Claude.LoginHeld>();
 }
 

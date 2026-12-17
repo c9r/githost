@@ -12,7 +12,9 @@ function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const path = join(dir, e.name);
     if (e.isDirectory())
-      return e.name === "node_modules" || e.name === "test" ? [] : sources(path);
+      return e.name === "node_modules" || e.name === "test"
+        ? []
+        : sources(path);
     return e.name.endsWith(".ts") || e.name.endsWith(".sql") ? [path] : [];
   });
 }

@@ -170,7 +170,10 @@ describe("the owner's Claude sign-in", () => {
       kind: "lost",
     });
     expect(await renew(1)).toMatchObject({ kind: "held", kept: false });
-    expect(await row()).toMatchObject({ box: "b1.refreshed", expiresAt: 2_000 });
+    expect(await row()).toMatchObject({
+      box: "b1.refreshed",
+      expiresAt: 2_000,
+    });
   });
 
   it("re-seeds from a new CLAUDE_LOGIN before the lease, so the old holder can't put the old chain back", async () => {
@@ -240,11 +243,14 @@ describe("the owner's Claude sign-in", () => {
     await world();
     await remoteControl(true);
     // The stranger's object: CLAUDE_LOGIN_ACCOUNT is the person's.
-    const response = await stubOf("stranger").fetch("https://auth/claude-login", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + (await engine()) },
-      body: JSON.stringify({ seed: SEED_A, boot: BOOT_1 }),
-    });
+    const response = await stubOf("stranger").fetch(
+      "https://auth/claude-login",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + (await engine()) },
+        body: JSON.stringify({ seed: SEED_A, boot: BOOT_1 }),
+      },
+    );
     expect(await response.json()).toEqual({ kind: "refused" });
   });
 });
