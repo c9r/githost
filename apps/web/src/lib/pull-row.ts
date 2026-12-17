@@ -143,7 +143,7 @@ export function waitOf(p: WaitInput): Wait | null {
     return {
       text:
         w.logins.length > 0
-          ? `Ready for review: ${names(w.logins)}`
+          ? `Ready for ${names(w.logins)} to review`
           : "Ready for review",
       tone: "reviewers",
       icon: "eye",
@@ -153,7 +153,7 @@ export function waitOf(p: WaitInput): Wait | null {
   return {
     text:
       w.logins.length > 0
-        ? `Ready to merge: ${names(w.logins)}`
+        ? `Ready for ${names(w.logins)} to merge`
         : "Ready to merge",
     tone: "merger",
     icon: "git-merge",
