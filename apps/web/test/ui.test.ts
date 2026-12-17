@@ -477,34 +477,47 @@ void describe("server rendering", () => {
     // beside its activity (program#379).
     assert.ok(Number(res.headers.get("x-githost-web-subrequests")) <= 18);
     const page = await res.text();
-    // Its stream under the note box, newest first (program#384): ada's note it hasn't
-    // heard, its answer to her, her earlier note heard in its session; its status on atlas#3 with
-    // what it assumed; back at work after its limit; an older status.
+    // First, what it's on: its newest status as it wrote it, when and on which issue, and its
+    // session's state beside it, before the note box and the stream.
+    const on = page.slice(
+      page.indexOf('id="on-h"'),
+      page.indexOf('id="stream-h"'),
+    );
+    assert.match(
+      on,
+      /Running[\s\S]*?Making a note\u2019s link open the file it names, at its line[\s\S]*?on <a[^>]*>[\w-]+\/atlas#3<\/a>/,
+    );
+    assert.doesNotMatch(on, /Assuming/);
+    // ada's notes since the status before it sit on the card, each with whether it heard them, and
+    // that earlier status under them, in gray; the note box is on the card too.
+    assert.match(
+      on,
+      /You<\/strong>, <time[^>]*>[^<]*<\/time>: Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
+    );
+    assert.match(on, /Is the index still slow to load\?[\s\S]*?Heard <time/);
+    assert.match(
+      on,
+      /class="on-before"[^>]*><time[^>]*>[^<]*<\/time>: Making the index load faster/,
+    );
+    assert.match(on, /id="note-to-h"/);
+    // Then its stream, newest first (program#384): its answer to her, back at work after its
+    // limit, renewed, and s2's start. What the card shows isn't said again.
     const stream = page.slice(page.indexOf('id="stream-h"'));
     assert.match(stream, /1 note not heard yet/);
     // It agrees with its card: s2 runs, after s1 was renewed into it.
     assert.match(stream, /Renewed: a fresh session took over/);
     assert.doesNotMatch(stream, /Stopped/);
-    assert.match(
-      stream,
-      /You<\/strong> wrote to builder-1[\s\S]*?Leave the reload retries for tomorrow\.[\s\S]*?Not heard yet/,
-    );
+    assert.doesNotMatch(stream, /Leave the reload retries/);
     assert.match(
       stream,
       /builder-1<\/strong> wrote to you[\s\S]*?The index loads in 4 s now\./,
     );
-    assert.match(
-      stream,
-      /Is the index still slow to load\?[\s\S]*?Heard <a href="\/agents\/ada\/builder-1\/sessions\/s2"[^>]*>in its session<\/a> <time/,
-    );
-    assert.match(
-      stream,
-      /Status<\/strong> on <a[^>]*>[\w-]+\/atlas#3<\/a>[\s\S]*?Latest[\s\S]*?Assuming[\s\S]*?A note links to one file, never a folder/,
-    );
+
+    assert.doesNotMatch(stream, /open the file it names/);
+    assert.doesNotMatch(stream, /Assuming/);
     assert.match(stream, /Waiting for its Claude usage limit to reset/);
-    assert.match(stream, /Making the index load faster/);
-    // s2's start is the ninth: the overview shows the newest eight (STREAM_SHOWN).
-    assert.doesNotMatch(stream, /Started a session/);
+    assert.doesNotMatch(stream, /Making the index load faster/);
+    assert.match(stream, /Started a session/);
     assert.match(page, /<h1 class="profile-login"[^>]*>Builder</);
     // Whose it is under its name, as main has it; ada made it, so no "Made by" says so again.
     assert.match(
@@ -3622,7 +3635,9 @@ void describe("server rendering", () => {
     assert.match(mine, /ada\/builder-1[\s\S]*ada\/old-bot/);
     assert.match(
       mine.slice(mine.indexOf(">ada/old-bot<")),
-      /^[\s\S]*?Created<\/dt><dd[^>]*><time[^>]*>Nov 3/,
+      // In the reader's zone: with no tz cookie, Cloudflare's guess, which Miniflare's stand-in cf
+      // (scripts/workers.ts, cf: false) says is America/Chicago, where 00:00 UTC on Nov 3 is Nov 2.
+      /^[\s\S]*?Created<\/dt><dd[^>]*><time[^>]*>Nov 2/,
     );
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
@@ -4166,7 +4181,9 @@ void describe("server rendering", () => {
     assert.equal(described.status, 303);
     assert.match(described.headers.get("location") ?? "", /done=/);
     // auth's period end is Stripe's, in seconds.
-    assert.match(org, /It renews on <time[^>]*>[^<]*2027<\/time>/);
+    // In the reader's zone (America/Chicago here, Miniflare's guess): Jan 1, 2027 00:00 UTC is the
+    // evening before.
+    assert.match(org, /It renews on <time[^>]*>December 31, 2026<\/time>/);
     // A team's page is about the team.
     assert.doesNotMatch(
       await get("/orgs/acceptance/settings?team=core"),
