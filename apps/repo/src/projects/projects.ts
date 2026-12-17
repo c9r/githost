@@ -539,6 +539,8 @@ interface GridQuery {
   /** 1..MAX_PER_CELL. */
   readonly perCell: number;
   readonly page: GridPage;
+  /** The slice value to show (a Slice value's key); null for every item. */
+  readonly slice: CellKey | null;
 }
 
 /** A group's or column's key: an option or iteration id, a value's, "none" for "No <field>", "all" ungrouped. */
@@ -565,6 +567,23 @@ interface GridColumn extends Heading {
   readonly hidden: boolean;
   /** Its items across every group. */
   readonly count: number;
+  /** Over its items across every group; null when the view sums nothing. */
+  readonly sums: Sums | null;
+}
+
+/** A view's field sums (field_sums) over some items: the count if asked, each number field's total. */
+interface Sums {
+  readonly count: number | null;
+  /** By field id (wire keys are strings). */
+  readonly fields: Readonly<Record<string, number>>;
+}
+
+/** GitHub's slice panel: the slice field's values, each with its items under the filter, "No <field>" first. */
+interface Slice {
+  readonly field: number;
+  /** The value this answer shows; null for every item. */
+  readonly applied: CellKey | null;
+  readonly values: readonly (Heading & { readonly count: number })[];
 }
 
 interface GridCell {
@@ -573,15 +592,16 @@ interface GridCell {
   readonly count: number;
   readonly rows: readonly GridRow[];
   readonly after: string | null;
-  /** A place for field sums, after 4b. */
-  readonly sums: null;
+  /** The view's field sums over the cell's items (not the page); null when the view sums nothing. */
+  readonly sums: Sums | null;
 }
 
 interface GridGroup extends Heading {
   readonly count: number;
   /** One per shown column, in column order. */
   readonly cells: readonly GridCell[];
-  readonly sums: null;
+  /** Over the group's items, each once. */
+  readonly sums: Sums | null;
 }
 
 /** A card's or a row's content: enough to draw it without a second read. */
@@ -654,8 +674,10 @@ interface Grid {
   readonly groupsAfter: string | null;
   /** Groups past this page. */
   readonly groupsMore: number;
-  /** Items the filter matches, each once. */
+  /** Items the filter (and the slice) match, each once. */
   readonly total: number;
+  /** The view's slice panel; null when it slices by nothing. */
+  readonly slice: Slice | null;
 }
 
 /** A roadmap bar's end: a date field's date, an iteration field's iteration (its days), or unset. */
@@ -689,8 +711,8 @@ interface RoadmapGroup extends Heading {
   readonly rows: readonly RoadmapRow[];
   /** The group's next page: GridQuery's `group` with column "all". */
   readonly after: string | null;
-  /** A place for field sums. */
-  readonly sums: null;
+  /** Over the group's items, not its page. */
+  readonly sums: Sums | null;
 }
 
 /**
@@ -803,6 +825,8 @@ export type {
   RoadmapGroup,
   RoadmapQuery,
   RoadmapRow,
+  Slice,
+  Sums,
   ViewTab,
   GridRow,
   Heading,

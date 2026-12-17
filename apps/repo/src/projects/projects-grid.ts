@@ -443,7 +443,51 @@ function build(input: GridInput): {
 } {
   const { view, fields, query } = input;
   const applied = appliedOf(view, query);
-  const { items, errors } = matching(input, applied);
+  const { items: matched, errors } = matching(input, applied);
+  // GitHub's slice panel: the slice field's values under the filter, each counted; then the slice.
+  const sliceField =
+    view.sliceBy === null
+      ? undefined
+      : fields.find((f) => f.fieldId === view.sliceBy);
+  let items = matched;
+  let slice: Projects.Slice | null = null;
+  if (sliceField !== undefined) {
+    const sliceKeys = (i: Projects.ItemVal): string[] => {
+      const ks = keysOf(i, sliceField);
+      return ks.length === 0 ? [NONE] : ks;
+    };
+    const counts = new Map<string, number>();
+    for (const i of matched)
+      for (const k of sliceKeys(i)) counts.set(k, (counts.get(k) ?? 0) + 1);
+    const want = query.slice;
+    if (want !== null)
+      items = matched.filter((i) => sliceKeys(i).includes(want));
+    slice = {
+      field: sliceField.fieldId,
+      applied: want,
+      values: headingsOf(sliceField, matched, input.now).map((h) => ({
+        ...h,
+        count: counts.get(h.key) ?? 0,
+      })),
+    };
+  }
+  // The view's field sums over some items; null when it sums nothing.
+  const summing = view.fieldSums.count || view.fieldSums.fields.length > 0;
+  const sumsOf = (list: Iterable<Projects.ItemVal>): Projects.Sums | null => {
+    if (!summing) return null;
+    let n = 0;
+    const totals: Record<string, number> = {};
+    for (const id of view.fieldSums.fields) totals[String(id)] = 0;
+    for (const i of list) {
+      n += 1;
+      for (const id of view.fieldSums.fields) {
+        const v = valueOf(i, id);
+        if (v?.kind === "number")
+          totals[String(id)] = (totals[String(id)] ?? 0) + v.number;
+      }
+    }
+    return { count: view.fieldSums.count ? n : null, fields: totals };
+  };
   const visible = new Set(view.visibleFields);
   const fieldOf = (ids: readonly number[]) => {
     const id = ids[0];
@@ -465,10 +509,14 @@ function build(input: GridInput): {
   };
   // Every cell's items, in order: group key → column key → items.
   const cells = new Map<string, Map<string, Projects.ItemVal[]>>();
-  const columnCount = new Map<string, number>();
+  const columnItems = new Map<string, Projects.ItemVal[]>();
   for (const i of items) {
     const cs = colKeys(i);
-    for (const c of cs) columnCount.set(c, (columnCount.get(c) ?? 0) + 1);
+    for (const c of cs) {
+      const list = columnItems.get(c) ?? [];
+      list.push(i);
+      columnItems.set(c, list);
+    }
     for (const g of rowKeys(i)) {
       const row = cells.get(g) ?? new Map<string, Projects.ItemVal[]>();
       cells.set(g, row);
@@ -488,7 +536,8 @@ function build(input: GridInput): {
     ...h,
     limit: view.columns.limits[h.key] ?? null,
     hidden: colField !== undefined && hidden.has(h.key),
-    count: columnCount.get(h.key) ?? 0,
+    count: columnItems.get(h.key)?.length ?? 0,
+    sums: sumsOf(columnItems.get(h.key) ?? []),
   }));
   const shown = columns.filter((c) => !c.hidden);
   const groupHeads =
@@ -505,23 +554,26 @@ function build(input: GridInput): {
       count: all.length,
       rows: page.map((i) => rowOf(i, visible)),
       after: next < all.length ? cursorOf("C", next) : null,
-      sums: null,
+      sums: sumsOf(all),
     };
   };
-  const countOf = (g: string): number => {
-    const ids = new Set<number>();
+  /** A group's items, each once (an item shows in each of its columns). */
+  const itemsOf = (g: string): Projects.ItemVal[] => {
+    const byId = new Map<number, Projects.ItemVal>();
     for (const list of cells.get(g)?.values() ?? [])
-      for (const i of list) ids.add(i.itemId);
-    return ids.size;
+      for (const i of list) byId.set(i.itemId, i);
+    return [...byId.values()];
   };
   const groupOf = (
     h: Projects.Heading,
     cs: Projects.GridCell[],
   ): Projects.GridGroup => ({
     ...h,
-    count: countOf(h.key),
+    ...((): { count: number; sums: Projects.Sums | null } => {
+      const all = itemsOf(h.key);
+      return { count: all.length, sums: sumsOf(all) };
+    })(),
     cells: cs,
-    sums: null,
   });
   const base = {
     project: input.project,
@@ -538,6 +590,7 @@ function build(input: GridInput): {
     fields,
     columns,
     total: items.length,
+    slice,
   };
   const page = query.page;
   if ("cell" in page) {
@@ -681,7 +734,6 @@ function roadmap(
       span: spanOf(gr.key),
       rows: (cell?.rows ?? []).map(rowOfGrid),
       after: cell?.after ?? null,
-      sums: null,
     };
   });
   // The iteration fields its bars or markers name, each with its iterations.
@@ -748,6 +800,7 @@ function viewItems(
       verticalGroupBy: null,
       perCell: 1,
       page: { groups: { after: null } },
+      slice: null,
     }),
   );
   const from = offsetOf("V", q.after);

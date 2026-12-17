@@ -1247,4 +1247,94 @@ describe("a view's grid", () => {
     );
     expect(refused.status).toBe(422);
   });
+
+  it("slices a view by a field, counting each value under the filter, and sums its number fields per column, group and cell", async () => {
+    const owner = await sealOf(OWNER);
+    const p = await makeProject(OWNER, "p4803", OWNER, "Slices");
+    const P = projectOf(p.id);
+    const draft = async (title: string) =>
+      (
+        await ok(
+          call<Projects.FramedItem>(P, owner, "POST", "/drafts", { title }),
+        )
+      ).item.itemId;
+    const a = await draft("Alpha");
+    const b = await draft("Beta");
+    await draft("Gamma");
+    const field = async (body: object) =>
+      (await ok(call<Projects.FramedField>(P, owner, "POST", "/fields", body)))
+        .field;
+    const points = await field({ name: "Points", dataType: "NUMBER" });
+    const sprint = await field({
+      name: "Sprint",
+      dataType: "ITERATION",
+      iteration: { startDate: "2026-12-14", duration: 14, iterations: [] },
+    });
+    const [s1] = sprint.iteration?.iterations ?? [];
+    const set = (item: number, values: object[]) =>
+      ok(call(P, owner, "PATCH", "/items/" + String(item), { values }));
+    await set(a, [
+      { fieldId: points.fieldId, value: { number: 3 } },
+      { fieldId: sprint.fieldId, value: { iterationId: s1?.id } },
+    ]);
+    await set(b, [
+      { fieldId: points.fieldId, value: { number: 5 } },
+      { fieldId: sprint.fieldId, value: { iterationId: s1?.id } },
+    ]);
+    const v = await ok(
+      call<Projects.FramedView>(P, owner, "POST", "/views", {
+        name: "Sprint board",
+        layout: "board",
+      }),
+    );
+    const n = String(v.view.number);
+    const grid = (query: string) =>
+      ok(call<Projects.Grid>(P, owner, "GET", "/views/" + n + "/grid" + query));
+    // No slice and no sums until the view asks.
+    const plain = await grid("");
+    expect([
+      plain.slice,
+      plain.groups[0]?.sums,
+      plain.columns[0]?.sums,
+    ]).toEqual([null, null, null]);
+    await ok(
+      call(P, owner, "PATCH", "/views/" + n, {
+        sliceBy: sprint.fieldId,
+        fieldSums: { fields: [points.fieldId], count: true },
+      }),
+    );
+    const all = await grid("");
+    expect(
+      all.slice?.values.map((x) => [
+        x.key === "none" ? "none" : x.name,
+        x.count,
+      ]),
+    ).toEqual([
+      ["none", 1],
+      [s1?.title, 2],
+      [sprint.iteration?.iterations[1]?.title, 0],
+      [sprint.iteration?.iterations[2]?.title, 0],
+    ]);
+    expect([all.slice?.applied, all.total]).toEqual([null, 3]);
+    const pts = String(points.fieldId);
+    expect(all.groups[0]?.sums).toEqual({ count: 3, fields: { [pts]: 8 } });
+    // Every item is in "No Status": its column and cell sum the same.
+    expect(all.columns[0]?.sums).toEqual({ count: 3, fields: { [pts]: 8 } });
+    expect(all.groups[0]?.cells[0]?.sums).toEqual({
+      count: 3,
+      fields: { [pts]: 8 },
+    });
+    // The slice picks a value: counts stay the filter's, totals and sums are the slice's.
+    const one = await grid("?slice=" + encodeURIComponent(s1?.id ?? ""));
+    expect([
+      one.slice?.applied,
+      one.total,
+      one.slice?.values[1]?.count,
+    ]).toEqual([s1?.id, 2, 2]);
+    expect(one.groups[0]?.sums).toEqual({ count: 2, fields: { [pts]: 8 } });
+    const none = await grid(
+      "?slice=none&filter=" + encodeURIComponent("-title:Gamma"),
+    );
+    expect([none.total, none.slice?.values[0]?.count]).toEqual([0, 0]);
+  });
 });
