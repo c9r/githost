@@ -2,7 +2,8 @@
 /**
  * A message about the page or what just happened: `success` and `danger` for the outcome of a
  * form post (with `focus`, keyboard and screen reader users land on it after the redirect),
- * `attention` for a warning, `default` for information. The word in `title` ("Done.",
+ * `attention` for a warning, `default` for information, `quiet` for a routine outcome that needs
+ * no color (a Project view's move, with its Undo). The word in `title` ("Done.",
  * "Not done.") carries the meaning; color only repeats it.
  *
  * @example <Flash variant="success" title="Done." focus>Merged into main as b10c4fb2.</Flash>
@@ -10,7 +11,7 @@
 import type { IconName } from "./icons";
 import Icon from "./Icon.astro";
 interface Props {
-  variant?: "default" | "success" | "danger" | "attention";
+  variant?: "default" | "success" | "danger" | "attention" | "quiet";
   title?: string | undefined;
   /** Focus it on load (the outcome of a form post). */
   focus?: boolean;
@@ -19,7 +20,7 @@ interface Props {
   class?: string;
 }
 const { variant = "default", title, focus = false, live = focus, class: cls } = Astro.props;
-const icon: Record<NonNullable<Props["variant"]>, IconName> = { default: "info", success: "check-circle", danger: "alert", attention: "alert" };
+const icon: Record<NonNullable<Props["variant"]>, IconName> = { default: "info", success: "check-circle", danger: "alert", attention: "alert", quiet: "check" };
 const role = live ? (variant === "danger" ? "alert" : "status") : undefined;
 ---
 <div class:list={["flash", `flash-${variant === "default" ? "accent" : variant}`, cls]} role={role} {...(focus ? { tabindex: "-1", "data-focus-on-load": "" } : {})}>
