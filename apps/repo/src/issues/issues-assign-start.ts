@@ -3,10 +3,11 @@
 // githost's default, with no setting: someone who doesn't want an agent started doesn't assign it,
 // or narrows that agent (program projects/platform/notebooks/assign-starts.md has the decisions).
 //
-// `recorded`, in the transaction of the write that assigned it, with no call: only an assignment by
-// a writer here acting as themselves (an author line anyone can write, a mod's act, a credential that
-// can't push: none of these start an agent), to an agent other than the assigner, queues one
-// `issues/assign-start`. Several agents assigned at once are a message each, so nothing fans out.
+// `recorded`, from the issue's own write (issues-ops emit), in its transaction, with no call: only an
+// assignment by a writer here acting as themselves on a credential that could start an agent by hand
+// (a mod's act, a credential that can't push, a fine-grained token, a connector: none of these start an
+// agent), to an agent other than the assigner, queues one `issues/assign-start`. An issue file's
+// assignee line starts nothing: anyone can write one. Several agents assigned at once are a message each, so nothing fans out.
 // `issues/assign-start`: the owner's and assigner's logins (directory 1), then the start on
 // githost-mod-start (1) for auth to check at the agent and answer the assigner if it can't.
 import { isAgentId } from "@githost/directory/read";
@@ -45,18 +46,21 @@ interface AssignStartMessage {
  * An event was recorded: an assignment of an agent by a writer queues its start. Local SQL only.
  * The agent itself (an agent assigning itself is running already), githost's own acts and CI jobs'
  * (no account), a retired agent's work handed back, and anyone whose act a hook would hear only as a
- * stranger's, a mod's or a credential's that can't push start nothing.
+ * stranger's, a mod's or a credential's that can't push start nothing. Nor does a credential that
+ * couldn't start an agent by hand (a fine-grained token, a connector, however wide): it mustn't reach
+ * further through an assignment than it could directly (rev-auth on githost#137).
  */
 function recorded(
   sql: SqlStorage,
   seq: number,
   event: Events.Def,
-  standing: Events.Standing,
+  /** A writer here acting as themselves, on a credential that could start an agent by hand. */
+  starts: boolean,
   now: number,
 ): void {
   if (event.type !== "issues.assigned" && event.type !== "pulls.assigned")
     return;
-  if (standing !== "writer") return;
+  if (!starts) return;
   const { actor, subject } = event;
   if (actor === null || actor.accountId <= 0) return;
   // A retired agent's work handed back to whoever it answered to is theirs to take up, not a start.

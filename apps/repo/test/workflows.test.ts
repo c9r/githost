@@ -2401,7 +2401,11 @@ describe("assigning an issue to an agent", () => {
     await inWorld(
       () => {},
       async (w) => {
-        const number = assign(w, acting(WRITER), [SCOUT, WRITER, FIXER]);
+        const number = assign(w, { ...acting(WRITER), full: true }, [
+          SCOUT,
+          WRITER,
+          FIXER,
+        ]);
         await starting(w);
         expect(w.assigned).toHaveLength(1);
         const [sent] = w.assigned;
@@ -2435,12 +2439,19 @@ describe("assigning an issue to an agent", () => {
         // Triage may assign, and can't push: no start.
         assign(w, { ...acting(STRANGER), role: "triage" }, [SCOUT]);
         // A writer whose credential can't push.
-        assign(w, { ...acting(WRITER), role: "write", pushes: false }, [SCOUT]);
+        assign(
+          w,
+          { ...acting(WRITER), role: "write", pushes: false, full: true },
+          [SCOUT],
+        );
+        // A writer whose credential couldn't start it by hand (a fine-grained token, a connector).
+        assign(w, acting(WRITER), [SCOUT]);
         // The agent assigning itself is running already.
         assign(
           w,
           {
             ...acting(SCOUT),
+            full: true,
             actor: { accountId: SCOUT, ownerId: OWNER },
           },
           [SCOUT],

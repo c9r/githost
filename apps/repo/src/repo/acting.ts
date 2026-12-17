@@ -9,7 +9,7 @@ import * as Acts from "../acts/acts.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Refs from "../refs/refs.ts";
-import type { Answer as CanAnswer } from "./can.ts";
+import { type Answer as CanAnswer, decidingClaims } from "./can.ts";
 import { judged } from "./judged.ts";
 import type * as Repo from "./repo.ts";
 
@@ -79,7 +79,22 @@ function actingOf(
     role: answer.role,
     relation: relationOf(access, answer),
     paths: answer.paths,
+    ...(fullCredential(access) ? { full: true as const } : {}),
   };
+}
+
+/**
+ * Whether the caller presented a credential that could start an agent by hand, as auth judges one
+ * (requireFullCredential): a person or an agent with no token limits, never a connector. A
+ * fine-grained token is never full, however wide its limits.
+ */
+function fullCredential(access: Pick<Repo.ContextAccess, "claims">): boolean {
+  const c = decidingClaims(access.claims);
+  return (
+    (c?.kind === "user" || c?.kind === "agent") &&
+    c.token === null &&
+    c.credential.kind !== "connector"
+  );
 }
 
 /**
