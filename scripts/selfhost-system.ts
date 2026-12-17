@@ -293,6 +293,9 @@ if (!Number.isInteger(nsBase) || nsBase < 1)
 /** githost's resource names are `githost-<x>`; this instance's are `<prefix>-<x>`. */
 const rn = (name: string): string =>
   name.startsWith("githost-") ? `${prefix}-${name.slice(8)}` : name;
+/** A bucket's name here: the account's own (the backups') as it is, the instance's under its prefix. */
+const bucketName = (b: { name: string; account?: true | undefined }): string =>
+  b.account === true ? b.name : rn(b.name);
 const workerName = (role: Role) => `${prefix}-${role}`;
 const HOSTS: Partial<Record<Role, string>> = {
   web: host,
@@ -561,7 +564,7 @@ for (const d of d1s) {
 
 step("R2 buckets");
 const buckets = [
-  ...new Set(WORKERS.flatMap((w) => prod[w.role].r2.map((b) => rn(b.name)))),
+  ...new Set(WORKERS.flatMap((w) => prod[w.role].r2.map(bucketName))),
 ];
 const newBuckets = new Set<string>();
 for (const b of buckets) {
@@ -1089,7 +1092,7 @@ for (const w of WORKERS) {
   const resources: WorkerResources = {
     ...r,
     d1: r.d1.map((d) => ({ ...d, name: rn(d.name), id: d1Ids[rn(d.name)] })),
-    r2: r.r2.map((b) => ({ ...b, name: rn(b.name) })),
+    r2: r.r2.map((b) => ({ ...b, name: bucketName(b) })),
     kv: r.kv.map((k) => ({ ...k, name: rn(k.name), id: kvIds[rn(k.name)] })),
     queues: {
       producers: r.queues.producers.map((p) => ({ ...p, queue: rn(p.queue) })),
