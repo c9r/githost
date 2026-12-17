@@ -523,6 +523,21 @@ async function deliver(
   return acked < cursor.lastSeq ? "more" : "done";
 }
 
+/**
+ * What `accountId`'s home hasn't acked, delivered within the request that changed it, so its next
+ * read there sees the change (an invitation made, answered or withdrawn): one call. The delivery
+ * queued with the change still runs and finds nothing left; one that fails here is left to it. Safe
+ * beside it: the home applies each item once, and the ack only moves forward.
+ */
+async function deliverNow(
+  context: Tenant.Context,
+  accountId: number,
+): Promise<void> {
+  const home = homeOf(context, accountId);
+  if (home === null || home === context.entity.tenantId) return;
+  await deliver(context, home);
+}
+
 /** Queue `home`'s delivery for `dueAt`, unless one is queued for no later (due_at is the mark). */
 function scheduleDelivery(
   context: Tenant.Context,
@@ -656,11 +671,12 @@ const RECEIVED_PAGE = 100;
 
 /**
  * `GET /views/invitations`: the account's unexpired received invitations, oldest first, a page of
- * at most RECEIVED_PAGE after `cursor` (`<createdAt>.<tenantId>.<inviteId>`).
+ * at most RECEIVED_PAGE after `cursor` (`<createdAt>.<tenantId>.<inviteId>`). Null: every account's
+ * this home holds (a person's home holds only theirs and their agents').
  */
 function received(
   context: Tenant.Context,
-  accountId: number,
+  accountId: number | null,
   cursor: string | null,
   now: number,
 ): Views.ReceivedAnswer {
@@ -952,6 +968,7 @@ export {
   activity,
   agentRepos,
   deliver,
+  deliverNow,
   deliverQueued,
   grantChanged,
   invited,
