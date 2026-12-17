@@ -506,6 +506,27 @@ describe("RepoService /export", () => {
     ).toEqual([]);
   });
 
+  it("a rebuild that renames the table away first drops the snapshot, even with the old one left: its triggers went with it", async () => {
+    const r = await repository("private");
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    const away: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "away",
+      sql:
+        "ALTER TABLE refs RENAME TO refs_old;" +
+        "CREATE TABLE refs (name TEXT PRIMARY KEY, oid TEXT NOT NULL, peeled TEXT);" +
+        "INSERT INTO refs (name, oid, peeled) SELECT name, oid, peeled FROM refs_old;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, away]);
+      },
+    );
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
+  });
+
   it("a snapshot whose triggers copy `*` (older code) is dropped before migrating", async () => {
     const r = await repository("private");
     const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
