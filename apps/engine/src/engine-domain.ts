@@ -34,6 +34,9 @@ import { PARTS_MAX } from "./flight-bounds.ts";
 import {
   JOB_LOST,
   jobDeadlineMs,
+  REPORT_INLINE_MAX,
+  reportKey,
+  type StoredPackJobReport,
   LAST_CHOICE,
   SEARCH_MAX_SEGMENTS,
 } from "./engine.ts";
@@ -1536,7 +1539,23 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       this.ctx.storage.kv.get<JobRecord>(jobKey(record.jobId))?.door ??
       record.door;
     if (door !== undefined) await this.closeDoor(door);
-    await this.env.PackJobQueue.send(report);
+    const whole = JSON.stringify(report);
+    if (new TextEncoder().encode(whole).byteLength <= REPORT_INLINE_MAX)
+      await this.env.PackJobQueue.send(report);
+    else {
+      // Too large for a message: stored, and the message says where (repo's consumer reads it back).
+      const stored = reportKey(record.repo, record.jobId);
+      await this.env.packs.put(stored, whole, {
+        httpMetadata: { contentType: "application/json" },
+      });
+      const pointer: StoredPackJobReport = {
+        repo: record.repo,
+        job_id: record.jobId,
+        kind: record.kind,
+        stored,
+      };
+      await this.env.PackJobQueue.send(pointer);
+    }
     this.ctx.storage.kv.delete(jobKey(record.jobId));
     // The last job ended: a restart held for it goes now.
     if (this.jobRecords().length === 0 && this.restartHeld !== null) {

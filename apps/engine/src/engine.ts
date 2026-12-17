@@ -2108,6 +2108,30 @@ export interface PackJobReport {
     | { ok: false; error: string };
 }
 
+/**
+ * Most bytes of a report sent whole on githost-pack-jobs: under a Queues message's 128 KB, with room
+ * for the envelope. A scan's answer has a line per pack (about 140 bytes), so a repository past
+ * about 800 packs outgrew it, its send threw, and every scan was refused at its deadline, its answer
+ * lost (githost/githost, 2,000+ packs, 2026-12-17).
+ */
+export const REPORT_INLINE_MAX = 100 * 1024;
+
+/**
+ * A report too large to send whole (REPORT_INLINE_MAX): the whole report stored in R2 at `stored`
+ * (reportKey), which repo's consumer reads back and deletes. `tmp/` expires, so one never delivered
+ * goes in a day.
+ */
+export interface StoredPackJobReport {
+  repo: string;
+  job_id: string;
+  kind: Job["kind"];
+  stored: string;
+}
+
+/** Where job `jobId` of repository `repo` keeps a report too large to send whole. */
+export const reportKey = (repo: string, jobId: string): string =>
+  `tmp/reports/${repo}/${jobId}.json`;
+
 // --- EngineEgress (WorkerEntrypoint, props {repo}: the Container's only way out) ---
 
 /**
