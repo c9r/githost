@@ -11,3 +11,4 @@ plugins/githost/test
 !scripts/backup-upload.ts
 !scripts/backup-scheduled.ts
 !scripts/env.ts
+!packages/lib/src/backup-run.ts
