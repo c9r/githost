@@ -272,7 +272,15 @@ async function commentRoute(
 ): Promise<Response> {
   const n = numberOf(id);
   if (method === "GET")
-    return json(await Issues.getComment(await reading(call), owner, name, n));
+    return json(
+      await Issues.getComment(
+        await reading(call),
+        owner,
+        name,
+        n,
+        wantsBodyHtml(call.request),
+      ),
+    );
   if (method === "PATCH") {
     const { deps, body } = await writing(call);
     return json(await Issues.editComment(deps, owner, name, n, body));

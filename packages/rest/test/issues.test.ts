@@ -86,6 +86,17 @@ void describe("issues", () => {
     );
   });
 
+  void it("adds a comment's body as HTML when it's asked for, and only then", async () => {
+    const { deps } = world(mona);
+    const plain = await getComment(deps, "mona", "kiosk", 5);
+    const rendered = await getComment(deps, "mona", "kiosk", 5, true);
+    assert.equal(
+      rendered.body_html,
+      plain.body === "" ? "" : `<p>${plain.body}</p>`,
+    );
+    assert.equal("body_html" in plain, false);
+  });
+
   void it("reads and edits an issue: state and state_reason in GitHub's words", async () => {
     const { deps, collabCalls } = world(mona);
     const got = await getIssue(deps, "mona", "kiosk", 1);
