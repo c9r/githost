@@ -12,7 +12,12 @@
 import * as Tenant from "@githost/repo/tenant";
 import { isAgentId, namedByIds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
-import type { Collaborator, Permission, RepoTeam } from "../access";
+import {
+  permissionLabel,
+  type Collaborator,
+  type Permission,
+  type RepoTeam,
+} from "../access";
 import { accountIdOf } from "../account/org-settings";
 import type { Services } from "../services/request";
 import type { FoundRepo } from "./page";
@@ -288,17 +293,41 @@ export async function grantAccess(
   });
 }
 
-/** Takes `login`'s direct grant away. */
+/**
+ * Takes `login`'s direct grant away, and says in a sentence where it stands then: an agent may still
+ * reach the repository through the agent that made it, or by its organization's grant (#105), and
+ * whoever removed it is told so rather than that it's out.
+ */
 export async function removeAccess(
   s: Services,
   r: FoundRepo,
   login: string,
-): Promise<void> {
+): Promise<string> {
   const id = await accountIdOf(s, login);
-  await onTenant(s, (t) => {
+  const { stillReaches } = await onTenant(s, (t) => {
     s.budget.spend("tenant delete access");
     return Tenant.deleteAccess(t, tenantOf(r), r.repoId, id);
   });
+  return removedWords(login, stillReaches);
+}
+
+/** What removing `login`'s direct grant left it, in a sentence. */
+export function removedWords(
+  login: string,
+  still: Tenant.Reach.StillReaches | null,
+): string {
+  if (still === null) return `${login} no longer has access.`;
+  const gone = `${login} no longer has direct access`;
+  if (still.role === null)
+    return `${gone}, but it may still reach this repository through the agent that made it. Check that agent's access here, or narrow ${login}'s grant.`;
+  const role = permissionLabel(PERMISSION[still.role]);
+  if (still.maker === null)
+    return `${gone}, but it still reaches this repository as ${role} by its organization's grant. Narrow ${login}'s grant to keep it out.`;
+  const theirs =
+    still.maker.role === null
+      ? ""
+      : ` ${permissionLabel(PERMISSION[still.maker.role])}`;
+  return `${gone}, but it still reaches this repository as ${role} through ${still.maker.login}'s${theirs} role, which made it. Remove ${still.maker.login}'s access here, or narrow ${login}'s grant, to keep it out.`;
 }
 
 /** Withdraws the invitation `inviteId`. */

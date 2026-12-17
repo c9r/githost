@@ -208,4 +208,9 @@ function visited(
 }
 
 export type { Made };
-export { chained, gone, of, rankOn, visited };
+/** The chain a visiting agent's visits left here, its maker first. */
+function chainOf(made: { readonly chain: string }): readonly number[] {
+  return ids(made.chain);
+}
+
+export { chainOf, chained, gone, of, rankOn, visited };

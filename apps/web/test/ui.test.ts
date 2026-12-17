@@ -4986,7 +4986,7 @@ void describe("server rendering", () => {
       page,
       /Through <a href="[^"]*scout"[^>]*>acceptance\/scout<\/a>, which made it/,
     );
-    assert.match(page, /aria-label="Shut out acceptance\/lookout"/);
+    assert.match(page, /aria-label="Keep acceptance\/lookout out"/);
     // The visible words lead the name (WCAG 2.5.3); whose is said to screen readers after them.
     assert.match(
       page,
@@ -4995,16 +4995,23 @@ void describe("server rendering", () => {
     const shutting = await get(
       "/acceptance/atlas/settings/access?confirm=remove&login=acceptance%2Flookout",
     );
-    assert.match(shutting, /acceptance\/scout keeps its own/);
+    // It holds no role of its own to remove: the dialog says whose it reaches through, and offers
+    // to remove that (#105).
     assert.match(
-      where(
-        await post({
-          action: "remove",
-          login: "acceptance/lookout",
-          maker: "acceptance/scout",
-        }),
-      ),
-      /done=acceptance\/lookout is shut out of this repository\./,
+      shutting,
+      /it reaches this repository through acceptance\/scout, which made it/,
+    );
+    assert.match(
+      shutting,
+      /Remove acceptance\/scout&#39;s access|Remove acceptance\/scout's access/,
+    );
+    assert.match(shutting, /name="login" value="acceptance\/scout"/);
+    // Removed anyway (the API's remove, say), it isn't told the agent is out.
+    assert.match(
+      decodeURIComponent(
+        where(await post({ action: "remove", login: "acceptance/lookout" })),
+      ).replaceAll("+", " "),
+      /acceptance\/lookout no longer has direct access, but it still reaches this repository as Write through acceptance\/scout's Write role/,
     );
     assert.match(
       await get("/acceptance/atlas/settings/access?edit=acceptance%2Fcourier"),

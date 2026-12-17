@@ -10852,17 +10852,61 @@ describe("an agent an agent made", () => {
       as("person"),
       { role, refs: null, paths: null },
     );
-  const takeOff = (
+  /**
+   * A shut-out row as one already kept is read (#105): nothing writes a new one but a restore, which
+   * is how this puts it, until the rows are settled and the list goes (shut-out.md).
+   */
+  const takeOff = async (
     object: string,
     repoId: number,
     id: number,
-  ): Promise<unknown> =>
-    ok(
+  ): Promise<unknown> => {
+    await ok(
       object,
       "DELETE",
       "/reach/access/" + String(repoId) + "/" + String(id),
       as("person"),
     );
+    return ok(
+      object,
+      "PUT",
+      "/reach/restore/" + String(repoId) + "/" + String(id),
+      { kind: "service", iss: "api", purpose: "admin", for: "person" },
+      { role: null },
+    );
+  };
+
+  it("isn't shut out by removing it: told it still reaches through its maker, and through whom (#105)", async () => {
+    await desk();
+    await made(WORKER, [A.agent, A.person]);
+    await give(home, DESK, A.agent, "write");
+    await give(home, DESK, WORKER, "admin");
+    const removed = await ok(
+      home,
+      "DELETE",
+      "/reach/access/" + String(DESK) + "/" + String(WORKER),
+      as("person"),
+    );
+    expect(removed).toEqual({
+      stillReaches: {
+        role: "write",
+        maker: { accountId: A.agent, login: LOGINS.agent, role: "write" },
+      },
+    });
+    expect(await role(home, DESK)).toBe("write");
+    expect(await people(home, DESK)).toMatchObject({ shutOut: [] });
+    // Its maker's taken away too: the worker is out. The maker's own chain isn't kept here, so it
+    // isn't told it's out, only that it may reach this through an agent that made it.
+    expect(
+      await ok(
+        home,
+        "DELETE",
+        "/reach/access/" + String(DESK) + "/" + String(A.agent),
+        as("person"),
+      ),
+    ).toEqual({ stillReaches: { role: null, maker: null } });
+    expect(await role(home, DESK)).toBe(null);
+  });
 
   /** What can() is told for one of its requests. */
   const answered = (

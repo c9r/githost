@@ -1418,14 +1418,14 @@ class TenantDomain extends DurableObject<Env> {
         return noContent();
       }
       case "DELETE /reach/access/:repoId/:accountId": {
-        const home = ReachOps.removeAccess(
+        const { home, answer } = ReachOps.removeAccess(
           access,
           param(params, "repoId"),
           param(params, "accountId"),
         );
         // The grantee's home hears it before this answers (one call; the queue retries a failure).
         if (home !== null) await ViewsOps.deliver(access.context, home);
-        return noContent();
+        return json(answer);
       }
       case "GET /reach/assignable":
         return json(

@@ -66,9 +66,8 @@ if (Astro.request.method === "POST" && manage) {
       await cancelInvitation(services, found, Number(form.get("id")));
       return Astro.redirect(withQ({ done: `${login}'s invitation is canceled.` }), 303);
     } else if (action === "remove") {
-      await removeAccess(services, found, login);
-      const shut = form.get("maker") !== null;
-      return Astro.redirect(withQ({ done: shut ? `${login} is shut out of this repository.` : `${login} no longer has direct access.` }), 303);
+      const done = await removeAccess(services, found, login);
+      return Astro.redirect(withQ({ done }), 303);
     } else if (action === "add-team") {
       const team = String(form.get("team") ?? "");
       await grantTeam(services, found, team, permission);
@@ -208,15 +207,14 @@ const writes = (p: Permission) => order[p] <= order.push;
                   {manage && removing !== c && (
                     <div class="set-row-side">
                       <Button size="sm" href={`${withQ({ edit: c.login })}#grant`} aria-label={`Change ${c.login}'s access`}>Change…</Button>
-                      <Button size="sm" href={`${withQ({ confirm: "remove", login: c.login })}#remove`} aria-label={c.maker === null ? `Remove ${c.login}` : `Shut out ${c.login}`}>{c.maker === null ? "Remove…" : "Shut out…"}</Button>
+                      <Button size="sm" href={`${withQ({ confirm: "remove", login: c.login })}#remove`} aria-label={c.maker === null ? `Remove ${c.login}` : `Keep ${c.login} out`}>{c.maker === null ? "Remove…" : "Keep out…"}</Button>
                     </div>
                   )}
                 </div>
                 {removing === c && c.maker !== null && (
-                  <Confirm id="remove" title={`Shut out ${c.login}?`} action={back} value="remove" confirm="Yes, shut it out" cancel={back}>
-                    {c.login} and any agent it made lose access here at once: git and the API alike. {c.maker} keeps its own. What a public repository shows everyone stays.
-                    <input slot="fields" type="hidden" name="login" value={c.login} />
-                    <input slot="fields" type="hidden" name="maker" value={c.maker} />
+                  <Confirm id="remove" title={`Keep ${c.login} out?`} action={back} value="remove" confirm={`Remove ${c.maker}'s access`} cancel={back}>
+                    {c.login} holds no role here of its own: it reaches this repository through {c.maker}, which made it. Removing {c.maker}'s direct access takes it from both at once, and from every agent {c.maker} made, git and the API alike. To keep {c.maker} here and {c.login} out, narrow {c.login}'s grant on its own page instead.
+                    <input slot="fields" type="hidden" name="login" value={c.maker} />
                   </Confirm>
                 )}
                 {removing === c && c.maker === null && (

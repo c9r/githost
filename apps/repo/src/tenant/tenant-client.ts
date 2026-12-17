@@ -695,13 +695,15 @@ async function deleteTenantAccess(
   ref: Tenant.Ref,
   repoId: number,
   accountId: number,
-): Promise<void> {
-  await callTenant(
-    access,
-    ref,
-    "DELETE",
-    "/reach/access/" + seg(repoId) + "/" + seg(accountId),
-  );
+): Promise<Reach.RemovedAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "DELETE",
+      "/reach/access/" + seg(repoId) + "/" + seg(accountId),
+    )
+  ).json<Reach.RemovedAnswer>();
 }
 
 /** `GET /reach/people` (a principal): who holds a role on a repository, by login, and through what. */

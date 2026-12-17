@@ -29,6 +29,7 @@ import { isCutOff, isNoGrant, storedGrant } from "./reach-grant.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as MadeOps from "./made-ops.ts";
+import * as MadeSql from "./made-sql.ts";
 import * as ReachAskersOps from "./reach-askers-ops.ts";
 import * as ReachInvitedOps from "./reach-invited-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
@@ -68,6 +69,8 @@ import {
   type CappedBy,
   type CountsAs,
   type RoleAnswer,
+  type RemovedAnswer,
+  type StillReaches,
   type RoleQuery,
   type Source,
   type PeopleQuery,
@@ -1451,19 +1454,20 @@ async function agentHomeToLearn(
 
 /**
  * `DELETE /reach/access/:repoId/:accountId`: a direct grant withdrawn, and an invitation they have
- * waiting here, as on GitHub, so they can't accept their way back in; an agent is shut out of the
- * repository too, so one that reached it through its maker no longer does. The grantee's home the
- * change goes to (null: none), which the route delivers to before it answers, so the home stops
- * listing the repository at once (main's hideRemoved).
+ * waiting here, as on GitHub, so they can't accept their way back in. An agent isn't shut out any
+ * more (#105, program projects/platform/notebooks/shut-out.md): one that reaches the repository
+ * through its maker's role, or by its organization's grant, still does, and the answer says so. The
+ * grantee's home the change goes to (null: none), which the route delivers to before it answers, so
+ * the home stops listing the repository at once (main's hideRemoved).
  */
 function removeAccess(
   access: Tenant.ContextAccess,
   repoId: number,
   accountId: number,
-): number | null {
+): { readonly home: number | null; readonly answer: RemovedAnswer } {
   const context = access.context;
   TenantAuth.requireRepoAdmin(access, repoId);
-  return AuditActs.byCaller(access, Date.now(), (): number | null => {
+  const home = AuditActs.byCaller(access, Date.now(), (): number | null => {
     const now = Date.now();
     const invite = ReachSql.removeRepoInvitationOf(
       context.sql,
@@ -1476,16 +1480,62 @@ function removeAccess(
         : ViewsOps.uninvited(context, accountId, invite, now);
     const held =
       ReachSql.removeAccess(context.sql, repoId, accountId) !== undefined;
-    // An agent another agent made reaches what its maker does: taken off, it's kept out until it's
-    // given a role here again.
-    const shut =
-      isAgentId(accountId) && ReachSql.shutOut(context.sql, repoId, accountId);
-    if (!held && !shut) return told;
-    ReachAskersOps.changed(context);
     if (!held) return told;
+    ReachAskersOps.changed(context);
     ViewsOps.grantChanged(context, repoId, accountId, null, now);
     return ViewsOps.standingChanged(context, accountId, now);
   });
+  return {
+    home,
+    answer: { stillReaches: stillReaches(context, repoId, accountId) },
+  };
+}
+
+/**
+ * What an agent holds on `repoId` with no direct grant: the lowest rank over it and its chain, as
+ * role() reads it; and through whom, its maker when the chain above it reaches the repository, else
+ * its organization's grant. Its chain is its home's record (an agent homed here) or the one its
+ * visits left (made_agents); with neither, it may still reach it, and that's what's answered.
+ */
+function stillReaches(
+  context: Tenant.Context,
+  repoId: number,
+  accountId: number,
+): StillReaches | null {
+  if (!isAgentId(accountId)) return null;
+  const { sql } = context;
+  const made = MadeSql.select(sql, accountId);
+  const chain =
+    DirectorySql.selectChain(sql, accountId) ??
+    (made === undefined ? null : MadeOps.chainOf(made));
+  const options = { public: false, direct: true };
+  if (chain === null) {
+    const own = ReachSql.chainRankOn(sql, repoId, [accountId], options);
+    return { role: own === 0 ? null : ReachSql.roleAt(own), maker: null };
+  }
+  const lowest = ReachSql.chainRankOn(
+    sql,
+    repoId,
+    [accountId, ...chain],
+    options,
+  );
+  if (lowest === 0) return null;
+  const makerId = chain[0];
+  const above =
+    makerId === undefined
+      ? 0
+      : ReachSql.chainRankOn(sql, repoId, chain, options);
+  return {
+    role: ReachSql.roleAt(lowest),
+    maker:
+      makerId === undefined || above === 0
+        ? null
+        : {
+            accountId: makerId,
+            login: loginOf(context, makerId),
+            role: ReachSql.roleAt(above),
+          },
+  };
 }
 
 /** Logins one people page looks at, at most: a page is read within one window of the login order. */

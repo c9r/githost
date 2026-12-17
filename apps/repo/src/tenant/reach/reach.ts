@@ -51,6 +51,25 @@ interface CappedBy {
   readonly role: Role | null;
 }
 
+/**
+ * `DELETE /reach/access`'s answer: what the account still holds on the repository once its direct
+ * grant is gone, so whoever removed it isn't told it's out when it isn't. Null: nothing.
+ */
+interface RemovedAnswer {
+  readonly stillReaches: StillReaches | null;
+}
+
+/**
+ * An agent that still reaches a repository without a direct grant: with `role` through its maker's
+ * role there (`maker`, whom the role or the agent's grant changes), or as an organization's agent by
+ * its grant (`maker` null). `role` null: its chain isn't known here, and it may reach it through an
+ * agent that made it.
+ */
+interface StillReaches {
+  readonly role: Role | null;
+  readonly maker: CappedBy | null;
+}
+
 interface RoleAnswer {
   readonly role: Role | null;
   /**
@@ -785,6 +804,8 @@ export type {
   CappedBy,
   CountsAs,
   RoleAnswer,
+  RemovedAnswer,
+  StillReaches,
   GrantScope,
   AgentGrant,
   AgentStop,

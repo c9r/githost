@@ -4303,7 +4303,20 @@ const TENANTS: Record<
       });
     // A repository admin's direct grants and invitations; nothing is kept.
     if (/^\/reach\/access\/7\/\d+$/.test(url.pathname)) {
-      if (method === "DELETE") return new Response(null, { status: 204 });
+      // Lookout keeps what it reaches through scout, its maker; anyone else is out.
+      if (method === "DELETE")
+        return json({
+          stillReaches: url.pathname.endsWith("/" + String(LOOKOUT))
+            ? {
+                role: "write",
+                maker: {
+                  accountId: SCOUT,
+                  login: "acceptance/scout",
+                  role: "write",
+                },
+              }
+            : null,
+        });
       // A PUT answers the grant as it now stands, with the limits it didn't name as they were.
       if (method === "PUT")
         return json({

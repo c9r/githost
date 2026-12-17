@@ -534,7 +534,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2 + TOLD_AT_ONCE,
     summary:
-      "Withdraw a direct grant and an invitation waiting here; a non-member's home is told in the request (1), so it's gone at once.",
+      "Withdraw a direct grant and an invitation waiting here; a non-member's home is told in the request (1), so it's gone at once. An agent isn't shut out (#105): 200 {stillReaches}, what it still holds here through its maker's role or its organization's grant (`role` null when its chain isn't known here), or null.",
   },
   {
     aspect: "reach",
