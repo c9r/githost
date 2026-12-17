@@ -1,0 +1,77 @@
+---
+/**
+ * A Project's views and the current one's filter (VIEWS.md "Shared pieces"): the views as tabs,
+ * each a link with its layout's icon, the current one aria-current; under them the filter box, one
+ * real `<input type="search">` in a GET form (the address's other overrides kept as hidden fields),
+ * so it works without JavaScript. A part of the filter that didn't apply is named under the box,
+ * the rest still applied. While the address changes the saved view, "Unsaved changes" and Discard
+ * (Save comes with the view's writes).
+ *
+ * @example <ViewBar views={views} current={view.number} tabHref={(n) => `${base}/views/${n}`} href={href} filter={grid.applied.filter} errors={grid.filterErrors} shown={grid.total} />
+ */
+import type { FilterError, ViewLayout, ViewVal } from "@githost/repo/projects";
+import type { IconName } from "../icons";
+import type { ViewHref } from "../../lib/projects/view-href";
+import Button from "../Button.astro";
+import Icon from "../Icon.astro";
+import UnderlineNav from "../UnderlineNav.astro";
+import { plural } from "../../lib/format";
+
+interface Props {
+  views: readonly ViewVal[];
+  current: number;
+  tabHref: (n: number) => string;
+  href: ViewHref;
+  /** The filter applied: the address's, else the view's; null for none. */
+  filter: string | null;
+  errors: readonly FilterError[];
+  /** Items the filter matches. */
+  shown: number;
+}
+const { views, current, tabHref, href, filter, errors, shown } = Astro.props;
+const ICON: Record<ViewLayout, IconName> = { table: "table", board: "project", roadmap: "milestone" };
+// The other overrides, kept across a new filter.
+const keep = [...new URL(href.with({ filter: undefined }), "https://githost.invalid").searchParams];
+const errorsId = "pj-filter-errors";
+---
+<div class="pj-bar">
+  <UnderlineNav label="Views" class="pj-tabs" items={views.map((v) => ({ label: v.name, href: tabHref(v.number), icon: ICON[v.layout], current: v.number === current }))} />
+  <div class="pj-tools">
+    <form method="get" class="pj-filter" role="search" aria-label="Filter items">
+      {keep.map(([k, v]) => <input type="hidden" name={k} value={v} />)}
+      <label for="pj-filter-q" class="sr-only">Filter by keyword or by field</label>
+      <span class="pj-filter-box">
+        <Icon name="filter" class="pj-filter-i" />
+        <input id="pj-filter-q" class="input" type="search" name="filter" value={filter ?? ""} placeholder="Filter by keyword or by field" autocomplete="off" spellcheck="false" aria-describedby={errors.length > 0 ? errorsId : undefined} aria-invalid={errors.length > 0 ? "true" : undefined} />
+      </span>
+      <Button type="submit" size="md">Filter</Button>
+    </form>
+    <p class="pj-shown small muted">{plural(shown, "item")}</p>
+    {href.unsaved && (
+      <p class="pj-unsaved small">
+        <span class="pj-unsaved-dot" aria-hidden="true"></span>Unsaved changes
+        <a href={href.saved()}>Discard</a>
+      </p>
+    )}
+  </div>
+  {errors.length > 0 && (
+    <ul class="pj-errors small" id={errorsId}>
+      {errors.map((e) => <li><Icon name="alert" /><span><code>{e.qualifier}</code> was left out: {e.message}. The rest of the filter applied.</span></li>)}
+    </ul>
+  )}
+</div>
+<style>
+  .pj-bar { display: grid; gap: var(--space-3); min-width: 0; }
+  .pj-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+  .pj-filter { display: flex; flex: 1 1 24rem; gap: var(--space-2); min-width: 0; margin: 0; }
+  .pj-filter-box { position: relative; display: flex; flex: 1; min-width: 0; }
+  .pj-filter-box .input { flex: 1; min-width: 0; padding-inline-start: calc(var(--space-3) + 16px + var(--space-2)); }
+  .pj-filter-box :global(.pj-filter-i) { position: absolute; inset-inline-start: var(--space-3); top: 50%; translate: 0 -50%; color: var(--fg-muted); pointer-events: none; }
+  .pj-shown, .pj-unsaved { margin: 0; white-space: nowrap; }
+  .pj-unsaved { display: inline-flex; align-items: center; gap: var(--space-2); }
+  .pj-unsaved-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-accent); }
+  .pj-errors { display: grid; gap: var(--space-1); margin: calc(-1 * var(--space-1)) 0 0; padding: 0; list-style: none; color: var(--fg-attention); }
+  .pj-errors li { display: flex; align-items: baseline; gap: var(--space-2); }
+  .pj-errors :global(.octicon) { flex: none; position: relative; top: 2px; }
+  .pj-errors code { color: var(--fg-default); }
+</style>
