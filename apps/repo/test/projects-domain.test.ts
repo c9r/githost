@@ -459,6 +459,84 @@ describe("a Project", () => {
     ).toBe(400);
   });
 
+  it("holds a person's fine-grained token to its Projects permission, and a full credential to none", async () => {
+    const tokenSeal = (id: number, scopes: Record<string, "read" | "write">) =>
+      testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...person(id),
+          token: {
+            id: "t" + String(id),
+            scopes,
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+        },
+      });
+    const org = await makeProject(ORG, "projorg", OWNER, "Token board");
+    const own = await makeProject(OWNER, "p4801", OWNER, "Token own");
+    const read = async (pid: number, token: string) =>
+      (await call(projectOf(pid), token, "GET", "/")).status;
+    const draft = async (pid: number, token: string) =>
+      (await call(projectOf(pid), token, "POST", "/drafts", { title: "t" }))
+        .status;
+    const none = await tokenSeal(OWNER, { contents: "write" });
+    const reads = await tokenSeal(OWNER, { organization_projects: "read" });
+    const writes = await tokenSeal(OWNER, { organization_projects: "write" });
+    // An org's Project: without the permission outside; read reads (the base role isn't none); write
+    // keeps the owner's standing.
+    expect([await read(org.id, none), await draft(org.id, none)]).toEqual([
+      404, 404,
+    ]);
+    expect([await read(org.id, reads), await draft(org.id, reads)]).toEqual([
+      200, 403,
+    ]);
+    expect([await read(org.id, writes), await draft(org.id, writes)]).toEqual([
+      200, 201,
+    ]);
+    // Where the base role reads nothing, an owner on a read token still reads (both allow it); a
+    // member on one doesn't.
+    await runInDurableObject(
+      projectOf(org.id),
+      (_o, state: DurableObjectState) => {
+        state.storage.sql.exec("UPDATE project SET base_role = 'none'");
+      },
+    );
+    const memberReads = await tokenSeal(MEMBER, {
+      organization_projects: "read",
+    });
+    expect([
+      await read(org.id, reads),
+      await read(org.id, memberReads),
+    ]).toEqual([200, 404]);
+    // A person's own Project: GitHub has no user permission for Projects, so a fine-grained token
+    // doesn't reach it, whatever it holds; a full credential does.
+    expect(await read(own.id, writes)).toBe(404);
+    const full = await sealOf(OWNER);
+    expect([await read(own.id, full), await draft(own.id, full)]).toEqual([
+      200, 201,
+    ]);
+    // Nor does a collaborator's role reach past the token.
+    await ok(
+      call(projectOf(own.id), full, "PUT", "/collaborators", {
+        collaborators: [
+          { id: STRANGER, login: "p4803", type: "User", role: "admin" },
+        ],
+      }),
+    );
+    expect(
+      await read(
+        own.id,
+        await tokenSeal(STRANGER, { organization_projects: "write" }),
+      ),
+    ).toBe(404);
+    expect(await read(own.id, await sealOf(STRANGER))).toBe(200);
+  });
+
   it("shows each viewer the items of the repositories it reads", async () => {
     const owner = await sealOf(OWNER);
     // Two private repositories, an issue in each, on their owner's board.
