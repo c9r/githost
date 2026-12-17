@@ -46,7 +46,7 @@ const names = (ids: readonly number[]) => [...new Set(ids.map((id) => { const u 
 const folded = assuming.slice(OPEN);
 /** Of what the viewer asked, how many show before the rest fold. */
 const ASKED = 3;
-const askedShown = (a: (typeof asked)[number]) => ({ asked: a, href: issuePath(name, a.issue), title: issueTitle(a.issue), agents: a.agents.map((x) => ({ agent: who(x.agentId), since: x.since, run: x.run })), restart: (u: User) => (u.agent_owner?.login !== undefined && u.agent_owner.login === Astro.locals.me?.name ? "/agents/stopped" : undefined) });
+const askedShown = (a: (typeof asked)[number]) => ({ asked: a, href: issuePath(name, a.issue), title: issueTitle(a.issue), agents: a.agents.map(({ agentId, ...x }) => ({ agent: who(agentId), ...x })), restart: (u: User) => (u.agent_owner?.login !== undefined && u.agent_owner.login === Astro.locals.me?.name ? "/agents/stopped" : undefined) });
 
 /** How much of the board is in order, whenever some open card isn't. */
 const inOrder = orderWords(rows.length, rows.length + unranked);

@@ -217,8 +217,6 @@ export async function readStanding(
           comments,
           said.agents.map((a) => ({
             agentId: a.agentId,
-            login: who(a.agentId).login,
-            ownerId: a.ownerId,
             newest:
               a.status === null
                 ? null
