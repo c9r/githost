@@ -1,11 +1,11 @@
 {
   "uses": {
     "AccountDomain GET /whoami": {
-      "read": 439,
+      "read": 7,
       "written": 0
     },
     "AccountDomain POST /rate/charge": {
-      "read": 613,
+      "read": 6,
       "written": 0
     },
     "EngineDomain POST /code/:action": {
@@ -17,51 +17,47 @@
       "written": 1
     },
     "InboxDomain alarm": {
-      "read": 47,
+      "read": 14,
       "written": 2
     },
     "InboxDomain GET /threads": {
-      "read": 79,
+      "read": 13,
       "written": 0
-    },
-    "InboxDomain message slots/settle": {
-      "read": 19,
-      "written": 6
     },
     "InboxDomain message wake/judge": {
       "read": 10,
       "written": 2
     },
     "InboxDomain POST /deliveries/take": {
-      "read": 91,
+      "read": 25,
       "written": 6
     },
     "InboxDomain POST /replication/deliver": {
-      "read": 88,
+      "read": 22,
       "written": 11
     },
     "InboxDomain POST /subjects/read": {
-      "read": 82,
+      "read": 16,
       "written": 2
     },
     "RepoDomain alarm": {
-      "read": 666,
+      "read": 58,
       "written": 4
     },
     "RepoDomain GET /issues": {
-      "read": 652,
+      "read": 43,
       "written": 0
     },
     "RepoDomain GET /issues/:number(\\d+)/page": {
-      "read": 673,
+      "read": 64,
       "written": 0
     },
     "RepoDomain GET /record": {
-      "read": 641,
+      "read": 32,
       "written": 0
     },
     "RepoDomain GET /statuses": {
-      "read": 634,
+      "read": 25,
       "written": 0
     },
     "RepoDomain message ci/dispatch": {
@@ -93,75 +89,79 @@
       "written": 9
     },
     "RepoDomain POST /code/:action": {
-      "read": 639,
+      "read": 30,
       "written": 0
     },
     "RepoDomain POST /git/fetch": {
-      "read": 644,
+      "read": 35,
       "written": 0
     },
     "RepoDomain POST /git/receive/commit": {
-      "read": 1435,
-      "written": 56
+      "read": 212,
+      "written": 55
     },
     "RepoDomain POST /git/receive/start": {
-      "read": 644,
+      "read": 36,
       "written": 5
     },
     "RepoDomain POST /git/refs": {
-      "read": 637,
+      "read": 28,
       "written": 0
     },
     "RepoDomain POST /issues": {
-      "read": 701,
+      "read": 92,
       "written": 29
     },
     "RepoDomain POST /issues/:number(\\d+)/comments": {
-      "read": 735,
+      "read": 126,
       "written": 33
     },
     "TenantDomain alarm": {
-      "read": 351,
+      "read": 27,
       "written": 2
     },
     "TenantDomain GET /reach/grants/:accountId": {
-      "read": 656,
+      "read": 10,
       "written": 0
     },
     "TenantDomain GET /reach/role": {
-      "read": 686,
+      "read": 41,
       "written": 0
     },
     "TenantDomain GET /statuses/around": {
-      "read": 666,
+      "read": 20,
       "written": 0
     },
     "TenantDomain message facts/write": {
-      "read": 17,
-      "written": 3
-    },
-    "TenantDomain message views/deliver": {
-      "read": 14,
+      "read": 20,
       "written": 5
     },
+    "TenantDomain message views/agent-reach": {
+      "read": 27,
+      "written": 4
+    },
+    "TenantDomain message views/deliver": {
+      "read": 11,
+      "written": 4
+    },
     "TenantDomain POST /replication/deliver": {
-      "read": 695,
-      "written": 21
+      "read": 49,
+      "written": 20
     },
     "TenantDomain POST /usage/ci/admit": {
-      "read": 665,
+      "read": 19,
       "written": 0
     },
     "TenantDomain POST /usage/reserve": {
-      "read": 687,
+      "read": 42,
       "written": 3
     },
     "TenantDomain POST /usage/settle": {
-      "read": 671,
+      "read": 25,
       "written": 7
     },
     "TenantDomain POST /views/receive": {
-      "read": 658,
+      "read": 12,
       "written": 7
     }
   },
