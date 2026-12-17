@@ -331,7 +331,13 @@ export function bindingTarget(base: string): Target {
       const r = await send("HEAD", key, "");
       if (r.status === 404) return null;
       if (r.status !== 200) return refused(r, `HEAD ${key}`);
-      return Number(r.headers.get("content-length"));
+      // The egress's OBJECT_SIZE (apps/engine/src/backup-egress.ts): a HEAD's content-length
+      // needn't survive workerd. Missing or unreadable fails, rather than reading as 0 and
+      // sending a locked object again.
+      const size = Number(r.headers.get("x-object-size") ?? "");
+      if (!Number.isSafeInteger(size) || size < 0)
+        throw new Error(`HEAD ${key}: no object size in the answer`);
+      return size;
     },
     async put(key, file) {
       const size = statSync(file).size;

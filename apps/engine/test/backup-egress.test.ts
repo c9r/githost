@@ -162,7 +162,8 @@ void describe("backupEgress's bucket", () => {
     assert.equal(put.status, 200);
     assert.equal(h.heard(), 1);
     const head = await call(h, "HEAD", "githost.example/index.json");
-    assert.equal(head.headers.get("content-length"), "2");
+    // The size in its own header, not content-length, which workerd decides from a null body.
+    assert.equal(head.headers.get("x-object-size"), "2");
     const got = await call(h, "GET", "githost.example/index.json");
     assert.equal(await got.text(), "{}");
     assert.equal(

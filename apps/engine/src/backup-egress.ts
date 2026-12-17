@@ -31,6 +31,12 @@ const HEADERS = [
 
 /** Where the bucket is, on githost.internal: `/bucket/<host>/<key>` (scripts/backup-upload.ts bindingTarget). */
 const BUCKET_PATH = "/bucket/";
+/**
+ * The header a HEAD answers an object's size in. Not content-length: workerd sets that from the
+ * body, and a HEAD's is null, so a stated one may arrive as 0 or not at all, and every stored pack
+ * would look missing and be sent again, into the bucket lock's refusal (rev-eng).
+ */
+const OBJECT_SIZE = "x-object-size";
 
 /**
  * The most one write carries: an object put whole, or one part of one put in parts. A Container's
@@ -158,9 +164,7 @@ async function bucketCall(
       const size = await bucket.head(key);
       return size === null
         ? new Response(null, { status: 404 })
-        : new Response(null, {
-            headers: { "content-length": String(size) },
-          });
+        : new Response(null, { headers: { [OBJECT_SIZE]: String(size) } });
     }
     const got = await bucket.get(key);
     return got === null

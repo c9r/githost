@@ -2,7 +2,6 @@
 // each repository's Container; JobDomain, each CI job's Container; ContainerDomain, each agent's;
 // EngineEgress, JobEgress, ContainerEgress and KeyDoor, what those Containers' calls out reach; and the default entry,
 // EngineService, which repo calls for streams and storage. It binds nothing in the platform.
-import type { R2Bucket } from "@cloudflare/workers-types";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import {
   getAuthClaims,
@@ -18,7 +17,8 @@ import * as AgentKeys from "./agent-keys.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import { BACKUP_OBJECT } from "./backup-domain.ts";
-import { type BackupBucket, backupEgress } from "./backup-egress.ts";
+import { backupEgress } from "./backup-egress.ts";
+import { backupBucket } from "./backup-r2.ts";
 import { githostOf } from "./container-domain.ts";
 import { egress, type EgressProps } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
@@ -142,39 +142,6 @@ async function instanceExportSeal(serviceKeys: string): Promise<string> {
     },
     now,
   );
-}
-
-/** The backup bucket's binding as the egress uses it: one R2 call each, a body streamed at its stated length. */
-function backupBucket(r2: R2Bucket): BackupBucket {
-  const sized = (
-    body: ReadableStream<Uint8Array>,
-    size: number,
-  ): ReadableStream<Uint8Array> => {
-    const fixed = new FixedLengthStream(size);
-    void body.pipeTo(fixed.writable).catch(() => undefined);
-    return fixed.readable;
-  };
-  return {
-    head: async (key) => (await r2.head(key))?.size ?? null,
-    get: async (key) => {
-      const o = await r2.get(key);
-      return o === null ? null : { body: o.body, size: o.size };
-    },
-    put: async (key, body, size) => {
-      await r2.put(key, sized(body, size));
-    },
-    begin: async (key) => (await r2.createMultipartUpload(key)).uploadId,
-    part: async (key, uploadId, partNumber, body, size) => {
-      const p = await r2
-        .resumeMultipartUpload(key, uploadId)
-        .uploadPart(partNumber, sized(body, size));
-      return { partNumber: p.partNumber, etag: p.etag };
-    },
-    complete: async (key, uploadId, parts) => {
-      await r2.resumeMultipartUpload(key, uploadId).complete([...parts]);
-    },
-    abort: (key, uploadId) => r2.resumeMultipartUpload(key, uploadId).abort(),
-  };
 }
 
 /** The backup Container's calls to githost.internal (backup-egress.ts): per request, the call or the bucket's, and telling BackupDomain. */
