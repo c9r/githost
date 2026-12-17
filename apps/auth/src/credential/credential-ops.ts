@@ -21,6 +21,7 @@ import {
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import * as Audit from "@githost/lib/audit";
 import * as AuditSql from "@githost/lib/audit-sql";
+import { MAX_CREDENTIAL_LENGTH } from "@githost/lib/shed";
 import * as AuditActs from "../audit/audit-acts.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -229,9 +230,6 @@ function parseVerifyBody(body: unknown): Credential.VerifyBody {
     throw invalid("page: true or absent");
   return { aud, rid, meter, ...(page === true ? { page } : {}) };
 }
-
-/** A credential's text is at most this long: a token is far shorter, and anything longer is junk. */
-const MAX_CREDENTIAL_LENGTH = 256;
 
 /** POST /service/credentials/verify's body: a front's, with the raw credential in it. */
 function parseServiceVerifyBody(body: unknown): Credential.ServiceVerifyBody {
