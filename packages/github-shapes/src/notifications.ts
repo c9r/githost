@@ -174,6 +174,14 @@ export function subjectLinks(
   if (!stored.startsWith("/")) return { url: null, html_url: stored };
   if (fullName === null || !BY_ID.test(stored))
     return { url: null, html_url: origin + stored };
+  // An issue file is named by its path in the record: its page is the record's, which opens a `.md`
+  // as the issue it is.
+  const file = /^\/repos\/\d+\/record\/file\?path=([^#&]+)$/.exec(stored)?.[1];
+  if (file !== undefined)
+    return {
+      url: null,
+      html_url: origin + "/" + fullName + "/record/" + decodeURIComponent(file),
+    };
   const page = stored.replace(BY_ID, "/" + fullName);
   const m = type === "CheckSuite" ? null : API_KINDS.exec(stored);
   const kind = m?.[1];

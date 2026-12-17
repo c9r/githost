@@ -177,7 +177,7 @@ void describe("threads", () => {
       links("File", "/repos/42/record/file?path=issues%2Fa.md"),
       {
         url: null,
-        html_url: ORIGIN + "/octo/cat/record/file?path=issues%2Fa.md",
+        html_url: ORIGIN + "/octo/cat/record/issues/a.md",
       },
     );
     // An account notice: its page, on this host or elsewhere.
