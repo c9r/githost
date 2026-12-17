@@ -9,6 +9,8 @@
 // or session tokens"; program projects/product/notebooks/claude-keys.md), and an administrator's
 // subscription on githost they run is theirs on their own machines.
 
+import { HttpError } from "@githost/lib/http-error";
+
 /** A key, at most, in characters: Anthropic's are about 110. */
 const MAX_CLAUDE_KEY = 512;
 /** An Anthropic API key: printable ASCII with no space, as a header carries it. */
@@ -174,6 +176,68 @@ interface ClaudeCall {
   readonly call: string;
 }
 
+/** A sealed box, at most, in characters: a pair is a few hundred bytes, and a box base64url's a little more. */
+const MAX_BOX = 16_384;
+
+const contract = (message: string): HttpError =>
+  new HttpError({ status: 400, type: "contract", message });
+
+const isTime = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+
+const isBox = (v: unknown): v is string =>
+  typeof v === "string" && v !== "" && v.length <= MAX_BOX;
+
+/** The seed every login call carries: {seed: sha256 hex, box, expiresAt}. */
+function seedOf(v: unknown): ClaudeLoginSeed {
+  const part = (name: string): unknown => Reflect.get(Object(v), name);
+  const [seed, box, expiresAt] = [part("seed"), part("box"), part("expiresAt")];
+  if (
+    typeof seed !== "string" ||
+    !/^[0-9a-f]{64}$/.test(seed) ||
+    !isBox(box) ||
+    !isTime(expiresAt)
+  )
+    throw contract("seed: {seed, box, expiresAt}, CLAUDE_LOGIN as the engine sealed it");
+  return { seed, box, expiresAt };
+}
+
+const generationOf = (v: unknown): number => {
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1)
+    throw contract("generation: the lease's, as the pair was given");
+  return v;
+};
+
+/** POST /claude-login's body: {seed, boot}. */
+function parseLoginAsk(body: unknown): ClaudeLoginAsk {
+  const boot: unknown = Reflect.get(Object(body), "boot");
+  if (typeof boot !== "string" || !/^[0-9a-f-]{36}$/.test(boot))
+    throw contract("boot: the container start's id");
+  return { seed: seedOf(Reflect.get(Object(body), "seed")), boot };
+}
+
+/** PUT /claude-login's body: {seed, generation, box, expiresAt}. */
+function parseLoginPut(body: unknown): ClaudeLoginPut {
+  const part = (name: string): unknown => Reflect.get(Object(body), name);
+  const [box, expiresAt] = [part("box"), part("expiresAt")];
+  if (!isBox(box) || !isTime(expiresAt))
+    throw contract("{box, expiresAt}: the refreshed pair, sealed, and when it expires");
+  return {
+    seed: seedOf(part("seed")),
+    generation: generationOf(part("generation")),
+    box,
+    expiresAt,
+  };
+}
+
+/** POST /claude-login/lease's body: {seed, generation}. */
+function parseLoginRenew(body: unknown): ClaudeLoginRenew {
+  return {
+    seed: seedOf(Reflect.get(Object(body), "seed")),
+    generation: generationOf(Reflect.get(Object(body), "generation")),
+  };
+}
+
 export type {
   ClaudeKeyAnswer as KeyAnswer,
   ClaudeKeyBody as KeyBody,
@@ -201,5 +265,8 @@ export {
   containersOn,
   LEASE_MS,
   loginContext,
+  parseLoginAsk,
+  parseLoginPut,
+  parseLoginRenew,
   runsOnToken,
 };

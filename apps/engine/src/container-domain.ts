@@ -36,6 +36,7 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { prefixOf } from "./agent-egress.ts";
 import type * as AgentGithost from "./agent-githost.ts";
 import * as AgentKeys from "./agent-keys.ts";
+import * as AgentLogin from "./agent-login.ts";
 import type { EngineEnv } from "./cloudflare.ts";
 import { GATEWAY_HOST, agentStart, imageOf } from "./agent-start.ts";
 import { StartOnce } from "./container-start.ts";
@@ -89,6 +90,11 @@ function githostOf(env: EngineEnv): AgentGithost.Githost {
       // would look in answers for a token nobody sent.
       token: env.CLAUDE_TOKEN?.trim(),
     },
+    login: {
+      text: env.CLAUDE_LOGIN?.trim(),
+      account: env.CLAUDE_LOGIN_ACCOUNT,
+      publicKeys: env.CLAUDE_PUBLIC_KEYS,
+    },
     send: (request) => fetch(request),
   };
 }
@@ -105,10 +111,15 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     const { kv } = ctx.storage;
     const life = new ContainerLife.ContainerLife({
       container,
-      start: (of, claude) =>
-        this.starts.ready(container, {
+      start: (of, claude) => {
+        // This start's own id: the sign-in is given once per start (agent-login.ts), never on the container's word.
+        const boot = crypto.randomUUID();
+        return this.starts.ready(container, {
           name: "ContainerDomain",
-          out: { host: GATEWAY_HOST, egress: () => this.egress(of) },
+          out: {
+            hosts: [GATEWAY_HOST, AgentLogin.LOGIN_HOST],
+            egress: () => this.egress(of, boot),
+          },
           internet: true,
           options: async () => {
             // Before the start, so no call goes out before its host is the key door's.
@@ -141,7 +152,8 @@ class ContainerDomain extends DurableObject<EngineEnv> {
           idleMs: ContainerLife.INACTIVE_MS,
           healthy: null,
           waitsMs: [],
-        }),
+        });
+      },
       forget: () => {
         this.starts.forget();
       },
@@ -167,11 +179,11 @@ class ContainerDomain extends DurableObject<EngineEnv> {
   }
 
   /** ContainerEgress, knowing whose container calls it. */
-  private egress(of: AgentGithost.Of): Fetcher {
+  private egress(of: AgentGithost.Of, boot: string): Fetcher {
     const egress: unknown = Reflect.get(this.ctx.exports, "ContainerEgress");
     const fetcher: unknown =
       typeof egress === "function"
-        ? Reflect.apply(egress, undefined, [{ props: { of } }])
+        ? Reflect.apply(egress, undefined, [{ props: { of, boot } }])
         : egress;
     if (!isFetcher(fetcher))
       throw new Error("ContainerDomain: no ContainerEgress in ctx.exports");

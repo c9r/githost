@@ -19,7 +19,6 @@
 //
 // Interleaving: the one await is the agent's standing. The row is read after it, and each write follows in the same
 // synchronous stretch.
-import { HttpError } from "@githost/lib/http-error";
 import type * as Account from "../account/account.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
@@ -29,68 +28,6 @@ import * as SessionClient from "../session/session-client.ts";
 import { signService } from "../sign.ts";
 import * as Claude from "./claude.ts";
 import * as ClaudeSql from "./claude-sql.ts";
-
-/** A sealed box, at most, in characters: a pair is a few hundred bytes, and a box base64url's a little more. */
-const MAX_BOX = 16_384;
-
-const contract = (message: string): HttpError =>
-  new HttpError({ status: 400, type: "contract", message });
-
-const isTime = (v: unknown): v is number =>
-  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
-
-const isBox = (v: unknown): v is string =>
-  typeof v === "string" && v !== "" && v.length <= MAX_BOX;
-
-/** The seed every login call carries: {seed: sha256 hex, box, expiresAt}. */
-function seedOf(v: unknown): Claude.LoginSeed {
-  const part = (name: string): unknown => Reflect.get(Object(v), name);
-  const [seed, box, expiresAt] = [part("seed"), part("box"), part("expiresAt")];
-  if (
-    typeof seed !== "string" ||
-    !/^[0-9a-f]{64}$/.test(seed) ||
-    !isBox(box) ||
-    !isTime(expiresAt)
-  )
-    throw contract("seed: {seed, box, expiresAt}, CLAUDE_LOGIN as the engine sealed it");
-  return { seed, box, expiresAt };
-}
-
-const generationOf = (v: unknown): number => {
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1)
-    throw contract("generation: the lease's, as the pair was given");
-  return v;
-};
-
-/** POST /claude-login's body: {seed, boot}. */
-function parseAsk(body: unknown): Claude.LoginAsk {
-  const boot: unknown = Reflect.get(Object(body), "boot");
-  if (typeof boot !== "string" || !/^[0-9a-f-]{36}$/.test(boot))
-    throw contract("boot: the container start's id");
-  return { seed: seedOf(Reflect.get(Object(body), "seed")), boot };
-}
-
-/** PUT /claude-login's body: {seed, generation, box, expiresAt}. */
-function parsePut(body: unknown): Claude.LoginPut {
-  const part = (name: string): unknown => Reflect.get(Object(body), name);
-  const [box, expiresAt] = [part("box"), part("expiresAt")];
-  if (!isBox(box) || !isTime(expiresAt))
-    throw contract("{box, expiresAt}: the refreshed pair, sealed, and when it expires");
-  return {
-    seed: seedOf(part("seed")),
-    generation: generationOf(part("generation")),
-    box,
-    expiresAt,
-  };
-}
-
-/** POST /claude-login/lease's body: {seed, generation}. */
-function parseRenew(body: unknown): Claude.LoginRenew {
-  return {
-    seed: seedOf(Reflect.get(Object(body), "seed")),
-    generation: generationOf(Reflect.get(Object(body), "generation")),
-  };
-}
 
 /**
  * The agent the engine's claim names, if it may hold the sign-in now: the account's own, live, with a container
@@ -273,11 +210,4 @@ async function hold(
   return { kind: "held", until, kept: fresher !== undefined };
 }
 
-export {
-  ask,
-  hold,
-  parseAsk,
-  parsePut,
-  parseRenew,
-  refuse as release,
-};
+export { ask, hold, refuse as release };

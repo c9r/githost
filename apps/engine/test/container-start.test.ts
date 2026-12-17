@@ -59,7 +59,7 @@ const tick = () => new Promise((r) => setTimeout(r, 1));
 function plan(c: FakeContainer, healthy = true): StartPlan<string> {
   return {
     name: "Engine",
-    out: { host: "egress.internal", egress: () => "egress" },
+    out: { hosts: ["egress.internal"], egress: () => "egress" },
     internet: false,
     // Deriving the keys yields, as engineInbound's crypto does.
     options: async () => {

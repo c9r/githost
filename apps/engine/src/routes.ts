@@ -270,6 +270,11 @@ const CONTAINER_EGRESS_PATHS: readonly (readonly [
   ["GET", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
   ["PUT", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
   ["DELETE", "/disk/:name", 1, "One R2 call, in the agent's own folder."],
+  // login.internal, the owner's sign-in under Remote Control (agent-login.ts): one call to githost each.
+  ["GET", "/claude-login", 1, "The owner's sign-in, once per container start, and its lease (1)."],
+  ["PUT", "/claude-login", 1, "A refreshed sign-in from the lease's holder (1)."],
+  ["POST", "/claude-login/lease", 1, "The holder, still there (1)."],
+  ["DELETE", "/claude-login/lease", 1, "The holder lets the lease go (1)."],
 ];
 const CONTAINER_EGRESS_ROUTES: readonly Route[] = CONTAINER_EGRESS_PATHS.map(
   ([method, path, subrequests, summary]): Route => ({

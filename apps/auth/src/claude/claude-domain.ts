@@ -2,6 +2,7 @@
 // container's leave to spend on it.
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
+import * as Claude from "./claude.ts";
 import * as LoginOps from "./claude-login-ops.ts";
 import * as ClaudeOps from "./claude-ops.ts";
 
@@ -46,7 +47,7 @@ async function postLogin(
   access: Account.ContextAccess,
   request: Request,
 ): Promise<Response> {
-  const body = LoginOps.parseAsk(await AccountOps.readJson(request));
+  const body = Claude.parseLoginAsk(await AccountOps.readJson(request));
   return AccountOps.json(await LoginOps.ask(access, body, Date.now()));
 }
 
@@ -55,7 +56,7 @@ async function putLogin(
   access: Account.ContextAccess,
   request: Request,
 ): Promise<Response> {
-  const body = LoginOps.parsePut(await AccountOps.readJson(request));
+  const body = Claude.parseLoginPut(await AccountOps.readJson(request));
   const put = { box: body.box, expiresAt: body.expiresAt };
   return AccountOps.json(
     await LoginOps.hold(access, body.seed, body.generation, put, Date.now()),
@@ -67,7 +68,7 @@ async function renewLogin(
   access: Account.ContextAccess,
   request: Request,
 ): Promise<Response> {
-  const body = LoginOps.parseRenew(await AccountOps.readJson(request));
+  const body = Claude.parseLoginRenew(await AccountOps.readJson(request));
   return AccountOps.json(
     await LoginOps.hold(access, body.seed, body.generation, undefined, Date.now()),
   );
