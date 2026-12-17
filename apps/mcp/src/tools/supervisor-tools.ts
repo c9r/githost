@@ -831,7 +831,7 @@ const startAgent: Tool = {
       making === null ? await reportOf(ctx, a) : await makeAgent(ctx, making);
     if (!isReport(report)) return report;
     const made = making !== null;
-    let started: Session.View;
+    let started: Session.Started;
     try {
       started = await ctx.call("auth", (token) =>
         SessionClient.startSession(
@@ -877,17 +877,37 @@ const startAgent: Tool = {
         state: started.state,
         runner: started.runner,
         resumes: started.resumes,
+        pending: started.pending,
       },
-      (made ? "Made and started " : "Started ") +
-        report.login +
-        " on runner " +
-        started.runner +
+      (made ? "Made " + report.login + ". " : "") +
         (started.state === "starting"
-          ? ": it starts when its runner takes it."
-          : "."),
+          ? startingWords(report.login, started.runner, started.pending)
+          : "Started " + report.login + " on runner " + started.runner + "."),
     );
   },
 };
+
+/**
+ * A start accepted and not yet running, said so it can't be read as running: what's still to do,
+ * how to watch it, and that one that can't finish says so (agents read this answer literally).
+ */
+function startingWords(
+  login: string,
+  runner: string,
+  pending: readonly Session.Pending[],
+): string {
+  const left = pending.map((p) =>
+    p === "guide" ? "its role's guide to read" : "its job to queue",
+  );
+  return (
+    "Accepted, not yet running: " +
+    login +
+    " is starting on runner " +
+    runner +
+    (left.length > 0 ? ", with " + left.join(" and ") + "," : "") +
+    " and runs when its runner takes it. Watch it with `agent`. A start that can't finish within ten minutes ends failed, `agent` says why, and its maker is told."
+  );
+}
 
 const setGoal: Tool = {
   name: "set_goal",
@@ -1429,8 +1449,12 @@ const renewAgent: Tool = {
         session: renewed.id,
         state: renewed.state,
         renews: renewed.renews,
+        pending: renewed.pending,
       },
-      "Renewed " + report.login + " on runner " + renewed.runner + ".",
+      "Renewed " +
+        report.login +
+        ". " +
+        startingWords(report.login, renewed.runner, renewed.pending),
     );
   },
 };

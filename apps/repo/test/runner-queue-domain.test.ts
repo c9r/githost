@@ -508,6 +508,81 @@ describe("jobs", () => {
     expect(await other.json()).toMatchObject({ type: "wrong-owner" });
   });
 
+  it("answers the same session's start asked again with its job, taken or with the queue full; another agent's is refused", async () => {
+    await fresh(RN1);
+    await register(RN1, 2);
+    const first = await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    // Its sender's retry, after an answer lost on the way: the same job, nothing queued again.
+    expect(
+      await ok(
+        RN1,
+        "POST",
+        "/jobs",
+        session("session"),
+        start("a-1", 901, "ann"),
+      ),
+    ).toEqual(first);
+    expect(await take()).toMatchObject({ kind: "start", session: "a-1" });
+    expect(
+      await ok(
+        RN1,
+        "POST",
+        "/jobs",
+        session("session"),
+        start("a-1", 901, "ann"),
+      ),
+    ).toEqual(first);
+    // The first try counts toward the limits; its retry is never refused by them.
+    await runInDurableObject(
+      env.RunnerQueueDomain.getByName(RN1),
+      (_instance: RunnerQueueDomain, state: DurableObjectState) => {
+        for (let i = 0; i < JobsSql.MAX_OPEN_JOBS; i++)
+          JobsSql.insertJob(
+            state.storage.sql,
+            {
+              id: "seed-job-" + String(i),
+              agentId: 10_000 + i,
+              spec: { kind: "wake", agent, session: "seed-" + String(i) },
+            },
+            i,
+          );
+      },
+    );
+    expect(
+      await ok(
+        RN1,
+        "POST",
+        "/jobs",
+        session("session"),
+        start("a-1", 901, "ann"),
+      ),
+    ).toEqual(first);
+    expect(
+      await runInDurableObject(
+        env.RunnerQueueDomain.getByName(RN1),
+        (_instance: RunnerQueueDomain, state: DurableObjectState) =>
+          state.storage.sql
+            .exec("SELECT job_id FROM jobs WHERE session = 'a-1'")
+            .toArray().length,
+      ),
+    ).toBe(1);
+    // The same session id for another agent isn't a retry.
+    const other = await call(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 902, "bo"),
+    );
+    expect(other.status).toBe(409);
+  });
+
   it("refuses by name, naming the cap, a start past MAX_LIVE_SESSIONS and a job past MAX_OPEN_JOBS", async () => {
     await fresh(RN1);
     await register(RN1, 2);

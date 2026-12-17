@@ -284,6 +284,8 @@ class AccountDomain extends DurableObject<Env> {
         return await CredentialDomain.putTokensEnding(access, request);
       case "POST /tokens/ending":
         return await CredentialDomain.postTokensEnding(access, request);
+      case "POST /credential/leaked":
+        return await CredentialDomain.postLeaked(access, request);
       case "POST /tokens/made-by":
         return await CredentialDomain.postTokensMadeBy(access, request);
       case "POST /agents/member-left":
@@ -483,6 +485,8 @@ class AccountDomain extends DurableObject<Env> {
         return BudgetDomain.getBudget(access, url);
       case "GET /budget/reader":
         return await BudgetDomain.getReader(access);
+      case "GET /budget/readers":
+        return await BudgetDomain.getReaders(access, url);
       case "GET /budget/spare":
         return await BudgetDomain.getSpare(access);
       case "GET /budget/used":
