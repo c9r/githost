@@ -780,6 +780,17 @@ export async function download(
     throw new Error(
       `${host}/${entry.dir} has no files.json, so it can't be read back`,
     );
+  // A file already here is kept by its size alone, which is only sound for the same backup: another
+  // backup's contents.json or sqlite_sequence.jsonl is often the same size with other bytes, and
+  // verify then calls the repository changed (sh-sysdog, 2026-12-17: 11 repositories so).
+  const here = join(dir, "backup.json");
+  if (existsSync(here)) {
+    const was = (JSON.parse(readFileSync(here, "utf8")) as { at?: unknown }).at;
+    if (was !== entry.at)
+      throw new Error(
+        `${dir} holds another backup (taken ${String(was)}), not ${entry.dir}: download into an empty folder`,
+      );
+  }
   const out = { fetched: 0, held: 0, bytes: 0 };
   await pool(list.files, 8, async (f) => {
     const file = join(dir, ...f.path.split("/"));
