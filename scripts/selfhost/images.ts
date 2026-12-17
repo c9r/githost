@@ -192,15 +192,23 @@ export async function newestBuilt(
   tag: string,
 ): Promise<{ tag: string; digest: string } | undefined> {
   let best: { tag: string; digest: string; at: number } | undefined;
+  const undated: string[] = [];
   for (const t of (await reg.tags(repo)).filter((x) =>
     x.startsWith(`${tag}-`),
   )) {
     const m = await reg.manifest(repo, t);
     if (m === null) continue;
-    const at = (await reg.created(repo, t)) ?? 0;
+    const created = await reg.created(repo, t);
+    if (created === undefined) undated.push(t);
+    const at = created ?? 0;
     if (best === undefined || at > best.at)
       best = { tag: t, digest: m.digest, at };
   }
+  // Newest is chosen by `created`: without it among several, the pick would be the registry's order.
+  if (best !== undefined && best.at === 0 && undated.length > 1)
+    throw new Error(
+      `${repo}: ${undated.length} tags of ${tag} have no creation time to choose the newest by: ${undated.join(", ")}`,
+    );
   return best === undefined
     ? undefined
     : { tag: best.tag, digest: best.digest };

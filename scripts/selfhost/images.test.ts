@@ -34,6 +34,17 @@ void describe("newestBuilt", () => {
     );
   });
 
+  void it("refuses to guess among several tags none of which says when it was made", async () => {
+    const reg = fake({
+      "src-aaa-111111111111": { digest: "sha256:a" },
+      "src-aaa-222222222222": { digest: "sha256:b" },
+    });
+    await assert.rejects(
+      newestBuilt(reg, "acct/githost-dc-rust", "src-aaa"),
+      /2 tags of src-aaa have no creation time/,
+    );
+  });
+
   void it("is undefined when CI has pushed none for this layer", async () => {
     const reg = fake({
       "src-bbb-333333333333": { digest: "sha256:x", created: 1 },
