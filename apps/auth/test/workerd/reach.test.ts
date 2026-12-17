@@ -110,7 +110,7 @@ describe("GET /session/reach", () => {
         resume: false,
       },
     );
-    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    expect(started.status, JSON.stringify(started.body)).toBe(202);
     expect((await reach("stranger")).body).toMatchObject({
       session: { state: "starting", goal: { repo: "mona/site", number: 7 } },
       manage: false,

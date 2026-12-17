@@ -34,6 +34,7 @@ import { chargeLate, chargeRate } from "@githost/auth/ratelimit-client";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
+  MAX_CREDENTIAL_LENGTH,
   ANON_PERIOD_S,
   VERIFY_PERIOD_S,
   CREDENTIAL_PERIOD_S,
@@ -109,6 +110,7 @@ async function verify(
   sealKey: string,
   req: CallerRequest,
 ): Promise<CallerOutcome> {
+  if (credential.length > MAX_CREDENTIAL_LENGTH) return REFUSED;
   const token = await serviceClaim(
     env.SERVICE_KEYS,
     {
