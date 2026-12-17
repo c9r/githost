@@ -161,7 +161,12 @@ interface Alive {
   alive: true;
 }
 
-/** How often a follow with nothing to say says so, before the pack's first byte: git's own 5 s. */
+/**
+ * How often a follow with nothing to say says so, before the pack's first byte. The engine writes a
+ * line about every second, so this is ~5 s while it lives; one gone quiet is cut at FOLLOW_SILENCE_MS
+ * and reopened. What git hears is git's Worker's own: a keepalive after its own KEEPALIVE_MS of
+ * nothing from repo, before the pack and between its parts alike. This keeps repo's hop to it busy.
+ */
 export const KEEPALIVE_MS = 5_000;
 
 interface End {

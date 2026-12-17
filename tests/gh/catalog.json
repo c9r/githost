@@ -1391,6 +1391,13 @@
       "commands": [
         "gh api"
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/users/gwen/projectsV2/{n}/views/{n}/items",
+      "commands": [
+        "gh api"
+      ]
     }
   ]
 }

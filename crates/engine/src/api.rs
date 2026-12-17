@@ -861,14 +861,19 @@ pub(crate) fn mergeability(g: gix::Repository, o: &Value, max_objects: Option<u6
     };
     let want_owners = o.get("owners").and_then(Value::as_bool) == Some(true);
     // `paths: N`: the paths the change makes (merge-base(ours, theirs)..theirs), at most N, with
-    // `truncated`; one tree diff shared with the code owners.
+    // `truncated`; one tree diff shared with the code owners. `unrelated`: the two share no commit,
+    // so the paths are every file of `theirs`, which says nothing of what it changes.
     let want_paths = o.get("paths").and_then(Value::as_u64).map(|n| n.min(super::owners::MAX_PATHS as u64) as usize);
     let (owners, paths) = match want_paths {
         Some(n) => {
-            let all = super::owners::changed_paths(&g, ours, theirs, super::owners::MAX_PATHS)?;
+            let (all, from) = super::owners::changed_paths_from(&g, ours, theirs, super::owners::MAX_PATHS)?;
             let owners = if want_owners { Some(super::owners::for_merge(&g, ours, theirs, Some(&all))?) } else { None };
             let shown = &all[..all.len().min(n)];
-            (owners, Some(json!({"paths": shown, "truncated": all.len() > n})))
+            let mut p = json!({"paths": shown, "truncated": all.len() > n});
+            if from.is_none() {
+                p["unrelated"] = json!(true);
+            }
+            (owners, Some(p))
         }
         None => (if want_owners { Some(super::owners::for_merge(&g, ours, theirs, None)?) } else { None }, None),
     };
