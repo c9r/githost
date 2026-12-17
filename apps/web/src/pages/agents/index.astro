@@ -15,7 +15,7 @@ import Layout from "../../layouts/Layout.astro";
 import { myOrgs } from "../../lib/account/orgs";
 import type { AgentsOwner } from "../../lib/account/agents";
 import { viewerOwner } from "../../lib/account/people-index";
-import { nestTeam, readTeam, type Item, type TeamAgent, type Wrong } from "../../lib/account/team";
+import { hasAgents, nestTeam, readTeam, type Item, type TeamAgent, type Wrong } from "../../lib/account/team";
 import { seenWindow } from "../../lib/account/team-seen";
 import { accountPath, agentShown, plural, sessionPath } from "../../lib/format";
 import { usdDown } from "../../lib/money";
@@ -25,14 +25,18 @@ const admin = me?.admin === true;
 if (admin && Astro.url.searchParams.get("everyone") === "1") return Astro.rewrite(`/agents/everyone${Astro.url.search}`);
 const orgs = await myOrgs(services);
 const asked = Astro.url.searchParams.get("org");
-const org = asked !== null ? (orgs.find((o) => o.org.toLowerCase() === asked.toLowerCase()) ?? null) : null;
-const owner: AgentsOwner | null = org !== null ? { id: org.id, login: org.org } : await viewerOwner(services, me?.name);
+const viewer = services.viewerId;
+const self = await viewerOwner(services, me?.name);
+// A person with no agents of their own whose team is in an organization meets that team, not an
+// empty "Yours" (?mine=1 is their own, whatever it holds). One read, only when nothing was asked.
+const fallback = asked === null && Astro.url.searchParams.get("mine") !== "1" && self !== null && orgs.length > 0 && viewer !== null && !isAgentId(viewer) && !(await hasAgents(services, self)) ? orgs[0]! : null;
+const org = asked !== null ? (orgs.find((o) => o.org.toLowerCase() === asked.toLowerCase()) ?? null) : fallback;
+const owner: AgentsOwner | null = org !== null ? { id: org.id, login: org.org } : self;
 if (owner === null) return Astro.rewrite("/404");
 
 // Since when "landed" reads: the viewer's last look (a cookie, lib/account/team-seen.ts), or a day or week.
 const window = seenWindow(Astro.cookies, Astro.url.searchParams.get("since"), Date.now(), Astro.url.protocol === "https:");
 // An agent reads its own part of the team: those below it.
-const viewer = services.viewerId;
 const under = org === null && viewer !== null && isAgentId(viewer) ? viewer : null;
 const team = await readTeam(services, owner, under, window.since);
 const orgQ = org !== null ? `org=${encodeURIComponent(org.org)}&` : "";
@@ -78,15 +82,15 @@ const noTeam = team.agents.length === 0 && !team.refused;
     <div class="tm-bar">
       {(orgs.length > 0 || admin) && (
         <ListState label="Whose agents" items={[
-          { label: "Yours", href: here(window.param), current: org === null },
+          { label: "Yours", href: `/agents?mine=1${window.param === null ? "" : `&since=${window.param}`}`, current: org === null },
           ...orgs.map((o) => ({ label: o.org, href: `/agents?org=${encodeURIComponent(o.org)}${window.param === null ? "" : `&since=${window.param}`}`, current: org?.id === o.id })),
           ...(admin ? [{ label: "Everyone here", href: "/agents?everyone=1" }] : []),
         ]} />
       )}
       {!noTeam && (
         <ListState label="Landed since" class="tm-since" items={[
-          { label: "Since your last visit", href: here(null), current: window.param === null },
-          { label: "Today", href: here("day"), current: window.param === "day" },
+          { label: "Since your last visit", href: here(null), current: window.param === null && window.label !== "Today" },
+          { label: "Today", href: here("day"), current: window.param === "day" || (window.param === null && window.label === "Today") },
           { label: "This week", href: here("week"), current: window.param === "week" },
         ]} />
       )}

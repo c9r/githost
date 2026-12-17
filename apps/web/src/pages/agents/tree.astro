@@ -15,7 +15,7 @@ import type { AgentsOwner } from "../../lib/account/agents";
 import { myOrgs } from "../../lib/account/orgs";
 import { viewerOwner } from "../../lib/account/people-index";
 import { agentNamed } from "../../lib/account/sessions";
-import { nestTeam, readMembers } from "../../lib/account/team";
+import { hasAgents, nestTeam, readMembers } from "../../lib/account/team";
 import { usdDown } from "../../lib/money";
 import { plural } from "../../lib/format";
 import { agentShown, agentPath, loginParam } from "../../lib/format";
@@ -27,12 +27,16 @@ const { services } = Astro.locals;
 if (Astro.locals.me === null) return Astro.redirect(`/signin?${new URLSearchParams({ next: `${Astro.url.pathname}${Astro.url.search}` })}`, 303);
 const orgs = await myOrgs(services);
 const asked = Astro.url.searchParams.get("org");
-const org = asked !== null ? (orgs.find((o) => o.org.toLowerCase() === asked.toLowerCase()) ?? null) : null;
+const self = await viewerOwner(services, Astro.locals.me?.name);
+// As /agents: a person whose team is all in an organization meets it, not an empty "Yours".
+const viewerId = services.viewerId;
+const fallback = asked === null && Astro.url.searchParams.get("under") === null && Astro.url.searchParams.get("mine") !== "1" && self !== null && orgs.length > 0 && viewerId !== null && !isAgentId(viewerId) && !(await hasAgents(services, self)) ? orgs[0]! : null;
+const org = asked !== null ? (orgs.find((o) => o.org.toLowerCase() === asked.toLowerCase()) ?? null) : fallback;
 // Below one agent: its owner's tree, from it. auth decides whether the viewer may read it.
 const belowName = Astro.url.searchParams.get("under");
 const below = belowName !== null && belowName !== "" ? await agentNamed(services, loginParam(belowName)).catch(() => null) : null;
 if (belowName !== null && below === null) return Astro.rewrite("/404");
-const owner: AgentsOwner | null = below !== null ? { id: below.ownerId, login: below.owner } : org !== null ? { id: org.id, login: org.org } : await viewerOwner(services, Astro.locals.me?.name);
+const owner: AgentsOwner | null = below !== null ? { id: below.ownerId, login: below.owner } : org !== null ? { id: org.id, login: org.org } : self;
 if (owner === null) return Astro.rewrite("/404");
 const viewer = services.viewerId;
 // An agent reads its own part of the tree: those below it.
@@ -55,7 +59,7 @@ const description = belowShort !== null ? `The agents ${belowShort} started, and
   <div class="tr">
     {orgs.length > 0 && below === null && (
       <ListState label="Whose agents" items={[
-        { label: "Yours", href: "/agents/tree", current: org === null },
+        { label: "Yours", href: "/agents/tree?mine=1", current: org === null },
         ...orgs.map((o) => ({ label: o.org, href: `/agents/tree?org=${encodeURIComponent(o.org)}`, current: org?.id === o.id })),
       ]} />
     )}

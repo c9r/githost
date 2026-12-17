@@ -262,6 +262,34 @@ async function treeOf(
 }
 
 /**
+ * Whether `owner` has any agent the viewer may see: one read of a one-agent page. A person whose
+ * team is all in an organization opens /agents on it, never on an empty "Yours".
+ */
+export async function hasAgents(
+  s: Services,
+  owner: AgentsOwner,
+): Promise<boolean> {
+  const page = await s
+    .withSeal(async (on) => {
+      s.budget.spend("auth agents tree");
+      return AgentsClient.agentTree(
+        {
+          AccountDomain: (await s.env()).AccountDomain,
+          token: on ?? undefined,
+        },
+        { accountId: owner.id },
+        { under: null, depth: 1, after: null, limit: 1 },
+      );
+    })
+    .catch((e: unknown) => {
+      if (e instanceof HttpError && (e.status === 403 || e.status === 404))
+        return null;
+      throw e;
+    });
+  return page !== null && page.agents.length > 0;
+}
+
+/**
  * A page of `owner`'s team, each agent with its state, its newest words and its spend: the tree (1, or
  * 2 for a refused cursor), the owner's newest statuses (1), and which of the repositories their
  * issues are in the viewer reads (1, when any names one). Words come from the 100 agents that
@@ -477,12 +505,21 @@ export async function readTeam(
       viewer === null
     )
       continue;
-    const { kind, accounts } = e.pull.waitingOn;
+    // Ready for the viewer (Standing's rule, isReady): they may write there, it isn't a draft, it
+    // merges cleanly with its required checks passing, its author isn't the one to move, and they
+    // haven't given a verdict on what it is now.
+    const p = e.pull;
+    const mayWrite =
+      e.role === "write" || e.role === "maintain" || e.role === "admin";
     if (
-      (kind !== "merger" && kind !== "reviewers") ||
-      !accounts.includes(viewer)
+      !mayWrite ||
+      p.mergeable === "conflicting" ||
+      p.failingRequired.length > 0 ||
+      p.waitingOn.kind === "author" ||
+      (p.myVerdict !== null && p.myVerdict.current)
     )
       continue;
+    const kind = p.waitingOn.kind === "merger" ? "merger" : "reviewers";
     const item = itemOf(e.repoId, e.number, e.title, true, e.pull);
     if (item === null || !once(e.repoId, e.number)) continue;
     needs.push({
