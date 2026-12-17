@@ -2538,7 +2538,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-queue-sql.ts:373",
       check:
         "Enqueue (start/renew/stop/wake) refuses a removed runner and a runner whose owner isn't the agent's owner: a runner runs only its owner's agents.",
-      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:79",
+      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:83",
       anchor: "if (r.ownerId !== body.ownerId)",
       status: "same",
       how: "",
@@ -2550,7 +2550,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/runner-queue-sql.ts:382",
       check:
         "A runner's queue holds at most MAX_OPEN_JOBS (1000) open jobs and MAX_LIVE_SESSIONS (200) live sessions; one live session per agent per runner (busy).",
-      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:103",
+      system: "apps/repo/src/runner-queue/jobs/jobs-ops.ts:110",
       anchor: "if (!ends && JobsSql.countOpen(sql) >= JobsSql.MAX_OPEN_JOBS)",
       status: "different",
       how: "A stop or retire is never refused for a full queue, so a full one can't keep an agent running.",
