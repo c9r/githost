@@ -29,7 +29,7 @@ import { simpleUser, type Account } from "@githost/github-shapes/users";
 import { iso } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
 import * as ProjectsClient from "@githost/repo/projects-client";
-import type * as Projects from "@githost/repo/projects";
+import * as Projects from "@githost/repo/projects";
 import * as TenantClient from "@githost/repo/tenant";
 import {
   READ_METER,
@@ -293,6 +293,8 @@ function contentShape(
       created_at: iso(item.createdAt),
       updated_at: iso(item.updatedAt),
     };
+  // A redacted item (its repository not the caller's to read) has no content, as GitHub answers.
+  if (c.type === "Redacted") return null;
   const f = c.facts;
   const urls = contentUrls(origin, f);
   return {
@@ -342,24 +344,26 @@ function valueOf(
   item: Projects.ItemVal,
 ): unknown {
   const c = item.content;
-  const facts = c.type === "DraftIssue" ? undefined : c.facts;
+  const facts = Projects.contentFacts(c);
   const own = item.values.find((v) => v.fieldId === field.fieldId);
   switch (field.dataType) {
     case "TITLE":
       return c.type === "DraftIssue"
         ? { ...rawHtml(c.draft.title), is_draft: true }
-        : {
-            ...rawHtml(c.facts.title),
-            number: c.facts.number,
-            url: contentUrls(origin, c.facts).html_url,
-            issue_id: c.facts.number,
-            state: c.facts.state,
-            state_reason: c.facts.stateReason,
-            is_draft: false,
-          };
+        : facts === undefined
+          ? null
+          : {
+              ...rawHtml(facts.title),
+              number: facts.number,
+              url: contentUrls(origin, facts).html_url,
+              issue_id: facts.number,
+              state: facts.state,
+              state_reason: facts.stateReason,
+              is_draft: false,
+            };
     case "ASSIGNEES":
       return (
-        c.type === "DraftIssue" ? c.draft.assignees : c.facts.assignees
+        c.type === "DraftIssue" ? c.draft.assignees : (facts?.assignees ?? [])
       ).map((a) => person(origin, a));
     case "LABELS":
       return facts === undefined ? [] : labelsShape(facts);

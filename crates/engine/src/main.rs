@@ -73,6 +73,7 @@ mod reaches;
 mod cover;
 mod flight;
 mod readable;
+mod leaked;
 mod logzip;
 mod jobs;
 mod evict;
@@ -773,6 +774,9 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
             }
         }
         let (key, started) = (r.key.clone(), std::time::Instant::now());
+        // The refs it asks to update, for the done line: a push that moves refs and stores no pack
+        // (a lock's heartbeat, a queue's place) is counted from the log directly.
+        let refs = refs_said(commands.as_ref().map_or(&[][..], |c| &c.commands[..]));
         eprintln!("receive {repo} {key}: start, {} live packs, body {:?} bytes", r.packs.len(), r.body_len);
         // No commands and nothing after them (a lone flush: git with nothing to update): nothing to
         // receive or check, so no fill of the repository's packs either. A cold engine filled
@@ -780,7 +784,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         let empty = !r.stored && commands.as_ref().is_some_and(|c| c.commands.is_empty()) && r.body_len == Some(r.skip_parsed);
         let res = if empty { Ok(ReceiveRes::default()) } else { receive(cfg, &repo, r, req.as_reader()) };
         match &res {
-            Ok(r) => eprintln!("receive {repo} {key}: done in {:?}, {} objects{}", started.elapsed(), r.objects, r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))),
+            Ok(r) => eprintln!(
+                "receive {repo} {key}: done in {:?}, {} objects, {}; refs {refs}{}",
+                started.elapsed(),
+                r.objects,
+                stored_said(r),
+                r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))
+            ),
             Err(e) => eprintln!("receive {repo} {key}: failed in {:?}: {}", started.elapsed(), chain(&**e)),
         }
         // A refusal can come before the whole pack was read (past the engine's class, an invalid
@@ -802,6 +812,11 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 let h = tiny_http::Header::from_bytes("content-type", "application/json").unwrap();
                 let n = tiny_http::Header::from_bytes("x-githost-needs-objects", needs.to_string()).unwrap();
                 answer(req, tiny_http::Response::from_data(body).with_status_code(400).with_header(h).with_header(n));
+            }
+            Err(e) if e.downcast_ref::<leaked::TokensFound>().is_some() => {
+                // Refused, and nothing stored: Repo has them revoked and words it.
+                let (tokens, more) = e.downcast_ref::<leaked::TokensFound>().map(|t| (t.found.clone(), t.more)).unwrap_or_default();
+                respond_json(req, 200, &ReceiveRes { error: Some(e.to_string()), tokens, tokens_more: more, commands, ..Default::default() })
             }
             Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(chain(&*e)), commands, ..Default::default() }),
         }
@@ -2140,6 +2155,43 @@ struct ReceiveReq {
     stored: bool,
 }
 
+/// Whether a receive stored a pack, for its done line, and if so whether a clone can stream it
+/// beside others: its duplicates (objects earlier packs hold; never streamed, since git's strict
+/// index-pack refuses an object twice) and its cut (cut.rs; none, it's left to the engine's fetches).
+fn stored_said(r: &ReceiveRes) -> String {
+    if !r.stored {
+        return "no pack stored".into();
+    }
+    match (&r.cut, r.duplicates) {
+        (Some(c), _) => format!("a pack stored, cut on {} heads {} bottoms", c.heads.len(), c.bottom.len()),
+        (None, 0) => "a pack stored, no cut".into(),
+        (None, d) => format!("a pack stored, {d} duplicates, no cut"),
+    }
+}
+
+/// Most refs a receive's done line names; past it, how many more.
+const REFS_SAID: usize = 8;
+
+/// Most characters of one ref name the done line keeps (rev-auth): a hostile name can't bloat the log.
+const REF_SAID_CHARS: usize = 100;
+
+/// A push's refs as its done line names them: `refs/heads/main, refs/tags/v1` and "+N more" past
+/// REFS_SAID, or "none" for a push that names none. A name past REF_SAID_CHARS ends in "…".
+fn refs_said(commands: &[githost_wire::Command]) -> String {
+    if commands.is_empty() {
+        return "none".to_owned();
+    }
+    let name = |n: &str| match n.char_indices().nth(REF_SAID_CHARS) {
+        Some((cut, _)) => format!("{}…", &n[..cut]),
+        None => n.to_owned(),
+    };
+    let mut said = commands.iter().take(REFS_SAID).map(|c| name(&c.name)).collect::<Vec<_>>().join(", ");
+    if commands.len() > REFS_SAID {
+        said.push_str(&format!(" +{} more", commands.len() - REFS_SAID));
+    }
+    said
+}
+
 #[derive(Serialize, Default)]
 struct ReceiveRes {
     error: Option<String>,
@@ -2172,6 +2224,13 @@ struct ReceiveRes {
     sessions_truncated: bool,
     #[serde(skip_serializing_if = "is_zero")]
     sessions_ignored: usize,
+    /// A push refused for holding githost's own tokens (leaked.rs Found: account, hash, where; never a
+    /// token), at most leaked::MAX_TOKENS, and whether there were more. Nothing of it was stored; the Repo
+    /// has them revoked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tokens: Vec<leaked::Found>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    tokens_more: bool,
     /// The command list, when the engine parsed it (`parse`).
     #[serde(skip_serializing_if = "Option::is_none")]
     commands: Option<githost_wire::Commands>,
@@ -2331,6 +2390,52 @@ struct Found {
     sessions: Vec<String>,
     sessions_truncated: bool,
     sessions_ignored: usize,
+    /// githost's own tokens in any of the pack's objects (leaked.rs): by hash, bounded.
+    tokens: leaked::Seen,
+}
+
+/// A pack the engine made (a merge's, a suggestion's, the git database API's), looked through whole before any of
+/// it is stored, as receive looks through a push: githost's own tokens always (leaked.rs). Indexed into `scratch`
+/// and decoded once. Found clean, `clean` runs (the
+/// pack's upload, so the cache never holds what isn't stored), then its pack and index move into `into`, the
+/// repository's pack folder, and the outcome names them there: indexed once, not again to store it (rev-eng's
+/// note on scan-writes). Refused, or `clean` failing, they're removed with `scratch`.
+fn look_made(
+    scratch: &Path,
+    pack: &Path,
+    into: &Path,
+    clean: impl FnOnce() -> Res<()>,
+) -> Res<gix_pack::bundle::write::Outcome> {
+    struct Gone<'a>(&'a Path);
+    impl Drop for Gone<'_> {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(self.0).ok();
+        }
+    }
+    std::fs::remove_dir_all(scratch).ok();
+    let _gone = Gone(scratch);
+    let mut out = index_in(&scratch.join("pack"), &mut std::io::BufReader::new(std::fs::File::open(pack)?))?;
+    let (Some(idx_path), Some(data_path)) = (out.index_path.clone(), out.data_path.clone()) else {
+        clean()?;
+        return Ok(out);
+    };
+    let found = references(&idx_path, &data_path)?;
+    let db = gix::odb::at(scratch, gix::hash::Kind::Sha1)?;
+    let commits: Vec<ObjectId> = found.commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
+    if !found.tokens.is_empty() {
+        return Err(Box::new(leaked::TokensFound { found: found.tokens.found(&db, &commits)?, more: found.tokens.more }));
+    }
+    clean()?;
+    // The data first, then the index that makes a reader see it, as indexing in place writes them. Both under
+    // the data folder, so each is a rename.
+    std::fs::create_dir_all(into)?;
+    let named = |p: &Path| into.join(p.file_name().unwrap_or_default());
+    let (data_to, idx_to) = (named(&data_path), named(&idx_path));
+    std::fs::rename(&data_path, &data_to)?;
+    std::fs::rename(&idx_path, &idx_to)?;
+    out.data_path = Some(data_to);
+    out.index_path = Some(idx_to);
+    Ok(out)
 }
 
 /// Decode every object of a pack once, in parallel, walking its delta trees (each base is
@@ -2347,11 +2452,18 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     // At most MAX_DISTINCT + 1 URLs at any time (the largest is dropped past it), so memory is
     // flat in the number of commits, and which ones are kept doesn't depend on thread order.
     let sessions = Arc::new(Mutex::new((session::Distinct::default(), 0usize)));
+    let tokens = Arc::new(Mutex::new(leaked::Seen::default()));
     let processor = {
-        let (refs, links, commits, failed, sessions) = (refs.clone(), links.clone(), commits.clone(), failed.clone(), sessions.clone());
+        let (refs, links, commits, failed, sessions, tokens) =
+            (refs.clone(), links.clone(), commits.clone(), failed.clone(), sessions.clone(), tokens.clone());
         let mut local = Vec::<ObjectId>::new();
         move |kind: Kind, data: &[u8], entry: &gix_pack::index::Entry, _: &dyn gix::progress::Progress| {
             local.clear();
+            // Every object, whatever its kind: a token in a message, a file's name or its contents. The lock
+            // is taken only for a match, which almost no object has.
+            if leaked::tokens(data).next().is_some() {
+                tokens.lock().unwrap().look(data, entry.oid);
+            }
             let decoded = gix::objs::ObjectRef::from_bytes(data, kind, gix::hash::Kind::Sha1);
             match (kind, decoded) {
                 (Kind::Blob, _) => return Ok(()),
@@ -2410,7 +2522,8 @@ fn references(idx_path: &Path, data_path: &Path) -> Res<Found> {
     let commits = std::mem::take(&mut *commits.lock().unwrap());
     let (sessions, sessions_ignored) = std::mem::take(&mut *sessions.lock().unwrap());
     let sessions_truncated = sessions.truncated;
-    Ok(Found { refs, links, commits, sessions: sessions.into_vec(), sessions_truncated, sessions_ignored })
+    let tokens = std::mem::take(&mut *tokens.lock().unwrap());
+    Ok(Found { refs, links, commits, sessions: sessions.into_vec(), sessions_truncated, sessions_ignored, tokens })
 }
 
 /// The indexes of every live (accepted) pack of a repository.
@@ -4388,6 +4501,14 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // Built alone (no room for a flight's file, even after eviction): streamed in the answer as
     // before flights, with no flight header, which RepoService reads as a stream.
     if follow && !matches!(start, flight::Start::Alone(..)) {
+        // A side-band client is told where the time went before the pack, as a streamed answer's
+        // Opening tells it; the first byte's time is RepoService's to say, as it follows the parts.
+        let mut head = head;
+        if max > 0 {
+            let mut band = vec![2u8];
+            band.extend_from_slice(format!("{}; pack followed from storage\n", engine_line(&start, view, waited, "")).as_bytes());
+            githost_wire::push_pkt(&mut head, &band);
+        }
         return fly(cfg, start, &head, max, size, req, |w| write_pack(&db, &spec, shallow.as_ref(), w, &mut built), |built_line| {
             let (wants, common) = (spec.wants.len(), spec.common.len());
             eprintln!("upload-pack {repo}: {built_line}, {wants} wants, {common} common, in {:?}: view {:?}, gate {waited:?}, {how}, shallow {shallow_walked:?}; {}", timer.elapsed(), view.took, flight::line());
@@ -4401,22 +4522,7 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
     // here, chunk by chunk, and memory holds one 64 KiB chunk. Its head waits for the pack's first
     // byte (the count, a second or two, or a flight's leader's), so that a side-band client is told,
     // before the pack, where this request's time went (`Opening`).
-    let line = (max > 0).then(|| {
-        let alone = match &start {
-            flight::Start::Alone(_, flight::Alone::Unshared) => format!("alone ({})", unshared_because(&spec, judge.is_some(), !cfg.grants.is_empty())),
-            flight::Start::Alone(_, why) => format!("alone ({why})"),
-            flight::Start::Lead(..) => "led".to_owned(),
-            flight::Start::Follow(_) => "joined".to_owned(),
-        };
-        let took = view.took.as_secs_f64();
-        let cache = match view.fetched {
-            // Waited on another request's fill of the same packs (their fill locks).
-            0 if took >= 0.5 => format!("filled by another request, waited {took:.1} s"),
-            0 => "warm".to_owned(),
-            n => format!("filled {n} of its packs in {took:.1} s"),
-        };
-        format!("githost engine {}: cache {cache}; gate {:.1} s; flight {alone}", engine_label(), waited.as_secs_f64())
-    });
+    let line = (max > 0).then(|| engine_line(&start, view, waited, unshared_because(&spec, judge.is_some(), !cfg.grants.is_empty())));
     let opening = Opening::new(writer(req), head, max, line, waiting + waited);
     let (ran, bytes) = std::thread::scope(|s| {
         // Past OPEN_AFTER with no pack byte (a long count, a leader still in the gate), the answer
@@ -4445,6 +4551,25 @@ fn upload_pack(cfg: &Cfg, view: &View, repo: &str, body: &[u8], v2: bool, tags: 
             opening.end(false);
         }
     }
+}
+
+/// What a side-band client is told of where its request's time went before the pack: the cache's
+/// fill, the gate, and the flight (`unshared`: why an unshared build is alone).
+fn engine_line(start: &flight::Start, view: &View, waited: std::time::Duration, unshared: &str) -> String {
+    let alone = match start {
+        flight::Start::Alone(_, flight::Alone::Unshared) => format!("alone ({unshared})"),
+        flight::Start::Alone(_, why) => format!("alone ({why})"),
+        flight::Start::Lead(..) => "led".to_owned(),
+        flight::Start::Follow(_) => "joined".to_owned(),
+    };
+    let took = view.took.as_secs_f64();
+    let cache = match view.fetched {
+        // Waited on another request's fill of the same packs (their fill locks).
+        0 if took >= 0.5 => format!("filled by another request, waited {took:.1} s"),
+        0 => "warm".to_owned(),
+        n => format!("filled {n} of its packs in {took:.1} s"),
+    };
+    format!("githost engine {}: cache {cache}; gate {:.1} s; flight {alone}", engine_label(), waited.as_secs_f64())
 }
 
 /// Why a pack isn't one a flight shares (`shares_a_flight`), in the progress line's words.
@@ -6359,6 +6484,18 @@ mod merge_fetch_tests {
         assert_eq!(sent.len(), 3 + 4 + 3, "3 commits, 4 trees, 3 blobs: {sent:?}");
     }
 
+    #[test]
+    fn a_receives_done_line_names_its_refs_and_how_many_past_the_cap() {
+        let c = |n: &str| githost_wire::Command { old: "0".repeat(40), new: "1".repeat(40), name: n.to_owned() };
+        assert_eq!(refs_said(&[]), "none");
+        assert_eq!(refs_said(&[c("refs/heads/main"), c("refs/tags/v1")]), "refs/heads/main, refs/tags/v1");
+        let many: Vec<_> = (0..REFS_SAID + 3).map(|i| c(&format!("refs/heads/q{i}"))).collect();
+        let said = refs_said(&many);
+        assert!(said.ends_with("refs/heads/q7 +3 more"), "{said}");
+        let long = format!("refs/heads/{}", "x".repeat(500));
+        assert_eq!(refs_said(&[c(&long)]), format!("{}…", &long[..REF_SAID_CHARS]));
+    }
+
     /// Only a whole clone with no restricted reader shares a flight: anything that narrows or thins
     /// the pack, or a reader whose wants are judged, builds its own.
     #[test]
@@ -6621,9 +6758,12 @@ mod fill_tests {
             drop(ensure_packs_counted(&cfg, "r", &keys, &mut Filled::default()).unwrap());
         }
         assert!(flight::filling().is_none());
-        // The second's first range too, fetched beside its index's 404 and dropped (all of it, at
-        // this size): bytes fetched, not bytes kept.
-        assert_eq!(filling.get(), (2, 2, bytes + second), "both packs, every byte fetched");
+        // Every byte fetched, and as much of the second's first range, fetched beside its index's
+        // 404 and dropped, as arrived before the drop: bytes fetched, not bytes kept. How much that
+        // is is a race (none, 4 KiB or all of it, on a loaded machine), so any of it is right.
+        let (packs, of, got) = filling.get();
+        assert_eq!((packs, of), (2, 2), "both packs");
+        assert!((bytes..=bytes + second).contains(&got), "every byte fetched: {got} of {bytes} (+{second})");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -6697,6 +6837,50 @@ mod fill_tests {
         let e = verify_filled(&cfg, "r", &keys).unwrap_err().to_string();
         assert!(e.contains("failed its checksum"), "{e}");
         assert!(!cached(&cfg, "r", &keys[0]));
+        std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[cfg(test)]
+mod leaked_tests {
+    use super::ref_delta_tests::git;
+    use super::*;
+
+    // Made up: a token's shape, no real one.
+    fn token(account: u64, fill: char) -> String {
+        format!("ghp_{}.1.{account}", fill.to_string().repeat(43))
+    }
+
+    /// A pushed pack's tokens are seen in the one pass that reads its objects: in a file, traced to its
+    /// commit and path, and in a commit's message, as that commit. Never their text in what's answered.
+    #[test]
+    fn a_push_answers_its_tokens_by_hash_commit_and_path() {
+        let root = std::env::temp_dir().join(format!("leaked-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        let (in_file, in_message) = (token(101, 'A'), token(202, 'B'));
+        let blob = git(&src, &["hash-object", "-w", "--stdin"], &format!("GITHOST_TOKEN={in_file}\n"));
+        let clean = git(&src, &["hash-object", "-w", "--stdin"], "nothing here\n");
+        let sub = git(&src, &["mktree"], &format!("100644 blob {blob}\tenv.txt\n"));
+        let tree = git(&src, &["mktree"], &format!("040000 tree {sub}\tconfig\n100644 blob {clean}\tREADME\n"));
+        let commit = git(&src, &["commit-tree", &tree, "-m", &format!("oops {in_message}")], "");
+        let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
+        let pack = src.join("objects/pack");
+        let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack"))).unwrap();
+        assert!(!found.tokens.more);
+        let db = gix::odb::at(src.join("objects"), gix::hash::Kind::Sha1).unwrap();
+        let ids: Vec<ObjectId> = found.commits.iter().map(|c| ObjectId::from_hex(c.as_bytes()).unwrap()).collect();
+        let mut tokens = found.tokens.found(&db, &ids).unwrap();
+        tokens.sort_by_key(|t| t.account);
+        assert_eq!(tokens.len(), 2, "{tokens:?}");
+        assert_eq!((tokens[0].account, tokens[0].hash.as_str()), (101, leaked::hash(in_file.as_bytes()).as_str()));
+        assert_eq!((tokens[0].commit.as_deref(), tokens[0].path.as_deref()), (Some(commit.as_str()), Some("config/env.txt")));
+        assert_eq!((tokens[1].account, tokens[1].commit.as_deref(), tokens[1].path.as_deref()), (202, Some(commit.as_str()), None));
+        let answered = serde_json::to_string(&tokens).unwrap();
+        assert!(!answered.contains(&in_file[4..47]) && !answered.contains(&in_message[4..47]), "never a token's text");
+
         std::fs::remove_dir_all(&root).ok();
     }
 }

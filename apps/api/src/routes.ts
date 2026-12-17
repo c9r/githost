@@ -4682,7 +4682,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "Stop the live session, keeping its work: the agent (1), its live session (1), auth's DELETE /session (1). 202.",
+      "Stop the live session, keeping its work, and only that: the agent isn't suspended (the agent 1, its live session 1, auth's DELETE /session 1). 202.",
   },
   {
     aspect: "principals",
@@ -4835,7 +4835,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Stop the agent, with a session or without one: the agent by login (1), auth's PUT /stop (1), which decides who may. Until it's started again it reads and saves its work, and nothing else. 202, with the stop and the session it's ending.",
+      "Suspend the agent, with a session or without one, saying why: the agent by login (1), auth's PUT /stop (1), which decides who may. Until it's lifted it reads and saves its work, and nothing else, and isn't started. 202, with the suspension and the session it's ending.",
   },
   {
     aspect: "principals",
@@ -4844,7 +4844,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "Lift the agent's stop without starting a session, for one working outside githost: the agent by login (1), auth's DELETE /stop (1), which decides who may. 204.",
+      "Lift the agent's suspension, starting no session: the agent by login (1), auth's DELETE /stop (1), which decides who may. 204.",
   },
   {
     aspect: "principals",
@@ -5237,6 +5237,42 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 2,
     summary:
       "The engine's word of a running container's minutes so far, on its claim for that container alone: verify (1), then its RunnerQueue's POST /ran (1), which charges its owner's minutes.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude-login",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The owner's Claude sign-in, sealed to the engine, for a container start that hasn't had it, and the lease. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's POST /claude-login at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/api/runner/claude-login",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "A refreshed sign-in, sealed, from the lease's holder: kept if it's later. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's PUT /claude-login at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/claude-login/lease",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The sign-in's holder, still there: its lease renewed. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's POST /claude-login/lease at the owner (1), or the limiter (1) for a claim that doesn't verify.",
+  },
+  {
+    aspect: "runner",
+    method: "DELETE",
+    path: "/api/runner/claude-login/lease",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The sign-in's holder lets its lease go. The engine asks for an opted-in container's agent, on its claim for that container alone (claude-login.md): auth's DELETE /claude-login/lease at the owner (1), or the limiter (1) for a claim that doesn't verify.",
   },
   {
     aspect: "runner",

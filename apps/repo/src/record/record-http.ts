@@ -18,7 +18,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import * as IssuesHttp from "../issues/issues-http.ts";
 import { actingOf } from "../repo/acting.ts";
 import { rank } from "../repo/actions.ts";
-import { can, type Answer as CanAnswer } from "../repo/can.ts";
+import { can, canNow, type Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Record_ from "./record.ts";
@@ -579,6 +579,31 @@ async function proposeProject(
   return { ...made, pull: pull.number };
 }
 
+/**
+ * Who reads a guide (GET /record/guide, auth's only): the caller (can()), or, for auth's claim acting for an account by id (a session's guide
+ * read from its queue, session/prepare, where the starter's seal is gone), that account as it stands
+ * now (canNow): its owner comes from auth's query (`owner`), auth's word as the claim is, so an
+ * agent is judged at its owner's grant. A claim acting for an id says nothing of its owner, so
+ * can() alone would refuse every agent.
+ */
+async function guideReaderOf(
+  access: Repo.ContextAccess,
+  url: URL,
+): Promise<CanAnswer> {
+  const c = access.claims;
+  if (c?.kind !== "service" || c.acting.kind !== "for")
+    return can(access, "contents:read");
+  const id = (name: string): number | null => {
+    const v = Number(url.searchParams.get(name) ?? "");
+    return Number.isSafeInteger(v) && v > 0 ? v : null;
+  };
+  return canNow(
+    access,
+    { accountId: c.acting.id, ownerId: id("owner") },
+    "contents:read",
+  );
+}
+
 async function routeRecord(
   access: Repo.ContextAccess,
   routing: Routing<Env>,
@@ -606,7 +631,10 @@ async function routeRecord(
   // auth's, for a session it's starting: one setting, no file's text, so there's no reader to check.
   if (route.path === "/record/transcripts")
     return json(RecordOps.transcripts(access));
-  const reader = await can(access, "contents:read");
+  const reader =
+    route.path === "/record/guide"
+      ? await guideReaderOf(access, url)
+      : await can(access, "contents:read");
   switch (route.method + " " + route.path) {
     case "GET /record":
       return json(
@@ -1074,4 +1102,4 @@ async function routeWrite(
   });
 }
 
-export { routeRecord };
+export { guideReaderOf, routeRecord };

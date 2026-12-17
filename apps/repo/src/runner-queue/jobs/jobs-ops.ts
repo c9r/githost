@@ -317,7 +317,11 @@ function finish(
   JobsSql.markDone(sql, j.id, result, now);
   const spec = JobsSql.stored(j).spec;
   const move = SessionsOps.moveSession;
-  const opts = { nativeId: result.native_id, workdir: result.workdir };
+  const opts = {
+    nativeId: result.native_id,
+    workdir: result.workdir,
+    remoteControlUrl: result.remote_control_url,
+  };
   const moved: (RunnerQueue.QueueSession | undefined)[] = [];
   switch (j.kind) {
     case "resume":

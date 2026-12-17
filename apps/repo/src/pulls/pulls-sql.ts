@@ -23,6 +23,7 @@ import migration0010 from "../../migrations/pulls/0010-counts-unknown.sql";
 import migration0011 from "../../migrations/pulls/0011-code-oid.sql";
 import migration0012 from "../../migrations/pulls/0012-merged-into.sql";
 import migration0013 from "../../migrations/pulls/0013-let-go.sql";
+import migration0014 from "../../migrations/pulls/0014-head-kept.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -50,6 +51,7 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 11, name: "code-oid", sql: migration0011 },
   { aspect: "pulls", version: 12, name: "merged-into", sql: migration0012 },
   { aspect: "pulls", version: 13, name: "let-go", sql: migration0013 },
+  { aspect: "pulls", version: 14, name: "head-kept", sql: migration0014 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -757,8 +759,22 @@ function selectPullsHeadedIn(
 }
 
 /**
- * The first unmerged pull after `after` (by number) whose head repository `headRepoId` was deleted:
- * the next a base adopts a head for (forks/adopt). One indexed read.
+ * A head-gone pull's head is among this repository's own packs now (migrations/pulls 0014): its
+ * refs/pull/<n>/head is advertised again. Not a change anyone sees on the pull, so no version bump.
+ */
+function markHeadKept(sql: SqlStorage, number: number, now: Repo.Millis): void {
+  sql.exec(
+    "UPDATE pulls SET head_kept_at = ? WHERE number = ? AND head_kept_at IS NULL",
+    now,
+    number,
+  );
+}
+
+/**
+ * The first pull after `after` (by number) whose head repository `headRepoId` was deleted, and whose
+ * commits weren't let go of: the next a base adopts a head for (forks/adopt). Merged ones too: a
+ * squash or rebase never brought the head's own commits here, and refs/pull/<n>/head keeps them,
+ * as GitHub does. One indexed read.
  */
 function selectGoneHeadedIn(
   sql: SqlStorage,
@@ -768,7 +784,7 @@ function selectGoneHeadedIn(
   return sql
     .exec<{ number: number }>(
       "SELECT number FROM pulls WHERE head_repo_id = ? AND head_gone_at IS NOT NULL " +
-        "AND merged_at IS NULL AND number > ? ORDER BY number LIMIT 1",
+        "AND let_go_at IS NULL AND number > ? ORDER BY number LIMIT 1",
       headRepoId,
       after,
     )
@@ -2388,6 +2404,10 @@ type MergedByRow = {
   readonly mergedById: number;
   readonly mergedByOwnerId: number | null;
   readonly body: string | null;
+  /** How it merged ("merge", "squash", "rebase"): a squash's own commits never reach the branch. */
+  readonly mergeMethod: string | null;
+  /** Its head as it merged: where a squash's own commits are walked from. */
+  readonly headOid: string;
 };
 
 function selectMergedBy(
@@ -2397,7 +2417,8 @@ function selectMergedBy(
   return sql
     .exec<MergedByRow>(
       "SELECT p.number, p.merged_oid AS mergedOid, p.merged_by_id AS mergedById, " +
-        "p.merged_by_owner_id AS mergedByOwnerId, i.body FROM pulls p JOIN issues i ON i.number = p.number " +
+        "p.merged_by_owner_id AS mergedByOwnerId, i.body, p.merge_method AS mergeMethod, p.head_oid AS headOid " +
+        "FROM pulls p JOIN issues i ON i.number = p.number " +
         "WHERE p.merged_oid IN (SELECT value FROM json_each(?)) AND p.merged_by_id IS NOT NULL",
       JSON.stringify(oids),
     )
@@ -2615,6 +2636,7 @@ export {
   selectOpenPullsWithHead,
   selectPullsHeadedIn,
   selectGoneHeadedIn,
+  markHeadKept,
   selectOpenPullsForHeads,
   selectCommitPulls,
   selectMergedAs,

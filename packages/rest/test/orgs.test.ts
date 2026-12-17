@@ -5,6 +5,7 @@ import {
   BOUNDS,
   getOrg,
   orgMembers,
+  orgMembership,
   orgRepos,
   orgTeams,
   userOrgs,
@@ -145,6 +146,59 @@ void describe("orgMembers", () => {
       next: null,
     });
     within(counts, BOUNDS.orgMembers, 2);
+  });
+});
+
+void describe("an agent reading an org's people (#64)", () => {
+  // An agent has no member row of its own: the org's Tenant judges it inside, through its grant
+  // (every repository) and its owner (the org, or an active member), and says so as `caller`.
+  const agent = { accountId: AGENT, ownerId: MONA };
+  void it("reads the members as a member does when the Tenant has it inside", async () => {
+    const { deps, counts } = world(agent, { insideAgent: true });
+    const p = await orgMembers(deps, "octo-org", {});
+    assert.deepEqual(
+      p.items.map((u) => u.id),
+      [MONA, HUBOT],
+    );
+    within(counts, BOUNDS.orgMembers, 4);
+    const m = await orgMembership(
+      world(agent, { insideAgent: true }).deps,
+      "octo-org",
+      "mona",
+    );
+    assert.equal(m.role, "admin");
+  });
+  void it("is answered exactly as an outsider is when the Tenant has it outside", async () => {
+    // A grant narrowed to some repositories, an owner who left, a retired agent: the Tenant says
+    // 404, and nothing tells that apart from a stranger's answer.
+    const [asAgent, asStranger] = await Promise.all([
+      orgMembers(world(agent).deps, "octo-org", {}),
+      orgMembers(world(stranger).deps, "octo-org", {}),
+    ]);
+    assert.deepEqual(asAgent, asStranger);
+    const refusal = async (viewer: typeof agent | typeof stranger) => {
+      try {
+        await orgMembership(world(viewer).deps, "octo-org", "mona");
+      } catch (e) {
+        return e instanceof HttpError
+          ? [e.status, e.type, e.message]
+          : String(e);
+      }
+      return "answered";
+    };
+    assert.deepEqual(await refusal(agent), await refusal(stranger));
+    assert.deepEqual(await refusal(agent), [404, "not-found", "Not Found"]);
+  });
+  void it("isn't itself a member for a membership read", async () => {
+    // Inside gives a member's view of others; it doesn't make the agent a member.
+    await assert.rejects(
+      orgMembership(
+        world(agent, { insideAgent: true }).deps,
+        "octo-org",
+        "mona/helper",
+      ),
+      isNotFound,
+    );
   });
 });
 

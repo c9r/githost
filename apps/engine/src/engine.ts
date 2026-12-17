@@ -178,6 +178,22 @@ export interface ReceiveResult extends Forgotten {
   hooks?: HookChanges | undefined;
   /** Path grants: per checked branch, what it introduces outside the writer's scopes (pathgrant.rs). */
   paths_outside?: PathsOutside[] | undefined;
+  /**
+   * githost's own tokens a refused push held (leaked.rs): at most 32, never a token; `tokens_more`: there
+   * were more. Refused by their form alone, nothing stored; repo has them revoked through auth's queue.
+   */
+  tokens?: TokensFound[] | undefined;
+  tokens_more?: boolean | undefined;
+}
+
+/** One githost token found in a push (crates/engine leaked.rs Found): its holder and hash, and where; never its text. */
+export interface TokensFound {
+  account: number;
+  /** SHA-256 hex of the token's text, as auth keeps a credential's. */
+  hash: string;
+  object: string;
+  commit?: string | undefined;
+  path?: string | undefined;
 }
 
 /**
@@ -1893,6 +1909,19 @@ export function jobDeadlineMs(bytes: number): number {
  * Program cover-flight.md, "the disk ceiling".
  */
 export const LARGEST_ENGINE_DISK = 20e9;
+
+/** Most packs a clone streams beside a cover (its packs since): RepoDomain's stream plans. */
+export const MAX_CONCAT = 8;
+
+/**
+ * Most R2 gets one POST /packs/concat makes, its route's declared subrequests (routes.ts): a key's
+ * one, a parted pack's one a part. A clone streams a base and a rest, each a cover that may be
+ * parted (at most COVER_PARTS_MAX parts: RepoDomain sizes a cover's parts so, cover-flight.md), and
+ * the packs since: 2 × 20 + MAX_CONCAT. A clone streamed from the stored packs alone, with no cover,
+ * makes one get a pack: as many as this (repo's MAX_CLONE_PACKS). RepoDomain plans no stream past
+ * it; that clone's pack is built by the engine, or a cover.
+ */
+export const MAX_CONCAT_GETS = 2 * 20 + MAX_CONCAT;
 
 /**
  * Most bytes one POST /packs/concat carries; repo's stream plans send a larger fetch to the

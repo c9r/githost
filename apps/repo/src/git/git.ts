@@ -8,10 +8,12 @@ import { HttpError } from "@githost/lib/http-error";
 import type {
   ConcatRequest,
   FlightPlan,
+  GrantScope,
   PathsOutside,
   ProtectCheck,
   ReceiveHead as EngineReceiveHead,
   TipInfo,
+  TokensFound,
   UploadPackHead,
 } from "@githost/engine/contract";
 import type {
@@ -49,6 +51,11 @@ type FetchPlan =
     })
   | {
       engine: UploadPackHead;
+      /**
+       * The flight's follow grant and its scope, where the build may go to R2 for a reader nothing
+       * is judged for: the follow's opens use it, for FOLLOW_CAP_MS, where `engine`'s lasts 10 minutes.
+       */
+      follow?: { grant: string; scope: GrantScope };
       /**
        * Which reader builds it (git/readers.ts): the fork network's id when the repository is in
        * one, so a fork and its parent share a reader's cache, else its own storage key.
@@ -197,6 +204,10 @@ type ReceiveOutcome =
       readonly sessionsIgnored: number;
       /** The default branch, when the push changes its `.githost/` (the engine's hooks.githost); else null. */
       readonly githost: string | null;
+      /** githost's own tokens the refused push held (leaked.rs Found, never a token); [] for none. */
+      readonly tokens: readonly TokensFound[];
+      /** There were more tokens than `tokens` names. */
+      readonly tokensMore: boolean;
     };
 
 /** One pushed branch's changed paths as the commit step reads them; `changed` null: unknown. */

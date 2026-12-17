@@ -483,6 +483,13 @@ async function engineMerge(
     },
   );
   if (!r.ok) {
+    const leaked = Leaked.foundIn(r.detail);
+    if (leaked !== null)
+      return refused(
+        422,
+        "credentials",
+        (await Leaked.refusal(access, leaked, "a merge")).message,
+      );
     return refused(
       r.status === 422 || r.status === 409 ? r.status : 503,
       "unavailable",
@@ -830,9 +837,14 @@ async function queueGroup(
         message: r.message,
       });
     }
+    const leaked = Leaked.foundIn(r.detail);
+    const credentials =
+      leaked === null
+        ? null
+        : (await Leaked.refusal(access, leaked, "a merge")).message;
     return end(
-      { ok: false, failed: r.message },
-      "merge refused",
+      { ok: false, failed: credentials ?? r.message },
+      credentials !== null ? "githost credentials found" : "merge refused",
     );
   }
   const out = r.value;

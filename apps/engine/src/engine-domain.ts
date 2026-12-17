@@ -86,7 +86,6 @@ import {
   pollDelay,
 } from "./job-poll.ts";
 import {
-  PART,
   packKey,
   readWhole,
   sliced,
@@ -389,11 +388,13 @@ function jobOf(raw: unknown, v: Verified): Job {
           !coverPrefix(prefix, v.claim.repo) ||
           typeof size !== "number" ||
           !Number.isSafeInteger(size) ||
-          size < 1 ||
-          size > PART
+          size < 1
         )
+          // A part's size has no most (flight.rs part_size, cover-ops.ts coverPartSize): one past
+          // PART goes up as a multipart object (flight-bounds.ts PIECE_BYTES). Capped at PART here,
+          // every cover past 16 × 64 MiB was refused before it started (r112, 2026-12-17).
           return bad(
-            "A cover's flight is {prefix: <repo>/cover-<name>, size: 1 to PART}",
+            "A cover's flight is {prefix: <repo>/cover-<name>, size: a positive whole number}",
           );
         const sources = sourcesOf(
           typeof flight === "object" && flight !== null
@@ -815,6 +816,8 @@ function errorOf(value: unknown, status: number): string {
 const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   "receive-pack": ["push"],
   "upload-pack": ["fetch"],
+  // A flight's follow: under the clone's fetch grant, or its `follow` grant, which outlives it.
+  follow: ["fetch", "follow"],
   code: ["code", "fetch", "push", "job"],
   warm: ["fetch", "push", "code"],
   import: ["push"],
@@ -1278,14 +1281,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         .map(([p, g]) => `${p}:${g}`)
         .join(","),
     });
+    /** The job's packs as RepoDomain counted them: what a cover's flight is admitted by before its fill. */
+    const counts = { objects: 0, bytes: 0 };
     for (const [name, field] of [
       [OBJECTS, "objects"],
       [BYTES, "bytes"],
     ] as const) {
       const n: unknown =
         typeof r === "object" && r !== null ? Reflect.get(r, field) : undefined;
-      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
+      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) {
         headers.set(name, String(n));
+        counts[field] = n;
+      }
     }
     // This object holds its call through the job (runJob), so a rewrite answers when it ends
     // (reclaim.rs `wait`), not after its first seconds with a 202.
@@ -1331,9 +1338,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                       ...(job.beyond === undefined
                         ? {}
                         : { haves: [job.beyond.tip], exclude: job.beyond.key }),
+                      // With the packs' counts, so the engine begins the flight (and its
+                      // followers hear it) before it fills them (cover.rs flown).
                       ...(job.flight === undefined
                         ? {}
-                        : { flight: job.flight }),
+                        : { flight: { ...job.flight, ...counts } }),
                     },
                     rootsKey: job.rootsKey,
                   }
@@ -1934,7 +1943,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     if (req.body === null)
       throw new HttpError({ status: 400, message: "No body" });
     const { head, rest } = await readFramed(req.body);
-    const v = await this.verified(head, keys, "upload-pack");
+    const v = await this.verified(head, keys, "follow");
     const asked = await smallJson(rest, FOLLOW_ASK_BYTES);
     const hash: unknown = Reflect.get(Object(asked), "hash");
     const from: unknown = Reflect.get(Object(asked), "from");
@@ -2260,7 +2269,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return {
       name: "EngineDomain",
       out: {
-        host: EGRESS_HOST,
+        hosts: [EGRESS_HOST],
         // The Container's only way out: EngineEgress, with this repository in its props.
         egress: () => {
           const egress: unknown = Reflect.get(this.ctx.exports, "EngineEgress");

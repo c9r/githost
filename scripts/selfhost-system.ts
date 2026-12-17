@@ -126,7 +126,11 @@ import {
   readLiveVersion,
   type Live,
 } from "./selfhost/keep-live.ts";
-import { consumedQueues, startApiGaps } from "./selfhost/api-gaps.ts";
+import {
+  consumedQueues,
+  startApiGaps,
+  tokenListsQueues,
+} from "./selfhost/api-gaps.ts";
 import { removeInstance, type Removal } from "./selfhost/remove.ts";
 import { imageTag, registry, root } from "./selfhost/images.ts";
 import { INSTANCE_ENV, type Instance } from "./selfhost/instance.ts";
@@ -456,17 +460,20 @@ const gaps =
           WORKERS.map((w) => workerName(w.role)),
         );
         const name = zoneNames(host).at(-1) ?? host;
+        // A token given the queues since needs no stand-in for them: they're listed and made as
+        // with an account login.
+        const listsQueues = await tokenListsQueues(accountId);
         const api = await startApiGaps({
           accountId,
-          queues: consumed,
+          queues: listsQueues ? undefined : consumed,
           zone: { id: zoneId, name },
         });
         process.env.CLOUDFLARE_API_BASE_URL = api.base;
         process.on("exit", () => void api.close());
         say(
-          `  the token's gaps (queues, the zone ${name} and its routes) answered to cf from a stand-in on loopback`,
+          `  the token's gaps (${listsQueues ? "" : "queues, "}the zone ${name} and its routes) answered to cf from a stand-in on loopback`,
         );
-        return { ...api, consumed };
+        return { ...api, consumed, listsQueues };
       })()
     : undefined;
 
@@ -702,8 +709,8 @@ for (const w of WORKERS) {
 }
 const haveQueues = new Set<string>();
 /** With the token's gaps stood in for, what's known comes from the live Workers, and none is made. */
-const queuesUnseen = gaps !== undefined;
-if (gaps !== undefined) {
+const queuesUnseen = gaps !== undefined && !gaps.listsQueues;
+if (gaps !== undefined && !gaps.listsQueues) {
   for (const live of liveNow.values())
     for (const q of live.queues) haveQueues.add(q);
   for (const q of gaps.consumed.keys()) haveQueues.add(q);
@@ -1027,13 +1034,28 @@ for (const w of WORKERS) {
     if (name === "MCP_ORIGIN" || name === "OWN_HOSTS") continue;
     const k = keys !== undefined ? keyFor(keys, w.role, name) : undefined;
     const kept = live?.vars[name];
-    if (kept !== undefined) vars[name] = kept;
+    // The instance's config says what it means for the names it lists, over what's live: that's how
+    // an operator changes one (CLAUDE_LOGIN_ACCOUNT turned on, or blanked to turn it off again).
+    const configured = cfg.vars?.[name];
+    if (configured !== undefined) vars[name] = configured;
+    else if (kept !== undefined) vars[name] = kept;
     else if (k !== undefined) vars[name] = k;
-    else if (live !== undefined && keyFor(keyNames, w.role, name) !== undefined)
-      problems.push(
-        `${workerName(w.role)}: ${name}, a key's public half, isn't live, so --keep-live can't keep it: deploy from the secrets folder`,
-      );
-    else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
+    else if (
+      live !== undefined &&
+      keyFor(keyNames, w.role, name) !== undefined
+    ) {
+      // A key's public half is the same on every Worker that declares it (one ring, config/keys.ts),
+      // so one Worker newly declaring it takes it from another that has it live: the engine's
+      // CLAUDE_PUBLIC_KEYS, say, which auth has held since the ring was made.
+      const elsewhere = [...liveNow.values()]
+        .map((l) => l.vars[name])
+        .find((v) => v !== undefined);
+      if (elsewhere !== undefined) vars[name] = elsewhere;
+      else
+        problems.push(
+          `${workerName(w.role)}: ${name}, a key's public half, isn't live, so --keep-live can't keep it: deploy from the secrets folder`,
+        );
+    } else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
     else if (name === "RUNNER_GATEWAY") vars[name] = `https://${host}`;
     else if (name === "VAPID_SUBJECT") vars[name] = `https://${host}`;
     else if (name === "R2_S3_ENDPOINT")
@@ -1041,7 +1063,6 @@ for (const w of WORKERS) {
     else if (name === "R2_BUCKET" && packsBucket !== undefined)
       vars[name] = packsBucket;
     else if (signinVars[name] !== undefined) vars[name] = signinVars[name]!;
-    else if (cfg.vars?.[name] !== undefined) vars[name] = cfg.vars[name]!;
   }
   // A missing value would otherwise deploy and fail only when a request needs it.
   for (const p of secretProblems(r, new Set(declared)))

@@ -17,6 +17,11 @@
 // - Nothing is announced: no subscription, notification, webhook or feed entry. An assignee is
 //   history, as the file named them, and nobody is asked to act.
 //
+// A file the record reads from a project's own branch is imported from there, from the tip pinned
+// when the issue is made. A later merge of that branch into main keeps the issue one, under its
+// number (tested). That such a merge isn't announced as a new issue file is not tested: if one ever
+// is, the fix is in the record's events path, not here.
+//
 // Idempotent by number: importing a file already imported answers the issue and writes nothing.
 // Only a repository admin may import. Bounds: can() 1, then for a file not yet imported its history
 // (1 engine read) and its comment folder's (1, when it has comments), its text when it was added
@@ -29,6 +34,7 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import { parse as parseYaml } from "yaml";
 import * as AuditActs from "../audit/audit-acts.ts";
 import { codeGrant } from "../code/code-ops.ts";
+import { noreplyHost } from "../merge/merge-path.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RecordOps from "../record/record-ops.ts";
 import * as RecordPeople from "../record/record-people.ts";
@@ -52,6 +58,9 @@ const GHOST: Repo.Actor = { accountId: 0, ownerId: null };
 
 /** githost's noreply address with its account id: `<id>+<login>@noreply.<host>`. */
 const NOREPLY_ID = /^(\d+)\+[^@\s]+@(?:users\.)?noreply\.[^@\s]+$/i;
+
+/** A noreply address as a mapping key, lowercased: its account id, its login and its host. */
+const NOREPLY_KEY = /^(\d+)\+([^@\s]+)@noreply\.([^@\s]+)$/;
 
 const fail = (status: number, type: string, message: string): never => {
   throw new HttpError({ status, type, message });
@@ -231,13 +240,25 @@ async function placeholdersOf(
   return { ownerId, to, before };
 }
 
-/** The default branch's tip. */
-function tipOf(context: Repo.Context): string {
+/**
+ * The tip of `branch` (a short name, as the record names a project's own branch), or of the default
+ * branch for null. The branch is only ever the record's for the path, never the caller's.
+ */
+function tipOf(context: Repo.Context, branch: string | null): string {
   const { sql, entity } = context;
-  const head = RefsSql.selectHead(sql, entity.defaultBranch);
-  const tip = head === undefined ? undefined : RefsSql.select(sql, head)?.oid;
+  const ref =
+    branch === null
+      ? RefsSql.selectHead(sql, entity.defaultBranch)
+      : "refs/heads/" + branch;
+  const tip = ref === undefined ? undefined : RefsSql.select(sql, ref)?.oid;
   if (tip === undefined)
-    return fail(404, "not-found", "the repository has no default branch");
+    return fail(
+      404,
+      "not-found",
+      branch === null
+        ? "the repository has no default branch"
+        : "no branch " + branch,
+    );
   return tip;
 }
 
@@ -321,6 +342,7 @@ async function mappingOf(
     pairs.map(([, name]) => name),
   );
   const owner = found.owner?.login.toLowerCase();
+  const host = noreplyHost(context.env.PUBLIC_ORIGIN);
   const to = new Map<string, Repo.Actor>();
   for (const [email, name] of pairs) {
     const account = found.ids.get(name);
@@ -332,9 +354,66 @@ async function mappingOf(
       return refuse(
         "maps " + email + " to " + name + ", which isn't this owner's agent",
       );
+    // A githost noreply address names its account by construction: the mapping may say it's that
+    // account only, by id and by login (`owner.name` for an agent), never another's (rev-auth). It's
+    // how an owner speaks for its agents' own commits that someone else pushed, as a history push is.
+    // Only this deployment's own: another host's noreply (GitHub's) is an ordinary email to map.
+    const noreply = NOREPLY_KEY.exec(email);
+    if (
+      noreply !== null &&
+      noreply[3] === host &&
+      (Number(noreply[1]) !== account || noreply[2] !== name.replace("/", "."))
+    )
+      return refuse(
+        "maps " +
+          email +
+          " to " +
+          name +
+          ", which isn't the account that address names",
+      );
     to.set(email, { accountId: account, ownerId: entity.ownerId });
   }
   return { sha: last.oid, by, cutoff: push.at, to };
+}
+
+/**
+ * The commit that added a comment file, among those the engine walked for its folder, and who the
+ * record says wrote it. The record's own commit when the walk has it; otherwise (a history push gave
+ * the commit a new sha the record hasn't caught up with) the one walked commit by the same author name
+ * at the same time, or none. Only the commit found is credited, by its own author and push: the
+ * record's signer is never a credit, only the identity a ghost part keeps, as `name`.
+ */
+function commentCommit(
+  commits: ReadonlyMap<string, CodeEngineCommit>,
+  c: RecordSql.ListedRow,
+): [string | null, string] {
+  const who = whoOf(c.added_by);
+  if (c.added_sha !== null && commits.has(c.added_sha))
+    return [c.added_sha, who];
+  const same =
+    c.added_at === null || who === ""
+      ? []
+      : [...commits.values()].filter(
+          (k) => k.author.at === c.added_at && k.author.name === who,
+        );
+  return [same.length === 1 ? (same[0]?.oid ?? null) : null, who];
+}
+
+/** The git name of the record's signer (stored as JSON `{accountId, name}`), or "" for none. */
+function whoOf(stored: string | null): string {
+  if (stored === null) return "";
+  let v: unknown;
+  try {
+    v = JSON.parse(stored);
+  } catch {
+    return stored;
+  }
+  return typeof v === "object" &&
+    v !== null &&
+    "name" in v &&
+    typeof v.name === "string"
+    ? v.name
+    : "";
 }
 
 /** The engine's history of `path` from the default branch's tip, oldest last. */
@@ -381,8 +460,8 @@ async function readFile(
   path: string,
   title: string,
   comments: number,
+  tip: string,
 ): Promise<Read> {
-  const tip = tipOf(context);
   const own = await historyOf(context, tip, path);
   const folder =
     comments === 0
@@ -442,12 +521,10 @@ async function importIssue(
     return { issue: IssuesOps.mustIssue(access, walk.number), outcome };
   }
   const row = RecordSql.selectListed(sql, path);
-  if (row === undefined || row.kind !== "issue" || row.branch !== null)
-    return fail(
-      404,
-      "not-found",
-      path + " is no issue file on the default branch",
-    );
+  // The record's own reading of the path: the default branch, or the project's own branch it reads
+  // that project's issues from (`branch: project/{name}`). Nobody else picks the branch.
+  if (row === undefined || row.kind !== "issue")
+    return fail(404, "not-found", path + " is no issue file the record reads");
   const comments = RecordSql.selectComments(sql, path, MAX_IMPORT_COMMENTS + 1);
   if (comments.length > MAX_IMPORT_COMMENTS)
     fail(
@@ -455,8 +532,16 @@ async function importIssue(
       "too-large",
       path + " has more than " + String(MAX_IMPORT_COMMENTS) + " comments",
     );
-  const read = await readFile(context, path, row.title, comments.length);
-  const mapping = await mappingOf(access, tipOf(context));
+  // Pinned: every later step walks from this commit, never from the branch's tip as it moves.
+  const pinned = tipOf(context, row.branch);
+  const read = await readFile(
+    context,
+    path,
+    row.title,
+    comments.length,
+    pinned,
+  );
+  const mapping = await mappingOf(access, tipOf(context, null));
   const placeholders = await placeholdersOf(
     context,
     read.commits.values(),
@@ -535,6 +620,7 @@ async function importIssue(
       path,
       acting.actor.accountId,
       now,
+      pinned,
     );
     IssuesImportSql.updateWalk(sql, number, read.opening.oid, false, []);
     const credited: Credited[] = [];
@@ -574,7 +660,7 @@ async function importIssue(
     }
 
     for (const c of comments) {
-      const by = credit(c.added_sha, c.added_by ?? "");
+      const by = credit(...commentCommit(read.commits, c));
       const id = IssuesImportSql.insertComment(
         sql,
         number,
@@ -677,7 +763,8 @@ async function step(
   const issue = IssuesSql.selectRow(sql, walk.number);
   if (issue === undefined)
     return fail(404, "not-found", "no issue " + String(walk.number));
-  const tip = tipOf(context);
+  // The commit pinned when the import began (an import from before 0020 was the default branch's).
+  const tip = walk.tip ?? tipOf(context, null);
   const oldestFirst = (await historyOf(context, tip, path)).toReversed();
   const at =
     walk.walked === null
@@ -693,7 +780,10 @@ async function step(
         ", where its import stood",
     );
   const next = oldestFirst[at + 1];
-  const mapping = next === undefined ? undefined : await mappingOf(access, tip);
+  const mapping =
+    next === undefined
+      ? undefined
+      : await mappingOf(access, tipOf(context, null));
   const placeholders = await placeholdersOf(
     context,
     next === undefined ? [] : [next],

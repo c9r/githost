@@ -404,6 +404,10 @@ summary.avatar-btn {
 .popover:has(> .pop-panel:is(:popover-open, :not([popover]))) > .pop-btn {
   background: var(--bg-selected);
 }
+/* A primary button stays primary while its panel is open: shown pressed, never grayed as if disabled. */
+.popover:has(> .pop-panel:is(:popover-open, :not([popover]))) > .pop-btn:is(.btn-primary, .primary) {
+  background: var(--bg-primary-active);
+}
 /* The sheet every floating panel is: an overlay with its border, radius and shadow. Its padding
    and width are its content's (a menu's, a form's). */
 .pop-panel {
