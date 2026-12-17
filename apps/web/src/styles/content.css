@@ -388,17 +388,22 @@ table.code tr.hunk td {
   /* The "@@" line starts where its file head's path does (.file > header), not 8px left of it. */
   padding-inline-start: var(--space-4);
 }
-/* Diffs on phones (below 640px): code lines soft-wrap, so nothing hides off the edge. The line
-   numbers and the +/- marker stay in their cells; a continuation line hangs 2ch further in than
-   the line's start. Desktop keeps one line per line and scrolls. */
+/* Diffs on phones (below 640px): code lines soft-wrap, so nothing hides off the edge. A
+   continuation line hangs 2ch past the line's own indentation (--ind, lib/diff.ts indentStyle), so
+   wrapped code keeps its structure rather than restarting at the gutter. One line-number column
+   (the new line's; a removed line's old one), narrower, so the code has the width. Desktop keeps one
+   line per line, both numbers, and scrolls. */
 @media (max-width: 39.99rem) {
   /* Diff rows only (they have a +/- marker cell) and their hunk headers: file and blame views keep scrolling. */
   .file .body table.code :is(tr:has(> td.mk), tr.hunk) > td:last-child {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    padding-left: calc(var(--space-2) + 2ch);
-    text-indent: -2ch;
+    padding-left: calc(var(--space-2) + var(--ind, 0ch) + 2ch);
+    text-indent: calc(-1 * (var(--ind, 0ch) + 2ch));
   }
+  .file .body table.code tr:has(> td.mk) > td.ln { min-width: 2rem; padding-inline: var(--space-1); }
+  .file .body table.code tr:has(> td.mk):not(.del) > td.ln:first-child,
+  .file .body table.code tr.del > td.ln:nth-child(2) { display: none; }
   .file .body table.code tr.hunk > td:last-child {
     padding-left: calc(var(--space-4) + 2ch);
   }
