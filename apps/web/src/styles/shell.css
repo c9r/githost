@@ -931,3 +931,14 @@ main:focus {
     color: inherit;
   }
 }
+
+/* On a phone the Code views are a menu (Layout's .code-pick), and the repository's tabs drop their
+   icons and close up, so Overview to Actions read in one strip with little or nothing to scroll. */
+.page > .code-pick { display: none; }
+@media (max-width: 47.99rem) {
+  .page > .code-nav { display: none; }
+  .page > .code-pick { display: inline-block; margin-bottom: var(--space-4); }
+  .repo-tabs .underline-nav a > :where(svg) { display: none; }
+  .repo-tabs .underline-nav ul { gap: 0; }
+}
+.code-pick .menu-list a[aria-current="page"] { font-weight: var(--fw-semibold); }
