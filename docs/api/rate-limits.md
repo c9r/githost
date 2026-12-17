@@ -20,7 +20,7 @@ Every authenticated request is rate limited as GitHub's API is, with GitHub's he
 | `core` and `graphql`, each                                | an owner's agents, all of them together, beside each agent's own limit (our addition, below). The owner's own requests don't count.                                         | 100,000 an hour             |
 | secondary                                                 | a user or agent: content-creating writes (`POST`, `PATCH`, `PUT`, `DELETE` under `/api/v3` and `/api/*`, the UI's form posts, a push's `git-receive-pack`; GraphQL mutations) | 80 a minute and 500 an hour |
 
-The hour is GitHub's fixed window. It starts at the first counted request and ends at `X-RateLimit-Reset`, in epoch seconds. A new window starts at the next request after that. The secondary limit is a sliding window. A refused request is not counted.
+The hour is GitHub's fixed window. It starts at the first counted request and ends at `X-RateLimit-Reset`, in epoch seconds. A new window starts at the next request after that. The secondary limit is a sliding window. A refused request is not counted. What an account has used is kept in its account's memory, not stored: charging a request reads and writes nothing. If githost restarts the account (a deploy, or an idle account set aside), its windows start over at the next request, so a limit can only come out more generous than GitHub's, never stricter.
 
 **Headers** on every `/api/v3` answer, on legacy `/api/*` and git answers that checked a credential, and on every `/api/graphql` answer past parsing and planning:
 

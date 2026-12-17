@@ -11322,6 +11322,14 @@ jobs:
       const sid = "agent=ada%2Fada-runs&session=none";
       await asked(`/-/read/session?${sid}`, 404);
       await asked(`/-/read/transcript?${sid}&from=0`, 404);
+      // An agent's machine: its id by its login, then its Account, which answers (asleep, or not its
+      // person's) after the same two calls as an open one.
+      const machine = (await b.get("/-/machine/ls?agent=ada%2Fada-runs&path="))
+        .status;
+      expect(
+        machine === 404 || machine === 409,
+        `/-/machine/ls: ${String(machine)}, not 404 or 409`,
+      );
       await browser().get("/-/profile/ada");
       const b2 = browser();
       await b2.post("/signin", { name: "ada", token: ada.token });

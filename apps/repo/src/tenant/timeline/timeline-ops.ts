@@ -183,6 +183,64 @@ function actOf(r: TimelineSql.ActRow): Timeline.Act {
   };
 }
 
+/**
+ * A page's `machine` acts folded into visits: newest first, each person's acts on one agent within
+ * VISIT_GAP_MS of each other become one visit, in the place of its newest. A shell open for longer is one
+ * visit however quiet: read newest first, a `closed` holds the visit open until its `shell`. Other events
+ * stay where they are.
+ */
+function foldVisits(
+  events: readonly Timeline.Event[],
+): readonly Timeline.Event[] {
+  const out: Timeline.Event[] = [];
+  /** The visit being gathered for each agent and person: its index in `out`, and shells closed in it not yet opened. */
+  const open = new Map<string, { at: number; closed: number }>();
+  for (const e of events) {
+    if (e.kind !== "act" || e.what !== "machine") {
+      out.push(e);
+      continue;
+    }
+    const op = e.after?.["op"];
+    const key = String(e.agentId) + "." + String(e.by?.id ?? "");
+    const gathering = open.get(key);
+    const was = gathering === undefined ? undefined : out[gathering.at];
+    const closed = op === "closed" ? 1 : 0;
+    const opened = op === "shell" ? 1 : 0;
+    if (
+      gathering !== undefined &&
+      was?.kind === "visit" &&
+      (gathering.closed > 0 || was.from - e.at <= Timeline.VISIT_GAP_MS)
+    ) {
+      out[gathering.at] = {
+        ...was,
+        id: "v" + e.id.slice(1),
+        from: e.at,
+        shell: was.shell + opened,
+        took: was.took + (op === "take" ? 1 : 0),
+        put: was.put + (op === "put" ? 1 : 0),
+      };
+      gathering.closed = Math.max(0, gathering.closed + closed - opened);
+      continue;
+    }
+    open.set(key, { at: out.length, closed });
+    out.push({
+      id: "v" + e.id.slice(1),
+      at: e.at,
+      agentId: e.agentId,
+      kind: "visit",
+      by: e.by,
+      from: e.at,
+      to: e.at,
+      session:
+        typeof e.after?.["session"] === "string" ? e.after["session"] : null,
+      shell: opened,
+      took: op === "take" ? 1 : 0,
+      put: op === "put" ? 1 : 0,
+    });
+  }
+  return out;
+}
+
 /** Where a page ended: `<at>.<rank>.<a>.<b>`, the last event's order key. */
 type Place = readonly [number, number, number, number];
 
@@ -400,7 +458,7 @@ function list(
     q.of.kind === "agent" && readers.with === null ? q.of.accountId : null;
   const last = page.at(-1);
   return {
-    events: page.map((k) => k.event),
+    events: foldVisits(page.map((k) => k.event)),
     next:
       keyed.length > q.limit && last !== undefined ? last.key.join(".") : null,
     retainedSince,
@@ -410,4 +468,4 @@ function list(
   };
 }
 
-export { list, parseRecord, record };
+export { foldVisits, list, parseRecord, record };

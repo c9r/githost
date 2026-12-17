@@ -95,6 +95,31 @@ describe("an account's codespace secrets", () => {
       purpose: "codespaces",
       acting: { kind: "for", id: ACCOUNTS.org },
     });
+    // A person's own account says so, and the keys object holds every secret there "selected".
+    const own = await claim("person", await seal("person"), {
+      write: true,
+      name: "deploy_token",
+    });
+    expect(own.status).toBe(200);
+    const ownOpened = await getAuthClaims(
+      new Request("https://repo", {
+        headers: {
+          Authorization: "Bearer " + String(field(own.body, "token")),
+        },
+      }),
+      {
+        keys: await importIssuerKeys(
+          env.PRINCIPAL_PUBLIC_KEYS,
+          env.SERVICE_PUBLIC_KEYS,
+        ),
+        self: "repo",
+      },
+    );
+    expect(ownOpened?.claims).toMatchObject({
+      kind: "service",
+      purpose: "codespaces-user",
+      acting: { kind: "for", id: ACCOUNTS.person },
+    });
   });
 
   it("keeps a subscription's credentials to a site administrator, and the login to a person's own account", async () => {

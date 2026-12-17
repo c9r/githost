@@ -384,6 +384,9 @@ function finish(
         }),
       );
       break;
+    case "open":
+      // Its machine is up for a visit; its session stays as it was, asleep.
+      break;
     case "remove":
       // No session moves: whoever asked hears how it went, and the agent too.
       AnswerActor.queueAnswer(context, j, result, now);

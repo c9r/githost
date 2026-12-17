@@ -67,5 +67,15 @@ async function remove(
   await callRepo(access, repoId, "DELETE", secretPath(name));
 }
 
+/** As an agent's container starts, on api's `codespaces-start` claim for it: may it write here as it stands. */
+const mayWrite = async (
+  access: CollabAccess,
+  repoId: number,
+  body: { readonly ownerId: number; readonly chain: readonly number[] },
+): Promise<{ readonly may: boolean }> =>
+  (await callRepo(access, repoId, "POST", "/codespaces/may-write", body)).json<{
+    readonly may: boolean;
+  }>();
+
 export type { Put };
-export { get, list, publicKey, put, remove };
+export { get, list, mayWrite, publicKey, put, remove };

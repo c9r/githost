@@ -41,54 +41,47 @@ function loginContext(accountId: number): string {
 /** How long a lease on the login lasts without renewal: githostd renews it each minute while its session lives. */
 const LEASE_MS = 5 * 60_000;
 
+/** POST /claude-login/standing: with `carry`, what's needed to move the old store's login; `boot`, the caller's start. */
+interface ClaudeLoginStandingAsk {
+  readonly carry: boolean;
+  readonly boot: string | null;
+}
+
 /**
- * What the engine sends with every login call (claude-login.md): CLAUDE_LOGIN's digest, its `claudeAiOauth` sealed,
- * and when that expires. Another digest than the row's re-seeds.
+ * The old store's login, sealed under the Claude ring (context `claude-login a<owner>`), for the engine to re-seal into
+ * its person's secret: its generation carries over, and its lease only to the caller's own start that holds it.
  */
-interface ClaudeLoginSeed {
-  readonly seed: string;
+interface ClaudeLoginCarry {
   readonly box: string;
   readonly expiresAt: number;
-}
-
-/** POST /claude-login: the pair for a container start that hasn't had it, and the lease. */
-interface ClaudeLoginAsk {
-  readonly seed: ClaudeLoginSeed;
-  readonly boot: string;
-}
-
-/** PUT /claude-login: a refreshed pair, sealed, from the container start holding `generation`'s lease. */
-interface ClaudeLoginPut {
-  readonly seed: ClaudeLoginSeed;
-  readonly boot: string;
   readonly generation: number;
-  readonly box: string;
-  readonly expiresAt: number;
+  readonly holder: {
+    readonly boot: string;
+    readonly agentId: number;
+    readonly until: number;
+  } | null;
 }
 
-/** POST /claude-login/lease: the container start holding `generation`'s lease, still there. */
-interface ClaudeLoginRenew {
-  readonly seed: ClaudeLoginSeed;
-  readonly boot: string;
-  readonly generation: number;
-}
-
-/** POST /claude-login's answer. `held`: someone else has it, until when (never who). */
-type ClaudeLoginGiven =
+/**
+ * POST /claude-login/standing's answer: whether the container's agent may hold its person's login now. `agent` on a
+ * refusal names the agent and its person when it's this account's, so its lease there can be let go.
+ */
+type ClaudeLoginStanding =
   | {
-      readonly kind: "given";
-      readonly box: string;
-      readonly generation: number;
-      readonly until: number;
+      readonly may: true;
+      readonly agentId: number;
+      readonly personId: number;
+      /** Whether this account's old store still holds a login to carry. */
+      readonly old: boolean;
+      readonly carry: ClaudeLoginCarry | null;
     }
-  | { readonly kind: "held"; readonly until: number }
-  | { readonly kind: "refused" };
-
-/** A lease call's answer: `lost` when the caller no longer holds it (another generation, or another holder). */
-type ClaudeLoginHeld =
-  | { readonly kind: "held"; readonly until: number; readonly kept: boolean }
-  | { readonly kind: "lost" }
-  | { readonly kind: "refused" };
+  | {
+      readonly may: false;
+      readonly agent: {
+        readonly agentId: number;
+        readonly personId: number;
+      } | null;
+    };
 
 /**
  * GET /claude-login's answer, for the account's own people: whether the sign-in is kept here, and which agent
@@ -173,8 +166,14 @@ type ClaudeSpend =
   | {
       readonly may: true;
       readonly ownerId: number;
-      /** The key, sealed to the engine; null for the engine's own token (runsOnToken). */
+      /**
+       * The old store's key, sealed to the engine; null for the engine's own token (runsOnToken). api prefers the
+       * owner's codespace secret (CLAUDE_CODE_OAUTH_TOKEN, else ANTHROPIC_API_KEY) to either; until cs-2b removes
+       * them, they're the fallback, so no agent stops before its owner sets one.
+       */
       readonly box: string | null;
+      /** There's neither: what the agent hears if its owner has no codespace secret either. */
+      readonly noKey?: string;
       /** The budget that let the call go, and takes what it costs; null: no call was named. */
       readonly budgetId: number | null;
     }
@@ -188,83 +187,24 @@ interface ClaudeCall {
   readonly call: string;
 }
 
-/** A sealed box, at most, in characters: a pair is a few hundred bytes, and a box base64url's a little more. */
-const MAX_BOX = 16_384;
-
-const contract = (message: string): HttpError =>
-  new HttpError({ status: 400, type: "contract", message });
-
-const isTime = (v: unknown): v is number =>
-  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
-
-const isBox = (v: unknown): v is string =>
-  typeof v === "string" && v !== "" && v.length <= MAX_BOX;
-
-/** The seed every login call carries: {seed: sha256 hex, box, expiresAt}. */
-function seedOf(v: unknown): ClaudeLoginSeed {
-  const part = (name: string): unknown => Reflect.get(Object(v), name);
-  const [seed, box, expiresAt] = [part("seed"), part("box"), part("expiresAt")];
-  if (
-    typeof seed !== "string" ||
-    !/^[0-9a-f]{64}$/.test(seed) ||
-    !isBox(box) ||
-    !isTime(expiresAt)
-  )
-    throw contract(
-      "seed: {seed, box, expiresAt}, CLAUDE_LOGIN as the engine sealed it",
-    );
-  return { seed, box, expiresAt };
-}
-
-const generationOf = (v: unknown): number => {
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1)
-    throw contract("generation: the lease's, as the pair was given");
-  return v;
-};
-
 /** A container start's id, as the engine made it: a UUID. */
 function bootOf(v: unknown): string {
   if (typeof v !== "string" || !/^[0-9a-f-]{36}$/.test(v))
-    throw contract("boot: the container start's id");
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "boot: the container start's id",
+    });
   return v;
 }
 
-/** POST /claude-login's body: {seed, boot}. */
-function parseLoginAsk(body: unknown): ClaudeLoginAsk {
+/** POST /claude-login/standing's body: {carry, boot}. */
+function parseLoginStanding(body: unknown): ClaudeLoginStandingAsk {
+  const carry: unknown = Reflect.get(Object(body), "carry");
+  const boot: unknown = Reflect.get(Object(body), "boot");
   return {
-    seed: seedOf(Reflect.get(Object(body), "seed")),
-    boot: bootOf(Reflect.get(Object(body), "boot")),
-  };
-}
-
-/** DELETE /claude-login/lease's body: {boot}. */
-function parseLoginRelease(body: unknown): { readonly boot: string } {
-  return { boot: bootOf(Reflect.get(Object(body), "boot")) };
-}
-
-/** PUT /claude-login's body: {seed, boot, generation, box, expiresAt}. */
-function parseLoginPut(body: unknown): ClaudeLoginPut {
-  const part = (name: string): unknown => Reflect.get(Object(body), name);
-  const [box, expiresAt] = [part("box"), part("expiresAt")];
-  if (!isBox(box) || !isTime(expiresAt))
-    throw contract(
-      "{box, expiresAt}: the refreshed pair, sealed, and when it expires",
-    );
-  return {
-    seed: seedOf(part("seed")),
-    boot: bootOf(part("boot")),
-    generation: generationOf(part("generation")),
-    box,
-    expiresAt,
-  };
-}
-
-/** POST /claude-login/lease's body: {seed, boot, generation}. */
-function parseLoginRenew(body: unknown): ClaudeLoginRenew {
-  return {
-    seed: seedOf(Reflect.get(Object(body), "seed")),
-    boot: bootOf(Reflect.get(Object(body), "boot")),
-    generation: generationOf(Reflect.get(Object(body), "generation")),
+    carry: carry === true,
+    boot: boot === undefined || boot === null ? null : bootOf(boot),
   };
 }
 
@@ -277,14 +217,11 @@ export type {
   ClaudeKeyView as KeyView,
   ClaudeSpend as Spend,
   ClaudeCall as Call,
-  ClaudeLoginAsk as LoginAsk,
-  ClaudeLoginGiven as LoginGiven,
-  ClaudeLoginHeld as LoginHeld,
+  ClaudeLoginCarry as LoginCarry,
   ClaudeLoginHolding as LoginHolding,
-  ClaudeLoginPut as LoginPut,
-  ClaudeLoginRenew as LoginRenew,
   ClaudeLoginRow as LoginRow,
-  ClaudeLoginSeed as LoginSeed,
+  ClaudeLoginStanding as LoginStanding,
+  ClaudeLoginStandingAsk as LoginStandingAsk,
 };
 export {
   ANTHROPIC,
@@ -296,9 +233,6 @@ export {
   containersOn,
   LEASE_MS,
   loginContext,
-  parseLoginAsk,
-  parseLoginPut,
-  parseLoginRelease,
-  parseLoginRenew,
+  parseLoginStanding,
   runsOnToken,
 };

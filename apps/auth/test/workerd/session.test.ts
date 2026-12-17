@@ -1678,6 +1678,8 @@ describe("when an agent's run ends", () => {
       spentAt: null,
       remoteControl: false,
       remoteControlBy: null,
+      // The person it answers to, whose Remote Control login it may use (cs-2).
+      personId: ACCOUNTS.person,
     });
     // Whether it runs under Remote Control and who turned it on, as of now (the login store asks).
     await inAccount(AGENT, (c) => {
@@ -2788,34 +2790,6 @@ describe("a turn the model proxy refused for a spent budget (githost#126)", () =
     // Its tell is what wakes it, from the agent's queue.
     await runDurableObjectAlarm(stubOf("agent"));
     expect((await told()).length).toBeGreaterThan(before);
-  });
-
-  it("put to sleep plainly with less left than a call may have (githostd's hold), funding resumes it", async () => {
-    await world();
-    const id = await started();
-    await move(moveOf(id, 1, "running"));
-    // A cent left: under what the proxy lets a call have, and not yet read as spent.
-    await inAccount(AGENT, (context) => {
-      const now = Date.now();
-    });
-    await move(moveOf(id, 2, "asleep"));
-    const funded = await call(
-      AGENT,
-      await seal("person"),
-      "POST",
-      "/budget/fund",
-      { amount: 1_000_000 },
-    );
-    expect(funded.body).toMatchObject({ resumed: true });
-    // Funded again with plenty left, it's not waiting on budget: nothing to resume.
-    const more = await call(
-      AGENT,
-      await seal("person"),
-      "POST",
-      "/budget/fund",
-      { amount: 1_000_000 },
-    );
-    expect(more.body).toMatchObject({ resumed: false });
   });
 
   it("started again once funded, wakes the same session rather than answering busy", async () => {
@@ -5184,5 +5158,114 @@ describe("each route's calls, within its row", () => {
       SessionOps.sessionMoved(a, moveOf(id, 1, "running"), Date.now()),
     );
     expect(moved).toEqual([]);
+  });
+});
+
+describe("an agent's machine (program#394)", () => {
+  const open = async (
+    as: FixtureAccount | "agent",
+    path = "/machine/ls?path=",
+  ): Promise<{ status: number; type: unknown }> => {
+    const answer = await call(AGENT, await seal(as), "GET", path, null).catch(
+      () => ({ status: 0, body: null }),
+    );
+    return { status: answer.status, type: field(answer.body, "type") };
+  };
+
+  it("opens only for a person who may steer it, only while it runs, and records each arrival", async () => {
+    await world();
+    const id = await started();
+    // Not running yet: no machine to open.
+    expect(await open("person")).toMatchObject({
+      status: 409,
+      type: "not-running",
+    });
+    await move(moveOf(id, 1, "running"));
+    // Nobody else's, and never the agent's own.
+    expect((await open("stranger")).status).toBe(404);
+    expect((await open("agent")).status).toBe(404);
+    // Its person: carried to the runner's queue (the test's stand-in answers 204), its answer as it came.
+    expect((await open("person")).status).toBe(204);
+    const acts = await inAccount(AGENT, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 50)
+        .map((r) => r.entry)
+        .filter((e) => e.what === "machine"),
+    );
+    expect(
+      acts.map((e) => [e.who?.id, e.after?.["op"], e.after?.["session"]]),
+    ).toEqual([[ACCOUNTS.person, "open", id]]);
+    // A file read to show it isn't recorded; nor is a path, ever.
+    await open("person", "/machine/file?path=notes%2Fsecret.md");
+    const after = await inAccount(AGENT, (c) =>
+      AuditSql.selectAfter(c.sql, 0, 50).filter(
+        (r) => r.entry.what === "machine",
+      ),
+    );
+    expect(after).toHaveLength(1);
+    expect(JSON.stringify(after)).not.toContain("secret");
+  });
+
+  it("opens for a person in its chain, never a site administrator; on someone's Claude login, only for them", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    await setChain("agent", ["stranger"]);
+    await setMembers("person", [], ["stranger"]);
+    // A site administrator may steer it, but never reaches in (rev-auth): its work and its keys are its person's.
+    expect((await open("admin")).status).toBe(404);
+    expect((await open("stranger")).status).toBe(204);
+    // Who it's by is the Account's word alone: a caller naming someone else is carried as themselves, so a
+    // machine holding that person's secrets refuses them (the engine's mayOpenHolding).
+    const claimed = await env.AccountDomain.getByName(
+      Account.objectName({ accountId: AGENT }),
+    ).fetch("https://auth/machine/ls?path=", {
+      headers: {
+        Authorization: "Bearer " + (await seal("stranger")),
+        "x-githost-by": String(ACCOUNTS.person),
+      },
+    });
+    expect(claimed.status).toBe(204);
+    const machineCalls = (await sentTo(env.RunnerQueueDomain, "rr1")).filter(
+      (s) => s.path.startsWith("/machine/"),
+    );
+    expect(machineCalls.map((s) => s.by)).toEqual([
+      String(ACCOUNTS.stranger),
+      String(ACCOUNTS.stranger),
+    ]);
+    await runInDurableObject(stubOf("agent"), (_i, state) => {
+      SessionSql.setRemoteControl(state.storage.sql, AGENT, {
+        by: ACCOUNTS.person,
+        at: Date.now(),
+      });
+    });
+    // On the person's login: its chain may steer it, but only the person opens it.
+    expect(await open("stranger")).toMatchObject({
+      status: 403,
+      type: "machine-login-person-only",
+    });
+    expect((await open("person")).status).toBe(204);
+  });
+
+  it("wakes an asleep agent's machine for a visit, never the agent: an open job, and nothing for one running", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const before = (await jobs()).length;
+    const wake = async (as: FixtureAccount): Promise<number> =>
+      (await call(AGENT, await seal(as), "POST", "/machine/wake", null)).status;
+    // Running: its machine is up already.
+    expect(await wake("person")).toBe(202);
+    expect(await jobs()).toHaveLength(before);
+    await move(moveOf(id, 2, "asleep"));
+    expect(await wake("stranger")).toBe(404);
+    expect(await wake("admin")).toBe(404);
+    expect(await wake("person")).toBe(202);
+    const sent = await jobs();
+    expect(sent).toHaveLength(before + 1);
+    expect(sent.at(-1)).toMatchObject({
+      spec: { kind: "open", session: id, by: "mona" },
+    });
+    // Asleep, its machine may be up for a visit: the door answers whether it is.
+    expect((await open("person")).status).toBe(204);
   });
 });

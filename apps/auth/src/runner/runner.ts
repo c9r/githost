@@ -29,6 +29,11 @@ const CONTAINER_NAME = "githost container";
 const CONTAINER_RUNNER = "githost";
 /** A runner is online when it called within this long. */
 const ONLINE_MS = 3 * 60_000;
+/**
+ * A runner's lastUsedAt is written at most this often: unlike a token's (Credential.TOUCH_MS), it's
+ * how a runner is seen online, so it moves well within ONLINE_MS.
+ */
+const SEEN_MS = 60_000;
 
 /** A runner as its owner sees it. */
 interface RunnerView {
@@ -162,6 +167,21 @@ interface RunnerCapacity {
 }
 
 /** POST /runner/verify's answer: runner claims for its RunnerQueue, and whose it is. */
+/**
+ * POST /runner/start-secrets's answer, to api for the engine: the agent the container's claim names, its
+ * owner, and what its start's codespace secrets are chosen by (Session.StartOf, read at the agent now).
+ */
+interface RunnerStartSecrets {
+  readonly agentId: number;
+  readonly ownerId: number;
+  readonly personId: number;
+  /** Who caps its role, nearest first (Session.StartOf). */
+  readonly chain: readonly number[];
+  readonly repo: string | null;
+  readonly remoteControl: boolean;
+  readonly remoteControlBy: number | null;
+}
+
 interface RunnerVerified {
   /** The runner claims (lib's claims, iss auth), audience the runner's RunnerQueue. */
   readonly seal: string;
@@ -314,6 +334,7 @@ export type {
   RunnerCreateBody as CreateBody,
   RunnerCreated as Created,
   RunnerCapacity as Capacity,
+  RunnerStartSecrets as StartSecrets,
   RunnerVerified as Verified,
   RunnerContainer as Container,
   RunnerPickBody as PickBody,
@@ -332,6 +353,7 @@ export {
   MAX_RUNNER_NAME,
   MAX_RUNNERS,
   ONLINE_MS,
+  SEEN_MS,
   RUNNER_KINDS,
   chooseRunner as choose,
   fromRunnerRow as fromRow,
