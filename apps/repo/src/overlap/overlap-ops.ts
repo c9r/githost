@@ -814,8 +814,12 @@ function pullClosed(
   if (others.length === 0) queueForget(context, HEADS + row.headRef, now);
 }
 
-/** The remeasure pass armed (the default branch moved), unless it's under way: its end looks again. O(1). */
+/**
+ * The remeasure pass armed (the default branch moved), unless it's under way (its end looks again) or
+ * the index is empty. O(1): one seek and a mark.
+ */
 function queueRemeasure(context: Context): void {
+  if (OverlapSql.selectRefsAfter(context.sql, "", 1).length === 0) return;
   if (OverlapSql.armRemeasure(context.sql)) enqueue(context, "overlap/remeasure");
 }
 
