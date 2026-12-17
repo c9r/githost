@@ -459,8 +459,8 @@ async function importRoute(
   name: string,
 ): Promise<Response> {
   const { deps, body } = await writing(call);
-  const { issue, made } = await Issues.importIssue(deps, owner, name, body);
-  return json(issue, made ? 201 : 200);
+  const { issue, status } = await Issues.importIssue(deps, owner, name, body);
+  return json(issue, status);
 }
 
 /**
