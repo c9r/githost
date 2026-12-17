@@ -1422,6 +1422,12 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   ],
   ["GET", R_ + "/issues/:number/parent", PIN_ + "/issues/2/parent", undefined],
   [
+    "POST",
+    R_ + "/issues/import",
+    PIN_ + "/issues/import",
+    { path: "issues/fix-it.md" },
+  ],
+  [
     "PUT",
     R_ + "/issues/:number/lock",
     PIN_ + "/issues/1/lock",
@@ -1897,6 +1903,18 @@ const PROJECTS: readonly (readonly [string, string, string, unknown])[] = [
     "/api/v3/user/:user_id/projectsV2/:project_number/drafts",
     "/api/v3/user/1/projectsV2/1/drafts",
     { title: "T" },
+  ],
+  [
+    "GET",
+    "/api/v3/orgs/:org/projectsV2/:project_number/views/:view_number/items",
+    "/api/v3/orgs/acceptance/projectsV2/1/views/1/items",
+    undefined,
+  ],
+  [
+    "GET",
+    "/api/v3/users/:username/projectsV2/:project_number/views/:view_number/items",
+    "/api/v3/users/acceptance/projectsV2/1/views/1/items",
+    undefined,
   ],
   [
     "POST",
@@ -3653,6 +3671,24 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "POST",
+    route: "/api/v3/user/sessions/:session_id/web-session",
+    name: "a session's browser sign-in link (docs/api/runners.md)",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: sessionAccount });
+      const r = await call(
+        w,
+        "POST",
+        "/api/v3/user/sessions/" + SESSION + "/web-session",
+        { auth: "Bearer " + w.accounts.agent.token },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
   // An agent's budget, its adoption, and a message (sessions-ops.ts, principals-ops.ts, messages-ops.ts).
   ...(
     [
@@ -4354,6 +4390,8 @@ describe("each route's subrequest bound", () => {
         3 + Issues.BOUNDS.reprioritizeSubIssue,
       "GET /api/v3/repos/:owner/:repo/issues/:number/parent":
         3 + Issues.BOUNDS.getParent,
+      "POST /api/v3/repos/:owner/:repo/issues/import":
+        3 + Issues.BOUNDS.importIssue,
       "PUT /api/v3/repos/:owner/:repo/issues/:number/lock":
         3 + Issues.BOUNDS.lockIssue,
       "DELETE /api/v3/repos/:owner/:repo/issues/:number/lock":

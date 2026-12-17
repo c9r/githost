@@ -25,7 +25,8 @@
 // 3. The report comes back on githost-pack-jobs as every job's does (jobs-ops recordReport finds
 //    no pack job of its id and hands it here), and packs/cover-swap makes it the ready one of its
 //    kind, the one before it garbage. Whoever waits on it is woken (wait). A rest grown past
-//    REBASE_SHARE of its base asks for a new base, built beside the one serving.
+//    REBASE_SHARE of its base since the first rest beside it (the base's floor, 0014), once the
+//    default branch has moved past the base's tip, asks for a new base, built beside the one serving.
 // 4. covered: a full clone streams [base, rest, ...since], or it's dropped, its key garbage, and the
 //    next clone asks for another.
 import {
@@ -63,7 +64,12 @@ interface PacksCoverSwapMessage {
 /** Ended covers whose rows stay, for what the last ones say. */
 const COVERS_KEPT = 8;
 
-/** A rest this share of its base's bytes asks for a new base: the default branch has moved on. */
+/**
+ * A rest grown by this share of its base's bytes since the first rest beside it asks for a new base,
+ * once the default branch has moved past the base's tip. Growth, not size: what a rest holds that the
+ * default branch doesn't reach (other heads' history) a new base wouldn't hold either, so measured
+ * whole it asked for the same base again after every rest (githost/program, 2026-12-16).
+ */
 const REBASE_SHARE = 0.1;
 
 /** The least time between a base and the next one a rest asks for: a base costs a whole clone's build. */
@@ -90,7 +96,8 @@ type Ready = CoverSql.Cover & {
 interface Covered {
   /** None: the rest is a whole cover. */
   readonly base: Ready | undefined;
-  readonly rest: Ready;
+  /** None: the base alone, with the packs since, holds everything wanted (baseAlone). */
+  readonly rest: Ready | undefined;
   readonly since: readonly PacksSql.Val[];
 }
 
@@ -127,6 +134,45 @@ function covered(
   now: number,
 ): Covered | undefined {
   const base = baseServing(sql, now);
+  const withRest = restCovered(sql, base, packs, wants, now);
+  if (withRest !== undefined || base === undefined) return withRest;
+  return baseAlone(base, packs, wants);
+}
+
+/**
+ * The base alone, with the packs listed since that stream from its tip, when they hold every want:
+ * a repository whose other heads are all merged, or a clone in the moments before a rest is ready.
+ * Never otherwise: a branch pushed before the base and not on its ref is in neither, and git would
+ * be sent an incomplete pack. planStream honors the marks (no stray, hidden or duplicated pack).
+ */
+function baseAlone(
+  base: Ready,
+  packs: readonly PacksSql.Val[],
+  wants: readonly string[],
+): Covered | undefined {
+  const tip = base.tip;
+  if (tip === null) return undefined;
+  if (wants.every((w) => w === tip))
+    return { base, rest: undefined, since: [] };
+  const built = new Set(base.packs);
+  const stream = planStream(
+    packs.filter((p) => !built.has(p.key)),
+    wants,
+    [tip],
+  );
+  if (stream === undefined || stream.packs.length + 1 > MAX_STREAM_PACKS)
+    return undefined;
+  return { base, rest: undefined, since: stream.packs };
+}
+
+/** The ready rest beside `base`, and the packs since it, when they hold every want (covered). */
+function restCovered(
+  sql: SqlStorage,
+  base: Ready | undefined,
+  packs: readonly PacksSql.Val[],
+  wants: readonly string[],
+  now: number,
+): Covered | undefined {
   const cover = readyOf(CoverSql.selectCoverReady(sql, "rest"));
   if (cover === undefined) return undefined;
   if (cover.baseId !== (base?.id ?? null)) {
@@ -191,7 +237,7 @@ async function concatOf(
   readonly bytes: number;
 }> {
   // Covers aren't live packs: lent to this grant beside them, as a fork head's keys are.
-  const stored = c.base === undefined ? [c.rest] : [c.base, c.rest];
+  const stored = [c.base, c.rest].filter((s) => s !== undefined);
   const keys = stored.map((s) => s.key);
   const granted = await grantFor(context, "fetch", forId, packs, keys);
   return {
@@ -507,6 +553,15 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
     const result = resultOf(cover.result);
     if (typeof result === "string") {
       fail(sql, cover, result, now);
+      // The engine lost it (a restart, a deploy): asked for again at once, rather than when the
+      // next clone finds none and goes to the engine. Once: a second loss in a row waits for that
+      // clone, so a cover that kills its engine isn't built again and again.
+      const before = CoverSql.selectPrevious(sql, cover.kind, cover.id);
+      if (
+        lostByEngine(result) &&
+        !(before?.state === "failed" && lostByEngine(before.error ?? ""))
+      )
+        askIn(context, now);
       return true;
     }
     if (result.key !== cover.key) {
@@ -553,24 +608,52 @@ function swap(context: Repo.Context, message: PacksCoverSwapMessage): void {
       drop(sql, before, `a newer ${cover.kind} is ready`, now);
     CoverSql.setCoverReady(sql, cover.id, result.objects, result.bytes);
     CoverSql.pruneCovers(sql, COVERS_KEPT);
+    // A base asks for its rest at once, rather than when the next clone finds none: the window
+    // in which clones go to the engine is then the base's build and the rest's, back to back.
+    if (cover.kind === "base") askIn(context, now);
     console.info(
       `packs: r${String(context.entity.repoId)} cover ${cover.kind} ready: ${String(result.objects)} objects, ${String(result.bytes)} bytes, in ${String(now - cover.startedAt)} ms${result.ms === undefined ? "" : ` (${result.ms})`}`,
     );
-    // The default branch has moved on past the base by this much: a new base, beside the one serving.
-    // Only where it has moved (a rest of other branches stays the size it is whatever the base), and
-    // no sooner than REBASE_AFTER_MS after the last: else each rest asks a base whose rest asks again,
-    // a whole base built every minute or two (githost/program, 2026-12-16, 11 GiB in 40 minutes).
-    if (
-      cover.kind === "rest" &&
-      base !== undefined &&
-      result.bytes > base.bytes * REBASE_SHARE &&
-      now - base.startedAt > REBASE_AFTER_MS &&
-      RefsSql.select(sql, base.ref ?? "")?.oid !== base.tip
-    )
-      askBase(context, PacksSql.select(sql), now);
+    // The default branch has moved on past the base, the rest has grown by the share since the first
+    // one beside it, and the base is REBASE_AFTER_MS old: a new base, beside the one serving.
+    if (cover.kind === "rest" && base !== undefined) {
+      if (base.restFloor === null)
+        CoverSql.setRestFloor(sql, base.id, result.bytes);
+      if (rebaseDue(sql, base, result.bytes, now))
+        askBase(context, PacksSql.select(sql), now);
+    }
     return true;
   });
   if (ended) wake(message.jobId);
+}
+
+/** Whether a cover failed because its engine lost the job, not because of the cover itself. */
+function lostByEngine(why: string): boolean {
+  return (
+    why.includes("the job was lost") || why.includes("doesn't know the job")
+  );
+}
+
+/**
+ * Whether a rest of `bytes` beside `base` asks for a new base: the default branch has moved past the
+ * base's tip (a base at the same tip would hold the same), the rest has grown past REBASE_SHARE of
+ * the base since its floor (none yet: this rest is the floor), and the base is older than
+ * REBASE_AFTER_MS, the rate limit: a rest held by other heads stays its size whatever the base, so
+ * measured whole it asked the same base again after every rest (githost/program, 2026-12-16, 11 GiB in
+ * 40 minutes). Other heads' growth past the floor still asks one, but not again: the next base's
+ * first rest is its floor, so it's bound by real pushes, never a loop.
+ */
+function rebaseDue(
+  sql: SqlStorage,
+  base: Ready,
+  bytes: number,
+  now: number,
+): boolean {
+  if (base.restFloor === null || base.ref === null) return false;
+  if (now - base.startedAt <= REBASE_AFTER_MS) return false;
+  const tip = RefsSql.select(sql, base.ref)?.oid;
+  if (tip === undefined || tip === base.tip) return false;
+  return bytes - base.restFloor > base.bytes * REBASE_SHARE;
 }
 
 /** A cover's answer: what it holds, and the engine's account of its time, when it gave one. */

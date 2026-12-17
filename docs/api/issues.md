@@ -439,6 +439,32 @@ route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issues/:n`), wi
   shows on the new issue's timeline, and its body's prior text is kept as an edit's is. 422 on a
   pull request. A number that names an issue file promotes that file's item.
 
+### Importing an issue file: `POST /api/v3/repos/:owner/:repo/issues/import`
+
+`{path, partial}` makes the issue file at `path`, on the default branch, a numbered issue. It keeps the
+number the file holds. Only a repository admin may do it. The caller names the file and nothing
+else; githost reads the rest from its own record of the file and from the repository's history:
+
+- The title, state, labels, assignees and parent are the file's front matter as it is now.
+- The body is the file's text as the commit that added it wrote it.
+- Each comment file becomes a comment, dated by the commit that added it.
+- Each change the record's history keeps to the state, labels or assignees becomes its timeline
+  event.
+
+Each part is credited by the commit it came from. An account is credited only when that commit's
+verified pusher is the account its author email names. A commit carried in by someone else's push,
+as a history move carries every older commit, is credited to nobody (ghost), and the identity the
+commit names is kept beside the part.
+
+An import announces nothing: no notification, subscription, webhook or feed entry. Importing the
+same file again answers the issue (200) and changes nothing; the first import answers 201. A file
+whose history and comments together pass 100 commits is refused (413), never cut short.
+
+Not yet carried: the body's later commits. The body is the text as the file was opened, so for now
+an import must say `partial: true` (422 without), and no real repository should be imported until
+that's done, since an import is final. Once
+imported, the path is never numbered again, so the file can be deleted when every issue is in.
+
 ### Numbers for issue files
 
 Every issue file has a number, from the same sequence as the repository's database issues and

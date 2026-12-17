@@ -187,7 +187,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [service(["repo"], "authorize")],
     subrequests: 0,
     summary:
-      "At an agent's home, for a change to a key it saved: ?accountId=&above= to Reach.KeySaverAnswer, whether `above` is in its chain as kept here, or a person who owns this home. No for an account that isn't an agent homed here.",
+      "At an agent's home, for a change to a key it saved, or its being given after the agent retired: ?accountId=&above= to Reach.KeySaverAnswer, whether `above` is in its chain as kept here, or a person who owns this home, and whether it has retired. No for an account that isn't an agent homed here.",
   },
   {
     aspect: "reach",
@@ -778,6 +778,16 @@ const TENANT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Per-agent activity counts, for the agents page: the owner's, and an org's members' (read-only).",
+  },
+  {
+    aspect: "feed",
+    method: "GET",
+    path: "/feed/agents/now",
+    // mcp's `agents`, for where each one's newest session stands.
+    accepts: [principal, service(["mcp"], "status")],
+    subrequests: 0,
+    summary:
+      "Where each of ?ids= (at most 100) stands now, its newest session moment or null when none is known, for whoever reads its statuses: itself, its chain, the Tenant's owners (StatusOps.requireAgent). One it may not read is in `refused`, never shown as no session.",
   },
   // reviews
   {

@@ -26,13 +26,27 @@ under `/api/v3/orgs/{org}/…` and `/api/v3/users/{username}/…`:
 | `GET`, `PATCH`, `DELETE …/projectsV2/{number}/items/{item_id}` | An item; set its field values; remove it. |
 | `POST /orgs/{org}/projectsV2/{number}/drafts`, `POST /user/{user_id}/projectsV2/{number}/drafts` | Add a draft. |
 | `POST /orgs/{org}/projectsV2/{number}/views`, `POST /users/{user_id}/projectsV2/{number}/views` | Add a table, board or roadmap view. |
+| `GET …/projectsV2/{number}/views/{view_number}/items` | A page of a view's items, its filter applied, in its order. |
 
 Where githost differs:
 
 - **Adding an item** takes `owner`, `repo` and `number`. On githost an issue's `id` is its number within
   its repository, so `id` alone can't name one.
-- **`q` on items** isn't served yet: filtering comes with views. Pages go forward with `after`; `before`
-  isn't served.
+- **`q` on items** isn't served yet; a view's items are filtered by its filter. Pages go forward with
+  `after`; `before` isn't served.
+- **A view's filter** takes what a person types on GitHub:
+  - free text, matched in the title;
+  - `-` to negate, `a,b` for either, and quotes;
+  - `is:open|closed|merged|draft|issue|pr`;
+  - `assignee:` and `author:`, with `@me`;
+  - `label:`, `repo:`, `milestone:`, `type:` and `parent-issue:`;
+  - `updated:` and `created:` with `>`, `<`, `>=`, `<=`, `a..b` and `@today` (`@today-7d`);
+  - `has:` and `no:` on any field;
+  - a field by its name: an option, an iteration (`@current`, `@next`, `@previous`), a text, a number
+    or a date.
+
+  A part it can't read is left out, and the rest still applies, as on GitHub. githost's web shows
+  which part.
 - **Creating, changing and deleting projects** is GraphQL's, as on GitHub (below).
 - **A view** answers with githost's own settings beside GitHub's shape: `slice_by`, `field_sums`,
   `roadmap` (its start and target fields, zoom and markers) and `columns` (a board's column limits and

@@ -3014,7 +3014,9 @@ async function fakeRepo(
         parentId: 501,
       } satisfies Forks.MergedUpstream,
     };
-  // A parent's forks: one public fork of the caller's (its owner the pin's org), and no more.
+  // A parent's forks, as its rows were written when each was made (under the pin's org): one public
+  // fork of the caller's, and three since
+  // transferred or made private (where a test's directory has them now).
   if (s.method === "GET" && path === "/forks")
     return {
       status: 200,
@@ -3026,6 +3028,27 @@ async function fakeRepo(
             name: "pin",
             visibility: "public",
             createdAt: 1_797_235_200_000,
+          },
+          {
+            repoId: 502,
+            ownerId: 1,
+            name: "pin-private",
+            visibility: "private",
+            createdAt: 1_797_235_100_000,
+          },
+          {
+            repoId: 503,
+            ownerId: 1,
+            name: "pin-public",
+            visibility: "public",
+            createdAt: 1_797_235_000_000,
+          },
+          {
+            repoId: 504,
+            ownerId: 1,
+            name: "pin-hidden",
+            visibility: "public",
+            createdAt: 1_796_235_000_000,
           },
         ],
         next: null,
@@ -4512,6 +4535,8 @@ interface FakeRepoRow {
   readonly id: number;
   readonly owner_id: number;
   readonly name: string;
+  /** Its visibility now (public when not said), for the reads that ask for it. */
+  readonly visibility?: "public" | "private" | "internal" | undefined;
 }
 
 function directoryRows(
@@ -4548,7 +4573,10 @@ function directoryRows(
     const ids = jsonParam(params);
     return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
-      return o !== undefined && ids.includes(r.id) ? [repoRow(r, o)] : [];
+      if (o === undefined || !ids.includes(r.id)) return [];
+      return sql.includes("r.visibility")
+        ? [{ ...repoRow(r, o), visibility: r.visibility ?? "public" }]
+        : [repoRow(r, o)];
     });
   }
   if (sql.includes("FROM json_each(?) p"))

@@ -28,6 +28,7 @@ import { maxCost } from "@githost/lib/queue-ops";
 import type * as Session from "../../src/session/session.ts";
 import * as SessionOps from "../../src/session/session-ops.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import * as UsageGoalOps from "../../src/usage/usage-goal-ops.ts";
 import * as UsageOps from "../../src/usage/usage-ops.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import {
@@ -562,6 +563,97 @@ describe("usage", () => {
       ],
       others: 20,
       notSaid: 20,
+      total: 140,
+    });
+  });
+
+  it("tells a goal's repository what was spent on it, and counts a goal it refuses as not said", async () => {
+    await world();
+    const REPO = 4242;
+    await env.directory
+      .prepare(
+        "INSERT INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (?, ?, 'notes', 'notes', 1, 'ready', 1)",
+      )
+      .bind(REPO, ACCOUNTS.person)
+      .run();
+    const goal = async (g: Session.Goal): Promise<void> => {
+      await inAgent(ACCOUNTS.agent, (context) => {
+        context.sql.exec(
+          "UPDATE Session SET goal = ? WHERE id = 's1'",
+          JSON.stringify(g),
+        );
+      });
+    };
+    const queued = async (): Promise<unknown[]> =>
+      await inAgent(ACCOUNTS.agent, (context) =>
+        context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM actor_queue WHERE type = 'usage/goal' ORDER BY messageId",
+          )
+          .toArray()
+          .map((r): unknown => JSON.parse(r.payload)),
+      );
+    const tell = async (key: string): Promise<void> => {
+      await inAgent(ACCOUNTS.agent, async (context) => {
+        await UsageGoalOps.tellGoal(context, {
+          type: "usage/goal",
+          goal: key,
+          agentId: ACCOUNTS.agent,
+          chain: [ACCOUNTS.person],
+        });
+      });
+    };
+    // Words alone stay here; an issue's goal is queued once however many reports wait on it.
+    await goal({ text: "tidy the docs" });
+    await report([turn("t1", 1, 1)]);
+    expect(await queued()).toEqual([]);
+    await goal({ repo: "mona/notes", number: 7 });
+    await report([turn("t2", 2, 3)]);
+    await report([turn("t3", 3, 2)]);
+    expect(await queued()).toEqual([
+      {
+        type: "usage/goal",
+        goal: "mona/notes#7",
+        agentId: ACCOUNTS.agent,
+        chain: [ACCOUNTS.person],
+      },
+    ]);
+    // Sent: what it has spent there so far, to the repository's object, as auth acting for the agent.
+    await tell("mona/notes#7");
+    const sent = (await sentTo(env.RepoDomain, "r" + String(REPO))).filter(
+      (s) => s.path === "/spend/goal",
+    );
+    expect(sent.map((s) => s.body)).toEqual([
+      {
+        ownerId: ACCOUNTS.person,
+        issue: { number: 7 },
+        microUsd: 100,
+        at: anyNumber,
+      },
+    ]);
+    // Refused there (no such issue, or the agent can't read there): counted as not said here.
+    await runInDurableObject(
+      env.RepoDomain.getByName("r" + String(REPO)),
+      async (_i, state) => {
+        await state.storage.put("refuseSpend", true);
+      },
+    );
+    await tell("mona/notes#7");
+    // A repository that isn't there: the same.
+    await goal({ repo: "mona/gone", path: "issues/x.md" });
+    await report([turn("t4", 4, 1)]);
+    await tell("mona/gone:issues/x.md");
+    const goals = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "GET",
+      "/usage/goals?limit=5",
+      null,
+    );
+    // The words stay theirs; what went to the refused issue and the missing repository is not said.
+    expect(goals.body).toMatchObject({
+      goals: [{ goal: '"tidy the docs"', microUsd: 20 }],
+      notSaid: 120,
       total: 140,
     });
   });

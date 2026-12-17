@@ -111,9 +111,9 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/report",
     accepts: [runner],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The runner's reconcile: what it holds. 413 past the report caps. A container's renews its place among its owner's agents running at once when it nears its end (the Tenant's places, 1).",
+      "The runner's reconcile: what it holds. 413 past the report caps. A container's renews its place among its owner's agents running at once when it nears its end (the Tenant's places, 1), and a container's free disk dropping past a mark tells its agent and whoever made it (githost-session-moved, 1).",
   },
   {
     aspect: "sessions",

@@ -43,7 +43,9 @@ import * as ForgetActor from "./boot/forget-actor.ts";
 import * as BootSql from "./boot/boot-sql.ts";
 import * as JobsOps from "./jobs/jobs-ops.ts";
 import * as JobsSql from "./jobs/jobs-sql.ts";
+import * as UnansweredActor from "./jobs/unanswered-actor.ts";
 import * as UntakenActor from "./jobs/untaken-actor.ts";
+import * as DiskOps from "./disk/disk-ops.ts";
 import * as OutboxActor from "./outbox/outbox-actor.ts";
 import * as OutboxSql from "./outbox/outbox-sql.ts";
 import type * as Ctx from "./runner-queue-context.ts";
@@ -70,7 +72,8 @@ type RunnerQueueMessage =
   | OutboxActor.Message
   | BootActor.Message
   | ForgetActor.Message
-  | UntakenActor.Message;
+  | UntakenActor.Message
+  | UnansweredActor.Message;
 
 async function receive(
   access: Queue.ReceiveAccess<Ctx.Context>,
@@ -85,6 +88,8 @@ async function receive(
       return ForgetActor.receive(access, message);
     case "jobs/untaken":
       return UntakenActor.receive(access, message);
+    case "jobs/unanswered":
+      return UnansweredActor.receive(access, message);
     default:
       throw new Error(
         "Unknown actor-queue message: " + JSON.stringify(message),
@@ -97,6 +102,7 @@ const POLICIES: Queue.Policies<RunnerQueueMessage> = {
   ...BootActor.policies,
   ...ForgetActor.policies,
   ...UntakenActor.policies,
+  ...UnansweredActor.policies,
 };
 
 const json = (body: unknown, status = 200): Response =>
@@ -244,6 +250,8 @@ class RunnerQueueDomain extends DurableObject<Env> {
           BootActor.queueAsk(context, now);
           if (["start", "resume", "fresh"].includes(enqueued.spec.kind))
             UntakenActor.queueDeadline(context, queued.jobId, now);
+          if (["stop", "retire"].includes(enqueued.spec.kind))
+            UnansweredActor.queueBound(context, queued.jobId, now);
           return queued;
         });
         this.ready(context);
@@ -295,6 +303,13 @@ class RunnerQueueDomain extends DurableObject<Env> {
         if (out.moved.length > 0) this.ready(context);
         if (context.entity.kind === "container")
           await BootActor.renewPlace(context, now);
+        if (report.disk_free !== undefined)
+          await DiskOps.noteFree(
+            context,
+            report.disk_free,
+            report.disk_total,
+            now,
+          );
         return json(out.answer);
       }
       case "POST /ran": {

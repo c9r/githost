@@ -1,0 +1,313 @@
+// POST /issues/import (issues-import.ts) over real DO SQL, with an engine that answers a file's
+// history and its text when added: the importer names a path, and the Repo makes the issue from its
+// own record, crediting each part by its commit's verified pusher or to ghost.
+import { actOf } from "./fixtures/acts.ts";
+import type {
+  CodeAction,
+  CodeEngineCommit,
+  Granted,
+} from "@githost/engine/contract";
+import { describe, expect, it } from "vitest";
+import * as IssuesImport from "../src/issues/issues-import.ts";
+import * as IssuesImportSql from "../src/issues/issues-import-sql.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
+import * as RecordSql from "../src/record/record-sql.ts";
+import * as RefsOps from "../src/refs/refs-ops.ts";
+import type * as Engine from "../src/repo/engine-port.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
+import {
+  AGENT,
+  OWNER,
+  T0,
+  acting,
+  withCollab,
+} from "./fixtures/collab-world.ts";
+
+const ZERO = "0".repeat(40);
+const ADD = "a".repeat(40);
+const CLOSE = "b".repeat(40);
+const NOTE = "c".repeat(40);
+const LEGACY = "d".repeat(40);
+const PATH = "projects/api/issues/fix-it.md";
+const COMMENT = "projects/api/issues/fix-it/2026-12-14-sweep.md";
+const HOUR = 3_600_000;
+
+const commit = (
+  oid: string,
+  email: string,
+  at: number,
+  name = "someone",
+): CodeEngineCommit => ({
+  oid,
+  tree: "f".repeat(40),
+  parents: [],
+  author: { name, email, at },
+  committer: { name, email, at },
+  message: "m",
+});
+
+// The agent's own commits, under its noreply address and pushed by it; a legacy agent's comment,
+// pushed by someone else in a history move.
+const added = commit(
+  ADD,
+  String(AGENT) + "+acme.builder@noreply.githost.test",
+  T0 - 3 * HOUR,
+  "builder",
+);
+const closed = commit(
+  CLOSE,
+  String(AGENT) + "+acme.builder@noreply.githost.test",
+  T0 - HOUR,
+  "builder",
+);
+const note = commit(NOTE, "sweep@agents.invalid", T0 - 2 * HOUR, "sweep");
+const legacy = commit(
+  LEGACY,
+  String(OWNER) + "+owner@noreply.githost.test",
+  T0 - 2 * HOUR,
+  "owner",
+);
+
+const TEXT =
+  "---\nstate: done\nlabels: [api]\n---\n\n# Fix it\n\nWhat's wrong, and why.\n";
+
+/** An engine that answers `history` by path (newest first) and `blobs` with TEXT at ADD. */
+function withEngine(
+  access: Repo.ContextAccess,
+  calls: string[],
+): Repo.ContextAccess {
+  const engine: Engine.Port = {
+    ...noEngine,
+    code<T>(_g: Granted, action: CodeAction, params: Engine.Params) {
+      const p = params as { path?: string; commit?: string };
+      calls.push(action + " " + (p.path ?? p.commit ?? ""));
+      if (action === "history")
+        return Promise.resolve({
+          ok: true,
+          value: {
+            commits: p.path === PATH ? [closed, added] : [note, legacy],
+            next: null,
+            scanned: 2,
+          },
+        } as Engine.Answer<T>);
+      if (action === "blobs" && p.commit === ADD)
+        return Promise.resolve({
+          ok: true,
+          value: { files: [{ path: PATH, oid: "e".repeat(40), text: TEXT }] },
+        } as Engine.Answer<T>);
+      return Promise.reject(new Error("unexpected " + action));
+    },
+  };
+  return {
+    ...access,
+    context: { ...access.context, ports: { ...access.context.ports, engine } },
+  };
+}
+
+const who = (accountId: number | null, name: string): string =>
+  JSON.stringify({ accountId, name });
+
+function file(
+  path: string,
+  kind: "issue" | "comment",
+  front: Record<string, string | string[]>,
+  body: string,
+  added: CodeEngineCommit,
+): RecordSql.FileInput {
+  return {
+    path,
+    project: "projects/api",
+    kind,
+    issue: kind === "comment" ? PATH : null,
+    title: kind === "issue" ? "Fix it" : "",
+    front: JSON.stringify(front),
+    state: typeof front["state"] === "string" ? front["state"] : null,
+    body,
+    body_truncated: 0,
+    branch: null,
+    diverged: 0,
+    oid: null,
+    added_sha: added.oid,
+    added_at: added.author.at,
+    added_by: who(null, added.author.name),
+    changed_sha: null,
+    changed_at: T0 - HOUR,
+    changed_by: null,
+    built_from: ADD,
+    parent: null,
+    parent_written: null,
+    parent_rel: null,
+    parent_top: null,
+    changed_keys: null,
+  };
+}
+
+/** The repository as a record that has indexed the file, its comment and its close. */
+function seed(access: Repo.ContextAccess): number {
+  const { sql } = access.context;
+  access.context.storage.transactionSync(() =>
+    RefsOps.apply(
+      access,
+      [{ name: "refs/heads/main", old: ZERO, new: CLOSE }],
+      {
+        act: actOf(AGENT, OWNER),
+        reason: "push",
+        session: null,
+      },
+      T0,
+      true,
+    ),
+  );
+  const write = (accountId: number, ownerId: number | null) => ({
+    act: actOf(accountId, ownerId),
+    reason: "push" as const,
+    session: null,
+  });
+  // The agent pushed its own; the owner pushed the legacy agent's comment (a history move).
+  ProvenanceSql.recordCommits(sql, [ADD, CLOSE], write(AGENT, OWNER), 1, T0);
+  ProvenanceSql.recordCommits(sql, [NOTE], write(OWNER, null), 2, T0);
+  RecordSql.putFile(
+    sql,
+    "record_files",
+    file(
+      PATH,
+      "issue",
+      { state: "done", labels: ["api"] },
+      "What's wrong, and why.\n\nA later note.",
+      added,
+    ),
+  );
+  RecordSql.putFile(
+    sql,
+    "record_files",
+    file(COMMENT, "comment", {}, "Swept: it's still there.", note),
+  );
+  RecordSql.commentId(sql, COMMENT);
+  RecordSql.insertHistory(sql, PATH, {
+    sha: CLOSE,
+    at: closed.author.at,
+    author: { accountId: AGENT, name: "builder" },
+    changed: { state: { old: "todo", new: "done" } },
+    body: false,
+    comments: [],
+    created: false,
+  });
+  return IssuesSql.allocateNumber(sql, "file", PATH, T0 - 3 * HOUR);
+}
+
+describe("issues import", () => {
+  it("makes the file an issue with its number, credited by verified pushers, and is idempotent", async () => {
+    await withCollab(async (plain) => {
+      const calls: string[] = [];
+      const access = withEngine(plain, calls);
+      const number = seed(access);
+      const admin = acting(OWNER, "admin");
+      const issue = await IssuesImport.importIssue(
+        access,
+        admin,
+        PATH,
+        true,
+        T0,
+      );
+      expect(issue.number).toBe(number);
+      expect(issue.title).toBe("Fix it");
+      // The text as the commit that added it wrote it: no front matter, no title heading, no later note.
+      expect(issue.body).toBe("What's wrong, and why.");
+      expect(issue.state).toBe("closed");
+      expect(issue.author.accountId).toBe(AGENT);
+      expect(issue.createdAt).toBe(T0 - 3 * HOUR);
+      expect(issue.closedAt).toBe(T0 - HOUR);
+      expect(issue.labels.map((l) => l.name)).toEqual(["api"]);
+      const { sql } = access.context;
+      // The comment's commit names a legacy identity its pusher isn't: ghost, the identity kept.
+      const comments = () =>
+        sql
+          .exec<{ author: number; body: string }>(
+            "SELECT author_id AS author, body FROM issue_comments WHERE number = ?",
+            number,
+          )
+          .toArray()
+          .map((c) => [c.author, c.body]);
+      expect(comments()).toEqual([[0, "Swept: it's still there."]]);
+      const credits = IssuesImportSql.selectCredits(sql, number);
+      expect(
+        credits.map((c) => [c.part.split("/")[0], c.credit, c.source]),
+      ).toEqual([
+        ["comment", "ghost", "sweep <sweep@agents.invalid>"],
+        [
+          "event",
+          "push",
+          "builder <" + String(AGENT) + "+acme.builder@noreply.githost.test>",
+        ],
+        [
+          "issue",
+          "push",
+          "builder <" + String(AGENT) + "+acme.builder@noreply.githost.test>",
+        ],
+      ]);
+      // The number is the issue's now, and the record never numbers the path again.
+      expect(IssuesImportSql.selectPathNumber(sql, PATH)).toEqual({
+        number,
+        kind: "issue",
+      });
+      expect(IssuesSql.selectFileNumber(sql, PATH)).toBeUndefined();
+      // Again: the same issue, nothing read or written.
+      const reads = calls.length;
+      const again = await IssuesImport.importIssue(
+        access,
+        admin,
+        PATH,
+        true,
+        T0 + HOUR,
+      );
+      expect(again.number).toBe(number);
+      expect(calls.length).toBe(reads);
+      expect(comments()).toHaveLength(1);
+    });
+  });
+
+  it("is a repository admin's alone", async () => {
+    await withCollab(async (plain) => {
+      const access = withEngine(plain, []);
+      seed(access);
+      const e = await IssuesImport.importIssue(
+        access,
+        acting(AGENT, "write", OWNER),
+        PATH,
+        true,
+        T0,
+      ).then(
+        () => null,
+        (x: unknown) => x,
+      );
+      expect(e).toMatchObject({ status: 403 });
+    });
+  });
+
+  it("refuses an import that doesn't say it carries only the opening text", async () => {
+    await withCollab(async (plain) => {
+      const access = withEngine(plain, []);
+      seed(access);
+      const e = await IssuesImport.importIssue(
+        access,
+        acting(OWNER, "admin"),
+        PATH,
+        false,
+        T0,
+      ).then(
+        () => null,
+        (x: unknown) => x,
+      );
+      expect(e).toMatchObject({ status: 422 });
+    });
+  });
+
+  it("takes a file's text without its front matter and title heading", () => {
+    expect(IssuesImport.bodyOf(TEXT, "Fix it")).toBe("What's wrong, and why.");
+    expect(IssuesImport.bodyOf("# Other\n\ntext", "Fix it")).toBe(
+      "# Other\n\ntext",
+    );
+  });
+});

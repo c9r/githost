@@ -1,0 +1,426 @@
+// POST /issues/import {path}: an issue file made a numbered issue, as piece 5 of ISSUES-DB.md moves a
+// repository's issues into the database. The importer names the file and nothing else. The Repo
+// reads the rest from its own record and the engine, so an import claims nothing githost hasn't
+// already seen (rev-auth's rules, 2026-12-16):
+//
+// - The issue keeps the number the file holds (a new one only for a file that holds none), and its
+//   title, state, labels, parent and assignees are the file's front matter as the record holds it now.
+// - Its body is the file's text as the commit that added it wrote it. Text others added later comes
+//   in a later step, by commit, as their own comments.
+// - Each comment file becomes a comment, at the time the commit that added it was made.
+// - Each change the record's history keeps to the state, labels or assignees becomes that event.
+// - Each part is credited by the commit it came from. A real account is credited only when the
+//   commit's verified pusher (provenance) is the account its author email names, which a history
+//   push of others' commits never is. Otherwise the part is ghost's (account 0), and the identity
+//   the commit names is kept beside it. Every part's commit, identity and credit are in
+//   issue_import_credits, and the issue's import in issue_imports.
+// - Nothing is announced: no subscription, notification, webhook or feed entry. An assignee is
+//   history, as the file named them, and nobody is asked to act.
+//
+// Until the body's later commits are walked, an import must say `partial: true` (projects-ux: an
+// import is final, so a real repository waits for the full body).
+//
+// Idempotent by number: importing a file already imported answers the issue and writes nothing.
+// Only a repository admin may import. Bounds: can() 1, then for a file not yet imported its history
+// (1 engine read) and its comment folder's (1, when it has comments), its text when it was added
+// (1), and the people its front matter names (≤ 2): 6 subrequests. A file whose history and
+// comments together pass MAX_IMPORT_COMMITS commits is refused (413), never cut short.
+import * as Acts from "../acts/acts.ts";
+import type { CodeActions, CodeEngineCommit } from "@githost/engine/contract";
+import { HttpError } from "@githost/lib/http-error";
+import { codeGrant } from "../code/code-ops.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
+import * as RecordOps from "../record/record-ops.ts";
+import * as RecordPeople from "../record/record-people.ts";
+import * as RecordSql from "../record/record-sql.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import type * as Repo from "../repo/repo.ts";
+import * as IssuesImportSql from "./issues-import-sql.ts";
+import * as IssuesOps from "./issues-ops.ts";
+import * as IssuesSql from "./issues-sql.ts";
+import type * as Issues from "./issues.ts";
+
+/** The most commits one import reads for a file and its comments; past it, 413. */
+const MAX_IMPORT_COMMITS = 100;
+/** The most comment files one import takes; past it, 413. */
+const MAX_IMPORT_COMMENTS = 100;
+
+/** Who a ghost part is: no account. */
+const GHOST: Repo.Actor = { accountId: 0, ownerId: null };
+
+/** githost's noreply address with its account id: `<id>+<login>@noreply.<host>`. */
+const NOREPLY_ID = /^(\d+)\+[^@\s]+@(?:users\.)?noreply\.[^@\s]+$/i;
+
+const fail = (status: number, type: string, message: string): never => {
+  throw new HttpError({ status, type, message });
+};
+
+/** A commit's credit: an account, and how. */
+interface Credited {
+  readonly actor: Repo.Actor;
+  readonly credit: IssuesImportSql.Credit;
+  readonly source: string;
+  readonly sha: string | null;
+  readonly at: number | null;
+}
+
+/** What the engine said of the file: the commits that touched it and its comments, and its first text. */
+interface Read {
+  readonly commits: ReadonlyMap<string, CodeEngineCommit>;
+  /** The commit that added the file at this path: its history's oldest. */
+  readonly opening: CodeEngineCommit;
+  readonly text: string;
+}
+
+/**
+ * Credit each commit: a real account only where its verified pusher is the account its author email
+ * names by id. One read of commit_pushes for them all.
+ */
+function creditor(
+  sql: Repo.Context["sql"],
+  commits: ReadonlyMap<string, CodeEngineCommit>,
+): (sha: string | null, fallback: string) => Credited {
+  const pushes = ProvenanceSql.selectCommitPushes(sql, [...commits.keys()]);
+  return (sha, fallback) => {
+    const c = sha === null ? undefined : commits.get(sha);
+    if (c === undefined)
+      return { actor: GHOST, credit: "ghost", source: fallback, sha, at: null };
+    const source = c.author.name + " <" + c.author.email + ">";
+    const id = NOREPLY_ID.exec(c.author.email.trim())?.[1];
+    const push = pushes.get(c.oid);
+    if (
+      id !== undefined &&
+      push !== undefined &&
+      push.agentId !== null &&
+      push.agentId === Number(id)
+    )
+      return {
+        actor: { accountId: push.agentId, ownerId: push.ownerId },
+        credit: "push",
+        source,
+        sha: c.oid,
+        at: c.author.at,
+      };
+    return {
+      actor: GHOST,
+      credit: "ghost",
+      source,
+      sha: c.oid,
+      at: c.author.at,
+    };
+  };
+}
+
+/** The engine's history of `path` from the default branch's tip, oldest last. */
+async function historyOf(
+  context: Repo.Context,
+  tip: string,
+  path: string,
+): Promise<CodeEngineCommit[]> {
+  const r = await context.ports.engine.code<{
+    commits: CodeEngineCommit[];
+    next: string | null;
+  }>(await codeGrant(context, null), "history", {
+    start: [tip],
+    path,
+    limit: MAX_IMPORT_COMMITS + 1,
+  });
+  if (!r.ok) return fail(503, "unavailable", "engine: " + r.message);
+  // A walk the engine stopped short of the file's first commit (its scan's cap) would misread who
+  // opened it: refused, never guessed.
+  if (r.value.next !== null && r.value.commits.length <= MAX_IMPORT_COMMITS)
+    fail(
+      503,
+      "unavailable",
+      "the engine didn't reach the start of " + path + "'s history in one read",
+    );
+  return r.value.commits;
+}
+
+/** A file's text without its front matter and, when the title is its heading, that heading. */
+function bodyOf(text: string, title: string): string {
+  const rest = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+  const heading = /^\s*#\s+(.+?)\s*$/m.exec(rest);
+  return (
+    heading !== null && heading[1] === title
+      ? rest.slice(0, heading.index) +
+        rest.slice(heading.index + heading[0].length)
+      : rest
+  ).trim();
+}
+
+/** The engine's part: the file's and its comments' commits, and the file's text when it was added. */
+async function readFile(
+  context: Repo.Context,
+  path: string,
+  title: string,
+  comments: number,
+): Promise<Read> {
+  const { sql, entity } = context;
+  const head = RefsSql.selectHead(sql, entity.defaultBranch);
+  const tip = head === undefined ? undefined : RefsSql.select(sql, head)?.oid;
+  if (tip === undefined)
+    return fail(404, "not-found", "the repository has no default branch");
+  const own = await historyOf(context, tip, path);
+  const folder =
+    comments === 0
+      ? []
+      : await historyOf(context, tip, path.replace(/\.md$/, ""));
+  const commits = new Map<string, CodeEngineCommit>();
+  for (const c of [...own, ...folder]) commits.set(c.oid, c);
+  if (own.length > MAX_IMPORT_COMMITS || commits.size > MAX_IMPORT_COMMITS)
+    fail(
+      413,
+      "too-large",
+      path +
+        " and its comments have more than " +
+        String(MAX_IMPORT_COMMITS) +
+        " commits; it can't be imported in one call",
+    );
+  const opening =
+    own.at(-1) ??
+    fail(404, "not-found", "no commit on the default branch adds " + path);
+  const r = await context.ports.engine.code<CodeActions["blobs"]["answer"]>(
+    await codeGrant(context, null),
+    "blobs",
+    { commit: opening.oid, paths: [path] },
+  );
+  if (!r.ok) return fail(503, "unavailable", "engine: " + r.message);
+  const text = r.value.files[0]?.text;
+  if (text === undefined || text === null)
+    return fail(422, "unreadable", path + " wasn't text when it was added");
+  return { commits, opening, text: bodyOf(text, title) };
+}
+
+const list = (v: string | readonly string[] | null | undefined): string[] =>
+  v === null || v === undefined
+    ? []
+    : (typeof v === "string" ? v.split(",") : [...v])
+        .map((x) => x.trim())
+        .filter((x) => x !== "");
+
+/**
+ * Import the issue file at `path` (a repository admin), or answer the issue it already became.
+ * Up to 5 subrequests after can(): see the header.
+ */
+async function importIssue(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  path: string,
+  partial: boolean,
+  now: number,
+): Promise<Issues.Val> {
+  // The body's later commits (the opener's edits, others' notes and rewrites) aren't walked yet, and
+  // an import is final: until they are, only an import that says it knows this is taken.
+  if (!partial)
+    fail(
+      422,
+      "unsupported",
+      "importing doesn't carry an issue's later edits yet; send partial: true to import the text as it was opened",
+    );
+  if (!IssuesOps.atLeast(acting, "admin"))
+    fail(403, "forbidden", "importing issues needs admin access");
+  const { context } = access;
+  const { sql } = context;
+  const held = IssuesImportSql.selectPathNumber(sql, path);
+  if (
+    held?.kind === "issue" &&
+    IssuesSql.selectRow(sql, held.number) !== undefined
+  )
+    return IssuesOps.mustIssue(access, held.number);
+  const row = RecordSql.selectListed(sql, path);
+  if (row === undefined || row.kind !== "issue" || row.branch !== null)
+    return fail(
+      404,
+      "not-found",
+      path + " is no issue file on the default branch",
+    );
+  const comments = RecordSql.selectComments(sql, path, MAX_IMPORT_COMMENTS + 1);
+  if (comments.length > MAX_IMPORT_COMMENTS)
+    fail(
+      413,
+      "too-large",
+      path + " has more than " + String(MAX_IMPORT_COMMENTS) + " comments",
+    );
+  const read = await readFile(context, path, row.title, comments.length);
+  const front = RecordSql.frontOf(row.front);
+  const keys = RecordOps.issueKeysOf(
+    sql,
+    row.project,
+    RecordOps.issuesFolderOf(sql),
+  );
+  const people = await RecordPeople.people(
+    context,
+    [],
+    [
+      ...RecordOps.assigneesOf(front),
+      ...RecordSql.selectHistory(sql, path).flatMap((e) => [
+        ...list(e.changed["assignees"]?.old),
+        ...list(e.changed["assignees"]?.new),
+      ]),
+    ],
+  );
+
+  return context.storage.transactionSync(() => {
+    // Read again inside: another import may have finished while this one read the engine.
+    const now_ = IssuesImportSql.selectPathNumber(sql, path);
+    if (
+      now_?.kind === "issue" &&
+      IssuesSql.selectRow(sql, now_.number) !== undefined
+    )
+      return IssuesOps.mustIssue(access, now_.number);
+    const number =
+      now_ === undefined
+        ? IssuesImportSql.allocateImported(sql, path, now)
+        : (IssuesImportSql.claimNumber(sql, now_.number), now_.number);
+    const credit = creditor(sql, read.commits);
+    const opened = credit(read.opening.oid, "");
+    const history = RecordSql.selectHistory(sql, path);
+    const stateOf = (v: string | readonly string[] | null | undefined) =>
+      list(v)[0] ?? null;
+    const isClosed = stateOf(front[keys.state.key]) === keys.state.closed;
+    const closing = isClosed
+      ? history
+          .filter(
+            (e) =>
+              stateOf(e.changed[keys.state.key]?.new) === keys.state.closed,
+          )
+          .at(-1)
+      : undefined;
+    const closer =
+      closing === undefined ? null : credit(closing.sha, closing.author.name);
+    const createdAt = read.opening.author.at;
+    const relation = (c: Credited): Issues.AuthorRelation =>
+      c.credit === "push" ? "contributor" : "none";
+    IssuesImportSql.insertIssue(sql, {
+      number,
+      title: row.title,
+      body: read.text,
+      author: opened.actor,
+      relation: relation(opened),
+      createdAt,
+      updatedAt: Math.max(createdAt, row.changed_at ?? createdAt),
+      closed: isClosed
+        ? {
+            at: closing?.at ?? row.changed_at ?? createdAt,
+            by: closer?.actor ?? null,
+          }
+        : null,
+    });
+    IssuesImportSql.insertImport(
+      sql,
+      number,
+      path,
+      acting.actor.accountId,
+      now,
+    );
+    const kept = (part: string, c: Credited): void => {
+      IssuesImportSql.insertCredit(
+        sql,
+        part,
+        number,
+        c.sha,
+        c.source,
+        c.credit,
+      );
+    };
+    kept("issue/" + String(number), opened);
+
+    // Labels, as the file names them now; a name the repository lacks is made, as opening makes it.
+    for (const name of list(front["labels"])) {
+      const label =
+        IssuesSql.selectLabelByName(sql, context.entity.repoId, name) ??
+        IssuesSql.insertLabel(
+          sql,
+          context.entity.repoId,
+          { name, color: "ededed", description: null },
+          now,
+        );
+      IssuesSql.insertIssueLabel(sql, number, label.labelId);
+    }
+    for (const name of RecordOps.assigneesOf(front)) {
+      const id = people.account(name);
+      if (id !== null) IssuesImportSql.insertAssignee(sql, number, id);
+    }
+
+    // The parent the record settled on, by the number its file holds or its issue took.
+    if (row.parent !== null) {
+      const parent = IssuesImportSql.selectPathNumber(sql, row.parent);
+      if (parent !== undefined)
+        IssuesSql.setParent(
+          sql,
+          number,
+          parent.number,
+          IssuesImportSql.nextSubPosition(sql, parent.number),
+        );
+    }
+
+    for (const c of comments) {
+      const by = credit(c.added_sha, c.added_by ?? "");
+      const id = IssuesImportSql.insertComment(
+        sql,
+        number,
+        by.actor,
+        relation(by),
+        c.body,
+        c.added_at ?? createdAt,
+      );
+      kept("comment/" + String(id), by);
+    }
+
+    // The record's history of the front matter, each change its event.
+    for (const e of history) {
+      const by = credit(e.sha, e.author.name);
+      const at = e.at;
+      const events: Issues.EventData[] = [];
+      const state = e.changed[keys.state.key];
+      if (state !== undefined && e.created === false) {
+        const was = stateOf(state.old) === keys.state.closed;
+        const is = stateOf(state.new) === keys.state.closed;
+        if (is && !was)
+          events.push({
+            event: "closed",
+            stateReason: "completed",
+            commitOid: e.sha,
+            pull: null,
+          });
+        else if (was && !is) events.push({ event: "reopened" });
+      }
+      const labels = e.changed["labels"];
+      if (labels !== undefined) {
+        const before = list(labels.old);
+        const after = list(labels.new);
+        for (const name of after.filter((l) => !before.includes(l)))
+          events.push({ event: "labeled", label: { name, color: "ededed" } });
+        for (const name of before.filter((l) => !after.includes(l)))
+          events.push({ event: "unlabeled", label: { name, color: "ededed" } });
+      }
+      const assignees = e.changed["assignees"];
+      if (assignees !== undefined) {
+        const before = list(assignees.old);
+        const after = list(assignees.new);
+        for (const [event, names] of [
+          ["assigned", after.filter((a) => !before.includes(a))],
+          ["unassigned", before.filter((a) => !after.includes(a))],
+        ] as const)
+          for (const name of names) {
+            const id = people.account(name);
+            if (id !== null) events.push({ event, assignee: id });
+          }
+      }
+      for (const data of events) {
+        const id = IssuesSql.insertEvent(
+          sql,
+          number,
+          by.credit === "push" ? by.actor : null,
+          data,
+          at,
+        );
+        kept("event/" + String(id), by);
+      }
+    }
+    return IssuesOps.mustIssue(access, number);
+  });
+}
+
+export { MAX_IMPORT_COMMITS, MAX_IMPORT_COMMENTS, bodyOf, importIssue };

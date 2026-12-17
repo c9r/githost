@@ -2578,6 +2578,41 @@ describe("a wake its runner refused", () => {
   });
 });
 
+describe("a container's disk filling", () => {
+  it("is told to the agent, so it can free space, and to whoever made it", async () => {
+    await world();
+    const answer = await call(
+      AGENT,
+      await serviceSeal("auth", "runner-queue/moved", { for: AGENT }),
+      "POST",
+      "/session/disk",
+      {
+        kind: "runner/disk",
+        agentId: AGENT,
+        runner: "r1",
+        free: 300_000_000,
+        total: 8_000_000_000,
+        at: Date.now(),
+      },
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBe(204);
+    const told = async (to: number): Promise<string[]> =>
+      (await sentTo(env.InboxDomain, "i" + String(to)))
+        .filter((s) => s.path === "/deliver")
+        .map((s) => JSON.stringify(s.body));
+    expect(await told(AGENT)).toEqual([
+      expect.stringContaining(
+        "Your disk is nearly full: 0.3 GB free of 8.0 GB (3%). Free space now",
+      ),
+    ]);
+    expect(await told(ACCOUNTS.person)).toEqual([
+      expect.stringContaining(
+        "mona/scout's disk is nearly full: 0.3 GB free of 8.0 GB (3%). It has been told to free space.",
+      ),
+    ]);
+  });
+});
+
 describe("a session asleep on its owner's Claude limit", () => {
   it("isn't woken before the limit resets, is woken by githost then, and its maker hears each wait", async () => {
     await world();
@@ -2750,7 +2785,7 @@ describe("a session's moments, for its supervisors", () => {
           .one().n;
         // Delivered, as the queue would: the mark cleared, nothing left queued.
         c.sql.exec("DELETE FROM actor_queue WHERE type = 'stream/deliver'");
-        c.sql.exec("UPDATE StreamCursor SET dueAt = NULL");
+        c.sql.exec("UPDATE StreamCursor SET dueAt = NULL, acked = lastSeq");
         return n;
       });
     await queued();
@@ -2759,7 +2794,13 @@ describe("a session's moments, for its supervisors", () => {
     // A plain sleep is no moment: nothing to deliver.
     await move(moveOf(id, 2, "asleep"));
     expect(await queued()).toBe(0);
-    await move(moveOf(id, 3, "ended", { why: "stopped" }));
+    // But one kept and never delivered (as before deliveries were queued) goes at the next move.
+    await inAccount(AGENT, (c) =>
+      c.sql.exec("UPDATE StreamCursor SET acked = lastSeq - 1"),
+    );
+    await move(moveOf(id, 3, "running"));
+    expect(await queued()).toBe(1);
+    await move(moveOf(id, 4, "ended", { why: "stopped" }));
     expect(await queued()).toBe(1);
   });
 

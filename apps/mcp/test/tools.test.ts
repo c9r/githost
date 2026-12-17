@@ -1533,6 +1533,14 @@ function statusIssueOf(v: unknown): Tenant.Status.Val["issue"] {
 
 function tenantAnswer(s: Sent): Answer {
   if (s.method === "DELETE") return { status: 204, body: null };
+  if (s.path.startsWith("/feed/agents/now?"))
+    return {
+      status: 200,
+      body: {
+        agents: [{ agentId: SCOUT_FAILED.agentId, now: SCOUT_FAILED.now }],
+        refused: [],
+      } satisfies Tenant.Feed.AgentsNowAnswer,
+    };
   if (s.path.startsWith("/feed/agents"))
     return {
       status: 200,
@@ -2724,6 +2732,60 @@ describe("the issue tools", () => {
         pull_request: false,
       },
       "in a repository you can't read",
+    ]);
+  });
+
+  it("issue says when the agents a comment mentioned heard it: to a reader who isn't its author, only their own (program#379)", async () => {
+    const w = fakeWorld({
+      repo: (s) => {
+        const answer = repoAnswer(s);
+        if (!s.path.startsWith("/issues/7/page")) return answer;
+        const page = issuePage(s.path);
+        const mentioned: Issues.CommentVal = {
+          ...COMMENT,
+          mentioned: [
+            {
+              accountId: SCOUT,
+              heard: { at: Date.UTC(2026, 11, 3), session: "s-1" },
+            },
+            { accountId: 2 ** 40 + 9, heard: null },
+          ],
+        };
+        return {
+          ...answer,
+          body: {
+            ...page,
+            timeline: {
+              ...page.timeline,
+              head: [{ kind: "comment", comment: mentioned }],
+            },
+          },
+        };
+      },
+    });
+    const r = await callTool(w, w.accounts.person.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const items = at(
+      r.body,
+      "result",
+      "structuredContent",
+      "timeline",
+      "items",
+    );
+    // Mona didn't write it (102 did): she sees her own agent, heard, and not someone else's.
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: 9,
+        mentioned: [
+          {
+            login: "mona/scout",
+            heard_at: "2026-12-03T00:00:00.000Z",
+            heard_in: "s-1",
+          },
+        ],
+      }),
     ]);
   });
 
@@ -3955,6 +4017,35 @@ describe("the supervisor tools", () => {
       ],
       next: null,
     });
+    expect(at(r.body, "result", "structuredContent", "now_unread")).toBe(
+      undefined,
+    );
+    // Where `now` couldn't be read, it's left out and said so: null would read as no session.
+    for (const answer of [
+      {
+        status: 200,
+        body: {
+          agents: [],
+          refused: [SCOUT_FAILED.agentId],
+        } satisfies Tenant.Feed.AgentsNowAnswer,
+      },
+      { status: 404, body: { message: "Not Found" } },
+    ]) {
+      const n = fakeWorld({
+        account: accountAnswer,
+        reads: answerFor,
+        tenant: (s) =>
+          s.path.startsWith("/feed/agents/now?") ? answer : tenantAnswer(s),
+      });
+      const out = at(
+        (await callTool(n, n.accounts.person.token, "agents", {})).body,
+        "result",
+        "structuredContent",
+      );
+      expect(at(out, "agents", 0, "login")).toBe("mona/scout");
+      expect(at(out, "agents", 0, "now")).toBeUndefined();
+      expect(at(out, "now_unread")).toMatch(/left out for 1 of these/);
+    }
     const asked = (world: ReturnType<typeof fakeWorld>) =>
       world
         .repoCalls()

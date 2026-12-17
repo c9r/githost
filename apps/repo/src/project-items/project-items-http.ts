@@ -6,12 +6,14 @@ import type { Env } from "../cloudflare.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as IssuesTypes from "../issues/issues-types.ts";
+import type * as Projects from "../projects/projects.ts";
 import * as RecordNumbers from "../record/record-numbers.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { PROJECT_ITEMS_ROUTES } from "./project-items-routes.ts";
 import * as ProjectItemsGate from "./project-items-gate.ts";
+import * as ProjectItemsOps from "./project-items-ops.ts";
 import * as ProjectItemsSql from "./project-items-sql.ts";
 
 const json = (body: unknown): Response =>
@@ -152,10 +154,10 @@ async function routeProjectItems(
       ProjectItemsGate.mayMoveItem(sql, answer.paths, m.projectId);
       await IssuesTypes.freshTypes(access, now);
       return json(
-        storage.transactionSync(() => {
+        storage.transactionSync((): Projects.JoinAnswer => {
           const issue = IssuesOps.mustIssue(access, number());
           ProjectItemsSql.join(sql, number(), m, now);
-          return issue;
+          return { issue, extras: ProjectItemsOps.extrasOf(sql, issue) };
         }),
       );
     }
