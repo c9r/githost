@@ -21,6 +21,7 @@ import { firstRunOf, readHome } from "../lib/home/read";
 import type { AgentSaid } from "../lib/home/agents";
 import { onCard } from "../lib/home/order";
 import type { HomeRow } from "../lib/home/row";
+import { stuckGroups } from "../lib/home/stuck";
 import { accountPath, agentShown, issuePath, ownerObvious, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { issueFilePath } from "../lib/record";
 import { queueRef } from "../lib/feed";
@@ -61,7 +62,12 @@ const toMerge = mergeable.slice(0, READY_SHOWN);
 const toReview = reviewable.slice(0, Math.max(0, READY_SHOWN - toMerge.length));
 const readyMore = mergeable.length + reviewable.length - toMerge.length - toReview.length;
 const asked: AskedDecisions = home.asked;
-const readyCount = asked.total + toReview.length + toMerge.length;
+// An agent you answer for that has stopped and won't go on by itself: one line per cause, its agents
+// named, before the pull requests (journey 6 starts here). Only the Tenant's answer knows a session's
+// state (lib/home/agents.ts), so these are the viewer's own, never another's agent heard in a
+// repository. A deliberate stop, a renewal, a revoke and waiting for a usage limit aren't asks.
+const stuck = stuckGroups(home.agents.flatMap((a) => { const u = home.who(a.agentId); return u.type !== "Bot" || u.login === me?.name ? [] : [{ login: u.login, now: a.now }]; }));
+const readyCount = asked.total + stuck.length + toReview.length + toMerge.length;
 
 // Since you last looked: the person's own marker (FEED_MARK), kept in their Inbox so a phone and a
 // laptop share one place; undefined when never set. With none, the page is simply where things stand.
@@ -225,6 +231,15 @@ const back = "/";
                 <a class="btn btn-sm item-act" href={d.page}>Open<span class="sr-only"> {d.title}</span></a>
               </li>
             ))}
+            {stuck.map((g) => { const first = g.agents[0]!; const href = g.agents.length === 1 ? accountPath(first.login, "agent") : "/agents"; return (
+              <li class="item-row hm-ask">
+                <div class="item-main">
+                  <a class="item-title" href={href}>{g.agents.length === 1 ? `${agentShown(first.login, ownerOfLogin(first.login))} ${g.words}` : `${plural(g.agents.length, "agent")} ${g.words}`}</a>
+                  <p class="meta-line ink-links"><Time at={g.at} />{g.agents.length > 1 && <> · {g.agents.slice(0, 4).map((x, i) => <>{i > 0 && ", "}<a href={accountPath(x.login, "agent")}>{agentShown(x.login, ownerOfLogin(x.login))}</a></>)}{g.agents.length > 4 && <> and {g.agents.length - 4} more</>}</>}</p>
+                </div>
+                <a class="btn btn-sm item-act" href={href}>{g.act}<span class="sr-only"> {g.agents.length === 1 ? first.login : g.words}</span></a>
+              </li>
+            ); })}
             {toMerge.map((r) => (
               <li class="item-row hm-ask">
                 <div class="item-main">
