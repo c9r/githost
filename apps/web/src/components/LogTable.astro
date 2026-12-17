@@ -76,8 +76,8 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
               {kept ? (
                 <span class="kept-in">
                   <span class="muted"><time datetime={new Date(kept.until).toISOString()}>{longDate(kept.until)}</time></span>
-                  {again && <Button size="sm" href={again} aria-label={`Restore ${refName(l.ref)} to ${l.old?.slice(0, 8) ?? ""}`}>Restore…</Button>}
-                  {off && <Button size="sm" href={off} aria-label={`Remove the kept tip ${l.old?.slice(0, 8) ?? ""}, once ${refName(l.ref)}, for good`}>Remove tip…</Button>}
+                  {again && <Button size="sm" href={again}><span>Restore…<span class="sr-only"> {refName(l.ref)} to {l.old?.slice(0, 8) ?? ""}</span></span></Button>}
+                  {off && <Button size="sm" href={off}><span>Remove tip…<span class="sr-only"> {l.old?.slice(0, 8) ?? ""}, once {refName(l.ref)}, for good</span></span></Button>}
                 </span>
               ) : <span class="muted"><span aria-hidden="true">—</span><span class="sr-only">nothing kept</span></span>}
             </td>

@@ -203,6 +203,16 @@ function parseFolder(b: Json): {
 }
 
 /** PUT /items/facts, from an item's Repo (project-items-ops.ts). */
+/** An item's extras; a Repo from before them sends none, read as none. */
+function extrasOf(v: unknown): Projects.ContentExtras {
+  if (v === undefined) return { parentTitle: null, draft: false };
+  if (!isObject(v)) return contract("extras must be an object");
+  return {
+    parentTitle: strOrNull(v["parentTitle"], "extras.parentTitle"),
+    draft: boolOrNull(v["draft"], "extras.draft") ?? false,
+  };
+}
+
 function parseFactsTold(b: Json): Projects.FactsTold {
   const issue = b["issue"];
   if (!isIssueVal(issue)) return contract("issue must be an issue");
@@ -210,6 +220,7 @@ function parseFactsTold(b: Json): Projects.FactsTold {
     repoId: id(b["repoId"], "repoId"),
     repo: str(b["repo"], "repo"),
     issue,
+    extras: extrasOf(b["extras"]),
   };
 }
 
@@ -296,7 +307,235 @@ function parsePosition(b: Json): Projects.ItemMove {
   return { after: afterOf(b["after"]), expect: expectOf(b["expect"]) };
 }
 
+// ---- views ----
+
+const LAYOUTS = new Set<string>(Projects.LAYOUTS);
+const ZOOMS = new Set<string>(Projects.ZOOMS);
+
+function layoutOf(v: unknown): Projects.ViewLayout {
+  return typeof v === "string" && LAYOUTS.has(v)
+    ? (Projects.LAYOUTS.find((l) => l === v) ?? contract("layout"))
+    : contract("layout must be table, board or roadmap");
+}
+
+function ids(v: unknown, name: string): number[] {
+  if (!Array.isArray(v)) return contract(name + " must be a list of field ids");
+  return v.map((x: unknown) => id(x, name));
+}
+
+function idsOrNull(v: unknown, name: string): number[] | null {
+  return v === undefined || v === null ? null : ids(v, name);
+}
+
+function sorts(v: unknown): Projects.ViewSort[] {
+  if (!Array.isArray(v)) return contract("sortBy must be a list");
+  return v.map((s: unknown) => {
+    if (!isObject(s)) return contract("a sort is {fieldId, direction}");
+    const direction = s["direction"];
+    if (direction !== "asc" && direction !== "desc")
+      return contract("a sort's direction is asc or desc");
+    return { fieldId: id(s["fieldId"], "sortBy.fieldId"), direction };
+  });
+}
+
+function idOrNull(v: unknown, name: string): number | null {
+  return v === undefined || v === null ? null : id(v, name);
+}
+
+function roadmap(v: unknown): Projects.RoadmapSettings {
+  if (!isObject(v)) return contract("roadmap must be an object");
+  const zoom = v["zoom"];
+  const markers = v["markers"] ?? [];
+  if (!Array.isArray(markers))
+    return contract("roadmap.markers must be a list");
+  return {
+    startField: idOrNull(v["startField"], "roadmap.startField"),
+    targetField: idOrNull(v["targetField"], "roadmap.targetField"),
+    zoom:
+      typeof zoom === "string" && ZOOMS.has(zoom)
+        ? (Projects.ZOOMS.find((z) => z === zoom) ?? "month")
+        : contract("roadmap.zoom must be month, quarter or year"),
+    markers: markers.map((m: unknown): Projects.RoadmapMarker => {
+      if (!isObject(m)) return contract("a marker must be an object");
+      const kind = m["kind"];
+      if (kind === "milestone") return { kind };
+      if (kind === "iteration" || kind === "date")
+        return { kind, fieldId: id(m["fieldId"], "a marker's fieldId") };
+      return contract("a marker's kind is iteration, milestone or date");
+    }),
+  };
+}
+
+function fieldSums(v: unknown): Projects.FieldSums {
+  if (!isObject(v)) return contract("fieldSums must be an object");
+  return {
+    fields: ids(v["fields"] ?? [], "fieldSums.fields"),
+    count: boolOrNull(v["count"], "fieldSums.count") ?? false,
+  };
+}
+
+function columns(v: unknown): Projects.ColumnSettings {
+  if (!isObject(v)) return contract("columns must be an object");
+  const limits = v["limits"] ?? {};
+  const hidden = v["hidden"] ?? [];
+  if (!isObject(limits)) return contract("columns.limits must be an object");
+  if (!Array.isArray(hidden)) return contract("columns.hidden must be a list");
+  const out: Record<string, number> = {};
+  for (const [k, n] of Object.entries(limits))
+    out[k] =
+      typeof n === "number" ? n : contract("a column's limit must be a number");
+  return {
+    limits: out,
+    hidden: hidden.map((h: unknown) => str(h, "columns.hidden")),
+  };
+}
+
+function parseViewCreate(b: Json): Projects.ViewCreate {
+  return {
+    name: str(b["name"], "name"),
+    layout: layoutOf(b["layout"]),
+    filter: strOrNull(b["filter"], "filter"),
+    visibleFields: idsOrNull(b["visibleFields"], "visibleFields"),
+    sortBy: b["sortBy"] === undefined ? [] : sorts(b["sortBy"]),
+    groupBy: idsOrNull(b["groupBy"], "groupBy") ?? [],
+    verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy") ?? [],
+  };
+}
+
+function parseViewPatch(b: Json): Projects.ViewPatch {
+  const slice = b["sliceBy"];
+  return {
+    name: strOrNull(b["name"], "name"),
+    layout:
+      b["layout"] === undefined || b["layout"] === null
+        ? null
+        : layoutOf(b["layout"]),
+    filter: strOrNull(b["filter"], "filter"),
+    visibleFields: idsOrNull(b["visibleFields"], "visibleFields"),
+    sortBy:
+      b["sortBy"] === undefined || b["sortBy"] === null
+        ? null
+        : sorts(b["sortBy"]),
+    groupBy: idsOrNull(b["groupBy"], "groupBy"),
+    verticalGroupBy: idsOrNull(b["verticalGroupBy"], "verticalGroupBy"),
+    // Present and null clears it; absent leaves it.
+    sliceBy: slice === undefined ? null : { field: idOrNull(slice, "sliceBy") },
+    fieldSums:
+      b["fieldSums"] === undefined || b["fieldSums"] === null
+        ? null
+        : fieldSums(b["fieldSums"]),
+    roadmap:
+      b["roadmap"] === undefined || b["roadmap"] === null
+        ? null
+        : roadmap(b["roadmap"]),
+    columns:
+      b["columns"] === undefined || b["columns"] === null
+        ? null
+        : columns(b["columns"]),
+  };
+}
+
+/** `?groupBy=12` (or empty, for none): a grouping override; absent leaves the view's. */
+function idsParam(url: URL, name: string): number[] | null {
+  const v = url.searchParams.get(name);
+  if (v === null) return null;
+  if (v === "") return [];
+  return v.split(",").map((x) => id(Number(x), name));
+}
+
+/**
+ * GET /views/:n/grid's query: `filter`, `sortBy` (`12:asc,13:desc`), `groupBy` and
+ * `verticalGroupBy` override the saved view (empty: none); `slice` picks a slice value; `perCell`;
+ * `after` pages the groups, or
+ * `group`, `column` and `after` together page one cell.
+ */
+function parseGridQuery(url: URL): Projects.GridQuery {
+  const p = url.searchParams;
+  const sort = p.get("sortBy");
+  const per = p.get("perCell");
+  const perCell = per === null ? 25 : Number(per);
+  if (
+    !Number.isSafeInteger(perCell) ||
+    perCell < 1 ||
+    perCell > Projects.MAX_PER_CELL
+  )
+    return contract(`perCell must be 1 to ${String(Projects.MAX_PER_CELL)}`);
+  const group = p.get("group");
+  const column = p.get("column");
+  const after = p.get("after");
+  if ((group === null) !== (column === null))
+    return contract("group and column page one cell together");
+  return {
+    filter: p.get("filter"),
+    sortBy:
+      sort === null
+        ? null
+        : sort === ""
+          ? []
+          : sort.split(",").map((s): Projects.ViewSort => {
+              const [f, d] = s.split(":");
+              if (d !== "asc" && d !== "desc")
+                return contract(
+                  "sortBy is fieldId:asc or fieldId:desc, comma-separated",
+                );
+              return { fieldId: id(Number(f), "sortBy"), direction: d };
+            }),
+    groupBy: idsParam(url, "groupBy"),
+    verticalGroupBy: idsParam(url, "verticalGroupBy"),
+    perCell,
+    slice: p.get("slice"),
+    page:
+      group !== null && column !== null
+        ? after === null
+          ? contract("a cell's page needs after")
+          : { cell: { group, column, after } }
+        : { groups: { after } },
+  };
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * GET /views/:n/roadmap's query: the grid's (parseGridQuery; a group's next page is `group`,
+ * `column=all` and `after`), with `startField` and `targetField` overrides and `from`/`to`
+ * (YYYY-MM-DD, together) for the milestones' window.
+ */
+function parseRoadmapQuery(url: URL): Projects.RoadmapQuery {
+  const p = url.searchParams;
+  const field = (name: string): number | null => {
+    const v = p.get(name);
+    return v === null ? null : id(Number(v), name);
+  };
+  const from = p.get("from");
+  const to = p.get("to");
+  if ((from === null) !== (to === null))
+    return contract("from and to give the window together");
+  if (from !== null && to !== null && (!DAY_RE.test(from) || !DAY_RE.test(to)))
+    return contract("from and to are YYYY-MM-DD");
+  return {
+    ...parseGridQuery(url),
+    verticalGroupBy: null,
+    startField: field("startField"),
+    targetField: field("targetField"),
+    window: from !== null && to !== null ? { from, to } : null,
+  };
+}
+
+/** GET /views/:n/items: `first` (≤ MAX_PAGE) and `after`. */
+function parseViewItemsQuery(url: URL): Projects.ViewItemsQuery {
+  const f = url.searchParams.get("first");
+  const first = f === null ? 30 : Number(f);
+  if (!Number.isSafeInteger(first) || first < 1 || first > Projects.MAX_PAGE)
+    return contract(`first must be 1 to ${String(Projects.MAX_PAGE)}`);
+  return { first, after: url.searchParams.get("after") };
+}
+
 export {
+  parseGridQuery,
+  parseRoadmapQuery,
+  parseViewItemsQuery,
+  parseViewCreate,
+  parseViewPatch,
   parseCreate,
   parseDraftAdd,
   parseFieldCreate,

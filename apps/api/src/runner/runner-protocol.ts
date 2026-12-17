@@ -387,7 +387,7 @@ const queueAccess = (
 /** The later of a runner's last report and its last ask for work, ms; null when neither is known. */
 function lastHeard(
   seenAt: number | null,
-  askedAt: number | undefined,
+  askedAt: number | null,
 ): number | null {
   const heard = Math.max(seenAt ?? 0, askedAt ?? 0);
   return heard > 0 ? heard : null;
@@ -429,6 +429,9 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
     // whose githostd has gone silent. Asking counts too, so a report path failing on githost's side
     // doesn't make a live githostd look dead.
     seen_at: lastHeard(v.runner.seenAt, v.askedAt),
+    // When it last asked for work (ms), alone: githostd's main loop asks every 25 s or so and never
+    // waits on a save, a clone or a job, which a report can. Its silence with work open is a dead one.
+    asked_at: v.askedAt,
     // A container's one agent, for the engine, which ends the container (its container-life.ts).
     ...(ends === undefined
       ? {}

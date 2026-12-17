@@ -104,4 +104,28 @@ describe("gh project's GraphQL", () => {
       planOf(schema, doc, op, {}).errors.map((e) => e.extensions["type"]),
     ).toContain("RESOURCE_LIMITS_EXCEEDED");
   });
+
+  it("plans a Project's views as one read, and refuses them on every Project of a list", () => {
+    const plan = (q: string) => {
+      const { doc, op } = operation(q);
+      return planOf(schema, doc, op, {});
+    };
+    const one = plan(
+      'query{organization(login:"acme"){projectV2(number:1){views(first:20){nodes{id number name layout filter fields(first:20){nodes{... on ProjectV2Field{name}}} verticalGroupByFields(first:1){nodes{... on ProjectV2SingleSelectField{name options{name}}}} sortByFields(first:5){nodes{direction field{... on ProjectV2Field{name}}}}}} board:view(number:2){name layout}}}}',
+    );
+    expect(one.errors.map((e) => e.message)).toEqual([]);
+    // account (1), projectByNumber (2), projectViews (1) for each of views and view: the plan
+    // charges each selection, though the two share one read when they run.
+    expect(one.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 5);
+    expect(
+      plan(
+        'query{user(login:"mona"){projectsV2(first:30){nodes{views(first:5){nodes{name}}}}}}',
+      ).errors.map((e) => e.extensions["type"]),
+    ).toContain("RESOURCE_LIMITS_EXCEEDED");
+    const write = plan(
+      'mutation{createProjectV2View(input:{projectId:"PVT_x",name:"Board",layout:BOARD_LAYOUT}){projectV2View{id number layout project{title}}}}',
+    );
+    expect(write.errors.map((e) => e.message)).toEqual([]);
+    expect(write.subrequests).toBeLessThanOrEqual(CALLER_CALLS + 1);
+  });
 });

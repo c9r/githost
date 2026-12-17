@@ -9,9 +9,20 @@ import {
   createMilestone,
   createReaction,
   editIssue,
+  getComment,
   getIssue,
 } from "../src/issues.ts";
-import { AGENT, KIOSK, MONA, ORIGIN, mona, within, world } from "./fakes.ts";
+import {
+  AGENT,
+  HUBBER,
+  KIOSK,
+  MONA,
+  ORIGIN,
+  STRANGER,
+  mona,
+  within,
+  world,
+} from "./fakes.ts";
 
 const status = (n: number) => (e: unknown) =>
   e instanceof HttpError && e.status === n;
@@ -83,6 +94,42 @@ void describe("issues", () => {
       editIssue(deps, "mona", "kiosk", 1, { state: "done" }),
       status(422),
     );
+  });
+
+  void it("shows whom a comment mentioned and whether each heard it to its author, each agent to its owner, and none to anyone else", async () => {
+    const heard = {
+      login: "mona/helper",
+      type: "Bot",
+      read_at: "2023-11-14T22:14:20Z",
+      read_in: { session: "s-1", at: "2023-11-14T22:14:20Z" },
+    };
+    const author = await getComment(
+      world({ accountId: HUBBER }).deps,
+      "mona",
+      "kiosk",
+      5,
+    );
+    const { mentioned: told = [] } = author;
+    assert.deepEqual(told[0], heard);
+    assert.deepEqual(
+      told.map((m) => [m.login, m.read_at]),
+      [
+        ["mona/helper", heard.read_at],
+        [told[1]?.login, null],
+      ],
+    );
+    // Mona owns both agents, though she didn't write the comment.
+    const owner = await getComment(world(mona).deps, "mona", "kiosk", 5);
+    const { mentioned: own = [] } = owner;
+    assert.equal(own.length, 2);
+    const stranger = await getComment(
+      world({ accountId: STRANGER }).deps,
+      "mona",
+      "kiosk",
+      5,
+    );
+    assert.equal("mentioned" in stranger, false);
+    assert.equal(MONA, mona.accountId);
   });
 
   void it("comments, and reacts to an issue and a comment", async () => {

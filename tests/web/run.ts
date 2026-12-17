@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import { type FakeJob, startFakeRunner } from "./fake-runner.ts";
 import { UNTHROTTLED } from "../api/unthrottle.ts";
 import { servePort } from "../port.ts";
-import { budgetRecorder, HEADER } from "./budget.ts";
+import { budgetRecorder, CEILINGS, HEADER, pageRoutes } from "./budget.ts";
 import { listenPushService } from "../push/service.ts";
 import {
   claimFirstAdminSession,
@@ -8573,9 +8573,10 @@ jobs:
           !agentSaid.includes(agentValue),
         `an agent saving a key: ${agentSave.status} ${agentSaid.slice(0, 200)}`,
       );
-      // An agent's key goes only below the agent: never to workflows, even from a person who may give them keys
-      // (422 agent-saved; an agent can't give workflows a key at all), not to itself (422 not-below; an
-      // agent not below it is refused the same way, once it has access here), and nobody else gives it to an agent, a person included (403 not-saver).
+      // An agent's key goes only below the agent: never to workflows, even from a person who may give them
+      // keys (422 agent-saved; an agent can't give workflows a key at all), not to itself, not to an agent
+      // with access here that isn't below it (422 not-below, each), and nobody else gives it to an agent, a
+      // person included (403 not-saver).
       const agentGives = async (
         path: string,
         auth: string,
@@ -8606,6 +8607,35 @@ jobs:
       expect(
         toOther.status === 422 && toOther.type === "not-below",
         `an agent giving its key to itself: ${toOther.status} ${toOther.type}`,
+      );
+      // ada-bot isn't below keeper; with access to atlas the Tenant lets it hold a key here, so the answer
+      // is the saver's rule itself. Its owner grants it, and takes it back after.
+      const botOnAtlas = `/api/v3/repos/acceptance/atlas/collaborators/${encodeURIComponent("ada/ada-bot")}`;
+      const granted = await fetch(BASE + botOnAtlas, {
+        method: "PUT",
+        headers: {
+          authorization: `Bearer ${adaClaimed.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ permission: "push" }),
+      });
+      await granted.body?.cancel();
+      expect(
+        granted.status === 204,
+        `ada-bot given access to atlas: ${granted.status}`,
+      );
+      const toOtherAgent = await agentGives(
+        `/agents/${encodeURIComponent("ada/ada-bot")}`,
+        asKeeper.authorization,
+      );
+      const ungranted = await fetch(BASE + botOnAtlas, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${adaClaimed.token}` },
+      });
+      await ungranted.body?.cancel();
+      expect(
+        toOtherAgent.status === 422 && toOtherAgent.type === "not-below",
+        `an agent's key given to an agent not below it: ${toOtherAgent.status} ${toOtherAgent.type}`,
       );
       const byPerson = await agentGives(
         `/agents/${encodeURIComponent("ada/ada-bot")}`,
@@ -10028,6 +10058,256 @@ jobs:
     },
   );
 
+  // GitHub's Projects v2 on the web (program projects/design/projects-ux/VIEWS.md), read-only: an
+  // org's Project with drafts and issues from two of its repositories, some with a Status, a board
+  // view beside its first table view; more drafts in one column than a cell's first page, so Load
+  // more is the page's worst case (its cell's page beside the Grid). A person's Project too.
+  await check(
+    "projects v2: an org's Project as a table and a board, a filter mistake named, Load more, each axe-clean and in budget",
+    async () => {
+      const routes = pageRoutes(join(root, "apps/web/src/pages"));
+      const inBudget = (path: string, got: Page): void => {
+        const file = must(
+          routes.match(path) ?? undefined,
+          `the page for ${path}`,
+        );
+        const ceiling = must(CEILINGS[file], `${file}'s ceiling`);
+        expect(
+          got.calls <= ceiling,
+          `${path}: ${got.calls} subrequests > ${ceiling}`,
+        );
+      };
+      const gql = async <T>(query: string): Promise<T> => {
+        const r = await api<{ data: T | null; errors?: { message: string }[] }>(
+          "POST",
+          "/api/graphql",
+          { body: { query } },
+        );
+        expect(
+          r.errors === undefined && r.data !== null,
+          `graphql: ${JSON.stringify(r.errors)}`,
+        );
+        return r.data;
+      };
+      await api("POST", "/api/orgs", {
+        body: { login: "pj-org", owners: ["ada"] },
+      });
+      for (const name of ["plans", "site"])
+        await api("POST", "/api/v3/orgs/pj-org/repos", {
+          body: { name, private: true },
+        });
+      const issue = await api<Issue>(
+        "POST",
+        "/api/v3/repos/pj-org/plans/issues",
+        { body: { title: "Ship the importer" } },
+      );
+      const other = await api<Issue>(
+        "POST",
+        "/api/v3/repos/pj-org/site/issues",
+        {
+          body: { title: "Redo the landing page" },
+        },
+      );
+      const { organization } = await gql<{ organization: { id: string } }>(
+        'query{organization(login:"pj-org"){id}}',
+      );
+      const made = await gql<{
+        createProjectV2: { projectV2: { number: number } };
+      }>(
+        `mutation{createProjectV2(input:{ownerId:${JSON.stringify(organization.id)},title:"Roadmap 2027"}){projectV2{number}}}`,
+      );
+      const n = made.createProjectV2.projectV2.number;
+      const rest = `/api/v3/orgs/pj-org/projectsV2/${n}`;
+      const fields = await api<
+        {
+          id: number;
+          name: string;
+          options?: { id: string; name: { raw: string } }[];
+        }[]
+      >("GET", `${rest}/fields`);
+      const status = must(
+        fields.find((f) => f.name === "Status"),
+        "the Status field",
+      );
+      const option = (name: string): string =>
+        must(
+          status.options?.find((o) => o.name.raw === name),
+          `the ${name} option`,
+        ).id;
+      const item = async (body: object, path = "items"): Promise<number> =>
+        (await api<{ id: number }>("POST", `${rest}/${path}`, { body })).id;
+      const setStatus = (id: number, name: string) =>
+        api("PATCH", `${rest}/items/${id}`, {
+          body: { fields: [{ id: status.id, value: option(name) }] },
+        });
+      const shipped = await item({
+        type: "Issue",
+        owner: "pj-org",
+        repo: "plans",
+        number: issue.number,
+      });
+      const landing = await item({
+        type: "Issue",
+        owner: "pj-org",
+        repo: "site",
+        number: other.number,
+      });
+      const sketch = await item({ title: "Sketch the onboarding" }, "drafts");
+      const review = await item({ title: "Review the pricing copy" }, "drafts");
+      await setStatus(shipped, "In Progress");
+      await setStatus(landing, "Todo");
+      await setStatus(sketch, "Todo");
+      await setStatus(review, "Done");
+      // A cell's first page is 25: these 27 leave No Status with more.
+      for (let i = 0; i < 27; i++)
+        await item(
+          { title: `Loose idea ${String(i).padStart(2, "0")}` },
+          "drafts",
+        );
+      const board = await api<{ number: number }>("POST", `${rest}/views`, {
+        body: { name: "Board", layout: "board" },
+      });
+      const base = `/orgs/pj-org/projects/${n}`;
+      const first = await b.get(base);
+      expect(
+        first.status === 302 && first.location === `${base}/views/1`,
+        `${base}: ${first.status} ${first.location}`,
+      );
+      inBudget(base, first);
+      const titles = [
+        "Ship the importer",
+        "Redo the landing page",
+        "Sketch the onboarding",
+        "Review the pricing copy",
+      ];
+      const table = await b.get(`${base}/views/1`);
+      expect(table.status === 200, `the table: ${table.status}`);
+      for (const t of titles)
+        expect(shows(table.html, t), `the table doesn't show ${t}`);
+      expect(
+        /<table[\s\S]*Roadmap 2027|Roadmap 2027[\s\S]*<table/.test(table.html),
+        "no table, or no title",
+      );
+      // Two repositories: each row names its own.
+      expect(
+        shows(table.html, "pj-org/plans #"),
+        "a row doesn't name its repository",
+      );
+      expect(
+        !shows(table.html, "Unsaved changes"),
+        "the saved view is marked unsaved",
+      );
+      inBudget(`${base}/views/1`, table);
+      let v = await audit(`${base}/views/1`, table.html);
+      expect(v.length === 0, v.join("\n    "));
+      const boardPath = `${base}/views/${board.number}`;
+      const shown = await b.get(boardPath);
+      expect(shown.status === 200, `the board: ${shown.status}`);
+      for (const t of titles)
+        expect(shows(shown.html, t), `the board doesn't show ${t}`);
+      const heads = [
+        ...shown.html.matchAll(/class="pj-col-name"[^>]*>([^<]*)</g),
+      ].map((m) => m[1]);
+      expect(
+        JSON.stringify(heads) ===
+          JSON.stringify(["No Status", "Todo", "In Progress", "Done"]),
+        `the board's columns: ${JSON.stringify(heads)}`,
+      );
+      expect(shows(shown.html, 'aria-current="page"'), "no current view tab");
+      inBudget(boardPath, shown);
+      v = await audit(boardPath, shown.html);
+      expect(v.length === 0, v.join("\n    "));
+      // Load more: the cell's next page, after its first.
+      const more = must(
+        /href="([^"]*more=[^"]*)"/.exec(shown.html)?.[1],
+        "the board's Load more",
+      ).replace(/&amp;/g, "&");
+      const loaded = await b.get(more);
+      expect(loaded.status === 200, `Load more: ${loaded.status}`);
+      expect(
+        shows(loaded.html, "Loose idea 26") &&
+          shows(loaded.html, "Loose idea 00"),
+        "Load more doesn't append the cell's next page to its first",
+      );
+      expect(
+        !/href="[^"]*more=/.test(loaded.html),
+        "a Load more past the column's end",
+      );
+      inBudget(more, loaded);
+      v = await audit(more, loaded.html);
+      expect(v.length === 0, v.join("\n    "));
+      // A filter mistake: named under the box, the rest applied, never a blank page.
+      const badPath = `${base}/views/1?${new URLSearchParams({ filter: "foo:bar importer" }).toString()}`;
+      const bad = await b.get(badPath);
+      expect(bad.status === 200, `a bad filter: ${bad.status}`);
+      expect(
+        shows(bad.html, "foo:bar") && shows(bad.html, "was left out"),
+        "the filter's mistake isn't named",
+      );
+      expect(
+        shows(bad.html, "Ship the importer"),
+        "the rest of the filter didn't apply",
+      );
+      expect(
+        !shows(bad.html, "Sketch the onboarding"),
+        "the filter's words didn't apply",
+      );
+      expect(
+        shows(bad.html, "Unsaved changes") &&
+          new RegExp(`href="${base}/views/1"[^>]*>Discard`).test(bad.html),
+        "no Unsaved changes, or no Discard",
+      );
+      inBudget(badPath, bad);
+      v = await audit(badPath, bad.html);
+      expect(v.length === 0, v.join("\n    "));
+      // The board as a table, and swimlanes by Status, from the address.
+      const lanesPath = `${boardPath}?group=${status.id}`;
+      const lanes = await b.get(lanesPath);
+      expect(
+        lanes.status === 200 && lanes.html.includes('class="pj-lane"'),
+        `swimlanes: ${lanes.status}`,
+      );
+      v = await audit(lanesPath, lanes.html);
+      expect(v.length === 0, v.join("\n    "));
+      expect(
+        (await b.get(`${base}/views/99`)).status === 404,
+        "a view that isn't there",
+      );
+      expect(
+        (await b.get("/orgs/pj-org/projects/99")).status === 404,
+        "a Project that isn't there",
+      );
+      expect(
+        (await b.get(`/users/pj-org/projects/${n}`)).status === 404,
+        "an org's Project under /users",
+      );
+      // A person's Project: no items yet.
+      const { viewer } = await gql<{ viewer: { id: string } }>(
+        "query{viewer{id}}",
+      );
+      const mine = await gql<{
+        createProjectV2: { projectV2: { number: number } };
+      }>(
+        `mutation{createProjectV2(input:{ownerId:${JSON.stringify(viewer.id)},title:"Reading list"}){projectV2{number}}}`,
+      );
+      const home = `/users/ada/projects/${mine.createProjectV2.projectV2.number}`;
+      const to = await b.get(home);
+      expect(
+        to.status === 302 && to.location === `${home}/views/1`,
+        `${home}: ${to.status} ${to.location}`,
+      );
+      inBudget(home, to);
+      const empty = await b.get(`${home}/views/1`);
+      expect(
+        empty.status === 200 && shows(empty.html, "No items yet"),
+        `${home}/views/1: ${empty.status}`,
+      );
+      inBudget(`${home}/views/1`, empty);
+      v = await audit(`${home}/views/1`, empty.html);
+      expect(v.length === 0, v.join("\n    "));
+    },
+  );
+
   await check(
     "subrequests: every page under a fixed ceiling, the shell's calls included, and no page's count grows with data",
     async () => {
@@ -10119,6 +10399,7 @@ jobs:
       await asked("/settings/repositories", 200);
       await asked("/orgs/guild/settings/repositories", 200);
       await asked("/orgs/guild/settings/audit-log?why=repository-made", 200);
+      await asked("/orgs/guild/settings/issue-types", 200);
       await asked("/join", 303);
       // Their tails aren't ones these reads gave: refused, which costs the most.
       await asked("/-/read/events?after=none&wait=0", 410);

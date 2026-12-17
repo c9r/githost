@@ -17,7 +17,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/"
+    "test": "node --test 'test/*.test.ts'"
   },
   "devDependencies": {
     "@types/node": "catalog:",

@@ -457,9 +457,11 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
       shed.deps,
       "r",
     );
-    expect(post.status).toBe(429);
+    // Its GET was let through, so it's refused in git's words, which git prints as "remote error:".
+    expect(post.status).toBe(200);
+    expect(post.headers.get("retry-after")).toBe("10");
     expect(await post.text()).toMatch(
-      /^This host serves at most 900 anonymous git requests in 10 s from one address\./,
+      /^[0-9a-f]{4}ERR This host serves at most 900 anonymous git requests in 10 s from one address\. Try again in 10 s\.\n$/,
     );
     expect(shed.asked.starts).toEqual([true, false]);
     expect(shed.asked.verify).toEqual([]);
@@ -633,6 +635,83 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect((await call()).status).toBe(200);
     expect((await call()).status).toBe(401);
     expect(asked.refs).toHaveLength(1);
+  });
+
+  it("a fetch refused for rate after its GET was let through says why in git's own words", async () => {
+    const { deps, asked } = world({
+      charge: (n) =>
+        n === 1 ? { charged: true } : { refused: "rate", retryAfter: 42 },
+    });
+    const auth = { authorization: basic("u", "ghp_x") };
+    expect(
+      (await serveGit(new Request(URL_REFS, { headers: auth }), deps, "r"))
+        .status,
+    ).toBe(200);
+    await serveGit(new Request(URL_REFS, { headers: auth }), deps, "r");
+    const post = await serveGit(
+      new Request(URL_REFS.replace(/info\/refs.*$/, "git-upload-pack"), {
+        method: "POST",
+        headers: auth,
+        body: "0000",
+      }),
+      deps,
+      "r",
+    );
+    expect(post.status).toBe(200);
+    expect(post.headers.get("content-type")).toBe(
+      "application/x-git-upload-pack-result",
+    );
+    expect(post.headers.get("retry-after")).toBe("42");
+    expect(await post.text()).toBe(
+      new TextDecoder().decode(
+        pkt(
+          "ERR This account's rate limit (or its owner's) is spent. Try again in 42 s.\n",
+        ),
+      ),
+    );
+    // The first verified; the second was charged; the POST was refused and never reached repo.
+    expect(asked.refs).toHaveLength(2);
+    expect(asked.fetch).toEqual([]);
+  });
+
+  it("a push refused for rate after its GET was let through hears why in its report-status, once it's sent", async () => {
+    const { deps, asked } = world({ admitCredential: false });
+    const auth = { authorization: basic("u", "ghp_x") };
+    expect(
+      (await serveGit(new Request(URL_PUSH_REFS, { headers: auth }), deps, "r"))
+        .status,
+    ).toBe(200);
+    const push = (caps: string) =>
+      serveGit(
+        new Request(
+          URL_PUSH_REFS.replace(/info\/refs.*$/, "git-receive-pack"),
+          {
+            method: "POST",
+            headers: auth,
+            body:
+              new TextDecoder().decode(
+                pkt(
+                  `${"a".repeat(40)} ${"0".repeat(40)} refs/heads/gone\0${caps}\n`,
+                ),
+              ) + "0000",
+          },
+        ),
+        deps,
+        "r",
+      );
+    const reported = await push("report-status");
+    expect(reported.status).toBe(200);
+    expect(reported.headers.get("retry-after")).toBe("10");
+    const said = await reported.text();
+    expect(said).toContain(
+      "unpack This credential has made too many git requests in the last 10 s. Try again in 10 s.\n",
+    );
+    expect(said).toContain("ng refs/heads/gone rate limited\n");
+    // Without report-status git has nowhere to print it: the 429, with Retry-After.
+    const bare = await push("ofs-delta");
+    expect(bare.status).toBe(429);
+    expect(bare.headers.get("retry-after")).toBe("10");
+    expect(asked.receive).toEqual([]);
   });
 
   it("a verified credential over its own bucket is shed, and repo isn't asked", async () => {
@@ -814,6 +893,96 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
     const res = await serveGit(pushRequest(pack), deps, "r");
     expect(res.status).toBe(401);
     expect(asked.receive).toHaveLength(1);
+  });
+});
+
+describe("a push refused or failed once git has sent it: told in its report, since git prints nothing of a POST's body", () => {
+  const old = "1".repeat(40);
+  const neu = "2".repeat(40);
+  const push = (caps: string) =>
+    new Request("https://githost.ai/acme/widgets.git/git-receive-pack", {
+      method: "POST",
+      headers: { authorization: basic("u", "ghp_x") },
+      body: new Uint8Array([
+        ...pkt(`${old} ${neu} refs/heads/main\0${caps}\n`),
+        ...enc.encode("0000"),
+        ...enc.encode("PACK" + "z".repeat(3000)),
+      ]),
+    });
+  const REPORTS = "report-status side-band-64k";
+
+  it("a push over its owner's rate: unpack and each ref say so, with when to push again", async () => {
+    const { deps, asked } = world({
+      charge: () => ({ refused: "rate", retryAfter: 42 }),
+    });
+    // The first verifies and caches the seal; the second is charged on it, and refused.
+    await (await serveGit(push(REPORTS), deps, "r")).arrayBuffer();
+    const res = await serveGit(push(REPORTS), deps, "r");
+    expect(res.status).toBe(200);
+    const said = await res.text();
+    expect(said).toContain(
+      "unpack githost: rate limit exceeded; push again in 42 s\n",
+    );
+    expect(said).toContain(
+      "ng refs/heads/main githost: rate limit exceeded; push again in 42 s\n",
+    );
+    expect(asked.receive).toHaveLength(1);
+  });
+
+  it("a stopped agent's push says why in its report; one without report-status keeps the status", async () => {
+    const why = "mona stopped you";
+    const stopped = () =>
+      world({
+        charge: () => {
+          throw new HttpError({
+            status: 403,
+            type: "agent-stopped",
+            message: why,
+          });
+        },
+      });
+    const told = stopped();
+    await (await serveGit(push(REPORTS), told.deps, "r")).arrayBuffer();
+    const res = await serveGit(push(REPORTS), told.deps, "r");
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain(`ng refs/heads/main githost: ${why}\n`);
+    const bare = stopped();
+    await (await serveGit(push(REPORTS), bare.deps, "r")).arrayBuffer();
+    const plain = await serveGit(push("side-band-64k"), bare.deps, "r");
+    expect(plain.status).toBe(403);
+    expect(await plain.text()).toBe(why + "\n");
+  });
+
+  it("a receive that fails: a 503 says to push again; a 500 says to fetch and see whether it landed", async () => {
+    const failing = (status: number, message: string) =>
+      world({
+        receive: async (_c, _h, pack) => {
+          await pack?.cancel();
+          throw new HttpError({ status, type: "x", message, retryAfter: 5 });
+        },
+      });
+    const busy = await serveGit(
+      push(REPORTS),
+      failing(503, "a deploy is changing over").deps,
+      "r",
+    );
+    expect(busy.status).toBe(200);
+    expect(await busy.text()).toContain(
+      "unpack githost: a deploy is changing over; push again in 5 s\n",
+    );
+    const broke = await serveGit(push(REPORTS), failing(500, "boom").deps, "r");
+    expect(broke.status).toBe(200);
+    expect(await broke.text()).toContain(
+      "unpack githost couldn't finish the push (internal error); fetch to see whether it landed, then push again\n",
+    );
+  });
+
+  it("a challenge stays one: git answers it with credentials", async () => {
+    const { deps } = world({
+      charge: () => ({ refused: "credential" }),
+    });
+    await (await serveGit(push(REPORTS), deps, "r")).arrayBuffer();
+    expect((await serveGit(push(REPORTS), deps, "r")).status).toBe(401);
   });
 });
 
@@ -1049,6 +1218,30 @@ describe("failedResponse", () => {
       expect(res.status).toBe(500);
       expect(res.headers.get("retry-after")).toBeNull();
     }
+  });
+
+  it("answers a busy repository 503 with Retry-After: a hop that failed, an overloaded object", async () => {
+    for (const status of [502, 504]) {
+      const res = failedResponse(new HttpError({ status, message: "hop" }));
+      expect(res.status).toBe(503);
+      expect(res.headers.get("retry-after")).toBe("5");
+      expect(await res.text()).toBe(
+        "githost is busy with this repository just now. Try again shortly.\n",
+      );
+    }
+    const told = failedResponse(
+      new HttpError({ status: 504, message: "hop", retryAfter: 12 }),
+    );
+    expect(told.headers.get("retry-after")).toBe("12");
+    for (const mark of [{ overloaded: true }, { retryable: true }]) {
+      const res = failedResponse(Object.assign(new Error("object"), mark));
+      expect(res.status).toBe(503);
+      expect(res.headers.get("retry-after")).toBe("5");
+    }
+    const unmarked = failedResponse(
+      Object.assign(new Error("object"), { retryable: false }),
+    );
+    expect(unmarked.status).toBe(500);
   });
 
   it("keeps a refusal's own status and reason, never a 500", async () => {

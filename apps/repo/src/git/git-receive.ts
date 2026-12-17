@@ -62,7 +62,6 @@ import * as GitPropose from "./git-propose.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
-import * as Leaked from "../repo/leaked.ts";
 import * as ObjectsSql from "../objects/objects-sql.ts";
 import { readPrefixes, storageKey } from "./git-fetch.ts";
 import {
@@ -501,7 +500,6 @@ async function commitReceive(
   requireService(opened(access), GIT_PUSH);
   const { context } = access;
   const o = req.outcome;
-  const sent = await leakedSent(access, o);
   const reserved = PacksSql.receiveReserved(context.sql, req.id);
   if (
     reserved === null ||
@@ -510,7 +508,7 @@ async function commitReceive(
     !o.stored ||
     o.bytes <= reserved
   )
-    return applyReceive(access, req, sent);
+    return applyReceive(access, req);
   const repo = context.entity;
   const more = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
@@ -518,8 +516,8 @@ async function commitReceive(
     use: "push",
   });
   if (!more.ok)
-    return applyReceive(access, req, sent, overLimitWords(more));
-  const report = applyReceive(access, req, sent);
+    return applyReceive(access, req, overLimitWords(more));
+  const report = applyReceive(access, req);
   PacksActor.enqueueSettleOf(
     context.sql,
     "receive-more:" + req.id,
@@ -537,8 +535,6 @@ async function commitReceive(
 function applyReceive(
   access: Repo.ContextAccess,
   req: ReceiveCommit,
-  /** Whether the githost tokens it held went to be ended (leakedSent). */
-  sent: boolean,
   overLimit?: string,
 ): Report {
   const { context } = access;
@@ -747,6 +743,9 @@ function applyReceive(
       // looked for the hooks there.
       choosesDefault:
         req.choosesDefault && req.refused.length + refusals.length === 0,
+      login: writer.login,
+      // Every ref going was checked whole against its pusher's paths (updateRefusal).
+      accepted: true,
       // Its check saw no hidden pack.
       visibleOnly: true,
     };
@@ -944,8 +943,14 @@ function applyReceive(
         PacksSql.insertGarbage(sql, receive.packKey, "no ref applied", now);
       PacksActor.enqueueSettle(context, receive, 0);
     }
-    // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
-    const told = OverlapOps.pushLines(context, applied, actor, now);
+    // Other work on the paths this push changed, its branches' and its pull requests', for the
+    // pusher now (local SQL, ≤ 5 lines).
+    const told = OverlapOps.pushLines(
+      context,
+      [...applied, ...proposed.heads],
+      actor,
+      now,
+    );
     const ignored =
       o.sessionsIgnored === 0
         ? []
@@ -1018,10 +1023,15 @@ function keptLinks(
   ];
 }
 
-/** What a push's refs/for refs did: each ref's report, a link per pull, and how many took. */
+/**
+ * What a push's refs/for refs did: each ref's report, a link per pull, and how many took. `heads`:
+ * each pull's own ref (refs/pull/<n>/head) at the pushed commit, with the paths the engine found
+ * for its refs/for ref, so the push's overlap lines (OverlapOps.pushLines) tell of the proposal too.
+ */
 interface ProposedAll {
   readonly refs: readonly RefReport[];
   readonly links: { text: string; path: string }[];
+  readonly heads: readonly Refs.Command[];
   readonly opened: number;
 }
 
@@ -1041,15 +1051,18 @@ function proposeAll(
   now: number,
 ): ProposedAll {
   const acting = pusherOf(access, write);
-  if (proposing.length === 0) return { refs: [], links: [], opened: 0 };
+  if (proposing.length === 0)
+    return { refs: [], links: [], heads: [], opened: 0 };
   if (refuseAll || acting === null)
     return {
       refs: proposing.map((c) => ({ ref: c.ref, error: "atomic push failed" })),
       links: [],
+      heads: [],
       opened: 0,
     };
   const refs: RefReport[] = [];
   const links: { text: string; path: string }[] = [];
+  const heads: Refs.Command[] = [];
   for (const c of proposing) {
     const target = Pulls.proposalTarget(c.ref);
     if (target === null) {
@@ -1091,6 +1104,12 @@ function proposeAll(
           ")",
         path: "/pull/" + String(done.number),
       });
+      heads.push({
+        name: "refs/pull/" + String(done.number) + "/head",
+        old: ZERO_OID,
+        new: c.new,
+        changed: facts.changed.get(c.ref) ?? null,
+      });
     } catch (error) {
       if (!(error instanceof HttpError) || error.status >= 500) throw error;
       refs.push({
@@ -1099,7 +1118,7 @@ function proposeAll(
       });
     }
   }
-  return { refs, links, opened: links.length };
+  return { refs, links, heads, opened: links.length };
 }
 
 /** The receive a commit is for (RepoService sets it): lets the commit present its start's claim. */

@@ -13,10 +13,9 @@ async function postSession(
   request: Request,
 ): Promise<Response> {
   const body = SessionOps.parseStartBody(await AccountOps.readJson(request));
-  return AccountOps.json(
-    await SessionOps.startSession(access, body, Date.now()),
-    201,
-  );
+  const started = await SessionOps.startSession(access, body, Date.now());
+  // Recorded and still being prepared from its queue: 202. The same start asked again: 200.
+  return AccountOps.json(started, started.again ? 200 : 202);
 }
 
 /** DELETE /session: stop the agent, by its session. */
@@ -67,7 +66,9 @@ async function putRole(
   request: Request,
 ): Promise<Response> {
   const body = SessionOps.parseRoleBody(await AccountOps.readJson(request));
-  return AccountOps.json(await SessionOps.setRole(access, body, Date.now()));
+  const set = await SessionOps.setRole(access, body, Date.now());
+  // Its guide still to be read from the queue: 202.
+  return AccountOps.json(set, set.pending.length > 0 ? 202 : 200);
 }
 
 /** POST /session/wake. */
@@ -152,6 +153,52 @@ async function postMoved(
   return new Response(null, { status: 204 });
 }
 
+/** POST /session/disk: a runner/disk message, as the githost-session-moved consumer passes it on. */
+async function postDisk(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!Inbound.isRunnerDiskMessage(body))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "A runner/disk message",
+    });
+  await SessionOps.runnerDisk(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
+/** POST /remove: remove a folder from the agent's home, answered as {job}; how it went comes later. */
+async function postRemove(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const { path } = SessionOps.parseRemoveBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await SessionOps.removeFolder(access, path, Date.now()),
+    202,
+  );
+}
+
+/** POST /session/removed: a runner/removed message, as the githost-session-moved consumer passes it on. */
+async function postRemoved(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  if (!Inbound.isRunnerRemovedMessage(body))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "A runner/removed message",
+    });
+  await SessionOps.runnerRemoved(access, body, Date.now());
+  return new Response(null, { status: 204 });
+}
+
 /** POST /session/mod: a mod's start, answered as {key, session, why}. */
 async function postMod(
   access: Account.ContextAccess,
@@ -209,6 +256,9 @@ export {
   getToken,
   postHeard,
   postMod,
+  postDisk,
+  postRemove,
+  postRemoved,
   postMoved,
   postSession,
   postUndo,

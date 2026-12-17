@@ -252,6 +252,7 @@ class ProjectDomain extends DurableObject<Env> {
     };
     const itemId = Number(params["itemId"]);
     const fieldId = Number(params["fieldId"]);
+    const viewNumber = Number(params["viewNumber"]);
     switch (key) {
       case "GET /":
         return json(await ProjectsOps.view(ctx));
@@ -338,6 +339,52 @@ class ProjectDomain extends DurableObject<Env> {
         );
       case "DELETE /folder":
         return json(await ProjectsOps.setFolder(ctx, null));
+      case "GET /views":
+        return json(await ProjectsOps.views(ctx));
+      case "POST /views":
+        return json(
+          await ProjectsOps.createView(
+            ctx,
+            ProjectsParse.parseViewCreate(await readObject(request)),
+          ),
+          201,
+        );
+      case "GET /views/:viewNumber(\\d+)":
+        return json(await ProjectsOps.viewOne(ctx, viewNumber));
+      case "PATCH /views/:viewNumber(\\d+)":
+        return json(
+          await ProjectsOps.patchView(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseViewPatch(await readObject(request)),
+          ),
+        );
+      case "DELETE /views/:viewNumber(\\d+)":
+        return json(await ProjectsOps.deleteView(ctx, viewNumber));
+      case "GET /views/:viewNumber(\\d+)/grid":
+        return json(
+          await ProjectsOps.grid(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseGridQuery(url),
+          ),
+        );
+      case "GET /views/:viewNumber(\\d+)/roadmap":
+        return json(
+          await ProjectsOps.roadmap(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseRoadmapQuery(url),
+          ),
+        );
+      case "GET /views/:viewNumber(\\d+)/items":
+        return json(
+          await ProjectsOps.viewItems(
+            ctx,
+            viewNumber,
+            ProjectsParse.parseViewItemsQuery(url),
+          ),
+        );
       case "PUT /items/facts":
         return json(
           await ProjectsOps.contentChanged(

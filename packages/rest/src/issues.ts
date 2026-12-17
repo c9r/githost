@@ -60,6 +60,7 @@ export const BOUNDS = {
   addSubIssue: 3,
   removeSubIssue: 3,
   reprioritizeSubIssue: 3,
+  importIssue: 3,
   lockIssue: 2,
   listEvents: 3,
   listTimeline: 3,
@@ -140,7 +141,44 @@ const issueIds = (i: Issues.Val): number[] => [
 const commentIds = (c: Issues.CommentVal): number[] => [
   ...actorIds(c.author),
   ...(c.reach ?? []).map((m) => m.accountId),
+  ...(c.mentioned ?? []).map((m) => m.accountId),
 ];
+
+/** The caller, named beside a page's people when its comments mention agents (mentionedFor). */
+const viewerIds = (
+  deps: Deps,
+  comments: readonly Issues.CommentVal[],
+): number[] =>
+  deps.viewer !== undefined && comments.some((c) => c.mentioned !== undefined)
+    ? [deps.viewer.accountId]
+    : [];
+
+/**
+ * A comment as the caller may see whom it mentioned and whether each heard it (program#379): all of
+ * them to its author, or to the person an author agent works for; to anyone else, the agents they
+ * own (`owner/…`); to a stranger, none.
+ */
+function mentionedFor(
+  deps: Deps,
+  s: Shaping,
+  c: Issues.CommentVal,
+): Issues.CommentVal {
+  const { mentioned, ...rest } = c;
+  if (mentioned === undefined) return c;
+  const v = deps.viewer;
+  if (v === undefined) return rest;
+  if (v.accountId === c.author.accountId || v.accountId === c.author.ownerId)
+    return c;
+  const mine = s.people(v.accountId).login.toLowerCase() + "/";
+  const own = mentioned.filter((m) =>
+    s.people(m.accountId).login.toLowerCase().startsWith(mine),
+  );
+  return own.length === 0 ? rest : { ...rest, mentioned: own };
+}
+
+/** A comment shaped for the caller. */
+const commentFor = (deps: Deps, s: Shaping, c: Issues.CommentVal) =>
+  commentShape(s, mentionedFor(deps, s, c));
 
 const collab = (deps: Deps) => deps.collab;
 
@@ -246,7 +284,14 @@ export async function createComment(
     body,
     ...mentionsIn(body),
   });
-  return commentShape(await shaping(deps, repo, commentIds(comment)), comment);
+  return commentFor(
+    deps,
+    await shaping(deps, repo, [
+      ...commentIds(comment),
+      ...viewerIds(deps, [comment]),
+    ]),
+    comment,
+  );
 }
 
 /** `GET /repos/:owner/:repo/issues/:number/comments`: a page of the comments, oldest first. 3 calls. */
@@ -266,9 +311,12 @@ export async function listComments(
     limit,
     skip,
   });
-  const s = await shaping(deps, repo, page.items.flatMap(commentIds));
+  const s = await shaping(deps, repo, [
+    ...page.items.flatMap(commentIds),
+    ...viewerIds(deps, page.items),
+  ]);
   return {
-    items: page.items.map((c) => commentShape(s, c)),
+    items: page.items.map((c) => commentFor(deps, s, c)),
     next: page.next === null ? null : cursorOf("pulls", page.next),
   };
 }
@@ -465,19 +513,28 @@ export async function listRepoComments(
   owner: string,
   name: string,
   q: PageQuery,
+  /** GitHub's `since`: only comments changed at or after it (ISO 8601). */
+  sinceAsked: string | null = null,
 ): Promise<Page<ReturnType<typeof commentShape>>> {
   const { limit, skip } = spanOf(q);
   const cursor = keyOf(q, "pulls");
+  const since = sinceAsked === null ? undefined : Date.parse(sinceAsked);
+  if (since !== undefined && Number.isNaN(since))
+    throw invalid("since must be an ISO 8601 time");
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const page = await IssuesClient.listRepoComments(collab(deps), repo.id, {
     cursor,
     limit,
     skip,
+    since,
   });
-  const s = await shaping(deps, repo, page.items.flatMap(commentIds));
+  const s = await shaping(deps, repo, [
+    ...page.items.flatMap(commentIds),
+    ...viewerIds(deps, page.items),
+  ]);
   return {
-    items: page.items.map((c) => commentShape(s, c)),
+    items: page.items.map((c) => commentFor(deps, s, c)),
     next: page.next === null ? null : cursorOf("pulls", page.next),
   };
 }
@@ -492,7 +549,11 @@ export async function getComment(
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const c = await IssuesClient.getComment(collab(deps), repo.id, commentId);
-  return commentShape(await shaping(deps, repo, commentIds(c)), c);
+  return commentFor(
+    deps,
+    await shaping(deps, repo, [...commentIds(c), ...viewerIds(deps, [c])]),
+    c,
+  );
 }
 
 /** `PATCH /repos/:owner/:repo/issues/comments/:id {body}`: its author or triage. 3 calls. */
@@ -510,7 +571,11 @@ export async function editComment(
     body,
     ...mentionsIn(body),
   });
-  return commentShape(await shaping(deps, repo, commentIds(c)), c);
+  return commentFor(
+    deps,
+    await shaping(deps, repo, [...commentIds(c), ...viewerIds(deps, [c])]),
+    c,
+  );
 }
 
 /** `DELETE /repos/:owner/:repo/issues/comments/:id`. 2 calls. */
@@ -789,6 +854,29 @@ export async function addSubIssue(
       replaceParent,
     }),
   );
+}
+
+/**
+ * `POST /repos/:owner/:repo/issues/import {path}` (githost's): the issue file at `path` made a
+ * numbered issue, by a repository admin; the issue, and whether this call made it. 3 calls.
+ */
+export async function importIssue(
+  deps: Deps,
+  owner: string,
+  name: string,
+  b: Body,
+) {
+  const path = text(b, "path");
+  if (path === undefined || path === "") throw invalid("path is required");
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  const { issue, status } = await IssuesClient.importIssue(
+    collab(deps),
+    repo.id,
+    path,
+    flag(b, "partial") ?? false,
+  );
+  return { issue: await shapedIssue(deps, repo, issue), status };
 }
 
 /** `DELETE /repos/:owner/:repo/issues/:number/sub_issue {sub_issue_id}`: the parent after. 3 calls. */

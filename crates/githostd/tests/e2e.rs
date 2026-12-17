@@ -1380,3 +1380,125 @@ fn a_wake_after_a_copy_that_wrote_nothing_resumes_the_conversation_it_copied() {
         "each wake goes on from the conversation with a file, never the empty copy"
     );
 }
+
+#[test]
+fn a_remove_job_frees_a_folder_inside_the_agents_and_nothing_outside() {
+    let fake = Fake::start();
+    fake.agent("ivy", "x");
+    let r = start_runner(&fake, json!({}), json!({}));
+    let folder = r.home.join("agents/ivy");
+    std::fs::create_dir_all(folder.join("old/.git/objects")).unwrap();
+    std::fs::write(folder.join("old/.git/objects/pack"), vec![7u8; 64 << 10]).unwrap();
+    std::fs::write(folder.join("keep.txt"), "kept\n").unwrap();
+    // Outside the agent's folder: a link to it is removed, never what it points at.
+    let outside = r.home.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("precious"), "not the agent's\n").unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("link")).unwrap();
+
+    let push = |id: &str, path: &str| {
+        fake.push_job(json!({ "id": id, "kind": "remove", "agent": { "login": "ivy" }, "session": "", "path": path, "by": "owner" }));
+        ack_of(&fake, id, 60)
+    };
+    let a = push("rm1", "old");
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(a["reclaimed"]["bytes"].as_u64().unwrap() >= 64 << 10, "{a}");
+    assert!(!folder.join("old").exists());
+    assert!(folder.join("keep.txt").exists(), "the agent's folder stays");
+
+    // Through a link to outside: refused, its target untouched.
+    let a = push("rm1b", "link/precious");
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(outside.join("precious").exists());
+
+    let a = push("rm2", "link");
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(std::fs::symlink_metadata(folder.join("link")).is_err());
+    assert!(
+        outside.join("precious").exists(),
+        "a link's target outside is untouched"
+    );
+
+    // Past the folder, or the folder itself: refused, nothing removed.
+    for (id, path) in [("rm3", "../outside"), ("rm4", "."), ("rm5", "keep.txt/..")] {
+        let a = push(id, path);
+        assert_eq!(a["ok"], false, "{path}: {a}");
+    }
+    assert!(outside.join("precious").exists() && folder.join("keep.txt").exists());
+
+    // Not there: done, nothing freed.
+    let a = push("rm6", "gone");
+    assert_eq!(a["ok"], true, "{a}");
+    assert_eq!(a["reclaimed"]["bytes"], 0);
+
+    // Another agent's folder beside this one, through a link: refused, untouched.
+    let sibling = r.home.join("agents/joe");
+    std::fs::create_dir_all(sibling.join("work")).unwrap();
+    std::fs::write(sibling.join("work/mine.txt"), "joe's\n").unwrap();
+    std::os::unix::fs::symlink("../joe", folder.join("joe")).unwrap();
+    for (id, path) in [("rm7", "joe/work"), ("rm8", "joe/work/mine.txt")] {
+        let a = push(id, path);
+        assert_eq!(a["ok"], false, "{path}: {a}");
+    }
+    assert!(sibling.join("work/mine.txt").exists());
+    // A link inside the folder is no way through either: nothing is removed through a link.
+    std::fs::create_dir_all(folder.join("real/sub")).unwrap();
+    std::os::unix::fs::symlink("real", folder.join("alias")).unwrap();
+    let a = push("rm9", "alias/sub");
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(folder.join("real/sub").is_dir());
+    let a = push("rm10", "real/sub");
+    assert_eq!(a["ok"], true, "{a}");
+    assert!(!folder.join("real/sub").exists() && folder.join("real").is_dir());
+}
+
+#[test]
+fn a_stop_answers_when_nothing_can_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = Fake::start();
+    fake.agent("kim", "x");
+    let url = fake.repo("work");
+    let r = start_runner(&fake, json!({}), json!({}));
+    let folder = r.home.join("agents/kim");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(".fake-claude.json"),
+        json!({ "waitFor": ["work"], "write": { "work/new.txt": "not committed\n" }, "stayAlive": true, "idleMs": 500 })
+            .to_string(),
+    )
+    .unwrap();
+    fake.push_job(json!({ "id": "k1", "kind": "start", "agent": { "login": "kim" }, "session": "s-kim-1", "repos": [{ "url": url }] }));
+    assert_eq!(ack_of(&fake, "k1", 60)["ok"], true);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !folder.join("work/new.txt").exists() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // As on a full disk: nothing new can be written in githostd's home or the agent's folder.
+    let mode = |p: &Path, m: u32| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    };
+    struct Back(Vec<PathBuf>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            for p in &self.0 {
+                let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+    }
+    let locked = vec![
+        r.home.clone(),
+        folder.clone(),
+        folder.join("work"),
+        folder.join("work/.git"),
+    ];
+    for p in &locked {
+        mode(p, 0o555);
+    }
+    let _back = Back(locked);
+    fake.push_job(json!({ "id": "k2", "kind": "stop", "agent": { "login": "kim" }, "session": "s-kim-1", "by": "owner" }));
+    let a = ack_of(&fake, "k2", 120);
+    assert_eq!(
+        a["ok"], true,
+        "the stop is answered, and the session ends: {a}"
+    );
+}
