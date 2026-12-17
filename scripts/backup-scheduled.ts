@@ -151,6 +151,9 @@ log(
 );
 // Which, and why, are the report's: an error names its repository.
 log(`disk: ${gib(start.free - disk(dir).free)} exported`);
+// The watch is the export's: the scratch folder goes once the copy is uploaded, and statfs on it then
+// would throw from the timer.
+clearInterval(watch);
 // upload verifies every repository's files against its export's checksums first and sends nothing
 // if any differ: a copy that isn't what githost served is worse than none. A backup in which some
 // repositories failed to export is still sent, as what there is, but its index entry counts them,
