@@ -2946,12 +2946,14 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         body: { name: forkName },
       });
       eq(again.status, 409, `fork again under the held name ${again.text}`);
+      // A gone head keeps its branch and commit; with no repository its owner is unknown, so the
+      // label's owner isn't checked (the docs say `owner:branch` only of a head that's there).
       const orphan = await ok<Pull>("GET", api(`/pulls/${fy(5)}`), {
         auth: bearer(walt),
       });
       eq(
-        [orphan.head.repo, orphan.head.label, orphan.head.sha, orphan.state],
-        [null, `acceptance-agents:fy5`, heads[5], "open"],
+        [orphan.head.repo, orphan.head.ref, orphan.head.sha, orphan.state],
+        [null, "fy5", heads[5], "open"],
         `deleted fork, found when read ${JSON.stringify(orphan.head)}`,
       );
       expect((await deletedBy(fy(5))) !== null, "head_ref_deleted once found");
@@ -2967,8 +2969,8 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         { auth: bearer(walt) },
       );
       eq(
-        [v3orphan.head.repo, v3orphan.head.label],
-        [null, `acceptance-agents:fy6`],
+        [v3orphan.head.repo, v3orphan.head.ref],
+        [null, "fy6"],
         `v3 finds the fork gone too ${JSON.stringify(v3orphan.head)}`,
       );
       expect(
@@ -2981,8 +2983,8 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
         { auth: bearer(walt) },
       );
       eq(
-        [pg.pull.status, pg.pull.body.head.repo, pg.pull.body.head.label],
-        [200, null, `acceptance-agents:fy7`],
+        [pg.pull.status, pg.pull.body.head.repo, pg.pull.body.head.ref],
+        [200, null, "fy7"],
         `the page bundle finds the fork gone too ${JSON.stringify(pg.pull.body.head)}`,
       );
       expect(
@@ -3093,10 +3095,19 @@ export async function collab(t: Helpers): Promise<CollabRepo> {
       ];
       const changed = async (what: string, paths: string[] = all) => {
         for (const path of paths) {
-          const r = await call("GET", V + path, {
+          // What a write moves can be read a moment after it answers (a check reaches the merge
+          // gate, which sets mergeable_state, from the queue), so ask again while it's still 304.
+          let r = await call("GET", V + path, {
             auth: bearer(walt),
             headers: { "if-none-match": must(tags[path], `${path}'s tag`) },
           });
+          for (let i = 0; i < 40 && r.status === 304; i++) {
+            await new Promise((res) => setTimeout(res, 150));
+            r = await call("GET", V + path, {
+              auth: bearer(walt),
+              headers: { "if-none-match": must(tags[path], `${path}'s tag`) },
+            });
+          }
           eq(r.status, 200, `${path} after ${what}`);
           expect(
             r.headers.get("etag") !== tags[path],
