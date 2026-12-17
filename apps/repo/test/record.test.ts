@@ -200,7 +200,7 @@ function push(
   oid: string,
   at: number,
   name = "refs/heads/main",
-  forced: boolean | undefined = undefined,
+  forced?: boolean,
 ): void {
   access.context.storage.transactionSync(() =>
     RefsOps.apply(
