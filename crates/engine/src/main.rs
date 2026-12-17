@@ -45,6 +45,7 @@ mod cut;
 mod filter;
 mod highlight;
 mod merge;
+mod merge3;
 mod protect;
 mod review;
 mod search;
