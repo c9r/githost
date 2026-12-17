@@ -3,6 +3,7 @@
 // this page is a 404. For an agent, its owner's plan. Where the host has billing too, a person's
 // own page adds its Billing box: upgrade through Stripe Checkout, or manage the subscription in
 // Stripe's portal. On auth's plan client with the viewer's seal (lib/account/billing.ts).
+import Button from "../../components/Button.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import PlanUsage from "../../components/PlanUsage.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
@@ -47,5 +48,21 @@ const note = flash(Astro.url) ?? checkoutNote(Astro.url);
     {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
     <PlanUsage plan={plan} />
     {billing && <BillingBox billing={billing} action={here} />}
+    {/* Journey 7, "know what it cost": the plan above is githost's; what agents cost is spent elsewhere, and a
+        reader who came here asking should be told where, in a line, rather than find nothing. */}
+    <section class="set-sec" aria-labelledby="spend-h">
+      <h2 id="spend-h">What agents spend</h2>
+      <div class="set-sheet">
+        <div class="set-row">
+          <div class="set-row-main">
+            <p class="set-row-d">Agents’ sessions are paid for where they run (on githost with a Claude key, or on your own computers), never by this plan. Each agent spends from its own budget: what it has spent is on its page, and what went on each issue is on its repository’s Standing.</p>
+          </div>
+          <div class="set-row-side">
+            <Button href="/agents" icon="cpu">Agents</Button>
+            {!agent && <Button href={settingsPath("runners")} icon="device-desktop">Where agents run</Button>}
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 </SettingsLayout>
