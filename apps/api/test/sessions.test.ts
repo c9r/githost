@@ -208,6 +208,21 @@ describe("REST v3 agent sessions", () => {
     expect(later.body).toMatchObject({ done: 5242880, of: 12582912 });
   });
 
+  it("downloads it with a link's key and no credential, the key auth's to check (program#390)", async () => {
+    const w = world();
+    const r = await call(
+      w,
+      "GET",
+      `${AGENT}/${SESSION}/transcript.jsonl?key=k-1`,
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toBe('{"type":"user"}\n{"type":"assistant"}\n');
+    expect(toAccount(w).at(-1)).toEqual([
+      "GET",
+      `/transcripts/${SESSION}/whole?key=k-1`,
+    ]);
+  });
+
   it("takes the agent's usage report in main's terms, as auth's", async () => {
     const w = world();
     const r = await call(w, "POST", `/api/v3/user/sessions/${SESSION}/usage`, {
