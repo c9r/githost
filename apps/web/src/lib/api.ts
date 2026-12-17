@@ -799,7 +799,7 @@ export interface CiRun {
    * merge group it ran for went.
    */
   canceled:
-    | { kind: "person"; by: CiUser | null }
+    | { kind: "asked"; by: CiUser | null }
     | { kind: "replaced"; run: number }
     | { kind: "group" }
     | null;
