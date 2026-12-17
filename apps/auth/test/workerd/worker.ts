@@ -230,6 +230,17 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         );
       return new Response(null, { status: 204 });
     }
+    // A repository's devcontainer.json, as a start reads it: what a test stored (`devcontainer`), else
+    // none. `devcontainerFor` keeps whom it was read for.
+    if (request.method === "GET" && url.pathname === "/record/devcontainer") {
+      await this.ctx.storage.put("devcontainerFor", {
+        owner: url.searchParams.get("owner"),
+        armed: url.searchParams.get("armed"),
+      });
+      return Response.json(
+        (await this.ctx.storage.get<unknown>("devcontainer")) ?? null,
+      );
+    }
     if (request.method === "GET" && url.pathname === "/record/guide") {
       if ((await this.ctx.storage.get<boolean>("down")) === true) {
         await this.ctx.storage.delete("down");

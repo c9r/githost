@@ -7,6 +7,7 @@
 // The ports are fakes, so each send and each Tenant read is visible. The world is built through the
 // routes, except the fixtures' running session and queued wake, which only a runner's answers and a
 // generated id could make: those two rows are written directly.
+import { devcontainerStart } from "@githost/lib/devcontainer";
 import * as Inbound from "@githost/lib/inbound";
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
@@ -1812,6 +1813,79 @@ describe("a container runner", () => {
     await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
     await later(0);
     expect(f.boots[0]).not.toHaveProperty("size");
+  });
+
+  it("raises its size to what a devcontainer needs at least, and never lowers it", async () => {
+    await fresh(CN);
+    const needs = (
+      sessionId: string,
+      container: {
+        sizeAtLeast: "standard-2" | "standard-3";
+        size?: "standard-4";
+      },
+    ): RunnerQueue.EnqueueBody => {
+      const job = firstJob(sessionId);
+      return job.container === undefined
+        ? job
+        : { ...job, container: { ...job.container, ...container } };
+    };
+    await ok(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      needs("c-1", { sizeAtLeast: "standard-2" }),
+    );
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      runner: { size: "standard-2" },
+    });
+    await call(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      needs("c-2", { sizeAtLeast: "standard-3" }),
+    );
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      runner: { size: "standard-3" },
+    });
+    await call(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      needs("c-3", { sizeAtLeast: "standard-2", size: "standard-4" }),
+    );
+    await call(
+      CN,
+      "POST",
+      "/jobs",
+      session("session"),
+      needs("c-4", { sizeAtLeast: "standard-2" }),
+    );
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      runner: { size: "standard-4" },
+    });
+  });
+
+  it("carries a start's devcontainer to the runner as it was made, and refuses one that isn't", async () => {
+    await fresh(CN);
+    const { devcontainer } = await devcontainerStart(
+      ".devcontainer.json",
+      "d".repeat(40),
+      '{"containerEnv": {"A": "1"}, "postStartCommand": ["serve"]}',
+    );
+    const job = firstJob("c-1");
+    const bad = await call(CN, "POST", "/jobs", session("session"), {
+      ...job,
+      spec: { ...job.spec, devcontainer: { ...devcontainer, waitFor: "x" } },
+    });
+    expect(bad.status).toBe(400);
+    await ok(CN, "POST", "/jobs", session("session"), {
+      ...job,
+      spec: { ...job.spec, devcontainer },
+    });
+    expect(await takeAs()).toMatchObject({ devcontainer });
   });
 
   it("takes an agent with a budget whatever its last container said of its plugin", async () => {
