@@ -2765,6 +2765,99 @@ async function tellWaiting(
   );
 }
 
+/** POST /remove's body: `{path}`, a folder in the agent's home (the runner queue checks its shape). */
+function parseRemoveBody(body: unknown): { readonly path: string } {
+  const path: unknown = Reflect.get(Object(body), "path");
+  if (typeof path !== "string" || path === "" || path.length > 1024)
+    throw invalid("path: a folder inside the agent's own, relative to it");
+  return { path };
+}
+
+/**
+ * POST /remove: remove a folder from the agent's home, as a job on the runner of its newest session
+ * (1), its container booted for it if none is up. Whoever may stop it may (StopOps.standingOf: its
+ * owner, its chain, an organization's owner, an administrator); never the agent itself, whose
+ * permissions are someone's decision. Its answer comes later, as a delivery (runnerRemoved).
+ */
+async function removeFolder(
+  access: Account.ContextAccess,
+  path: string,
+  now: number,
+): Promise<{ readonly job: string }> {
+  const by = await StopOps.standingOf(access, "stop", now);
+  const { context } = access;
+  const agent = refreshAgent(context);
+  if (agent.retiredAt !== null)
+    throw new HttpError({
+      status: 422,
+      type: "retired",
+      message: "This agent is retired: its folder is gone, or going",
+    });
+  const last = SessionSql.selectNewest(context.sql, agent.accountId);
+  if (last === undefined)
+    throw new HttpError({
+      status: 422,
+      type: "no-session",
+      message: "This agent has never run, so it has no folder",
+    });
+  const queue = await runnerQueueAccess(access, "session");
+  const queued = await RunnerQueueClient.enqueue(
+    queue,
+    { runnerId: last.runner },
+    {
+      spec: {
+        kind: "remove",
+        agent: jobAgentOf(context, agent),
+        session: last.id,
+        path,
+        by: by.login,
+        by_id: by.id,
+      },
+      agentId: agent.accountId,
+      ownerId: agent.ownerId,
+    },
+  );
+  return { job: queued.jobId };
+}
+
+/**
+ * POST /session/removed: a remove job's answer (repo's answer-actor.ts). Whoever asked hears how it
+ * went (1), and the agent (1), whose folder it was.
+ */
+async function runnerRemoved(
+  access: Account.ContextAccess,
+  body: Inbound.RunnerRemovedMessage,
+  now: number,
+): Promise<void> {
+  const { context } = access;
+  requireActingFor(access, context.entity.accountId);
+  if (body.agentId !== context.entity.accountId)
+    throw invalid("agentId: this agent's");
+  const agent = context.entity;
+  if (agent.type !== "Bot") return;
+  const what = body.ok
+    ? "Removed " +
+      body.path +
+      " from " +
+      agent.login +
+      "'s folder, freeing " +
+      gb(body.bytes ?? 0) +
+      (body.saved === false
+        ? ", but it's not yet out of its saved home" +
+          (body.why === null ? "" : " (" + body.why + ")") +
+          ": the next save drops it"
+        : "")
+    : "Couldn't remove " +
+      body.path +
+      " from " +
+      agent.login +
+      "'s folder: " +
+      (body.why ?? "its runner didn't say why");
+  if (body.by !== null && body.by !== agent.accountId)
+    await tellAbout(access, agent, body.by, what, "removed", now);
+  await tellAbout(access, agent, agent.accountId, what, "removed", now);
+}
+
 /** Bytes as people read a disk: GB, one decimal place. */
 const gb = (bytes: number): string => (bytes / 1e9).toFixed(1) + " GB";
 
@@ -3560,7 +3653,10 @@ export {
   putListed,
   relist,
   sessionHeard,
+  parseRemoveBody,
+  removeFolder,
   runnerDisk,
+  runnerRemoved,
   sessionMoved,
   reachOf,
   endedOf,

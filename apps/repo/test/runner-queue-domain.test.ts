@@ -32,6 +32,7 @@ const A = ACCOUNTS;
 interface Fakes {
   readonly sent: Inbound.SessionMovedMessage[];
   readonly disks: Inbound.RunnerDiskMessage[];
+  readonly removed: Inbound.RunnerRemovedMessage[];
   readonly reads: string[];
   readonly boots: Ctx.Boot[];
   readonly forgets: Ctx.Boot[];
@@ -56,6 +57,7 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
   const f: Fakes = {
     sent: [],
     disks: [],
+    removed: [],
     reads: [],
     boots: [],
     forgets: [],
@@ -124,6 +126,10 @@ function fakes(): Fakes & { readonly ports: Ctx.Ports } {
       async sendDisk(message) {
         if (f.failSends) throw new Error("queue unavailable");
         f.disks.push(message);
+      },
+      async sendRemoved(message) {
+        if (f.failSends) throw new Error("queue unavailable");
+        f.removed.push(message);
       },
       async orgOwners(orgId, ids) {
         f.reads.push("owners " + String(orgId));
@@ -1305,6 +1311,32 @@ describe("a stop nobody answers", () => {
   });
 });
 
+describe("a remove", () => {
+  it("is refused on a person's own computer: it's for a container's home", async () => {
+    await fresh(RN1);
+    await register(RN1, 1);
+    await ok(
+      RN1,
+      "POST",
+      "/jobs",
+      session("session"),
+      start("a-1", 901, "ann"),
+    );
+    const base = start("a-1", 901, "ann");
+    const res = await call(RN1, "POST", "/jobs", session("session"), {
+      ...base,
+      spec: {
+        kind: "remove",
+        agent: base.spec.agent,
+        session: "a-1",
+        path: "program/.git",
+      },
+    });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ type: "not-a-container" });
+  });
+});
+
 describe("a start no runner takes", () => {
   /** Run the queue's alarm as if `ms` had passed since everything was queued, `quiet` since the last report. */
   async function later(ms: number, quiet = ms): Promise<void> {
@@ -2302,6 +2334,59 @@ describe("a container runner", () => {
       session: "c-1",
       state: "ended",
       why: "stopped",
+    });
+  });
+
+  it("removes a folder from the agent's home, and tells its answer to whoever asked", async () => {
+    const f = await fresh(CN);
+    await ok(CN, "POST", "/jobs", session("session"), firstJob("c-1"));
+    await answered();
+    const job = firstJob("c-1");
+    const remove = (path: string): Promise<Response> =>
+      call(CN, "POST", "/jobs", session("session"), {
+        ...job,
+        spec: {
+          kind: "remove",
+          agent: job.spec.agent,
+          session: "c-1",
+          path,
+          by: "ann",
+          by_id: 101,
+        },
+      });
+    for (const path of ["", "/etc", ".", "./", "../x", "a/../../b", "a\0b"])
+      expect((await remove(path)).status, path).toBe(400);
+    expect((await remove("program/./.git/")).status).toBe(201);
+    await later(0);
+    const taken = await takeAs();
+    expect(taken).toMatchObject({
+      kind: "remove",
+      session: "c-1",
+      path: "program/.git",
+    });
+    await ok(CN, "POST", "/jobs/" + idOf(taken) + "/ack", seal, {
+      ok: true,
+      reclaimed: { bytes: 5_000_000_000, path: "/home/ann/program/.git" },
+      saved: false,
+      why: "disk full",
+    });
+    await later(0);
+    expect(f.removed).toEqual([
+      expect.objectContaining({
+        kind: "runner/removed",
+        agentId: 901,
+        job: idOf(taken),
+        by: 101,
+        path: "program/.git",
+        ok: true,
+        bytes: 5_000_000_000,
+        saved: false,
+        why: "disk full",
+      }),
+    ]);
+    // The session is as it was: a remove moves none.
+    expect(await ok(CN, "GET", "/", seal)).toMatchObject({
+      sessions: [{ id: "c-1", state: "running" }],
     });
   });
 

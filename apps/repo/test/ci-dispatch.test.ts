@@ -742,8 +742,10 @@ describe("ci/dispatch", () => {
     expect(packsOf(await fetched(jobSeal, [B, other]))).toEqual([OWN_PACK]);
     expect(packsOf(await fetched(jobSeal, [other]))).toEqual([OWN_PACK]);
 
-    // Anyone else reads this repository's own packs, the owner too.
-    expect(packsOf(await fetched(await personSeal(), [B]))).toEqual([OWN_PACK]);
+    // Anyone else who reads this repository fetches the pull's head as refs/pull/<n>/head: lent to the
+    // fetch, as to any read of the pull (git-fetch.ts); its other refs read its own packs.
+    expect(await fetched(await personSeal(), [B])).toMatchObject(borrowed);
+    expect(packsOf(await fetched(await personSeal(), [A]))).toEqual([OWN_PACK]);
 
     // Once its author can't read the fork, git says so.
     lent = false;

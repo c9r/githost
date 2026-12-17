@@ -2765,6 +2765,61 @@ describe("a wake its runner refused", () => {
   });
 });
 
+describe("removing a folder from an agent's home", () => {
+  it("is a job on its runner for whoever may stop it, never the agent, and its answer is told", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    // The agent itself may not: its permissions are someone's decision.
+    const own = await call(AGENT, await seal("agent"), "POST", "/remove", {
+      path: "program/.git",
+    });
+    expect(own.status).toBe(404);
+    const asked = await call(AGENT, await seal("person"), "POST", "/remove", {
+      path: "program/.git",
+    });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    expect((await jobs()).at(-1)).toMatchObject({
+      spec: {
+        kind: "remove",
+        session: id,
+        path: "program/.git",
+        by_id: ACCOUNTS.person,
+      },
+    });
+    // Its answer, from the runner's queue: whoever asked hears it, and the agent.
+    const answer = await call(
+      AGENT,
+      await serviceSeal("auth", "runner-queue/moved", { for: AGENT }),
+      "POST",
+      "/session/removed",
+      {
+        kind: "runner/removed",
+        agentId: AGENT,
+        runner: "r1",
+        job: "j1",
+        by: ACCOUNTS.person,
+        path: "program/.git",
+        ok: true,
+        bytes: 5_000_000_000,
+        saved: false,
+        why: "disk full",
+        at: Date.now(),
+      },
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBe(204);
+    const words =
+      "Removed program/.git from mona/scout's folder, freeing 5.0 GB, but it's not yet out of its saved home (disk full): the next save drops it";
+    for (const to of [ACCOUNTS.person, AGENT])
+      expect(
+        (await sentTo(env.InboxDomain, "i" + String(to)))
+          .filter((m) => m.path === "/deliver")
+          .map((m) => JSON.stringify(m.body))
+          .filter((b) => b.includes("Removed program/.git")),
+      ).toEqual([expect.stringContaining(words)]);
+  });
+});
+
 describe("a container's disk filling", () => {
   it("is told to the agent, so it can free space, and to whoever made it", async () => {
     await world();
