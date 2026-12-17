@@ -296,6 +296,29 @@ function endingOf(f: EndingFacts): Ending | null {
   return ending(causeOfText(text) ?? "wake-refused", null, text, null, false);
 }
 
+/**
+ * An ended session's ending, by its `endedWhy`, who ended it, and who started the session that
+ * renewed it: a renewal names that starter, every other end who ended it (never the next session's
+ * starter, who didn't stop this one).
+ */
+function endedOf(
+  endedWhy: string | null,
+  endedBy: string | null,
+  renewedBy: string | null,
+): Ending | null {
+  return endingOf({
+    state: "ended",
+    endedWhy,
+    wakeRefused: null,
+    waitsUntil: null,
+    exhausted: false,
+    by:
+      endedWhy?.startsWith("renewed") === true
+        ? (renewedBy ?? endedBy)
+        : endedBy,
+  });
+}
+
 /** What the runner added after an asked-for end's word: "stopped, not confirmed: <this>". */
 function tail(why: string): string {
   const at = why.search(/[:;]/);
@@ -348,6 +371,8 @@ function momentEnding(m: MomentFacts): Ending | null {
       return ending(m.why, m.by, text, null, false);
     case "start":
       return fromText("start-failed");
+    case "runner-lost":
+      return fromText("machine-lost");
     default:
       return fromText("ended");
   }
@@ -360,6 +385,7 @@ export {
   FOLD_MS,
   MAX_DETAIL,
   causeOfText,
+  endedOf,
   endingOf,
   folds,
   isCause,
