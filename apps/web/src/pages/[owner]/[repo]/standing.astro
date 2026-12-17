@@ -121,8 +121,6 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
       </section>
     )}
 
-    {signedIn && <Spent server:defer repoId={found.repoId} name={name} cards={spendCards} />}
-
     {assuming.length > 0 && (
       <section class="st-sec" aria-labelledby="assuming-h">
         <h2 id="assuming-h">{assumingYours ? "What your agents are assuming" : "What the agents are assuming"}</h2>
@@ -148,6 +146,9 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
         )}
       </section>
     )}
+
+    {/* Money is a second question about the same work: after the board and the guesses (design-head). */}
+    {signedIn && <Spent server:defer repoId={found.repoId} name={name} cards={spendCards} />}
 
     {ready > 0 && (
       <section class="st-sec" aria-labelledby="ready-h">

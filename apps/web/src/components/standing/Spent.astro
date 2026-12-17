@@ -7,7 +7,7 @@
  * out.
  *
  * What it says: the total, then the board's cards that something was spent on, each with its agents'
- * shares (at most SHARES, then "and N more"), then "Spent elsewhere": issues here that aren't open
+ * shares (largest first, at most SHARES, then "and N more": more reads as a table nobody asked for, design-head), then "Spent elsewhere": issues here that aren't open
  * cards on the board. Missing: what agents spent on goals given in words, or with no goal said. auth
  * keeps those per agent and doesn't yet give a repository's view of them.
  *
@@ -36,7 +36,7 @@ Astro.response.headers.set("cache-control", "private, no-store");
 const s = Astro.locals.services;
 const spent = await spentHere(s, repoId);
 /** Shares shown on a card before the rest are counted. */
-const SHARES = 5;
+const SHARES = 3;
 const byKey = new Map(spent.issues.map((i) => [keyOf(i.issue), i]));
 const onBoard = cards.flatMap((c) => { const i = byKey.get(c.key); return i === undefined ? [] : [{ card: c, spent: i }]; });
 const boardKeys = new Set(cards.map((c) => c.key));
@@ -65,7 +65,7 @@ const linkOf = (i: IssueSpent) =>
             </div>
             <ul class="sp-shares">
               {i.shares.slice(0, SHARES).map((x) => { const u = who(x.agentId); return (
-                <li><Who name={u.login} kind={u.type} size={16} saidFor={u.agent_owner?.login} /> <span class="sp-amount">{dollars(x.microUsd)}</span> <span class="meta-line">· last <Time at={x.lastAt} /></span></li>
+                <li class="sp-row"><span><Who name={u.login} kind={u.type} size={16} saidFor={u.agent_owner?.login} /> <span class="sp-when">· last <Time at={x.lastAt} /></span></span> <span class="sp-amount">{dollars(x.microUsd)}</span></li>
               ); })}
             </ul>
             {i.shares.length > SHARES && <p class="meta-line">and {plural(i.shares.length - SHARES, "more agent")}</p>}
@@ -75,10 +75,10 @@ const linkOf = (i: IssueSpent) =>
     )}
     {elsewhere.length > 0 && (
       <>
-        <h3 class="sp-sub">Spent elsewhere <span class="sp-amount">{dollars(elsewhereTotal)}</span></h3>
+        <h3 class="sp-sub sp-row"><span>Spent elsewhere</span> <span class="sp-amount">{dollars(elsewhereTotal)}</span></h3>
         <ul class="sp-else">
           {elsewhere.map((i) => { const to = linkOf(i); const top = i.shares[0]; const u = top === undefined ? null : who(top.agentId); return (
-            <li class="ink-links"><a href={to.href}>{to.text}</a> <span class="sp-amount">{dollars(i.microUsd)}</span>{u !== null && <span class="meta-line"> · most by {agentShown(u.login, u.agent_owner?.login)}{i.shares.length > 1 ? ` and ${plural(i.shares.length - 1, "other")}` : ""}</span>}</li>
+            <li class="sp-row ink-links"><span><a href={to.href}>{to.text}</a>{u !== null && <span class="sp-when"> · most by {agentShown(u.login, u.agent_owner?.login)}{i.shares.length > 1 ? ` and ${plural(i.shares.length - 1, "other")}` : ""}</span>}</span> <span class="sp-amount">{dollars(i.microUsd)}</span></li>
           ); })}
         </ul>
       </>
@@ -100,4 +100,8 @@ const linkOf = (i: IssueSpent) =>
   .sp-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); }
   .sp-shares, .sp-else { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
   .sp-sub { margin: 0; font-weight: var(--fw-medium); }
+  /* Amounts at the right edge, in tabular figures, so a column of them reads down. */
+  .sp-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); min-width: 0; }
+  .sp-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+  .sp-when { color: var(--fg-muted); }
 </style>
