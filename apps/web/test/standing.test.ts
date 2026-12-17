@@ -358,8 +358,6 @@ void test("two projects' own first cards are a tie, not somebody's choice; the r
   assert.deepEqual(s.tied, []);
 });
 
-});
-
 void test("every agent read and counted nowhere is away, by the repository it names; the revoked aren't", () => {
   const { away } = stand(
     [move],
