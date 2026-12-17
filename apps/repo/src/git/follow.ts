@@ -52,6 +52,16 @@ export function flightPrefix(repo: string, hash: string): string {
   return `flights/${repo}/${hash}`;
 }
 
+/**
+ * Part n's R2 key: a flight's parts lie under its own `flights/` prefix; a cover's are lasting pack
+ * objects, under `packs/` as every stored pack is (packstore.ts packKey, concat's readStored).
+ */
+export function partKey(prefix: string, n: number): string {
+  return prefix.startsWith("flights/")
+    ? `${prefix}/${String(n)}`
+    : `packs/${prefix}/${String(n)}`;
+}
+
 /** The two shapes a follow's parts may have, each under `repo`'s own name. */
 const FLIGHT_HASH = /^[0-9a-f]{64}$/;
 const COVER_NAME =
@@ -206,7 +216,7 @@ async function* follow(f: Follow): AsyncGenerator<Uint8Array | Counted, void> {
     throw new FollowError(
       `the pack's parts aren't this repository's (${f.prefix})`,
     );
-  const key = (n: number): string => `${f.prefix}/${n}`;
+  const key = (n: number): string => partKey(f.prefix, n);
   /** The highest part seen stored, in order. */
   let stored = -1;
   let end: End | undefined;

@@ -5,7 +5,12 @@ import type { ReadableStream as CfReadableStream } from "@cloudflare/workers-typ
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { FlightPlan } from "@githost/engine/contract";
 import { FOLLOW_OPENS, PART_LOOKS, PARTS_MAX } from "@githost/engine/flights";
-import { followAnswer, followPack, ownPrefix } from "../src/git/follow.ts";
+import {
+  followAnswer,
+  followPack,
+  ownPrefix,
+  partKey,
+} from "../src/git/follow.ts";
 import { coverFollowed } from "../src/git/git-service.ts";
 import type { UploadPackHead } from "@githost/engine/contract";
 
@@ -428,6 +433,16 @@ describe("followAnswer", () => {
   });
 });
 
+describe("partKey", () => {
+  it("reads a flight's parts under its own prefix, and a cover's under packs/ as every stored pack", () => {
+    const hash = "a".repeat(64);
+    expect(partKey(`flights/r7/${hash}`, 2)).toBe(`flights/r7/${hash}/2`);
+    expect(partKey("r7/cover-1-0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b", 0)).toBe(
+      "packs/r7/cover-1-0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b/0",
+    );
+  });
+});
+
 describe("ownPrefix", () => {
   const hash = "a".repeat(64);
   const cover = "cover-1797465600000-0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -489,7 +504,7 @@ describe("coverFollowed", () => {
   };
   const name = "cover-1797465600000-0f8e2a4c-1b3d-4e5f-8a9b-0c1d2e3f4a5b";
 
-  /** A cover's 34 bytes in parts at `<repo>/<name>/<n>`, as the engine writes a cover flight. */
+  /** A cover's 34 bytes in parts at `packs/<repo>/<name>/<n>`, where the engine stores a cover's. */
   async function cover(
     repo: string,
   ): Promise<{ pack: Uint8Array; trailer: string; parts: number }> {
@@ -500,7 +515,7 @@ describe("coverFollowed", () => {
     const cuts = [0, 8, 24, 34];
     const keys: string[] = [];
     for (let p = 0; p < 3; p++) {
-      const key = `${repo}/${name}/${String(p)}`;
+      const key = `packs/${repo}/${name}/${String(p)}`;
       keys.push(key);
       await env.packs.put(key, pack.slice(cuts[p], cuts[p + 1]));
     }
