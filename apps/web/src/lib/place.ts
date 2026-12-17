@@ -46,7 +46,8 @@ export function placeOf(
   next: string,
   reserved: ReadonlySet<string>,
 ): string | undefined {
-  const path = (next.split(/[?#]/)[0] ?? "").replace(/\/+$/, "") || "/";
+  const trimmed = (next.split(/[?#]/)[0] ?? "").replace(/\/+$/, "");
+  const path = trimmed === "" ? "/" : trimmed;
   const page = PAGES[path];
   if (page !== undefined) return page;
   if (path === "/settings" || path.startsWith("/settings/"))
