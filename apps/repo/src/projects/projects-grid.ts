@@ -703,6 +703,36 @@ const dayAt = (e: Projects.RoadmapEnd, last: boolean): string | undefined =>
         : e.iteration.startDate;
 
 /**
+ * The date fields a roadmap uses when its view names none, as GitHub "will attempt to use existing
+ * date and iteration fields": a date field named for a start (Start, Begin) and one named for a target
+ * (Target, Due, End, Finish, Deadline); a lone date field left over is the target; with no date field
+ * at all, a lone iteration field is both. In field order, so the guess is stable.
+ */
+function datesGuessed(fields: readonly Projects.FieldVal[]): {
+  readonly startField: number | null;
+  readonly targetField: number | null;
+} {
+  const ordered = [...fields].sort((a, b) => a.position - b.position);
+  const dates = ordered.filter((f) => f.dataType === "DATE");
+  const start = dates.find((f) => /\b(start|begin)/i.test(f.name));
+  const named = dates.find(
+    (f) => f !== start && /\b(target|due|end|finish|deadline)/i.test(f.name),
+  );
+  const rest = dates.filter((f) => f !== start && f !== named);
+  const target = named ?? (rest.length === 1 ? rest[0] : undefined);
+  if (start !== undefined || target !== undefined)
+    return {
+      startField: start?.fieldId ?? null,
+      targetField: target?.fieldId ?? null,
+    };
+  const iterations = ordered.filter((f) => f.dataType === "ITERATION");
+  const only = iterations.length === 1 ? iterations[0] : undefined;
+  return only === undefined
+    ? { startField: null, targetField: null }
+    : { startField: only.fieldId, targetField: only.fieldId };
+}
+
+/**
  * A roadmap's one read: the grid's groups, one column, so a group's cell is the whole group (its
  * span is over every item, its rows a page), each row with its bar's ends, its marker dates and its
  * milestone; and the iterations and milestones its markers draw. Pure, like the grid.
@@ -711,8 +741,16 @@ function roadmap(
   input: Omit<GridInput, "query"> & { readonly query: Projects.RoadmapQuery },
 ): Projects.Roadmap {
   const { view, fields, query } = input;
-  const startId = query.startField ?? view.roadmap.startField;
-  const targetId = query.targetField ?? view.roadmap.targetField;
+  // The address's, else the view's; a view that names neither uses the fields it would guess.
+  const unset =
+    view.roadmap.startField === null && view.roadmap.targetField === null;
+  const guess = unset
+    ? datesGuessed(fields)
+    : { startField: null, targetField: null };
+  const startId =
+    query.startField ?? view.roadmap.startField ?? guess.startField;
+  const targetId =
+    query.targetField ?? view.roadmap.targetField ?? guess.targetField;
   const markers = query.markers ?? view.roadmap.markers;
   const win = query.window;
   const { grid: g, cells } = build({
@@ -861,4 +899,4 @@ function viewItems(
 }
 
 export type { GridInput };
-export { grid, headingsOf, keysOf, roadmap, sorted, viewItems };
+export { datesGuessed, grid, headingsOf, keysOf, roadmap, sorted, viewItems };
