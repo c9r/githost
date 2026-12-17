@@ -246,7 +246,10 @@ function wordsShown(
   const readsRepo = (repoId: number): boolean => {
     const held = repos.get(repoId);
     if (held !== undefined) return held;
+    // The credential first: a token or grant without the repository's issues reads no status
+    // naming one, whatever role its holder has there (rev-auth, #118).
     const reads =
+      TenantAuth.refusalWithin(access, p, repoId, "issues", "read") === null &&
       ReachSql.roleRankOn(access.context.sql, repoId, [p.id, ...p.chain], {
         public: true,
         direct: true,
