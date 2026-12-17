@@ -302,13 +302,12 @@ void describe("git on serve:system", () => {
       )) !== "",
     );
   });
-  void it("streams every clone whole and strict while pushes land, in v2 and v0, and one that waits is told so", async () => {
+  void it("streams every clone whole and strict while pushes land, in v2 and v0", async () => {
     // Two clones at once after each push, one loud and one quiet, in each version: each is HEAD as
     // pushed, and strict. A clone waits only for a rest beside a base (git-fetch.ts), which a
     // repository this small never needs: its packs stream as they are, or a whole cover is re-headed
-    // from them in a moment. So a wait isn't required here; when one comes, its line is checked.
-    // What git makes of the waiting lines is held deterministically in git-sideband.test.ts, and
-    // when a clone waits in cover.test.ts.
+    // from them in a moment. What git makes of the waiting lines is held in git-sideband.test.ts,
+    // and when a clone waits in cover.test.ts.
     const work = join(tmp, "work");
     const url = as(reader, repo);
     for (const version of ["2", "0"]) {
@@ -322,7 +321,7 @@ void describe("git on serve:system", () => {
         await git(work, "push", "origin", "HEAD:refs/heads/main");
         const dir = join(tmp, `waited-v${version}-${String(n)}`);
         const quiet = join(tmp, `waited-q-v${version}-${String(n)}`);
-        const [stderr] = await Promise.all([
+        await Promise.all([
           gitStderr(
             tmp,
             "-c",
@@ -347,17 +346,15 @@ void describe("git on serve:system", () => {
           await git(d, "fsck", "--strict");
           strictEqual((await git(d, "rev-parse", "HEAD")).trim(), tip);
         }
-        if (stderr.includes("building one pack for this repository's clones"))
-          ok(stderr.includes("remote: githost:"), stderr);
       }
     }
   });
 
-  void it("streams the cover just built beside a branch pushed since from an older main, strict", async () => {
-    // A branch cut from main two pushes back, pushed since, bottoms on a tip main has moved past:
-    // the cover holds it (the ref log proves main was there), so the next clone streams the cover
-    // and the branch's pack, waiting for no new one, and git takes the whole as strictly as any
-    // pack (cover-ops.ts streamSince).
+  void it("clones a branch pushed since from an older main whole and strict, waiting for nothing", async () => {
+    // A branch cut from main two pushes back, pushed since, bottoms on a tip main has moved past.
+    // Whatever serves the next clone (the packs as they are here; a cover and the packs since on a
+    // larger repository, cover-ops.ts streamSince, held in cover.test.ts), it waits for no new pack,
+    // and git takes the whole as strictly as any pack.
     const work = join(tmp, "work");
     await git(work, "checkout", "-q", "-b", "from-older", "HEAD~2");
     writeFileSync(join(work, "from-older.txt"), "older\n");
