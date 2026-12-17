@@ -1157,9 +1157,9 @@ fn index_in(pack_dir: &Path, reader: &mut dyn std::io::BufRead) -> Res<gix_pack:
 fn fetch_and_index(cfg: &Cfg, repo: &str, key: &str, until: std::time::Instant, room: &Room) -> Res<gix_pack::bundle::write::Outcome> {
     let resp = internal_get(cfg, &format!("{}/internal/packs/{}", cfg.gateway, key), key).call()?;
     // Its length, where the answer says it (a whole get does), claimed before any of it is written.
-    if let Some(len) = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()) {
-        room.claim(key, len)?;
-    }
+    // Unknown (chunked): claimed as nothing, so room is still made before the first byte lands.
+    let len = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0);
+    room.claim(key, len)?;
     let mut body = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
     let objects = body.fill_buf()?.get(8..12).and_then(|n| n.try_into().ok()).map_or(0, |n| u64::from(u32::from_be_bytes(n)));
     let permit = flight::builds().admit(flight::index_weight(objects), until.saturating_duration_since(std::time::Instant::now()))?;
@@ -1944,7 +1944,7 @@ impl<'a> Room<'a> {
         if let Some(limit) = self.limit
             && claimed > limit
         {
-            return Err(format!("githost: {} needs more than {claimed} bytes on this engine's disk, which holds at most {limit} for it; it can be cloned once its cover is ready", self.repo).into());
+            return Err(format!("githost: {} needs more than {claimed} bytes on this engine's disk, which holds at most {limit} for it; it can be cloned only from a ready cover, and none is ready now", self.repo).into());
         }
         self.made.call_once(|| {
             evict::make_room(self.cfg, self.repo);
@@ -6371,7 +6371,7 @@ mod fill_tests {
         let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
         let t = std::time::Instant::now();
         let e = ensure_packs_counted(&cfg, "r", &["r/huge.pack".to_owned()], &mut Filled::default()).err().unwrap().to_string();
-        assert!(e.contains("once its cover is ready"), "{e}");
+        assert!(e.contains("only from a ready cover"), "{e}");
         assert_eq!(gets.load(std::sync::atomic::Ordering::Relaxed), 2, "the index and the first range, nothing more");
         assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
         assert!(!cached(&cfg, "r", "r/huge.pack"));

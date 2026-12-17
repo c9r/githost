@@ -1123,7 +1123,7 @@ describe("a clone's cover", () => {
       await fetchPlan(979, cloneHead(979), false)
     ).json<{ error?: string }>();
     expect(told.error).toMatch(
-      /larger than an engine's disk; clone it again once its cover is ready/,
+      /larger than an engine's disk, so it can be cloned only from a ready cover/,
     );
     // A caller that takes lines waits for the cover, as any clone with none ready does.
     const next = lineReader(await fetchPlan(979, cloneHead(979), true));

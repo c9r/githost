@@ -179,7 +179,7 @@ async function planFetch(
         `refused, no cover ready and ${String(filled)} bytes is past any engine's disk: ${declined}`,
       );
       return {
-        error: `githost: this repository's packs (${String(filled)} bytes) are larger than an engine's disk; clone it again once its cover is ready`,
+        error: `githost: this repository's packs (${String(filled)} bytes) are larger than an engine's disk, so it can be cloned only from a ready cover, and none is ready now`,
       };
     }
     clonePath(
