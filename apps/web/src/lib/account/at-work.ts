@@ -10,7 +10,7 @@
 import * as Tenant from "@githost/repo/tenant";
 import type { GitEvent, Principal } from "../api";
 import { eventIds, eventRows, type MergedEvent } from "../events/read";
-import { issuePath, pullPath, repoPath } from "../format";
+import { issuePath, pullPath } from "../format";
 import { decisionHref, readableRepos } from "../home/read";
 import { cardOf, decisionsAsked } from "../inbox/read";
 import { issueFilePath } from "../record";
@@ -48,8 +48,8 @@ export interface Words {
   readonly moreGuesses: number;
   /** When it said so, where that was before its newest words, which leave it out; else null. */
   readonly assumedAt: number | null;
-  /** Where the work it's on stands, which shows every assumption; null where the issue isn't linked. */
-  readonly standing: string | null;
+  /** The issue it's on, where the rest are read; null where the issue isn't linked. */
+  readonly issueHref: string | null;
 }
 
 /** A guess on a row. */
@@ -219,17 +219,19 @@ export async function agentsAtWork(
     const { agentId, status } = a;
     const from = assumedIn(a);
     const assuming = from?.assuming ?? [];
-    if (status !== null && status.removed === null)
+    if (status !== null && status.removed === null) {
+      const issue = issueLink(status.issue, repos, owner.login, issueNow);
       saidBy.set(who(agentId).login, {
         text: status.text,
         at: status.at,
-        issue: issueLink(status.issue, repos, owner.login, issueNow),
-        // The rest are on the page that shows them all (standing).
+        issue,
+        // The rest are read on the issue it names.
         guesses: assuming.slice(0, 1).map((text) => ({ text })),
         moreGuesses: Math.max(0, assuming.length - 1),
         assumedAt: from === null || from === status ? null : from.at,
-        standing: standingOf(status.issue, repos),
+        issueHref: issue?.href ?? null,
       });
+    }
   }
   const silent = new Set(
     spoken.flatMap((a) => (a.status === null ? [who(a.agentId).login] : [])),
@@ -284,14 +286,6 @@ export async function agentsAtWork(
       (reviews.omitted ?? 0) > 0 ||
       asked.total > asked.decisions.length,
   };
-}
-
-function standingOf(
-  issue: Tenant.Status.Issue | null,
-  repos: ReadonlyMap<number, string>,
-): string | null {
-  const repo = issue === null ? undefined : repos.get(issue.repoId);
-  return repo === undefined ? null : `${repoPath(repo)}/standing`;
 }
 
 /** The issue a status names, by its title, else its number or its file's name; null where the viewer can't read it. */

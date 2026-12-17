@@ -37,6 +37,5 @@ export function flash(url: URL): { kind: "ok" | "bad"; text: string } | null {
 
 /** The Overview's read marker (PUT /api/v3/user/marks/{thing}): where the person has caught up to
  *  in the feed, kept server-side so a phone and a laptop share it, as the Record home's does. */
-// One per person, Home's and every repository's Standing alike: being caught up is the person's, not
-// a page's (design-head, program#392).
+// One per person: being caught up is the person's, not a page's (design-head, program#392).
 export const FEED_MARK = "caught-up";

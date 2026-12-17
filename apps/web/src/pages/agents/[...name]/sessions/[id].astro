@@ -219,7 +219,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .ss-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .ss-inline { display: contents; }
   .ss-goal { margin: 0; max-inline-size: var(--measure); font-size: var(--text-body); line-height: var(--lh-body); color: var(--fg-muted); overflow-wrap: anywhere; }
-  .ss-facts { margin: var(--space-1) 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
+  .ss-facts { margin: var(--space-1) 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
   .ss-facts a { color: var(--fg-default); }
   .ss-sep { color: var(--fg-subtle); }
   .ss-out { color: var(--fg-attention); }
@@ -257,7 +257,6 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .tx-md { grid-column: 2; min-width: 0; }
   .tx-plain { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-talk); line-height: var(--lh-talk); }
   .tx-from .tx-md { padding: var(--space-3) var(--space-4); background: var(--bg-canvas); border: 1px solid var(--border-surface); border-radius: var(--radius-container); box-shadow: var(--shadow-card); }
-  .tx-from .tx-md { justify-self: start; width: fit-content; max-width: 100%; }
   .tx-disc { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); color: var(--fg-muted); background: var(--bg-neutral); flex: none; }
   .tx-disc.tone-done { color: var(--fg-done); background: var(--bg-done-subtle); }
   /* What came of it, and githost's own notices: a line in the gutter. */

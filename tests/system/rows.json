@@ -8,10 +8,6 @@
       "read": 6,
       "written": 0
     },
-    "EngineDomain alarm": {
-      "read": 5,
-      "written": 1
-    },
     "EngineDomain POST /code/:action": {
       "read": 1,
       "written": 0
@@ -24,21 +20,13 @@
       "read": 1,
       "written": 1
     },
-    "InboxDomain alarm": {
-      "read": 14,
-      "written": 2
+    "EngineDomain alarm": {
+      "read": 5,
+      "written": 3
     },
     "InboxDomain GET /threads": {
       "read": 13,
       "written": 0
-    },
-    "InboxDomain message slots/settle": {
-      "read": 19,
-      "written": 6
-    },
-    "InboxDomain message wake/judge": {
-      "read": 10,
-      "written": 2
     },
     "InboxDomain POST /deliveries/take": {
       "read": 25,
@@ -46,15 +34,23 @@
     },
     "InboxDomain POST /replication/deliver": {
       "read": 22,
-      "written": 11
+      "written": 13
     },
     "InboxDomain POST /subjects/read": {
       "read": 16,
+      "written": 3
+    },
+    "InboxDomain alarm": {
+      "read": 14,
       "written": 2
     },
-    "RepoDomain alarm": {
-      "read": 55,
-      "written": 4
+    "InboxDomain message slots/settle": {
+      "read": 27,
+      "written": 11
+    },
+    "InboxDomain message wake/judge": {
+      "read": 14,
+      "written": 2
     },
     "RepoDomain GET /issues": {
       "read": 44,
@@ -71,6 +67,42 @@
     "RepoDomain GET /statuses": {
       "read": 26,
       "written": 0
+    },
+    "RepoDomain POST /code/:action": {
+      "read": 31,
+      "written": 0
+    },
+    "RepoDomain POST /git/fetch": {
+      "read": 35,
+      "written": 0
+    },
+    "RepoDomain POST /git/receive/commit": {
+      "read": 221,
+      "written": 63
+    },
+    "RepoDomain POST /git/receive/start": {
+      "read": 34,
+      "written": 5
+    },
+    "RepoDomain POST /git/refs": {
+      "read": 28,
+      "written": 0
+    },
+    "RepoDomain POST /issues": {
+      "read": 93,
+      "written": 29
+    },
+    "RepoDomain POST /issues/:number(\\d+)/comments": {
+      "read": 127,
+      "written": 33
+    },
+    "RepoDomain POST /packs/jobs/:job_id": {
+      "read": 35,
+      "written": 5
+    },
+    "RepoDomain alarm": {
+      "read": 55,
+      "written": 4
     },
     "RepoDomain message ci/dispatch": {
       "read": 16,
@@ -102,51 +134,15 @@
     },
     "RepoDomain message packs/swap": {
       "read": 29,
-      "written": 3
+      "written": 7
     },
     "RepoDomain message record/compute": {
       "read": 38,
       "written": 7
     },
     "RepoDomain message replication/deliver": {
-      "read": 29,
-      "written": 9
-    },
-    "RepoDomain POST /code/:action": {
-      "read": 31,
-      "written": 0
-    },
-    "RepoDomain POST /git/fetch": {
-      "read": 35,
-      "written": 0
-    },
-    "RepoDomain POST /git/receive/commit": {
-      "read": 221,
-      "written": 58
-    },
-    "RepoDomain POST /git/receive/start": {
-      "read": 34,
-      "written": 5
-    },
-    "RepoDomain POST /git/refs": {
-      "read": 28,
-      "written": 0
-    },
-    "RepoDomain POST /issues": {
-      "read": 93,
-      "written": 29
-    },
-    "RepoDomain POST /issues/:number(\\d+)/comments": {
-      "read": 127,
-      "written": 33
-    },
-    "RepoDomain POST /packs/jobs/:job_id": {
-      "read": 35,
-      "written": 5
-    },
-    "TenantDomain alarm": {
-      "read": 27,
-      "written": 2
+      "read": 32,
+      "written": 10
     },
     "TenantDomain GET /reach/grants/:accountId": {
       "read": 10,
@@ -160,13 +156,9 @@
       "read": 20,
       "written": 0
     },
-    "TenantDomain message facts/write": {
-      "read": 17,
-      "written": 3
-    },
-    "TenantDomain message views/deliver": {
-      "read": 11,
-      "written": 4
+    "TenantDomain POST /reach/roles": {
+      "read": 677,
+      "written": 0
     },
     "TenantDomain POST /replication/deliver": {
       "read": 49,
@@ -187,6 +179,18 @@
     "TenantDomain POST /views/receive": {
       "read": 12,
       "written": 7
+    },
+    "TenantDomain alarm": {
+      "read": 27,
+      "written": 2
+    },
+    "TenantDomain message facts/write": {
+      "read": 17,
+      "written": 3
+    },
+    "TenantDomain message views/deliver": {
+      "read": 14,
+      "written": 5
     }
   },
   "grows": {
@@ -203,6 +207,6 @@
     "RepoDomain POST /git/refs": "+131 read, +0 written over 24 pushes, issues and comments; most in +88 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /issues": "+131 read, +0 written over 24 pushes, issues and comments; most in +87 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH",
     "RepoDomain POST /issues/:number(\\d+)/comments": "+327 read, +0 written over 24 pushes, issues and comments; most in +168 SELECT i.number, i.is_pull AS isPull, i.title, i.body, i.author_id AS authorId, i.author_owner_id AS authorOwnerId, i.author_relation AS authorRelation, i.state",
-    "RepoDomain POST /packs/jobs/:job_id": "+128 read, +0 written over 24 pushes, issues and comments; most in +85 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH"
+    "RepoDomain POST /packs/jobs/:job_id": "+159 read, +0 written over 24 pushes, issues and comments; most in +106 SELECT MIN(MAX(q.scheduled, COALESCE((SELECT MAX(h.heldUntil) FROM actor_queue h WHERE h.lane = q.lane AND h.heldUntil > ?1), 0))) AS next FROM actor_queue q WH"
   }
 }
