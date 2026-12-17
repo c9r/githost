@@ -358,7 +358,7 @@ async function removeRepo(
       now,
     );
     // Its pulls into other repositories show their head as deleted (forks/head-gone).
-    ForksOps.deleting(context);
+    ForksOps.deleting(context, actorOf(subject));
     QueueSql.enqueue(
       context.sql,
       { type: "repo/delete" },

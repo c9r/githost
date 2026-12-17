@@ -1084,16 +1084,32 @@ describe("pulls: threads and merging", () => {
         PullsOps.resolveThread(access, author, root.commentId, true, T0 + 4),
       ).status;
       PullsOps.resolveThread(access, owner, root.commentId, true, T0 + 5);
+      // Resolving what's already resolved changes nothing, and says nothing.
+      PullsOps.resolveThread(access, owner, root.commentId, true, T0 + 6);
       return {
         asResolved,
         asReopened,
         locked,
         resolved: PullsSql.selectThreadRow(access.context.sql, root.commentId)
           ?.resolvedAt,
+        timeline: access.context.sql
+          .exec<{ actor: number | null; data: string }>(
+            "SELECT actor_id AS actor, data FROM issue_events WHERE number = ? AND json_extract(data, '$.event') LIKE 'review_thread_%' ORDER BY rowid",
+            n,
+          )
+          .toArray()
+          .map((r): [number | null, unknown] => [r.actor, JSON.parse(r.data)]),
+        root: root.commentId,
       };
     });
     // Each comment reads whether its thread is resolved.
     expect([out.asResolved, out.asReopened]).toEqual([true, false]);
+    // The pull's timeline says each change, by whom, and which thread (githost#18).
+    expect(out.timeline).toEqual([
+      [AGENT, { event: "review_thread_resolved", threadId: out.root }],
+      [AGENT, { event: "review_thread_unresolved", threadId: out.root }],
+      [OWNER, { event: "review_thread_resolved", threadId: out.root }],
+    ]);
     expect(out.locked).toBe(403);
     expect(out.resolved).toBe(T0 + 5);
   });
