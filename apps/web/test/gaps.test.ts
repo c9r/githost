@@ -106,16 +106,31 @@ void test("the parity record's rows are well formed and point at this tree", () 
         problems.push(at + "line " + m[2]! + " past " + m[1]! + "'s end");
         continue;
       }
-      // The anchor keeps a citation honest as code moves: within three lines of the cited one.
-      if (r.anchor === undefined || r.anchor.trim() === "")
-        problems.push(at + "system without anchor");
+      // The anchor keeps a citation honest as code moves. Text the file holds once is the check wherever it
+      // went, so its line is only a hint: changes that each moved code under a citation, merged together (a
+      // land.ts batch, a merge queue's group), mustn't fail on line numbers alone, and nobody need repoint
+      // after them (plat-d1, 2026-12-17). Text the file holds more than once has to be within three lines of
+      // the cited one, which says which of them is meant.
+      const anchor = r.anchor?.trim() ?? "";
+      const held =
+        anchor === "" ? 0 : lines.filter((l) => l.includes(anchor)).length;
+      if (anchor === "") problems.push(at + "system without anchor");
+      else if (held === 0)
+        problems.push(at + "anchor not in " + m[1]! + ": " + r.anchor);
       else if (
-        !lines
-          .slice(Math.max(0, n - 4), n + 3)
-          .some((l) => l.includes(r.anchor!.trim()))
+        held > 1 &&
+        !lines.slice(Math.max(0, n - 4), n + 3).some((l) => l.includes(anchor))
       )
         problems.push(
-          at + "anchor not within three lines of " + r.system + ": " + r.anchor,
+          at +
+            "anchor, which " +
+            m[1]! +
+            " holds " +
+            String(held) +
+            " times, not within three lines of " +
+            r.system +
+            ": " +
+            r.anchor,
         );
     }
   assert.deepEqual(problems, []);
