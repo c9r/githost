@@ -83,7 +83,7 @@ export class Budget implements Spender {
     return true;
   }
   /** A call asked at `asked` (Date.now()) answered `ms` later. */
-  timed(what: string, ms: number, asked = Date.now() - ms): void {
+  timed(what: string, ms: number, asked: number): void {
     this.took.push({ what, ms, at: asked - this.began });
   }
   /** `call`, timed as `what` (a call the page's bindings don't time, such as its chrome's). */
@@ -145,7 +145,9 @@ const LOGGED = 40;
  * viewed it, its time to headers and to its last byte, and each call as [what, asked at, ms], in
  * the order asked. A component that reads while it renders finishes after the headers, so
  * Server-Timing can't name it; this can. Read for #393: is each start page under a second for the
- * person who leads the agents, and if not, which calls in a row made it slow.
+ * person who leads the agents, and if not, which calls in a row made it slow. The viewer's login
+ * and the calls' paths (an internal id, a login) are in it on purpose, to trace one person's slow
+ * page: it belongs in Workers Logs, for operators, and is never copied anywhere public.
  */
 export function timingLine(
   page: {
@@ -154,6 +156,8 @@ export function timingLine(
     readonly viewer: { readonly login: string; readonly kind: string };
     readonly headersMs: number;
     readonly doneMs: number;
+    /** The viewer left before the body ended: `doneMs` is when. */
+    readonly abandoned?: true;
   },
   took: readonly Took[],
 ): string {

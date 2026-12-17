@@ -645,28 +645,44 @@ function timedToTheEnd(
   )
     return res;
   const headersMs = Date.now() - budget.began;
-  const line = (): string =>
-    timingLine(
-      {
-        route: ctx.routePattern,
-        status: res.status,
-        viewer: { login: me.name, kind: me.kind },
-        headersMs,
-        doneMs: Date.now() - budget.began,
-      },
-      budget.took,
-    );
-  const body = res.body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      // A line that can't be made or written costs the page nothing: the body has ended.
-      flush: () => {
-        try {
-          console.log(line());
-        } catch {
-          // The page is answered either way.
-        }
-      },
-    }),
-  );
+  // Once: at the body's end, or when the viewer gave up on it first (the slowest pages).
+  let logged = false;
+  const log = (abandoned: boolean): void => {
+    if (logged) return;
+    logged = true;
+    // A line that can't be made or written costs the page nothing: it's answered either way.
+    try {
+      console.log(
+        timingLine(
+          {
+            route: ctx.routePattern,
+            status: res.status,
+            viewer: { login: me.name, kind: me.kind },
+            headersMs,
+            doneMs: Date.now() - budget.began,
+            ...(abandoned ? { abandoned: true } : {}),
+          },
+          budget.took,
+        ),
+      );
+    } catch {
+      // Nothing to do: the line is only for reading later.
+    }
+  };
+  // Passed through chunk by chunk, so the end and a viewer's leaving are both seen.
+  const reader = res.body.getReader();
+  const body = new ReadableStream<Uint8Array>({
+    async pull(out) {
+      const { done, value } = await reader.read();
+      if (done) {
+        log(false);
+        out.close();
+      } else out.enqueue(value);
+    },
+    cancel(reason) {
+      log(true);
+      return reader.cancel(reason);
+    },
+  });
   return new Response(body, res);
 }
