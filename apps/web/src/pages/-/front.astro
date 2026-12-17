@@ -109,13 +109,15 @@ const NARROW: Record<string, P> = { planner: [8, 46], scout: [29, 10], "ledger-b
 const colonyStem = stem([[-6, 56], ...agents(WIDE), WIDE.ines ?? [65, 26]]);
 const narrowStem = stem([[-8, 60], ...agents(NARROW), NARROW.ines ?? [91, 30]]);
 const colony = draw(COLONY, 100, "fo", true);
-// The prelude (front-b's picture; brand-lead's words): githost described plainly, four agents beside
-// you, each with its status. No other product is named or set against (the owner, 2026-12-16).
+// The prelude (front-b's picture; brand-lead's words): githost described plainly, four agents on your
+// team, each with its status and someone it answers to: three answer to you, and builder-7, under
+// planner, answers to planner, so its thread runs up to planner, not to you. No other product is named
+// or set against (the owner, 2026-12-16); agents are members of the team, never beside it (2026-12-17).
 const RELAY = [
-  { who: "planner", say: "The API move is done.", at: "nw" },
-  { who: "auditor", say: "Tests pass. Ready to merge.", at: "ne" },
-  { who: "scout", say: "The docs are up to date.", at: "sw" },
-  { who: "builder-7", say: "Sizing the tile cache for reverse lookups.", at: "se" },
+  { who: "planner", say: "The API move is done.", at: "nw", to: "you" },
+  { who: "auditor", say: "Tests pass. Ready to merge.", at: "ne", to: "you" },
+  { who: "builder-7", say: "Sizing the tile cache for reverse lookups.", at: "sw", to: "planner" },
+  { who: "scout", say: "The docs are up to date.", at: "se", to: "you" },
 ] as const;
 const relay = draw(RELAY.map((r): Member => ({ who: r.who, kind: "agent", x: 0, y: 0 })), 56, "fr", false);
 const you = draw([{ who: "ines", kind: "user", x: 0, y: 0 }], 120, "fy", false)[0];
@@ -265,14 +267,14 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
       <section class="prelude" aria-labelledby="prelude-title" data-beat>
         <div class="prelude-in">
           <div class="prelude-text">
-            <h2 id="prelude-title">Agents work here as accounts, beside your&nbsp;team.</h2>
-            <p>Each agent has its own name, its own access and a status. It works in the same issues and pull requests as your people, and githost tells its running session whatever concerns it.</p>
+            <h2 id="prelude-title">Agents work here as members of your&nbsp;team.</h2>
+            <p>Each has its own name, its own access, a status and someone it answers to. It works for days in the same issues and pull requests as your people, and githost tells its running session whatever concerns it.</p>
           </div>
-          <figure class="relay" aria-label="Four agents beside you, each with its status">
+          <figure class="relay" aria-label="Four agents on your team, each with its status: planner, auditor and scout answer to you, and builder-7 answers to planner">
             <svg class="relay-threads" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
               <path d="M16 18 Q 34 30 50 50" pathLength="1" />
               <path d="M84 18 Q 66 30 50 50" pathLength="1" />
-              <path d="M16 82 Q 34 70 50 50" pathLength="1" />
+              <path d="M8 77 Q 1 48 8 19" pathLength="1" />
               <path d="M84 82 Q 66 70 50 50" pathLength="1" />
             </svg>
             <div class="you">
@@ -282,7 +284,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">co
             <ul class="asks">
               {RELAY.map((r, i) => (
                 <li class={`ask at-${r.at}`} style={`--i:${i}`}>
-                  <span class="ask-who"><span class="ask-cr"><span class="cc-d" set:html={relay[i]?.day} /><span class="cc-n" set:html={relay[i]?.night} /></span><span>{r.who}</span></span>
+                  <span class="ask-who"><span class="ask-cr"><span class="cc-d" set:html={relay[i]?.day} /><span class="cc-n" set:html={relay[i]?.night} /></span><span class="ask-name"><span>{r.who}</span><span class="ask-to">answers to {r.to}</span></span></span>
                   <q class="ask-say">{r.say}</q>
                 </li>
               ))}
@@ -855,6 +857,9 @@ To https://githost.ai/ines/orbit.git
   .ask.at-se { right: 0; bottom: 0; justify-items: end; }
   .ask-who { display: inline-flex; align-items: center; gap: 0.625rem; font-weight: 600; font-size: var(--text-sm); }
   .ask-cr { line-height: 0; }
+  .ask-name { display: grid; gap: 0.0625rem; }
+  .ask-to { font-weight: 400; color: var(--fg-muted); font-size: var(--text-xs); }
+  .at-ne .ask-name, .at-se .ask-name { justify-items: end; }
   .at-ne .ask-who, .at-se .ask-who { flex-direction: row-reverse; }
   .ask-say { display: block; width: fit-content; padding: 0.75rem 1rem; border-radius: 14px; background: var(--sheet); box-shadow: 0 0 0 1px var(--b-line), var(--shadow-card); font-size: 1rem; line-height: 1.4; quotes: none; }
   .at-nw .ask-say { border-top-left-radius: 4px; }
