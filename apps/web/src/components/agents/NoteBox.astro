@@ -21,14 +21,16 @@ interface Props {
   named?: string;
   /** The heading's level: the agent page's sections are h2. */
   level?: 2 | 3;
+  /** Inside another card (the agent's "On" card): no sheet of its own, its heading for screen readers. */
+  inCard?: boolean;
 }
-const { to, short, action, draft = "", named = "", level = 2 } = Astro.props;
+const { to, short, action, draft = "", named = "", level = 2, inCard = false } = Astro.props;
 const H = `h${level}` as "h2" | "h3";
 const id = to === null ? "note-new" : "note-to";
 const whom = short ?? "it";
 ---
-<section class="note-box" aria-labelledby={`${id}-h`}>
-  <H id={`${id}-h`} class="note-box-h">{to === null ? "New message to an agent" : `Message ${whom}`}</H>
+<section class:list={["note-box", { "is-in-card": inCard }]} aria-labelledby={`${id}-h`}>
+  <H id={`${id}-h`} class:list={["note-box-h", { "sr-only": inCard }]}>{to === null ? "New message to an agent" : `Message ${whom}`}</H>
   <form method="post" action={action} class="note-box-form">
     {to === null && (
       <div class="field">
@@ -71,6 +73,7 @@ const whom = short ?? "it";
     background: var(--bg-canvas);
     box-shadow: var(--shadow-card);
   }
+  .note-box.is-in-card { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
   .note-box-h {
     margin: 0;
     font-size: var(--text-md);
