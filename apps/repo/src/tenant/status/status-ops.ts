@@ -274,7 +274,7 @@ function requireAllWords(access: Tenant.ContextAccess): void {
 
 /**
  * Whether the caller reads a repository whose issue a status names, from this Tenant's own rows (no
- * call): its rank there, or the chain's above it, or the public floor. A repository of another owner
+ * call): role()'s one rule (roleRankOn), with the public floor. A repository of another owner
  * has no rows here, so it reads as no: seenBy leaves that to the front.
  */
 function readsRepoHere(
@@ -283,7 +283,7 @@ function readsRepoHere(
   repoId: number,
 ): boolean {
   return (
-    ReachSql.chainRankOn(access.context.sql, repoId, [p.id, ...p.chain], {
+    ReachSql.roleRankOn(access.context.sql, repoId, [p.id, ...p.chain], {
       public: true,
       direct: true,
     }) > 0

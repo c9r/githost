@@ -9610,6 +9610,26 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("judges whether a reader reaches a status's repository by role()'s one rule: no person in its chain, no reach", async () => {
+    const org = tenantName("org");
+    await runInDurableObject(
+      env.TenantDomain.getByName(org),
+      (_i: TenantDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        const rank = (accounts: readonly number[]) =>
+          ReachSql.roleRankOn(sql, REPOS.orgRepo, accounts, {
+            public: true,
+            direct: true,
+          });
+        // The org's agent by its grant, a person at the root of its chain.
+        expect(rank([A.orgAgent, A.person])).toBeGreaterThan(0);
+        // The same agent with only agents above it: nothing, as /reach/role answers it.
+        expect(rank([A.orgAgent])).toBe(0);
+        expect(rank([A.orgAgent, A.agent])).toBe(0);
+      },
+    );
+  });
+
   it("tells an org's agent with a grant for some repositories where the agents it reads stand", async () => {
     const org = tenantName("org");
     await runInDurableObject(
