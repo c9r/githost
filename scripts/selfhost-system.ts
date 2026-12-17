@@ -1331,7 +1331,11 @@ say(
 
 // Every Worker is built before anything is uploaded, so one that doesn't build leaves the instance
 // as it was.
-step("Build every Worker for the instance");
+step(
+  only === undefined
+    ? "Build every Worker for the instance"
+    : `Build ${workerName(only)} for the instance (--only)`,
+);
 // Each version carries the commit it's from (its tag, and COMMIT_VAR, which a secret's change keeps),
 // so what serves afterwards can be checked against it. Taken before the build, which bakes in the var.
 const commit = headCommit();
