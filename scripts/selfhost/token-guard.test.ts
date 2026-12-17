@@ -6,7 +6,7 @@ import { guardSignIn, rollBack, rollbackArgs } from "./token-guard.ts";
 const pass: Checked = {
   name: "GET /api/v3/user",
   ok: true,
-  detail: "200 as a",
+  detail: "200, a login",
 };
 const fail: Checked = {
   name: "GET /api/v3/user",
