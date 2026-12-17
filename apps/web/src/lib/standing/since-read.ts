@@ -4,7 +4,13 @@
 import { markSeen } from "../inbox/read";
 import { readLogPage } from "../repo/ref-log";
 import type { Services } from "../services/request";
-import { LANDED_READ, sinceOf, standingMark, type Since } from "./since";
+import {
+  branchRef,
+  LANDED_READ,
+  sinceOf,
+  standingMark,
+  type Since,
+} from "./since";
 
 /**
  * What happened since the viewer was last caught up here, or null for a stranger or someone never
@@ -27,7 +33,7 @@ export async function readSince(
       ? []
       : readLogPage(s, input.repoId, {
           limit: LANDED_READ,
-          ref: `refs/heads/${input.branch}`,
+          ref: branchRef(input.branch).ref,
         }).then((page) => page.items),
   ]);
   // A mark of 0 was never set.

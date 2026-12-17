@@ -20,10 +20,11 @@ const { g, agent, cardHref } = Astro.props;
 const card = g.card !== null && cardHref !== undefined ? { href: cardHref, title: g.card.title } : undefined;
 ---
 <Said agent={agent} at={g.said.at} card={card}>
-  <ul class="beliefs">
+  <ul class:list={["beliefs", { one: g.beliefs.length === 1 }]}>
     {g.beliefs.map((b) => <li id={`said-${b.agentId}-${b.said.id}-${b.index}`}>{b.text}</li>)}
   </ul>
 </Said>
 <style>
   .beliefs { margin: 0; padding-inline-start: 1.1em; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
+  .beliefs.one { list-style: none; padding-inline-start: 0; }
 </style>

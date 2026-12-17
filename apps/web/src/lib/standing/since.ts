@@ -13,6 +13,14 @@ import type { Run } from "./run";
 export const standingMark = (repoId: number): string =>
   `standing:${String(repoId)}`;
 
+/** A branch as the repository names it ("refs/heads/main", or "main"): its full ref and its short name. */
+export const branchRef = (
+  branch: string,
+): { readonly ref: string; readonly name: string } =>
+  branch.startsWith("refs/heads/")
+    ? { ref: branch, name: branch.slice("refs/heads/".length) }
+    : { ref: `refs/heads/${branch}`, name: branch };
+
 /** The board's closed cards the page hands the island, newest change first. */
 export const CLOSED_PASSED = 20;
 

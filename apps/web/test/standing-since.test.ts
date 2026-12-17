@@ -3,7 +3,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type * as Repo from "@githost/repo/repo";
-import { anything, LANDED_READ, sinceOf } from "../src/lib/standing/since.ts";
+import {
+  anything,
+  branchRef,
+  LANDED_READ,
+  sinceOf,
+} from "../src/lib/standing/since.ts";
 
 const NOW = 1_800_000_000_000;
 const HOUR = 3_600_000;
@@ -89,4 +94,12 @@ void test("a full page of landings since is a lower bound; nothing since says so
   const none = sinceOf({ at: NOW, log: full, closed: [], runs: [] });
   assert.equal(none.landedTotal, 0);
   assert.equal(anything(none), false);
+});
+
+void test("a branch named either way is the same ref", () => {
+  assert.deepEqual(branchRef("refs/heads/main"), {
+    ref: "refs/heads/main",
+    name: "main",
+  });
+  assert.deepEqual(branchRef("main"), { ref: "refs/heads/main", name: "main" });
 });

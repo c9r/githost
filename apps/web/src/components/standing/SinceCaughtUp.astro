@@ -17,7 +17,7 @@ import { issueFilePath } from "../../lib/record";
 import { agentShown, plural, refLogPath } from "../../lib/format";
 import { people } from "../../lib/repo/collab";
 import { notNowWords, type Run } from "../../lib/standing/run";
-import { anything } from "../../lib/standing/since";
+import { anything, branchRef } from "../../lib/standing/since";
 import { readSince } from "../../lib/standing/since-read";
 interface Props {
   repoId: number;
@@ -36,6 +36,7 @@ const { repoId, repo, branch, at, closed, over } = Astro.props;
 Astro.response.headers.set("cache-control", "private, no-store");
 
 const s = Astro.locals.services;
+const onBranch = branch === null ? null : branchRef(branch);
 const since = await readSince(s, { repoId, branch, closed, runs: over });
 const landers = (since?.landed ?? []).flatMap((l) => (l.by === null ? [] : [l.by]));
 const who = landers.length === 0 ? null : await people(s, landers);
@@ -71,8 +72,8 @@ const listed = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? "")
         {!anything(since) && <p class="since-line">Nothing has landed, closed or stopped here since.</p>}
         {since.landedTotal > 0 && (
           <p class="since-line ink-links">
-            <a href={refLogPath(repo, branch === null ? null : `refs/heads/${branch}`, {})}>{since.landedMore ? `${since.landedTotal}+` : since.landedTotal} {since.landedTotal === 1 ? "landing" : "landings"}</a>
-            {branch !== null && <> on {branch}</>}, by {named.join(", ")}{others > 0 && <>, and {plural(others, "other")}</>}.
+            <a href={refLogPath(repo, onBranch?.ref, {})}>{since.landedMore ? `${since.landedTotal}+` : since.landedTotal} {since.landedTotal === 1 ? "landing" : "landings"}</a>
+            {onBranch !== null && <> on {onBranch.name}</>}, by {named.join(", ")}{others > 0 && <>, and {plural(others, "other")}</>}.
           </p>
         )}
         {since.closed.length > 0 && (
