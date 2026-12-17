@@ -29,6 +29,7 @@ import type { Env } from "../cloudflare.ts";
 import { SESSION_ACCEPT } from "../routes.ts";
 import * as SessionSql from "./session-sql.ts";
 import * as Session from "./session.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 type SessionRouting = Routing<Env>;
 
@@ -395,3 +396,6 @@ export class SessionDomain extends DurableObject<Env> {
     else await scheduleSessionAlarm(context);
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(SessionDomain);

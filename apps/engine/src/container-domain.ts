@@ -48,6 +48,7 @@ import { StartOnce } from "./container-start.ts";
 import * as ContainerLife from "./container-life.ts";
 import * as MachineDoor from "./machine-door.ts";
 import { pipeShell } from "./machine-shell.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 /** repo's seal on a boot, acting for the agent (routes.ts CONTAINER_ROUTES). */
 const BOOT = { iss: ["repo"], purpose: "container.boot" } as const;
@@ -436,5 +437,8 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     return { runnerId, ownerId, agentId };
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(ContainerDomain);
 
 export { ContainerDomain, githostOf };

@@ -38,8 +38,9 @@ fn space(path: &Path) -> Option<(u64, u64)> {
     if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
         return None;
     }
-    let block = s.f_frsize;
-    Some((s.f_bavail * block, s.f_blocks * block))
+    // The counts are u32 on macOS and u64 on Linux; the block size is u64 on both.
+    let block = u64::from(s.f_frsize);
+    Some((u64::from(s.f_bavail) * block, u64::from(s.f_blocks) * block))
 }
 
 /// The file whose time says when a repository was last used (`Using::new` touches it).

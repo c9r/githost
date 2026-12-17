@@ -155,7 +155,7 @@ WHERE json_extract(i.attributes, '$."faas.trigger"') IS NOT NULL
 ORDER BY i.start_ms`;
 
 /** A route's path as a pattern: `:name` (or `:name(\d+)`) a segment, a trailing `*` (or `*name`) the rest. */
-function pathPattern(path: string): RegExp {
+export function pathPattern(path: string): RegExp {
   const body = path
     .replace(/\./g, "\\.")
     .replace(/:\w+\(\\d\+\)/g, "\\d+")
@@ -168,7 +168,7 @@ const roleOf = (worker: string): Role | undefined =>
   WORKERS.find((w) => worker === "githost-" + w.role)?.role;
 
 /** How many of a route's segments are literal. */
-const literals = (path: string): number =>
+export const literals = (path: string): number =>
   path.split("/").filter((s) => s !== "" && !/^[:*]/.test(s)).length;
 
 /**

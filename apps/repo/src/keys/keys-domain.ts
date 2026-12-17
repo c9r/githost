@@ -29,6 +29,7 @@ import * as CodespacesSql from "../codespaces/codespaces-sql.ts";
 import * as CodespacesClaudeHttp from "../codespaces/codespaces-claude-http.ts";
 import { CODESPACES_CLAUDE_ROUTES } from "../codespaces/codespaces-claude-routes.ts";
 import * as CodespacesClaudeSql from "../codespaces/codespaces-claude-sql.ts";
+import { meterRows } from "@githost/lib/row-meter";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -383,5 +384,8 @@ class KeysDomain extends DurableObject<Env> {
     }
   }
 }
+
+// Rows read and written per invocation, on a counting serve (lib/row-meter.ts).
+meterRows(KeysDomain);
 
 export { KeysDomain };
