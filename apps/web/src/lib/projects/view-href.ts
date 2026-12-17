@@ -146,6 +146,7 @@ function make(
     verticalGroupBy: o.verticalGroupBy ?? null,
     perCell,
     page,
+    slice: null,
   });
   return {
     base,

@@ -146,13 +146,12 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/people.astro": 7,
   // A Project (GitHub's Projects v2, lib/projects/project-page.ts): the shell's 2, the directory's
   // number (1), then the Project's. /projects/:n asks its views (1) for the first, and redirects. A
-  // view asks its Grid, its views (the tabs) and the Project (the caller's role) at once (3), and a
-  // cell's Load more its page beside the Grid (+1). The views and the role join the Grid's answer
-  // with idb-projects' 4c: then 2 fewer.
+  // view asks its Grid (1), which answers the tabs and the caller's role too, and a cell's Load more
+  // its page beside the Grid (+1).
   "orgs/[org]/projects/[n]/index.astro": 4,
-  "orgs/[org]/projects/[n]/views/[v].astro": 7,
+  "orgs/[org]/projects/[n]/views/[v].astro": 5,
   "users/[user]/projects/[n]/index.astro": 4,
-  "users/[user]/projects/[n]/views/[v].astro": 7,
+  "users/[user]/projects/[n]/views/[v].astro": 5,
   "orgs/[org]/invitation.astro": 5, // the caller's pending memberships (one call); answering is one more, then a redirect
   "orgs/[org]/settings.astro": 14, // with a team open, its id, members and their names; 7, +1 the org's plan (GET /api/v3/orgs/{org}/plan) only on hosts with plans, +1 pending invitations
   "orgs/[org]/teams/index.astro": 6, // the org (directory, account, who you are in it), its teams, plus the shell's fixed calls

@@ -1,8 +1,8 @@
 // A Project view's page, read (program projects/design/projects-ux/VIEWS.md, "One read per page"):
 // the Project's number named in the directory, then, at once, the view's Grid with the address's
-// overrides, the Project's views (for the tabs) and the Project itself (for the caller's role).
+// overrides, which carries the view tabs and the caller's role too.
 //
-// Bounds, in subrequests: projectPage 4 (directory 1, Project 3), 5 with a cell's Load more (its
+// Bounds, in subrequests: projectPage 2 (directory 1, the Grid 1), 3 with a cell's Load more (its
 // page, beside the first); firstViewPath 2 (directory 1, the views 1).
 
 import { HttpError } from "@githost/lib/http-error";
@@ -13,6 +13,7 @@ import type {
   GridGroup,
   ProjectRole,
   ProjectVal,
+  ViewTab,
   ViewVal,
 } from "@githost/repo/projects";
 import type { DirectoryProject } from "@githost/directory/project-reads";
@@ -46,8 +47,8 @@ export interface ProjectPage {
   readonly project: ProjectVal;
   /** The view as saved. */
   readonly view: ViewVal;
-  /** Every view, by position: the tabs. */
-  readonly views: readonly ViewVal[];
+  /** Every view, in order: the tabs. */
+  readonly views: readonly ViewTab[];
   readonly grid: Grid;
   readonly role: ProjectRole;
   readonly can: ProjectCan;
@@ -142,9 +143,7 @@ export async function projectPage(
   const asked = viewHref(url);
   const moreQuery = asked.moreQuery();
   try {
-    // idb-projects is adding `views` and `role` to the Grid's answer: then the two calls after the
-    // Grid go, and `views` and `role` below read `grid.views` and `grid.role` (one line each).
-    const [grid, more, framedViews, got] = await Promise.all([
+    const [grid, more] = await Promise.all([
       onProject(s, "project grid", (a) =>
         ProjectsClient.grid(a, found.id, n, asked.query()),
       ),
@@ -153,11 +152,9 @@ export async function projectPage(
         : onProject(s, "project grid cell", (a) =>
             ProjectsClient.grid(a, found.id, n, moreQuery),
           ),
-      onProject(s, "project views", (a) => ProjectsClient.views(a, found.id)),
-      onProject(s, "project", (a) => ProjectsClient.get(a, found.id)),
     ]);
-    const views = inOrder(framedViews.views);
-    const role = got.role;
+    const views = grid.views;
+    const role = grid.role;
     const href = asked.settled(grid.view);
     // A later page right after the first: the pages between are left out (the cursor is opaque).
     const first =

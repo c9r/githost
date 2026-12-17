@@ -9,7 +9,7 @@
  *
  * @example <ViewBar views={views} current={view.number} tabHref={(n) => `${base}/views/${n}`} href={href} filter={grid.applied.filter} errors={grid.filterErrors} shown={grid.total} />
  */
-import type { FilterError, ViewLayout, ViewVal } from "@githost/repo/projects";
+import type { FilterError, ViewLayout, ViewTab } from "@githost/repo/projects";
 import type { IconName } from "../icons";
 import type { ViewHref } from "../../lib/projects/view-href";
 import Button from "../Button.astro";
@@ -18,7 +18,7 @@ import UnderlineNav from "../UnderlineNav.astro";
 import { plural } from "../../lib/format";
 
 interface Props {
-  views: readonly ViewVal[];
+  views: readonly ViewTab[];
   current: number;
   tabHref: (n: number) => string;
   href: ViewHref;
