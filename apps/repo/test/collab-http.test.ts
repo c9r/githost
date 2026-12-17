@@ -207,6 +207,7 @@ function fakes(
         release: async (repoId) => {
           calls.push(`release ${String(repoId)}`);
         },
+        placeholders: () => Promise.resolve(new Map()),
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         logins: async () => new Map(),
         move: async () => "moved" as const,

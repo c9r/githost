@@ -24,6 +24,7 @@ function withDirectory(
         ...context.ports,
         directory: {
           ...context.ports.directory,
+          placeholders: () => Promise.resolve(new Map()),
           codeOwners: (_owner: number, names: readonly string[]) =>
             Promise.resolve({
               owner: { login: "acme", organization },
@@ -208,6 +209,7 @@ describe("record: the decision feed", () => {
             ...access.context.ports,
             directory: {
               ...access.context.ports.directory,
+              placeholders: () => Promise.resolve(new Map()),
               codeOwners: () => Promise.reject(new Error("directory down")),
             },
           },

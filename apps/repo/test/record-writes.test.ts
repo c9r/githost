@@ -180,6 +180,7 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
               ),
             );
           },
+          placeholders: () => Promise.resolve(new Map()),
           codeOwners: (_owner, names) =>
             Promise.resolve({
               owner: null,

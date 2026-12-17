@@ -874,7 +874,6 @@ export async function importIssue(
     collab(deps),
     repo.id,
     path,
-    flag(b, "partial") ?? false,
   );
   return { issue: await shapedIssue(deps, repo, issue), status };
 }

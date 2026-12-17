@@ -173,6 +173,7 @@ async function withRepo<T>(
             takenNames: () => Promise.reject(new Error("unused")),
             ids: () => Promise.reject(new Error("unused")),
             rename: () => Promise.resolve("renamed" as const),
+            placeholders: () => Promise.resolve(new Map()),
             codeOwners: () => Promise.reject(new Error("unused")),
             logins: async () => new Map(),
           },

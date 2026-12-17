@@ -137,6 +137,7 @@ const ports: Repo.Ports = {
     markDeleted: () => Promise.reject(new Error("unused")),
     restore: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),
+    placeholders: () => Promise.resolve(new Map()),
     codeOwners: () => Promise.resolve({ owner: null, ids: new Map() }),
     logins: async () => new Map(),
     move: () => Promise.reject(new Error("unused")),
