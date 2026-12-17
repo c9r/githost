@@ -25,7 +25,7 @@ import { agentsAtWork, wordKey, type AtWork, type WorkRow } from "../../lib/acco
 import { refWords } from "../../lib/feedrows";
 import { shown } from "../../lib/feed";
 import { accountPath, describeUpdate, orgPeoplePath, repoPath } from "../../lib/format";
-import { groupRows, type Grouped } from "../../lib/account/agent-order";
+import { FRESH_MS, groupRows, type Grouped } from "../../lib/account/agent-order";
 import { agentShown } from "../../lib/format";
 
 const { services } = Astro.locals;
@@ -64,7 +64,9 @@ const usersLinks = keyLinks(Astro.url, usersAt, index.users?.next ?? null, "u");
 const sessionOfAgent = !work.byWord || index.agents?.next === null ? index.sessions : new Map<string, never>();
 const lastBy = new Map<string, GitEvent>();
 // shown() leaves out the merge queue's working refs (gh-readonly-queue/*): its act before them shows.
-for (const e of work.events.filter(shown)) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
+// Only what a person reads as work: branches, tags and pull requests, never the landing queue's refs.
+const worded = (e: GitEvent): boolean => e.type !== "ref.updated" || /^refs\/(heads|tags|pull)\//.test(e.ref);
+for (const e of work.events.filter(shown).filter(worded)) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
 /** What an identity did last, in a few words ("pushed to main", "opened #15"), and where. */
 function lastAct(e: GitEvent): string {
   switch (e.type) {
@@ -99,11 +101,17 @@ const WORKING_OPEN = 5;
 /** Names a folded group leads with. */
 const NAMED = 5;
 const plural = (n: number, one: string): string => `${n} ${n === 1 ? one : `${one}s`}`;
+/** An agent by its own name, as its row leads with it. */
+const shortName = (name: string): string => agentShown(name, name.slice(0, name.indexOf("/")));
 const namesOf = (rows: readonly WorkRow[]): string => {
-  const shown = rows.slice(0, NAMED).map((r) => agentShown(r.agent.name, owner.login));
+  const shown = rows.slice(0, NAMED).map((r) => shortName(r.agent.name));
   return rows.length > NAMED ? `${shown.join(", ")} and ${rows.length - NAMED} more` : shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown.at(-1) ?? ""}` : (shown[0] ?? "");
 };
 const otherOwned = also !== null && !everyone ? owned.slice(1) : [];
+// In a folded group, a row with something to read stays out of the fold: words in the last day, or
+// something open for you. What's said lately is never one click away.
+const now = Date.now();
+const standsOut = (r: WorkRow): boolean => r.open.length > 0 || (r.said !== null && now - r.said.at < FRESH_MS);
 ---
 <Layout title="Agents" section="agents">
   <PageHeader title="Agents" />
@@ -122,11 +130,11 @@ const otherOwned = also !== null && !everyone ? owned.slice(1) : [];
       ]} />
     )}
     {total > 0 && !everyone && (
-      <p class="ag-lede">The {plural(total, "agent")} you answer for{also !== null && <> in {owner.login} and {also.org}</>}: {[
+      <p class="ag-lede">The {plural(total, "agent")} you answer for{also !== null && <>, yours and {also.org}'s</>}: {[
+        ...(grouped.ready.length > 0 ? [`${grouped.ready.length} ${grouped.ready.length === 1 ? "is" : "are"} ready for you`] : []),
         `${grouped.working.length} working`,
         ...(grouped.asleep.length > 0 ? [`${grouped.asleep.length} asleep`] : []),
         ...(grouped.idle.length > 0 ? [`${grouped.idle.length} not running`] : []),
-        ...(grouped.ready.length > 0 ? [`${grouped.ready.length} ${grouped.ready.length === 1 ? "is" : "are"} ready for you`] : []),
       ].map((part, i, all) => <>{i > 0 && (i === all.length - 1 ? (all.length > 2 ? ", and " : " and ") : ", ")}<strong>{part}</strong></>)}.</p>
     )}
     {total > 0 ? (
@@ -155,10 +163,13 @@ const otherOwned = also !== null && !everyone ? owned.slice(1) : [];
         ].filter((f) => f.rows.length > 0).map((f) => (
           <section aria-labelledby={`${f.key}-h`} class="ag-sec">
             <h2 id={`${f.key}-h`} class="ag-h">{f.title}</h2>
-            <details class="ag-fold">
-              <summary><span><strong>{plural(f.rows.length, "agent")}</strong> {f.words}: {namesOf(f.rows)}</span> <span class="ag-show">Show</span></summary>
-              <ul class="ag-sheet">{f.rows.map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
-            </details>
+            {f.rows.some(standsOut) && <ul class="ag-sheet">{f.rows.filter(standsOut).map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>}
+            {f.rows.some((r) => !standsOut(r)) && (
+              <details class="ag-fold">
+                <summary><span><strong>{plural(f.rows.filter((r) => !standsOut(r)).length, f.rows.some(standsOut) ? "more agent" : "agent")}</strong> {f.words}: {namesOf(f.rows.filter((r) => !standsOut(r)))}</span> <span class="ag-show" aria-hidden="true"></span></summary>
+                <ul class="ag-sheet">{f.rows.filter((r) => !standsOut(r)).map((r) => <AgentRow row={r} owner={everyone ? "" : owner.login} act={actOf(r.agent.name)} session={sessionOf(r.agent.name)} />)}</ul>
+              </details>
+            )}
           </section>
         ))}
         {work.moreReady && <p class="ag-foot ink-links">More is ready for you than this shows. <a href="/pulls">Pull requests</a> and <a href="/">Home</a> have the rest.</p>}
@@ -244,9 +255,13 @@ const otherOwned = also !== null && !everyone ? owned.slice(1) : [];
   /* A folded group: one card naming who's in it, which opens into their rows. */
   .ag-fold > summary { list-style: none; cursor: pointer; padding: var(--space-4) var(--card-pad); border: 1px solid var(--border-surface); border-radius: var(--radius-container); background: var(--bg-canvas); box-shadow: var(--shadow-card); font-size: var(--text-sm); line-height: var(--lh-normal); color: var(--fg-muted); }
   .ag-fold > summary::-webkit-details-marker { display: none; }
+  .ag-fold > summary::marker { content: ""; }
   .ag-fold > summary strong { font-weight: var(--fw-normal); color: var(--fg-default); }
+  /* One toggle: its word says what a click does. */
   .ag-fold .ag-show { color: var(--fg-accent); margin-left: var(--space-2); }
-  .ag-fold[open] > summary { display: none; }
+  .ag-fold .ag-show::after { content: "Show"; }
+  .ag-fold[open] .ag-show::after { content: "Hide"; }
+  .ag-fold[open] > summary { margin-bottom: var(--space-3); }
   .ag-sheet {
     list-style: none;
     margin: 0;

@@ -34,10 +34,12 @@ const whose = agent.name.slice(0, agent.name.indexOf("/"));
 const own = whose.toLowerCase() === owner.toLowerCase();
 const called = agentShown(agent.name, whose);
 const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-/** Whole dollars from $1 up, as a row reads them at a glance; cents below. */
-const dollars = (n: number): string => (n >= 1 ? `$${Math.round(n).toLocaleString("en-US")}` : usdRow(n));
+/** Spent: cents under $10, where they still say something; whole dollars from there, at a glance. */
+const spentWords = (n: number): string => (n >= 10 ? `$${Math.round(n).toLocaleString("en-US")}` : usdRow(n));
+/** A budget as it was set: whole dollars, or cents where it has them. */
+const budgetWords = (n: number): string => (Number.isInteger(n) ? `$${n.toLocaleString("en-US")}` : usdRow(n));
 const spend = session?.spend;
-const spent = spend === undefined ? null : spend.budget === null ? dollars(spend.spent) : `${dollars(spend.spent)} of ${dollars(spend.budget)}`;
+const spent = spend === undefined ? null : spend.budget === null ? spentWords(spend.spent) : `${spentWords(spend.spent)} of ${budgetWords(spend.budget)}`;
 const out = session?.state === "exhausted";
 const liveSession = session !== undefined && session.state !== "none" && session.state !== "exhausted" ? session : undefined;
 ---
@@ -51,7 +53,7 @@ const liveSession = session !== undefined && session.state !== "none" && session
     </span>
   </p>
   <div class="agent-main">
-    {out && <p class="agent-out">Out of budget{spend !== undefined && <>: it spent {dollars(spend.spent)}</>}.</p>}
+    {out && <p class="agent-out">Out of budget{spent !== null && <>: it spent {spent}</>}.</p>}
     {said !== null && (out ? <p class="agent-quote">“{said.text}”</p> : <p class="agent-words">{said.text}</p>)}
     {said === null && !out && <p class="agent-none">{row.silent ? "Hasn't said what it's on yet." : "Hasn't said anything you can read."}</p>}
     <p class="agent-meta">
