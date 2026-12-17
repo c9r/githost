@@ -519,10 +519,10 @@ void describe("server rendering", () => {
     assert.match(page, /class="ah-line"[\s\S]*?started by/);
     // What it may use: a line in the header, then under More each key with Change (its own page),
     // and ada's Claude login with Revoke, which asks first.
-    assert.match(page, /class="ah-uses">Uses TILE_CDN_TOKEN in acceptance\/atlas, and holds your Claude login for Remote Control\./);
-    assert.match(page, /<a class="ah-key-act" href="\/acceptance\/atlas\/settings\/keys\/2" aria-label="Change TILE_CDN_TOKEN in acceptance\/atlas">Change<\/a>/);
-    assert.match(page, /given by you<span class="ah-key-when"> · last used/);
-    assert.match(page, /href="\/agents\/ada\/builder-1\?confirm=release#release">Revoke</);
+    assert.match(page, /class="ah-uses"[^>]*>Uses TILE_CDN_TOKEN in acceptance\/atlas, and holds your Claude login for Remote Control\./);
+    assert.match(page, /<a class="ah-key-act" href="\/acceptance\/atlas\/settings\/keys\/2" aria-label="Change TILE_CDN_TOKEN in acceptance\/atlas"[^>]*>Change<\/a>/);
+    assert.match(page, /given by you<span class="ah-key-when"[^>]*> · last used/);
+    assert.match(page, /href="\/agents\/ada\/builder-1\?confirm=release#release"[^>]*>Revoke</);
     const release = await (
       await get("/agents/ada/builder-1?confirm=release")
     ).text();
