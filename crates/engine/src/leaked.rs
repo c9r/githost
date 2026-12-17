@@ -6,19 +6,17 @@
 //! them (`o` is a web session's), the version at most 6 digits and the account id at most 16, neither
 //! followed by another digit.
 //!
-//! The engine holds no keys and revokes nothing: it answers each token's account and hash (SHA-256 hex of
-//! its text, as auth keeps it), never the text, and the Repo has them revoked before any ref moves. Nothing
-//! here prints or returns a token's text.
+//! The engine holds no keys and revokes nothing. A write holding one is refused whole and nothing of it is
+//! stored: it answers each token's account and hash (SHA-256 hex of its
+//! text, as auth keeps it), never the text, and the Repo has them revoked through auth's queue. Nothing here
+//! prints or returns a token's text.
 
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-/// The most distinct tokens one write answers. Past it the write is refused whole: a pack of 10,000 fake
-/// tokens is one refusal, not 10,000 revocations.
+/// The most distinct tokens one refusal names, and has revoked: a pack of 10,000 fake tokens is one
+/// refusal and 32 revocations, not 10,000. Past it, `more` says so.
 pub const MAX_TOKENS: usize = 32;
-/// The most accounts one write's tokens may belong to: the Repo makes one revoke call per account, and
-/// that's what its receive's bound allows. Past it the write is refused whole too.
-pub const MAX_ACCOUNTS: usize = 4;
 
 const PREFIX: usize = 4; // `gh<kind>_`
 const SECRET: usize = 43;
@@ -103,14 +101,8 @@ impl Seen {
         }
     }
 
-    /// The distinct accounts the tokens belong to.
-    pub fn accounts(&self) -> usize {
-        self.by_hash.values().map(|(a, _)| *a).collect::<std::collections::BTreeSet<_>>().len()
-    }
-
-    /// More than one write can revoke: refused whole.
-    pub fn over_bound(&self) -> bool {
-        self.more || self.accounts() > MAX_ACCOUNTS
+    pub fn is_empty(&self) -> bool {
+        self.by_hash.is_empty()
     }
 }
 
@@ -127,32 +119,22 @@ pub struct Found {
     pub path: Option<String>,
 }
 
-/// A write refused because it holds more githost tokens than one write can revoke: the Repo words it.
+/// A write refused because it holds githost tokens: what was found (at most MAX_TOKENS), and whether more.
 #[derive(Debug)]
-pub struct TooMany {
-    /// How many distinct tokens were seen (at least MAX_TOKENS + 1 when `more`).
-    pub found: usize,
-    pub accounts: usize,
+pub struct TokensFound {
+    pub found: Vec<Found>,
+    pub more: bool,
 }
 
-impl std::fmt::Display for TooMany {
+impl std::fmt::Display for TokensFound {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "this push holds more githost credentials than one push can revoke ({} found, of {} accounts); remove them and push again",
-            self.found, self.accounts
-        )
+        write!(f, "this push holds githost credentials ({}{} found)", self.found.len(), if self.more { "+" } else { "" })
     }
 }
 
-impl std::error::Error for TooMany {}
+impl std::error::Error for TokensFound {}
 
 impl Seen {
-    /// The refusal for a write over the bound.
-    pub fn too_many(&self) -> TooMany {
-        TooMany { found: self.by_hash.len() + usize::from(self.more), accounts: self.accounts() }
-    }
-
     /// What was seen, traced to the commit and path that bring each (through `db`'s trees from `commits`).
     pub fn found<D: gix::objs::Find>(
         &self,
@@ -285,16 +267,12 @@ mod tests {
         let same = token('p', "7");
         seen.look(format!("{same} {same}").as_bytes(), id);
         assert_eq!(seen.by_hash.len(), 1, "the same token once");
-        for a in 1..=MAX_ACCOUNTS as u64 {
-            seen.look(token('u', &a.to_string()).as_bytes(), id);
-        }
-        assert_eq!(seen.accounts(), MAX_ACCOUNTS + 1);
-        assert!(seen.over_bound(), "past MAX_ACCOUNTS");
         let mut many = Seen::default();
         let text: String = (0..=MAX_TOKENS).map(|i| format!("ghp_{:A>43}.1.7 ", i)).collect();
         many.look(text.as_bytes(), id);
         assert_eq!(many.by_hash.len(), MAX_TOKENS);
-        assert!(many.more && many.over_bound());
-        assert!(many.too_many().to_string().contains("33 found"));
+        assert!(many.more);
+        let refused = TokensFound { found: vec![], more: true };
+        assert!(refused.to_string().contains("+ found"));
     }
 }

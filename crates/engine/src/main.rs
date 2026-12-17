@@ -803,10 +803,10 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 let n = tiny_http::Header::from_bytes("x-githost-needs-objects", needs.to_string()).unwrap();
                 answer(req, tiny_http::Response::from_data(body).with_status_code(400).with_header(h).with_header(n));
             }
-            Err(e) if e.downcast_ref::<leaked::TooMany>().is_some() => {
-                // Refused, and nothing stored: Repo words it from the counts.
-                let refused = e.downcast_ref::<leaked::TooMany>().map(|t| (t.found, t.accounts));
-                respond_json(req, 200, &ReceiveRes { error: Some(e.to_string()), tokens_refused: refused, commands, ..Default::default() })
+            Err(e) if e.downcast_ref::<leaked::TokensFound>().is_some() => {
+                // Refused, and nothing stored: Repo has them revoked and words it.
+                let (tokens, more) = e.downcast_ref::<leaked::TokensFound>().map(|t| (t.found.clone(), t.more)).unwrap_or_default();
+                respond_json(req, 200, &ReceiveRes { error: Some(e.to_string()), tokens, tokens_more: more, commands, ..Default::default() })
             }
             Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(chain(&*e)), commands, ..Default::default() }),
         }
@@ -2100,14 +2100,13 @@ struct ReceiveRes {
     sessions_truncated: bool,
     #[serde(skip_serializing_if = "is_zero")]
     sessions_ignored: usize,
-    /// githost's own tokens the pack holds (leaked.rs Found: account, hash, where; never a token), at most
-    /// leaked::MAX_TOKENS of at most leaked::MAX_ACCOUNTS accounts. The Repo has them revoked before any ref
-    /// moves, and refuses the push if it can't.
+    /// A push refused for holding githost's own tokens (leaked.rs Found: account, hash, where; never a
+    /// token), at most leaked::MAX_TOKENS, and whether there were more. Nothing of it was stored; the Repo
+    /// has them revoked.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tokens: Vec<leaked::Found>,
-    /// A push refused for holding more tokens than one push can revoke: how many, of how many accounts.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tokens_refused: Option<(usize, usize)>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    tokens_more: bool,
     /// The command list, when the engine parsed it (`parse`).
     #[serde(skip_serializing_if = "Option::is_none")]
     commands: Option<githost_wire::Commands>,
@@ -2560,7 +2559,6 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let mut commits = Vec::new();
     let mut cut = None;
     let (mut sessions, mut sessions_truncated, mut sessions_ignored) = (Vec::new(), false, 0);
-    let mut tokens: Vec<leaked::Found> = Vec::new();
     let mut protected = Vec::new();
     let mut paths = Vec::new();
     let mut hooks = pushhooks::Answer::default();
@@ -2606,14 +2604,11 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 let ids: Vec<ObjectId> = commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
                 return Err(Box::new(leaked::TokensFound { found: found.tokens.found(n, &ids)?, more: found.tokens.more }));
             }
-            // githost's own tokens (leaked.rs): more than one push can revoke refuses it whole;
-            // the rest go back to the Repo, which has them revoked before any ref moves.
-            if found.tokens.over_bound() {
-                return Err(Box::new(found.tokens.too_many()));
-            }
-            if !found.tokens.by_hash.is_empty() && let Some(n) = new.as_ref() {
+            // githost's own tokens (leaked.rs): one refuses the whole push, and the refusal
+            // path below deletes what was staged. The Repo has them revoked and says where they are.
+            if !found.tokens.is_empty() && let Some(n) = new.as_ref() {
                 let ids: Vec<ObjectId> = commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
-                tokens = found.tokens.found(n, &ids)?;
+                return Err(Box::new(leaked::TokensFound { found: found.tokens.found(n, &ids)?, more: found.tokens.more }));
             }
             (sessions, sessions_truncated) = (found.sessions, found.sessions_truncated);
             sessions_ignored = found.sessions_ignored;
@@ -2814,7 +2809,6 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             res.sessions = std::mem::take(&mut sessions);
             res.sessions_truncated = sessions_truncated;
             res.sessions_ignored = sessions_ignored;
-            res.tokens = std::mem::take(&mut tokens);
             res.tips = tips;
             res.used = used;
             res.duplicates = duplicates;
@@ -6458,7 +6452,7 @@ mod leaked_tests {
         let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
         let pack = src.join("objects/pack");
         let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack"))).unwrap();
-        assert!(!found.tokens.over_bound());
+        assert!(!found.tokens.more);
         let db = gix::odb::at(src.join("objects"), gix::hash::Kind::Sha1).unwrap();
         let ids: Vec<ObjectId> = found.commits.iter().map(|c| ObjectId::from_hex(c.as_bytes()).unwrap()).collect();
         let mut tokens = found.tokens.found(&db, &ids).unwrap();
@@ -6470,15 +6464,6 @@ mod leaked_tests {
         let answered = serde_json::to_string(&tokens).unwrap();
         assert!(!answered.contains(&in_file[4..47]) && !answered.contains(&in_message[4..47]), "never a token's text");
 
-        // More accounts than one push can revoke: refused whole, by count.
-        let many: String = (1..=5).map(|a| token(a, 'C') + "\n").collect();
-        let blob = git(&src, &["hash-object", "-w", "--stdin"], &many);
-        let tree = git(&src, &["mktree"], &format!("100644 blob {blob}\tkeys.txt\n"));
-        let commit = git(&src, &["commit-tree", &tree, "-m", "many"], "");
-        let out = git(&src, &["pack-objects", "-q", "--revs", "objects/pack/pack"], &format!("{commit}\n"));
-        let found = references(&pack.join(format!("pack-{out}.idx")), &pack.join(format!("pack-{out}.pack"))).unwrap();
-        assert!(found.tokens.over_bound());
-        assert!(found.tokens.too_many().to_string().contains("5 found, of 5 accounts"));
         std::fs::remove_dir_all(&root).ok();
     }
 }
