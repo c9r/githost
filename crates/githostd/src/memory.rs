@@ -34,6 +34,9 @@ const PACK: usize = 16 << 20;
 /// Packs a restore reads at once. Each is a round trip to githost and R2, which one after another
 /// made most of a wake's wait (brand-lead's 1.3 to 2 GB home: 131 to 203 s on standard-1). At most
 /// this many packs, compressed and not, are in memory at once: about 0.3 GB.
+/// One pack to read, and where each of its parts goes: the file, at what offset.
+type PackWants<'a> = (&'a str, Vec<(PathBuf, u64, &'a Part)>);
+
 const FETCHES: usize = 8;
 const MANIFEST: &str = "manifest";
 const VERSION: u32 = 1;
@@ -559,7 +562,7 @@ impl Memory {
         let clock = std::time::Instant::now();
         // FETCHES readers, each taking the next pack and writing out what it gives: every part is
         // its own place in its own file, so no two writes meet.
-        let wants: Vec<(&str, Vec<(PathBuf, u64, &Part)>)> = wants.into_iter().collect();
+        let wants: Vec<PackWants> = wants.into_iter().collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let failed = std::sync::Mutex::new(None::<String>);
         let reading = std::sync::atomic::AtomicU64::new(0);
