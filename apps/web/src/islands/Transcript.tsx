@@ -22,7 +22,7 @@ import {
   type Row,
 } from "../lib/transcript";
 import { sessionActs } from "../lib/acts";
-import { agentPath, profilePath } from "../lib/format";
+import { agentPath, moment, profilePath, timeOfDay } from "../lib/format";
 
 type ActRow = Act & { key: string };
 type Tool = Extract<Row, { kind: "tool" }>;
@@ -104,21 +104,6 @@ function cut(text: string): { shown: string; more: number } {
 
 // ---- times, in the reader's zone ----
 
-/** "8:12 AM", in the browser's zone; the server leaves it to the browser (its zone isn't the reader's). */
-const clockOf = (ms: number): string =>
-  new Date(ms).toLocaleTimeString("en-US", {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-const momentOf = (ms: number): string =>
-  new Date(ms).toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  });
 const dayOf = (ms: number): string =>
   new Date(ms).toLocaleDateString("en-US", {
     weekday: "long",
@@ -126,15 +111,19 @@ const dayOf = (ms: number): string =>
     day: "numeric",
   });
 
-function When({ at, shown }: { at: number | null; shown: boolean }) {
+/** A row's time of day in the reader's zone, as every githost time is written (lib/format.ts): the
+ * server writes it where it knows the zone, and the browser writes it again in its own. */
+function When({ at }: { at: number | null }) {
   if (at === null) return null;
   return (
     <time
       className="tx-when"
       dateTime={new Date(at).toISOString()}
-      title={shown ? momentOf(at) : undefined}
+      title={moment(at)}
+      data-f="time"
+      suppressHydrationWarning
     >
-      {shown ? clockOf(at) : ""}
+      {timeOfDay(at)}
     </time>
   );
 }
@@ -174,11 +163,9 @@ const isPerson = (who: string) =>
 function Message({
   r,
   agent,
-  hydrated,
 }: {
   r: Extract<Row, { kind: "brief" | "told" | "goal" | "said" }>;
   agent: string;
-  hydrated: boolean;
 }) {
   if (r.kind === "said")
     return (
@@ -188,7 +175,7 @@ function Message({
           <span className="tx-by">
             <Who login={agent} />
           </span>
-          <When at={r.at} shown={hydrated} />
+          <When at={r.at} />
         </div>
         <Words text={r.text} html={r.html} />
       </li>
@@ -216,7 +203,7 @@ function Message({
               "Started"
             )}
           </span>
-          <When at={r.at} shown={hydrated} />
+          <When at={r.at} />
         </div>
         {r.text !== "" && <Words text={r.text} html={r.html} />}
       </li>
@@ -229,7 +216,7 @@ function Message({
             <Svg name="milestone" size={14} />
           </span>
           <span className="tx-by">Its goal changed</span>
-          <When at={r.at} shown={hydrated} />
+          <When at={r.at} />
         </div>
         <Words text={r.text} html={r.html} />
       </li>
@@ -241,20 +228,14 @@ function Message({
           <Svg name="person" size={14} />
         </span>
         <span className="tx-by">Said to it</span>
-        <When at={r.at} shown={hydrated} />
+        <When at={r.at} />
       </div>
       <Words text={r.text} html={r.html} />
     </li>
   );
 }
 
-function Delivery({
-  r,
-  hydrated,
-}: {
-  r: Extract<Row, { kind: "delivery" }>;
-  hydrated: boolean;
-}) {
+function Delivery({ r }: { r: Extract<Row, { kind: "delivery" }> }) {
   const messages = r.parts.filter(
     (p): p is Extract<DeliveryPart, { kind: "message" }> =>
       p.kind === "message",
@@ -276,7 +257,7 @@ function Delivery({
             <span className="tx-by">
               <Who login={m.from} /> wrote to it
             </span>
-            <When at={r.at} shown={hydrated} />
+            <When at={r.at} />
           </div>
           <Words text={m.text} html={m.html} />
         </li>
@@ -293,12 +274,17 @@ function Delivery({
             <p className="tx-event-head">
               githost told it about{" "}
               {subjects.length === 1 ? "this" : `${subjects.length} things`}
-              <When at={r.at} shown={hydrated} />
+              <When at={r.at} />
             </p>
             <ul className="tx-subjects">
               {subjects.map((p, i) => (
                 <li key={i}>
                   {p.href !== null ? <a href={p.href}>{p.text}</a> : p.text}
+                  {p.quote !== undefined && (
+                    <blockquote className="tx-quote">
+                      <Words text={p.quote} html={p.html} />
+                    </blockquote>
+                  )}
                 </li>
               ))}
             </ul>
@@ -348,7 +334,7 @@ function stepsWords(steps: readonly Step[]): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function StepView({ r }: { r: Step }) {
+function StepView({ r, live }: { r: Step; live: boolean }) {
   if (r.kind === "thought")
     return (
       <li className="tx-step">
@@ -370,7 +356,9 @@ function StepView({ r }: { r: Step }) {
           <span className="tx-step-name">{r.name}</span>{" "}
           <span className="tx-step-what">{r.what}</span>
           {r.error && <span className="tx-err"> failed</span>}
-          {r.result === null && <span className="tx-wait"> no answer yet</span>}
+          {r.result === null && live && (
+            <span className="tx-wait"> no answer yet</span>
+          )}
         </summary>
         <div className="tx-step-detail">
           <p className="tx-label">Input</p>
@@ -394,7 +382,7 @@ function StepView({ r }: { r: Step }) {
   );
 }
 
-function Steps({ steps }: { steps: Step[] }) {
+function Steps({ steps, live }: { steps: Step[]; live: boolean }) {
   const failed = steps.some((s) => s.kind === "tool" && s.error);
   return (
     <li className="tx-steps">
@@ -405,7 +393,7 @@ function Steps({ steps }: { steps: Step[] }) {
         </summary>
         <ol className="tx-step-list">
           {steps.map((s, i) => (
-            <StepView key={`${s.n}-${i}`} r={s} />
+            <StepView key={`${s.n}-${i}`} r={s} live={live} />
           ))}
         </ol>
       </details>
@@ -413,15 +401,7 @@ function Steps({ steps }: { steps: Step[] }) {
   );
 }
 
-function ActView({
-  a,
-  agent,
-  hydrated,
-}: {
-  a: ActRow;
-  agent: string;
-  hydrated: boolean;
-}) {
+function ActView({ a, agent }: { a: ActRow; agent: string }) {
   return (
     <li
       className="tx-event tx-act"
@@ -442,7 +422,7 @@ function ActView({
               </>
             )}
           </a>
-          <When at={a.at} shown={hydrated} />
+          <When at={a.at} />
         </p>
         {a.said !== undefined && (
           <p className="tx-said-there">{`“${a.said}”`}</p>
@@ -452,16 +432,10 @@ function ActView({
   );
 }
 
-function Note({
-  r,
-  hydrated,
-}: {
-  r: Extract<Row, { kind: "note" }>;
-  hydrated: boolean;
-}) {
+function Note({ r }: { r: Extract<Row, { kind: "note" }> }) {
   return (
     <li id={`L${r.n}`} className="tx-note">
-      <span>{r.text}</span> <When at={r.at} shown={hydrated} />
+      <span>{r.text}</span> <When at={r.at} />
     </li>
   );
 }
@@ -690,11 +664,11 @@ export default function Transcript(p: Props) {
   let day = "";
   const flush = () => {
     if (run.length > 0)
-      out.push(<Steps key={`s${run[0]!.n}-${out.length}`} steps={run} />);
-    for (const a of runActs)
       out.push(
-        <ActView key={a.key} a={a} agent={p.agent} hydrated={hydrated} />,
+        <Steps key={`s${run[0]!.n}-${out.length}`} steps={run} live={live} />,
       );
+    for (const a of runActs)
+      out.push(<ActView key={a.key} a={a} agent={p.agent} />);
     run = [];
     runActs = [];
   };
@@ -729,16 +703,11 @@ export default function Transcript(p: Props) {
     }
     flush();
     const key = `${r.kind}${r.n}-${out.length}`;
-    if (r.kind === "delivery")
-      out.push(<Delivery key={key} r={r} hydrated={hydrated} />);
-    else if (r.kind === "note")
-      out.push(<Note key={key} r={r} hydrated={hydrated} />);
-    else
-      out.push(<Message key={key} r={r} agent={p.agent} hydrated={hydrated} />);
+    if (r.kind === "delivery") out.push(<Delivery key={key} r={r} />);
+    else if (r.kind === "note") out.push(<Note key={key} r={r} />);
+    else out.push(<Message key={key} r={r} agent={p.agent} />);
     for (const a of after)
-      out.push(
-        <ActView key={a.key} a={a} agent={p.agent} hydrated={hydrated} />,
-      );
+      out.push(<ActView key={a.key} a={a} agent={p.agent} />);
   }
   flush();
 

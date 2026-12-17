@@ -26,6 +26,8 @@ interface MoveOptions {
    * ended there (jobs-ops.ts finish). Nothing else leaves stopping but for ended.
    */
   readonly unstop?: boolean | undefined;
+  /** The cause it shares with other moves: one runner report ending several sessions. */
+  readonly incident?: string | undefined;
 }
 
 function tellOf(
@@ -46,6 +48,7 @@ function tellOf(
       kept: o.kept ?? null,
       until: o.until ?? null,
       remoteControlUrl: s.remoteControlUrl,
+      incident: o.incident ?? null,
     },
     now,
   );
@@ -234,6 +237,8 @@ function reconcile(
   const unknown: string[] = [];
   const moved: RunnerQueue.QueueSession[] = [];
   const held = new Set<string>();
+  // The sessions this report ends unasked share one cause: their makers hear one line for them all.
+  const incident = "runner:" + context.entity.runnerId + ":" + String(now);
   for (const s of report.sessions) {
     const mine = SessionsSql.selectSession(sql, s.session);
     if (s.state !== "ended") held.add(s.session);
@@ -253,6 +258,7 @@ function reconcile(
       s.state === "ended"
         ? moveSession(context, s.session, "ended", now, {
             why: s.why ?? "ended on the runner",
+            incident,
           })
         : moveSession(context, s.session, s.state, now, {
             nativeId: s.native_id,

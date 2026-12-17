@@ -2182,6 +2182,64 @@ describe("threads: settling, counts and reads", () => {
     });
   });
 
+  it("folds account notices that share a cause into one line, counting the agents (program#393 journey 6)", async () => {
+    const name = await fresh("stranger");
+    const ended = (n: number, agent: number) =>
+      ok(name, "POST", "/deliver", auth("deliver"), {
+        ...delivery(0, { event: "ended:" + String(agent) + ":" + String(n) }),
+        repo: null,
+        subject: {
+          type: "AccountNotice",
+          id: "runner:r1:1000",
+          title: "agent-" + String(agent) + " stopped without being asked",
+          url: "/agents/stranger/agent-" + String(agent),
+          many: {
+            title: "{n} of your agents stopped at once, without being asked",
+            url: "/agents",
+          },
+        },
+        reason: "account",
+        actor: { accountId: agent, kind: "Bot", ownerId: null },
+      });
+    await ended(1, 2 ** 40 + 1);
+    expect((await threadsOf(name, "stranger")).threads).toMatchObject([
+      {
+        subject: {
+          title: "agent-1099511627777 stopped without being asked",
+          url: "/agents/stranger/agent-1099511627777",
+        },
+      },
+    ]);
+    await ended(2, 2 ** 40 + 2);
+    await ended(3, 2 ** 40 + 3);
+    // The same agent again counts once.
+    await ended(4, 2 ** 40 + 3);
+    const { threads } = await threadsOf(name, "stranger");
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({
+      unread: true,
+      subject: {
+        title: "3 of your agents stopped at once, without being asked",
+        url: "/agents",
+      },
+    });
+    // Another cause is a line of its own.
+    await ok(name, "POST", "/deliver", auth("deliver"), {
+      ...delivery(0, { event: "ended:9:9" }),
+      repo: null,
+      subject: {
+        type: "AccountNotice",
+        id: "runner:r2:2000",
+        title: "agent-9 stopped without being asked",
+        url: "/agents/stranger/agent-9",
+        many: { title: "{n} of your agents stopped at once", url: "/agents" },
+      },
+      reason: "account",
+      actor: { accountId: 2 ** 40 + 9, kind: "Bot", ownerId: null },
+    });
+    expect((await threadsOf(name, "stranger")).threads).toHaveLength(2);
+  });
+
   it("refuses a delivery sealed for another account, and takes one sealed for its own (repo's key asks)", async () => {
     const name = await fresh("stranger");
     const forPerson = await call(

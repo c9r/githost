@@ -79,6 +79,7 @@ async function receiveAccountMessage(
     case "tree/step":
       return await TreeActor.receive(access, message);
     case "usage/goal":
+    case "usage/cause":
       return await UsageActor.receive(access, message);
     case "transcript/retention":
     case "transcript/merge":

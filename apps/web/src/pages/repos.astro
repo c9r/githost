@@ -1,5 +1,5 @@
 ---
-// Every repository the viewer can read, most recently updated first, a page at a time, and what
+// Every repository the viewer can read, most recently pushed first, a page at a time, and what
 // happened lately beside them. A row says what a person wants from a list of repositories: its name
 // and their access, when it was last pushed, the latest push's ref and who made it, how many refs it
 // has and what's open for review, from repo's facts. On repo's merged reads (lib/account/repos.ts)
@@ -35,7 +35,7 @@ const count = at.after === null && page.next === null ? exactly(repos.length) : 
 const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "write", maintain: "maintain", admin: "admin" };
 ---
 <Layout title="Repositories" section="repos">
-  <PageHeader title="Repositories">{repos.length > 0 && <Fragment slot="description"><Count n={count} one="repository" many="repositories" why="Counted to this page: the rest are on the pages after it" /> you can see, most recently updated first.</Fragment>}</PageHeader>
+  <PageHeader title="Repositories">{repos.length > 0 && <Fragment slot="description"><Count n={count} one="repository" many="repositories" why="Counted to this page: the rest are on the pages after it" /> you can see, most recently pushed first.</Fragment>}</PageHeader>
   <div class="rp">
     <section aria-labelledby="repos-h" class="rp-main">
       <h2 id="repos-h" class="sr-only">All repositories</h2>

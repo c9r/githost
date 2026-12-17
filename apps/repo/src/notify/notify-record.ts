@@ -589,8 +589,16 @@ function deliver(
       },
     });
   }
-  // The actor's own change is a look: their thread on the item is read up to it.
-  if (event.actor !== null && pass.kind === "all")
+  // The actor's own change is a look: their thread on the item is read up to it. Not a reference
+  // from another repository: its writer acted there, and may not read here (issues-xref.ts).
+  if (
+    event.actor !== null &&
+    pass.kind === "all" &&
+    !(
+      event.type === "issues.cross_referenced" &&
+      event.payload["from"] !== "here"
+    )
+  )
     outbox.put(Notify.inboxDest(event.actor.accountId), {
       type: "inbox/delivery",
       at: event.at,

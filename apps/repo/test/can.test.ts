@@ -1954,3 +1954,43 @@ describe("can(): the owner's Tenant's answer is held for a minute for reads, nev
     expect(newer.role).toBe(2);
   });
 });
+
+describe("an archived repository", () => {
+  it("is read-only to everyone, its admins too, in GitHub's words; its settings stay an admin's", async () => {
+    const archive = (sql: SqlStorage): Claims => {
+      sql.exec(
+        "UPDATE repo SET settings = json_set(settings, '$.archived', json('true'))",
+      );
+      return person(OWNER);
+    };
+    const said: string[] = [];
+    const as = (action: Action, params: Params = {}) =>
+      decide({
+        claims: person(OWNER),
+        action,
+        params,
+        reach: { role: "admin" },
+        seed: archive,
+        refusedSaying: (m) => said.push(m),
+      });
+    for (const action of [
+      "issues:write",
+      "issues:triage",
+      "pulls:write",
+      "pulls:review",
+      "pulls:merge",
+      "actions:write",
+    ] as const)
+      expect(await as(action)).toEqual(refused(403, "forbidden"));
+    expect(await as("contents:write", push("refs/heads/main"))).toEqual(
+      refused(403, "forbidden"),
+    );
+    expect(new Set(said)).toEqual(
+      new Set(["Repository was archived so is read-only."]),
+    );
+    expect(await as("contents:read")).toMatchObject({ ok: true });
+    expect(await as("issues:read")).toMatchObject({ ok: true });
+    // Unarchiving is a setting: an admin still may.
+    expect(await as("settings:write")).toMatchObject({ ok: true });
+  });
+});

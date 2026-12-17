@@ -51,8 +51,8 @@ const orgAgent = (access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean =>
  * The caller's standing here, as this Tenant judges its own people: a person's Tenant counts them and
  * their agents as its owner; an org's owners own it and its members are members. An org's agent
  * (orgAgent) stands by its grant's `organization_projects`, as GitHub's fine-grained tokens do: write
- * a member, read a reader (read only, whatever the base role). Without it, one the org owns is still
- * a reader; another is outside. Anyone else is outside.
+ * a member (an owner, with the org's owner rights: TenantAuth.ownsAsAgent), read a reader (read only,
+ * whatever the base role). Without it, one the org owns is still a reader; another is outside. Anyone else is outside.
  */
 function standing(access: Tenant.ContextAccess): Projects.ProjectStanding {
   const p = TenantAuth.principalOf(access);
@@ -103,7 +103,8 @@ function standingHeld(
   if (kind !== "User" && p.kind === "agent") {
     if (!orgAgent(access, p)) return "outside";
     const level = orgProjects(access, p);
-    if (level === "write") return "member";
+    if (level === "write")
+      return TenantAuth.ownsAsAgent(access, p) ? "owner" : "member";
     // The org's own agents read its Projects by default, as its members do (product-head): they're
     // part of the org. Write stays explicit, and so does a person's agent working inside it.
     if (level === "read" || p.owner === access.context.entity.tenantId)
