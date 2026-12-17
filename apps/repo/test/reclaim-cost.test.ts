@@ -154,6 +154,8 @@ type Measured = {
 type Hour = {
   roots: number;
   pushes: number;
+  /** What the pushes' own statements read and wrote, summed, and of the writes the roots log's rows. */
+  push: Rows & { logged: number };
   jobs: Measured[];
   written: number;
   read: number;
@@ -227,6 +229,7 @@ async function hour(repoId: number, shape: typeof SHAPE): Promise<Hour> {
   vi.useFakeTimers({ toFake: ["Date"] });
   const measured: Measured[] = [];
   let pushes = 0;
+  const push = { read: 0, written: 0, logged: 0 };
   let keptSeq = shape.kept;
   // When pushes land: a seeded Poisson stream, one every PUSH_EVERY_S on average, so they fall
   // anywhere in a job's run as they do on githost.ai.
@@ -251,7 +254,14 @@ async function hour(repoId: number, shape: typeof SHAPE): Promise<Hour> {
         const forced = pushes % 3 === 2;
         const b = pushes % shape.refs;
         pushes++;
-        await inRepo(repoId, (c) => {
+        await inRepo(repoId, (ctx) => {
+          const meter = counting(ctx.sql);
+          const c = { ...ctx, sql: meter.sql };
+          const log = (): number =>
+            ctx.sql
+              .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_roots_changed")
+              .one().n;
+          const logBefore = log();
           c.storage.transactionSync(() => {
             const to = fresh();
             const from = branches[b] ?? "";
@@ -294,6 +304,10 @@ async function hour(repoId: number, shape: typeof SHAPE): Promise<Hour> {
             PacksSql.clearWork(c.sql, "repack");
             c.sql.exec("DELETE FROM actor_queue WHERE type = 'packs/repack'");
           });
+          const rows = meter.take();
+          push.read += rows.read;
+          push.written += rows.written;
+          push.logged += log() - logBefore;
         });
       }
       // The running job's report, JOB_S after its start, and its swap.
@@ -391,6 +405,7 @@ async function hour(repoId: number, shape: typeof SHAPE): Promise<Hour> {
   return {
     roots,
     pushes,
+    push,
     jobs: measured,
     written: sum((j) => j.start.written + j.swap.written),
     read: sum((j) => j.start.read + j.swap.read),
@@ -446,6 +461,11 @@ function summary(
         name,
         roots: h.roots,
         pushes: h.pushes,
+        perPush: {
+          read: Math.round(h.push.read / h.pushes),
+          written: Math.round(h.push.written / h.pushes),
+          logged: Math.round((h.push.logged / h.pushes) * 10) / 10,
+        },
         jobs: h.jobs.length,
         ...out,
       }),

@@ -13,7 +13,6 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ForksSql from "../src/forks/forks-sql.ts";
 import {
-  JOB_DEADLINE_MS,
   type ReclaimMessage,
   type RepackMessage,
   type SwapMessage,
