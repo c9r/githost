@@ -1,0 +1,141 @@
+---
+/**
+ * A Project view as a table (VIEWS.md LayoutProps): one `<table>`, its columns the view's visible
+ * fields (Title first, always), its rows each group's items in the view's order. When the view
+ * groups its rows, each group is a row group headed by its name and count (an assignee's mark, an
+ * iteration's dates). A cell's values draw as a card's do (FieldValue); the built-in fields from
+ * the row itself. A group with more than its first page ends in a Load more row, which reloads the
+ * page with that group's next page.
+ *
+ * A board view shown as a table (`layout=table`) keeps its columns in the Grid: their rows follow
+ * one another, column by column, each with its own Load more.
+ *
+ * Read-only in this increment.
+ *
+ * @example <TableLayout project={p} view={v} read={grid} href={href} can={can} gap={undefined} />
+ */
+import type { FieldVal, Grid, GridRow } from "@githost/repo/projects";
+import type { LayoutProps } from "../../lib/projects/layout";
+import { fieldsById, rowHref, rowRef, spansRepos } from "../../lib/projects/rows";
+import { PER_CELL } from "../../lib/projects/view-href";
+import IdentityMark from "../IdentityMark.astro";
+import Label from "../Label.astro";
+import TitleText from "../TitleText.astro";
+import FieldValue from "./FieldValue.astro";
+import HeadingName from "./HeadingName.astro";
+import ItemState from "./ItemState.astro";
+
+type Props = LayoutProps<Grid>;
+const { view, read: grid, href, gap } = Astro.props;
+const fields = fieldsById(grid.fields);
+const spans = spansRepos(grid);
+// Title first, always; then the view's other visible fields, in its order.
+const title = grid.fields.find((f) => f.dataType === "TITLE");
+const others = view.visibleFields.flatMap((id) => {
+  const f = fields.get(id);
+  return f === undefined || f.dataType === "TITLE" ? [] : [f];
+});
+const columns: readonly FieldVal[] = title === undefined ? others : [title, ...others];
+const span = Math.max(columns.length, 1);
+const only = grid.groups[0];
+const grouped = !(grid.groups.length === 1 && only !== undefined && only.key === "all");
+const columnName = (key: string): string => grid.columns.find((c) => c.key === key)?.name ?? key;
+const several = grid.columns.filter((c) => !c.hidden).length > 1;
+const valueOf = (r: GridRow, f: FieldVal) => r.values.find((v) => v.fieldId === f.fieldId);
+---
+<div class="pj-table-wrap" role="region" aria-label={`${view.name}, a table`} tabindex="0">
+  <table class="pj-table">
+    <caption class="sr-only">{view.name}</caption>
+    <thead>
+      <tr>
+        {columns.map((f) => <th scope="col" class:list={{ "pj-t-title": f.dataType === "TITLE", "pj-t-num": f.dataType === "NUMBER" || f.dataType === "SUB_ISSUES_PROGRESS" }}>{f.name}</th>)}
+        {columns.length === 0 && <th scope="col">Title</th>}
+      </tr>
+    </thead>
+    {grid.groups.map((g) => (
+      <tbody class="pj-g">
+        {grouped && (
+          <tr class="pj-ghead">
+            <th scope="rowgroup" colspan={span}><HeadingName heading={g} count={g.count} /></th>
+          </tr>
+        )}
+        {g.cells.every((c) => c.rows.length === 0) && <tr class="pj-none"><td colspan={span} class="small muted">None</td></tr>}
+        {g.cells.map((c) => {
+          const gapAt = gap !== undefined && gap.group === g.key && gap.column === c.column ? Math.min(PER_CELL, c.rows.length) : -1;
+          return (
+            <>
+              {c.rows.map((r, ri) => {
+                const link = rowHref(r);
+                const ref = rowRef(r, spans);
+                return (
+                  <>
+                    {ri === gapAt && <tr class="pj-gap"><td colspan={span} class="small muted">Earlier items here are on the page before. <a href={href.with({})}>Back to the first ones</a></td></tr>}
+                    <tr class="pj-row" data-item={r.itemId}>
+                      {columns.map((f) => {
+                        if (f.dataType === "TITLE")
+                          return (
+                            <th scope="row" class="pj-t-title">
+                              <span class="pj-t-line">
+                                <ItemState row={r} />
+                                {link !== undefined ? <a href={link}><TitleText text={r.title} /></a> : <span class="pj-t-draft"><TitleText text={r.title} /></span>}
+                                {ref !== "" && <span class="small muted pj-t-ref">{ref}</span>}
+                              </span>
+                            </th>
+                          );
+                        if (f.dataType === "ASSIGNEES")
+                          return (
+                            <td>
+                              <span class="pj-t-people">
+                                {r.assignees.map((p) => <span class="pj-t-person"><IdentityMark name={p.login} kind={p.type} size={20} />{p.login}</span>)}
+                              </span>
+                            </td>
+                          );
+                        if (f.dataType === "LABELS") return <td><span class="pj-t-labels">{r.labels.map((l) => <Label size="sm">{l.name}</Label>)}</span></td>;
+                        if (f.dataType === "REPOSITORY") return <td class="pj-t-nowrap">{r.repo === null ? "" : `${r.repo.owner}/${r.repo.name}`}</td>;
+                        if (f.dataType === "PARENT_ISSUE") return <td>{r.parent === null ? "" : (r.parent.title ?? `#${r.parent.number}`)}</td>;
+                        if (f.dataType === "SUB_ISSUES_PROGRESS") return <td class="pj-t-num">{r.subIssues.total > 0 ? `${r.subIssues.completed} of ${r.subIssues.total}` : ""}</td>;
+                        if (f.dataType === "ISSUE_TYPE") return <td>{r.issueType ?? ""}</td>;
+                        const v = valueOf(r, f);
+                        return <td class:list={{ "pj-t-num": f.dataType === "NUMBER" }}>{v !== undefined && <FieldValue value={v} field={f} />}</td>;
+                      })}
+                    </tr>
+                  </>
+                );
+              })}
+              {c.after !== null && (
+                <tr class="pj-more">
+                  <td colspan={span} class="small">
+                    <a href={href.loadMore({ group: g.key, column: c.column, after: c.after })}>Load more<span class="sr-only">{grouped ? ` in ${g.name}` : ""}{several ? ` in ${columnName(c.column)}` : ""}</span></a>
+                    <span class="muted"> · {c.rows.length} of {c.count}{several ? ` in ${columnName(c.column)}` : ""}</span>
+                  </td>
+                </tr>
+              )}
+            </>
+          );
+        })}
+      </tbody>
+    ))}
+  </table>
+</div>
+{grid.groupsMore > 0 && <p class="small muted">{grid.groupsMore === 1 ? "1 more group" : `${grid.groupsMore} more groups`} not shown.</p>}
+<style>
+  .pj-table-wrap { border: 1px solid var(--border-default); border-radius: var(--radius-container); background: var(--bg-canvas); overflow-x: auto; overscroll-behavior-x: contain; }
+  .pj-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--text-sm); }
+  .pj-table :is(th, td) { padding: var(--space-2) var(--space-3); text-align: start; vertical-align: middle; border-top: 1px solid var(--border-muted); font-weight: var(--fw-normal); }
+  .pj-table thead th { position: sticky; top: 0; z-index: 2; border-top: 0; min-height: 36px; background: var(--bg-subtle); color: var(--fg-muted); font-weight: var(--fw-semibold); white-space: nowrap; }
+  /* Group heads: a band with the name and its count. */
+  .pj-ghead th { padding-block: var(--space-2); background: var(--bg-subtle); border-top: 1px solid var(--border-default); font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .pj-row { background: var(--bg-canvas); }
+  .pj-row:hover { background: var(--bg-hover-subtle, var(--bg-subtle)); }
+  .pj-t-title { min-width: 16rem; width: 40%; }
+  .pj-t-line { display: inline-flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+  .pj-t-line > :global(.pj-state) { align-self: center; }
+  .pj-t-title a, .pj-t-draft { font-weight: var(--fw-medium); color: var(--fg-default); text-decoration: none; overflow-wrap: anywhere; }
+  .pj-t-title a:hover { text-decoration: underline; }
+  .pj-t-ref, .pj-t-nowrap { white-space: nowrap; }
+  .pj-t-num { text-align: end !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pj-t-people { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .pj-t-person { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+  .pj-t-labels { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+  .pj-gap td { border-top-style: dashed; }
+</style>

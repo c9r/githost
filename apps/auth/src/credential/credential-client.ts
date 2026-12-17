@@ -108,6 +108,22 @@ async function endSession(
   await Client.callAccount(access, ref, "DELETE", "/sessions/current", null);
 }
 
+/** `POST /credential/leaked`: end the account's live credentials these hashes name (leaked-ops.ts). */
+async function postLeaked(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.LeakedBody,
+): Promise<Credential.LeakedResult> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/credential/leaked",
+    { json: body },
+  );
+  return response.json<Credential.LeakedResult>();
+}
+
 /** `GET /tokens`: the account's live tokens. */
 async function listTokens(
   access: Client.AccountAccess,
@@ -370,6 +386,7 @@ async function endCredentials(
 }
 
 export {
+  postLeaked,
   verifyCredential,
   verifyForFront,
   openSession,
