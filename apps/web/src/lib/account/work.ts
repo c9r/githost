@@ -16,6 +16,8 @@ export interface WorkRow {
   readonly repo: string;
   /** What it said, for a comment: its first words, as the drawing's "Said" row quotes them. */
   readonly said?: string | undefined;
+  /** The comment whole, where `said` is only its start: the row opens it in place. */
+  readonly whole?: string | undefined;
   /** For a fold: how many times ("4 pushes"). */
   readonly times: number;
   readonly at: number;
@@ -46,16 +48,23 @@ export function workOf(
 /** How much of a comment a row quotes. */
 const SAID_CHARS = 160;
 
-/** A comment's first paragraph as one line, cut at a word; undefined for none. */
-function saidOf(body: string | null): string | undefined {
+/**
+ * A comment's first paragraph as one line, cut at a word, and the whole comment where that's less
+ * than all of it (a closing "but I haven't checked X" is what a cut loses, so it's one press away);
+ * undefined for none.
+ */
+function saidOf(
+  body: string | null,
+): { said: string; whole: string | undefined } | undefined {
   if (body === null) return undefined;
-  const first = (body.trim().split(/\n\s*\n/)[0] ?? "")
-    .replace(/\s+/g, " ")
-    .trim();
+  const all = body.trim();
+  const first = (all.split(/\n\s*\n/)[0] ?? "").replace(/\s+/g, " ").trim();
   if (first === "") return undefined;
-  if (first.length <= SAID_CHARS) return first;
-  const cut = first.slice(0, SAID_CHARS);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), SAID_CHARS / 2))}…`;
+  const cut =
+    first.length <= SAID_CHARS
+      ? first
+      : `${first.slice(0, SAID_CHARS).slice(0, Math.max(first.slice(0, SAID_CHARS).lastIndexOf(" "), SAID_CHARS / 2))}…`;
+  return { said: cut, whole: cut === all ? undefined : all };
 }
 
 function rowOf(e: GitEvent): WorkRow | null {
@@ -106,7 +115,9 @@ function rowOf(e: GitEvent): WorkRow | null {
     case "issue_comment": {
       if (e.action !== "created") return null;
       const said = saidOf(e.body);
-      return said === undefined ? on("Commented") : { ...on("Said"), said };
+      return said === undefined
+        ? on("Commented")
+        : { ...on("Said"), said: said.said, whole: said.whole };
     }
   }
 }

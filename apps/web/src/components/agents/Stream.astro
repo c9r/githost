@@ -169,7 +169,8 @@ const statusName = (on: NonNullable<Status["issue"]>) => ("number" in on ? `${on
   .sx-said .sx-card-head { background: var(--bg-canvas); }
   .sx-on { font-weight: var(--fw-medium); overflow-wrap: anywhere; }
   .sx-when { font-size: var(--text-meta); color: var(--fg-muted); white-space: nowrap; }
-  .sx-text { margin: 0; padding: var(--space-3) var(--card-pad); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-body); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; line-clamp: 8; overflow: hidden; }
+  .sx-text { margin: 0; padding: var(--space-3) var(--card-pad); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-body); }
+  /* Whole, never clamped: what an agent's work rests on is in its own words, often at the end. */
   .sx-heard { display: flex; align-items: center; gap: var(--space-1); margin: 0; padding: 0 var(--card-pad) var(--space-3); font-size: var(--text-meta); color: var(--fg-default); }
   .sx-heard :global(svg) { color: var(--fg-success); }
   .sx-heard.is-not { font-weight: var(--fw-medium); }
