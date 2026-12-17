@@ -358,8 +358,14 @@ describe("POST /objects", () => {
       const fenced = () =>
         w.calls
           .filter(([a]) => a === "make")
-          .map(([, p]) => p["unreadable"])
+          .map(([, p]) => ({
+            unreadable: p["unreadable"],
+            lent: p["lent"],
+            reach: p["reach"],
+          }))
           .at(-1);
+      // The fork's last scan, whose reachable set says what of the lent packs is its own.
+      PacksSql.setReach(sql, { key: `${own}scan.reach`, seq: 1 }, 0);
       const made = (access: Repo.ContextAccess, object: Objects.Ask) =>
         ObjectsOps.make(access, { object, api: "https://x/api" }, 10);
       await made(as(new Set([8])), blob);
@@ -382,10 +388,19 @@ describe("POST /objects", () => {
     });
     expect(out.own).not.toBe("r7/");
     // Content alone names nothing: nobody is asked.
-    expect(out.byContent).toEqual({ asked: [], fenced: [] });
-    // The parent can't be read by this writer: what only its packs hold is answered as not here.
-    expect(out.byId).toEqual({ asked: [7, 8], fenced: ["r7/parent.pack"] });
-    expect(out.reading).toEqual({ asked: [7, 8], fenced: [] });
+    const none = { unreadable: [], lent: undefined, reach: undefined };
+    expect(out.byContent).toEqual({ asked: [], fenced: none });
+    // The parent can't be read by this writer: what only its packs hold is answered as not here,
+    // but for what the fork's own last scan reached (make.rs `lent`).
+    expect(out.byId).toEqual({
+      asked: [7, 8],
+      fenced: {
+        unreadable: [],
+        lent: ["r7/parent.pack"],
+        reach: `${out.own}scan.reach`,
+      },
+    });
+    expect(out.reading).toEqual({ asked: [7, 8], fenced: none });
     // Past MAX_LENDERS nobody is asked: the route's bound (objects-routes.ts) counts at most 4.
     expect(out.deepAsked).toBe(0);
     expect(out.deep).toMatch(
