@@ -544,7 +544,9 @@ take a passkey (a test browser, a kiosk) their own page session:
 - The code is kept only as its hash and taken atomically when used. A code whose token was revoked
   or ended since is refused, as is a used or expired one.
 - The browser gets a person's page session with the token's authority and no more: it can't make
-  tokens or change credentials, and it ends no later than the token. The audit log records the
+  tokens, change credentials or make another link, and it ends no later than the token. It can do
+  whatever the token can, giving an agent a saved key included, so open the link only in a browser
+  you'd hand the token itself to. The audit log records the
   link's making ("sign-in", `link: "made"`, with the token's id) and its use (`link: "used"`, with
   the session's id); never the code or the URL.
 
