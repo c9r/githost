@@ -392,17 +392,146 @@ export function bindingTarget(base: string): Target {
 }
 
 /**
+ * An R2 bucket read through Cloudflare's own API (`/accounts/<id>/r2/buckets/<bucket>/objects/<key>`)
+ * with an account API token, such as the one a deployer holds: the way back out of the bucket when no
+ * R2 key exists for it, and none does for githost.ai's (restore-plan.md). It only reads. The scheduled
+ * run is the bucket's one writer, and a copy that could also be written by whoever restores is one
+ * mistake from losing what it keeps. A 5xx or a dropped connection is tried again, up to five times.
+ */
+export function cloudflareTarget(config: {
+  accountId: string;
+  bucket: string;
+  token: string;
+  api?: string;
+  /** Requests started each second, at most: 2 by default, 600 of the API's ~1,200 in 5 minutes. */
+  perSecond?: number;
+}): Target {
+  const root = `${(config.api ?? "https://api.cloudflare.com/client/v4").replace(/\/$/, "")}/accounts/${config.accountId}/r2/buckets/${config.bucket}`;
+  const encodeKey = (k: string): string =>
+    k.split("/").map(encodeURIComponent).join("/");
+  // At most `perSecond` requests start each second, so a download leaves the rest of the API's allowance
+  // (shared by everything the account's tokens do, a deploy included) to others.
+  const gap = 1000 / (config.perSecond ?? 2);
+  let next = 0;
+  const turn = async (): Promise<void> => {
+    const now = Date.now();
+    const at = Math.max(now, next);
+    next = at + gap;
+    if (at > now) await new Promise((d) => setTimeout(d, at - now));
+  };
+  async function get(path: string, bytes = 0): Promise<Response> {
+    for (let attempt = 1; ; attempt++) {
+      await turn();
+      try {
+        const r = await fetch(`${root}/${path}`, {
+          headers: { authorization: `Bearer ${config.token}` },
+          signal: AbortSignal.timeout(60_000 + Math.ceil(bytes / 65536) * 1000),
+        });
+        // Cloudflare's API allows a token about 1,200 requests in 5 minutes, and a backup is thousands of
+        // small files: a 429 waits as long as it's told (a minute if it isn't), not counted as a try.
+        if (r.status === 429) {
+          await r.arrayBuffer();
+          const wait = Number(r.headers.get("retry-after"));
+          await new Promise((d) =>
+            setTimeout(
+              d,
+              (Number.isFinite(wait) && wait > 0 ? wait : 60) * 1000,
+            ),
+          );
+          attempt--;
+          continue;
+        }
+        if (r.status >= 500 && attempt < 5) {
+          await r.arrayBuffer();
+          throw new Error(`GET ${path} → ${r.status}`);
+        }
+        return r;
+      } catch (e) {
+        if (attempt >= 5) throw e;
+        await new Promise((d) => setTimeout(d, 250 * 2 ** attempt));
+      }
+    }
+  }
+  const refused = async (r: Response, what: string): Promise<never> => {
+    throw new Error(`${what}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+  };
+  const readOnly = (): never => {
+    throw new Error(
+      "this bucket is read through Cloudflare's API, which only reads: write with the bucket's own key or binding",
+    );
+  };
+  return {
+    // The API's object GET has no HEAD (and ignores Range), so the size comes from a one-key listing.
+    async head(key) {
+      const r = await get(
+        `objects?prefix=${encodeURIComponent(key)}&per_page=1`,
+      );
+      if (r.status !== 200) return refused(r, `list ${key}`);
+      const body = (await r.json()) as {
+        result: { key: string; size: number }[];
+      };
+      const o = body.result.find((x) => x.key === key);
+      return o === undefined ? null : o.size;
+    },
+    put: readOnly,
+    putJson: readOnly,
+    async getJson<T>(key: string): Promise<T | null> {
+      const r = await get(`objects/${encodeKey(key)}`);
+      if (r.status === 404) {
+        await r.arrayBuffer();
+        return null;
+      }
+      if (r.status !== 200) return refused(r, `GET ${key}`);
+      return (await r.json()) as T;
+    },
+    async download(key, file, size) {
+      // A body that drops partway is fetched again whole, as s3Target's is.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const r = await get(`objects/${encodeKey(key)}`, size ?? 0);
+          if (r.status !== 200) return await refused(r, `GET ${key}`);
+          mkdirSync(dirname(file), { recursive: true });
+          await pipeline(
+            Readable.fromWeb(r.body as WebReadableStream),
+            createWriteStream(file),
+          );
+          const got = statSync(file).size;
+          if (size !== undefined && got !== size)
+            throw new Error(`GET ${key}: ${got} bytes, expected ${size}`);
+          return got;
+        } catch (e) {
+          if (attempt >= 5) throw e;
+          await new Promise((d) => setTimeout(d, 250 * 2 ** attempt));
+        }
+      }
+    },
+  };
+}
+
+/**
  * The bucket named by the environment: BACKUP_BUCKET_URL, the scheduled backup's, through BackupEgress
  * (bindingTarget); or else BACKUP_R2_ENDPOINT (R2's S3 API for the account, or any S3 endpoint),
  * BACKUP_R2_BUCKET, BACKUP_R2_ACCESS_KEY_ID and BACKUP_R2_SECRET_ACCESS_KEY (a token for that bucket
- * alone), and BACKUP_R2_REGION ("auto", R2's, if unset), an operator's own copy. The names it lacks,
- * or the bucket.
+ * alone), and BACKUP_R2_REGION ("auto", R2's, if unset), an operator's own copy; or, to read only,
+ * BACKUP_CF_ACCOUNT_ID, BACKUP_R2_BUCKET and CLOUDFLARE_API_TOKEN (an account token that may read R2:
+ * cloudflareTarget). The names it lacks, or the bucket.
  */
 export function targetFromEnv(
   get: (name: string) => string | undefined,
 ): Target | string[] {
   const through = get("BACKUP_BUCKET_URL");
   if (through !== undefined && through !== "") return bindingTarget(through);
+  const account = get("BACKUP_CF_ACCOUNT_ID");
+  if (account !== undefined && account !== "") {
+    const token = get("CLOUDFLARE_API_TOKEN");
+    const bucket = get("BACKUP_R2_BUCKET");
+    if (token === undefined || bucket === undefined)
+      return [
+        ...(token === undefined ? ["CLOUDFLARE_API_TOKEN"] : []),
+        ...(bucket === undefined ? ["BACKUP_R2_BUCKET"] : []),
+      ];
+    return cloudflareTarget({ accountId: account, bucket, token });
+  }
   const names = [
     "BACKUP_R2_ENDPOINT",
     "BACKUP_R2_BUCKET",
