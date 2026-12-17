@@ -16,7 +16,8 @@
 //   work        PRs by agents in harbor/host: merged with sizes, one failing checks, one with changes requested
 //               twice, two with mara as requested reviewer, a comment and an issue asking mara a question
 //
-// What the host records reads its own clock ("just now"); commit dates tell the day's hours. Each step that fails
+// The host stamps what it records with its own clock; seed-team-clock.ts moves those times onto the story's day
+// afterwards, from the `clock` this writes (demo-team runs it). Commit dates and reported turns say their own hours. Each step that fails
 // warns on stderr and the rest go on. Writes <workdir>/seed.json: mara's token and session, the runner's credential
 // and the live sessions, which demo-team.ts reports every minute so the runner reads as up.
 import { execFileSync } from "node:child_process";
@@ -39,8 +40,10 @@ interface Who {
   token: string;
 }
 
-rmSync(WORK, { recursive: true, force: true });
+// Only what this seed writes: demo-team keeps the instance's state beside it, in <workdir>/state.
 mkdirSync(WORK, { recursive: true });
+rmSync(join(WORK, "host"), { recursive: true, force: true });
+rmSync(join(WORK, "seed.json"), { force: true });
 
 // ---- HTTP
 
@@ -871,6 +874,7 @@ const PRS: Pr[] = [
 // ---- The seed.
 
 const out: J = { base: BASE, person: PERSON, org: ORG };
+const seedStarted = Date.now();
 const { token: maraToken, session: maraSession } = await claimFirstAdminSession(
   BASE,
   process.env.ADMIN_CLAIM ?? "",
@@ -918,7 +922,10 @@ await R("POST", "/report", {
   budgets: true,
 });
 
-// The agents, top down.
+// ---- The day, as a timeline: each act at its story time (minutes before now), run oldest first. Before each,
+// the seed notes when it really ran beside when it happened in the story (`clock` in seed.json), so
+// scripts/seed-team-clock.ts can move what the host recorded onto the story's day.
+
 const who = new Map<string, Who>([[P, mara]]);
 const login = (name: string) => (name === P ? P : `${ORG}/${name}`);
 const tok = (name: string) => {
@@ -926,8 +933,41 @@ const tok = (name: string) => {
   if (w === undefined) throw new Error(`${name} wasn't made`);
   return w.token;
 };
-for (const m of TEAM) {
-  await step(`make ${m.name}`, async () => {
+interface Act {
+  m: number;
+  what: string;
+  run: () => Promise<void>;
+}
+const acts: Act[] = [];
+const at = (m: number, what: string, run: () => Promise<void>) =>
+  acts.push({ m, what, run });
+
+// When each member's day ends, where that's a moment of its own (minutes ago).
+const END_AT: Record<string, number> = {
+  "floor-schema": 380,
+  "bounds-audit": 260,
+  "runner-box": 150,
+  "keys-web": 500,
+  "profile-page": 470,
+  "keys-door": 60,
+  "rev-authority": 900,
+  "standing-move": 100,
+  "floor-rate": 280,
+  "architect": 330,
+  "product-head": 70,
+  "keys-lead": 55,
+  "hooks-lead": 600,
+};
+const idx = new Map(TEAM.map((m, i) => [m.name, i]));
+const startAt = (name: string) => 1000 - (idx.get(name) ?? 0) * 12;
+const statusAt = (name: string) => {
+  const end = END_AT[name];
+  return end !== undefined ? end + 5 : 8 + (((idx.get(name) ?? 0) * 7) % 40);
+};
+
+// The agents, top down.
+TEAM.forEach((m, i) =>
+  at(1400 - i * 12, `make ${m.name}`, async () => {
     const grant: J = {
       permissions: {
         contents: "write",
@@ -955,8 +995,8 @@ for (const m of TEAM) {
       login: typeof made.login === "string" ? made.login : login(m.name),
       token: String(made.token),
     });
-  });
-}
+  }),
+);
 
 // Sessions: each started by its creator (mara for her own), the runner taking each job as it comes.
 const sessions = new Map<string, string>();
@@ -1029,28 +1069,29 @@ async function sessionToken(name: string): Promise<string | undefined> {
   sessionTok.set(name, t);
   return t;
 }
+const asAgent = async (name: string) =>
+  (await sessionToken(name).catch(() => undefined)) ?? tok(name);
 
-// Issues first: sessions are set on them.
+// Issues: sessions are set on them.
 const issueNumbers = new Map<string, number>();
-for (const [key, i] of Object.entries(ISSUES)) {
-  await step(`issue ${key}`, async () => {
+Object.entries(ISSUES).forEach(([key, i], k) =>
+  at(1060 - k * 5, `issue ${key}`, async () => {
     const r = await call("POST", `/api/v3/repos/${HOST}/issues`, tok(i.by), {
       title: i.title,
       body: i.body,
       ...(key === "spendq" ? { assignees: [P] } : {}),
     });
     issueNumbers.set(key, Number(r.number));
-  });
-}
-out.issues = Object.fromEntries(issueNumbers);
+  }),
+);
 
 for (const m of TEAM) {
   if (m.end === "revoked" || m.end === "starting") continue;
-  await step(`start ${m.name}`, () => start(m));
+  at(startAt(m.name), `start ${m.name}`, () => start(m));
 }
 
 // The code: main, then each pull request on its own branch.
-await step("harbor/host's main", async () => {
+at(1020, "harbor/host's main", async () => {
   execFileSync(GIT, ["clone", "-q", authed(mara), DIR], {
     env: genv,
     stdio: "ignore",
@@ -1071,19 +1112,20 @@ await step("harbor/host's main", async () => {
       "apps/web/src/pages/agents/index.astro":
         "---\n// The agents page: a roster.\n---\n<ul></ul>\n",
     },
-    ago(24 * 60),
+    ago(1020),
   );
   push(mara, "main");
 });
 const prNumbers = new Map<string, number>();
-const prHeads = new Map<string, string>();
 for (const pr of PRS) {
-  await step(`pull ${pr.key}`, async () => {
+  at(pr.m, `pull ${pr.key}`, async () => {
     const author = { login: login(pr.by), token: tok(pr.by) };
+    // As the author: an earlier author may be retired by now, its token ended.
+    git("remote", "set-url", "origin", authed(author));
+    git("fetch", "-q", "origin");
     git("checkout", "-q", "-B", pr.branch, "origin/main");
     commit(author, pr.title, pr.files, ago(pr.m + 20));
     push(author, pr.branch);
-    git("fetch", "-q", "origin");
     const issueLine =
       pr.issue !== undefined
         ? `\n\nPart of #${String(issueNumbers.get(pr.issue))}.`
@@ -1095,27 +1137,26 @@ for (const pr of PRS) {
       body: pr.body + issueLine,
     })) as J & { head: { sha: string } };
     prNumbers.set(pr.key, Number(r.number));
-    prHeads.set(pr.key, r.head.sha);
     if (pr.checks !== undefined) {
-      const failing = pr.checks === "failure";
       await call("POST", `/api/v3/repos/${HOST}/check-runs`, author.token, {
         name: "gate",
         head_sha: r.head.sha,
         ...(pr.checks === "pending"
           ? { status: "in_progress" }
           : { status: "completed", conclusion: pr.checks }),
-        output: failing
-          ? {
-              title: "2 tests failed",
-              summary:
-                "queue.test.ts › a second trigger while one is pending writes nothing: expected 0 rows written, got 1\nqueue.test.ts › a claim survives a retry: timed out after 5000 ms",
-            }
-          : pr.checks === "pending"
-            ? { title: "Running", summary: "typecheck, unit, system" }
-            : {
-                title: "All green",
-                summary: "typecheck, unit and system tests passed",
-              },
+        output:
+          pr.checks === "failure"
+            ? {
+                title: "2 tests failed",
+                summary:
+                  "queue.test.ts › a second trigger while one is pending writes nothing: expected 0 rows written, got 1\nqueue.test.ts › a claim survives a retry: timed out after 5000 ms",
+              }
+            : pr.checks === "pending"
+              ? { title: "Running", summary: "typecheck, unit, system" }
+              : {
+                  title: "All green",
+                  summary: "typecheck, unit and system tests passed",
+                },
       });
       if (pr.checks === "success")
         await call("POST", `/api/v3/repos/${HOST}/check-runs`, author.token, {
@@ -1138,39 +1179,36 @@ for (const pr of PRS) {
           reviewers: pr.reviewers,
         },
       );
-    if (pr.merge !== undefined) {
+  });
+  const merger = pr.merge;
+  if (merger !== undefined)
+    at(pr.m - 25, `merge ${pr.key}`, async () => {
+      const n = String(prNumbers.get(pr.key));
       await call(
         "POST",
-        `/api/v3/repos/${HOST}/pulls/${String(r.number)}/reviews`,
-        tok(pr.merge),
+        `/api/v3/repos/${HOST}/pulls/${n}/reviews`,
+        tok(merger),
         {
           event: "APPROVE",
           body: "Read the diff and the measurement; merging.",
         },
       );
-      await call(
-        "PUT",
-        `/api/v3/repos/${HOST}/pulls/${String(r.number)}/merge`,
-        tok(pr.merge),
-        {
-          merge_method: "squash",
-        },
-      );
-      git("fetch", "-q", "origin");
-    }
-  });
+      await call("PUT", `/api/v3/repos/${HOST}/pulls/${n}/merge`, tok(merger), {
+        merge_method: "squash",
+      });
+    });
 }
-out.pulls = Object.fromEntries(prNumbers);
 
 // Changes requested again and again: design-chief on agent-page's page, twice, with a push between.
-await step("agent-page's rounds", async () => {
-  const n = prNumbers.get("agentpage");
-  if (n === undefined) return;
-  const pull = `/api/v3/repos/${HOST}/pulls/${String(n)}`;
-  await call("POST", `${pull}/reviews`, tok("design-chief"), {
+const agentPull = () =>
+  `/api/v3/repos/${HOST}/pulls/${String(prNumbers.get("agentpage"))}`;
+at(12, "agent-page's first round", async () => {
+  await call("POST", `${agentPull()}/reviews`, tok("design-chief"), {
     event: "REQUEST_CHANGES",
     body: "Spend sits under the fold, below the sessions. A person reads spend beside what it bought: put it next to what landed, and say what it spent since its last landing.",
   });
+});
+at(10, "agent-page's push", async () => {
   const author = { login: login("agent-page"), token: tok("agent-page") };
   git("checkout", "-q", "agents/agent-page");
   commit(
@@ -1186,26 +1224,28 @@ await step("agent-page's rounds", async () => {
     ago(10),
   );
   push(author, "agents/agent-page");
-  await call("POST", `${pull}/reviews`, tok("design-chief"), {
+});
+at(6, "agent-page's second round", async () => {
+  await call("POST", `${agentPull()}/reviews`, tok("design-chief"), {
     event: "REQUEST_CHANGES",
     body: 'Closer. Two things still: "since its last landing" reads $0 for an agent that never landed, which hides the case that matters most; and the controls (stop, fund) sit above what it needs from the reader. Needs-you first.',
   });
+});
+at(5, "agent-page's question", async () => {
   await call(
     "POST",
-    `/api/v3/repos/${HOST}/issues/${String(n)}/comments`,
-    author.token,
+    `/api/v3/repos/${HOST}/issues/${String(prNumbers.get("agentpage"))}/comments`,
+    tok("agent-page"),
     {
       body: `@${P} one for you before I go on: should funding an agent be on its page at all, or only where you set budgets? design-chief and I read the target differently, and it's your money.`,
     },
   );
 });
 // keys-door's PR: keys-lead asks for changes (the key in the fixture), before mara stops it.
-await step("keys-door's review", async () => {
-  const n = prNumbers.get("door");
-  if (n === undefined) return;
+at(90, "keys-door's review", async () => {
   await call(
     "POST",
-    `/api/v3/repos/${HOST}/pulls/${String(n)}/reviews`,
+    `/api/v3/repos/${HOST}/pulls/${String(prNumbers.get("door"))}/reviews`,
     tok("keys-lead"),
     {
       event: "REQUEST_CHANGES",
@@ -1213,25 +1253,20 @@ await step("keys-door's review", async () => {
     },
   );
 });
-// The questions to mara in issues.
-await step("standing-move's question", async () => {
-  const n = issueNumbers.get("standing");
-  if (n === undefined) return;
+at(120, "standing-move's question", async () => {
   await call(
     "POST",
-    `/api/v3/repos/${HOST}/issues/${String(n)}/comments`,
+    `/api/v3/repos/${HOST}/issues/${String(issueNumbers.get("standing"))}/comments`,
     tok("standing-move"),
     {
       body: `@${P} before I move anything: does Standing go away entirely, or does it keep the repository's checks? Its checks summary is the one thing nothing else shows today. I'll wait for your answer; the rest of the move doesn't depend on it.`,
     },
   );
 });
-await step("pack-upkeep's note", async () => {
-  const n = issueNumbers.get("packs");
-  if (n === undefined) return;
+at(45, "pack-upkeep's note", async () => {
   await call(
     "POST",
-    `/api/v3/repos/${HOST}/issues/${String(n)}/comments`,
+    `/api/v3/repos/${HOST}/issues/${String(issueNumbers.get("packs"))}/comments`,
     tok("pack-upkeep"),
     {
       body: "Third attempt at the incremental step: the reclaim still walks every root when two pushes land within a minute. Retrying with the cursor kept per root rather than per repository.",
@@ -1241,71 +1276,105 @@ await step("pack-upkeep's note", async () => {
 
 // Statuses, in each agent's session where it has one.
 for (const m of TEAM) {
-  if (m.status === undefined) continue;
-  await step(`status ${m.name}`, async () => {
-    const t =
-      (await sessionToken(m.name).catch(() => undefined)) ?? tok(m.name);
+  const said = m.status;
+  if (said === undefined) continue;
+  at(statusAt(m.name), `status ${m.name}`, async () => {
     const issue =
-      m.status?.issue !== undefined
-        ? `${HOST}#${String(issueNumbers.get(m.status.issue))}`
+      said.issue !== undefined
+        ? `${HOST}#${String(issueNumbers.get(said.issue))}`
         : undefined;
-    await call("POST", "/api/v3/user/statuses", t, {
-      text: m.status?.text,
-      ...(issue !== undefined ? { issue } : {}),
-      ...(m.status?.assuming !== undefined
-        ? { assuming: m.status.assuming }
-        : {}),
+    // A status is one text in the agent's own words: what it rests on, and the issue, said in it.
+    const assuming =
+      said.assuming !== undefined
+        ? ` I'm assuming: ${said.assuming.join(" ")}`
+        : "";
+    const on = issue !== undefined ? ` (${issue})` : "";
+    await call("POST", "/api/v3/user/statuses", await asAgent(m.name), {
+      text: `${said.text}${assuming}${on}`,
     });
   });
 }
-
-// design-chief's statuses over its day, so its words have a history (the host stamps them now: no dev clock).
-await step("design-chief's history", async () => {
-  const t = (await sessionToken("design-chief")) ?? tok("design-chief");
-  const issue = `${HOST}#${String(issueNumbers.get("first"))}`;
-  for (const text of [
-    "Reading the owner's verdict on the first shot: a roster of metadata, not what the agents got done.",
-    "Drew the target: needs you, going wrong, landed, then the team down the side.",
-    "Started team-pages, agent-page and standing-move; team-seed brings up a team to judge them against.",
-    "team-pages' first piece beats what's there: merged. agent-page's spend still sits under the fold.",
-    "Asked agent-page for a second round: needs-you before the controls, and $0 since landing shown as never landed.",
-  ])
-    await call("POST", "/api/v3/user/statuses", t, { text, issue });
-});
-// mara's notes to her agents.
-for (const [to, text] of [
+// design-chief's statuses over its day, so its words have a history.
+(
   [
-    "lead",
-    "The agents pages come before everything else today. Tell me if anything competes for the same people.",
-  ],
+    [
+      420,
+      "Reading the owner's verdict on the first shot: a roster of metadata, not what the agents got done.",
+    ],
+    [
+      330,
+      "Drew the target: needs you, going wrong, landed, then the team down the side.",
+    ],
+    [
+      250,
+      "Started team-pages, agent-page and standing-move; team-seed brings up a team to judge them against.",
+    ],
+    [
+      100,
+      "team-pages' first piece beats what's there: merged. agent-page's spend still sits under the fold.",
+    ],
+    [
+      11,
+      "Asked agent-page for a second round: needs-you before the controls, and $0 since landing shown as never landed.",
+    ],
+  ] as const
+).forEach(([m, text]) =>
+  at(m, "design-chief's history", async () => {
+    await call("POST", "/api/v3/user/statuses", await asAgent("design-chief"), {
+      text: `${text} (${HOST}#${String(issueNumbers.get("first"))})`,
+    });
+  }),
+);
+// mara's notes to her agents; lead takes its deliveries (heard), design-chief and pack-upkeep haven't yet.
+(
   [
-    "pack-upkeep",
-    "You've spent a lot since your last push. Before you retry the build again, write down what you've learned.",
-  ],
-  [
-    "design-chief",
-    "I'd rather see the real page with seeded data than another mock. Land the first piece as soon as it's better.",
-  ],
-] as const)
-  await step(`mara's note to ${to}`, async () => {
+    [
+      50,
+      "lead",
+      "The agents pages come before everything else today. Tell me if anything competes for the same people.",
+    ],
+    [
+      40,
+      "pack-upkeep",
+      "You've spent a lot since your last push. Before you retry the build again, write down what you've learned.",
+    ],
+    [
+      30,
+      "design-chief",
+      "I'd rather see the real page with seeded data than another mock. Land the first piece as soon as it's better.",
+    ],
+  ] as const
+).forEach(([m, to, text]) =>
+  at(m, `mara's note to ${to}`, async () => {
     await call("POST", `/api/v3/users/${login(to)}/messages`, maraToken, {
       text,
     });
+  }),
+);
+// routes-tests takes once too: an Inbox that was listened to and then isn't is what makes a running session
+// read unheard, once a delivery has waited a minute untaken (apps/repo/src/inbox/wake/wake-ops.ts).
+for (const [m, name] of [
+  [25, "lead"],
+  [4, "routes-tests"],
+] as const)
+  at(m, `${name} takes its deliveries`, async () => {
+    await call("GET", "/api/v3/notifications?wait=0", await asAgent(name));
   });
 
-// lead takes its deliveries (mara's note to it is heard); design-chief and pack-upkeep haven't yet. routes-tests
-// takes once too: an Inbox that was listened to and then isn't is what makes a running session read unheard.
-for (const name of ["lead", "routes-tests"])
-  await step(`${name} takes its deliveries`, async () => {
-    const t = (await sessionToken(name)) ?? tok(name);
-    await call("GET", "/api/v3/notifications?wait=0", t);
-  });
-
-// Spend: each session reports its turns, priced by `cost_usd`, spread over the day.
+// Spend: each session reports its turns, priced by `cost_usd`, spread over its hours; reported just before its
+// day ends, or just after its newest status.
 for (const m of TEAM) {
-  if (m.spend <= 0 || !sessions.has(m.name) || m.end === "failed-start")
+  if (
+    m.spend <= 0 ||
+    m.end === "failed-start" ||
+    m.end === "revoked" ||
+    m.end === "starting"
+  )
     continue;
-  await step(`spend ${m.name}`, async () => {
+  const end = END_AT[m.name];
+  const reportAt = end !== undefined ? end + 2 : statusAt(m.name) - 1;
+  const from = startAt(m.name);
+  at(reportAt, `spend ${m.name}`, async () => {
     const t = await sessionToken(m.name);
     if (t === undefined) return;
     const n = Math.min(20, Math.max(3, Math.round(m.spend / 8)));
@@ -1315,7 +1384,7 @@ for (const m of TEAM) {
         i === n - 1 && m.end !== "running" && m.end !== "unheard"
           ? "idle"
           : "working",
-      at: ago(Math.round(((n - i) / n) * 600)),
+      at: ago(Math.round(reportAt + ((from - reportAt) * (n - 1 - i)) / n)),
       cost_usd: Math.round((m.spend / n) * 10_000) / 10_000,
       usage: [
         {
@@ -1339,9 +1408,13 @@ for (const m of TEAM) {
 
 // Where each ends up.
 for (const m of TEAM) {
-  const s = sessions.get(m.name);
-  const by = m.by === P ? maraToken : tok(m.by);
-  await step(`end ${m.name} (${m.end})`, async () => {
+  const when =
+    END_AT[m.name] ??
+    (m.end === "unheard" ? 3 : m.end === "starting" ? 2 : undefined);
+  if (when === undefined) continue;
+  at(when, `end ${m.name} (${m.end})`, async () => {
+    const s = sessions.get(m.name);
+    const by = m.by === P ? maraToken : tok(m.by);
     switch (m.end) {
       case "asleep":
         if (s !== undefined)
@@ -1370,7 +1443,6 @@ for (const m of TEAM) {
         await call("POST", `/api/v3/agents/${login(m.name)}/revoke`, maraToken);
         return;
       case "unheard":
-        // A message nothing takes, a minute after its last take: the session reads unheard (the Inbox judges it).
         await call(
           "POST",
           `/api/v3/users/${login(m.name)}/messages`,
@@ -1380,14 +1452,26 @@ for (const m of TEAM) {
           },
         );
         return;
+      case "starting":
+        // Nobody takes its job, so it reads starting (demo-team keeps the runner reporting).
+        await start(m, false);
+        return;
       default:
         return;
     }
   });
 }
-// The last start: nobody takes its job, so it reads starting (demo-team keeps the runner reporting).
-for (const m of TEAM.filter((x) => x.end === "starting"))
-  await step(`start ${m.name}`, () => start(m, false));
+
+// Run the day, oldest first (stable: acts at the same minute keep the order they were written in).
+const clock: [number, number][] = [];
+for (const a of acts.sort((x, y) => y.m - x.m)) {
+  clock.push([Date.now(), a.m]);
+  await step(a.what, a.run);
+}
+clock.push([Date.now(), 0]);
+out.clock = { started: seedStarted, points: clock };
+out.issues = Object.fromEntries(issueNumbers);
+out.pulls = Object.fromEntries(prNumbers);
 
 // The runner's report: what it holds now.
 const live = TEAM.filter(
