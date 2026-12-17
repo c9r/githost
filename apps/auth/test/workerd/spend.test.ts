@@ -640,7 +640,7 @@ describe("usage", () => {
         at: anyNumber,
       },
     ]);
-    // Refused there (no such issue, or the agent can't read there): counted as not said here.
+    // Refused there (no such issue, or the agent can't read there): kept here under its goal.
     await runInDurableObject(
       env.RepoDomain.getByName("r" + String(REPO)),
       async (_i, state) => {
@@ -659,11 +659,23 @@ describe("usage", () => {
       "/usage/goals?limit=5",
       null,
     );
-    // The words stay theirs; what went to the refused issue and the missing repository is not said.
+    // Each stays what the agent was set on, as it named it: the refused issue and the missing
+    // repository too, told again at the next report (a refusal from a bug clears once it's fixed).
     expect(goals.body).toMatchObject({
-      goals: [{ goal: '"tidy the docs"', microUsd: 20 }],
-      notSaid: 120,
+      goals: [
+        { goal: "mona/notes#7", microUsd: 100 },
+        { goal: '"tidy the docs"', microUsd: 20 },
+        { goal: "mona/gone:issues/x.md", microUsd: 20 },
+      ],
+      notSaid: 0,
       total: 140,
+    });
+    // The next report on a refused goal asks its repository again.
+    await goal({ repo: "mona/notes", number: 7 });
+    await report([turn("t5", 5, 1)]);
+    expect(await queued()).toContainEqual({
+      type: "usage/goal",
+      goal: "mona/notes#7",
     });
   });
 
