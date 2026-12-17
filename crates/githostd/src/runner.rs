@@ -456,6 +456,13 @@ pub struct Runner {
     untold: Mutex<BTreeSet<String>>,
     /// The helpers' address once bound.
     helper: Mutex<String>,
+    /// The agent's secrets and their values, taken from githostd's environment at startup
+    /// (secrets.rs), none of them a name githostd sets itself.
+    secrets: Vec<(String, String)>,
+    /// The machine door, in a container whose start set its key (machine_door.rs).
+    machine_door: Mutex<Option<Arc<crate::machine_door::Door>>>,
+    /// A person's visit to the machine (an `open` job): when it was taken, and whose machine.
+    visit: Mutex<Option<(Instant, String)>>,
     /// Where githost serves MCP, once it has said (`mcp_url`).
     mcp: Mutex<Option<String>>,
     /// Sessions githost has live that can't be resumed here, to report as ended (with why).
@@ -589,12 +596,46 @@ fn adopt_login(home: &Path, person: &Path) -> Login {
     }
 }
 
+/// Secrets Claude Code itself would sign in with: never in its process or its settings (under
+/// Remote Control they stop it starting; otherwise githost's door signs it in, and a key in its
+/// environment stops a background session for an approval nobody gives). The agent's commands get
+/// them through `CLAUDE_ENV_FILE`, which Claude Code sources before each Bash command, and the
+/// machine door's shell gets them directly.
+pub const CLAUDE_SIGN_IN: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_AUTH_TOKEN",
+];
+
+/// `export NAME='value'` lines for `vars`, quoted for any POSIX shell.
+pub fn exports(vars: &[(String, String)]) -> String {
+    vars.iter()
+        .map(|(k, v)| format!("export {k}='{}'\n", v.replace('\'', "'\\''")))
+        .collect()
+}
+
+/// How long a visit to the machine keeps an idle container up after the door was last used.
+/// The same window as the engine's life check for a container with a visit open.
+const VISIT_IDLE: Duration = Duration::from_secs(10 * 60);
+
 /// How long a launch under Remote Control waits for its link before its job is answered without
 /// one (a tick finds it later).
 const REMOTE_URL_WAIT: Duration = Duration::from_secs(10);
 
 /// How often the lease is renewed; it lasts five minutes.
 const LEASE_RENEW: Duration = Duration::from_secs(60);
+
+/// How soon the lease is asked again while the file's token has expired unrefreshed.
+const LEASE_RETRY: Duration = Duration::from_secs(10);
+
+/// Why the sessions under Remote Control stopped: the store took the login back.
+const LOGIN_LOST: &str = "the owner's Claude login was taken back (Remote Control turned off, the agent \
+                          stopped, another container took it, or its lease lapsed), so its session \
+                          under Remote Control was put to sleep; its next wake starts in a new container";
+
+/// Why they stopped: the owner forgot the login.
+const LOGIN_GONE: &str = "the owner removed their Claude login from githost, so its session under \
+                          Remote Control was put to sleep; its next wake starts in a new container";
 
 /// What a session holding the owner's Claude login keeps from its Read, Edit and WebFetch tools:
 /// the login, the configuration Claude Code and githostd act on (settings, hooks, MCP configuration,
@@ -1040,6 +1081,7 @@ impl Runner {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let login = adopt_login(&home, &person_home());
+        let cfg_secrets = crate::secrets::usable(&cfg.pass_env);
         let claude = Claude {
             program: cfg.claude.clone(),
             plugin_dir: cfg.plugin_dir.clone(),
@@ -1079,6 +1121,9 @@ impl Runner {
             warnings: Mutex::default(),
             untold: Mutex::default(),
             helper: Mutex::default(),
+            machine_door: Mutex::default(),
+            visit: Mutex::default(),
+            secrets: cfg_secrets,
             mcp: Mutex::default(),
             unresumable: Mutex::default(),
             transcript_at: Mutex::default(),
@@ -1373,6 +1418,113 @@ impl Runner {
         }
     }
 
+    /// Open the machine door (machine_door.rs) in a container whose start gave it a key. Without a
+    /// key it stays shut, saying nothing: githost hasn't asked for it. Failing to open is a warning.
+    fn open_machine_door(self: &Arc<Self>) {
+        if self.cfg.container.is_none() {
+            return;
+        }
+        let (a, b) = (self.clone(), self.clone());
+        let Some(door) = crate::machine_door::Door::new(
+            crate::machine_door::key(),
+            move || a.door_folder(),
+            move || b.door_env(),
+        ) else {
+            return;
+        };
+        match crate::machine_door::serve(door.clone(), crate::machine_door::PORT) {
+            Ok(_) => *self.machine_door.lock().unwrap() = Some(door),
+            Err(e) => {
+                let w = format!(
+                    "the machine door at 127.0.0.1:{}: {e}",
+                    crate::machine_door::PORT
+                );
+                record(&self.home, json!({ "warning": w }));
+                self.warnings.lock().unwrap().push(w);
+            }
+        }
+    }
+
+    /// The newest session here, which the machine door shows.
+    fn door_session(&self) -> Option<Session> {
+        self.sessions().into_iter().max_by_key(|s| s.started)
+    }
+
+    /// The agent's folder the machine door shows: its session's, or, with none here, the folder of
+    /// the agent a visit came for.
+    fn door_folder(&self) -> Res<PathBuf> {
+        if let Some(s) = self.door_session() {
+            return Ok(s.workdir);
+        }
+        let login = self
+            .visit
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(_, l)| l.clone())
+            .ok_or("no agent's folder is here yet")?;
+        let f = folder_for(&self.root(), &login)?;
+        if !f.is_dir() {
+            return Err("the agent's folder isn't here yet".into());
+        }
+        Ok(f)
+    }
+
+    /// The agent's secrets that Claude Code would sign in with, and their values here.
+    fn sign_in_secrets(&self) -> Vec<(String, String)> {
+        self.secrets
+            .iter()
+            .filter(|(k, _)| CLAUDE_SIGN_IN.contains(&k.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    /// What a shell from the machine door runs with: what Claude Code's session here runs with (its
+    /// settings' `env` over the runner's plain environment), or, with no session, the plain one.
+    fn door_env(&self) -> Vec<(String, String)> {
+        let mut env = self.base_env();
+        let settings = self.door_session().and_then(|s| {
+            std::fs::read(self.files_dir(&s).join("settings.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        });
+        if let Some(vars) = settings.as_ref().and_then(|v| v["env"].as_object()) {
+            for (k, v) in vars {
+                let Some(v) = v.as_str() else { continue };
+                env.retain(|(n, _)| n != k);
+                env.push((k.clone(), v.to_string()));
+            }
+        }
+        // Every secret, the sign-in ones too, over whatever stand-in the session's settings had.
+        for (k, v) in self.sign_in_secrets() {
+            env.retain(|(n, _)| *n != k);
+            env.push((k, v));
+        }
+        env.retain(|(n, _)| n != "CLAUDE_ENV_FILE");
+        env
+    }
+
+    /// An `open` job: a person is visiting the machine. Nothing starts; the container stays up for
+    /// the visit (`visiting`).
+    fn open_visit(&self, job: &Job) -> Res<serde_json::Value> {
+        *self.visit.lock().unwrap() = Some((Instant::now(), job.agent.login.clone()));
+        Ok(json!({ "ok": true }))
+    }
+
+    /// Whether a visit keeps the container up: one was opened, and a shell is open or the door was
+    /// used within `VISIT_IDLE` (counting from the visit's start).
+    fn visiting(&self) -> bool {
+        let Some((at, _)) = self.visit.lock().unwrap().clone() else {
+            return false;
+        };
+        let door = self.machine_door.lock().unwrap().clone();
+        if door.as_ref().is_some_and(|d| d.shells() > 0) {
+            return true;
+        }
+        let last = door.map_or(at, |d| d.last_activity().max(at));
+        last.elapsed() < VISIT_IDLE
+    }
+
     /// A sign-in for the browser of the one session running here, landing on `next`.
     fn web_session(&self, next: &str) -> crate::web_door::Signed {
         let live = self.live.read().unwrap().clone();
@@ -1416,9 +1568,22 @@ impl Runner {
         .map(|s| s.to_string())
         .collect();
         keys.extend(self.cfg.pass_env.iter().cloned());
-        keys.iter()
+        // The agent's secrets (`secrets`) are process environment only, so Claude Code, the daemon it
+        // starts (whose environment its sessions' shells have) and the machine door's shell have
+        // them. Never in a settings file (`files`).
+        // The machine door's key is githostd's alone, whatever pass_env names; the secrets come below.
+        keys.retain(|k| k != crate::machine_door::KEY_ENV);
+        let mut env: Vec<(String, String)> = keys
+            .iter()
             .filter_map(|k| std::env::var(k).ok().map(|v| (k.clone(), v)))
-            .collect()
+            .collect();
+        env.extend(
+            self.secrets
+                .iter()
+                .filter(|(k, _)| !CLAUDE_SIGN_IN.contains(&k.as_str()))
+                .cloned(),
+        );
+        env
     }
 
     // ---- credentials ----
@@ -1525,6 +1690,16 @@ impl Runner {
             if let Ok(v) = std::env::var(k) {
                 env.insert(k.clone(), v.into());
             }
+        }
+        // The agent's secrets Claude Code would sign in with: for its commands alone, in a file of
+        // the session's temporary folder (never saved, removed when the session ends) that Claude
+        // Code sources before each Bash command.
+        let sign_in = self.sign_in_secrets();
+        if !sign_in.is_empty() {
+            let f = tmp.join("secrets.sh");
+            crate::util::write_private(&f, exports(&sign_in).as_bytes())
+                .map_err(|e| format!("the session's secrets file: {e}"))?;
+            env.insert("CLAUDE_ENV_FILE".into(), f.display().to_string().into());
         }
         let mut sandbox = json!({
             "enabled": true,
@@ -1835,62 +2010,134 @@ impl Runner {
 
     /// Each tick, in a container: a login Claude Code refreshed goes back to the store, so the next
     /// container (a wake, a renew) starts from it and not from a refresh token already spent; and
-    /// the lease is renewed each minute. Lost, the login goes (`lose_login`). The store is asked
+    /// the lease is renewed each minute, or at once when the file's token has expired unrefreshed
+    /// (Claude Code's own refresh failed: the store may have a new login for it). The answer may be
+    /// a new login (`reseed`), or that it's lost or forgotten (`lose_login`). The store is asked
     /// with no lock held: a slow answer holds up nothing else.
     fn keep_login(&self) {
         let Some(c) = &self.cfg.container else {
             return;
         };
-        let Some((known, generation, due)) = self
+        let Some((known, generation, since)) = self
             .login
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .held
             .as_ref()
-            .map(|h| (h.known, h.generation, h.renewed.elapsed() >= LEASE_RENEW))
+            .map(|h| (h.known, h.generation, h.renewed.elapsed()))
         else {
             return;
         };
+        let due = since >= LEASE_RENEW
+            || (since >= LEASE_RETRY
+                && crate::claude_login::expired(&self.person, crate::util::now() * 1000));
         let store = crate::claude_login::Store::new(c.login_door());
-        // Some(newest the store has): still held. None: lost.
-        let answer = match crate::claude_login::refreshed(&self.person, known) {
-            Some((pair, at)) => store
-                .put(&pair, generation)
-                .map(|put| (put != crate::claude_login::Put::Lost).then_some(at)),
-            None if due => store.renew(generation).map(|kept| kept.then_some(known)),
+        let (answer, at) = match crate::claude_login::refreshed(&self.person, known) {
+            Some((pair, at)) => (store.put(&pair, generation), at),
+            None if due => (store.renew(generation), known),
             None => return,
         };
+        use crate::claude_login::Answer;
         match answer {
-            Ok(Some(at)) => self.set_login(|l| {
+            Ok(Answer::Held { .. }) => self.set_login(|l| {
                 if let Some(h) = l.held.as_mut().filter(|h| h.generation == generation) {
                     h.known = h.known.max(at);
                     h.renewed = Instant::now();
                 }
             }),
-            Ok(None) => self.lose_login(),
+            Ok(Answer::Reseeded { pair, generation }) => self.reseed(&pair, generation),
+            Ok(Answer::Lost) => self.lose_login(LOGIN_LOST),
+            Ok(Answer::Gone) => self.lose_login(LOGIN_GONE),
             // Not answered: tried again next tick. Unanswered for five minutes, the lease lapses,
             // and the next answer says it's lost.
             Err(e) => record(&self.home, json!({ "warning": e })),
         }
     }
 
-    /// The store says this container no longer holds the login: re-seeded, the agent stopped or
-    /// turned Remote Control off, another container took it, or the lease lapsed. The file goes at
-    /// once, so nothing here refreshes a chain another holds, and the sessions under it end.
-    fn lose_login(&self) {
+    /// The owner set a new login, and the store gave it to this lease (claude_login.rs): the
+    /// sessions under Remote Control here are stopped, the new pair written, the lease taken on
+    /// under its generation, and the sessions brought back on it (`claude respawn`: the same
+    /// Remote Control link). Stopped first, so no Claude Code still holding the old pair refreshes
+    /// it over the new one. A session that can't be brought back sleeps, and its next wake brings it
+    /// back on the new login.
+    fn reseed(&self, pair: &serde_json::Value, generation: i64) {
+        let env = self.base_env();
+        let running: Vec<Session> = self
+            .sessions()
+            .into_iter()
+            .filter(|s| s.agent.remote_control && s.state == "running")
+            .collect();
+        for s in &running {
+            if let Err(e) = self.claude.stop(&s.native, &env) {
+                record(&self.home, json!({ "session": s.session, "warning": e }));
+            }
+        }
+        if let Err(e) = crate::claude_login::write(&self.person, pair) {
+            record(&self.home, json!({ "warning": e }));
+            self.lose_login(
+                "the owner's Claude login was set again and couldn't be written here, so its \
+                 sessions under Remote Control were put to sleep",
+            );
+            return;
+        }
+        self.set_login(|l| {
+            l.held = Some(Held {
+                known: crate::claude_login::expires_at(pair).unwrap_or(0),
+                generation,
+                renewed: Instant::now(),
+            });
+        });
+        record(
+            &self.home,
+            json!({ "login": "the owner's Claude login was set again: its sessions under Remote Control restarted on it" }),
+        );
+        for s in &running {
+            match self
+                .launch(s, String::new())
+                .and_then(|l| self.claude.wake(&s.native, &l))
+            {
+                Ok(native) => self.with_state(|st| {
+                    if let Some(x) = st.sessions.get_mut(&s.session) {
+                        x.native = native;
+                        x.launched_at = Some(now());
+                    }
+                }),
+                Err(e) => {
+                    // Asleep at the next tick, and its next wake brings it back here, on the new login.
+                    record(&self.home, json!({ "session": s.session, "warning": e }));
+                }
+            }
+        }
+    }
+
+    /// This container no longer has the login (`why`, `LOGIN_LOST` or `LOGIN_GONE`). The file goes
+    /// first, before anything is said, so nothing here refreshes a chain another holds and no
+    /// session keeps a working login. Then the sessions under it are stopped, not ended: the next
+    /// tick puts each to sleep with its conversation, the container (spent) ends once nothing runs,
+    /// and what next wakes one comes to a new container, where it goes on as its agent is now: on
+    /// the login again if it's set and Remote Control is on, on the setup-token if it's off.
+    fn lose_login(&self, why: &str) {
+        crate::claude_login::remove(&self.person);
         self.set_login(|l| {
             l.held = None;
             l.spent = true;
         });
-        crate::claude_login::remove(&self.person);
-        let why = "the owner's Claude login was taken back (Remote Control turned off, the agent \
-                   stopped, or the login seeded again), so its session under Remote Control ended";
         record(&self.home, json!({ "warning": why }));
+        self.stop_remote_control(why);
+    }
+
+    /// Stop the sessions under Remote Control here, keeping their conversations (`lose_login`).
+    fn stop_remote_control(&self, why: &str) {
+        let env = self.base_env();
         for s in self.sessions() {
-            if s.agent.remote_control
-                && let Err(e) = self.end(&s.session, why)
-            {
-                record(&self.home, json!({ "warning": e }));
+            if s.agent.remote_control && s.state == "running" {
+                record(
+                    &self.home,
+                    json!({ "session": s.session, "agent": s.agent.login, "stopping": why }),
+                );
+                if let Err(e) = self.claude.stop(&s.native, &env) {
+                    record(&self.home, json!({ "session": s.session, "warning": e }));
+                }
             }
         }
     }
@@ -2171,6 +2418,7 @@ impl Runner {
             "stop" => self.stop(job),
             "retire" => self.retire(job),
             "remove" => self.remove(job),
+            "open" => self.open_visit(job),
             k => Err(format!("this runner doesn't know job kind {k:?}")),
         };
         let v = match r {
@@ -3833,6 +4081,7 @@ impl Runner {
         std::fs::create_dir_all(self.root()).map_err(|e| e.to_string())?;
         self.bind_helper()?;
         self.open_web_door();
+        self.open_machine_door();
         self.adopt();
         record(
             &self.home,
@@ -3912,6 +4161,17 @@ impl Runner {
                             record(&me.home, json!({ "job": job.id, "unanswered": SPENT }));
                             return;
                         }
+                        // A visit: answered at once, with nothing to save.
+                        if job.kind == "open" {
+                            let v = me.answer(&job);
+                            if let Err(e) = me.api.ack(&job.id, &v) {
+                                record(
+                                    &me.home,
+                                    json!({ "warning": format!("ack {}: {e}", job.id) }),
+                                );
+                            }
+                            return;
+                        }
                         let mut v = me.answer(&job);
                         if v["ok"] == true
                             && job.agent.remote_control
@@ -3955,6 +4215,7 @@ impl Runner {
                     if self.cfg.container.is_some()
                         && self.running() == 0
                         && !self.owes_word()
+                        && !self.visiting()
                         && jobs.iter().all(|j| j.is_finished())
                     {
                         break;
@@ -4316,6 +4577,94 @@ mod tests {
     }
 
     #[test]
+    fn a_new_login_is_taken_on_under_its_generation_and_a_forgotten_one_goes() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let door = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let answers = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for (status, body) in [
+                (204, ""),
+                (
+                    200,
+                    r#"{"claudeAiOauth":{"accessToken":"b","refreshToken":"s","expiresAt":4102444800000},"generation":4}"#,
+                ),
+                (204, ""),
+                (410, r#"{"gone":true}"#),
+            ] {
+                let mut rq = server.recv().unwrap();
+                let mut got = String::new();
+                let _ = rq.as_reader().read_to_string(&mut got);
+                seen.push(format!("{} {} {got}", rq.method(), rq.url()));
+                rq.respond(tiny_http::Response::from_string(body).with_status_code(status))
+                    .unwrap();
+            }
+            seen
+        });
+        let d = std::env::temp_dir().join(format!("githostd-reseed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let cfg = Config {
+            container: Some(crate::config::Container {
+                gateway: "http://127.0.0.1:9".into(),
+                save_secs: 60,
+                claude_token: false,
+                login_door: door,
+            }),
+            ..Config::default()
+        };
+        std::fs::create_dir_all(d.join("githostd")).unwrap();
+        let mut r = Runner::new(d.join("githostd"), cfg, "t", None);
+        Arc::get_mut(&mut r).unwrap().person = d.join("person");
+        // A token that expired an hour ago, and Claude Code hasn't refreshed it: its own refresh
+        // failed. The store is asked within seconds, not at the minute.
+        let an_hour_ago = (crate::util::now() - 3600) * 1000;
+        let old = json!({ "claudeAiOauth": { "accessToken": "a", "refreshToken": "r", "expiresAt": an_hour_ago } });
+        crate::claude_login::write(&r.person, &old).unwrap();
+        let ago = |d: Duration| Instant::now().checked_sub(d).unwrap();
+        r.set_login(|l| {
+            l.held = Some(Held {
+                known: an_hour_ago,
+                generation: 3,
+                renewed: ago(LEASE_RETRY),
+            })
+        });
+        r.keep_login();
+        // Asked again within the retry: nothing.
+        r.keep_login();
+        // The owner set a new login: written, and the lease goes on under its generation.
+        r.login.lock().unwrap().held.as_mut().unwrap().renewed = ago(LEASE_RETRY);
+        r.keep_login();
+        let now = crate::claude_login::read(&r.person).unwrap();
+        assert_eq!(now["claudeAiOauth"]["accessToken"], "b");
+        let lease: LeaseFile =
+            serde_json::from_slice(&std::fs::read(d.join("githostd").join(LEASE_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(
+            (lease.held, lease.generation, lease.known),
+            (true, 4, 4102444800000)
+        );
+        // Not expired now: renewed at the minute, under the new generation.
+        r.keep_login();
+        r.login.lock().unwrap().held.as_mut().unwrap().renewed = ago(LEASE_RENEW);
+        r.keep_login();
+        // The owner forgot it: the file goes, and nothing is held.
+        r.login.lock().unwrap().held.as_mut().unwrap().renewed = ago(LEASE_RENEW);
+        r.keep_login();
+        assert!(!crate::claude_login::file(&r.person).exists());
+        assert!(r.login.lock().unwrap().held.is_none());
+        let seen = answers.join().unwrap();
+        assert_eq!(
+            seen,
+            [
+                r#"POST /claude-login/lease {"generation":3}"#,
+                r#"POST /claude-login/lease {"generation":3}"#,
+                r#"POST /claude-login/lease {"generation":4}"#,
+                r#"POST /claude-login/lease {"generation":4}"#,
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_session_not_under_remote_control_spends_the_login_for_the_container_start() {
         let d = std::env::temp_dir().join(format!("githostd-others-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -4358,6 +4707,62 @@ mod tests {
         // Kept for a githostd started again in this container start.
         let again = adopt_login(&d.join("githostd"), &r.person);
         assert!(again.others && again.held.is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn secrets_go_to_processes_never_to_settings_and_sign_in_ones_only_to_the_env_file() {
+        let d = std::env::temp_dir().join(format!("githostd-secrets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("githostd")).unwrap();
+        std::fs::create_dir_all(d.join("work")).unwrap();
+        let cfg = Config::default();
+        let mut r = Runner::new(d.join("githostd"), cfg, "t", None);
+        Arc::get_mut(&mut r).unwrap().secrets = vec![
+            ("DB_URL".into(), "postgres://s3cret".into()),
+            ("ANTHROPIC_API_KEY".into(), "sk-it's".into()),
+        ];
+        *r.mcp.lock().unwrap() = Some("http://127.0.0.1:9/mcp".into());
+        let s: Session = serde_json::from_value(json!({
+            "session": "s1", "agent": { "login": "o/a" },
+            "native": { "id": "", "session_id": "n1" }, "nonce": "n",
+            "workdir": d.join("work"), "state": "running", "started": 0, "plugin": true
+        }))
+        .unwrap();
+        let (sp, mp) = r.files(&s).unwrap();
+        for f in [&sp, &mp] {
+            let text = std::fs::read_to_string(f).unwrap();
+            assert!(
+                !text.contains("s3cret") && !text.contains("sk-it"),
+                "{text}"
+            );
+        }
+        // Claude Code's own environment: the secret, never the sign-in one.
+        let launch = r.base_env();
+        assert!(launch.contains(&("DB_URL".into(), "postgres://s3cret".into())));
+        assert!(!launch.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"));
+        // The sign-in one reaches the agent's commands through CLAUDE_ENV_FILE, private to it.
+        let settings: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&sp).unwrap()).unwrap();
+        let envf = PathBuf::from(settings["env"]["CLAUDE_ENV_FILE"].as_str().unwrap());
+        assert!(envf.starts_with(d.join("githostd").join("tmp")), "{envf:?}");
+        assert_eq!(
+            std::fs::read_to_string(&envf).unwrap(),
+            "export ANTHROPIC_API_KEY='sk-it'\\''s'\n"
+        );
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&envf).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        // The machine door's shell gets them all, and not the session's env file.
+        r.with_state(|st| {
+            st.sessions.insert("s1".into(), s.clone());
+        });
+        let door = r.door_env();
+        assert!(door.contains(&("DB_URL".into(), "postgres://s3cret".into())));
+        assert!(door.contains(&("ANTHROPIC_API_KEY".into(), "sk-it's".into())));
+        assert!(!door.iter().any(|(k, _)| k == "CLAUDE_ENV_FILE"));
         let _ = std::fs::remove_dir_all(&d);
     }
 

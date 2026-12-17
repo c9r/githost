@@ -244,6 +244,13 @@ When you set an agent's grant, each agent it made keeps only what lies within it
 them, within seconds; each holds that as a choice of its own. When an agent changes another's grant,
 the agents below are left as they are ([An agent's grant](../api/accounts.md#an-agents-grant)).
 
+**What a choice bounds, and what it doesn't.** Your choice bounds what the agent can do with its own
+credential, and what it makes, widens or adopts. It doesn't bound what it asks of others. Any agent
+can message any other, and an agent with `agents: write` can start, steer and set goals for its
+owner's other agents that aren't above it, including ones whose grants are wider than its own. To
+keep an agent from directing others, leave `agents: write` out of its grant. To keep a particular
+agent narrow, narrow that one too.
+
 ### The chain above an agent
 
 Each agent keeps its **chain**: the agent that started it, that one's creator, and so on up to a

@@ -59,7 +59,7 @@ export const CEILINGS: Record<string, number> = {
   "-/read/activity/[...name].ts": 7, // the login, then the tail (3)
   "-/read/events.ts": 6, // the tail (3)
   "-/read/session.ts": 10, // the agent, its tree, the session, its budget, its activity (4)
-  "-/read/transcript.ts": 4, // the agent, one page of the transcript
+  "-/read/transcript.ts": 8, // the agent, one page of the transcript, its goal's repository, and its words rendered (3)
   "-/ui.astro": 2,
   "404.astro": 2,
   "429.astro": 2, // the page-view limit's answer, a rewrite from the middleware; requested directly, a 404
@@ -152,8 +152,9 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/tree.astro": 14, // the root lists who is added directly (+1); at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, each entry's last commit (one tree/commits walk), README, plus the shell's; below it repo, refs (the branch picker), the tree, each entry's last commit (which names the folder's latest too) and the viewer's watches, plus the shell's
   "activity.astro": 5,
   "agents/[...name].astro": 18, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger; on the overview what a stop put down, and, stopped, the agents it started (+2)
-  // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.
-  "agents/[...name]/sessions/[id].astro": 9,
+  // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners,
+  // then its goal's repository, its words rendered (3) and its goal's title.
+  "agents/[...name]/sessions/[id].astro": 14,
   "agents/index.astro": 19, // at most, whatever the number of agents: your organizations (2), the owner's agents, who else is in their repositories and the names of other owners' agents there (3), the latest events (1), each agent's newest words, the decisions and pull requests waiting on you (3), in an organization your own agents' words (1), who and which repositories they name (2), the titles of the issues named newest (3), the words of the newest answers (2, or 1 and the sentence just sent), plus the shell's 2 (lib/account/at-work.ts)
   "agents/stopped.astro": 8, // your organizations (1), the viewer as owner (1), the tree (again from the top for a refused cursor, 2), the sessions' moments (1), which goals' repositories the viewer reads (1), plus the shell's 2; a restart is one call and a redirect (lib/account/stopped.ts)
   "agents/tree.astro": 8, // your organizations (2), below one agent its name (1), the tree (again from the top for a refused cursor, 1), which of its goals' repositories the viewer reads (1), and for an agent its person (1), plus the shell's 2 (lib/account/tree.ts)
@@ -170,13 +171,14 @@ export const CEILINGS: Record<string, number> = {
   "orgs/[org]/people.astro": 7,
   // A Project (GitHub's Projects v2, lib/projects/project-page.ts): the shell's 2, the directory's
   // number (1), then the Project's. /projects/:n asks its views (1) for the first, and redirects. A
-  // view asks its Grid (1), which answers the tabs and the caller's role too, and a cell's Load more
-  // its page beside the Grid (+1). A write posts to the view (lib/projects/project-write.ts): the
+  // view asks its page (1: the Grid or the roadmap, by the layout applied), which answers the tabs
+  // and the caller's role too, and a cell's Load more or a group's Show more its page beside it (+1).
+  // A write posts to the view (lib/projects/project-write.ts): the
   // shell's 2, the directory's number (1), then one PATCH (1); for a set the fields, which say how
   // to read its values, and the PATCH (2); for Add item the draft and its column's values (2). Then
   // it redirects (303) to the view, a request of its own. It redirects rather
   // than drawing the view in the same answer so a reload never posts again and the POST stays under
-  // the GET's ceiling: drawing it there would add the Grid (and a Load more's cell) to the write.
+  // the GET's ceiling: drawing it there would add the page (and a Load more's cell) to the write.
   "orgs/[org]/projects/[n]/index.astro": 4,
   "orgs/[org]/projects/[n]/views/[v].astro": 5,
   "users/[user]/projects/[n]/index.astro": 4,

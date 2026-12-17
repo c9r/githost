@@ -1572,6 +1572,7 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ],
   ["/api/v3/repos/:owner/:repo", "/api/v3/repos/acceptance/pin"],
   ["/api/v3/repositories/:id", "/api/v3/repositories/501"],
+  ["/api/v3/meta", "/api/v3/meta"],
   ["/api/v3/rate_limit", "/api/v3/rate_limit"],
   // Five repositories, each one call: the bound's worst.
   [
@@ -3521,6 +3522,7 @@ const CASES: readonly Case[] = [
         undefined,
         "person",
       ],
+      ["GET", "/:session_id", "/" + SESSION, undefined, "person"],
       [
         "GET",
         "/:session_id/transcript",
@@ -3870,6 +3872,21 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "POST",
+    route: "/api/v3/user/web-session",
+    name: "a person's browser sign-in link (docs/api/runners.md)",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: sessionAccount });
+      const r = await call(w, "POST", "/api/v3/user/web-session", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return w;
+    },
+  },
   // An agent's budget, its adoption, and a message (sessions-ops.ts, principals-ops.ts, messages-ops.ts).
   ...(
     [
@@ -4191,6 +4208,7 @@ describe("each route's subrequest bound", () => {
         3 + Orgs.BOUNDS.orgTeamMembership,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
+      "/api/v3/meta": 3,
       "/api/v3/rate_limit": 3,
       "/api/v3/search/code": 3 + Search.BOUNDS.searchCode,
       "/api/v3/search/commits": 3 + Search.BOUNDS.searchCommits,
