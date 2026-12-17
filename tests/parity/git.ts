@@ -558,7 +558,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:643",
     check:
       "`-o session=<url>` validated; an invalid one refuses the whole push before anything changes.",
-    system: "apps/repo/src/git/git-service.ts:533",
+    system: "apps/repo/src/git/git-service.ts:620",
     anchor: "const session = pushSession(head.options.pushOptions);",
     status: "same",
     how: "[G-git-47] ",
@@ -580,7 +580,7 @@ const GIT: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:5247",
     check: 'Compare-and-swap on each ref\'s old value: "stale info".',
-    system: "apps/repo/src/refs/refs-sql.ts:354",
+    system: "apps/repo/src/refs/refs-sql.ts:371",
     anchor: "write: Refs.Write,",
     status: "same",
     how: "[G-git-49] ",
@@ -629,7 +629,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1646",
     check:
       "Pack object count against the engine class (objects in the repo plus the pack header's count over max_objects)",
-    system: "crates/engine/src/main.rs:2523",
+    system: "crates/engine/src/main.rs:2533",
     anchor: "if needs > max {",
     status: "same",
     how: "[G-git-53] ",
@@ -641,7 +641,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1756",
     check:
       "Every referenced object and tip must be in the pushed pack or a listed one (connectivity)",
-    system: "crates/engine/src/main.rs:2671",
+    system: "crates/engine/src/main.rs:2681",
     anchor: 'return Err(format!("missing object {id}").into());',
     status: "same",
     how: "[G-git-54] ",
@@ -678,7 +678,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:151",
     check:
       "Storage refusal at discovery: info/refs for receive-pack asks the owner's plan, so git shows the refusal before building a pack.",
-    system: "apps/repo/src/git/git-routes.ts:278",
+    system: "apps/repo/src/git/git-routes.ts:287",
     anchor: "async function refs(",
     status: "different",
     how: "[G-git-57] As strong, later: an owner over the plan's refusal point is refused at receive start (the Tenant's reserve) before anything is stored, rather than at info/refs discovery; git builds and begins sending the pack before it hears. Fails closed.",
@@ -703,7 +703,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/push-deadline.ts:15",
     check:
       "The push's engine call is held to progress: 10 min with no body chunk taken and no answer ends it with git's report-status \"stalled\", before any ref moves.",
-    system: "apps/repo/src/git/git-service.ts:715",
+    system: "apps/repo/src/git/git-service.ts:802",
     anchor: "const answer = await watched(",
     status: "same",
     how: '[G-git-59] Same since receive-stall-1 (c4dea32f9): the engine call is watched for 10 minutes without a body chunk taken or an answer (ENGINE_STALL_MS), its body then cancelled, and the commit refuses every ref "stalled" in report-status before any ref moves (git-receive.ts). Since push-r2, a pack over 256 KiB is written to R2 under the same watch, and each engine call (up to 3) is watched in turn.',
@@ -764,7 +764,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:232",
     check:
       "Streamed packs ≤ MAX_STREAM_BYTES (32 GiB), so the stream fits the Worker's CPU limit.",
-    system: "apps/repo/src/git/git-service.ts:196",
+    system: "apps/repo/src/git/git-service.ts:237",
     anchor: "const pack = await engine.service.concat(service, plan.concat);",
     status: "different",
     how: "[G-git-64] Moot and as strong: the system concatenates a streamed clone's packs in the engine container (EngineService concat), not in a Worker, so the Worker CPU limit main's 32 GiB bound protected doesn't apply; the plan caps (packs, duplicates, objects, redundancy) hold as on main.",
@@ -1002,7 +1002,7 @@ const IMPORTS: readonly Row[] = [
     main: "crates/engine/src/main.rs:2555",
     check:
       "A bundle may name at most 5,000 refs: the engine checks and so does the gateway.",
-    system: "crates/engine/src/main.rs:3968",
+    system: "crates/engine/src/main.rs:3978",
     anchor: "if refs.len() == MAX_REF_UPDATES {",
     status: "same",
     how: "[G-import-19] I1 fixed.",
@@ -1014,7 +1014,7 @@ const IMPORTS: readonly Row[] = [
     kind: "size",
     main: "crates/engine/src/main.rs:2496",
     check: "Each bundle header line is at most 8 KiB.",
-    system: "crates/engine/src/main.rs:3864",
+    system: "crates/engine/src/main.rs:3874",
     anchor: "const MAX_BUNDLE_LINE: u64 = 8 << 10;",
     status: "same",
     how: "[G-import-20] I7 fixed.",
@@ -1026,7 +1026,7 @@ const IMPORTS: readonly Row[] = [
     kind: "authorization",
     main: "crates/engine/src/main.rs:2523",
     check: "The engine reads only an object under its own repo's prefix.",
-    system: "crates/engine/src/main.rs:3927",
+    system: "crates/engine/src/main.rs:3937",
     anchor:
       "if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {",
     status: "same",
@@ -1039,7 +1039,7 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/internal.ts:69",
     check:
       "The egress read of `/internal/imports` checks the token scope, `validImportObject`, and that the prefix is the token's own or granted.",
-    system: "apps/engine/src/egress.ts:168",
+    system: "apps/engine/src/egress.ts:172",
     anchor: "(c.repo !== undefined && scope.w !== c.repo) ||",
     status: "same",
     how: "[G-import-22] ",
@@ -1247,7 +1247,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1816",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1807",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -1361,7 +1361,7 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/forks/routes.ts:242",
     check: "merge-upstream needs a JSON body (400) and `branch` (422)",
-    system: "packages/rest/src/forks.ts:221",
+    system: "packages/rest/src/forks.ts:236",
     anchor: "signedIn(deps);",
     status: "same",
     how: "[G-fork-15] ",
@@ -1677,7 +1677,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:838",
     check:
       "Every release/tag read route requires contents:read, checked by the v3 router's authorize()+can() before the handler.",
-    system: "apps/repo/src/releases/releases-ops.ts:83",
+    system: "apps/repo/src/releases/releases-ops.ts:87",
     anchor:
       "async function readerMayWrite(access: Repo.ContextAccess): Promise<boolean> {",
     status: "same",
@@ -1689,7 +1689,7 @@ const RELEASES: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/releases/routes.ts:839",
     check: "Every release/asset write requires contents:write.",
-    system: "apps/repo/src/releases/releases-ops.ts:99",
+    system: "apps/repo/src/releases/releases-ops.ts:103",
     anchor: "async function writer(",
     status: "same",
     how: "[G-release-2] Draft-hiding added on writes: a non-writer gets 404, not 403, for a draft (releases-ops.ts:108).",
@@ -1712,7 +1712,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:351",
     check:
       "Publishing a release whose tag doesn't exist checks contents:write on refs/tags/<tag> (ref scope, protected patterns) as a push would.",
-    system: "apps/repo/src/releases/releases-ops.ts:106",
+    system: "apps/repo/src/releases/releases-ops.ts:110",
     anchor: "return await can(",
     status: "same",
     how: "[G-release-4] PF6 fixed in bcca4cf72 (guards-1): settleTag creates only the ref can() checked, and answers 409 if the tag went away meanwhile.",
@@ -1725,7 +1725,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:8137",
     check:
       "The tag is created compare-and-swap from ZERO_ID inside the release transaction; a moved tag → 409.",
-    system: "apps/repo/src/releases/releases-ops.ts:314",
+    system: "apps/repo/src/releases/releases-ops.ts:297",
     anchor: "const [result] = RefsOps.apply(",
     status: "same",
     how: "[G-release-5] ",
@@ -1737,7 +1737,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:378",
     check:
       "tag_name: string ≤250, non-empty, refs/tags/<tag> a valid ref name.",
-    system: "apps/repo/src/releases/releases-ops.ts:419",
+    system: "apps/repo/src/releases/releases-ops.ts:402",
     anchor: "tag: 250,",
     status: "same",
     how: "[G-release-6] Fixed in 1c9263a4d (release-parity-2): boundText refuses tag_name past 250 characters on create and update (:331, :368), before validTag.",
@@ -1748,7 +1748,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/repo.ts:8135",
     check: "A tag holds at most one release.",
-    system: "apps/repo/src/releases/releases-ops.ts:426",
+    system: "apps/repo/src/releases/releases-ops.ts:409",
     anchor: "function boundText(fields: Releases.Patch): void {",
     status: "same",
     how: "[G-release-7] ",
@@ -1760,7 +1760,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:385",
     check:
       "target_commitish ≤250 chars and must be a branch, tag, full ref or existing commit when the tag is to be created.",
-    system: "apps/repo/src/releases/releases-ops.ts:149",
+    system: "apps/repo/src/releases/releases-ops.ts:154",
     anchor: "async function commitAt(",
     status: "same",
     how: "[G-release-8] 250 characters on create and every update; a branch, a tag, either's full ref name, or a commit here (one engine read, after the caller may write), else 422. apps/repo/test/releases.test.ts",
@@ -1772,7 +1772,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:387",
     check:
       "Release name ≤1000 chars, body ≤125,000 chars; request bodies over 100 MB refused 413.",
-    system: "apps/repo/src/releases/releases-ops.ts:422",
+    system: "apps/repo/src/releases/releases-ops.ts:405",
     anchor: "body: 125_000,",
     status: "same",
     how: "[G-release-9] Fixed in 1c9263a4d (release-parity-2): name ≤1,000 and body ≤125,000 characters, 422, on create and update. A body over 100 MB is still refused (422 by these bounds), but buffered first: api's missing 100 MB request cap is G-325 (G-rest-50)'s row.",
@@ -1795,7 +1795,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:143",
     check:
       "Drafts (and their assets) only to writers: list, by id, by tag, assets list, asset JSON, asset download.",
-    system: "apps/repo/src/releases/releases-ops.ts:364",
+    system: "apps/repo/src/releases/releases-ops.ts:347",
     anchor: "const drafts = await readerMayWrite(access);",
     status: "same",
     how: "[G-release-11] SYSTEM also hides `uploading` assets from non-writers (432, 651).",
@@ -1841,7 +1841,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:500",
     check:
       'Asset name: characters outside [A-Za-z0-9._+@~-] become ".", all-dots refused, ≤255.',
-    system: "apps/repo/src/releases/releases-ops.ts:616",
+    system: "apps/repo/src/releases/releases-ops.ts:620",
     anchor: "-gone.bytes,",
     status: "different",
     how: "[G-release-15] As strong for what the rule guards: names keep `\"`, spaces and unicode (1..255, no / \\ or control characters), but Content-Disposition is escaped at output (releases-service.ts attachment()) and R2 keys use ids, so there's no header injection or traversal. `name=..` is accepted, though its browser_download_url is collapsed by clients, so it can't be downloaded by that link.",
@@ -1852,7 +1852,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/routes.ts:30",
     check: "Asset label ≤1000 chars.",
-    system: "apps/repo/src/releases/releases-ops.ts:632",
+    system: "apps/repo/src/releases/releases-ops.ts:636",
     anchor: "async function listAssets(",
     status: "different",
     how: "[G-release-16] Stricter: a label is at most 255 characters, so a 300-character label gets 422 where main took up to 1000.",
@@ -1863,7 +1863,7 @@ const RELEASES: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/releases/store.ts:43",
     check: "At most 1000 assets per release.",
-    system: "apps/repo/src/releases/releases-ops.ts:764",
+    system: "apps/repo/src/releases/releases-ops.ts:768",
     anchor: "const actor = authorOf(",
     status: "same",
     how: "[G-release-17] ",
@@ -1875,7 +1875,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:311",
     check:
       "Asset name unique per release; an unfinished (starter) asset of the same name is taken over at once, its upload aborted.",
-    system: "apps/repo/src/releases/releases-ops.ts:785",
+    system: "apps/repo/src/releases/releases-ops.ts:789",
     anchor:
       'if (same.state !== "uploading" || same.updatedAt + STALE_UPLOAD_MS > now)',
     status: "different",
@@ -1888,7 +1888,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:8271",
     check:
       "Owner's storage plan: room reserved before any byte is stored, 403 when over.",
-    system: "apps/repo/src/releases/releases-ops.ts:608",
+    system: "apps/repo/src/releases/releases-ops.ts:612",
     anchor: "ReleasesActor.enqueueDelete(",
     status: "same",
     how: "[G-release-19] PF2 fixed in bcca4cf72 (guards-1): an asset reserves its bytes at the owner's Tenant before anything is stored (403 past the plan), settled on completion and released on delete.",
@@ -1901,9 +1901,10 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:553",
     check:
       "Single upload: Content-Length required (411) and ≤100 MB (MAX_REQUEST_BODY) per request; larger assets via multipart.",
-    system: null,
-    status: "declined",
-    how: "[G-release-20] Declined (plat-fetch): GitHub's upload-a-release-asset contract is one request per asset, up to 2 GiB, which the system keeps (packages/rest/src/releases.ts MAX_ASSET_BYTES) with Content-Length required (411) and the exact-length stream and the owner's reserve bounding what it stores. What one request may carry in production is the zone's Maximum Upload Size, a deploy setting (100 MB Free and Pro, 200 MB Business, up to 5 GB Enterprise: developers.cloudflare.com/workers/platform/limits, read 2026-12-15), and the edge answers 413 past it. Main's 100 MB cap and multipart path for larger assets were githost's own, not GitHub's; porting multipart is feature work, not parity. A 0-byte asset stays 422 (main 201), and Content-Type is required, as GitHub's docs require it.",
+    system: "apps/repo/src/releases/releases-service.ts:250",
+    anchor: "async function uploadAssetPart(",
+    status: "different",
+    how: "[G-release-20] GitHub's upload-a-release-asset contract is one request per asset, up to 2 GiB, which the system keeps (packages/rest/src/releases.ts MAX_ASSET_BYTES) with Content-Length required (411) and the exact-length stream and the owner's reserve bounding what it stores. What one request may carry in production is the zone's Maximum Upload Size, a deploy setting (100 MB Free and Pro, 200 MB Business, up to 5 GB Enterprise: developers.cloudflare.com/workers/platform/limits, read 2026-12-15), and the edge answers 413 past it. A larger asset goes in parts, as on main (docs/api/releases.md): begun and completed at the Repo, each part (at most 64 MiB, Content-Length required) streamed through RepoService to R2's multipart upload. A 0-byte asset stays 422 (main 201), and Content-Type is required, as GitHub's docs require it.",
     owner: "plat-fetch",
   },
   {
@@ -1912,7 +1913,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:573",
     check:
       "Stored size recorded as R2 reports it; nothing compares it with the size reserved.",
-    system: "apps/repo/src/releases/releases-service.ts:165",
+    system: "apps/repo/src/releases/releases-service.ts:183",
     anchor: "const { readable, writable } = new FixedLengthStream(bytes);",
     status: "different",
     how: "[G-release-21] Stronger: the body is streamed through FixedLengthStream(bytes) (short body 400) and complete refuses a size other than the one reserved, so an asset can't be stored past its reservation; on main a multipart start with size=0 reserved nothing and up to 10,000 parts could be stored past the plan.",
@@ -1924,10 +1925,10 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:588",
     check:
       "Multipart: size an integer ≥0; part_size 5 MiB..64 MiB; part number 1..10000; part length 1..PART; parts only on a `starter` asset with an upload id.",
-    system: "apps/repo/src/releases/releases-service.ts:165",
-    anchor: "const { readable, writable } = new FixedLengthStream(bytes);",
+    system: "apps/repo/src/releases/releases-ops.ts:960",
+    anchor: "function partsTarget(",
     status: "different",
-    how: "[G-release-22] Moot: the system has no multipart upload (those routes answer 404); one exact-length stream up to 2 GiB replaces it, held to the reserve (the plan's reserve row) and the length it declared, so there are no parts to bound. Its per-request size is the single-upload row.",
+    how: "[G-release-22] An upload in parts (releases-ops.ts beginAsset, assetPart, completeAssetParts): its size 1 byte to 2 GiB (main ≥0), reserved at the begin as a single upload is; part_size answered as 64 MiB, and R2 holds every part but the last to one size of at least 5 MiB; a part number 1..10000 and a part's length 1..64 MiB, as main; parts only on an `uploading` asset with an upload id, as main, and only from its uploader. The complete refuses a size other than the one reserved (422, the asset removed), so parts can't store past the plan.",
     owner: "plat-fetch",
   },
   {
@@ -1939,7 +1940,7 @@ const RELEASES: readonly Row[] = [
     system: "apps/repo/src/releases/releases-actor.ts:73",
     anchor: 'if (asset === undefined || asset.state !== "uploading") return;',
     status: "different",
-    how: "[G-release-23] Stricter since 1c9263a4d (release-parity-2): every reserve queues releases/expire-upload, which removes an upload still unfinished STALE_UPLOAD_MS (1 h) later, its bytes uncounted and R2 key deleted; a failed upload is aborted at once, and release/asset delete uncounts every asset. Breaks an upload that takes over an hour (a 2 GiB asset under ~0.6 MB/s), which main's 1-day multipart allowed.",
+    how: "[G-release-23] Stricter since 1c9263a4d (release-parity-2): every reserve queues releases/expire-upload, which removes an upload still unfinished STALE_UPLOAD_MS (1 h) later, its bytes uncounted and R2 key deleted; a failed upload is aborted at once, and release/asset delete uncounts every asset. Breaks a single-request upload that takes over an hour (a 2 GiB asset under ~0.6 MB/s); an upload in parts stays alive while its parts come (each bumps updated_at, which expire-upload re-checks). An upload in parts removed (expired, deleted, or its release deleted) leaves its parts in R2 to the bucket's lifecycle rule, which aborts an incomplete multipart upload after 7 days by default, where main aborted it at once.",
     owner: "plat-fetch",
   },
   {
@@ -1948,7 +1949,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:706",
     check:
       "Download answers `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, because the uploader chose the content type.",
-    system: "apps/repo/src/releases/releases-service.ts:261",
+    system: "apps/repo/src/releases/releases-service.ts:345",
     anchor: '"X-Content-Type-Options": "nosniff",',
     status: "same",
     how: "[G-release-24] Fixed in 1c9263a4d (release-parity-2): the download answers nosniff beside attachment(); the web front's middleware sets nosniff on every response too.",
@@ -1972,7 +1973,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/releases/routes.ts:450",
     check: "Release and asset ids must be positive integers, else 404.",
-    system: "apps/api/src/rest/releases-ops.ts:31",
+    system: "apps/api/src/rest/releases-ops.ts:36",
     anchor: "function idOf(segment: string): number {",
     status: "same",
     how: "[G-release-26] ",
@@ -2020,7 +2021,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:746",
     check:
       "Renaming an asset re-applies the name rule and per-release uniqueness.",
-    system: "apps/repo/src/releases/releases-ops.ts:645",
+    system: "apps/repo/src/releases/releases-ops.ts:649",
     anchor:
       'const asset = ReleasesSql.selectAsset(sql, assetId) ?? notFound("Asset");',
     status: "same",
@@ -2033,7 +2034,7 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:491",
     check:
       "Deleting a release deletes its asset bytes (one batched R2 delete) and aborts its open uploads; deleting an asset reports storage.",
-    system: "apps/repo/src/releases/releases-ops.ts:466",
+    system: "apps/repo/src/releases/releases-ops.ts:448",
     anchor: "invalid(ALREADY_EXISTS);",
     status: "same",
     how: "[G-release-31] ",
@@ -4045,7 +4046,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/api/v3-repos.ts:165",
     check: "Create: description string <= 350 chars.",
-    system: "apps/repo/src/repo/repo-messages.ts:241",
+    system: "apps/repo/src/repo/repo-messages.ts:232",
     anchor: "characters(d, MAX_DESCRIPTION + 1) > MAX_DESCRIPTION",
     status: "same",
     how: "[G-rest-60] SYSTEM counts code points, MAIN UTF-16 units; immaterial.",
@@ -4465,7 +4466,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:869",
     check:
       "GET /repos/:o/:r/events: metadata:read, at most REPO_EVENTS_MAX newest, <=90 days.",
-    system: "packages/rest/src/events.ts:623",
+    system: "packages/rest/src/events.ts:634",
     anchor: "const since = now - EVENTS_WINDOW_MS;",
     status: "different",
     how: "[G-rest-96] Served from repo's merged reads of the owner's feed, newest first, a page of at most 100 with Link's next, none older than 90 days (the first older event ends the list). Who reads it is Repo's GET / (its not-found for a repository the caller can't see), as metadata:read was. Not capped at main's 300 newest: the list is keyset-paged with an opaque cursor, so it can't count across pages, and the 90 days bound it instead. Payloads are what the feed keeps (an action, a number and title, a push's ref and tips, a review's state), where main's were whole; a feed kind GitHub has no event for isn't listed.",
@@ -4636,7 +4637,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1978",
     check:
       "Legacy POST /api/repos (H6): initial grants may name only agents the creator or owner owns (422 otherwise)",
-    system: "apps/repo/src/repo/repo-messages.ts:400",
+    system: "apps/repo/src/repo/repo-messages.ts:389",
     anchor: 'description: description(body["description"]) ?? null,',
     status: "different",
     how: "[G-rest-110] Creation takes no initial grants (parseCreate reads owner, name, visibility and description only, as A-288 found), so there's nothing to name an agent in; every grant goes through PUT …/collaborators/:username, where H6 holds for everyone. The legacy route itself is 404.",
@@ -5361,7 +5362,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/v3.ts:449",
     check:
       "git/trees recursive: engine caps at 100,000 entries then `truncated`, streamed unparsed to bound Worker memory; `recursive` parsed 0/false.",
-    system: "apps/repo/src/code/code-ops.ts:1031",
+    system: "apps/repo/src/code/code-ops.ts:1036",
     anchor: 'return engine<CodeGitTree>(call, "object", {',
     status: "different",
     how: "Served by api (apps/api/src/rest/code-ops.ts, @githost/rest/code and listCommits) through repo's /code on the caller's code claim. git/trees: recursive for any value but 0 and false; the engine stops at GitHub's limits, 100,000 entries and 7,000,000 bytes of them, and says truncated: true. Main streamed that body through the Worker unparsed to bound its memory; here the capped answer, at most about 7 MB, is read whole and passed on: the cap, not streaming, bounds it.",
@@ -5525,7 +5526,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/code/routes.ts:278",
     check: "Legacy commits/<sha> must be 40 hex (404); log limit <=500.",
-    system: "apps/repo/src/code/code-ops.ts:698",
+    system: "apps/repo/src/code/code-ops.ts:703",
     anchor: 'after: optString(p, "after") ?? null,',
     status: "different",
     how: "Main's legacy /api/repos/:repo/ code routes aren't GitHub's and aren't served here: web and mcp read repo's /code (RepoService POST /code/:action) directly, and REST v3 serves the GitHub routes. The check holds where the read moved, in repo's /code: a log is at most 500 commits a read, resuming after a commit; an unknown ref or commit is 404.",
@@ -5536,7 +5537,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/code/routes.ts:336",
     check: "Legacy compare per_page <=250, head required.",
-    system: "apps/repo/src/code/code-ops.ts:893",
+    system: "apps/repo/src/code/code-ops.ts:898",
     anchor: 'perPage: intParam(p, "perPage", 250, 250),',
     status: "different",
     how: "Main's legacy /api/repos/:repo/ code routes aren't GitHub's and aren't served here: web and mcp read repo's /code (RepoService POST /code/:action) directly, and REST v3 serves the GitHub routes. The check holds where the read moved, in repo's /code: compare's perPage is at most 250, and base and head are both required (400 without).",
@@ -5558,7 +5559,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/code/routes.ts:494",
     check: "Legacy branches/tags pages per_page <=100.",
-    system: "apps/repo/src/code/code-ops.ts:1118",
+    system: "apps/repo/src/code/code-ops.ts:1123",
     anchor: 'const perPage = intParam(p, "perPage", 30, 100);',
     status: "different",
     how: "Main's legacy /api/repos/:repo/ code routes aren't GitHub's and aren't served here: web and mcp read repo's /code (RepoService POST /code/:action) directly, and REST v3 serves the GitHub routes. The check holds where the read moved, in repo's /code: a page of branches or of tags is at most 100.",
@@ -5569,7 +5570,7 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/code/routes.ts:642",
     check: "Legacy archive name must be <ref>.tar.gz or <ref>.zip.",
-    system: "apps/repo/src/code/code-ops.ts:1195",
+    system: "apps/repo/src/code/code-ops.ts:1200",
     anchor: 'if (format !== "zip" && format !== "tar.gz")',
     status: "different",
     how: "Main's legacy /api/repos/:repo/ code routes aren't GitHub's and aren't served here: web and mcp read repo's /code (RepoService POST /code/:action) directly, and REST v3 serves the GitHub routes. The check holds where the read moved, in repo's /code: an archive's format is tar.gz or zip, else 400; REST v3's tarball and zipball name the file <owner>-<name>-<ref>.",
@@ -5696,7 +5697,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/pulls/protection.ts:928",
     check:
       "Branch/pattern path parameter: `*rest` captures slashes, so `branches/release/*/protection` names pattern release/*.",
-    system: "apps/api/src/service.ts:1637",
+    system: "apps/api/src/service.ts:1648",
     anchor:
       "// A branch may hold slashes, plain or encoded: …/branches/<b…>/protection, …/branches/<b…>.",
     status: "same",

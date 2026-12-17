@@ -2,16 +2,18 @@
 
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/account/0001-initial.sql";
+import migration0002 from "../../migrations/account/0002-placeholder.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Account from "./account.ts";
 
 /** The account aspect's migrations, spread into the Domain's list. Append only. */
 const accountMigrations: readonly Migration[] = [
   { aspect: "account", version: 1, name: "initial", sql: migration0001 },
+  { aspect: "account", version: 2, name: "placeholder", sql: migration0002 },
 ];
 
 const ACCOUNT_COLUMNS =
-  "accountId, login, type, name, bio, siteAdmin, ownerId, createdAt, revokedAt, retiredAt";
+  "accountId, login, type, name, bio, siteAdmin, ownerId, createdAt, revokedAt, retiredAt, placeholder";
 
 /**
  * The account, or undefined when this object was never constructed. A fresh object has no
@@ -37,7 +39,7 @@ function insertAccount(
     .exec<Account.Row>(
       "INSERT INTO Account (" +
         ACCOUNT_COLUMNS +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         ACCOUNT_COLUMNS,
       params.accountId,
       params.login,
@@ -49,6 +51,7 @@ function insertAccount(
       params.createdAt ?? Date.now(),
       params.revokedAt ?? null,
       params.retiredAt ?? null,
+      params.placeholder === true ? 1 : 0,
     )
     .one();
   return Account.fromRow(row);

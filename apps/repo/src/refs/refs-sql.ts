@@ -18,6 +18,7 @@ import migration0010 from "../../migrations/refs/0010-kept-removals.sql";
 import migration0011 from "../../migrations/refs/0011-ref-log-replaced.sql";
 import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
 import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
+import migration0014 from "../../migrations/refs/0014-squashed.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -60,6 +61,7 @@ const refsMigrations: readonly Migration[] = [
     name: "commit-stands-for",
     sql: migration0013,
   },
+  { aspect: "refs", version: 14, name: "squashed", sql: migration0014 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */
@@ -120,6 +122,16 @@ const TOP = "\u{10FFFF}";
 
 /** Refs under `prefix`, by name, after `after`, at most `limit`: one range of the primary key. */
 function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
+  if (q.descending === true)
+    return sql
+      .exec<RefRow>(
+        "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name < ? ORDER BY name DESC LIMIT ? OFFSET ?",
+        q.prefix,
+        q.after === "" ? q.prefix + TOP : q.after,
+        q.limit,
+        q.skip ?? 0,
+      )
+      .toArray();
   return sql
     .exec<RefRow>(
       "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name > ? AND name < ? ORDER BY name LIMIT ? OFFSET ?",

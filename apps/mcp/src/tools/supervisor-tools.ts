@@ -28,6 +28,7 @@ import {
   accountsByLogins,
   agentsByLogins,
   namedByIds,
+  reposByIds,
   type Named,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -717,23 +718,28 @@ const agent: Tool = {
   name: "agent",
   title: "One report",
   description:
-    "How one of your reports stands: its state and live session, and its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work).",
+    "How one of your reports stands: its state and live session, its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "One report", ...READ },
   purpose: "session",
-  // The directory read, its sessions, their people's names.
-  bound: 3,
+  // Its grant is auth's `agents` route, as set_grant reads it.
+  otherPurposes: ["agents"],
+  // The directory read, its sessions, their people's names, its grant, its repositories' names.
+  bound: 5,
   write: false,
   async handler(a, ctx) {
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
-    const list = await ctx.call("auth", (token) =>
-      SessionClient.listSessions(
-        at(ctx, token),
-        { accountId: report.id },
-        { before: null, limit: SESSIONS_SHOWN },
+    const [list, held] = await Promise.all([
+      ctx.call("auth", (token) =>
+        SessionClient.listSessions(
+          at(ctx, token),
+          { accountId: report.id },
+          { before: null, limit: SESSIONS_SHOWN },
+        ),
       ),
-    );
+      grantOf(ctx, report.id),
+    ]);
     const named = await namedByIds(
       ctx.directory,
       list.sessions.flatMap(sessionIds),
@@ -747,9 +753,69 @@ const agent: Tool = {
       since: live === undefined ? null : iso(live.since),
       session: live?.id ?? null,
       sessions: list.sessions.map((s) => sessionView(s, named)),
+      ...(held === undefined
+        ? {}
+        : {
+            grant_version: held.version,
+            grant:
+              held.grant === null
+                ? null
+                : await grantView(ctx.directory, held.grant),
+          }),
     });
   },
 };
+
+/** A report's grant and its version, or undefined where the caller may not read it (403, 404). */
+async function grantOf(
+  ctx: ToolContext,
+  id: number,
+): Promise<Agents.GrantView | undefined> {
+  try {
+    return await ctx.call(
+      "auth",
+      (token) => AgentsClient.getGrant(at(ctx, token), { accountId: id }),
+      "agents",
+    );
+  } catch (error) {
+    if (
+      error instanceof HttpError &&
+      (error.status === 403 || error.status === 404)
+    )
+      return undefined;
+    throw error;
+  }
+}
+
+/**
+ * A grant as set_grant's `grant` takes it, so a caller can change one part and give the rest back:
+ * repositories by name (one directory read). One gone since, or not ready, is left out of
+ * `repositories` and counted in `repositories_not_found`.
+ */
+async function grantView(
+  directory: ToolContext["directory"],
+  grant: Agents.Grant,
+): Promise<Record<string, unknown>> {
+  let repositories: readonly string[] | "all" = "all";
+  let missing = 0;
+  if (grant.repos !== "all") {
+    const found = await reposByIds(directory, grant.repos);
+    repositories = grant.repos.flatMap((id) => {
+      const r = found.get(id);
+      return r === undefined ? [] : [r.owner + "/" + r.name];
+    });
+    missing = grant.repos.length - repositories.length;
+  }
+  return {
+    permissions: grant.scopes,
+    repositories,
+    ...(missing === 0 ? {} : { repositories_not_found: missing }),
+    refs: grant.refs,
+    paths: grant.paths,
+    expires_at: grant.expiresAt === null ? null : iso(grant.expiresAt),
+    make_repositories: grant.makesRepos,
+  };
+}
 
 // ---- start, set_goal, stop, renew ----
 

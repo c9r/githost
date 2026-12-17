@@ -201,6 +201,10 @@ function seedDirectory(d1: SqliteD1): void {
       `(${String(DOCS)}, ${String(ORG)}, 'docs', 'docs', 1, 'ready', 1), ` +
       `(${String(KIOSK)}, ${String(MONA)}, 'kiosk', 'kiosk', 1, 'ready', 1), ` +
       `(${String(BLANK)}, ${String(HUBBER)}, 'blank', 'blank', 1, 'ready', 1), ` +
+      // hubber/web's public fork in Mona's account (the forks list's 4001; 4002's owner is gone).
+      "(4001, " +
+      String(MONA) +
+      ", 'web', 'web', 1, 'ready', 1), " +
       // Deleted within the window: listed only to their owner (deleted.ts).
       `(${String(DELETED.monaSite)}, ${String(MONA)}, 'site', 'site', 1, 'deleted', 1000), ` +
       `(${String(DELETED.orgOld)}, ${String(ORG)}, 'old', 'old', 1, 'deleted', 1500), ` +
@@ -644,6 +648,7 @@ const READABLE: ReadonlyMap<number, Directory.RepoEntry> = new Map([
   [WEB, entry(WEB, "web", HUBBER, "hubber", "public")],
   [DOCS, entry(DOCS, "docs", ORG, "octo-org", "private")],
   [BLANK, entry(BLANK, "blank", HUBBER, "hubber", "private")],
+  [4001, entry(4001, "web", MONA, "mona", "public")],
 ]);
 
 /** Each merged search read's URL, in order: what a test's search asked. */
@@ -1292,6 +1297,28 @@ function collabHandler(calls: CollabCall[]): Handler {
         url.pathname === "/releases/tags/" + v1.tag)
     )
       return v1;
+    // An upload in parts: asset 7 of release 1, begun and completed.
+    const parted = {
+      repoId: v1.repoId,
+      releaseId: 1,
+      assetId: 7,
+      name: "big.bin",
+      label: null,
+      contentType: "application/octet-stream",
+      bytes: 9,
+      state: "uploading",
+      uploader: { accountId: MONA, ownerId: null },
+      downloads: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    if (method === "POST" && url.pathname === "/releases/1/assets/uploads")
+      return { asset: parted, partSize: 64 * 1024 ** 2 };
+    if (
+      method === "POST" &&
+      url.pathname === "/releases/assets/7/parts/complete"
+    )
+      return { ...parted, state: "uploaded" };
     if (url.pathname.startsWith("/releases/")) throw notFound();
     // The ref log: Mona's agent makes a branch, then Mona merges into main; a page of 2 has more.
     if (method === "GET" && url.pathname === "/log")

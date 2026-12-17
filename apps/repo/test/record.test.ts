@@ -17,17 +17,12 @@ import { AGENT_IDS } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import migration0007 from "../migrations/record/0007-parent.sql";
 import { describe, expect, it, vi } from "vitest";
-import * as EventsSql from "../src/events/events-sql.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
-import * as NotifyRecord from "../src/notify/notify-record.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordConfig from "../src/record/record-config.ts";
 import * as RecordGuide from "../src/record/record-guide.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
-import * as AnswersOps from "../src/answers/answers-ops.ts";
-import * as AnswersActor from "../src/answers/answers-actor.ts";
-import * as AnswersSql from "../src/answers/answers-sql.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
@@ -1701,7 +1696,7 @@ describe("record: whom a diff tells", () => {
   });
 });
 
-describe("record: the board, similar issues, and decision files", () => {
+describe("record: the board and similar issues", () => {
   const schemaFile: CodeRecordFile = {
     path: "issues/schema.yaml",
     project: "",
@@ -2796,624 +2791,6 @@ describe("record: the board, similar issues, and decision files", () => {
     expect(out.reader.cards).toEqual([]);
     expect(out.reader.schema).toMatchObject({ start: "start", due: "due" });
   });
-
-  it("a decision file tells whom `for:` newly names, then its asker when it's decided", async () => {
-    const decision = (
-      front: Record<string, string | string[]>,
-      over: Partial<Extract<CodeRecordFile, { kind: "decision" }>>,
-    ): CodeRecordFile => ({
-      path: "decisions/ship.md",
-      project: "",
-      kind: "decision",
-      title: "Ship it?",
-      front,
-      oid: "e".repeat(40),
-      body: "Options.",
-      body_truncated: false,
-      decided_by: null,
-      known: true,
-      ...over,
-    });
-    const out = await withCollab(async (plain) => {
-      const access = withEngine(
-        plain,
-        scripted(
-          [
-            full(A, index(A, [])),
-            full(
-              B,
-              index(
-                B,
-                [
-                  decision(
-                    { for: ["dave"] },
-                    {
-                      asked_by: commit(B, SECOND),
-                      changed_by: commit(B, SECOND),
-                    },
-                  ),
-                ],
-                "diff",
-              ),
-            ),
-            full(
-              C,
-              index(
-                C,
-                [
-                  decision(
-                    { for: ["dave", "erin"], decided: "yes" },
-                    {
-                      decided_by: commit(
-                        C,
-                        SECOND,
-                        "13+dave@noreply.127.0.0.1",
-                      ),
-                      changed_by: commit(
-                        C,
-                        SECOND,
-                        "13+dave@noreply.127.0.0.1",
-                      ),
-                    },
-                  ),
-                ],
-                "diff",
-              ),
-            ),
-          ],
-          [],
-        ),
-        (_owner, names) =>
-          Promise.resolve({
-            owner: { login: "acme", organization: true },
-            ids: new Map(
-              names.flatMap((n): [string, number][] =>
-                n === "dave" ? [[n, 13]] : n === "erin" ? [[n, 14]] : [],
-              ),
-            ),
-          }),
-      );
-      push(access, ZERO, A, T0);
-      for (let i = 0; i < 3; i += 1) await RecordOps.compute(access, T0 + i);
-      return access.context.sql
-        .exec<{ payload: string }>(
-          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
-        )
-        .toArray()
-        .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell);
-    });
-    expect(out).toEqual([
-      [{ accountId: 13, reason: "decision" }],
-      // Dave decided: Erin is newly asked, and Alice (the asker) hears it's decided; never Dave.
-      [
-        { accountId: 7, reason: "answer", reach: "now" },
-        { accountId: 14, reason: "decision" },
-      ],
-    ]);
-  });
-
-  it("a changed answer, a changed reason and an answer taken back reach the asker and everyone told, as the first did", async () => {
-    const answered = (
-      at: string,
-      front: Record<string, string | string[]>,
-    ): Extract<CodeRecordFile, { kind: "decision"; title: string }> => ({
-      path: "decisions/where.md",
-      project: "",
-      kind: "decision",
-      title: "Where do results live?",
-      front,
-      oid: at,
-      body: "",
-      body_truncated: false,
-      decided_by: commit(at, SECOND, "13+dave@noreply.127.0.0.1"),
-      known: true,
-      changed_by: commit(at, SECOND, "13+dave@noreply.127.0.0.1"),
-    });
-    const D = "d".repeat(40);
-    const E = "e".repeat(40);
-    const F = "1".repeat(40);
-    const asked: CodeRecordFile = {
-      ...answered(B, { for: ["dave"] }),
-      decided_by: null,
-      asked_by: commit(B, SECOND),
-      changed_by: commit(B, SECOND),
-    };
-    const steps: [string, CodeRecordFile][] = [
-      [B, asked],
-      [C, answered(C, { for: ["dave"], decided: "sqlite" })],
-      [D, answered(D, { for: ["dave"], decided: "postgres" })],
-      [
-        E,
-        answered(E, {
-          for: ["dave"],
-          decided: "postgres",
-          because: "We run several servers.",
-        }),
-      ],
-      [
-        F,
-        {
-          ...asked,
-          changed_by: commit(F, SECOND, "13+dave@noreply.127.0.0.1"),
-        },
-      ],
-    ];
-    const out = await withCollab(async (plain) => {
-      const access = withEngine(
-        plain,
-        scripted(
-          [
-            full(A, index(A, [])),
-            ...steps.map(([at, file]) => full(at, index(at, [file], "diff"))),
-          ],
-          [],
-        ),
-        (_owner, names) =>
-          Promise.resolve({
-            owner: { login: "acme", organization: true },
-            ids: new Map(
-              names.flatMap((n): [string, number][] =>
-                n === "dave" ? [[n, 13]] : [],
-              ),
-            ),
-          }),
-      );
-      push(access, ZERO, A, T0);
-      const after: unknown[] = [];
-      for (let i = 0; i < 6; i += 1) {
-        await RecordOps.compute(access, T0 + i);
-        // Alice, who asked, passes the first answer on to 21, whose work rests on it.
-        if (i === 2)
-          AnswersOps.tell(
-            access,
-            {
-              actor: { accountId: 7, ownerId: 13 },
-              role: "write",
-              relation: "collaborator",
-              countsAs: null,
-              refs: [],
-            },
-            {
-              path: "decisions/where.md",
-              number: null,
-              repo: null,
-              accountId: 21,
-              elsewhere: false,
-              why: "Your reader opens the SQLite file.",
-            },
-            {
-              gone: false,
-              names: { by: "dave", repository: "acme/app", origin: "" },
-            },
-            T0 + i,
-          );
-        if (i === 0) continue;
-        after.push(
-          RecordOps.conversation(
-            access,
-            "decisions/where.md",
-            "read",
-          ).after?.told.map((t) => [t.accountId, t.why, t.byId]) ?? null,
-        );
-      }
-      const events = access.context.sql
-        .exec<{ payload: string }>(
-          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
-        )
-        .toArray()
-        .map((r) => JSON.parse(r.payload) as { tell: unknown; own: unknown });
-      return { after, tells: events.map((e) => e.tell), last: events.at(-1) };
-    });
-    const both = [
-      { accountId: 7, reason: "answer", reach: "now" },
-      { accountId: 21, reason: "answer", reach: "now" },
-    ];
-    expect(out.tells).toEqual([
-      [{ accountId: 13, reason: "decision" }],
-      [{ accountId: 7, reason: "answer", reach: "now" }],
-      both,
-      both,
-      // Open again: Dave did it, so isn't told it's asked of them.
-      both,
-    ]);
-    // Why the first answer reached them isn't said again of the next.
-    const passedOn = [21, null, null];
-    expect(out.after).toEqual([
-      null,
-      [
-        [7, null, null],
-        [21, "Your reader opens the SQLite file.", 7],
-      ],
-      [[7, null, null], passedOn],
-      [[7, null, null], passedOn],
-      null,
-    ]);
-  });
-
-  it("an answer goes to the agent that was assuming it, not to whoever wrote the file; to nobody once that agent is retired", async () => {
-    const wren = 2 ** 40 + 5;
-    const front = {
-      assumed_by: "acme/wren",
-      status: "41.2",
-      for: "dave",
-      decided: "Our phone app calls v1.",
-    };
-    const dave = commit(B, SECOND, "13+dave@noreply.127.0.0.1");
-    const file: CodeRecordFile = {
-      path: "decisions/nobody-calls-v1-wren-41-2.md",
-      project: "",
-      kind: "decision",
-      title: "Nobody outside calls v1",
-      front,
-      oid: B,
-      body: "",
-      body_truncated: false,
-      asked_by: dave,
-      decided_by: dave,
-      known: true,
-      changed_by: dave,
-    };
-    /** `pusher`: who githost saw push the deciding commit, whatever author it names. */
-    const run = (
-      retired: boolean,
-      pusher: number | null = 13,
-      authoredBy = dave,
-    ) =>
-      withCollab(async (plain) => {
-        const checked: (readonly number[])[] = [];
-        const access = withEngine(
-          plain,
-          scripted(
-            [
-              full(A, index(A, [])),
-              full(
-                B,
-                index(
-                  B,
-                  [{ ...file, decided_by: authoredBy, changed_by: authoredBy }],
-                  "diff",
-                ),
-              ),
-            ],
-            [],
-          ),
-          (_owner, names) =>
-            Promise.resolve({
-              owner: { login: "acme", organization: true },
-              ids: new Map(
-                names.flatMap((n): [string, number][] =>
-                  n === "dave"
-                    ? [[n, 13]]
-                    : n === "acme/wren"
-                      ? [[n, wren]]
-                      : [],
-                ),
-              ),
-            }),
-          (ids) => {
-            checked.push(ids);
-            return Promise.resolve(new Set(retired ? ids : []));
-          },
-        );
-        push(access, ZERO, A, T0);
-        if (pusher !== null)
-          access.context.sql.exec(
-            "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind) VALUES (?, ?, NULL, 1, ?, 'user')",
-            B,
-            pusher,
-            T0,
-          );
-        for (let i = 0; i < 2; i += 1) await RecordOps.compute(access, T0 + i);
-        return {
-          checked,
-          tell: access.context.sql
-            .exec<{ payload: string }>(
-              "SELECT payload FROM repo_events WHERE type = 'record.file_changed'",
-            )
-            .toArray()
-            .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell),
-          told: RecordOps.conversation(access, file.path, "read").after?.told,
-          about: AnswersSql.selectAbout(access.context.sql, ["acme/wren#41.2"]),
-        };
-      });
-    const working = await run(false);
-    expect(working.checked).toEqual([[wren]]);
-    expect(working.tell).toEqual([
-      [{ accountId: wren, reason: "answer", reach: "now" }],
-    ]);
-    expect(working.told).toMatchObject([{ accountId: wren, reached: true }]);
-    expect(working.about).toMatchObject([
-      { said: front.decided, byId: 13, told: 1, replied: 0 },
-    ]);
-    // Whoever pushed it gave it. An author is only a name a commit carries, so one naming the agent
-    // itself doesn't keep the answer from it.
-    const forged = await run(
-      false,
-      44,
-      commit(B, SECOND, String(wren) + "+acme/wren@noreply.127.0.0.1"),
-    );
-    expect(forged.tell.flat()).toContainEqual(working.tell.flat()[0]);
-    expect(forged.about).toMatchObject([{ byId: 44, told: 1 }]);
-    // Pushed by the agent: it knows, whoever the commit says wrote it.
-    expect((await run(false, wren)).tell.flat()).toEqual([]);
-    expect((await run(false, null)).about).toMatchObject([
-      { byId: null, told: 1 },
-    ]);
-    const retired = await run(true);
-    expect(retired.tell.flat()).toEqual([]);
-    expect(retired.told).toMatchObject([{ accountId: wren, reached: false }]);
-    expect(retired.about).toMatchObject([{ told: 0 }]);
-  });
-
-  it("an answer a rebuild of the index finds changed reaches whom it would have, once, and a first build tells nobody", async () => {
-    const wren = 2 ** 40 + 5;
-    const C = "c".repeat(40);
-    const dave = commit(C, SECOND, "13+dave@noreply.127.0.0.1");
-    const file = (decided?: string): CodeRecordFile => ({
-      path: "decisions/nobody-calls-v1-wren-41-2.md",
-      project: "",
-      kind: "decision",
-      title: "Nobody outside calls v1",
-      front: {
-        assumed_by: "acme/wren",
-        status: "41.2",
-        for: "dave",
-        ...(decided === undefined ? {} : { decided }),
-      },
-      oid: B,
-      body: "",
-      body_truncated: false,
-      asked_by: dave,
-      decided_by: decided === undefined ? null : dave,
-      known: true,
-      changed_by: dave,
-    });
-    const out = await withCollab(async (plain) => {
-      const access = withEngine(
-        plain,
-        scripted(
-          [
-            full(A, index(A, [file("Old news.")])),
-            full(B, index(B, [file("Our phone app calls v1.")])),
-            full(C, index(C, [])),
-          ],
-          [],
-        ),
-        (_owner, names) =>
-          Promise.resolve({
-            owner: { login: "acme", organization: true },
-            ids: new Map(
-              names.flatMap((n): [string, number][] =>
-                n === "acme/wren" ? [[n, wren]] : n === "dave" ? [[n, 13]] : [],
-              ),
-            ),
-          }),
-      );
-      const { sql } = access.context;
-      const late = (): AnswersActor.Message[] =>
-        sql
-          .exec<{ payload: string }>("SELECT payload FROM actor_queue")
-          .toArray()
-          .map((r) => JSON.parse(r.payload) as AnswersActor.Message)
-          .filter((m) => m.type === "answers/late");
-      const tells = (): number =>
-        sql
-          .exec("SELECT 1 FROM repo_events WHERE type = 'record.file_changed'")
-          .toArray().length;
-      const at = (): unknown =>
-        AnswersSql.selectAbout(sql, ["acme/wren#41.2"]).map((a) => [
-          a.said,
-          a.told,
-        ]);
-      push(access, ZERO, A, T0);
-      await RecordOps.compute(access, T0);
-      const first = late().length;
-      push(access, A, B, T0 + 1);
-      await RecordOps.compute(access, T0 + 1);
-      const queued = late();
-      for (const m of [...queued, ...queued])
-        await AnswersActor.receive(access, m);
-      const heard = [tells(), at()];
-      push(access, B, C, T0 + 2);
-      await RecordOps.compute(access, T0 + 2);
-      return { first, queued, heard, gone: at() };
-    });
-    expect(out).toEqual({
-      first: 0,
-      queued: [
-        {
-          type: "answers/late",
-          path: "decisions/nobody-calls-v1-wren-41-2.md",
-        },
-      ],
-      heard: [1, [["Our phone app calls v1.", 1]]],
-      gone: [],
-    });
-  });
-
-  it("an answer a connected app gave says so to its asker and to the person it answered as, until it's taken back", async () => {
-    const dave = "13+dave@noreply.127.0.0.1";
-    const decision = (
-      front: Record<string, string | string[]>,
-      over: Partial<Extract<CodeRecordFile, { kind: "decision" }>>,
-    ): CodeRecordFile => ({
-      path: "decisions/ship.md",
-      project: "",
-      kind: "decision",
-      title: "Ship it?",
-      front: { for: ["dave"], ...front },
-      oid: "e".repeat(40),
-      body: "Options.",
-      body_truncated: false,
-      asked_by: commit(B, SECOND),
-      decided_by: null,
-      known: true,
-      ...over,
-    });
-    const out = await withCollab(async (plain) => {
-      const access = withEngine(
-        plain,
-        scripted(
-          [
-            full(A, index(A, [])),
-            full(
-              B,
-              index(
-                B,
-                [decision({}, { changed_by: commit(B, SECOND) })],
-                "diff",
-              ),
-            ),
-            full(
-              C,
-              index(
-                C,
-                [
-                  decision(
-                    { decided: "hold" },
-                    {
-                      decided_by: commit(C, SECOND, dave),
-                      changed_by: commit(C, SECOND, dave),
-                    },
-                  ),
-                ],
-                "diff",
-              ),
-            ),
-            full(
-              D,
-              index(
-                D,
-                [decision({}, { changed_by: commit(D, SECOND, dave) })],
-                "diff",
-              ),
-            ),
-          ],
-          [],
-        ),
-        (_owner, names) =>
-          Promise.resolve({
-            owner: { login: "acme", organization: true },
-            ids: new Map(
-              names.flatMap((n): [string, number][] =>
-                n === "dave" ? [[n, 13]] : [],
-              ),
-            ),
-          }),
-      );
-      // C came from dave's connection: what githost recorded of its caller, not what C says.
-      access.context.sql.exec(
-        "INSERT INTO commit_pushes (oid, agent_id, login, seq, at, kind, app) " +
-          "VALUES (?, 13, 'dave', 1, ?, 'user', 'Claude (claude.ai)')",
-        C,
-        T0,
-      );
-      push(access, ZERO, A, T0);
-      const facts: unknown[] = [];
-      for (let i = 0; i < 4; i += 1) {
-        await RecordOps.compute(access, T0 + i);
-        if (i > 0)
-          facts.push(
-            RecordOps.conversation(access, "decisions/ship.md", "read").decision
-              ?.decided?.app,
-          );
-      }
-      const events = access.context.sql
-        .exec<{ payload: string }>(
-          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
-        )
-        .toArray()
-        .map((r) => JSON.parse(r.payload) as Record<string, unknown>);
-      return { facts, events };
-    });
-    expect(out.facts).toEqual([undefined, "Claude (claude.ai)", undefined]);
-    const [, answered, back] = out.events;
-    // Dave is told of their own answer, since an app gave it; Alice, who asked, as ever.
-    expect(answered?.["tell"]).toEqual([
-      { accountId: 7, reason: "answer", reach: "now" },
-      { accountId: 13, reason: "decision", mine: true },
-    ]);
-    expect(answered?.["change"]).toMatchObject({
-      now: { state: "decided", through: "Claude (claude.ai)" },
-      was: { state: "open", through: "" },
-    });
-    expect(answered?.["own"]).toMatchObject({
-      13: { now: { answered: "hold" }, was: { answered: "" } },
-    });
-    // Taken back: the asker is told it's open again, and nothing still says the app answered.
-    expect(back?.["tell"]).toEqual([
-      { accountId: 7, reason: "answer", reach: "now" },
-    ]);
-    expect(back?.["change"]).toMatchObject({
-      now: { state: "open", through: "" },
-    });
-    expect(back?.["own"]).toMatchObject({ 13: { now: { answered: "" } } });
-  });
-
-  it("a decision an agent asks for is delivered as an agent's, though the commit names no owner", async () => {
-    const asker = 2 ** 40 + 1;
-    const by = commit(
-      B,
-      SECOND,
-      String(asker) + "+acme/scout@noreply.127.0.0.1",
-    );
-    const deliveries = await withCollab(async (plain) => {
-      const access = withEngine(
-        plain,
-        scripted(
-          [
-            full(A, index(A, [])),
-            full(
-              B,
-              index(
-                B,
-                [
-                  {
-                    path: "decisions/ship.md",
-                    project: "",
-                    kind: "decision",
-                    title: "Ship it?",
-                    front: { for: ["dave"] },
-                    oid: "e".repeat(40),
-                    body: "Options.",
-                    body_truncated: false,
-                    decided_by: null,
-                    known: true,
-                    asked_by: by,
-                    changed_by: by,
-                  },
-                ],
-                "diff",
-              ),
-            ),
-          ],
-          [],
-        ),
-        (_owner, names) =>
-          Promise.resolve({
-            owner: { login: "acme", organization: true },
-            ids: new Map(names.includes("dave") ? [["dave", 13]] : []),
-          }),
-      );
-      push(access, ZERO, A, T0);
-      for (let i = 0; i < 2; i += 1) await RecordOps.compute(access, T0 + i);
-      const out: Inbox.Delivery[] = [];
-      for (const event of EventsSql.selectAfter(access.context.sql, 0, 100))
-        NotifyRecord.record(access.context, event, {
-          put: (_dest, item) => {
-            if (item.type === "inbox/delivery") out.push(item.delivery);
-          },
-        });
-      return out;
-    });
-    expect(deliveries).toMatchObject([
-      {
-        reason: "decision",
-        subject: { type: "File", path: "decisions/ship.md" },
-        actor: { accountId: asker, kind: "Bot" },
-      },
-    ]);
-  });
 });
 
 describe("record: what a pass must not lose (plat-actors' review of /9)", () => {
@@ -3603,7 +2980,7 @@ describe("record: what a pass must not lose (plat-actors' review of /9)", () => 
   });
 });
 
-describe("record: the board and decisions under review (plat-actors' review of /11)", () => {
+describe("record: the board under review (plat-actors' review of /11)", () => {
   const schema = (body: string): CodeRecordFile => ({
     path: "issues/schema.yaml",
     project: "",
@@ -3685,13 +3062,6 @@ describe("record: the board and decisions under review (plat-actors' review of /
           changed_sha: null,
           changed_at: null,
           changed_by: null,
-          decided_sha: null,
-          decided_at: null,
-          decided_by: null,
-          known: 1,
-          feedback_sha: null,
-          feedback_at: null,
-          feedback_by: null,
           built_from: A,
           parent: null,
           parent_written: null,
@@ -3714,102 +3084,6 @@ describe("record: the board and decisions under review (plat-actors' review of /
     expect(out.exact).toBe(false);
     expect(out.over).toBe(true);
     expect(out.counted).toBe(Record_.BOARD_SCAN);
-  });
-
-  it("tells a decision's asker once, when the file says it's decided, even if the walk finds the commit later", async () => {
-    const decision = (
-      front: Record<string, string | string[]>,
-      over: Partial<Extract<CodeRecordFile, { kind: "decision" }>>,
-    ): CodeRecordFile => ({
-      path: "decisions/ship.md",
-      project: "",
-      kind: "decision",
-      title: "Ship it?",
-      front,
-      oid: "e".repeat(40),
-      body: "Options.",
-      body_truncated: false,
-      decided_by: null,
-      known: true,
-      ...over,
-    });
-    const dave = "13+dave@noreply.127.0.0.1";
-    const out = await withCollab(async (plain) => {
-      const access = withEngine(
-        plain,
-        scripted(
-          [
-            full(A, index(A, [])),
-            full(
-              B,
-              index(
-                B,
-                [
-                  decision(
-                    {},
-                    {
-                      asked_by: commit(B, SECOND),
-                      changed_by: commit(B, SECOND),
-                    },
-                  ),
-                ],
-                "diff",
-              ),
-            ),
-            // Decided, but the walk didn't reach the deciding commit.
-            full(
-              C,
-              index(
-                C,
-                [
-                  decision(
-                    { decided: "yes" },
-                    { known: false, changed_by: commit(C, SECOND, dave) },
-                  ),
-                ],
-                "diff",
-              ),
-            ),
-            // An edit later: now the walk finds it. Not a new decision.
-            full(
-              D,
-              index(
-                D,
-                [
-                  decision(
-                    { decided: "yes", note: "shipped" },
-                    {
-                      decided_by: commit(C, SECOND, dave),
-                      changed_by: commit(D, SECOND, dave),
-                    },
-                  ),
-                ],
-                "diff",
-              ),
-            ),
-          ],
-          [],
-        ),
-      );
-      const tells = () =>
-        access.context.sql
-          .exec<{ payload: string }>(
-            "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
-          )
-          .toArray()
-          .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell);
-      push(access, ZERO, A, T0);
-      const after: unknown[][] = [];
-      for (let i = 0; i < 4; i += 1) {
-        await RecordOps.compute(access, T0 + i);
-        after.push(tells());
-      }
-      return after;
-    });
-    const told = [[{ accountId: 7, reason: "answer", reach: "now" }]];
-    // Told at the pass the file says it's decided (the third), and not again at the fourth.
-    expect(out[2]).toEqual(told);
-    expect(out[3]).toEqual(told);
   });
 });
 
@@ -4228,7 +3502,7 @@ describe("record: the summary a page reads", () => {
       ...base,
       config: {
         tree: null,
-        parsed: { keys: { decisions: ["record/decisions"] }, warnings: [] },
+        parsed: { keys: {}, warnings: [] },
       },
       projects: [
         project("", null, []),
@@ -4274,20 +3548,18 @@ describe("record: the summary a page reads", () => {
       };
       push(access, ZERO, A, T0);
       await RecordOps.compute(access, T0 + 1_500);
-      // Index rows as a pass leaves them: decisions under a and a/b, and issues assigned to mona.
+      // Index rows as a pass leaves them: issues assigned to mona.
       const row = (
         path: string,
         project: string,
-        kind: "decision" | "issue",
+        kind: "issue",
         front: Record<string, string | string[]>,
         at: number,
-        more: { decided?: number; feedback?: boolean } = {},
       ): void => {
         access.context.sql.exec(
           "INSERT INTO record_files (path, project, kind, title, front, state, body, body_truncated, " +
-            "added_sha, added_at, added_by, changed_sha, changed_at, changed_by, decided_sha, decided_at, decided_by, " +
-            "feedback_sha, feedback_at, feedback_by, built_from) " +
-            "VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "added_sha, added_at, added_by, changed_sha, changed_at, changed_by, built_from) " +
+            "VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?, ?, ?, ?, ?, ?)",
           path,
           project,
           kind,
@@ -4300,44 +3572,9 @@ describe("record: the summary a page reads", () => {
           A,
           at,
           JSON.stringify({ accountId: 2, name: "Mona" }),
-          more.decided === undefined ? null : A,
-          more.decided ?? null,
-          more.decided === undefined
-            ? null
-            : JSON.stringify({ accountId: 1, name: "Octo" }),
-          more.feedback === true ? B : null,
-          more.feedback === true ? at : null,
-          more.feedback === true
-            ? JSON.stringify({ accountId: 1, name: "Octo" })
-            : null,
           A,
         );
       };
-      row(
-        "a/record/decisions/width.md",
-        "a",
-        "decision",
-        { for: ["@Octo"] },
-        T0 + 3,
-      );
-      row(
-        "a/record/decisions/nobody.md",
-        "a",
-        "decision",
-        { decided: "" },
-        T0 + 2,
-      );
-      row("a/b/record/decisions/fonts.md", "a/b", "decision", {}, T0 + 1, {
-        feedback: true,
-      });
-      row(
-        "a/record/decisions/done.md",
-        "a",
-        "decision",
-        { decided: ["yes"] },
-        T0,
-        { decided: T0 + 9 },
-      );
       row(
         "a/issues/wrap.md",
         "a",
@@ -4480,7 +3717,6 @@ describe("record: the summary a page reads", () => {
       exclude: [],
       branch: "project/{name}",
       issues: "issues",
-      decisions: "record/decisions",
     });
     // The root holds a, which holds b: two below the root, one below a.
     expect(out.root.project?.below).toBe(2);
@@ -4496,38 +3732,12 @@ describe("record: the summary a page reads", () => {
     expect(out.b.projectActivity).toHaveLength(15);
     expect(out.b.activityMore).toBe(false);
     expect(out.b.project?.below).toBe(0);
-    // Decisions: three open (newest first), one decided; the issues key is the default's.
+    // Assigned: open ones only, the viewer's, under the page.
     const paths = (ds: readonly { readonly path: string }[] | undefined) =>
       ds?.map((d) => d.path);
-    expect(paths(out.root.decisions?.open)).toEqual([
-      "a/record/decisions/width.md",
-      "a/record/decisions/nobody.md",
-      "a/b/record/decisions/fonts.md",
-    ]);
-    expect(out.root.decisions?.openTotal).toBe(3);
-    expect(paths(out.root.decisions?.decided)).toEqual([
-      "a/record/decisions/done.md",
-    ]);
-    expect(out.root.decisions?.decided[0]?.decision.decided?.at).toBe(T0 + 9);
-    expect(out.root.decisions?.decidedMore).toBe(false);
-    // octo is named by one, and administers the repository for the two that name nobody.
-    expect(paths(out.root.decisions?.forYou)).toEqual([
-      "a/record/decisions/width.md",
-      "a/record/decisions/nobody.md",
-      "a/b/record/decisions/fonts.md",
-    ]);
-    // mona asked them all; only fonts has feedback.
-    expect(paths(out.mona.decisions?.forYou)).toEqual([
-      "a/b/record/decisions/fonts.md",
-    ]);
-    expect(paths(out.b.decisions?.open)).toEqual([
-      "a/b/record/decisions/fonts.md",
-    ]);
-    // Assigned: open ones only, the viewer's, under the page.
     expect(paths(out.mona.issues?.assigned)).toEqual(["a/issues/wrap.md"]);
     expect(paths(out.root.issues?.assigned)).toEqual(["a/b/issues/kern.md"]);
     expect(out.anonymous.issues).toEqual({ assigned: [], assignedMore: false });
-    expect(out.anonymous.decisions?.forYou).toEqual([]);
     // Projects: every one, the root first; after a cursor; under one, itself first.
     expect(out.all.projects.map((p) => [p.path, p.below])).toEqual([
       ["", 2],
@@ -4546,132 +3756,6 @@ describe("record: the summary a page reads", () => {
       tree: page + "/tree?ref={ref}&path={path}",
       raw: page + "/raw?ref={ref}&path={path}",
     });
-  });
-});
-
-describe("record: the decision feed's marks", () => {
-  it("marks each decision file a diff adds, and queues the feed's step", async () => {
-    const out = await withCollab(async (plain) => {
-      const access = withEngine(
-        plain,
-        scripted(
-          [
-            full(A, index(A, [])),
-            full(
-              B,
-              index(
-                B,
-                [
-                  {
-                    path: "record/decisions/width.md",
-                    project: "",
-                    kind: "decision",
-                    title: "Width",
-                    front: { for: ["carol"] },
-                    oid: C,
-                    body: "Narrow or wide?",
-                    body_truncated: false,
-                    decided_by: null,
-                    known: true,
-                    changed_by: commit(B, SECOND),
-                  },
-                  issue("issues/a.md", { changed_by: commit(B, SECOND) }),
-                ],
-                "diff",
-              ),
-            ),
-          ],
-          [],
-        ),
-      );
-      push(access, ZERO, A, T0);
-      for (let i = 0; i < 2; i += 1) await RecordOps.compute(access, T0 + i);
-      const { sql } = access.context;
-      return {
-        pending: sql
-          .exec<{ path: string }>("SELECT path FROM record_feed_pending")
-          .toArray()
-          .map((r) => r.path),
-        queued: sql
-          .exec("SELECT 1 FROM actor_queue WHERE payload LIKE '%record/feed%'")
-          .toArray().length,
-      };
-    });
-    expect(out.pending).toEqual(["record/decisions/width.md"]);
-    expect(out.queued).toBe(1);
-  });
-});
-
-describe("record: who pushed a decision's deciding commit", () => {
-  it("names the first pusher of the commit that set decided:, on the file read and the page", async () => {
-    const D = "d".repeat(40);
-    const decision = (path: string, sha: string): CodeRecordFile => ({
-      path,
-      project: "",
-      kind: "decision",
-      title: "Ship it?",
-      front: { decided: "yes" },
-      oid: "e".repeat(40),
-      body: "Options.",
-      body_truncated: false,
-      decided_by: commit(sha, SECOND),
-      known: true,
-    });
-    const out = await withCollab(async (plain) => {
-      const access = withEngine(
-        plain,
-        scripted(
-          [
-            full(
-              A,
-              index(A, [
-                decision("decisions/ship.md", C),
-                decision("decisions/wait.md", D),
-              ]),
-            ),
-          ],
-          [],
-        ),
-      );
-      push(access, ZERO, A, T0);
-      await RecordOps.compute(access, T0);
-      // The agent 21 (owned by 7) pushed C; nothing pushed D here.
-      ProvenanceSql.recordCommits(
-        access.context.sql,
-        [C],
-        {
-          by: { accountId: 21, ownerId: 7 },
-          kind: "agent",
-          reason: "push",
-          session: null,
-          chain: [7],
-          countsAs: null,
-        },
-        1,
-        T0,
-      );
-      const page = RecordOps.summary(access, "", {
-        owner: true,
-        accountId: 7,
-        login: "alice",
-      });
-      return {
-        ship: RecordOps.conversation(access, "decisions/ship.md", "admin")
-          .decision?.decided?.pushedBy,
-        wait: RecordOps.conversation(access, "decisions/wait.md", "admin")
-          .decision?.decided?.pushedBy,
-        page: (page.decisions?.decided ?? []).map((d) => [
-          d.path,
-          d.decision.decided?.pushedBy ?? null,
-        ]),
-      };
-    });
-    expect(out.ship).toEqual({ accountId: 21, ownerId: 7 });
-    expect(out.wait).toBeNull();
-    expect(out.page).toEqual([
-      ["decisions/ship.md", { accountId: 21, ownerId: 7 }],
-      ["decisions/wait.md", null],
-    ]);
   });
 });
 

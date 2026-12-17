@@ -385,6 +385,15 @@ function ours(
         other_pull: num(p["otherPull"]),
       },
     };
+  // A session attached to commits by API (docs/api/provenance.md): which, never its words.
+  if (type === "provenance.session_attached")
+    return {
+      type,
+      payload: {
+        session: str(p["session"]),
+        commits: strings(p["commits"]),
+      },
+    };
   if (type === "record.file_changed")
     return {
       type,

@@ -80,7 +80,6 @@ const SAID = {
   text: "Moving the carriers",
   issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
   assuming: ["One server runs it; I haven't checked."],
-  answered: [{ n: 1, at: "2026-12-03T00:00:00.000Z" }],
   // Its session waits on a usage limit, until an hour later.
   session_now: {
     moment: "waiting",
@@ -673,6 +672,24 @@ const RELEASE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/releases/:release_id/assets",
     PIN_ + "/releases/1/assets?name=a.txt",
     { bytes: "x" },
+  ],
+  [
+    "POST",
+    R_ + "/releases/:release_id/assets/uploads",
+    PIN_ + "/releases/1/assets/uploads?name=big.bin",
+    { size: 9 },
+  ],
+  [
+    "PUT",
+    R_ + "/releases/assets/:asset_id/parts/:n",
+    PIN_ + "/releases/assets/1/parts/1",
+    { bytes: "x" },
+  ],
+  [
+    "POST",
+    R_ + "/releases/assets/:asset_id/complete",
+    PIN_ + "/releases/assets/1/complete",
+    { parts: [{ part_number: 1, etag: "e1" }] },
   ],
   [
     "GET",
@@ -3618,7 +3635,6 @@ const CASES: readonly Case[] = [
           text: "",
           issue: { number: 7 },
           assuming: [],
-          answered: [],
           removed: { by: "mona", at: "2026-12-04T00:00:00.000Z" },
         },
       ]);
@@ -3677,6 +3693,43 @@ const CASES: readonly Case[] = [
         },
       );
       expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/v3/orgs/:org/agents/placeholders",
+    name: "a placeholder for an identity from before githost",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        account: (s) =>
+          s.path === "/agents/placeholders"
+            ? {
+                status: 201,
+                body: {
+                  agent: {
+                    accountId: 2 ** 40 + 7,
+                    ownerId: 3,
+                    name: "sweep-account",
+                    login: "octo-org/sweep-account",
+                    revoked: false,
+                  },
+                  created: true,
+                },
+              }
+            : undefined,
+      });
+      const r = await call(
+        w,
+        "POST",
+        "/api/v3/orgs/octo-org/agents/placeholders",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { name: "sweep-account" },
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
       return w;
     },
   },
@@ -4229,6 +4282,12 @@ describe("each route's subrequest bound", () => {
       "DELETE /releases/:release_id": 3 + Releases.BOUNDS.deleteRelease,
       "GET /releases/:release_id/assets": 3 + Releases.BOUNDS.listAssets,
       "POST /releases/:release_id/assets": 3 + Releases.BOUNDS.uploadAsset,
+      "POST /releases/:release_id/assets/uploads":
+        3 + Releases.BOUNDS.beginAssetUpload,
+      "PUT /releases/assets/:asset_id/parts/:n":
+        3 + Releases.BOUNDS.uploadAssetPart,
+      "POST /releases/assets/:asset_id/complete":
+        3 + Releases.BOUNDS.completeAssetUpload,
       "GET /releases/assets/:asset_id": 3 + Releases.BOUNDS.getAsset,
       "PATCH /releases/assets/:asset_id": 3 + Releases.BOUNDS.updateAsset,
       "DELETE /releases/assets/:asset_id": 3 + Releases.BOUNDS.deleteAsset,

@@ -1005,22 +1005,24 @@ class TenantDomain extends DurableObject<Env> {
           return contract("role must be owner or member");
         const asked = role === null || role === "" ? null : role;
         const byLogin = oneOf(url, "sort", ["id", "login"]) === "login";
-        const rows = byLogin
+        // One past the page, so the last page names no next.
+        const read = byLogin
           ? ReachSql.listMembersByLogin(
               context.sql,
               loginCursorOf(url.searchParams.get("cursor")),
-              limit,
+              limit + 1,
               asked,
             )
           : ReachSql.listMembers(
               context.sql,
               intParam(url, "after", 0),
-              limit,
+              limit + 1,
               asked,
               skipParam(url),
             );
+        const rows = read.slice(0, limit);
         const last = rows.at(-1);
-        const more = rows.length === limit && last !== undefined;
+        const more = read.length > limit && last !== undefined;
         const counts = ReachSql.selectCounts(context.sql);
         const answer: MembersAnswer = {
           members: rows.map((r) => ({
@@ -1679,15 +1681,6 @@ class TenantDomain extends DurableObject<Env> {
             limitParam(url, Status.MAX_PAGE),
           ),
         );
-      case "PUT /statuses/:id/answered": {
-        const body = await readObject(request);
-        await StatusOps.answeredFrom(
-          access.context,
-          param(params, "id"),
-          StatusOps.parseAnswered(body),
-        );
-        return noContent();
-      }
       case "GET /statuses/latest":
         return json(
           StatusOps.latest(
