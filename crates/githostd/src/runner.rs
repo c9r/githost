@@ -3,6 +3,7 @@
 //! sessions it started (ids, nonce, folder) so a restarted runner picks up where it was.
 
 use crate::api::{Agent, Client, Job, Token};
+use crate::cause::{Cause, Report};
 use crate::config::Config;
 use crate::harness::{Claude, Launch, Native};
 use crate::memory::Memory;
@@ -975,91 +976,6 @@ fn cut_off(how: Option<&str>) -> String {
     )
 }
 
-/// The end of a conversation file, its last record first.
-fn last_records(conversation: &Path) -> Vec<serde_json::Value> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut b = Vec::new();
-    let read = || -> std::io::Result<Vec<u8>> {
-        let mut f = std::fs::File::open(conversation)?;
-        let len = f.metadata()?.len();
-        f.seek(SeekFrom::Start(len.saturating_sub(256 << 10)))?;
-        f.read_to_end(&mut b)?;
-        Ok(b)
-    };
-    String::from_utf8_lossy(&read().unwrap_or_default())
-        .lines()
-        .rev()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect()
-}
-
-/// A record of something said, by either side, rather than one of Claude Code's own.
-fn is_said(v: &serde_json::Value) -> bool {
-    matches!(v["type"].as_str(), Some("assistant" | "user"))
-}
-
-/// What Claude Code said when the conversation's last turn ended in an error instead of an answer.
-/// Its process ends as after any turn, so without this the session looks asleep with its work done.
-fn failed_turn(conversation: &Path) -> Option<Failed> {
-    let last = last_records(conversation).into_iter().find(is_said)?;
-    if last["isApiErrorMessage"] != json!(true) {
-        return None;
-    }
-    let text = last["message"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or("an error");
-    let text: String = text.chars().take(200).collect();
-    // A limit (429) or Claude away (5xx) passes: Claude Code gave up on it after its own tries, and
-    // what comes next may well go through. Anything else the API refused it would refuse again.
-    // Claude Code says a usage limit several ways (2.1.3xx: `apiError` "usage_limit_reached",
-    // `quotaLimits`, "You've hit your weekly limit · resets 2am (UTC)"): any of them is a limit.
-    let limit = last["error"] == json!("rate_limit")
-        || last["apiError"] == json!("usage_limit_reached")
-        || last["quotaLimits"]["status"] == json!("rejected")
-        || text.contains("hit your")
-        || text.contains("usage limit")
-        || text.contains("limit reached");
-    let passing = limit
-        || last["apiErrorStatus"]
-            .as_u64()
-            .is_some_and(|s| s == 429 || s >= 500);
-    // When the limit resets, as Claude Code noted it: seconds or milliseconds since the epoch, or
-    // a time in words. A usage limit that doesn't say waits an hour: asleep with no time, nothing
-    // would wake it but a message, and a limit is often hit with nobody about to send one.
-    let at = |v: &serde_json::Value| {
-        v.as_i64()
-            .map(|n| if n < 100_000_000_000 { n * 1000 } else { n })
-            .or_else(|| {
-                v.as_str()
-                    .and_then(crate::util::parse_time)
-                    .map(|t| t * 1000)
-            })
-    };
-    let until = at(&last["apiErrorParams"]["rate_limit_info"]["resetsAt"])
-        .or_else(|| at(&last["quotaLimits"]["resetsAt"]))
-        .or_else(|| limit.then(|| (crate::util::now() + LIMIT_WAIT_SECS) * 1000))
-        .filter(|_| passing);
-    Some(Failed {
-        text,
-        passing,
-        until,
-    })
-}
-
-/// How long a session asleep on a usage limit that didn't say when it resets waits before githost
-/// wakes it to try again.
-const LIMIT_WAIT_SECS: i64 = 3600;
-
-/// How the conversation's last turn failed: what Claude Code said, and whether it passes.
-#[derive(Debug, PartialEq)]
-struct Failed {
-    text: String,
-    /// A limit or an outage: the next message may get through, so it's what wakes the session.
-    passing: bool,
-    /// When a limit resets (epoch ms), if Claude Code said.
-    until: Option<i64>,
-}
-
 /// The tmpfs the sessions' secrets files go on (`Runner::secrets_dir`).
 const SHM: &str = "/dev/shm";
 
@@ -1131,27 +1047,9 @@ fn on_tmpfs(p: &Path) -> bool {
     }
 }
 
-/// How githost's plugin answers in the model's place once the agent's budget is spent
-/// (plugins/githost/hooks/register.ts, SPENT): the turn ends with it.
-const BUDGET_SPENT: &str = "This agent's budget is spent";
-
-/// Whether the conversation's last turn ended because the agent's budget is spent. Nothing more goes
-/// to the model until it's raised, so the session is idle however Claude Code lists it.
-fn held_at_budget(conversation: &Path) -> bool {
-    last_records(conversation)
-        .into_iter()
-        .find(is_said)
-        .is_some_and(|v| {
-            v["type"] == "assistant"
-                && v["message"]["content"][0]["text"]
-                    .as_str()
-                    .is_some_and(|t| t.starts_with(BUDGET_SPENT))
-        })
-}
-
 /// Whether Claude has answered in the conversation since `at`, be it with an error.
 fn answered_since(conversation: &Path, at: i64) -> bool {
-    last_records(conversation)
+    crate::harness::last_records(conversation)
         .iter()
         .find(|v| v["type"] == "assistant")
         .and_then(|v| v["timestamp"].as_str())
@@ -1164,9 +1062,9 @@ fn answered_since(conversation: &Path, at: i64) -> bool {
 /// How many times Claude Code has asked Claude since anything was last said: more than a few, and
 /// its asks are failing (it logs each try, and why only once it gives up).
 fn unanswered(conversation: &Path) -> usize {
-    last_records(conversation)
+    crate::harness::last_records(conversation)
         .iter()
-        .take_while(|v| !is_said(v))
+        .take_while(|v| !crate::harness::is_said(v))
         .filter(|v| v["type"] == "api-request")
         .count()
 }
@@ -1359,24 +1257,35 @@ impl Runner {
         if !self.untold.lock().unwrap().contains(session) || !self.save() {
             return;
         }
-        let mut until = None;
+        let mut report = Report::status(crate::cause::WAITING);
         let why = self.session(session).and_then(|s| {
-            let failed = self.transcript_path(&s).and_then(|p| failed_turn(&p));
-            until = failed.as_ref().and_then(|f| f.until);
-            match (failed, self.unheard(&s)) {
+            let ended = self
+                .transcript_path(&s)
+                .and_then(|p| crate::harness::turn_end(&p));
+            match (ended, self.unheard(&s)) {
+                // Its budget spent: asleep until it's raised, which wakes it.
+                (Some(e), _) if e.cause == Cause::BudgetSpent => {
+                    report = Report::waiting(Some(e.cause), None, Some(e.text));
+                    None
+                }
                 // A limit or an outage: a plain sleep, so what it's sent next wakes it, and its
                 // backoff bounds the wakes while the limit holds. Said in the runner's report.
-                (Some(e), _) if e.passing => {
+                (Some(e), _) if e.passing() => {
                     let w = format!(
-                        "session {session} of {} went to sleep on a turn Claude refused for now: {}",
+                        "session {session} of {} went to sleep on a turn the model refused for now: {}",
                         s.agent.login, e.text
                     );
                     record(&self.home, json!({ "warning": w }));
                     self.warnings.lock().unwrap().push(w);
+                    report = Report::waiting(Some(e.cause), e.until, Some(e.text));
                     None
                 }
                 // Failed for good: said, and githost doesn't wake it again (it would fail again).
-                (Some(e), _) => Some(format!("its last turn failed: {}", e.text)),
+                (Some(e), _) => {
+                    let why = format!("its last turn failed: {}", e.text);
+                    report = Report::waiting(Some(e.cause), None, Some(e.text));
+                    Some(why)
+                }
                 // Not a failure: whatever cut it short (it was stopped before its first turn, say),
                 // what it's sent next wakes it. Said here only, so githost's Inbox hears it's asleep;
                 // its backoff bounds the wakes if it goes on not answering.
@@ -1395,7 +1304,7 @@ impl Runner {
         });
         match self
             .api
-            .state_until(session, "asleep", why.as_deref(), until)
+            .report_state(session, "asleep", why.as_deref(), &report)
         {
             Ok(()) => {
                 self.untold.lock().unwrap().remove(session);
@@ -2063,8 +1972,12 @@ impl Runner {
                 return Ok(());
             }
         }
-        let (pair, generation) = crate::claude_login::Store::new(c.login_door()).take()?;
-        crate::claude_login::write(&self.person, &pair)?;
+        // No sign-in for the model: the session can't start, and that's the credential's.
+        let credential = |e: String| crate::cause::tag(Cause::Credential, e);
+        let (pair, generation) = crate::claude_login::Store::new(c.login_door())
+            .take()
+            .map_err(credential)?;
+        crate::claude_login::write(&self.person, &pair).map_err(credential)?;
         self.set_login(|l| {
             l.held = Some(Held {
                 known: crate::claude_login::expires_at(&pair).unwrap_or(0),
@@ -2465,10 +2378,13 @@ impl Runner {
             self.reclaim(true);
             let free = disk::free(&root);
             if free < self.cfg.min_free_bytes {
-                return Err(format!(
-                    "the disk is nearly full: {} free, the runner keeps {} free",
-                    disk::gib(free),
-                    disk::gib(self.cfg.min_free_bytes)
+                return Err(crate::cause::tag(
+                    Cause::DiskFull,
+                    format!(
+                        "the disk is nearly full: {} free, the runner keeps {} free",
+                        disk::gib(free),
+                        disk::gib(self.cfg.min_free_bytes)
+                    ),
                 ));
             }
         }
@@ -2533,8 +2449,10 @@ impl Runner {
                     .map(String::as_str)
                     .or_else(|| p.downcast_ref::<&str>().copied())
                     .unwrap_or("a panic");
-                let v =
-                    json!({ "ok": false, "error": format!("githostd failed on this job: {why}") });
+                let v = crate::cause::failure(
+                    &job.kind,
+                    &format!("githostd failed on this job: {why}"),
+                );
                 record(
                     &self.home,
                     json!({ "job": job.id, "kind": job.kind, "agent": job.agent.login, "panicked": why }),
@@ -2575,7 +2493,7 @@ impl Runner {
         };
         let v = match r {
             Ok(v) => v,
-            Err(e) => json!({ "ok": false, "error": e }),
+            Err(e) => crate::cause::failure(&job.kind, &e),
         };
         record(
             &self.home,
@@ -3406,8 +3324,9 @@ impl Runner {
                 &job.agent.login,
                 "lost: this runner holds no such session",
             );
-            return Err(format!(
-                "session {session} isn't on this runner; reported ended"
+            return Err(crate::cause::tag(
+                Cause::MachineLost,
+                format!("session {session} isn't on this runner; reported ended"),
             ));
         };
         let alive = self
@@ -3509,7 +3428,7 @@ impl Runner {
                 .sessions
                 .contains_key(old)
         {
-            ended = self.end(old, &why)?;
+            ended = self.end(old, Cause::Renewed, &why)?;
             if ended["ok"] == json!(false) {
                 return Ok(ended);
             }
@@ -3530,9 +3449,20 @@ impl Runner {
         {
             return Ok(json!({ "ok": true, "note": "not running on this runner" }));
         }
+        // A stop is a suspension unless githost says it's a cancel.
+        let cause = match job.cause.as_deref().and_then(Cause::from_name) {
+            Some(Cause::Canceled) => Cause::Canceled,
+            _ => Cause::Suspended,
+        };
+        let verb = if cause == Cause::Canceled {
+            "canceled"
+        } else {
+            "stopped"
+        };
         self.end(
             &session,
-            &format!("stopped by {}", job.by.as_deref().unwrap_or("githost")),
+            cause,
+            &format!("{verb} by {}", job.by.as_deref().unwrap_or("githost")),
         )
     }
 
@@ -3613,6 +3543,7 @@ impl Runner {
         let mut v = match live {
             Some(sid) => self.end(
                 &sid,
+                Cause::Retired,
                 &format!("retired by {}", job.by.as_deref().unwrap_or("githost")),
             )?,
             None => json!({ "ok": true }),
@@ -3651,8 +3582,9 @@ impl Runner {
     }
 
     /// End a session for good: stop it, stop what it left running, keep its unpushed work, close
-    /// its transcript. Its token stays valid until githost has this job's ack.
-    fn end(&self, session: &str, why: &str) -> Res<serde_json::Value> {
+    /// its transcript. Its token stays valid until githost has this job's ack. The answer says how
+    /// it ended (`crate::cause::Report`): `completed`, for `cause`.
+    fn end(&self, session: &str, cause: Cause, why: &str) -> Res<serde_json::Value> {
         let s = self
             .state
             .lock()
@@ -3757,7 +3689,9 @@ impl Runner {
             let _ = std::fs::remove_dir_all(self.home.join("sessions").join(dir));
             self.remove_tmp(dir);
         }
-        Ok(json!({ "ok": true, "kept": kept, "swept": swept, "uncounted": uncounted }))
+        let mut v = json!({ "ok": true, "kept": kept, "swept": swept, "uncounted": uncounted });
+        Report::ended(cause, why.to_string()).put(&mut v);
+        Ok(v)
     }
 
     /// Report what the session's plugin noted and githost never counted, once the session is gone.
@@ -3912,7 +3846,10 @@ impl Runner {
                             r.may_sleep(quiet, after)
                                 || (r.status.as_deref() != Some("busy")
                                     && quiet >= after
-                                    && self.transcript_path(&s).is_some_and(|p| held_at_budget(&p)))
+                                    && self.transcript_path(&s).is_some_and(|p| {
+                                        crate::harness::turn_end(&p)
+                                            .is_some_and(|t| t.cause == Cause::BudgetSpent)
+                                    }))
                         })
                         .unwrap_or(false)
                 {
@@ -4147,8 +4084,14 @@ impl Runner {
                         .sessions
                         .contains_key(&sid)
                     {
+                        // githost has already ended it, for a cause of its own; this answer is
+                        // only recorded here.
                         let v = self
-                            .end(&sid, "ended: githost doesn't expect it to run")
+                            .end(
+                                &sid,
+                                Cause::Canceled,
+                                "ended: githost doesn't expect it to run",
+                            )
                             .unwrap_or_else(|e| json!({ "ok": false, "error": e }));
                         record(&self.home, json!({ "session": sid, "ended_by_report": v }));
                     }
@@ -4450,15 +4393,16 @@ impl Runner {
         }
     }
 
+    /// A session this runner can't bring back: its conversation or its folder is gone from this
+    /// machine. Reported ended, `machine-lost`.
     fn unresumable(&self, session: &str, agent: &str, why: &str) {
         record(
             &self.home,
             json!({ "session": session, "agent": agent, "unresumable": why }),
         );
-        self.unresumable
-            .lock()
-            .unwrap()
-            .push(json!({ "session": session, "agent": agent, "state": "ended", "why": why }));
+        let mut v = json!({ "session": session, "agent": agent, "state": "ended", "why": why });
+        Report::ended(Cause::MachineLost, why.to_string()).put(&mut v);
+        self.unresumable.lock().unwrap().push(v);
     }
 
     pub fn run(self: &Arc<Self>) -> Res<()> {
@@ -5434,104 +5378,13 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_that_failed_or_waits_is_told_from_one_that_answered() {
-        let p = std::env::temp_dir().join(format!("githostd-turn-{}.jsonl", std::process::id()));
+    fn a_session_answered_since_or_keeps_asking() {
+        let p =
+            std::env::temp_dir().join(format!("githostd-answered-{}.jsonl", std::process::id()));
         let said = r#"{"type":"user","message":{"content":"go"}}"#;
-        // As Claude Code 2.1.348 writes it.
-        let failed = r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: 400 away"}]},"isApiErrorMessage":true,"apiErrorStatus":400}"#;
         let after = r#"{"type":"system","subtype":"turn_duration"}"#;
         let answered =
             r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}"#;
-        std::fs::write(&p, [said, failed, after].join("\n")).unwrap();
-        let told = |text: &str, passing: bool| {
-            Some(Failed {
-                text: text.to_string(),
-                passing,
-                until: None,
-            })
-        };
-        assert_eq!(failed_turn(&p), told("API Error: 400 away", false));
-        // A limit, or Claude away, passes; so does a limit said only in words.
-        for (status, text, passing) in [
-            (429, "API Error: 429 rate_limit_error", true),
-            (529, "API Error: 529 overloaded_error", true),
-            (500, "API Error: 500 api_error", true),
-            (401, "API Error: 401 authentication_error", false),
-        ] {
-            let record = json!({"type": "assistant", "isApiErrorMessage": true,
-                "apiErrorStatus": status, "message": {"content": [{"type": "text", "text": text}]}});
-            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
-            assert_eq!(failed_turn(&p), told(text, passing), "{status}");
-        }
-        // A usage limit said only in words waits an hour, not for a message nobody may send.
-        for text in [
-            "You've hit your limit · resets 3pm (UTC)",
-            "You've hit your weekly limit",
-            "Claude usage limit reached",
-            "5-hour limit reached",
-        ] {
-            let record = json!({"type": "assistant", "isApiErrorMessage": true,
-                "message": {"content": [{"type": "text", "text": text}]}});
-            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
-            let f = failed_turn(&p).unwrap();
-            let hour = (crate::util::now() + LIMIT_WAIT_SECS) * 1000;
-            assert!(f.passing, "{text}");
-            assert!(
-                f.until
-                    .is_some_and(|u| (hour - 5000..=hour + 5000).contains(&u)),
-                "{text}: {f:?}"
-            );
-        }
-        // The weekly limit as Claude Code 2.1.3xx wrote it on githost.ai (2026-12-17 00:20Z):
-        // asleep until it resets, not failed.
-        let weekly = r#"{"type":"assistant","isApiErrorMessage":true,"apiErrorStatus":429,"apiErrorType":"rate_limit_error","error":"rate_limit","apiError":"usage_limit_reached","apiErrorParams":{"rate_limit_info":{"status":"rejected","resetsAt":1797472800,"rateLimitType":"seven_day","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false},"plan_limit_line":"You've hit your weekly limit · resets 2am (UTC)"},"quotaLimits":{"status":"rejected","resetsAt":1797472800,"rateLimitType":"seven_day"},"message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your weekly limit · resets 2am (UTC)"}]},"timestamp":"2026-12-17T00:20:48.395Z"}"#;
-        std::fs::write(&p, [said, weekly, after].join("\n")).unwrap();
-        assert_eq!(
-            failed_turn(&p),
-            Some(Failed {
-                text: "You've hit your weekly limit · resets 2am (UTC)".into(),
-                passing: true,
-                until: Some(1_797_472_800_000),
-            })
-        );
-        // Without its own reset time, quotaLimits' is used.
-        let record = json!({"type": "assistant", "isApiErrorMessage": true,
-            "apiError": "usage_limit_reached", "quotaLimits": {"status": "rejected", "resetsAt": 1_797_472_800},
-            "message": {"content": [{"type": "text", "text": "API Error"}]}});
-        std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
-        assert_eq!(
-            failed_turn(&p).and_then(|f| f.until),
-            Some(1_797_472_800_000)
-        );
-        // A limit that says when it resets, in seconds or milliseconds.
-        for resets in [json!(1_797_400_000), json!(1_797_400_000_000_i64)] {
-            let record = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 429,
-                "apiErrorParams": {"rate_limit_info": {"resetsAt": resets}},
-                "message": {"content": [{"type": "text", "text": "You've hit your limit"}]}});
-            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
-            assert_eq!(
-                failed_turn(&p).and_then(|f| f.until),
-                Some(1_797_400_000_000)
-            );
-        }
-        // A failure for good has no time to wait for.
-        let record = json!({"type": "assistant", "isApiErrorMessage": true, "apiErrorStatus": 400,
-            "apiErrorParams": {"rate_limit_info": {"resetsAt": 1_797_400_000}},
-            "message": {"content": [{"type": "text", "text": "API Error: 400"}]}});
-        std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
-        assert_eq!(failed_turn(&p).and_then(|f| f.until), None);
-        std::fs::write(&p, [said, failed, after].join("\n")).unwrap();
-        // It went on afterwards.
-        std::fs::write(&p, [said, failed, said, answered, after].join("\n")).unwrap();
-        assert_eq!(failed_turn(&p), None);
-        assert_eq!(failed_turn(Path::new("/nowhere")), None);
-        // Held at its budget: the plugin's answer in the model's place ends the turn.
-        let spent = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"This agent's budget is spent, so nothing more was sent to the model."}]}}"#;
-        std::fs::write(&p, [said, spent, after].join("\n")).unwrap();
-        assert!(held_at_budget(&p));
-        std::fs::write(&p, [said, spent, said, answered, after].join("\n")).unwrap();
-        assert!(!held_at_budget(&p));
-        assert!(!held_at_budget(Path::new("/nowhere")));
         // Answered before it was told, and after.
         let at = |t: &str| format!(r#"{{"type":"assistant","timestamp":"{t}","message":{{}}}}"#);
         std::fs::write(&p, at("2026-12-16T01:08:42.886Z")).unwrap();

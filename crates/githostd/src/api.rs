@@ -78,6 +78,10 @@ pub struct Job {
     /// For `remove`: the folder to take out of the agent's folder, relative to it.
     #[serde(default)]
     pub path: Option<String>,
+    /// For `stop`: why, from githost's causes, when it isn't a suspension (`canceled`, a cancel
+    /// that leaves the agent reachable). Absent, a stop is `suspended`.
+    #[serde(default)]
+    pub cause: Option<String>,
     /// The goal repository's devcontainer.json, read and normalized by githost at a start
     /// (devcontainer.rs): absent when it has none. In a container, githostd keeps it for the agent's
     /// later jobs, which don't carry it.
@@ -229,27 +233,32 @@ impl Client {
         serde_json::from_value(v).map_err(|e| format!("token: {e}"))
     }
 
+    /// A move, said both ways: the old `state` and `why`, which auth reads until it takes the typed
+    /// fields, and the typed report (`crate::cause::Report`). A plain move has only its status.
     pub fn state(&self, session: &str, state: &str, why: Option<&str>) -> Res<()> {
-        self.state_until(session, state, why, None)
+        let status = if state == "asleep" {
+            crate::cause::WAITING
+        } else {
+            crate::cause::IN_PROGRESS
+        };
+        self.report_state(session, state, why, &crate::cause::Report::status(status))
     }
 
-    /// A move, and for a sleep on Claude's limit, when the limit resets (epoch ms): githost holds
-    /// wakes until then and wakes the session itself at that time. A server that doesn't know
-    /// `until` takes it as a plain sleep.
-    pub fn state_until(
+    /// A move with its report. For a sleep on a limit, `until` is when it resets (epoch ms): githost
+    /// holds wakes until then and wakes the session itself at that time. A server that doesn't know
+    /// the typed fields reads `state`, `why` and `until` as before.
+    pub fn report_state(
         &self,
         session: &str,
         state: &str,
         why: Option<&str>,
-        until: Option<i64>,
+        report: &crate::cause::Report,
     ) -> Res<()> {
         let mut b = serde_json::json!({ "state": state });
         if let Some(w) = why {
             b["why"] = w.into();
         }
-        if let Some(u) = until {
-            b["until"] = u.into();
-        }
+        report.put(&mut b);
         self.post(&format!("/api/runner/sessions/{session}/state"), &b)
             .map(|_| ())
     }
