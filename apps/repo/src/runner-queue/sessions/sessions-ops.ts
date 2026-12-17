@@ -142,6 +142,28 @@ function sessionState(
   };
 }
 
+/**
+ * When a limit said in words resets: "resets 2am (UTC)", "resets 3:30pm (UTC)", as Claude Code
+ * writes it, with no date, so the next such time after `now` (ms). Undefined when it doesn't say.
+ */
+function resetsAt(words: string, now: number): number | undefined {
+  const m = /\bresets (\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(UTC\)/i.exec(words);
+  if (m === null) return undefined;
+  const hour = Number(m[1]);
+  const minute = m[2] === undefined ? 0 : Number(m[2]);
+  if (hour < 1 || hour > 12 || minute > 59) return undefined;
+  const h24 = (hour % 12) + (m[3]?.toLowerCase() === "pm" ? 12 : 0);
+  const day = new Date(now);
+  const at = Date.UTC(
+    day.getUTCFullYear(),
+    day.getUTCMonth(),
+    day.getUTCDate(),
+    h24,
+    minute,
+  );
+  return at > now ? at : at + 86_400_000;
+}
+
 /** How a session reported asleep sleeps: plainly, until a limit resets, or failed. */
 function asleepAs(
   why: string | undefined,
@@ -159,7 +181,11 @@ function asleepAs(
     };
   if (why !== undefined && limitWaits === 0) return { why: "failed: " + why };
   return {
-    until: until ?? (why !== undefined ? now + LIMIT_RETRY_MS : undefined),
+    until:
+      until ??
+      (why !== undefined
+        ? (resetsAt(why, now) ?? now + LIMIT_RETRY_MS)
+        : undefined),
   };
 }
 

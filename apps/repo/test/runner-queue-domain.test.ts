@@ -1794,7 +1794,7 @@ describe("a container runner", () => {
     const before = Date.now();
     await ok(CN, "PUT", "/sessions/c-1/state", seal, {
       state: "asleep",
-      why: "its last turn failed: You've hit your weekly limit · resets 2am (UTC)",
+      why: "its last turn failed: You've hit your weekly limit",
     });
     await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
     await ok(CN, "PUT", "/sessions/c-1/state", seal, {
@@ -1821,6 +1821,20 @@ describe("a container runner", () => {
       ["running", null, null],
       ["asleep", null, until],
     ]);
+    // The reset in words, exactly as it came on githost.ai at 00:20Z: until the next 02:00 UTC.
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, { state: "running" });
+    const at = Date.now();
+    await ok(CN, "PUT", "/sessions/c-1/state", seal, {
+      state: "asleep",
+      why: "its last turn failed: You've hit your weekly limit · resets 2am (UTC)",
+    });
+    await later(0);
+    const reset = f.sent.at(-1);
+    expect([reset?.state, reset?.why]).toEqual(["asleep", null]);
+    const resetAt = Number(reset?.until);
+    expect(new Date(resetAt).toISOString()).toMatch(/T02:00:00\.000Z$/);
+    expect(resetAt).toBeGreaterThan(at);
+    expect(resetAt).toBeLessThanOrEqual(at + 86_400_000);
   });
 
   it("keeps a failure that only mentions a limit, and stops waiting on the usage limit after a day of tries", async () => {
