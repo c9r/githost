@@ -23,8 +23,7 @@ export function backupStart(
 ): { options: ContainerStartupOptions; sha: string } | { why: string } {
   const hex = (v: string | null | undefined): v is string =>
     typeof v === "string" && /^[0-9a-f]{12,40}$/.test(v);
-  const tag = codeVersionOf(env.VERSION).tag;
-  const sha = hex(tag) ? tag : env.GITHOST_COMMIT?.trim();
+  const sha = codeVersionOf(env.VERSION, env.GITHOST_COMMIT).tag;
   if (!hex(sha))
     return {
       why: "this upload of the engine has no commit as its version tag or GITHOST_COMMIT (a deploy sets both): a backup has to say which githost restores it",

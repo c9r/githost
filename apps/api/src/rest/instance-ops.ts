@@ -59,7 +59,7 @@ async function getInstance(env: Bindings, request: Request): Promise<Response> {
     providers: info.providers,
     claim: info.claimOpen,
     plans: info.plans,
-    version: codeVersionOf(env.VERSION).tag,
+    version: codeVersionOf(env.VERSION, env.GITHOST_COMMIT).tag,
   };
   return new Response(JSON.stringify(answer), {
     headers: { "Content-Type": "application/json" },

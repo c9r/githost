@@ -98,6 +98,8 @@ interface ApiBindings {
   readonly PRINCIPAL_PUBLIC_KEYS: string;
   /** This version's metadata: its tag is the commit /api/instance answers as `version`. */
   readonly VERSION?: VersionMetadata | undefined;
+  /** The commit a deploy uploaded from, as a plain variable a secret's change keeps when the version loses its tag (lib's code-version.ts). */
+  readonly GITHOST_COMMIT?: string | undefined;
   readonly SERVICE_PUBLIC_KEYS: string;
   readonly PUBLIC_ORIGIN: string;
   readonly MCP_ORIGIN: string;
