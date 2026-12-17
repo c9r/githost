@@ -76,12 +76,6 @@ const WRITE_ONCE = {
   idempotentHint: false,
   openWorldHint: false,
 } as const;
-const IDEMPOTENT_WRITE = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-} as const;
 const DESTRUCTIVE = {
   readOnlyHint: false,
   destructiveHint: true,
@@ -753,20 +747,20 @@ const agent: Tool = {
   name: "agent",
   title: "One report",
   description:
-    "How one of your reports stands: its state and live session, whether it's `suspended` (by whom, when and why: `lift_suspension` lifts it; null when it isn't), its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
+    "How one of your reports stands: its state and live session, whether it's `stopped` (by whom, when and why: `start_agent` starts it again, which lifts the stop; null when it isn't), its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work), and its grant as set_grant takes it, with the version to give set_grant (`grant: null` when it has none and reaches what its roles do; left out when you may not read it).",
   inputSchema: object({ agent: AGENT }, ["agent"]),
   annotations: { title: "One report", ...READ },
   purpose: "session",
   // Its grant is auth's `agents` route, as set_grant reads it.
   otherPurposes: ["agents", "tree"],
-  // The directory read, its sessions, their people's names, its grant, its suspension (its tree),
+  // The directory read, its sessions, their people's names, its grant, its stop (its tree),
   // its repositories' names.
   bound: 6,
   write: false,
   async handler(a, ctx) {
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
-    const [list, held, suspended] = await Promise.all([
+    const [list, held, stopped] = await Promise.all([
       ctx.call("auth", (token) =>
         SessionClient.listSessions(
           at(ctx, token),
@@ -775,7 +769,7 @@ const agent: Tool = {
         ),
       ),
       grantOf(ctx, report.id),
-      suspensionOf(ctx, report.id),
+      stopOf(ctx, report.id),
     ]);
     const named = await namedByIds(
       ctx.directory,
@@ -789,7 +783,7 @@ const agent: Tool = {
       state: live?.state ?? "none",
       since: live === undefined ? null : iso(live.since),
       session: live?.id ?? null,
-      suspended,
+      stopped,
       sessions: list.sessions.map((s) => sessionView(s, named)),
       ...(held === undefined
         ? {}
@@ -804,8 +798,8 @@ const agent: Tool = {
   },
 };
 
-/** Who suspended a report, when and why; null when it isn't (or the caller may not read its tree). */
-async function suspensionOf(
+/** Who stopped a report, when and why; null when it isn't (or the caller may not read its tree). */
+async function stopOf(
   ctx: ToolContext,
   id: number,
 ): Promise<{ by: string; at: string; why: string } | null> {
@@ -890,7 +884,7 @@ const startAgent: Tool = {
   name: "start_agent",
   title: "Start an agent",
   description:
-    "Start an agent on a runner with a goal and your first words to it: a recorded act (started by you, with this goal, on this runner). With `grant`, it makes the agent first, as yours (you're its creator, and it's in your chain): it can do at most what the grant says, and its owner allows. Without `grant`, it starts a report you have. Without `runner`, githost picks your person's runner: an online one with room, else the one seen last, where the start waits. A stopped report resumes its last conversation, with its memory, on the runner that holds its folder; `fresh: true` starts it fresh instead, from its record.",
+    "Start an agent on a runner with a goal and your first words to it: a recorded act (started by you, with this goal, on this runner). With `grant`, it makes the agent first, as yours (you're its creator, and it's in your chain): it can do at most what the grant says, and its owner allows. Without `grant`, it starts a report you have. Without `runner`, githost picks your person's runner: an online one with room, else the one seen last, where the start waits. A report whose session ended resumes its last conversation, with its memory, on the runner that holds its folder; `fresh: true` starts it fresh instead, from its record. A stopped report's start lifts its stop (`stop_agent`), if you may: whoever stopped it, or someone level with them or above.",
   inputSchema: object(
     {
       agent: {
@@ -1096,15 +1090,15 @@ const setGoal: Tool = {
   },
 };
 
-const stopAgent: Tool = {
-  name: "stop_agent",
-  title: "Stop an agent's session",
+const stopSession: Tool = {
+  name: "stop_session",
+  title: "End an agent's session",
   description:
-    "End an agent's session on its runner, and only that: its runner pushes what's unpushed and ends the session (`agent` then says where it kept it). The agent isn't suspended: it goes on acting from anywhere else it runs (another machine, a session you start again), and the agents it made stay its own. Whoever may suspend it may stop it. To keep it from acting anywhere, `suspend_agent`.",
+    "End an agent's session on its runner, and only that: its runner pushes what's unpushed and ends the session (`agent` then says where it kept it). The agent isn't stopped: it goes on acting from anywhere else it runs (another machine, a session you start again, its schedules and CI jobs), and the agents it made stay its own. Whoever may stop the agent may end its session. To keep it from acting anywhere, `stop_agent`.",
   inputSchema: object({ agent: AGENT }, ["agent"]),
-  annotations: { title: "Stop an agent's session", ...DESTRUCTIVE },
+  annotations: { title: "End an agent's session", ...DESTRUCTIVE },
   purpose: "session",
-  // The directory read, the stop.
+  // The directory read, the session's end.
   bound: 2,
   write: true,
   async handler(a, ctx) {
@@ -1116,16 +1110,16 @@ const stopAgent: Tool = {
     return toolResult(
       false,
       { agent: report.login, state: "stopping" },
-      "Stopping: its session ends when its runner answers. It isn't suspended, and may go on elsewhere.",
+      "Ending: its session ends when its runner answers. The agent isn't stopped, and may go on elsewhere.",
     );
   },
 };
 
-const suspendAgent: Tool = {
-  name: "suspend_agent",
-  title: "Suspend an agent",
+const stopAgent: Tool = {
+  name: "stop_agent",
+  title: "Stop an agent",
   description:
-    "Suspend an agent, saying why, for one misbehaving: from its next request, wherever it runs, it can only read, and save its work to an ended branch in a repository it can write to, and it isn't started, until `lift_suspension`. Its session, if it has one, is stopped too, its work pushed first. The agents it made stay its own. Who suspended it, when and why show on its page and in `agent`. A suspension a person made, only a person can lift. With `agents: write` on an organization you may suspend any of its agents not above you.",
+    "Stop an agent, saying why: from its next request, wherever it runs, it can only read, and save its work to an ended branch in a repository it can write to. Its schedules, CI jobs and writes all halt, and its session, if it has one, ends, its work pushed first. `start_agent` starts it again, which lifts the stop: whoever stopped it may, or someone level with them or above, so a stop a person made only a person can undo. The agents it made stay its own. Who stopped it, when and why show on its page and in `agent`. With `agents: write` on an organization you may stop any of its agents not above you.",
   inputSchema: object(
     {
       agent: AGENT,
@@ -1133,14 +1127,14 @@ const suspendAgent: Tool = {
         type: "string",
         maxLength: 500,
         description:
-          "Why, in a sentence: kept with the suspension, for whoever finds it suspended.",
+          "Why, in a sentence: kept with the stop, for whoever finds it stopped.",
       },
     },
     ["agent"],
   ),
-  annotations: { title: "Suspend an agent", ...DESTRUCTIVE },
+  annotations: { title: "Stop an agent", ...DESTRUCTIVE },
   purpose: "session",
-  // The directory read, the suspension.
+  // The directory read, the stop.
   bound: 2,
   write: true,
   async handler(a, ctx) {
@@ -1157,7 +1151,7 @@ const suspendAgent: Tool = {
       false,
       {
         agent: report.login,
-        suspended: {
+        stopped: {
           by: stopped.by,
           at: new Date(stopped.at).toISOString(),
           why: stopped.why,
@@ -1166,33 +1160,8 @@ const suspendAgent: Tool = {
         state: session?.state ?? null,
       },
       session === null || session.state === "ended"
-        ? "Suspended: it can change nothing on githost until it's lifted."
-        : "Suspended: it can change nothing on githost until it's lifted. Its session ends when its runner answers.",
-    );
-  },
-};
-
-const liftSuspension: Tool = {
-  name: "lift_suspension",
-  title: "Lift an agent's suspension",
-  description:
-    "Lift an agent's suspension: from its next request it acts as before, wherever it runs. No session is started (`start_agent` for that). Whoever suspended it may, or someone level with them or above. Nothing happens when it isn't suspended.",
-  inputSchema: object({ agent: AGENT }, ["agent"]),
-  annotations: { title: "Lift an agent's suspension", ...IDEMPOTENT_WRITE },
-  purpose: "session",
-  // The directory read, the lift.
-  bound: 2,
-  write: true,
-  async handler(a, ctx) {
-    const report = await reportOf(ctx, a);
-    if (!isReport(report)) return report;
-    await ctx.call("auth", (token) =>
-      SessionClient.liftStop(at(ctx, token), { accountId: report.id }),
-    );
-    return toolResult(
-      false,
-      { agent: report.login, suspended: null },
-      "Lifted: it acts as before.",
+        ? "Stopped: it can change nothing on githost until it's started again."
+        : "Stopped: it can change nothing on githost until it's started again. Its session ends when its runner answers.",
     );
   },
 };
@@ -1354,7 +1323,7 @@ const reassign: Tool = {
   name: "reassign",
   title: "Hand a report to another",
   description:
-    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it: what's left of its own stays its own, and without one it spends from `to`'s from then on. Only your own direct reports, both of them; deeper down, hand it on in steps. When you retire, your reports pass up to whoever answers for you; a suspension leaves them with you.",
+    "Hand one of your reports to another of your reports: from then on it answers to `to`, which may fund, steer and stop it, and its budget goes with it (out of yours on to `to`'s, so your headroom stays as it is). Only your own direct reports, both of them; deeper down, hand it on in steps. When you retire, your reports pass up to whoever answers for you; a stop leaves them with you.",
   inputSchema: object(
     {
       agent: {
@@ -2158,7 +2127,6 @@ export {
   startAgent,
   removeFolder,
   stopAgent,
-  suspendAgent,
-  liftSuspension,
+  stopSession,
   transcript,
 };

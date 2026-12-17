@@ -155,9 +155,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     agents: {},
     agent: { agent: "mona/scout" },
     set_goal: { agent: "scout", goal: null },
-    stop_agent: { agent: "scout" },
-    suspend_agent: { agent: "scout", why: "looping" },
-    lift_suspension: { agent: "scout" },
+    stop_session: { agent: "scout" },
+    stop_agent: { agent: "scout", why: "looping" },
     remove_folder: { agent: "scout", path: "program/.git" },
     set_grant: {
       agent: "scout",

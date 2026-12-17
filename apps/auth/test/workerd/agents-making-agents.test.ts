@@ -16,6 +16,7 @@ import * as BudgetMoneyOps from "../../src/budget/budget-money-ops.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
+import * as StopOps from "../../src/stop/stop-ops.ts";
 import * as TreeOps from "../../src/tree/tree-ops.ts";
 import * as TreeSql from "../../src/tree/tree-sql.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
@@ -385,6 +386,63 @@ describe("an agent makes an agent", () => {
     expect(
       await within(worker.id, (c) => AgentsSql.selectGrant(c.sql, worker.id)),
     ).toEqual({ version: 0, grant: GRANT });
+  });
+
+  it("a stop its person made isn't lifted by its lead's start; the lead's own is", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const seal = await verified(maker.id, maker.token);
+    const person = await principalSeal("person", "session");
+    const start = {
+      runner: "r-none",
+      goal: null,
+      message: null,
+      role: null,
+      fresh: false,
+      resume: false,
+    };
+    expect((await send(worker.id, person, "PUT", "/stop")).status).toBe(200);
+    // Its lead may start it, but not over its person's stop: refused, naming who stopped it and when.
+    const refused = await send(worker.id, seal, "POST", "/session", start);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({
+      type: "stopped",
+      message: expect.stringMatching(
+        /^mona stopped mona\/worker at \d{4}-.*only a person who may run it can start it again$/,
+      ),
+    });
+    expect(await within(worker.id, (c) => StopOps.markOf(c)?.by.login)).toBe(
+      "mona",
+    );
+    // Its person stops it, the lead stops it too (which leaves the person's), and the person's
+    // start is past the stop: it goes on to what's wrong with it, a runner that isn't there.
+    expect((await send(worker.id, seal, "PUT", "/stop")).status).toBe(200);
+    expect(await within(worker.id, (c) => StopOps.markOf(c)?.by.login)).toBe(
+      "mona",
+    );
+    const past = await send(worker.id, person, "POST", "/session", start);
+    expect(past.status).toBe(422);
+    expect(field(past.body, "type")).toBe("no-runner");
+  });
+
+  it("a stop its lead made, its lead's start goes past", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const seal = await verified(maker.id, maker.token);
+    const start = {
+      runner: "r-none",
+      goal: null,
+      message: null,
+      role: null,
+      fresh: false,
+      resume: false,
+    };
+    expect((await send(worker.id, seal, "PUT", "/stop")).status).toBe(200);
+    const past = await send(worker.id, seal, "POST", "/session", start);
+    expect(past.status).toBe(422);
+    expect(field(past.body, "type")).toBe("no-runner");
   });
 
   it("revoking it takes everything below it", async () => {

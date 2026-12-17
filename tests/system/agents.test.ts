@@ -479,8 +479,8 @@ void describe("an agent makes, runs and retires another", () => {
     strictEqual(field(await budgetOf(lead, LEAD), "headroom_usd"), 4);
   });
 
-  void it("the lead stops it: its session ends, and its token with it", async () => {
-    await tool(lead, "stop_agent", { agent: "worker" });
+  void it("the lead ends its session, and its token with it", async () => {
+    await tool(lead, "stop_session", { agent: "worker" });
     strictEqual(await runs("stop", WORKER), workerSession);
     const report = await ended(lead, "worker");
     strictEqual(field(report, "state"), "none");
@@ -602,7 +602,7 @@ void describe("an agent makes, runs and retires another", () => {
     ok((await narrow({ issues: "read" })).text.includes(title));
     await refused(orgWorker, "open_issue", { repo: SHOP, title: "x" });
     await tool(orgLead, "fund", { agent: "worker", amount_usd: 1 });
-    await tool(orgLead, "stop_agent", { agent: "worker" });
+    await tool(orgLead, "stop_session", { agent: "worker" });
     await runs("stop", ORG + "/worker");
     // Said to it while it's stopped, so it's never heard there: whoever made it hears it instead.
     await tool(person, "send", {

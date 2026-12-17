@@ -69,18 +69,6 @@ const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
 /** A suspended agent's start: lifting the suspension is its own act. */
-const suspended = (mark: Stop.Mark): HttpError =>
-  new HttpError({
-    status: 409,
-    type: "suspended",
-    message:
-      "Suspended by " +
-      mark.by.login +
-      " at " +
-      new Date(mark.at).toISOString() +
-      ": lift it first, then start it",
-  });
-
 const noSession = (): HttpError =>
   new HttpError({
     status: 404,
@@ -1013,9 +1001,10 @@ function resumable(
  * The same start asked again by the same caller while its session is live answers that session
  * (200), so a client that lost the answer can ask again; another start is busy (409).
  *
- * A suspended agent isn't started (409 `suspended`, naming who suspended it and when): its
- * suspension is lifted first (DELETE /stop), as its own act. A suspension that comes while this
- * waits refuses it too.
+ * A stopped agent's start lifts its stop (StopOps.lift, in the start's own act), for a starter who
+ * may: whoever stopped it, someone level with them or above (StopOps.requireMayLift; 403 `stopped`,
+ * naming who stopped it and when). So a lead can't start again an agent its person stopped. A stop
+ * that comes while this waits refuses it (409 `stopped-meanwhile`).
  */
 async function startSession(
   access: Account.ContextAccess,
@@ -1025,7 +1014,7 @@ async function startSession(
   const { context } = access;
   const mark = StopOps.markOf(context);
   const by = await StopOps.standingOf(access, "start", now);
-  if (mark !== undefined) throw suspended(mark);
+  if (mark !== undefined) StopOps.requireMayLift(context, by, mark);
   if (body.remoteControl !== undefined)
     requireMaySetRemoteControl(access, by, body.remoteControl);
   // Being above it lets an agent steer and stop it; a new session takes its grant's `agents: "write"`.

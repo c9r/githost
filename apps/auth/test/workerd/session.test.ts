@@ -1857,7 +1857,7 @@ describe("a stopped agent", () => {
     expect(await inAccount(AGENT, (c) => AuditSql.drained(c.sql))).toBe(true);
   });
 
-  it("is suspended for every token of its own, isn't started so, and works again with the same ones once lifted", async () => {
+  it("is stopped for every token of its own, and works again with the same ones once started again", async () => {
     await world();
     const own = await rawToken("agent", "personal", "agent");
     expect(await sealedStop(own)).toBeUndefined();
@@ -1889,14 +1889,7 @@ describe("a stopped agent", () => {
     // Its session gone, it's still stopped.
     await move(moveOf(id, 2, "ended", { why: "stopped" }));
     expect(await sealedStop(own)).toEqual(by);
-    // A start doesn't lift it: that's its own act, and says who suspended it.
-    const refused = await start({ resume: true });
-    expect(refused.status).toBe(409);
-    expect(refused.body).toMatchObject({
-      type: "suspended",
-      message: matching(/^Suspended by mona at .*: lift it first/),
-    });
-    expect((await as("person", "DELETE", "/stop")).status).toBe(204);
+    // Starting it again, by whoever stopped it, lifts the stop.
     const again = await started({ resume: true });
     expect(field((await jobs()).at(-1), "spec", "kind")).toBe("resume");
     expect(await sealedStop(own)).toBeUndefined();
@@ -1920,15 +1913,21 @@ describe("a stopped agent", () => {
     expect((await as("person", "DELETE", "/stop")).status).toBe(204);
   });
 
-  it("stays suspended when a start is asked, and a lift sees another suspension that came meanwhile", async () => {
+  it("stays stopped when a start can't lift it, and a lift sees another stop that came meanwhile", async () => {
     await world();
     const own = await rawToken("agent", "personal", "agent");
-    await as("person", "PUT", "/stop");
+    // An organization owner's stop: a person's start is below it.
+    await inAccount(AGENT, (c) => {
+      const owner: Stop.Standing = { id: 3, login: "olga", rank: "owner" };
+      acted(c, () => StopOps.putStop(c, owner, "", Date.now()));
+    });
     const first = await sealedStop(own);
-    expect((await start()).status).toBe(409);
+    expect((await start()).status).toBe(403);
     expect(await jobs()).toEqual([]);
     expect(await sealedStop(own)).toEqual(first);
+    // A start asked while it wasn't stopped, and stopped meanwhile, is refused.
     await inAccount(AGENT, (c) => {
+      acted(c, () => StopOps.lift(c, ""));
       const before = StopOps.markOf(c);
       const admin: Stop.Standing = {
         id: ACCOUNTS.admin,
@@ -2003,7 +2002,7 @@ describe("a stopped agent", () => {
     await setChain("agent", ["stranger"]);
     await setMembers("person", ["admin"], ["admin", "stranger"]);
     expect((await as("admin", "PUT", "/stop")).status).toBe(200);
-    // Its maker can't lift it, and a start is refused while it stands.
+    // Its maker can't lift it, nor start it over it.
     const refused = await as("stranger", "DELETE", "/stop");
     expect(refused.status).toBe(403);
     expect(refused.body).toMatchObject({
@@ -2011,7 +2010,7 @@ describe("a stopped agent", () => {
       message: matching(/an owner of its organization/),
     });
     expect((await as("stranger", "POST", "/session", startBody())).status).toBe(
-      409,
+      403,
     );
     expect((await as("admin", "DELETE", "/stop")).status).toBe(204);
     // An owner outside its chain reads its sessions, as it reads and funds its budget.

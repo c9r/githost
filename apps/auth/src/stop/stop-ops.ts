@@ -246,6 +246,8 @@ function requireMayLift(
       mark.by.login +
       " stopped " +
       context.entity.login +
+      " at " +
+      new Date(mark.at).toISOString() +
       ", so only " +
       {
         owner: "an owner of its organization",
