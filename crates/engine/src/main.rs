@@ -2610,7 +2610,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let _using = Using::new(cfg, repo);
     adopt_local(cfg, repo, &r.packs)?;
     let gateway = ranged::Gateway(cfg);
-    let away = if r.packs.iter().all(|k| cached(cfg, repo, k)) { None } else { Some(ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1)) };
+    let away = if r.packs.iter().all(|k| cached(cfg, repo, k)) { None } else { Some(ranged::Store::new(ranged::open_listed(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1)) };
     sweep_staging(cfg, repo);
     timing!("receive {repo}: packs ready {:?}", t0.elapsed());
     let mut client = BufReader::with_capacity(1 << 20, body);
@@ -2741,6 +2741,11 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             Some(s) => (s, s.packs.iter().map(|p| &p.idx).collect()),
             None => (&cache, cache_idx.iter().collect()),
         };
+        // The key of each of `live_idx`, which may leave a listed one out (ranged::open).
+        let live_keys: Vec<String> = match &away {
+            Some(s) => s.packs.iter().map(|p| p.key().to_owned()).collect(),
+            None => r.packs.clone(),
+        };
         let new_idx = match &new_pack {
             Some((_, o, _)) => Some(gix_pack::index::File::at(o.index_path.as_ref().ok_or("no index path")?, gix::hash::Kind::Sha1)?),
             None => None,
@@ -2788,6 +2793,12 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
             // Counted against the live store, so a byte-identical repeat push counts fully.
             if !live_idx.is_empty() {
                 duplicates = idx.iter().filter(|e| in_live(&e.oid)).count() as u32;
+            }
+            // A listed pack left out (replaced and forgotten as the push began: ranged::open) wasn't
+            // counted against, and its rewrite's output may share objects with this pack: never
+            // streamed beside it, so never 0, and no cut.
+            if live_idx.len() < r.packs.len() {
+                duplicates = duplicates.max(1);
             }
             timing!(
                 "receive {repo}: traversed {} objects, {} references, in {:?}",
@@ -2912,7 +2923,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
         if let Some(e) = away.as_ref().and_then(|s| s.failure()) {
             return Err(e.into());
         }
-        used = relied.take().into_iter().filter_map(|p| r.packs.get(p).cloned()).collect();
+        used = relied.take().into_iter().filter_map(|p| live_keys.get(p).cloned()).collect();
         Ok(tips)
     })();
     timing!("receive {repo}: {} objects, index {:?}, check {:?}", res.objects, t1, t0.elapsed() - t1);

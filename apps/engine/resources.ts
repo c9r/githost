@@ -15,6 +15,11 @@ export const resources: ResourcesOf = (mode) => ({
   r2: [
     { binding: "packs", name: "githost-packs" },
     { binding: "folders", name: "githost-folders" },
+    // The instance's scheduled backups (src/backup-egress.ts): written only by the backup Container,
+    // through BackupEgress; its layout is scripts/backup-upload.ts's, which a deploy's check reads.
+    // The account's, not the instance's (scripts/selfhost/backup-check.ts BACKUP_BUCKET, which a deploy
+    // reads): named as it is, and never removed with the instance.
+    { binding: "backups", name: "githost-backups", account: true },
   ],
   queues: {
     producers: [{ binding: "PackJobQueue", queue: "githost-pack-jobs" }],
@@ -106,12 +111,6 @@ export const resources: ResourcesOf = (mode) => ({
     "CLAUDE_TOKEN",
     "CLAUDE_LOGIN",
     "KEYS_PRIVATE_KEYS",
-    // The backup bucket's S3 endpoint, name and token, for the backup Container (backup-domain.ts);
-    // optional, and without them no scheduled backup starts.
-    "BACKUP_R2_ENDPOINT",
-    "BACKUP_R2_BUCKET",
-    "BACKUP_R2_ACCESS_KEY_ID",
-    "BACKUP_R2_SECRET_ACCESS_KEY",
   ],
   required: ["SERVICE_KEYS", "RUNNER_SECRET", "CLAUDE_KEYS"],
   // Its route table's largest bound (src/routes.ts): EngineDomain's archive, by the Container's start.
