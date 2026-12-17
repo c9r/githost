@@ -4,9 +4,10 @@
  * on it, what else is under way, what the agents are assuming, and what's ready for the viewer.
  * Nothing here is worked out by guessing: it's the issue files, or it's an agent's own words.
  *
- * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later.
+ * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later. Only
+ * "I'm caught up" moves the viewer's marker (standing/caught-up.ts).
  *
- * Subrequests, at most 12: the repository (2), then lib/standing/read.ts (10). What agents spent
+ * Subrequests, at most 14: the repository (2), then lib/standing/read.ts (12). What agents spent
  * here comes as a server island of its own (components/standing/Spent.astro), with its own budget,
  * and only for someone signed in: a stranger sees no money.
  */
@@ -18,6 +19,7 @@ import Belief from "../../../components/standing/Belief.astro";
 import Said from "../../../components/standing/Said.astro";
 import AssumingOf from "../../../components/standing/AssumingOf.astro";
 import Spent from "../../../components/standing/Spent.astro";
+import SinceCaughtUp from "../../../components/standing/SinceCaughtUp.astro";
 import Layout from "../../../layouts/Layout.astro";
 import { titleOf } from "../../../lib/board-order";
 import {
@@ -231,6 +233,20 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
         </p>
       )}
     </header>
+
+    {signedIn && (
+      <SinceCaughtUp
+        since={data.since}
+        at={data.caughtUpAt}
+        repoId={found.repoId}
+        repo={name}
+        branch={found.detail.defaultBranch}
+        name={(id) => {
+          const u = who(id);
+          return u.type === "Bot" ? agentShown(u.login, u.agent_owner?.login ?? name.split("/")[0]) : u.login;
+        }}
+      />
+    )}
 
     {nothing && (
       <Blankslate icon="project" title="Nothing here yet">When there's a card on{" "}

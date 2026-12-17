@@ -1,0 +1,75 @@
+---
+/**
+ * "Since you were last caught up": what githost recorded here since the viewer last said they were
+ * (lib/standing/since.ts): what landed on the default branch and by whom, the cards that closed, and
+ * whose sessions ended. Then "I'm caught up", which moves their marker to when this page was read.
+ * With no marker yet, one line says what the button is for.
+ *
+ * @example <SinceCaughtUp since={since} at={Date.now()} repoId={7} repo="geo/relay" branch="main" name={(id) => "tiler"} />
+ */
+import Time from "../Time.astro";
+import { issueFilePath } from "../../lib/record";
+import { plural, refLogPath } from "../../lib/format";
+import { notNowWords } from "../../lib/standing/run";
+import { anything, type Since } from "../../lib/standing/since";
+interface Props {
+  since: Since | null;
+  /** When the page was read: where "I'm caught up" moves the marker. */
+  at: number;
+  repoId: number;
+  repo: string;
+  branch: string | null;
+  /** What the page calls an account. */
+  name: (accountId: number) => string;
+}
+const { since, at, repoId, repo, branch, name } = Astro.props;
+/** Of those who landed, how many are named before the rest are counted. */
+const NAMED = 3;
+const landed = since?.landed ?? [];
+const named = landed.slice(0, NAMED).map((l) => `${l.by === null ? "a scheduled job" : name(l.by)}${l.count > 1 ? ` (${l.count})` : ""}`);
+const others = landed.length - named.length;
+const ended = (since?.ended ?? []).flatMap((e) => notNowWords(name(e.agentId), e.run) ?? []);
+---
+<section class="st-sec since" aria-labelledby="since-h">
+  {since === null ? (
+    <div class="since-first">
+      <p class="since-line">Say when you're caught up here, and next time this page starts with what changed since.</p>
+      <form method="post" action={`/${repo}/standing/caught-up`}>
+        <input type="hidden" name="at" value={String(at)} />
+        <input type="hidden" name="repo" value={String(repoId)} />
+        <button class="btn btn-sm" type="submit">I'm caught up</button>
+      </form>
+    </div>
+  ) : (
+    <>
+      <h2 id="since-h">Since you were last caught up, <Time at={since.at} /></h2>
+      <div class="sheet since-sheet">
+        {!anything(since) && <p class="since-line">Nothing has landed, closed or stopped here since.</p>}
+        {since.landedTotal > 0 && (
+          <p class="since-line ink-links">
+            <a href={refLogPath(repo, branch === null ? null : `refs/heads/${branch}`, {})}>{since.landedMore ? `${since.landedTotal}+` : since.landedTotal} {since.landedTotal === 1 ? "landing" : "landings"}</a>
+            {branch !== null && <> on {branch}</>}, by {named.join(", ")}{others > 0 && <>, and {plural(others, "other")}</>}.
+          </p>
+        )}
+        {since.closed.length > 0 && (
+          <p class="since-line ink-links">
+            Closed: {since.closed.map((c, i) => <>{i > 0 && ", "}<a href={issueFilePath(repo, c.path)}>{c.title}</a></>)}.
+          </p>
+        )}
+        {ended.length > 0 && <p class="since-line">{ended.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(". ")}.</p>}
+        <form method="post" action={`/${repo}/standing/caught-up`} class="since-act">
+          <input type="hidden" name="at" value={String(at)} />
+          <input type="hidden" name="repo" value={String(repoId)} />
+          <button class="btn btn-sm" type="submit">I'm caught up</button>
+        </form>
+      </div>
+    </>
+  )}
+</section>
+<style>
+  .since-sheet { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); }
+  .since-line { margin: 0; line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
+  .since-first { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding-inline: var(--head-inset); color: var(--fg-muted); font-size: var(--text-sm); }
+  .since-first .since-line { flex: 1 1 20rem; }
+  .since-act { margin-top: var(--space-1); }
+</style>
