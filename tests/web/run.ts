@@ -507,6 +507,7 @@ declare const document: {
   activeElement: PageNode | null;
   body: PageNode;
   createElement(tag: string): PageNode;
+  getElementById(id: string): PageNode | null;
   querySelector(selector: string): PageNode | null;
   getElementById(id: string): PageNode | null;
 };
