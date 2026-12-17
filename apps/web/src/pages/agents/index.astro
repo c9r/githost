@@ -4,6 +4,7 @@
 // looked, and beside those the team itself, who started whom, each with its state, its newest words
 // and its spend. ?org= is an organization's team they belong to; ?since=day|week widens "landed"
 // from since they looked. A site administrator's ?everyone=1 is every agent here (./everyone.astro).
+import { isAgentId } from "@githost/directory/read";
 import Blankslate from "../../components/Blankslate.astro";
 import Icon from "../../components/Icon.astro";
 import ListState from "../../components/ListState.astro";
@@ -30,7 +31,10 @@ if (owner === null) return Astro.rewrite("/404");
 
 // Since when "landed" reads: the viewer's last look (a cookie, lib/account/team-seen.ts), or a day or week.
 const window = seenWindow(Astro.cookies, Astro.url.searchParams.get("since"), Date.now(), Astro.url.protocol === "https:");
-const team = await readTeam(services, owner, window.since);
+// An agent reads its own part of the team: those below it.
+const viewer = services.viewerId;
+const under = org === null && viewer !== null && isAgentId(viewer) ? viewer : null;
+const team = await readTeam(services, owner, under, window.since);
 const orgQ = org !== null ? `org=${encodeURIComponent(org.org)}&` : "";
 const here = (since: string | null) => `/agents${since === null && orgQ === "" ? "" : `?${orgQ}${since === null ? "" : `since=${since}`}`}`.replace(/&$/, "");
 const name = (a: TeamAgent) => agentShown(a.login, owner.login);
@@ -49,11 +53,11 @@ const ref = (i: Item) => `${i.repo}#${i.number}`;
 const NEED_WORDS = { review: "requested your review on", merge: "has this ready to merge:", decision: "asked you about", mention: "mentioned you on" } as const;
 /** Each button says what pressing it does: Review opens the changes; the rest open the item. */
 const needAct = (kind: keyof typeof NEED_WORDS, i: Item) => (kind === "review" ? "Review" : kind === "decision" ? "Reply" : `Open #${String(i.number)}`);
-/** What going wrong asks of a person, where they can act: fund a spent budget, look at the session, open the pull request. */
+/** What going wrong asks of a person, where they can act: fund a spent budget, read its transcript, open the pull request. */
 const wrongAct = (w: Wrong): { text: string; href: string } =>
   w.item !== null ? { text: `Open #${String(w.item.number)}`, href: w.item.href }
   : w.kind === "budget" ? { text: "Fund", href: `${accountPath(w.agent.login, "agent")}?tab=sessions&fund=1` }
-  : w.agent.standing.session !== null ? { text: "Open session", href: sessionPath(w.agent.login, w.agent.standing.session) }
+  : w.agent.standing.session !== null ? { text: "Transcript", href: sessionPath(w.agent.login, w.agent.standing.session) }
   : { text: `Open ${name(w.agent)}`, href: accountPath(w.agent.login, "agent") };
 const most = Math.max(0, ...team.agents.map((a) => a.spent ?? 0));
 const NEED_ICON = { review: "eye", merge: "git-merge", decision: "comment", mention: "mail" } as const;
@@ -66,9 +70,9 @@ const noTeam = team.agents.length === 0 && !team.refused;
   <div class="tm">
     {!noTeam && !team.refused && (
       <p class="tm-lede">
-        <strong>{working} working</strong>{asleep > 0 && <>, {asleep} asleep</>}{idle > 0 && <>, {idle} not running</>}{stopped > 0 && <>, <strong>{stopped} stopped</strong></>}
-        <span class="tm-sep"> · </span>{window.label}: {team.landed.length} landed, {team.needs.length} ready for you, {team.wrong.length} going wrong
-        {spent > 0 && <><span class="tm-sep"> · </span><strong>{usdDown(spent)}</strong> spent{budget > 0 && <> of {usdDown(budget)}</>}</>}
+        <span class="tm-clause"><strong>{working} working</strong>{asleep > 0 && <>, {asleep} asleep</>}{idle > 0 && <>, {idle} not running</>}{stopped > 0 && <>, <strong>{stopped} stopped</strong></>}</span>
+        <span class="tm-clause"><span class="tm-sep" aria-hidden="true">· </span>{window.label}: {team.landed.length} landed, {team.needs.length} ready for you, {team.wrong.length} going wrong</span>
+        {spent > 0 && <span class="tm-clause"><span class="tm-sep" aria-hidden="true">· </span><strong>{usdDown(spent)}</strong> spent{budget > 0 && <> of {usdDown(budget)}</>}</span>}
       </p>
     )}
     <div class="tm-bar">
@@ -221,6 +225,6 @@ const noTeam = team.agents.length === 0 && !team.refused;
     .tm-item { grid-template-columns: 2rem minmax(0, 1fr); padding: var(--space-3) var(--space-4); }
     .tm-act { grid-column: 2; justify-self: start; }
     .tm-sep { display: none; }
-    .tm-lede { display: flex; flex-direction: column; }
+    .tm-clause { display: block; }
   }
 </style>

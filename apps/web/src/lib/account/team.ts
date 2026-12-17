@@ -12,9 +12,9 @@
 // switches to them and the page keeps its shape (TeamView is the seam).
 //
 // Bounds, in subrequests: the tree (1, again from the top for a refused cursor), the owner's newest
-// statuses (1), the open pull requests asking the viewer's review (1), those mentioning them (1), the
+// statuses (1), which of their issues' repositories the viewer reads (1), the open pull requests asking the viewer's review (1), those mentioning them (1), the
 // open (1) and recently closed (1) pull requests they read, the decisions asked of them (1), and the
-// repositories these name (1): at most 9, however many agents.
+// repositories these name (1): at most 10, however many agents.
 
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
@@ -26,6 +26,7 @@ import { cardOf, decisionsAsked } from "../inbox/read";
 import { readReviews, repoNames, type Listed } from "../reviews/read";
 import type { AgentsOwner } from "./agents";
 import { issuePath, pullPath } from "../format";
+import { goalsRead } from "./tree";
 import { compactOf, type ShownCompact } from "./people-index";
 
 /** Agents the page reads of the tree: auth's most. */
@@ -40,7 +41,10 @@ export interface Said {
   readonly text: string;
   readonly at: number;
   /** `owner/name#12`, or an issue file's repository and name. */
-  readonly issue: { readonly repo: string; readonly number: number } | { readonly repo: string; readonly path: string } | null;
+  readonly issue:
+    | { readonly repo: string; readonly number: number }
+    | { readonly repo: string; readonly path: string }
+    | null;
 }
 
 /** How an agent stands, in one word, and whether that's something to look at. */
@@ -82,7 +86,8 @@ export function nestTeam(agents: readonly TeamAgent[]): TeamNode[] {
   const roots: TeamNode[] = [];
   const open: { agent: TeamAgent; below: TeamNode[] }[] = [];
   for (const agent of agents) {
-    while (open.length > 0 && open.at(-1)!.agent.depth >= agent.depth) open.pop();
+    while (open.length > 0 && open.at(-1)!.agent.depth >= agent.depth)
+      open.pop();
     const node = { agent, below: [] as TeamNode[] };
     (open.at(-1)?.below ?? roots).push(node);
     open.push(node);
@@ -115,7 +120,13 @@ export interface Need {
 
 /** Something going wrong with an agent. */
 export interface Wrong {
-  readonly kind: "stopped" | "budget" | "failed" | "checks" | "changes" | "conflict";
+  readonly kind:
+    | "stopped"
+    | "budget"
+    | "failed"
+    | "checks"
+    | "changes"
+    | "conflict";
   readonly agent: TeamAgent;
   /** The fact, in a sentence after the agent's name. */
   readonly text: string;
@@ -152,20 +163,62 @@ const micro = (n: number): number => Math.max(0, n) / 1_000_000;
 export function standingOf(a: Agents.Listed): Standing {
   const c = compactOf(a);
   const session = a.session.session;
-  if (a.creatorLeft) return { state: "stopped", label: "Stopped", why: "the person it worked for left the organization", since: null, session };
-  if (c.state === "exhausted") return { state: c.state, label: null, why: "its budget is spent", since: a.budget?.exhaustedAt ?? c.since, session };
-  if (c.state === "unheard") return { state: c.state, label: null, why: "its session is running but nothing takes its messages", since: c.since, session };
+  if (a.creatorLeft)
+    return {
+      state: "stopped",
+      label: "Stopped",
+      why: "the person it worked for left the organization",
+      since: null,
+      session,
+    };
+  if (c.state === "exhausted")
+    return {
+      state: c.state,
+      label: null,
+      why: "its budget is spent",
+      since: a.budget?.exhaustedAt ?? c.since,
+      session,
+    };
+  if (c.state === "unheard")
+    return {
+      state: c.state,
+      label: null,
+      why: "its session is running but nothing takes its messages",
+      since: c.since,
+      session,
+    };
   return { state: c.state, label: null, why: null, since: c.since, session };
 }
 
 /** What its newest session moment says went wrong, where it did: a stop by someone, a failed turn, a lost computer. */
-function momentWrong(now: Tenant.Status.AgentNow | null): { text: string; kind: Wrong["kind"]; at: number } | null {
+function momentWrong(
+  now: Tenant.Status.AgentNow | null,
+): { text: string; kind: Wrong["kind"]; at: number } | null {
   if (now === null) return null;
   if (now.moment === "failed")
-    return { kind: "failed", at: now.at, text: now.why === "wake-refused" ? "couldn't be woken" : now.why === "start" ? "couldn't start" : "stopped: a turn failed" };
+    return {
+      kind: "failed",
+      at: now.at,
+      text:
+        now.why === "wake-refused"
+          ? "couldn't be woken"
+          : now.why === "start"
+            ? "couldn't start"
+            : "stopped: a turn failed",
+    };
   if (now.moment === "ended") {
-    if (now.why === "runner-lost") return { kind: "stopped", at: now.at, text: "stopped: its computer stopped answering" };
-    if (now.why === "budget") return { kind: "budget", at: now.at, text: "stopped: its budget is spent" };
+    if (now.why === "runner-lost")
+      return {
+        kind: "stopped",
+        at: now.at,
+        text: "stopped: its computer stopped answering",
+      };
+    if (now.why === "budget")
+      return {
+        kind: "budget",
+        at: now.at,
+        text: "stopped: its budget is spent",
+      };
   }
   return null;
 }
@@ -183,12 +236,19 @@ export interface Members {
 }
 
 /** A page of the tree: null where auth refuses the viewer. A cursor auth refuses (400) reads from the top. */
-async function treeOf(s: Services, owner: AgentsOwner, at: TreeAt): Promise<Agents.TreePage | null> {
+async function treeOf(
+  s: Services,
+  owner: AgentsOwner,
+  at: TreeAt,
+): Promise<Agents.TreePage | null> {
   const ask = (after: string | null) =>
     s.withSeal(async (on) => {
       s.budget.spend("auth agents tree");
       return AgentsClient.agentTree(
-        { AccountDomain: (await s.env()).AccountDomain, token: on ?? undefined },
+        {
+          AccountDomain: (await s.env()).AccountDomain,
+          token: on ?? undefined,
+        },
         { accountId: owner.id },
         { under: at.under, depth: TEAM_DEPTH, after, limit: TEAM_READ },
       );
@@ -203,39 +263,82 @@ async function treeOf(s: Services, owner: AgentsOwner, at: TreeAt): Promise<Agen
 
 /**
  * A page of `owner`'s team, each agent with its state, its newest words and its spend: the tree (1, or
- * 2 for a refused cursor) and the owner's newest statuses (1). Words come from the 100 agents that
+ * 2 for a refused cursor), the owner's newest statuses (1), and which of the repositories their
+ * issues are in the viewer reads (1, when any names one). Words come from the 100 agents that
  * spoke last: one quieter than that reads as having said nothing lately.
  */
-export async function readMembers(s: Services, owner: AgentsOwner, at: TreeAt): Promise<Members | null> {
+export async function readMembers(
+  s: Services,
+  owner: AgentsOwner,
+  at: TreeAt,
+): Promise<Members | null> {
   const [tree, latest] = await Promise.all([
     treeOf(s, owner, at),
-    onTenant(s, "tenant statuses latest", (a) => Tenant.latestStatuses(a, { tenantId: owner.id }, { creatorId: null, repoId: null, after: null, limit: TEAM_READ })),
+    onTenant(s, "tenant statuses latest", (a) =>
+      Tenant.latestStatuses(
+        a,
+        { tenantId: owner.id },
+        { creatorId: null, repoId: null, after: null, limit: TEAM_READ },
+      ),
+    ),
   ]);
   if (tree === null) return null;
   const words = new Map<number, Tenant.Status.Latest>();
   for (const x of latest?.agents ?? []) words.set(x.agentId, x);
+  // The issue a status names shows only where the viewer reads its repository: one read, or none.
+  const reads = await goalsRead(
+    s,
+    tree.agents.flatMap((a) => {
+      const i = words.get(a.key.accountId)?.status?.issue ?? null;
+      return i === null ? [] : [{ goal: `${i.repo}#1` }];
+    }),
+  );
   const agents = tree.agents
     .filter((a) => !a.key.revoked)
     .map((a): TeamAgent => {
       const st = words.get(a.key.accountId)?.status ?? null;
       const standing = standingOf(a);
-      const m = standing.why === null && standing.state === "none" ? momentWrong(st?.agentNow ?? null) : null;
+      const m =
+        standing.why === null && standing.state === "none"
+          ? momentWrong(st?.agentNow ?? null)
+          : null;
       return {
         id: a.key.accountId,
         login: a.key.login,
         depth: a.depth,
         started: a.children,
-        standing: m === null ? standing : { ...standing, why: m.text, since: m.at },
-        said: st === null || st.removed !== null || st.text === "" ? null : { text: st.text, at: st.at, issue: st.issue === null ? null : "number" in st.issue ? { repo: st.issue.repo, number: st.issue.number } : { repo: st.issue.repo, path: st.issue.path } },
+        standing:
+          m === null ? standing : { ...standing, why: m.text, since: m.at },
+        said:
+          st === null || st.removed !== null || st.text === ""
+            ? null
+            : {
+                text: st.text,
+                at: st.at,
+                issue:
+                  st.issue === null || !reads.has(st.issue.repo.toLowerCase())
+                    ? null
+                    : "number" in st.issue
+                      ? { repo: st.issue.repo, number: st.issue.number }
+                      : { repo: st.issue.repo, path: st.issue.path },
+              },
         spent: a.budget === null ? null : micro(a.budget.spent),
-        budget: a.budget === null || a.budget.budget === null ? null : micro(a.budget.budget),
+        budget:
+          a.budget === null || a.budget.budget === null
+            ? null
+            : micro(a.budget.budget),
         revoked: a.key.revoked,
       };
     });
   return { agents, next: tree.next };
 }
 
-const pulls = (s: Services, state: "open" | "closed", narrow: Parameters<typeof readReviews>[1]["narrow"], kind: "pull" | null = "pull") =>
+const pulls = (
+  s: Services,
+  state: "open" | "closed",
+  narrow: Parameters<typeof readReviews>[1]["narrow"],
+  kind: "pull" | null = "pull",
+) =>
   readReviews(s, {
     filter: "all",
     state,
@@ -249,32 +352,60 @@ const pulls = (s: Services, state: "open" | "closed", narrow: Parameters<typeof 
   });
 
 /**
- * The team `owner`'s agents make, and what is ready for the viewer from them, since `since` (ms) for
+ * The team `owner`'s agents make (below `under`, an agent viewer's own, where it's one), and what is ready for the viewer from them, since `since` (ms) for
  * what landed. See the bounds above.
  */
-export async function readTeam(s: Services, owner: AgentsOwner, since: number): Promise<TeamView> {
+export async function readTeam(
+  s: Services,
+  owner: AgentsOwner,
+  under: number | null,
+  since: number,
+): Promise<TeamView> {
   const viewer = s.viewerId;
   const none = { reviews: [], cursor: null } as const;
-  const [members, requested, mentioned, open, closed, asked] = await Promise.all([
-    readMembers(s, owner, { under: null, after: null }),
-    viewer === null ? none : pulls(s, "open", { requestedId: viewer }),
-    viewer === null ? none : pulls(s, "open", { mentionedId: viewer }, null),
-    pulls(s, "open", undefined),
-    pulls(s, "closed", undefined),
-    decisionsAsked(s),
-  ]);
+  const [members, requested, mentioned, open, closed, asked] =
+    await Promise.all([
+      readMembers(s, owner, { under, after: null }),
+      viewer === null ? none : pulls(s, "open", { requestedId: viewer }),
+      viewer === null ? none : pulls(s, "open", { mentionedId: viewer }, null),
+      pulls(s, "open", undefined),
+      pulls(s, "closed", undefined),
+      decisionsAsked(s),
+    ]);
   if (members === null)
-    return { agents: [], more: false, refused: true, needs: [], wrong: [], landed: [], partial: false };
+    return {
+      agents: [],
+      more: false,
+      refused: true,
+      needs: [],
+      wrong: [],
+      landed: [],
+      partial: false,
+    };
   const agents = members.agents;
   const byId = new Map(agents.map((a) => [a.id, a]));
 
-  const entries: Listed[] = [...requested.reviews, ...mentioned.reviews, ...open.reviews, ...closed.reviews];
+  const entries: Listed[] = [
+    ...requested.reviews,
+    ...mentioned.reviews,
+    ...open.reviews,
+    ...closed.reviews,
+  ];
   const held = asked.decisions.flatMap((entry) => {
     const card = cardOf(entry);
     return card === null ? [] : [{ entry, card }];
   });
-  const repoOf = await repoNames(s, [...entries.map((e) => e.repoId), ...held.map((h) => h.entry.repoId)]);
-  const itemOf = (repoId: number, number: number, title: string, pull: boolean, p?: Listed["pull"]): Item | null => {
+  const repoOf = await repoNames(s, [
+    ...entries.map((e) => e.repoId),
+    ...held.map((h) => h.entry.repoId),
+  ]);
+  const itemOf = (
+    repoId: number,
+    number: number,
+    title: string,
+    pull: boolean,
+    p?: Listed["pull"],
+  ): Item | null => {
     const repo = repoOf(repoId);
     if (repo === undefined) return null;
     return {
@@ -299,35 +430,87 @@ export async function readTeam(s: Services, owner: AgentsOwner, since: number): 
     return true;
   };
   for (const { entry, card } of held) {
-    const agent = card.askedBy?.accountId === null || card.askedBy === null ? undefined : byId.get(card.askedBy.accountId);
+    const agent =
+      card.askedBy?.accountId === null || card.askedBy === null
+        ? undefined
+        : byId.get(card.askedBy.accountId);
     if (agent === undefined || card.subject.kind === "run") continue;
-    const item = itemOf(entry.repoId, card.subject.number, card.title, card.subject.kind === "pull");
+    const item = itemOf(
+      entry.repoId,
+      card.subject.number,
+      card.title,
+      card.subject.kind === "pull",
+    );
     if (item === null || !once(entry.repoId, card.subject.number)) continue;
-    needs.push({ kind: card.kind === "merge" ? "merge" : "decision", agent, item, question: card.question, since: card.updatedAt ?? 0 });
+    needs.push({
+      kind: card.kind === "merge" ? "merge" : "decision",
+      agent,
+      item,
+      question: card.question,
+      since: card.updatedAt ?? 0,
+    });
   }
   for (const e of requested.reviews) {
     const agent = byId.get(e.authorId);
     if (agent === undefined || e.pull === null || e.pull.draft) continue;
     const item = itemOf(e.repoId, e.number, e.title, true, e.pull);
     if (item === null || !once(e.repoId, e.number)) continue;
-    const merge = e.pull.waitingOn.kind === "merger" && viewer !== null && e.pull.waitingOn.accounts.includes(viewer);
-    needs.push({ kind: merge ? "merge" : "review", agent, item, question: null, since: e.updatedAt });
+    const merge =
+      e.pull.waitingOn.kind === "merger" &&
+      viewer !== null &&
+      e.pull.waitingOn.accounts.includes(viewer);
+    needs.push({
+      kind: merge ? "merge" : "review",
+      agent,
+      item,
+      question: null,
+      since: e.updatedAt,
+    });
   }
   for (const e of open.reviews) {
-    // Approved and waiting on the viewer to merge, without a review request.
+    // Its next move is the viewer's without a request naming them: a review, or approved and ready to merge.
     const agent = byId.get(e.authorId);
-    if (agent === undefined || e.pull === null || viewer === null) continue;
-    if (e.pull.waitingOn.kind !== "merger" || !e.pull.waitingOn.accounts.includes(viewer)) continue;
+    if (
+      agent === undefined ||
+      e.pull === null ||
+      e.pull.draft ||
+      viewer === null
+    )
+      continue;
+    const { kind, accounts } = e.pull.waitingOn;
+    if (
+      (kind !== "merger" && kind !== "reviewers") ||
+      !accounts.includes(viewer)
+    )
+      continue;
     const item = itemOf(e.repoId, e.number, e.title, true, e.pull);
     if (item === null || !once(e.repoId, e.number)) continue;
-    needs.push({ kind: "merge", agent, item, question: null, since: e.updatedAt });
+    needs.push({
+      kind: kind === "merger" ? "merge" : "review",
+      agent,
+      item,
+      question: null,
+      since: e.updatedAt,
+    });
   }
   for (const e of mentioned.reviews) {
     const agent = byId.get(e.authorId);
     if (agent === undefined) continue;
-    const item = itemOf(e.repoId, e.number, e.title, e.kind === "pull", e.pull ?? undefined);
+    const item = itemOf(
+      e.repoId,
+      e.number,
+      e.title,
+      e.kind === "pull",
+      e.pull ?? undefined,
+    );
     if (item === null || !once(e.repoId, e.number)) continue;
-    needs.push({ kind: "mention", agent, item, question: null, since: e.updatedAt });
+    needs.push({
+      kind: "mention",
+      agent,
+      item,
+      question: null,
+      since: e.updatedAt,
+    });
   }
   needs.sort((a, b) => a.since - b.since);
 
@@ -335,7 +518,14 @@ export async function readTeam(s: Services, owner: AgentsOwner, since: number): 
   const wrong: Wrong[] = [];
   for (const a of agents) {
     if (a.standing.why !== null) {
-      wrong.push({ kind: a.standing.state === "exhausted" ? "budget" : "stopped", agent: a, text: a.standing.why, item: null, checks: [], since: a.standing.since });
+      wrong.push({
+        kind: a.standing.state === "exhausted" ? "budget" : "stopped",
+        agent: a,
+        text: a.standing.why,
+        item: null,
+        checks: [],
+        since: a.standing.since,
+      });
     }
   }
   for (const e of open.reviews) {
@@ -344,17 +534,47 @@ export async function readTeam(s: Services, owner: AgentsOwner, since: number): 
     const item = itemOf(e.repoId, e.number, e.title, true, e.pull);
     if (item === null) continue;
     if (e.pull.failingRequired.length > 0)
-      wrong.push({ kind: "checks", agent, text: e.pull.failingRequired.length === 1 ? "a required check is failing on" : `${e.pull.failingRequired.length} required checks are failing on`, item, checks: e.pull.failingRequired, since: e.updatedAt });
+      wrong.push({
+        kind: "checks",
+        agent,
+        text:
+          e.pull.failingRequired.length === 1
+            ? "a required check is failing on"
+            : `${e.pull.failingRequired.length} required checks are failing on`,
+        item,
+        checks: e.pull.failingRequired,
+        since: e.updatedAt,
+      });
     else if (e.pull.reviewState === "changes_requested")
-      wrong.push({ kind: "changes", agent, text: "changes requested on", item, checks: [], since: e.updatedAt });
+      wrong.push({
+        kind: "changes",
+        agent,
+        text: "changes requested on",
+        item,
+        checks: [],
+        since: e.updatedAt,
+      });
     else if (e.pull.mergeable === "conflicting")
-      wrong.push({ kind: "conflict", agent, text: "has conflicts on", item, checks: [], since: e.updatedAt });
+      wrong.push({
+        kind: "conflict",
+        agent,
+        text: "has conflicts on",
+        item,
+        checks: [],
+        since: e.updatedAt,
+      });
   }
 
   // 3. Landed: merged since `since`, newest first.
   const landed: Landing[] = closed.reviews.flatMap((e) => {
     const agent = byId.get(e.authorId);
-    if (agent === undefined || e.state !== "merged" || e.closedAt === null || e.closedAt <= since) return [];
+    if (
+      agent === undefined ||
+      e.state !== "merged" ||
+      e.closedAt === null ||
+      e.closedAt <= since
+    )
+      return [];
     const item = itemOf(e.repoId, e.number, e.title, true, e.pull ?? undefined);
     return item === null ? [] : [{ agent, item, at: e.closedAt }];
   });

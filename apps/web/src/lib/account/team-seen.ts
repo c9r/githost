@@ -21,7 +21,12 @@ export interface SeenWindow {
 }
 
 /** Reads the window `asked` for (or the last look), and records this look. */
-export function seenWindow(cookies: AstroCookies, asked: string | null, now: number, secure: boolean): SeenWindow {
+export function seenWindow(
+  cookies: AstroCookies,
+  asked: string | null,
+  now: number,
+  secure: boolean,
+): SeenWindow {
   const raw = cookies.get(COOKIE)?.value ?? "";
   const m = /^(\d{1,15})\.(\d{1,15})$/.exec(raw);
   const before = m === null ? null : Number(m[1]);
@@ -29,9 +34,19 @@ export function seenWindow(cookies: AstroCookies, asked: string | null, now: num
   // The look this visit compares with: the one before this visit began.
   const looked = last === null ? null : now - last < LOOK_GAP ? before : last;
   const keep = looked ?? now;
-  cookies.set(COOKIE, `${String(keep)}.${String(now)}`, { path: "/agents", httpOnly: true, sameSite: "lax", secure, maxAge: 60 * 60 * 24 * 90 });
-  if (asked === "day") return { since: now - DAY, param: "day", label: "Today" };
-  if (asked === "week") return { since: now - 7 * DAY, param: "week", label: "This week" };
+  cookies.set(COOKIE, `${String(keep)}.${String(now)}`, {
+    path: "/agents",
+    httpOnly: true,
+    sameSite: "lax",
+    secure,
+    maxAge: 60 * 60 * 24 * 90,
+  });
+  if (asked === "day")
+    return { since: now - DAY, param: "day", label: "Today" };
+  if (asked === "week")
+    return { since: now - 7 * DAY, param: "week", label: "This week" };
   // Never looked (or a look of just now): the last day.
-  return looked === null || looked >= now ? { since: now - DAY, param: null, label: "Today" } : { since: looked, param: null, label: "Since you looked" };
+  return looked === null || looked >= now
+    ? { since: now - DAY, param: null, label: "Today" }
+    : { since: looked, param: null, label: "Since you looked" };
 }
