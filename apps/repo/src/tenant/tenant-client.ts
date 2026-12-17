@@ -783,8 +783,10 @@ async function tenantRecordMessages(
 }
 
 /** An agent's timeline read, or one account's agents' together (`creatorId`). */
-type TenantTimelineAsk = Omit<Timeline.Query, "of"> &
-  (
+type TenantTimelineAsk = Omit<Timeline.Query, "of" | "what"> & {
+  /** Acts only of these `what`s; absent or empty for every act. */
+  readonly what?: readonly string[];
+} & (
     | {
         readonly accountId: number;
         readonly creatorId?: undefined;
@@ -832,6 +834,10 @@ async function tenantAgentTimeline(
           agentIds: "agentIds" in q ? q.agentIds.join(",") : null,
           with: q.with,
           kinds: q.kinds.length === 0 ? null : q.kinds.join(","),
+          what:
+            q.what === undefined || q.what.length === 0
+              ? null
+              : q.what.join(","),
           told: q.steering ? "steering" : null,
           before: q.before,
           limit: q.limit,
