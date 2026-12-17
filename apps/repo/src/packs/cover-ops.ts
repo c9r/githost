@@ -263,20 +263,11 @@ function baseAlone(
  * cover written as a flight, or re-headed from the stored packs, has none: undefined then, and the
  * clone goes on as before.
  */
-/**
- * Whether a cover may be served with a tail. Off: the one tailed clone on githost.ai (r23,
- * 2026-12-17 10:00:25) got its headers and then no byte for 900 s, so a cover that's behind falls back
- * to the engine's build of the clone, as before tails, until a git client reading a tailed concat to
- * its end shows why. Tests turn it on to keep the planning covered.
- */
-const tails = { on: false };
-
 function tailed(
   base: Ready | undefined,
   rest: Ready | undefined,
   heads: readonly string[],
 ): Covered | undefined {
-  if (!tails.on) return undefined;
   const stored = [base, rest].filter((s) => s !== undefined);
   if (stored.some((s) => s.parts !== null || s.reheaded)) return undefined;
   const haves = [
@@ -1463,7 +1454,6 @@ export type {
 };
 export {
   ask,
-  tails,
   renewDue,
   bound,
   concatBytes,

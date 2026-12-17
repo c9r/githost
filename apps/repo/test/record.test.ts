@@ -200,11 +200,12 @@ function push(
   oid: string,
   at: number,
   name = "refs/heads/main",
+  forced?: boolean,
 ): void {
   access.context.storage.transactionSync(() =>
     RefsOps.apply(
       access,
-      [{ name, old, new: oid }],
+      [{ name, old, new: oid, ...(forced === undefined ? {} : { forced }) }],
       {
         act: actOf(1),
         reason: "push",
@@ -649,6 +650,58 @@ describe("record: keeping the index", () => {
     });
     expect(out.armedAfterFind).toBe(true);
     expect([out.idle, out.armedAfterNone]).toEqual(["1", undefined]);
+  });
+
+  it("forgets the commits rows name when the default branch is rewritten, and rebuilds (product-head, program's comments)", async () => {
+    const calls: RecordParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                issue("issues/a.md", {
+                  added_by: commit(A, SECOND),
+                  changed_by: commit(A, SECOND),
+                }),
+              ]),
+            ),
+            // The rewritten history's rebuild: a.md's adding commit is B's now.
+            full(
+              B,
+              index(B, [
+                issue("issues/a.md", {
+                  added_by: commit(B, SECOND + 1_000),
+                  changed_by: commit(B, SECOND + 1_000),
+                }),
+              ]),
+            ),
+          ],
+          calls,
+        ),
+      );
+      const row = () =>
+        RecordSql.selectFileRow(
+          access.context.sql,
+          "record_files",
+          "issues/a.md",
+        );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      const before = row()?.added_sha;
+      // A push the check found not to descend from A: the history A's rows name may be gone.
+      push(access, A, B, T0 + 2_000, "refs/heads/main", true);
+      const forgotten = [row()?.added_sha, row()?.changed_sha];
+      await RecordOps.compute(access, T0 + 3_500);
+      return { before, forgotten, after: row()?.added_sha };
+    });
+    expect(out.before).toBe(A);
+    expect(out.forgotten).toEqual([null, null]);
+    // The next pass is a rebuild, not a diff from A.
+    expect(calls[1]?.issues).not.toHaveProperty("from");
+    expect(out.after).toBe(B);
   });
 
   it("keeps what githost wrote during a rebuild across its swap, where it's newer than what the rebuild read", async () => {
@@ -4671,6 +4724,10 @@ describe("a role's guide (GET /record/guide)", () => {
       imports: ["style.md"],
       text: "# Rules\nWrite plainly.\n",
     });
+    // An AGENTS.md that imports CLAUDE.md: CLAUDE.md in its place, not again after it.
+    expect(program("# Rules\n@CLAUDE.md\n", "# Theirs\n").text).toBe(
+      "# Rules\n# Theirs\n",
+    );
     // Someone else's CLAUDE.md with content of its own: after AGENTS.md, not lost.
     expect(program("# Rules\n", "# Theirs\n").text).toBe(
       "# Rules\n\n# Theirs\n",
