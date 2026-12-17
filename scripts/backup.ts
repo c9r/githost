@@ -80,7 +80,8 @@ export interface Contents {
 /** An export's manifest.json (the fields read here). */
 interface Manifest {
   id: string;
-  packs: { key: string }[];
+  /** Each pack's key and its length, which its download must come to. */
+  packs: { key: string; bytes: number }[];
   tables: { name: string; columns: string[]; rows: number }[];
   prefixes: unknown[];
 }
@@ -271,6 +272,13 @@ export function client(
 }
 
 const repoPath = (full: string) => `/api/repos/${encodeURIComponent(full)}`;
+
+/**
+ * How often an export's manifest is read while its objects download. The server keeps a snapshot
+ * (and the packs it pins) for 30 minutes after its last read (docs/selfhost/backup.md), and one big
+ * pack can take longer than that to come down; a pack collected under a download cuts it short.
+ */
+const HOLD_EVERY_MS = 10 * 60_000;
 
 /**
  * The exports this process holds open, by id, each with how to drop it. A signal (a Container
@@ -519,13 +527,22 @@ export async function exportRepo(
   const drop = () =>
     c.req("DELETE", `${api}/export/${m.id}`, { ok: [204, 404] });
   openExports.set(m.id, drop);
+  const hold = setInterval(() => {
+    void c
+      .req("GET", `${api}/export/${m.id}`)
+      .then((r) => r.arrayBuffer())
+      .catch((e: unknown) =>
+        log(`export ${m.id}: the hold's manifest read failed: ${String(e)}`),
+      );
+  }, HOLD_EVERY_MS);
+  hold.unref();
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(m, null, 2) + "\n");
   const contents: Contents = { tables: {}, objects: [] };
   try {
     // Packs first: a repack after the snapshot deletes the old packs 15 minutes later.
     for (const p of m.packs)
       contents.objects.push(
-        (await download(c, api, m.id, `packs/${p.key}`, dir))!,
+        (await download(c, api, m.id, `packs/${p.key}`, dir, false, p.bytes))!,
       );
     for (const t of m.tables) {
       const file = join(dir, "tables", `${t.name}.jsonl`);
@@ -591,6 +608,7 @@ export async function exportRepo(
       used: keys.used.length,
     };
   } finally {
+    clearInterval(hold);
     openExports.delete(m.id);
     await drop().catch(() => {});
   }
@@ -610,6 +628,8 @@ async function download(
   path: string,
   dir: string,
   mayBeGone = false,
+  /** The length it must come to, where the manifest says (a pack): a short one fails here, at once. */
+  bytes?: number,
 ): Promise<ObjectEntry | null> {
   const file = join(dir, localPath(path));
   mkdirSync(dirname(file), { recursive: true });
@@ -635,6 +655,10 @@ async function download(
     },
     createWriteStream(file),
   );
+  if (bytes !== undefined && size !== bytes)
+    throw new Error(
+      `${path}: ${String(size)} bytes came, the export lists ${String(bytes)}`,
+    );
   return { path, size, sha256: h.digest("hex") };
 }
 
