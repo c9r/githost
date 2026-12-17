@@ -788,7 +788,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 "receive {repo} {key}: done in {:?}, {} objects, {}; refs {refs}{}",
                 started.elapsed(),
                 r.objects,
-                if r.stored { "a pack stored" } else { "no pack stored" },
+                stored_said(r),
                 r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))
             ),
             Err(e) => eprintln!("receive {repo} {key}: failed in {:?}: {}", started.elapsed(), chain(&**e)),
@@ -2153,6 +2153,20 @@ struct ReceiveReq {
     /// there, never uploaded, never deleted here (the Repo marks a pack no ref took as garbage), and
     /// the same answer however often it's asked, so a call cut short is retried from R2.
     stored: bool,
+}
+
+/// Whether a receive stored a pack, for its done line, and if so whether a clone can stream it
+/// beside others: its duplicates (objects earlier packs hold; never streamed, since git's strict
+/// index-pack refuses an object twice) and its cut (cut.rs; none, it's left to the engine's fetches).
+fn stored_said(r: &ReceiveRes) -> String {
+    if !r.stored {
+        return "no pack stored".into();
+    }
+    match (&r.cut, r.duplicates) {
+        (Some(c), _) => format!("a pack stored, cut on {} heads {} bottoms", c.heads.len(), c.bottom.len()),
+        (None, 0) => "a pack stored, no cut".into(),
+        (None, d) => format!("a pack stored, {d} duplicates, no cut"),
+    }
 }
 
 /// Most refs a receive's done line names; past it, how many more.
