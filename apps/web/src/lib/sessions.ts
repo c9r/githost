@@ -38,7 +38,7 @@ export type CompactState =
   | "stopping"
   | "none";
 
-/** What started a session when no one asked by hand (the API's `started_because`). */
+/** What started a session when no one asked by hand, as its page says it. */
 export type StartedBecause = Session.StartedBecause;
 
 export interface AgentSession {
@@ -325,24 +325,29 @@ export function goalOf(v: unknown): Goal | null {
   return null;
 }
 
-function startedBecauseOf(v: unknown): StartedBecause | null {
-  if (typeof v !== "object" || v === null) return null;
-  const o = v as Json;
-  if (typeof o.repo !== "string") return null;
-  if (
-    o.kind === "assignment" &&
-    typeof o.number === "number" &&
-    typeof o.by === "string"
-  )
+/**
+ * How a session started, from the API's run names: a rule names itself, and an assignment is an
+ * `issues` or `pull_request` event with no rule, its issue the goal. Null for a start by hand.
+ */
+function startedBecauseOf(s: Json, goal: Goal | null): StartedBecause | null {
+  const actor = str(s.triggering_actor);
+  if (actor === null) return null;
+  const rule = s.rule;
+  if (typeof rule === "object" && rule !== null) {
+    const r = rule as Json;
+    return typeof r.repository === "string" && typeof r.name === "string"
+      ? { kind: "rule", repo: r.repository, rule: r.name }
+      : null;
+  }
+  const pull = s.event === "pull_request";
+  if ((s.event === "issues" || pull) && goal !== null && "number" in goal)
     return {
       kind: "assignment",
-      repo: o.repo,
-      number: o.number,
-      pull: o.pull === true,
-      by: o.by,
+      repo: goal.repo,
+      number: goal.number,
+      pull,
+      by: actor,
     };
-  if (o.kind === "rule" && typeof o.rule === "string")
-    return { kind: "rule", repo: o.repo, rule: o.rule };
   return null;
 }
 
@@ -372,7 +377,7 @@ export function sessionOf(s: Json): AgentSession {
     since: time(s.since) ?? 0,
     startedAt: time(s.started_at) ?? 0,
     startedBy: txt(s.started_by, ""),
-    startedBecause: startedBecauseOf(s.started_because),
+    startedBecause: startedBecauseOf(s, goalOf(s.goal)),
     goal: goalOf(s.goal),
     message: str(s.message),
     goalSetAt: time(s.goal_set_at),

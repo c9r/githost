@@ -1011,7 +1011,7 @@ type SessionStartedBecause =
     }
   | { readonly kind: "rule"; readonly repo: string; readonly rule: string };
 
-/** A cause as the API (`started_because`) and the pages say it; null for a start by hand. Pure. */
+/** A cause as the pages say it; null for a start by hand. Pure. */
 function startedBecauseOf(
   cause: SessionCause | null,
 ): SessionStartedBecause | null {

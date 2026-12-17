@@ -232,7 +232,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
   "since": "2026-12-14T09:00:00Z",
   "started_at": "2026-12-14T09:00:00Z",
   "started_by": "maya",
-  "started_because": null,
+  "event": null,
+  "triggering_actor": null,
+  "rule": null,
   "goal": {"repo": "maya/field-notes", "number": 12},
   "message": "Start with the index.",
   "renews": null,
@@ -251,12 +253,19 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scr
 }
 ```
 
-`started_because` is null for a start by hand. A session githost started because someone assigned the
-agent an issue or a pull request says `{"kind": "assignment", "repo", "number", "pull", "by"}`, `by`
-being the assigner (also `started_by`); one a repository's rule started says `{"kind": "rule", "repo",
-"rule"}`. Assigning an issue to an agent that isn't running starts it as the assigner, with the issue
-as its goal, if they could start it by hand; otherwise they're told why in Notifications. An agent
-that's running or asleep just hears the assignment.
+### What started it
+
+A session started by hand has `event`, `triggering_actor` and `rule` null, as a workflow run's names go.
+One a repository's rule started has the event that set it off, who did that, and the rule as
+`{"repository", "name"}`. One started by an assignment has `event` `"issues"` (or `"pull_request"`),
+`triggering_actor` the assigner, and `rule` null.
+
+Assigning an issue or a pull request to an agent that isn't running starts it: `started_by` is the
+assigner and `goal` the issue, if the assigner could start it by hand on the credential they assigned
+with (a person signed in or with a full-access token, or an agent in its own session; never a
+fine-grained token). The agent puts 👀 on the issue, and opens a draft pull request that says `Fixes`
+it once it pushes. Otherwise the assigner is told why in Notifications. An agent that's running,
+asleep or stopped just hears the assignment: an assignment never lifts a stop.
 
 `goal` is an issue, `{"repo", "number"}`, an issue file, `{"repo", "path"}`, or words, `{"text"}`
 (up to 2,000 characters), or an issue or file with words beside it: a person handing work over often

@@ -225,6 +225,31 @@ function endingOut(
       };
 }
 
+/**
+ * What set it off when nobody started it by hand, in a workflow run's names (GitHub's `event` and
+ * `triggering_actor`), with the rule that started it as a run names its workflow. Null fields for a
+ * start by hand. An assignment is GitHub's `issues` (or `pull_request`) event, its assigner the actor;
+ * the issue is the session's goal. docs/api/runners.md, "What started it".
+ */
+function causeOut(c: Session.Cause | null): {
+  event: string | null;
+  triggering_actor: string | null;
+  rule: { repository: string; name: string } | null;
+} {
+  if (c === null) return { event: null, triggering_actor: null, rule: null };
+  if (c.kind === "assignment")
+    return {
+      event: c.pull === true ? "pull_request" : "issues",
+      triggering_actor: c.by.login,
+      rule: null,
+    };
+  return {
+    event: c.event,
+    triggering_actor: c.by.login,
+    rule: { repository: c.repo.name, name: c.hook },
+  };
+}
+
 function sessionOut(
   agent: string,
   s: Session.View | Session.Detail,
@@ -239,7 +264,7 @@ function sessionOut(
     since: iso(s.since),
     started_at: iso(s.startedAt),
     started_by: login(s.startedBy),
-    started_because: Session.startedBecauseOf(s.cause),
+    ...causeOut(s.cause),
     goal: s.goal,
     message: s.message,
     goal_set_at: iso(s.goalSetAt),
@@ -1366,6 +1391,7 @@ async function personWebSession(call: RestCall): Promise<Response> {
 
 export {
   budgetOut,
+  causeOut,
   personWebSession,
   budgetRoute,
   ownUsage,
