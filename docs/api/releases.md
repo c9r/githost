@@ -90,7 +90,7 @@ at `/<owner>/<name>.git`.
   the parent's (to `<repo>-<you>` when forking into the parent's own owner). As for creating a
   repository: site administrators fork anywhere, users into their own account, org owners into
   their org (403 otherwise; in an org you become the fork's admin). A taken name is 422
-  `already_exists`; an unknown organization 422. The fork gets the parent's branches and tags (or
+  "Repository creation failed." with a `custom` field error on `name`, as GitHub answers; an unknown organization 422. The fork gets the parent's branches and tags (or
   only the default branch), logged in its ref log as made by you (reason `fork`), and the parent's
   visibility (acceptance repositories are always private). At most 10 subrequests, none of them
   to the engine or R2.

@@ -11,7 +11,6 @@ import {
 } from "../issues/issues-http.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
-import * as IssuesReach from "../issues/issues-reach.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
@@ -882,7 +881,6 @@ async function routeWrite(
               Parse.MAX_TEXT,
             ),
             mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
-            reach: IssuesReach.parseReach(b["reach"]),
           },
           Date.now(),
         ),

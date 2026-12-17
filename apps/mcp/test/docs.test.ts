@@ -13,9 +13,14 @@ function documented(): Record<string, string[]> {
     /^\| `([a-z_]+)`(?: \(([^|]*?)\))? +\|/gm,
   ))
     // What follows a semicolon is a remark, not an argument.
-    rows[name] = [...(args.split(";")[0] ?? "").matchAll(/`([a-z_]+)`/g)]
-      .map(([, arg = ""]) => arg)
-      .sort();
+    // An argument named twice (watch's `issue`, alone or with `why`) is still one argument.
+    rows[name] = [
+      ...new Set(
+        [...(args.split(";")[0] ?? "").matchAll(/`([a-z_]+)`/g)].map(
+          ([, arg = ""]) => arg,
+        ),
+      ),
+    ].sort();
   return rows;
 }
 

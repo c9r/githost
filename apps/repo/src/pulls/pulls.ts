@@ -297,13 +297,12 @@ interface ReviewCreate {
   /** The reviewer's teams (code owners), resolved by the route. */
   readonly teams?: readonly number[] | undefined;
   /**
-   * The accounts the summary mentions, in the order the text names them, and how the agents among
-   * them hear it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
+   * The accounts the summary mentions, in the order the text names them. A review tells at most 50
+   * accounts in all, the first named.
    */
   readonly mentions?: readonly Repo.AccountId[] | undefined;
   /** The owner's teams it mentions, as slugs: the route expands them (NotifyTeams). */
   readonly mentionedTeams?: readonly string[] | undefined;
-  readonly reach?: Issues.ReachChoices | undefined;
 }
 
 type DiffSide = "LEFT" | "RIGHT";
@@ -329,13 +328,12 @@ interface ReviewCommentCreate {
    */
   readonly inReplyTo?: number | undefined;
   /**
-   * The accounts it mentions, in the order the text names them, and how the agents among them hear
-   * it (issues-reach.ts). A review tells at most 50 accounts in all, the first named.
+   * The accounts it mentions, in the order the text names them. A review tells at most 50 accounts
+   * in all, the first named.
    */
   readonly mentions?: readonly Repo.AccountId[] | undefined;
   /** The owner's teams it mentions, as slugs: the route expands them (NotifyTeams). */
   readonly mentionedTeams?: readonly string[] | undefined;
-  readonly reach?: Issues.ReachChoices | undefined;
 }
 
 /** A comment on a line of the diff. A thread is a root comment and its replies. */

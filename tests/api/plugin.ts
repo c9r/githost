@@ -33,7 +33,7 @@ export async function run(t: Helpers): Promise<void> {
   await check(
     "plugin: an assigned issue reaches the agent's session once, labeled, through take_delivery",
     async () => {
-      await live(t.BASE, t.TOKEN);
+      await live(t.BASE, t.ACCEPTANCE_TOKEN);
     },
   );
 
@@ -41,24 +41,15 @@ export async function run(t: Helpers): Promise<void> {
     "plugin: a session a runner started gives the plugin its goal, titled, and its starter's words",
     async () => {
       // maya, her agent, a repository with an issue for its goal, and her runner.
-      const maya = await ok<{ name: string; token: string }>(
-        "POST",
-        "/api/users",
-        {
-          body: { login: `pl-maya-${R}` },
-        },
-      );
+      const maya = await t.mk("pl-maya", "user");
       // maya's agent: `maya-…/pl-scribe-…` (scoped agents).
       const scribe = `${maya.name}/pl-scribe-${R}`;
       await ok("POST", "/api/v3/user/agents", {
         auth: bearer(maya),
-        body: { login: scribe },
+        body: { name: `pl-scribe-${R}` },
       });
       const name = `pl-${R}`;
-      const repo = `acceptance/${name}`;
-      await ok("POST", "/api/repos", {
-        body: { name, writers: [maya.name, scribe], readers: [] },
-      });
+      const repo = await t.mkRepo(name, { writers: [maya.name, scribe] });
       const issue = await ok<{ number: number }>(
         "POST",
         `/api/v3/repos/${repo}/issues`,
@@ -101,7 +92,7 @@ export async function run(t: Helpers): Promise<void> {
       // The agent's own token, narrowed as a program narrows its workers'.
       const minted = await ok<{ token: string }>(
         "POST",
-        `/api/v3/users/${scribe}/tokens`,
+        `/api/v3/users/${encodeURIComponent(scribe)}/tokens`,
         {
           auth: bearer(maya),
           body: {
@@ -112,7 +103,6 @@ export async function run(t: Helpers): Promise<void> {
               metadata: "read",
             },
             repositories: [repo],
-            expires_at: null,
           },
         },
       );
@@ -130,7 +120,7 @@ export async function run(t: Helpers): Promise<void> {
 
         const started = await ok<{ id: string }>(
           "POST",
-          `/api/v3/users/${scribe}/sessions`,
+          `/api/v3/users/${encodeURIComponent(scribe)}/sessions`,
           {
             auth: bearer(maya),
             body: {
@@ -194,13 +184,17 @@ export async function run(t: Helpers): Promise<void> {
           `/api/v3/repos/${repo}/issues`,
           { auth: bearer(maya), body: { title: "Write the summary" } },
         );
-        await ok("PATCH", `/api/v3/users/${scribe}/sessions/${started.id}`, {
-          auth: bearer(maya),
-          body: {
-            goal: { repo, number: next.number },
-            message: "The index can wait.",
+        await ok(
+          "PATCH",
+          `/api/v3/users/${encodeURIComponent(scribe)}/sessions/${started.id}`,
+          {
+            auth: bearer(maya),
+            body: {
+              goal: { repo, number: next.number },
+              message: "The index can wait.",
+            },
           },
-        });
+        );
         const woken = new Courier(port(s.host));
         assert.equal(await woken.begin(), true);
         assert.equal(s.transcript.length, 1, "the new goal, once");
@@ -216,10 +210,14 @@ export async function run(t: Helpers): Promise<void> {
         // Cleared: said once, by whom.
         if (got.goal_version === undefined)
           await new Promise((r) => setTimeout(r, 1100));
-        await ok("PATCH", `/api/v3/users/${scribe}/sessions/${started.id}`, {
-          auth: bearer(maya),
-          body: { goal: null },
-        });
+        await ok(
+          "PATCH",
+          `/api/v3/users/${encodeURIComponent(scribe)}/sessions/${started.id}`,
+          {
+            auth: bearer(maya),
+            body: { goal: null },
+          },
+        );
         assert.equal(await new Courier(port(s.host)).begin(), true);
         assert.equal(s.transcript.length, 2);
         assert.match(
@@ -228,10 +226,14 @@ export async function run(t: Helpers): Promise<void> {
         );
 
         // A new role: said once as the session wakes, its guide in the system prompt.
-        await ok("PATCH", `/api/v3/users/${scribe}/sessions/${started.id}`, {
-          auth: bearer(maya),
-          body: { role: "editor" },
-        });
+        await ok(
+          "PATCH",
+          `/api/v3/users/${encodeURIComponent(scribe)}/sessions/${started.id}`,
+          {
+            auth: bearer(maya),
+            body: { role: "editor" },
+          },
+        );
         const recast = new Courier(port(s.host));
         assert.equal(await recast.begin(), true);
         assert.equal(s.transcript.length, 3, "the role, once");
@@ -247,10 +249,14 @@ export async function run(t: Helpers): Promise<void> {
         assert.equal(await new Courier(port(s.host)).begin(), true);
         assert.equal(s.transcript.length, 3, "a restart doesn't say it again");
         // Recast again at once, well within the same second: said again all the same.
-        await ok("PATCH", `/api/v3/users/${scribe}/sessions/${started.id}`, {
-          auth: bearer(maya),
-          body: { role: "editor" },
-        });
+        await ok(
+          "PATCH",
+          `/api/v3/users/${encodeURIComponent(scribe)}/sessions/${started.id}`,
+          {
+            auth: bearer(maya),
+            body: { role: "editor" },
+          },
+        );
         assert.equal(await new Courier(port(s.host)).begin(), true);
         assert.equal(
           s.transcript.length,
@@ -320,7 +326,9 @@ export async function run(t: Helpers): Promise<void> {
               }[];
             } | null;
           }[];
-        }>("GET", `/api/v3/users/${scribe}/sessions`, { auth: bearer(maya) });
+        }>("GET", `/api/v3/users/${encodeURIComponent(scribe)}/sessions`, {
+          auth: bearer(maya),
+        });
         const mine = listed.sessions.find((x) => x.id === started.id);
         assert.ok(mine !== undefined);
         const opus = mine.reported_usage?.models.find(
@@ -343,33 +351,22 @@ export async function run(t: Helpers): Promise<void> {
     "plugin: a message sent with MCP send reaches the recipient's session whole, labeled as its sender's",
     async () => {
       // A person, two of her agents (one root), and an outsider.
-      const ada = await ok<{ name: string; token: string }>(
-        "POST",
-        "/api/users",
-        { body: { login: `pl-ada-${R}` } },
-      );
-      // Her agents' logins are `ada…/name` (scoped agents): the creation's answer says.
-      const agent = async (bare: string) => {
-        const { login } = await ok<{ login: string }>(
+      const ada = await t.mk("pl-ada", "user");
+      // Her agents' logins are `ada…/name` (scoped agents); the first token comes with each.
+      const agent = async (bare: string, grant?: unknown) => {
+        const made = await ok<{ login?: string; token: string }>(
           "POST",
           "/api/v3/user/agents",
-          { auth: bearer(ada), body: { login: bare } },
+          {
+            auth: bearer(ada),
+            body: { name: bare, ...(grant !== undefined ? { grant } : {}) },
+          },
         );
-        return {
-          name: login,
-          token: (
-            await ok<{ token: string }>(
-              "POST",
-              `/api/principals/${encodeURIComponent(login)}/token`,
-            )
-          ).token,
-        };
+        return { name: made.login ?? `${ada.name}/${bare}`, token: made.token };
       };
       const lead = await agent(`pl-lead-${R}`);
       const worker = await agent(`pl-worker-${R}`);
-      const outsider = await ok<{ name: string }>("POST", "/api/users", {
-        body: { login: `pl-out-${R}` },
-      });
+      const outsider = await t.mk("pl-out", "user");
       const from = await session(t.BASE, lead.token);
       const to = await session(t.BASE, worker.token);
       try {
@@ -393,12 +390,18 @@ export async function run(t: Helpers): Promise<void> {
           out.refused?.map((x) => [x.to, x.status]),
           [[outsider.name, 404]],
         );
-        await ok("POST", `/api/v3/users/${worker.name}/messages`, {
-          auth: bearer(ada),
-          body: { text: "And thank you." },
-        });
+        await ok(
+          "POST",
+          `/api/v3/users/${encodeURIComponent(worker.name)}/messages`,
+          {
+            auth: bearer(ada),
+            body: { text: "And thank you." },
+          },
+        );
 
         // The worker's plugin: one delivery, both messages, each labeled and quoted whole.
+        // Each message settles 2 s after its own send; past both, they're one delivery.
+        await new Promise((r) => setTimeout(r, 3000));
         const c = new Courier(port(to.host));
         for (let i = 0; i < 3 && to.transcript.length === 0; i++)
           await c.tick();
@@ -445,27 +448,16 @@ export async function run(t: Helpers): Promise<void> {
     async () => {
       // The owner's second runner run, check 8: githostd stopped an idle session while its
       // plugin's take was open, and a mention just after went to that dead take and woke nothing.
-      const pat = await ok<{ name: string; token: string }>(
-        "POST",
-        "/api/users",
-        { body: { login: `pl-pat-${R}` } },
-      );
-      const { login: agent } = await ok<{ login: string }>(
+      const pat = await t.mk("pl-pat", "user");
+      const made = await ok<{ login?: string; token: string }>(
         "POST",
         "/api/v3/user/agents",
-        { auth: bearer(pat), body: { login: `pl-sleeper-${R}` } },
+        { auth: bearer(pat), body: { name: `pl-sleeper-${R}` } },
       );
-      const own = (
-        await ok<{ token: string }>(
-          "POST",
-          `/api/principals/${encodeURIComponent(agent)}/token`,
-        )
-      ).token;
+      const agent = made.login ?? `${pat.name}/pl-sleeper-${R}`;
+      const own = made.token;
       const name = `pl-sleep-${R}`;
-      const repo = `acceptance/${name}`;
-      await ok("POST", "/api/repos", {
-        body: { name, writers: [pat.name, agent], readers: [] },
-      });
+      const repo = await t.mkRepo(name, { writers: [pat.name, agent] });
       const runner = await ok<{ id: string; token: string }>(
         "POST",
         "/api/v3/user/runners",
@@ -473,7 +465,7 @@ export async function run(t: Helpers): Promise<void> {
       );
       const started = await ok<{ id: string }>(
         "POST",
-        `/api/v3/users/${agent}/sessions`,
+        `/api/v3/users/${encodeURIComponent(agent)}/sessions`,
         { auth: bearer(pat), body: { runner: runner.id } },
       );
       const start = await ok<{ job: { id: string; kind: string } }>(

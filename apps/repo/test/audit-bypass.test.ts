@@ -6,6 +6,7 @@ import * as AuditSql from "@githost/lib/audit-sql";
 import type { Claims } from "@githost/lib/claims";
 import { describe, expect, it } from "vitest";
 import { skippedRules, type PushFacts } from "../src/git/git-push-checks.ts";
+import { bypassWords } from "../src/merge/merge-bypass.ts";
 import type * as Protection from "../src/protection/protection.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import type * as Refs from "../src/refs/refs.ts";
@@ -87,6 +88,9 @@ describe("a rule skipped", () => {
           oid: A,
           skipped: ["pull_request"],
           pull: null,
+          pattern: null,
+          blockers: null,
+          checks: null,
         },
       ],
     ]);
@@ -166,5 +170,38 @@ describe("skippedRules", () => {
         true,
       ),
     ).toEqual([]);
+  });
+});
+
+describe("bypassWords", () => {
+  it("says the checks that hadn't passed, then the rest of the rule by its reason", () => {
+    expect(
+      bypassWords({
+        pattern: "main",
+        skipped: [
+          { rule: "required_status_checks", reason: "checks failing" },
+          { rule: "merge_queue", reason: "merge queue required" },
+        ],
+        checks: [
+          { context: "test", state: "failure" },
+          { context: "lint", state: "pending" },
+        ],
+      }),
+    ).toBe(
+      "bypassing the rule on `main`: failing check `test`, pending check `lint`, merge queue required",
+    );
+    // Reviews alone: no checks to name, so the reason says it.
+    expect(
+      bypassWords({
+        pattern: null,
+        skipped: [
+          {
+            rule: "required_pull_request_reviews",
+            reason: "approval required",
+          },
+        ],
+        checks: [],
+      }),
+    ).toBe("bypassing the rule: approval required");
   });
 });

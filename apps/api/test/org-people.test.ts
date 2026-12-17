@@ -257,3 +257,65 @@ describe("a team's grant on an org's repository (B-13)", () => {
     expect((await call(w, "GET", GRANT, { auth: admin })).status).toBe(405);
   });
 });
+
+describe("an org's audit log (GET /api/v3/orgs/:org/audit-log)", () => {
+  const LOG = "/api/v3/orgs/acceptance/audit-log";
+
+  it("gives a site administrator the entries in GitHub's keys, filtered and Link-paged by `before`, within its bound", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", LOG + "?why=repository-made&per_page=1", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual([
+      expect.objectContaining({
+        "@timestamp": 1_700_000_000_000,
+        _document_id: "9",
+        action: "role",
+        why: "repository-made",
+        actor: "mona",
+        actor_id: 101,
+        org: "acceptance",
+        repo: "acceptance/pin",
+        repo_id: 501,
+        user: "mona",
+        origin: "r501",
+      }),
+    ]);
+    expect(r.headers.get("link")).toContain("before=9");
+    expect(w.subrequests()).toBeLessThanOrEqual(
+      bound("GET", "/api/v3/orgs/:org/audit-log"),
+    );
+    expect(tenantCalls(w).at(-1)).toBe(
+      "GET /audit?limit=1&why=repository-made",
+    );
+    const last = w.sent.filter((s) => s.to === "tenant").at(-1);
+    if (last === undefined) throw new Error("no Tenant call");
+    expect(await claimAt(last, "repo")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+  });
+
+  it("refuses a member 403, anyone outside 404, and a filter that isn't a word 400", async () => {
+    const w = fakeWorld();
+    expect(
+      (await call(w, "GET", LOG, { auth: "Bearer " + w.accounts.person.token }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await call(w, "GET", LOG, { auth: "Bearer " + w.accounts.agent.token }))
+        .status,
+    ).toBe(404);
+    expect((await call(w, "GET", LOG)).status).toBe(404);
+    expect(
+      (
+        await call(w, "GET", LOG + "?what=Role%20x", {
+          auth: "Bearer " + w.accounts.admin.token,
+        })
+      ).status,
+    ).toBe(400);
+    expect(tenantCalls(w).some((p) => p.startsWith("GET /audit"))).toBe(false);
+  });
+});

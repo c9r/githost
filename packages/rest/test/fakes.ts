@@ -1424,6 +1424,8 @@ function collabHandler(calls: CollabCall[]): Handler {
       if (method === "GET")
         return {
           ...pull,
+          // Waiting on someone it names nowhere else, so their login comes from waitingOn alone.
+          waitingOn: { kind: "merger", accounts: [HUBBER] },
           autoMerge: null,
           queue: null,
           queueEntry: null,
@@ -1447,6 +1449,24 @@ function collabHandler(calls: CollabCall[]): Handler {
           ],
         },
       };
+    // Pull 9 is refused as merge-http.ts mergeAnswer refuses one: its blockers and conflicts.
+    if (method === "PUT" && url.pathname === "/pulls/9/merge")
+      return new Response(
+        JSON.stringify({
+          type: "not-mergeable",
+          message: "protected branch",
+          blockers: [
+            {
+              rule: "required_pull_request_reviews",
+              reason: "approval required",
+              hint: "someone with write access approves its head",
+              scope: "pull",
+            },
+          ],
+          conflicts: ["src/a.ts"],
+        }),
+        { status: 405, headers: { "Content-Type": "application/json" } },
+      );
     if (method === "PUT" && /^\/pulls\/\d+\/merge$/.test(url.pathname))
       return { ok: true, oid: "f".repeat(40), method: "rebase", merged: true };
     if (method === "POST" && /^\/pulls\/\d+\/reviews$/.test(url.pathname))
@@ -1521,6 +1541,28 @@ function collabHandler(calls: CollabCall[]): Handler {
         assignees: patch["assignees"] ?? issue.assignees,
       };
     }
+    // A comment by the repository's owner mentioning two of Mona's agents: one heard it in a
+    // session, one hasn't yet (program#379).
+    if (method === "GET" && url.pathname === "/issues/comments/5")
+      return {
+        repoId: KIOSK,
+        commentId: 5,
+        issue: 1,
+        author: { accountId: HUBBER, ownerId: null },
+        authorRelation: "owner",
+        body: "@mona/helper and @mona/scout, look",
+        reactions: { total: 0, counts: {} },
+        createdAt: 1_700_000_000_000,
+        updatedAt: null,
+        version: "1",
+        mentioned: [
+          {
+            accountId: AGENT,
+            heard: { at: 1_700_000_060_000, session: "s-1" },
+          },
+          { accountId: SCOUT, heard: null },
+        ],
+      };
     if (method === "POST" && /^\/issues\/\d+\/comments$/.test(url.pathname))
       return COLLAB_FIXTURES.anAgentComments.answer;
     if (method === "POST" && url.pathname.endsWith("/reactions"))

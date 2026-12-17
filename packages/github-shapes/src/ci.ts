@@ -105,6 +105,9 @@ export interface JobFacts {
   readonly headOid: string;
   readonly headBranch: string | null;
   readonly name: string;
+  /** The job's key in its workflow (`jobs.<key>`), and the keys it waits for. */
+  readonly key: string | null;
+  readonly needs: readonly string[];
   readonly status: CiStatus;
   readonly conclusion: CiConclusion | null;
   readonly steps: readonly StepFacts[];
@@ -384,9 +387,9 @@ export function jobShape(s: Naming, j: JobFacts) {
       live_url: url + "/logs/live",
       expired_at: null,
     },
-    // Ours: the job's key in the workflow and the keys it waits for. Repo doesn't keep them.
-    key: null,
-    needs: [],
+    // Ours: the job's key in the workflow and the keys it waits for.
+    key: j.key,
+    needs: j.needs,
     // Ours: when it was archived. Repo doesn't say.
     archived_at: null,
     // Ours: the job's step summary (markdown), or null if it wrote none.

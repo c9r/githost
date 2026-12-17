@@ -1,0 +1,350 @@
+//! A code read by id on a cold cache, answered by range (platform: a cold engine answers within
+//! seconds, whatever the repository's size).
+//!
+//! A file at a commit is a handful of objects: the commit, a tree per directory on its path, and
+//! the blob. With the repository's packs not in the cache, `View::of` downloaded every one of them
+//! before reading those few; here each object is read from R2 by range through its pack's stored
+//! index, deltas through ranged reads of their bases (ranged.rs `Store`), and nothing is filled.
+//! Only the reads that name a path at a commit and walk no history come here: `blob`, `blobs`
+//! and `contents` of a file. A directory's listing sizes every entry, and everything else walks
+//! history, so those fill (code.rs `handle`).
+//!
+//! The answers are code.rs's, word for word. Whatever this can't answer the same way (an object
+//! it couldn't find or read, a path written unusually) it leaves to the fill, which answers it.
+
+use gix::ObjectId;
+use gix::bstr::ByteSlice;
+use gix::objs::tree::EntryMode;
+use serde_json::{Value, json};
+
+use crate::api::{self, Out};
+use crate::code::{INLINE, MAX_BLOB, MAX_BLOB_TEXT, MAX_BLOBS, MAX_BLOBS_TEXT, base64};
+use crate::ranged::{self, Live, Store};
+use crate::readable::{self, Judge, Readable};
+use crate::{Cfg, Res, Using, adopt_local, cached, reclaim};
+
+/// The actions read here when the cache doesn't hold every listed pack.
+pub(crate) const ACTIONS: [&str; 3] = ["blob", "blobs", "contents"];
+
+/// The most ranged gets one read makes: a path of a few trees and a blob, each down its delta
+/// chain, is tens. Past it (a pathological chain), the fill answers: one download, not minutes of
+/// gets one after another.
+const MOST_GETS: usize = 2_000;
+
+/// `action` on `keys` by range → its answer, or None when the fill should answer it.
+pub(crate) fn read(cfg: &Cfg, repo: &str, action: &str, o: &Value, keys: &[String]) -> Res<Option<Out>> {
+    let started = std::time::Instant::now();
+    // Held while it reads: no pack it lists is deleted or evicted under it.
+    let _using = Using::new(cfg, repo);
+    // Rewritten since the list was read (as View::of skips them): what it alone held is gone.
+    let keys: Vec<String> = keys.iter().filter(|k| cached(cfg, repo, k) || !reclaim::tombstone(cfg, repo, k).exists()).cloned().collect();
+    let packs = match adopt_local(cfg, repo, &keys).and_then(|()| ranged::open(cfg, repo, &keys)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("code {action} {repo}: packs not opened by range ({e}): filled instead");
+            return Ok(None);
+        }
+    };
+    if let Some(r) = Readable::of(o)?
+        && let Some(id) = Judge::of_packs(cfg, repo, &packs, &r)?.refused(&r.ids)
+    {
+        return Ok(Some(Out::Json(404, json!({"error": readable::absent(id)}))));
+    }
+    let opened = started.elapsed();
+    let gateway = ranged::Gateway(cfg);
+    let store = Store::new(packs, &gateway, &cfg.fill.1).most_gets(MOST_GETS);
+    let out = match action {
+        "blob" => blob(&store, o),
+        "blobs" => blobs(&store, o),
+        "contents" => contents(&store, o),
+        _ => Ok(None),
+    };
+    let (gets, bytes) = store.cost();
+    if let Some(f) = store.failure() {
+        eprintln!("code {action} {repo}: a ranged read failed ({f}): filled instead");
+        return Ok(None);
+    }
+    let out = out?;
+    let how = if out.is_some() { "by range" } else { "filled instead" };
+    eprintln!("code {action} {repo}: {how}, packs opened in {opened:?}, {gets} gets of {bytes} bytes, {:?} in all", started.elapsed());
+    Ok(out)
+}
+
+/// What a path at a commit names here.
+enum At {
+    /// An answer already: the commit's id is another kind of object (code.rs `at_another_kind`).
+    Answered(Out),
+    /// No entry at the path.
+    Nothing,
+    /// The entry: its id and mode.
+    Entry(ObjectId, EntryMode),
+}
+
+/// The root tree of the commit `o` names, or the answer for a `commit` that's another object
+/// here; None: not here, or not readable as one.
+fn root(store: &Store, o: &Value) -> Res<Option<Result<ObjectId, Out>>> {
+    let commit = api::oid(o, "commit")?;
+    let Some(h) = store.header_of(&commit)? else { return Ok(None) };
+    if h.kind != gix::object::Kind::Commit {
+        // In the words of an id not here, as code.rs `at_another_kind` answers.
+        return Ok(Some(Err(Out::Json(404, json!({"error": format!("no object {commit} in this repository: it was never pushed here, or it's gone")})))));
+    }
+    let mut buf = Vec::new();
+    let Some(data) = store.find(&commit, &mut buf)? else { return Ok(None) };
+    Ok(gix::objs::CommitRefIter::from_bytes(data.data, gix::hash::Kind::Sha1).tree_id().ok().map(Ok))
+}
+
+/// The entry at `path` under `tree`; None: a tree on the way isn't here, or `path` isn't one
+/// gix's lookup (`lookup_entry_by_path`) reads component by component as written.
+fn lookup(store: &Store, tree: ObjectId, path: &str) -> Res<Option<At>> {
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..") {
+        return Ok(None);
+    }
+    let mut at = tree;
+    let mut buf = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let Some(data) = store.find(&at, &mut buf)? else { return Ok(None) };
+        if data.kind != gix::object::Kind::Tree {
+            return Ok(None);
+        }
+        let mut found = None;
+        for e in gix::objs::TreeRefIter::from_bytes(data.data, gix::hash::Kind::Sha1) {
+            let Ok(e) = e else { return Ok(None) };
+            if e.filename == part.as_bytes().as_bstr() {
+                found = Some((e.oid.to_owned(), e.mode));
+                break;
+            }
+        }
+        let Some((id, mode)) = found else { return Ok(Some(At::Nothing)) };
+        if i + 1 == parts.len() {
+            return Ok(Some(At::Entry(id, mode)));
+        }
+        if !mode.is_tree() {
+            return Ok(Some(At::Nothing));
+        }
+        at = id;
+    }
+    Ok(None)
+}
+
+/// The path `o` names at its commit.
+fn at(store: &Store, o: &Value, path: &str) -> Res<Option<At>> {
+    match root(store, o)? {
+        None => Ok(None),
+        Some(Err(out)) => Ok(Some(At::Answered(out))),
+        Some(Ok(tree)) => lookup(store, tree, path),
+    }
+}
+
+/// `id`'s size and bytes; None: not here.
+fn size_of(store: &Store, id: &ObjectId) -> Res<Option<u64>> {
+    Ok(store.header_of(id)?.map(|h| h.size))
+}
+
+fn bytes_of(store: &Store, id: &ObjectId) -> Res<Option<Vec<u8>>> {
+    let mut buf = Vec::new();
+    Ok(store.find(id, &mut buf)?.map(|d| d.data.to_vec()))
+}
+
+/// api.rs `blob`.
+fn blob(store: &Store, o: &Value) -> Res<Option<Out>> {
+    let path = api::clean_path(o);
+    let (id, mode) = match at(store, o, &path)? {
+        None => return Ok(None),
+        Some(At::Answered(out)) => return Ok(Some(out)),
+        Some(At::Nothing) => return Ok(Some(api::not_found("file"))),
+        Some(At::Entry(id, mode)) => (id, mode),
+    };
+    if !(mode.is_blob() || mode.is_link()) {
+        return Ok(Some(api::not_found("file")));
+    }
+    let Some(size) = size_of(store, &id)? else { return Ok(None) };
+    if size > MAX_BLOB {
+        return Ok(Some(Out::Json(413, json!({"error": "blob too large", "size": size, "oid": id.to_string()}))));
+    }
+    // A large read counts against the builds' memory until it's answered (flight.rs), as api.rs's.
+    let permit = match crate::flight::blob_permit(size, false) {
+        Ok(p) => p,
+        Err(busy) => return Ok(Some(api::busy_answer(&busy))),
+    };
+    let Some(mut data) = bytes_of(store, &id)? else { return Ok(None) };
+    let size = data.len();
+    let n = o.get("head").and_then(Value::as_u64).map_or(size, |h| (h as usize).min(size));
+    data.truncate(n);
+    Ok(Some(Out::Blob { data, oid: id.to_string(), size, permit }))
+}
+
+/// code.rs `contents`, of a file, a symlink or a submodule; a directory's is the fill's.
+fn contents(store: &Store, o: &Value) -> Res<Option<Out>> {
+    let path = api::clean_path(o);
+    if path.is_empty() {
+        return Ok(None);
+    }
+    let (id, mode) = match at(store, o, &path)? {
+        None => return Ok(None),
+        Some(At::Answered(out)) => return Ok(Some(out)),
+        Some(At::Nothing) => return Ok(Some(api::not_found("path"))),
+        Some(At::Entry(id, mode)) => (id, mode),
+    };
+    let name = path.rsplit('/').next().unwrap_or("").to_owned();
+    if mode.is_tree() {
+        return Ok(None);
+    }
+    if mode.is_commit() {
+        return Ok(Some(Out::Json(200, json!({"type": "submodule", "name": name, "path": path, "oid": id.to_string()}))));
+    }
+    let Some(size) = size_of(store, &id)? else { return Ok(None) };
+    let mut v = json!({"type": if mode.is_link() { "symlink" } else { "file" }, "name": name, "path": path,
+        "oid": id.to_string(), "mode": api::mode_str(mode), "size": size});
+    if size <= INLINE || mode.is_link() {
+        let Some(data) = bytes_of(store, &id)? else { return Ok(None) };
+        if mode.is_link() {
+            v["target"] = json!(data.to_str_lossy());
+        }
+        v["content"] = json!(base64(&data));
+    }
+    Ok(Some(Out::Json(200, v)))
+}
+
+/// code.rs `blobs`. Its `commit` isn't checked for another kind there (a failed read): the fill's.
+fn blobs(store: &Store, o: &Value) -> Res<Option<Out>> {
+    let paths: Vec<String> = o
+        .get("paths")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(|p| p.trim_matches('/').to_owned()).collect())
+        .unwrap_or_default();
+    if paths.len() > MAX_BLOBS {
+        return Ok(Some(Out::Json(422, json!({"error": format!("at most {MAX_BLOBS} paths")}))));
+    }
+    let tree = match root(store, o)? {
+        Some(Ok(tree)) => tree,
+        _ => return Ok(None),
+    };
+    let mut total = 0usize;
+    let mut files = Vec::with_capacity(paths.len());
+    for path in paths {
+        let e = if path.is_empty() {
+            At::Nothing
+        } else {
+            match lookup(store, tree, &path)? {
+                Some(at) => at,
+                None => return Ok(None),
+            }
+        };
+        let id = match e {
+            At::Entry(id, mode) if mode.is_blob() => id,
+            _ => {
+                files.push(json!({"path": path, "oid": null}));
+                continue;
+            }
+        };
+        let Some(size) = size_of(store, &id)? else { return Ok(None) };
+        let size = size as usize;
+        if size > MAX_BLOB_TEXT || total + size > MAX_BLOBS_TEXT {
+            files.push(json!({"path": path, "oid": id.to_string(), "text": null}));
+            continue;
+        }
+        total += size;
+        let Some(data) = bytes_of(store, &id)? else { return Ok(None) };
+        files.push(json!({"path": path, "oid": id.to_string(), "text": data.to_str_lossy()}));
+    }
+    Ok(Some(Out::Json(200, json!({ "files": files }))))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use serde_json::json;
+
+    use crate::upload_bench::{Net, gateway};
+    use crate::{Cfg, View, cached, code};
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git").arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@t.invalid"]).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    /// Bytes that don't compress.
+    fn noise(n: usize, seed: u64) -> Vec<u8> {
+        let mut x = seed;
+        (0..n).map(|_| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) as u8 }).collect()
+    }
+
+    /// A file at a commit on a cold cache is read by range, nothing filled, and answered as the
+    /// filled cache answers it: files deltified against older ones, a file past INLINE, a symlink,
+    /// a submodule, paths that aren't there, a commit id that's a tree's, an id not readable.
+    #[test]
+    fn a_file_read_cold_by_range_is_answered_as_the_fill_answers_it() {
+        let root = std::env::temp_dir().join(format!("by-range-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(src.join("a/b")).unwrap();
+        git(&src, &["init", "-q"]);
+        let text: String = (0..2000).map(|i| format!("line {i}\n")).collect();
+        for i in 0..4 {
+            std::fs::write(src.join("a/b/text.txt"), format!("{text}change {i}\n")).unwrap();
+            std::fs::write(src.join("top.md"), format!("# top {i}\n")).unwrap();
+            git(&src, &["add", "."]);
+            git(&src, &["commit", "-qm", &format!("c{i}")]);
+        }
+        std::fs::write(src.join("a/big.bin"), noise((1 << 20) + 5000, 7)).unwrap();
+        std::os::unix::fs::symlink("b/text.txt", src.join("a/link")).unwrap();
+        git(&src, &["add", "."]);
+        git(&src, &["update-index", "--add", "--cacheinfo", &format!("160000,{},sub", "1".repeat(40))]);
+        git(&src, &["commit", "-qm", "last"]);
+        git(&src, &["repack", "-adfq"]);
+        let tip = git(&src, &["rev-parse", "HEAD"]);
+        let first = git(&src, &["rev-list", "--max-parents=0", "HEAD"]);
+        let tree = git(&src, &["rev-parse", "HEAD^{tree}"]);
+        let pack = std::fs::read_dir(src.join(".git/objects/pack")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "pack")).unwrap();
+        let remote = root.join("remote");
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::copy(&pack, remote.join("r_p0.pack")).unwrap();
+        std::fs::copy(pack.with_extension("idx"), remote.join("r_p0.idx")).unwrap();
+        let gets = Arc::new(AtomicUsize::new(0));
+        let url = gateway(remote, Net { rtt: std::time::Duration::ZERO, mbps: None }, gets.clone());
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let keys = vec!["r/p0.pack".to_owned()];
+        let at = |commit: &str, more: serde_json::Value| {
+            let mut o = json!({"repo": "r", "packs": keys, "commit": commit});
+            o.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            o
+        };
+        let calls = [
+            ("blob", at(&tip, json!({"path": "a/b/text.txt"}))),
+            ("blob", at(&first, json!({"path": "/a/b/text.txt/"}))),
+            ("blob", at(&tip, json!({"path": "a/b/text.txt", "head": 100}))),
+            ("blob", at(&tip, json!({"path": "a/big.bin"}))),
+            ("blob", at(&tip, json!({"path": "a/link"}))),
+            ("blob", at(&tip, json!({"path": "a/b"}))),
+            ("blob", at(&tip, json!({"path": "a/nothing"}))),
+            ("blob", at(&tip, json!({"path": "top.md/x"}))),
+            ("blob", at(&tree, json!({"path": "top.md"}))),
+            ("contents", at(&tip, json!({"path": "a/b/text.txt"}))),
+            ("contents", at(&tip, json!({"path": "a/big.bin"}))),
+            ("contents", at(&tip, json!({"path": "a/link"}))),
+            ("contents", at(&tip, json!({"path": "sub"}))),
+            ("contents", at(&tip, json!({"path": "a/none"}))),
+            ("contents", at(&tree, json!({"path": "top.md"}))),
+            ("blobs", at(&tip, json!({"paths": ["top.md", "a/b/text.txt", "a/big.bin", "a/link", "sub", "", "a", "gone"]}))),
+            ("blob", at(&tip, json!({"path": "top.md", "readable": {"fresh": [], "ids": [tip]}}))),
+        ];
+        let answer = |action: &str, o: &serde_json::Value| format!("{:?}", code::handle(&cfg, action, &serde_json::to_vec(o).unwrap(), None));
+        let cold: Vec<String> = calls.iter().map(|(a, o)| answer(a, o)).collect();
+        assert!(!cached(&cfg, "r", "r/p0.pack"), "nothing filled");
+        let got = gets.load(Ordering::Relaxed);
+        assert!(got > 1, "read by range: {got} gets");
+        drop(View::of(&cfg, "r", &keys).unwrap());
+        assert!(cached(&cfg, "r", "r/p0.pack"));
+        for ((action, o), cold) in calls.iter().zip(&cold) {
+            assert_eq!(cold, &answer(action, o), "{action} {o}");
+        }
+        assert!(cold[0].contains("Blob") && cold[9].contains("\"content\"") && cold[16].contains("Json(404"), "{cold:?}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+}

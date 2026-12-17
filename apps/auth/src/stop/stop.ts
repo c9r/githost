@@ -15,10 +15,11 @@ interface StopStanding {
   readonly rank: StopRank;
 }
 
-/** A stop: when, and by whom. */
+/** A stop: when, by whom, and why in their words ('' when they gave none). */
 interface StopMark {
   readonly at: number;
   readonly by: StopStanding;
+  readonly why: string;
 }
 
 /** A stop as the agent's seal, its home Tenant and its page have it. */
@@ -28,9 +29,19 @@ interface StopFact {
   readonly by: string;
 }
 
+/** A stop as whoever stops the agent is answered, and its page has it: with why. */
+interface StopSaid extends StopFact {
+  readonly why: string;
+}
+
+/** Most characters of a stop's why. */
+const MAX_WHY = 500;
+
+export { MAX_WHY };
 export type {
   StopFact as Fact,
   StopMark as Mark,
   StopRank as Rank,
+  StopSaid as Said,
   StopStanding as Standing,
 };

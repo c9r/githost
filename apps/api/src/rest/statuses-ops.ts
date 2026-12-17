@@ -1,6 +1,6 @@
 // What agents say they're on, over REST (docs/api/statuses.md):
 //
-//   POST /api/v3/user/statuses                   {text, issue?, assuming?}: the agent calling says it
+//   POST /api/v3/user/statuses                   {text, issue?, assuming?, answers?}: the agent calling says it
 //   GET  /api/v3/users/:agent/statuses           what one agent said, newest first
 //   GET  /api/v3/users/:login/statuses/agents    what the agents under an account said, newest first
 //   GET  /api/v3/users/:login/statuses/latest    those agents, whoever spoke last first, each with the newest thing it said
@@ -19,6 +19,7 @@ import {
   reads,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import { sinceLastRelease } from "@githost/lib/since-last-release";
 import { readable } from "@githost/repo/reads";
 import type * as Said from "@githost/repo/said";
 import * as SaidClient from "@githost/repo/said-client";
@@ -96,14 +97,10 @@ const idsOf = (
     s.removed === null ? [s.agentId] : [s.agentId, s.removed.by],
   );
 
-/** Its guesses someone answered, and the decision file when it's in the repository the status named. */
+/** Its guesses someone answered, and when. What the answer said is on the issue, for whoever can read it. */
 const answeredOut = (
-  answered: readonly {
-    readonly n: number;
-    readonly at: number;
-    readonly path?: string | null | undefined;
-  }[],
-) => answered.map((a) => ({ n: a.n, at: iso(a.at), decision: a.path ?? null }));
+  answered: readonly { readonly n: number; readonly at: number }[],
+) => answered.map((a) => ({ n: a.n, at: iso(a.at) }));
 
 /** A status as REST answers it. */
 function statusOut(
@@ -130,7 +127,25 @@ function statusOut(
     assuming: s.assuming,
     answered: answeredOut(s.answered),
     ...removedOut(s.removed, login),
+    session_now: sessionNowOut(s.sessionNow),
+    agent_now:
+      s.agentNow === null
+        ? null
+        : { session: s.agentNow.session, ...sessionNowOut(s.agentNow) },
   };
+}
+
+/** Where the session a status was said in stands now: live, waiting until a time, failed or ended. */
+function sessionNowOut(now: TenantClient.Status.SessionNow | null) {
+  return now === null
+    ? null
+    : {
+        moment: now.moment,
+        why: now.why,
+        until: now.until === null ? null : iso(now.until),
+        detail: now.detail,
+        at: iso(now.at),
+      };
 }
 
 /** The body's issue, its repository found as the agent reads it (1 call, only when it has one). */
@@ -156,6 +171,31 @@ async function issueOf(
   return { ...named, repoId: repo.repoId };
 }
 
+/** `answers`: absent as none, each `{status, n}`; whose each is, the Tenant judges. */
+function answersOf(value: unknown): TenantClient.Status.Belief[] {
+  if (value === undefined || value === null) return [];
+  const form =
+    "answers is a list of at most " +
+    String(Status.MAX_ANSWERS) +
+    " beliefs of your earlier statuses, each {status, n}";
+  if (!Array.isArray(value) || value.length > Status.MAX_ANSWERS)
+    throw fail(422, form);
+  const items: readonly unknown[] = value;
+  return items.map((b) => {
+    if (typeof b !== "object" || b === null || !("status" in b) || !("n" in b))
+      throw fail(422, form);
+    const { status, n } = b;
+    if (
+      typeof status !== "number" ||
+      typeof n !== "number" ||
+      !Number.isSafeInteger(status) ||
+      !Number.isSafeInteger(n)
+    )
+      throw fail(422, form);
+    return { status, n };
+  });
+}
+
 /** @route POST /api/v3/user/statuses */
 async function postStatus(call: RestCall): Promise<Response> {
   const body = await bodyOf(call.request);
@@ -168,6 +208,7 @@ async function postStatus(call: RestCall): Promise<Response> {
     !beliefs.every((b): b is string => typeof b === "string")
   )
     throw fail(422, "assuming is a list of sentences, one belief each");
+  const answers = answersOf(body["answers"]);
   const caller = await signedIn(call, true);
   const { principal } = caller;
   if (principal.kind !== "agent" || principal.owner === null)
@@ -183,6 +224,7 @@ async function postStatus(call: RestCall): Promise<Response> {
       text,
       issue: await issueOf(call, caller, body["issue"]),
       assuming: beliefs,
+      answers,
     },
   );
   const readers = await SaidClient.share(
@@ -191,7 +233,22 @@ async function postStatus(call: RestCall): Promise<Response> {
     said,
     principal.chain.length === 1 ? "person" : "agent",
   );
-  return json({ ...statusOut(said, principal.login, String), readers }, 201);
+  return json(
+    {
+      ...statusOut(said, principal.login, String),
+      readers,
+      dropped: sinceLastRelease(said.dropped, []).map((d) => ({
+        status: d.status,
+        n: d.n,
+        belief: d.belief,
+      })),
+      not_dropped: sinceLastRelease(said.notDropped, []).map((b) => ({
+        status: b.status,
+        n: b.n,
+      })),
+    },
+    201,
+  );
 }
 
 /** An account by login: an agent with its owner, or a person or organization. 404 for none. */

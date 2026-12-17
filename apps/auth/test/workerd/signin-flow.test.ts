@@ -34,6 +34,8 @@ class Jar {
   readonly cookies = new Map<string, string>();
   /** Each cookie's Path, as last set: where the browser would send it. */
   readonly paths = new Map<string, string>();
+  /** Each cookie's Max-Age, in seconds, as last set. */
+  readonly maxAges = new Map<string, number>();
   take(response: Response): void {
     for (const line of response.headers.getSetCookie()) {
       const [pair = ""] = line.split(";");
@@ -41,6 +43,7 @@ class Jar {
       const name = pair.slice(0, at);
       const value = pair.slice(at + 1);
       this.paths.set(name, /; Path=([^;]*)/.exec(line)?.[1] ?? "");
+      this.maxAges.set(name, Number(/; Max-Age=(\d+)/.exec(line)?.[1] ?? "0"));
       if (/Max-Age=0/.test(line) || value === "") this.cookies.delete(name);
       else this.cookies.set(name, value);
     }
@@ -160,6 +163,10 @@ describe("signing in with GitHub", () => {
     expect(done).toEqual({ status: 303, location: "/dashboard" });
     expect(jar.cookies.has("githost_signin")).toBe(false);
     expect(await sessionWorks(jar)).toBe(true);
+    // The session slides with use, so the browser keeps its cookie as long as it will.
+    expect(jar.maxAges.get("githost_session")).toBe(
+      Credential.SESSION_COOKIE_S,
+    );
   });
 
   it("refuses a callback whose state isn't the flow's, and a start from another site", async () => {

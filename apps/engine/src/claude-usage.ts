@@ -8,6 +8,10 @@
 //   `message_delta` the counts so far, output's included. The last one seen holds;
 // - whole (application/json): the message's `model` and `usage`.
 // The answer passes on unchanged and as it comes. Only the few lines that carry usage are parsed.
+//
+// A stream says what its output came to only at its end (message_delta). One cut off before then (the
+// client gone, the connection broken) has its output reckoned from the text it streamed, at a token
+// for every three characters, which errs high: Anthropic bills what it wrote either way.
 
 /** Token counts in githost's terms (auth's Session.ModelTokens), for one call. */
 interface ClaudeUsed {
@@ -78,13 +82,48 @@ function ofEvent(seen: Seen, data: string): Seen {
   return seen;
 }
 
-/** The counts, once there's a model to price them by; undefined when the answer said nothing. */
-function done(seen: Seen): ClaudeUsed | undefined {
+/** Characters a stream's text is reckoned at per output token when it's cut off: few, so it errs high. */
+const CHARS_PER_TOKEN = 3;
+
+/** The characters a content event streamed: text, thinking or a tool's input. */
+function writtenBy(data: string): number {
+  if (!data.includes('"content_block_delta"')) return 0;
+  let event: unknown;
+  try {
+    event = JSON.parse(data);
+  } catch {
+    return 0;
+  }
+  if (field(event, "type") !== "content_block_delta") return 0;
+  const delta = field(event, "delta");
+  let chars = 0;
+  for (const name of ["text", "thinking", "partial_json"]) {
+    const part = field(delta, name);
+    if (typeof part === "string") chars += part.length;
+  }
+  return chars;
+}
+
+/** Whether a stream event is its end, after which its usage is whole. */
+function isStop(data: string): boolean {
+  if (!data.includes('"message_stop"')) return false;
+  try {
+    return field(JSON.parse(data), "type") === "message_stop";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The counts, once there's a model to price them by; undefined when the answer said nothing. Output is
+ * at least what `written` characters of streamed text come to (0 for an answer that ended).
+ */
+function done(seen: Seen, written: number): ClaudeUsed | undefined {
   if (seen.model === undefined) return undefined;
   return {
     model: seen.model,
     input: seen.input ?? 0,
-    output: seen.output ?? 0,
+    output: Math.max(seen.output ?? 0, Math.ceil(written / CHARS_PER_TOKEN)),
     cacheCreation: seen.cacheCreation ?? 0,
     cacheRead: seen.cacheRead ?? 0,
     cacheCreation1h: Math.min(
@@ -96,7 +135,9 @@ function done(seen: Seen): ClaudeUsed | undefined {
 
 /**
  * `body` passed on as it comes, and what it says the call used: settled once it ends, or is cut off
- * (what was used up to then is still owed), with undefined when it said nothing.
+ * (what was used up to then is still owed, its output reckoned from what it streamed), with undefined
+ * when it said nothing. `ended` settles with it: whether the answer was read to its end (a stream's
+ * message_stop, a whole message parsed), so its counts are Claude's own and not a reckoning.
  */
 function reading(
   body: ReadableStream<Uint8Array>,
@@ -104,6 +145,7 @@ function reading(
 ): {
   readonly body: ReadableStream<Uint8Array>;
   readonly used: Promise<ClaudeUsed | undefined>;
+  readonly ended: Promise<boolean>;
 } {
   const streamed = type.includes("text/event-stream");
   const decoder = new TextDecoder();
@@ -111,10 +153,21 @@ function reading(
   let line = "";
   let whole = "";
   let over = false;
+  let stopped = false;
+  let written = 0;
   let settle: (used: ClaudeUsed | undefined) => void = () => undefined;
+  let settleEnded: (ended: boolean) => void = () => undefined;
   const used = new Promise<ClaudeUsed | undefined>((ok) => {
     settle = ok;
   });
+  const ended = new Promise<boolean>((ok) => {
+    settleEnded = ok;
+  });
+  const event = (data: string): void => {
+    seen = ofEvent(seen, data);
+    if (!stopped) written += writtenBy(data);
+    stopped ||= isStop(data);
+  };
   const read = (text: string): void => {
     if (!streamed) {
       if (!over && whole.length + text.length <= MAX_WHOLE) whole += text;
@@ -123,20 +176,21 @@ function reading(
     }
     const lines = (line + text).split("\n");
     line = lines.pop() ?? "";
-    for (const l of lines)
-      if (l.startsWith("data:")) seen = ofEvent(seen, l.slice(5).trim());
+    for (const l of lines) if (l.startsWith("data:")) event(l.slice(5).trim());
   };
   const finish = (): void => {
     read(decoder.decode());
-    if (streamed && line.startsWith("data:"))
-      seen = ofEvent(seen, line.slice(5).trim());
+    if (streamed && line.startsWith("data:")) event(line.slice(5).trim());
+    line = "";
     if (!streamed && !over)
       try {
         seen = ofMessage(seen, JSON.parse(whole));
+        stopped = seen.model !== undefined;
       } catch {
         // Not a message: nothing to count.
       }
-    settle(done(seen));
+    settle(done(seen, stopped ? 0 : written));
+    settleEnded(stopped);
   };
   const through = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, out) {
@@ -147,7 +201,7 @@ function reading(
     cancel: finish,
   });
   void body.pipeTo(through.writable).catch(finish);
-  return { body: through.readable, used };
+  return { body: through.readable, used, ended };
 }
 
 export type { ClaudeUsed as Used };

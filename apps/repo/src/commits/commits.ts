@@ -49,6 +49,11 @@ interface Committed {
   readonly tree: Repo.Oid;
   readonly old: Repo.Oid | null;
   readonly blobs: Readonly<Record<string, Repo.Oid>>;
+  /**
+   * The branch already held exactly what was asked (a retry of a commit that was made): `commit` is
+   * its tip, `old` the same, and nothing was written.
+   */
+  readonly already?: true | undefined;
 }
 
 /** A file that changed since the caller read it: its blob now (null: no file there now). */

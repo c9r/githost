@@ -46,6 +46,8 @@ interface RunnerQueuePorts {
   forget(runner: RunnerQueueBoot): Promise<boolean>;
   /** One sendBatch to githost-session-moved (at most 100 messages). */
   sendMoves(messages: readonly Inbound.SessionMovedMessage[]): Promise<void>;
+  /** One send of a disk message to githost-session-moved. */
+  sendDisk(message: Inbound.RunnerDiskMessage): Promise<void>;
   /** Which of `ids` are owners of the organization `orgId` (its Tenant's members/which). */
   orgOwners(orgId: number, ids: readonly number[]): Promise<readonly number[]>;
   /**

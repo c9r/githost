@@ -18,7 +18,10 @@
 // While a job runs the live list is unchanged and the output isn't listed, so reads and pushes see
 // the old packs; a push checked against them stays valid after the swap, since a repack drops only
 // duplicates.
-import type { PackJobReport, RepackResult } from "@githost/engine/contract";
+import type {
+  PackJobReport,
+  RepackResult,
+} from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -92,9 +95,11 @@ function held(sql: SqlStorage, packs: readonly PacksSql.Val[]): Set<string> {
     for (const k of collect.older ?? []) out.add(k);
     for (const p of packs.slice(0, at + 1)) out.add(p.key);
   }
+  // A ready base needs none of its packs: what it holds is its own, and its ref keeps it.
   for (const cover of [
-    CoverSql.selectCoverReady(sql),
-    CoverSql.selectCoverBuilding(sql),
+    CoverSql.selectCoverReady(sql, "rest"),
+    CoverSql.selectCoverBuilding(sql, "rest"),
+    CoverSql.selectCoverBuilding(sql, "base"),
   ])
     for (const k of cover?.packs ?? []) out.add(k);
   return out;
@@ -334,6 +339,33 @@ function swap(context: Repo.Context, message: SwapMessage): void {
   });
 }
 
+/**
+ * One line for each job's swap, whatever ended it: its outcome, how long since it started, and the
+ * list it leaves, so an operator can follow a repository's storage from the log alone. A rewrite
+ * collected again, a repack refused and a merge that lands all read alike here, and nothing else
+ * said them (githost/githost, 2026-12-17: the pack count crept, and no line said which jobs swapped).
+ */
+function logSwap(
+  context: Repo.Context,
+  job: PacksSql.JobVal,
+  now: number,
+): void {
+  const { sql } = context;
+  const ended = PacksSql.selectJob(sql, job.jobId);
+  if (ended === undefined) return;
+  const packs = PacksSql.select(sql);
+  const hidden = packs.filter((p) => p.hidden).length;
+  const marked = packs.filter((p) => !p.hidden && isStray(p)).length;
+  const kept = held(sql, packs).size;
+  const outcome =
+    ended.state === "refused"
+      ? `refused: ${ended.lastError ?? "no reason recorded"}`
+      : ended.state;
+  console.info(
+    `packs: r${String(context.entity.repoId)} swap ${job.kind} ${job.jobId} ${outcome}, ${String(Math.round((now - job.startedAt) / 1000))} s after its start; ${String(packs.length)} listed (${String(hidden)} hidden, ${String(marked)} marked, ${String(kept)} held by a rewrite)`,
+  );
+}
+
 /** A repack's swap: every merged pack still listed, and the output the key it was given. */
 function swapRepack(
   context: Repo.Context,
@@ -481,8 +513,14 @@ function parseResult(v: unknown): JobResult {
                     isRecord(x) &&
                     typeof x.key === "string" &&
                     count(x.objects) &&
-                    count(x.bytes)
-                      ? { key: x.key, objects: x.objects, bytes: x.bytes }
+                    count(x.bytes) &&
+                    (x.hidden === undefined || typeof x.hidden === "boolean")
+                      ? {
+                          key: x.key,
+                          objects: x.objects,
+                          bytes: x.bytes,
+                          ...(x.hidden === true ? { hidden: true } : {}),
+                        }
                       : bad(
                           "a rewrite's extras name their key, objects and bytes",
                         ),
@@ -569,6 +607,16 @@ function parseResult(v: unknown): JobResult {
       };
     case "check": {
       const missing = value.missing;
+      // An object a check names: its id, and the root it hangs from (`is_root`: the root itself).
+      const namedObject = (
+        m: unknown,
+      ): { id: string; root: string; is_root: boolean } =>
+        isRecord(m) &&
+        typeof m.id === "string" &&
+        typeof m.root === "string" &&
+        typeof m.is_root === "boolean"
+          ? { id: m.id, root: m.root, is_root: m.is_root }
+          : bad("a checked object names its id, root and is_root");
       if (
         !count(value.objects) ||
         !count(value.roots) ||
@@ -587,14 +635,14 @@ function parseResult(v: unknown): JobResult {
           roots: value.roots,
           missing_total: value.missing_total,
           complete: value.complete,
-          missing: missing.map((m: unknown) =>
-            isRecord(m) &&
-            typeof m.id === "string" &&
-            typeof m.root === "string" &&
-            typeof m.is_root === "boolean"
-              ? { id: m.id, root: m.root, is_root: m.is_root }
-              : bad("a missing object names its id, root and is_root"),
-          ),
+          missing: missing.map(namedObject),
+          // An engine from before the split's check says nothing of these.
+          set_apart_total: count(value.set_apart_total)
+            ? value.set_apart_total
+            : 0,
+          set_apart: Array.isArray(value.set_apart)
+            ? value.set_apart.map(namedObject)
+            : [],
         },
       };
     }

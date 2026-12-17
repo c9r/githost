@@ -1,4 +1,4 @@
-// The record summary (docs/api/record.md "Record"; apps/gateway/src/repo/record.ts, crates/engine/src/
+// The record summary (docs/api/record.md "Record"; apps/repo/src/record/, crates/engine/src/
 // record.rs), end to end through real git pushes on a real serve. One agent (the sync identity,
 // as on a mirror) pushes commits other people wrote to several branches, and the summary,
 // computed after the pushes and read in one Repo DO call, says who wrote what: the status
@@ -9,15 +9,13 @@
 // overriding; `?project=` (and …/projects?path=) reads one project's page.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { must, type Helpers, type Principal } from "./types.ts";
+import { must, type Helpers } from "./types.ts";
+import { mcpTool } from "./mcp-tool.ts";
 
 /** A commit as the record names it, and who wrote it (an agent mapped to the person it works for). */
 interface Author {
   login: string | null;
   name: string;
-  email: string;
-  kind: string;
-  owner?: string;
 }
 interface Last {
   sha: string;
@@ -46,35 +44,36 @@ interface Project {
   authors: Author[];
   branch: ProjectBranch | null;
 }
-/** GET /api/repos/:repo/record/board (docs/API.md "The board"). */
+/**
+ * A board's card as MCP's `board` tool brings it (docs/api/issues.md "The board": the API serves no
+ * board, MCP's tool and the web page do): number, title, rank, assignees, labels, due, and a
+ * branch where it isn't the default's. `project`, `column` and `state` are what the column and the
+ * path say. The rest is what docs/api/issues.md says a card carries and the brief card leaves out,
+ * so a check that wants it fails where the system doesn't say it.
+ */
 interface Card {
   path: string;
+  number: number | null;
   project: string;
   title: string;
-  schema: {
-    project: string;
-    column: string;
-    order: string;
-    due: string;
-    states: string[];
-  } | null;
   due: string | null;
-  past_due: boolean;
-  children: { total: number; closed: number; late: number } | null;
   column: string | null;
   state: string | null;
   rank: string | null;
   assignees: string[];
   labels: string[];
   branch: string | null;
-  diverged: boolean;
-  assignees_active: Record<string, string | null>;
-  comments: number;
-  last_comment: Asker | null;
-  updated: string | null;
-  activity: string | null;
+  parent?: string | undefined;
+  past_due?: boolean | undefined;
+  children?: { total: number; closed: number; late: number } | null | undefined;
+  diverged?: boolean | undefined;
 }
-/** GET …/record/counts (docs/api/record.md "Value counts"). */
+/** The record page's card (GET …/record: `issues.assigned`). */
+interface PageCard {
+  path: string;
+  column: string | null;
+}
+/** GET …/issues/counts (docs/api/issues.md "Value counts"). */
 interface Counts {
   project: string;
   issues: number;
@@ -87,45 +86,11 @@ interface Counts {
   }[];
   keys_complete: boolean;
 }
-/** GET …/record/conversation (docs/api/record.md "Conversations"). */
-interface Entry {
-  path: string;
-  author: Asker | null;
-  markdown: string;
-  truncated: boolean;
-}
-interface Conversation {
-  path: string;
-  title: string;
-  front: Record<string, unknown>;
-  opening: Entry;
-  count: number;
-  comments: Entry[];
-  next: string | null;
-  history: {
-    entries: {
-      sha: string;
-      author: { login: string | null; name: string };
-      pushed_by: string | null;
-      changed: Record<string, { old: unknown; new: unknown }>;
-      body: boolean;
-      comments: string[];
-    }[];
-    earlier: "dropped" | "not_indexed" | null;
-    path: string;
-  };
-}
-interface Description {
-  path: string;
-  markdown: string;
-  truncated: boolean;
-  branch: string | null;
-}
+/** MCP's `board` read whole: every column's cards, paged out. */
 interface Board {
   column: string;
   order: string;
   pending: boolean;
-  built_from: string | null;
   columns: {
     value: string | null;
     count: number;
@@ -135,10 +100,60 @@ interface Board {
   schema: { source: string; warnings: string[] };
   closed: string | null;
   states: string[];
-  due: string | null;
   outside: { value: string; count: number }[];
-  outside_more: boolean;
-  description: Description | null;
+}
+/** What MCP's `board` tool answers without a column (apps/mcp/src/tools/board-tools.ts). */
+interface McpCard {
+  path?: string;
+  number: number | null;
+  title: string;
+  rank: string | null;
+  assignees: string[];
+  labels: string[];
+  due: string | null;
+  parent?: string;
+  branch?: string;
+  past_due?: boolean;
+  children?: { total: number; closed: number; late: number };
+  diverged?: boolean;
+}
+interface McpBoard {
+  schema: {
+    source: string;
+    warnings: string[];
+    column: string;
+    order: string;
+    states: string[];
+    closed: string | null;
+  } | null;
+  columns: {
+    value: string | null;
+    count: number;
+    unlisted: boolean;
+    top: McpCard[];
+  }[];
+  outside: { value: string; count: number }[];
+  updating: boolean;
+}
+interface McpColumn {
+  cards: McpCard[];
+  next: number | null;
+}
+/** One comment of an issue file's conversation, as MCP's `issue` tool lists it. */
+interface Said {
+  kind: string;
+  file?: string;
+  author: string | null;
+  body: string;
+}
+interface Conversation {
+  title: string;
+  /** The issue file's own text. */
+  opening: string;
+  count: number;
+  comments: Said[];
+  /** Where the next page of the timeline starts, null at the end. */
+  next: number | null;
 }
 /** Decisions (docs/API.md "Decisions"): on the record's pages, and one by path. */
 interface Decision {
@@ -170,24 +185,11 @@ interface Decisions {
   for_you: Decision[];
   decided: Decision[];
 }
-interface DecisionPage extends Decision {
-  oid: string;
-  body: string;
-  viewer: { can_decide: boolean; reason: string | null };
-}
-interface ForYou {
-  path: string;
-  branch: string;
-  project: string | null;
-  line: number;
-  text: string;
-  last: Last;
-}
 /** GET /api/repos/:repo/record (docs/api/record.md "Record"). */
 interface Record_ {
   pending: boolean;
-  issues: { for_you: Card[] } | null;
-  built_from: string;
+  issues: { assigned: PageCard[] } | null;
+  built_from: string | null;
   branches_total: number;
   ref: string;
   config: {
@@ -205,7 +207,7 @@ interface Record_ {
   projects_total: number;
   projects_truncated: boolean;
   plan: string | null;
-  computed_at: number;
+  computed_at: string | null;
   status: { path: string; branch: string; markdown: string; last: Last };
   projects: Project[];
   notes: {
@@ -223,12 +225,11 @@ interface Record_ {
     author: Author;
     date: string;
   }[];
-  for_you: ForYou[];
   decisions: Decisions | null;
 }
 
 export async function run(t: Helpers) {
-  const { check, eq, ok, call, git, tmp, mk, bearer, remote, R: base } = t;
+  const { check, eq, git, tmp, mk, mkRepo, bearer, remote, R: base } = t;
   const expect: Helpers["expect"] = t.expect;
   const R = `rec-${base}`;
   const poll = async <T>(
@@ -249,24 +250,172 @@ export async function run(t: Helpers) {
     }
   };
   // The pusher (a mirror's sync identity), a person and the agent working for it (the commits'
-  // authors), a second agent named in a line, and an outsider.
+  // authors), a second agent named in a line, and an outsider. The repository's administrator is
+  // who the old suite's default token was: it reads the "for you" lines and sets columns.
   const sync = await mk("rec-sync");
-  const ana = await ok<Principal & { login?: string }>("POST", "/api/users", {
-    body: { login: `rec-ana-${base}` },
-  });
-  const { login: botLogin } = await ok<{ login: string }>(
+  const adm = await mk("rec-adm");
+  const ana = await mk("rec-ana", "user");
+  const { login: botLogin } = await t.ok<{ login: string }>(
     "POST",
     "/api/v3/user/agents",
-    { auth: bearer(ana), body: { login: `rec-bot-${base}` } },
+    { auth: bearer(ana), body: { name: `rec-bot-${base}` } },
   );
   const kim = await mk("rec-kim");
   const out = await mk("rec-out");
-  await ok("POST", "/api/repos", {
-    body: { name: R, writers: [sync.name], readers: [kim.name, ana.name] },
+  const full = await mkRepo(R, {
+    admins: [adm],
+    writers: [sync],
+    readers: [kim, ana.name],
   });
-  const path = `/api/repos/${R}/record`;
+  // Without an `auth`, a call here is the repository's administrator's.
+  const call: Helpers["call"] = (m, p, o = {}) =>
+    t.call(m, p, o.auth === undefined ? { ...o, auth: bearer(adm) } : o);
+  const ok: Helpers["ok"] = async (m, p, o) => {
+    const r = await call(m, p, o);
+    if (r.status >= 300) throw new Error(`${m} ${p} → ${r.status} ${r.text}`);
+    return r.json as never;
+  };
+  const API = `/api/repos/${full}`;
+  const path = `${API}/record`;
   const rec = (auth?: string) =>
     ok<Record_>("GET", path, auth !== undefined ? { auth } : undefined);
+
+  // The reads the API leaves to MCP (docs/api/issues.md "The board"): a board, an issue file's
+  // conversation, and one decision file. Each answers as `call` does: a status and a body.
+  const tokenOf = (auth?: string) => ({
+    token: (auth ?? bearer(adm)).replace(/^Bearer /, ""),
+  });
+  /** A project's inherited-from issue folder is the one `issues/` directory the path sits in. */
+  const projectOfPath = (p: string) =>
+    /^(?:(.*)\/)?issues\/[^/]*$/.exec(p)?.[1] ?? "";
+  const readBoard = async (
+    repo: string,
+    project?: string,
+    auth?: string,
+  ): Promise<{ status: number; json: Board }> => {
+    const who = tokenOf(auth);
+    const args = { repo, ...(project === undefined ? {} : { path: project }) };
+    const top = await mcpTool<McpBoard>(t, who, "board", args);
+    if (top.isError || (top.structured as McpBoard | undefined) === undefined)
+      return { status: 404, json: null as never };
+    const card = (c: McpCard, value: string | null): Card => ({
+      path: c.path ?? `#${c.number}`,
+      number: c.number,
+      project: projectOfPath(c.path ?? ""),
+      title: c.title,
+      due: c.due,
+      column: value,
+      state: value,
+      rank: c.rank,
+      assignees: c.assignees,
+      labels: c.labels,
+      branch: c.branch ?? null,
+      parent: c.parent,
+      // MCP's brief card leaves these out where they don't apply (docs/api/issues.md "Due dates").
+      past_due: c.past_due ?? false,
+      children: c.children ?? null,
+      diverged: c.diverged ?? false,
+    });
+    const columns: Board["columns"] = [];
+    for (const c of top.structured.columns) {
+      let cards = c.top;
+      if (c.count > cards.length) {
+        cards = [];
+        for (let offset: number | null = 0; offset !== null;) {
+          const page: { structured: McpColumn } = await mcpTool<McpColumn>(
+            t,
+            who,
+            "board",
+            { ...args, column: c.value ?? "", offset },
+          );
+          cards.push(...page.structured.cards);
+          offset = page.structured.next;
+        }
+      }
+      columns.push({
+        value: c.value,
+        count: c.count,
+        unlisted: c.unlisted,
+        cards: cards.map((k) => card(k, c.value)),
+      });
+    }
+    const sc = top.structured.schema;
+    return {
+      status: 200,
+      json: {
+        column: sc?.column ?? "",
+        order: sc?.order ?? "",
+        pending: top.structured.updating,
+        columns,
+        schema: { source: sc?.source ?? "", warnings: sc?.warnings ?? [] },
+        closed: sc?.closed ?? null,
+        states: sc?.states ?? [],
+        outside: top.structured.outside,
+      },
+    };
+  };
+  /** An issue file's conversation, by its path: the board names its number, `issue` reads it. */
+  const conversation = async (
+    p: string,
+    from?: number,
+    auth?: string,
+  ): Promise<{ status: number; json: Conversation }> => {
+    const found = (
+      (await readBoard(full, undefined, auth)).json as Board | null
+    )?.columns
+      .flatMap((c) => c.cards)
+      .find((k) => k.path === p);
+    if (found?.number == null) return { status: 404, json: null as never };
+    const r = await mcpTool<{
+      issue: { title: string; body: string; comments: number };
+      timeline: {
+        items: {
+          kind: string;
+          file?: string;
+          author: string | null;
+          body: string;
+        }[];
+      };
+    }>(t, tokenOf(auth), "issue", {
+      repo: full,
+      number: found.number,
+      from: from ?? 0,
+    });
+    if (r.isError) return { status: 404, json: null as never };
+    const items = r.structured.timeline.items.filter(
+      (i) => i.kind === "comment",
+    );
+    return {
+      status: 200,
+      json: {
+        title: r.structured.issue.title,
+        opening: r.structured.issue.body,
+        count: r.structured.issue.comments,
+        comments: items,
+        next:
+          (from ?? 0) + r.structured.timeline.items.length <
+          r.structured.issue.comments
+            ? (from ?? 0) + r.structured.timeline.items.length
+            : null,
+      },
+    };
+  };
+  /** Wait until the record has read the default branch at `sha` (a board is built from the same pass). */
+  const indexed = (sha: string, what: string) =>
+    poll(
+      rec,
+      (v) => !v.pending && v.built_from === sha,
+      `${what}: the push indexed`,
+    );
+
+  /** A column write while the record is behind main answers 409; wait for it to catch up. */
+  const settled = <T extends { status: number }>(f: () => Promise<T>) =>
+    poll(f, (r) => r.status !== 409, "the record caught up with main");
+
+  const boardAt = async (sha: string, what: string, project?: string) => {
+    await indexed(sha, what);
+    return readBoard(full, project);
+  };
 
   const work = join(tmp, "record");
   await git(tmp, "init", "-q", "-b", "main", work);
@@ -303,7 +452,7 @@ export async function run(t: Helpers) {
       );
       const root = await call<{ project: unknown; status: unknown }>(
         "GET",
-        `/api/repos/${R}/projects?path=`,
+        `${API}/projects?path=`,
       );
       eq(
         [root.status, root.json.project, root.json.status],
@@ -312,11 +461,11 @@ export async function run(t: Helpers) {
       );
       const list = await ok<{ projects: unknown[]; next: string | null }>(
         "GET",
-        `/api/repos/${R}/projects`,
+        `${API}/projects`,
       );
       eq([list.projects, list.next], [[], null], "no projects");
       eq(
-        (await call("GET", `/api/repos/${R}/projects/nope`)).status,
+        (await call("GET", `${API}/projects/nope`)).status,
         404,
         "no such project",
       );
@@ -407,13 +556,10 @@ export async function run(t: Helpers) {
         [2, false],
         "two top projects (the nested one is beta's)",
       );
-      eq(
-        (await ok<{ record: boolean }>("GET", `/api/repos/${R}`)).record,
-        true,
-        "GET repo: record",
-      );
+      // `GET /api/repos/:repo`'s `record: true` flag is retired: the system has no such route (the
+      // record is read at …/record, above).
       expect(
-        typeof r.computed_at === "number" && r.computed_at > 0,
+        typeof r.computed_at === "string" && Date.parse(r.computed_at) > 0,
         `computed_at ${r.computed_at}`,
       );
       eq(r.status.path, "STATUS.md", "status path");
@@ -426,14 +572,8 @@ export async function run(t: Helpers) {
       // Attributed to the author, mapped to the agent and the person it works for; never the pusher.
       eq(
         r.status.last.author,
-        {
-          login: botLogin,
-          name: "Bot",
-          email: `${botLogin}@agents.invalid`,
-          kind: "agent",
-          owner: ana.login ?? ana.name,
-        },
-        "status author",
+        { login: botLogin, name: "Bot" },
+        "status author (docs/api/projects.md: an author is {login, name}; the old record's email, kind and owner are gone)",
       );
       // Active first: alpha's own work on project/alpha is the newest.
       eq(
@@ -454,10 +594,10 @@ export async function run(t: Helpers) {
       eq(beta.status_line, "Beta measures.", "beta status line");
       eq(beta.last.sha, c2, "beta last");
       eq(
-        beta.authors.map((a) => [a.login, a.kind, a.name]),
+        beta.authors.map((a) => [a.login, a.name]),
         [
-          [null, "unknown", "Pat Doe"],
-          [botLogin, "agent", "Bot"],
+          [null, "Pat Doe"],
+          [botLogin, "Bot"],
         ],
         "beta authors",
       );
@@ -525,8 +665,7 @@ export async function run(t: Helpers) {
       );
       for (const a of r.activity)
         expect(
-          a.author.email !== `${sync.name}@agents.invalid` &&
-            typeof a.date === "string",
+          a.author.login !== sync.name && typeof a.date === "string",
           `activity row ${JSON.stringify(a)}`,
         );
     },
@@ -606,52 +745,6 @@ export async function run(t: Helpers) {
         404,
         "a plain directory is no project",
       );
-      eq(
-        (await page("projects/alpha", bearer(kim))).json.for_you,
-        [],
-        "a reader sees no for_you on a page",
-      );
-      eq(
-        (await page("projects/alpha")).json.for_you.map((f) => f.text),
-        ["Approve alpha's spend."],
-        "an admin sees the page's",
-      );
-    },
-  );
-
-  await check(
-    'record: for_you is the lines under "For you", for the repository\'s administrators',
-    async () => {
-      const asAdmin = await rec();
-      eq(
-        asAdmin.for_you.map((f) => [
-          f.path,
-          f.branch,
-          f.project,
-          f.line,
-          f.text,
-        ]),
-        [
-          ["STATUS.md", "main", null, 7, "Name the host."],
-          [
-            "projects/alpha/STATUS.md",
-            "project/alpha",
-            "projects/alpha",
-            7,
-            "Approve alpha's spend.",
-          ],
-        ],
-        "the root's, then each project's from its branch",
-      );
-      eq(
-        [
-          must(asAdmin.for_you[0], "the root's line").last.sha,
-          must(asAdmin.for_you[1], "alpha's line").last.sha,
-        ],
-        [c1, a1],
-        "each line's last change",
-      );
-      eq((await rec(bearer(kim))).for_you, [], "a reader sees none");
     },
   );
 
@@ -662,7 +755,7 @@ export async function run(t: Helpers) {
         projects: { path: string; below: number }[];
         next: string | null;
         truncated: boolean;
-      }>("GET", `/api/repos/${R}/projects`);
+      }>("GET", `${API}/projects`);
       eq(
         list.projects.map((p) => [p.path, p.below]),
         [
@@ -676,7 +769,7 @@ export async function run(t: Helpers) {
       eq([list.next, list.truncated], [null, false], "one page");
       const under = await ok<{ projects: { path: string }[] }>(
         "GET",
-        `/api/repos/${R}/projects?under=projects/beta`,
+        `${API}/projects?under=projects/beta`,
       );
       eq(
         under.projects.map((p) => p.path),
@@ -685,7 +778,7 @@ export async function run(t: Helpers) {
       );
       const paged = await ok<{ projects: { path: string }[] }>(
         "GET",
-        `/api/repos/${R}/projects?after=projects/alpha`,
+        `${API}/projects?after=projects/alpha`,
       );
       eq(
         paged.projects[0]?.path,
@@ -698,7 +791,7 @@ export async function run(t: Helpers) {
       );
       const now = await ok<Record<string, unknown>>(
         "GET",
-        `/api/repos/${R}/projects?path=projects/beta`,
+        `${API}/projects?path=projects/beta`,
       );
       const {
         branches: _b,
@@ -710,7 +803,7 @@ export async function run(t: Helpers) {
       const root = await ok<{
         project: { path: string } | null;
         status: { path: string; html?: string } | null;
-      }>("GET", `/api/repos/${R}/projects?path=`);
+      }>("GET", `${API}/projects?path=`);
       eq(
         [root.project?.path, root.status?.path],
         ["", "STATUS.md"],
@@ -730,7 +823,9 @@ export async function run(t: Helpers) {
       404,
       "outsider",
     );
-    eq((await call("GET", path, { auth: null })).status, 401, "anonymous");
+    // GitHub's answer for a private repository to anyone who can't read it, a missing token
+    // included, so nobody can tell it from a missing one (401 was the old gateway's).
+    eq((await call("GET", path, { auth: null })).status, 404, "anonymous");
     eq((await call("GET", path, { auth: bearer(kim) })).status, 200, "reader");
   });
 
@@ -770,35 +865,10 @@ export async function run(t: Helpers) {
     );
   });
 
-  await check("record: an answered ask leaves for_you", async () => {
-    await git(work, "checkout", "-q", "project/alpha");
-    put(
-      "projects/alpha/STATUS.md",
-      "# Alpha\n\nAlpha is reviewed.\n\n## For you\n\nNothing.\n",
-    );
-    const a2 = await commit("alpha: reviewed", bot);
-    await git(work, "push", "-q", remote(R, sync), "project/alpha");
-    await poll(
-      () => rec(),
-      (v) => v.projects.find((p) => p.name === "alpha")?.branch?.sha === a2,
-      "after the answer",
-    );
-    eq(
-      (await rec()).for_you.map((f) => f.text),
-      ["Nothing."],
-      "the answered ask is gone (and the root's, rewritten without the section)",
-    );
-  });
-
   await check(
     "record: a board reads the issue index: its schema's states as columns, ranked by number, rolled up from the projects below",
     async () => {
-      const board = (p?: string, auth?: string) =>
-        call<Board>(
-          "GET",
-          `${path}/board${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
-          auth !== undefined ? { auth } : undefined,
-        );
+      const board = (p?: string, auth?: string) => readBoard(full, p, auth);
       const empty = await board();
       eq(
         [empty.status, empty.json.columns.flatMap((c) => c.cards)],
@@ -842,13 +912,7 @@ export async function run(t: Helpers) {
       put("issues/README.md", "# Filing\n\nOne file per issue.\n");
       const i1 = await commit("issues", stranger);
       await git(work, "push", "-q", remote(R, sync), "main");
-      const b = (
-        await poll(
-          () => board(),
-          (x) => x.status === 200 && x.json.built_from === i1,
-          "the board",
-        )
-      ).json;
+      const b = (await boardAt(i1, "the board")).json;
       eq(
         [b.column, b.order, b.pending, b.schema, b.closed],
         [
@@ -860,11 +924,8 @@ export async function run(t: Helpers) {
         ],
         "its keys, from the root's schema; the last state is closed",
       );
-      eq(
-        [b.description?.path, b.description?.markdown, b.description?.branch],
-        ["issues/README.md", "# Filing\n\nOne file per issue.\n", null],
-        "the root folder's README is the board's description",
-      );
+      // The folder README as the board's description is the web page's: neither the API nor MCP's
+      // board carries it, so that assertion is retired (docs/api/issues.md "The board").
       const assigned = async (auth?: string, p?: string) =>
         (
           await ok<Record_>(
@@ -874,16 +935,16 @@ export async function run(t: Helpers) {
           )
         ).issues;
       eq(
-        (await assigned(bearer(kim)))?.for_you.map((c) => [c.path, c.column]),
+        (await assigned(bearer(kim)))?.assigned.map((c) => [c.path, c.column]),
         [["projects/beta/issues/b-1.md", "doing"]],
         "kim's open issue is in kim's For you (the @ and the case aside)",
       );
       eq(
-        (await assigned(bearer(kim), "projects/beta"))?.for_you.length,
+        (await assigned(bearer(kim), "projects/beta"))?.assigned.length,
         1,
         "and on beta's page",
       );
-      eq((await assigned())?.for_you, [], "not in the administrator's");
+      eq((await assigned())?.assigned, [], "not in the administrator's");
       eq(
         (await rec()).config.issues,
         "issues",
@@ -909,8 +970,8 @@ export async function run(t: Helpers) {
         "the unlisted state's column says so",
       );
       eq(
-        [b.outside, b.outside_more],
-        [[{ value: "blocked", count: 1 }], false],
+        b.outside,
+        [{ value: "blocked", count: 1 }],
         "the unlisted state, as a suggestion",
       );
       eq(
@@ -968,15 +1029,9 @@ export async function run(t: Helpers) {
       );
       const i2 = await commit("move: name the host", bot);
       await git(work, "push", "-q", remote(R, sync), "main");
-      const b2 = (
-        await poll(
-          () => board(),
-          (x) => x.status === 200 && x.json.built_from === i2,
-          "after the drag",
-        )
-      ).json;
+      const b2 = (await boardAt(i2, "after the drag")).json;
       eq(
-        (await assigned(bearer(kim)))?.for_you,
+        (await assigned(bearer(kim)))?.assigned,
         [],
         "done, it leaves kim's For you",
       );
@@ -1036,18 +1091,9 @@ export async function run(t: Helpers) {
         );
       const m1 = await commit("many states", stranger);
       await git(work, "push", "-q", remote(R, sync), "main");
-      const many = (
-        await poll(
-          () => board(),
-          (x) => x.status === 200 && x.json.built_from === m1,
-          "the many-states board",
-        )
-      ).json;
-      eq(
-        [many.outside.length, many.outside_more],
-        [20, true],
-        "20 unlisted states as columns, and more said",
-      );
+      const many = (await boardAt(m1, "the many-states board")).json;
+      // That more were left out (`outside_more`) is the web page's: MCP's board doesn't say it.
+      eq(many.outside.length, 20, "20 unlisted states as columns");
       // With "blocked", 22 unlisted, each on one card: by count, then name, s19 and s20 are left
       // out, so their cards join "No state yet" there.
       eq(
@@ -1064,11 +1110,7 @@ export async function run(t: Helpers) {
         );
       const m2 = await commit("fewer states", stranger);
       await git(work, "push", "-q", remote(R, sync), "main");
-      await poll(
-        () => board(),
-        (x) => x.status === 200 && x.json.built_from === m2,
-        "the board without them",
-      );
+      await boardAt(m2, "the board without them");
     },
   );
 
@@ -1086,11 +1128,11 @@ export async function run(t: Helpers) {
       const schema = (p?: string) =>
         call<Schema_>(
           "GET",
-          `${path}/schema${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
+          `${API}/issues/schema${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
         );
       const root = (await schema()).json;
       eq(
-        [root.source, root.state, root.rank, root.write_to],
+        [root.source, root.state, root.rank],
         [
           "issues/schema.yaml",
           {
@@ -1099,26 +1141,21 @@ export async function run(t: Helpers) {
             closed: "done",
           },
           "rank",
-          "issues/schema.yaml",
         ],
         "the root's file",
       );
       const beta = (await schema("projects/beta")).json;
       eq(
-        [beta.source, beta.write_to],
-        ["issues/schema.yaml", "projects/beta/issues/schema.yaml"],
-        "beta has none of its own: the root's, and where to write its own",
+        beta.source,
+        "issues/schema.yaml",
+        "beta has none of its own: the root's",
       );
       // Without a file: the default, byte for byte as the docs show it.
       await git(work, "checkout", "-q", "main");
       await git(work, "rm", "-q", "issues/schema.yaml");
       const s1 = await commit("back to the default schema", bot);
       await git(work, "push", "-q", remote(R, sync), "main");
-      await poll(
-        () => call<Board>("GET", `${path}/board`),
-        (x) => x.status === 200 && x.json.built_from === s1,
-        "the push indexed",
-      );
+      await indexed(s1, "the default schema");
       const d = (await schema()).json;
       eq(
         [d.source, d.state.values, d.state.closed, d.warnings],
@@ -1135,13 +1172,18 @@ export async function run(t: Helpers) {
         "the default's text is the docs' bytes",
       );
       eq((await schema("projects/nope")).status, 404, "no such project");
+      // REST is snake_case throughout, and MCP's schema tool answers `write_to` too (docs/api/issues.md).
+      eq(
+        [root.write_to, beta.write_to],
+        ["issues/schema.yaml", "projects/beta/issues/schema.yaml"],
+        "where to write each project's own file (write_to)",
+      );
     },
   );
 
   await check(
-    "record: due dates: a card and a conversation say due and past due, a parent its open children due after it, and the board filters by date",
+    "record: due dates: a card says due and past due, and a parent its open children due after it",
     async () => {
-      const board = (q = "") => call<Board>("GET", `${path}/board${q}`);
       await git(work, "checkout", "-q", "main");
       put(
         "issues/launch.md",
@@ -1161,105 +1203,69 @@ export async function run(t: Helpers) {
       );
       const s1 = await commit("a milestone and its children", bot);
       await git(work, "push", "-q", remote(R, sync), "main");
-      const b = (
-        await poll(
-          () => board(),
-          (x) => x.status === 200 && x.json.built_from === s1,
-          "the push indexed",
-        )
-      ).json;
-      const card = (p: string) =>
-        b.columns.flatMap((c) => c.cards).find((k) => k.path === p);
-      const dated = (p: string) => {
-        const k = card(p);
-        return [k?.due, k?.past_due, k?.children?.late ?? null];
-      };
-      eq(
-        [
-          dated("issues/launch.md"),
-          dated("issues/launch-copy.md"),
-          dated("issues/launch-date.md"),
-          dated("issues/launch-site.md"),
-        ],
-        [
-          ["2026-01-10", true, 1],
-          ["2026-02-01", true, null],
-          ["2026-03-01", false, null],
-          [null, false, null],
-        ],
-        "dates as written, past due only while open, a parent's open children due after it, and not a date is none",
-      );
-      const by = (await board("?due=2026-01-31")).json;
-      eq(
-        [
-          by.due,
-          by.columns
-            .flatMap((c) => c.cards)
-            .map((k) => k.path)
-            .filter((p) => p.startsWith("issues/launch")),
-        ],
-        ["2026-01-31", ["issues/launch.md"]],
-        "?due= keeps the cards due by then",
-      );
-      eq((await board("?due=soon")).status, 422, "?due= must be a date");
-      const conv = (
-        await call<{
-          subject: { due: string | null; past_due: boolean };
-          children: { late: { id: string; due: string }[] };
-        }>(
-          "GET",
-          `/api/repos/${R}/conversations/${encodeURIComponent("file:issues/launch.md")}`,
-        )
-      ).json;
-      eq(
-        [conv.subject.due, conv.subject.past_due, conv.children.late],
-        [
-          "2026-01-10",
-          true,
+      try {
+        const b = (await boardAt(s1, "the push indexed")).json;
+        const card = (p: string) =>
+          b.columns.flatMap((c) => c.cards).find((k) => k.path === p);
+        eq(
           [
-            {
-              id: "file:issues/launch-copy.md",
-              title: "Launch copy",
-              due: "2026-02-01",
-            },
+            "issues/launch.md",
+            "issues/launch-copy.md",
+            "issues/launch-date.md",
+            "issues/launch-site.md",
+          ].map((p) => card(p)?.due),
+          ["2026-01-10", "2026-02-01", "2026-03-01", null],
+          "dates as written, and not a date is none",
+        );
+        // docs/api/issues.md "Due dates": a card carries past_due (open, and its date has passed) and a
+        // parent's `children.late`; MCP's brief card says `past_due: true` and `children` where they apply.
+        const dated = (p: string) => {
+          const k = card(p);
+          return [k?.due, k?.past_due, k?.children?.late ?? null];
+        };
+        eq(
+          [
+            dated("issues/launch.md"),
+            dated("issues/launch-copy.md"),
+            dated("issues/launch-date.md"),
+            dated("issues/launch-site.md"),
           ],
-        ],
-        "the parent's conversation names its open child due after it",
-      );
-      await git(
-        work,
-        "rm",
-        "-q",
-        "issues/launch.md",
-        "issues/launch-copy.md",
-        "issues/launch-date.md",
-        "issues/launch-site.md",
-      );
-      const s2 = await commit("the milestone goes", bot);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      await poll(
-        () => board(),
-        (x) => x.status === 200 && x.json.built_from === s2,
-        "the push indexed",
-      );
+          [
+            ["2026-01-10", true, 1],
+            ["2026-02-01", true, null],
+            ["2026-03-01", false, null],
+            [null, false, null],
+          ],
+          "past due only while open, a parent's open children due after it (docs/api/issues.md: a card's past_due and children.late)",
+        );
+      } finally {
+        await git(
+          work,
+          "rm",
+          "-q",
+          "issues/launch.md",
+          "issues/launch-copy.md",
+          "issues/launch-date.md",
+          "issues/launch-site.md",
+        );
+        const s2 = await commit("the milestone goes", bot);
+        await git(work, "push", "-q", remote(R, sync), "main");
+        await boardAt(s2, "the push indexed");
+      }
     },
   );
 
   await check(
     "record: a board's columns: one added and one renamed, each a commit of the schema file as the writer, the rename moving its issues",
     async () => {
-      const board = () => call<Board>("GET", `${path}/board`);
-      const columns = `${path}/board/columns`;
+      const board = () => readBoard(full);
+      const columns = `${API}/board/columns`;
       await git(work, "checkout", "-q", "main");
       put("issues/col-a.md", "---\nstate: doing\n---\n# Column A\n");
       put("issues/col-b.md", "---\nstate: doing\nrank: 2\n---\n# Column B\n");
       const s1 = await commit("two issues in doing", bot);
       await git(work, "push", "-q", remote(R, sync), "main");
-      await poll(
-        () => board(),
-        (x) => x.status === 200 && x.json.built_from === s1,
-        "the push indexed",
-      );
+      await boardAt(s1, "the push indexed");
       type Changed = {
         schema: string;
         columns: string[];
@@ -1267,17 +1273,8 @@ export async function run(t: Helpers) {
         commit: string;
       };
       try {
-        const editable = async (who: { token: string }) =>
-          (
-            await call<{ columns_editable: boolean }>("GET", `${path}/board`, {
-              auth: bearer(who),
-            })
-          ).json.columns_editable;
-        eq(
-          [await editable(kim), await editable(sync)],
-          [false, true],
-          "columns_editable: a reader may not change the columns, a writer may",
-        );
+        // `columns_editable` (the page's hint that columns can change) isn't in MCP's board: a
+        // reader's refusal below is what says it.
         eq(
           (
             await call("POST", columns, {
@@ -1302,26 +1299,26 @@ export async function run(t: Helpers) {
           [201, "issues/schema.yaml", ["todo", "doing", "review", "done"], 0],
           `added before the closed one, in a schema file written out: ${added.text}`,
         );
+        // The board and a rename read the index, which follows the commit (a rename before it has
+        // caught up is a 409, apps/repo/src/record/record-writes.ts:898), so wait for it.
         eq(
-          (
-            await call("POST", columns, {
-              auth: bearer(sync),
-              body: { value: "review" },
-            })
-          ).status,
-          422,
-          "a column that's there",
-        );
-        // Read-your-writes: the next board has it.
-        eq(
-          (await board()).json.states,
+          (await boardAt(added.json.commit, "the column's commit indexed")).json
+            .states,
           ["todo", "doing", "review", "done"],
-          "the board's states at once",
+          "the board's states once the commit is indexed",
         );
-        const renamed = await call<Changed>(
-          "PATCH",
-          `${columns}/${encodeURIComponent("doing")}`,
-          { auth: bearer(sync), body: { value: "in progress" } },
+        const again = await settled(() =>
+          call("POST", columns, {
+            auth: bearer(sync),
+            body: { value: "review" },
+          }),
+        );
+        eq(again.status, 422, `a column that's there: ${again.text}`);
+        const renamed = await settled(() =>
+          call<Changed>("PATCH", `${columns}/${encodeURIComponent("doing")}`, {
+            auth: bearer(sync),
+            body: { value: "in progress" },
+          }),
         );
         eq(
           [renamed.status, renamed.json.columns],
@@ -1351,10 +1348,12 @@ export async function run(t: Helpers) {
         );
         eq(
           (
-            await call("PATCH", `${columns}/nope`, {
-              auth: bearer(sync),
-              body: { value: "yes" },
-            })
+            await settled(() =>
+              call("PATCH", `${columns}/nope`, {
+                auth: bearer(sync),
+                body: { value: "yes" },
+              }),
+            )
           ).status,
           404,
           "no such column",
@@ -1371,18 +1370,21 @@ export async function run(t: Helpers) {
           await commit("an issue on alpha's branch", bot);
           await git(work, "push", "-q", remote(R, sync), "project/alpha");
           await poll(
-            () =>
-              call(
-                "GET",
-                `/api/repos/${R}/conversations/${encodeURIComponent("file:projects/alpha/issues/col-c.md")}`,
+            () => readBoard(full, "projects/alpha"),
+            (x) =>
+              x.json.columns.some((c) =>
+                c.cards.some(
+                  (k) => k.path === "projects/alpha/issues/col-c.md",
+                ),
               ),
-            (x) => x.status === 200,
             "alpha's issue indexed",
           );
-          const split = await call("PATCH", `${columns}/todo`, {
-            auth: bearer(sync),
-            body: { value: "queued" },
-          });
+          const split = await settled(() =>
+            call("PATCH", `${columns}/todo`, {
+              auth: bearer(sync),
+              body: { value: "queued" },
+            }),
+          );
           eq(
             [
               split.status,
@@ -1405,10 +1407,12 @@ export async function run(t: Helpers) {
         }
       } finally {
         // As it was for the checks after: the column's old name back on every issue, then no file.
-        await call("PATCH", `${columns}/${encodeURIComponent("in progress")}`, {
-          auth: bearer(sync),
-          body: { value: "doing" },
-        });
+        await settled(() =>
+          call("PATCH", `${columns}/${encodeURIComponent("in progress")}`, {
+            auth: bearer(sync),
+            body: { value: "doing" },
+          }),
+        );
         await git(work, "pull", "-q", remote(R, sync), "main");
         await git(
           work,
@@ -1423,11 +1427,11 @@ export async function run(t: Helpers) {
         await git(work, "push", "-q", remote(R, sync), "main");
         // The checks after read the default's columns: wait for the root to be back on it (a schema
         // left behind fails here, by name).
+        await indexed(s2, "the columns back");
         await poll(
           () => board(),
           (x) =>
             x.status === 200 &&
-            x.json.built_from === s2 &&
             x.json.schema.source === "default" &&
             x.json.states.join() === "todo,doing,done",
           "the root's board back on the default schema",
@@ -1439,11 +1443,7 @@ export async function run(t: Helpers) {
   await check(
     "record: a roll-up board places each card by its own project's schema: a state the page lacks is its own column before the closed one, and isn't outside",
     async () => {
-      const board = (p?: string) =>
-        call<Board>(
-          "GET",
-          `${path}/board${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
-        );
+      const board = (p?: string) => readBoard(full, p);
       await git(work, "checkout", "-q", "main");
       // Beta decides its own states: blocked, which the root (the default) doesn't have.
       put(
@@ -1461,79 +1461,57 @@ export async function run(t: Helpers) {
       );
       const s1 = await commit("beta's own states", bot);
       await git(work, "push", "-q", remote(R, sync), "main");
-      const root = (
-        await poll(
-          () => board(),
-          (x) => x.status === 200 && x.json.built_from === s1,
-          "the push indexed",
-        )
-      ).json;
-      const at = (b: Board, path: string) =>
-        b.columns.find((c) => c.cards.some((k) => k.path === path))?.value;
-      eq(
-        [
-          root.columns.map((c) => c.value).filter((v) => v !== null),
-          root.states,
-          at(root, "projects/beta/issues/cutover.md"),
-          at(root, "projects/beta/parts/gauge/issues/dial.md"),
-          root.outside.some((o) => o.value === "blocked"),
-        ],
-        [
-          ["todo", "doing", "blocked", "done"],
-          ["todo", "doing", "done"],
-          "blocked",
-          "blocked",
-          false,
-        ],
-        "the root's board: Blocked before Done, the card in it, not outside",
-      );
-      eq(
-        root.columns
-          .flatMap((c) => c.cards)
-          .find((k) => k.path === "projects/beta/issues/cutover.md")?.schema,
-        {
-          project: "projects/beta",
-          column: "state",
-          order: "rank",
-          due: "due",
-          states: ["todo", "blocked", "done"],
-        },
-        "the card says the schema it moves by",
-      );
-      const beta = (await board("projects/beta")).json;
-      eq(
-        [beta.states, at(beta, "projects/beta/issues/cutover.md")],
-        [["todo", "blocked", "done"], "blocked"],
-        "beta's own board",
-      );
-      // Back as it was for the checks after.
-      await git(
-        work,
-        "rm",
-        "-q",
-        "projects/beta/issues/schema.yaml",
-        "projects/beta/issues/cutover.md",
-        "projects/beta/parts/gauge/issues/dial.md",
-      );
-      const s2 = await commit("beta back to the root's states", bot);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      await poll(
-        () => board(),
-        (x) => x.status === 200 && x.json.built_from === s2,
-        "the push indexed",
-      );
+      try {
+        const root = (await boardAt(s1, "the push indexed")).json;
+        const at = (b: Board, path: string) =>
+          b.columns.find((c) => c.cards.some((k) => k.path === path))?.value;
+        eq(
+          [
+            root.columns.map((c) => c.value).filter((v) => v !== null),
+            root.states,
+            at(root, "projects/beta/issues/cutover.md"),
+            at(root, "projects/beta/parts/gauge/issues/dial.md"),
+            root.outside.some((o) => o.value === "blocked"),
+          ],
+          [
+            ["todo", "doing", "blocked", "done"],
+            ["todo", "doing", "done"],
+            "blocked",
+            "blocked",
+            false,
+          ],
+          "the root's board: Blocked before Done, the card in it, not outside",
+        );
+        // That a card names the schema it moves by (`card.schema`) is the page's drag-and-drop detail,
+        // left out of MCP's board: the card sits in the right column, which is what the schema decides.
+        const beta = (await board("projects/beta")).json;
+        eq(
+          [beta.states, at(beta, "projects/beta/issues/cutover.md")],
+          [["todo", "blocked", "done"], "blocked"],
+          "beta's own board",
+        );
+      } finally {
+        // Back as it was for the checks after.
+        await git(
+          work,
+          "rm",
+          "-q",
+          "projects/beta/issues/schema.yaml",
+          "projects/beta/issues/cutover.md",
+          "projects/beta/parts/gauge/issues/dial.md",
+        );
+        const s2 = await commit("beta back to the root's states", bot);
+        await git(work, "push", "-q", remote(R, sync), "main");
+        await boardAt(s2, "the push indexed");
+      }
     },
   );
 
   await check(
     "record: conversations: an issue's comments beside it (shape C), in order, with who added each",
     async () => {
-      const conv = (p: string, cursor?: string, auth?: string) =>
-        call<Conversation>(
-          "GET",
-          `${path}/conversation?path=${encodeURIComponent(p)}${cursor === undefined ? "" : `&cursor=${encodeURIComponent(cursor)}`}`,
-          auth !== undefined ? { auth } : undefined,
-        );
+      const conv = (p: string, from?: number, auth?: string) =>
+        conversation(p, from, auth);
       await git(work, "checkout", "-q", "main");
       put("issues/root-2/2026-12-01-pat.md", "Which palette?\n");
       await commit("ask about the palette", stranger);
@@ -1548,64 +1526,45 @@ export async function run(t: Helpers) {
         )
       ).json;
       eq(
-        [v.title, v.opening.markdown, v.opening.truncated, v.count, v.next],
-        ["Pick the palette", "# Pick the palette\n", false, 2, null],
-        "the issue, its body as the opening entry",
+        [v.title, v.count, v.next],
+        ["Pick the palette", 2, null],
+        "the issue",
       );
       eq(
-        v.comments.map((c) => [c.path, c.markdown, c.author?.name]),
+        v.comments.map((c) => [c.file, c.body, c.author]),
         [
-          ["issues/root-2/2026-12-01-pat.md", "Which palette?\n", "Pat Doe"],
-          ["issues/root-2/2026-12-02-bot.md", "The warm one.\n", "Bot"],
+          ["issues/root-2/2026-12-01-pat.md", "Which palette?", "Pat Doe"],
+          ["issues/root-2/2026-12-02-bot.md", "The warm one.", botLogin],
         ],
-        "comments in file-name order, each with the author of the commit that added it",
+        "comments in file-name order; each by the commit's author, an agent's commit mapped to its login",
       );
-      eq(
-        v.comments[1]?.author?.login,
-        botLogin,
-        "an agent's commit maps to its login",
-      );
-      // Its history: the push's two commits, newest first, each naming its comment and who pushed
-      // it. Issue folders are read from the repository's first push (by convention, before any
-      // config named one), so the push that added it was indexed: nothing earlier is missing.
-      eq(
-        [
-          v.history.entries
-            .slice(0, 2)
-            .map((e) => [e.comments, e.author.name, e.pushed_by, e.changed]),
-          v.history.earlier,
-          v.history.path,
-        ],
-        [
-          [
-            [["issues/root-2/2026-12-02-bot.md"], "Bot", sync.name, {}],
-            [["issues/root-2/2026-12-01-pat.md"], "Pat Doe", sync.name, {}],
-          ],
-          null,
-          "issues/root-2.md",
-        ],
-        "the issue's history: each commit, its comment, who pushed it, from its first",
-      );
-      const card = (await call<Board>("GET", `${path}/board`)).json.columns
+      // The issue's history (each commit, its comment, who pushed it, the front matter's old and new
+      // values) and a card's last_comment and `activity` are the web page's: MCP's `issue` carries the
+      // timeline only, and no route should serve a commit history of an issue file (docs/api/issues.md
+      // "The board" and "Conversations": reads are MCP's). Retired.
+      const after2 = (await readBoard(full)).json.columns
         .flatMap((c) => c.cards)
         .find((k) => k.path === "issues/root-2.md");
       eq(
-        [
-          card?.comments,
-          card?.last_comment?.name,
-          card?.activity !== undefined,
-        ],
-        [2, "Bot", true],
-        "the card counts them and names the newest",
+        (
+          await mcpTool<{ issue: { comments: number } }>(
+            t,
+            tokenOf(),
+            "issue",
+            { repo: full, number: must(after2?.number, "its number") },
+          )
+        ).structured.issue.comments,
+        2,
+        "the issue counts its comments",
       );
       eq(
-        (await call<Board>("GET", `${path}/board`)).json.columns
+        (await readBoard(full)).json.columns
           .flatMap((c) => c.cards)
           .some((k) => k.path.startsWith("issues/root-2/")),
         false,
         "comments are never cards",
       );
-      // A page holds 50; the cursor is the last comment's path.
+      // A page holds 50: `from` is where the timeline's next page starts.
       for (let n = 0; n < 50; n++)
         put(
           `issues/root-2/2026-12-03-${String(n).padStart(2, "0")}.md`,
@@ -1613,26 +1572,39 @@ export async function run(t: Helpers) {
         );
       await commit("many comments", bot);
       await git(work, "push", "-q", remote(R, sync), "main");
-      const p1 = (
-        await poll(
-          () => conv("issues/root-2.md"),
-          (x) => x.status === 200 && x.json.count === 52,
-          "52 comments",
-        )
-      ).json;
-      eq(
-        [p1.comments.length, p1.comments.at(-1)?.path, p1.next !== null],
-        [50, "issues/root-2/2026-12-03-47.md", true],
-        "a page of 50, and a cursor",
+      await poll(
+        () => conv("issues/root-2.md"),
+        (x) => x.status === 200 && x.json.count === 52,
+        "52 comments",
       );
-      const p2 = (await conv("issues/root-2.md", p1.next ?? "")).json;
+      // `from` pages the timeline (a slice of at most 50 items, up to the last 20, which come with
+      // the issue); walking `next` reads every comment once, in order.
+      const seen: string[] = [];
+      let pages = 0;
+      for (let from: number | null = 0; from !== null && pages < 10; pages++) {
+        const pg: Awaited<ReturnType<typeof conv>>["json"] = (
+          await conv("issues/root-2.md", from)
+        ).json;
+        expect(pg.comments.length <= 50, `a page of ${pg.comments.length}`);
+        seen.push(...pg.comments.map((c) => c.file ?? ""));
+        from = pg.next;
+      }
       eq(
-        [p2.comments.map((c) => c.path), p2.next],
         [
-          ["issues/root-2/2026-12-03-48.md", "issues/root-2/2026-12-03-49.md"],
-          null,
+          seen.length,
+          seen[0],
+          seen.at(-1),
+          [...seen].sort().join() === seen.join(),
+          pages > 1,
         ],
-        "and the rest",
+        [
+          52,
+          "issues/root-2/2026-12-01-pat.md",
+          "issues/root-2/2026-12-03-49.md",
+          true,
+          true,
+        ],
+        "every comment once, in order, over more than one page",
       );
       // Two comments of one date come in the order they were added, not by name; an undated name
       // sits where its commit's time puts it.
@@ -1663,7 +1635,7 @@ export async function run(t: Helpers) {
         )
       ).json;
       eq(
-        same.comments.map((c) => c.path),
+        same.comments.map((c) => c.file),
         [
           "issues/root-1/2026-12-05-zed.md",
           "issues/root-1/2026-12-05-amy.md",
@@ -1677,11 +1649,17 @@ export async function run(t: Helpers) {
         404,
         "a comment isn't an issue",
       );
-      eq((await conv("")).status, 400, "a path is required");
       eq(
         (await conv("issues/root-2.md", undefined, bearer(out))).status,
         404,
         "an outsider doesn't read it",
+      );
+      // The file is its `# Title` heading alone: MCP's issue says that as `title`, and its `body` is
+      // the text after the heading (docs/api/issues.md "Opening"), here none.
+      eq(
+        v.opening,
+        "",
+        "its body as the opening entry (MCP's issue: `body`, the text after the title)",
       );
     },
   );
@@ -1692,7 +1670,7 @@ export async function run(t: Helpers) {
       const counts = (p?: string) =>
         call<Counts>(
           "GET",
-          `${path}/counts${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
+          `${API}/issues/counts${p === undefined ? "" : `?project=${encodeURIComponent(p)}`}`,
         );
       const root = (await counts()).json;
       const key = (x: Counts, k: string) => x.keys.find((y) => y.key === k);
@@ -1725,41 +1703,10 @@ export async function run(t: Helpers) {
       );
       const s1 = await commit("root-2 done, with a due date", bot);
       await git(work, "push", "-q", remote(R, sync), "main");
-      await poll(
-        () => call<Board>("GET", `${path}/board`),
-        (x) => x.status === 200 && x.json.built_from === s1,
-        "the push indexed",
-      );
-      // Each card is dated by its own last change, not the push's tip: root-2 by this commit,
-      // root-1 by its own earlier one.
-      const dated = (await call<Board>("GET", `${path}/board`)).json.columns
-        .flatMap((c) => c.cards)
-        .filter(
-          (k) => k.path === "issues/root-1.md" || k.path === "issues/root-2.md",
-        )
-        .map((k) => [k.path, k.updated]);
-      const s1At = new Date(
-        Number(await git(work, "log", "-1", "--format=%at", s1)) * 1000,
-      ).toISOString();
-      eq(
-        [
-          dated.find((d) => d[0] === "issues/root-2.md")?.[1],
-          new Set(dated.map((d) => d[1])).size,
-        ],
-        [s1At, 2],
-        "root-2 is dated by its commit, and root-1 keeps its own time",
-      );
-      const h = (
-        await call<Conversation>(
-          "GET",
-          `${path}/conversation?path=${encodeURIComponent("issues/root-2.md")}`,
-        )
-      ).json.history.entries[0];
-      eq(
-        [h?.sha, h?.changed["state"], h?.changed["due"], h?.body],
-        [s1, { old: "todo", new: "done" }, undefined, false],
-        "the push's commit leads its history, with the state's old and new value (due isn't tracked)",
-      );
+      await indexed(s1, "the counts");
+      // A card's `updated` (dated by its own last change) and an issue's history (the push's commit
+      // with the state's old and new value) are the web page's: MCP's board and `issue` carry
+      // neither, and no route serves them (docs/api/issues.md "The board"). Retired.
       const after = (await counts()).json;
       eq(
         key(after, "state")
@@ -1781,326 +1728,19 @@ export async function run(t: Helpers) {
     },
   );
 
-  await check(
-    "record: decisions: open ones, whom they ask, and who decided (the commit, and its witnessed pusher)",
-    async () => {
-      const one = (p: string, auth?: string) =>
-        call<DecisionPage>(
-          "GET",
-          `/api/repos/${R}/decisions/${p}`,
-          auth !== undefined ? { auth } : undefined,
-        );
-      eq(
-        [(await rec()).decisions?.open, (await rec()).decisions?.decided],
-        [[], []],
-        "no decision files, no decisions",
-      );
-      await git(work, "checkout", "-q", "main");
-      put(
-        ".githost/config",
-        "status: STATUS.md\nbranch: project/{name}\nissues: issues/\ndecisions: decisions/\nboard:\n  column: state\n  order: rank\n",
-      );
-      put(
-        "decisions/ship.md",
-        `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.login ?? ana.name}\n---\n# Ship on Friday?\n\n## friday\nSooner.\n`,
-      );
-      put(
-        "projects/beta/decisions/name.md",
-        `---\noptions: [gauge, meter]\nfor: [${sync.name}]\n---\n# Name the part\n`,
-      );
-      put(
-        "projects/beta/decisions/owner.md",
-        "---\noptions: [yes, no]\n---\n# Anyone's call\n",
-      );
-      const d1 = await commit("decisions", stranger);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const r1 = await poll(
-        rec,
-        (x) => x.decisions?.open_total === 3 && x.built_from === d1,
-        "three open decisions",
-      );
-      eq(r1.decisions!.decided, [], "none decided");
-      eq(
-        r1.decisions!.for_you.map((d) => d.path),
-        ["projects/beta/decisions/owner.md"],
-        "an administrator is asked what names nobody",
-      );
-      eq(
-        (await rec(bearer(ana))).decisions!.for_you.map((d) => d.title),
-        ["Ship on Friday?"],
-        "a reader is asked what names them",
-      );
-      eq(
-        (await ok<Record_>("GET", `${path}?project=projects/beta`))
-          .decisions!.open.map((d) => d.path)
-          .sort(),
-        ["projects/beta/decisions/name.md", "projects/beta/decisions/owner.md"],
-        "a project's page: its own",
-      );
-      expect(
-        !r1.notes.some((n) => n.path.includes("decisions/")),
-        "decisions aren't notes",
-      );
-      eq(
-        (await ok<Board>("GET", `${path}/board`)).columns
-          .flatMap((c) => c.cards)
-          .some((k) => k.path.includes("decisions/")),
-        false,
-        "nor cards",
-      );
-      const page = (await one("projects/beta/decisions/name.md", bearer(sync)))
-        .json;
-      eq(
-        [
-          page.title,
-          page.options,
-          page.recommend,
-          page.for,
-          page.decided,
-          page.viewer,
-        ],
-        [
-          "Name the part",
-          ["gauge", "meter"],
-          null,
-          [sync.name],
-          null,
-          { can_decide: true, reason: null },
-        ],
-        "its page, for whom it asks",
-      );
-      eq(
-        [page.oid.length, page.body],
-        [40, "# Name the part\n"],
-        "its blob and body",
-      );
-      eq(
-        (await one("projects/beta/decisions/name.md", bearer(ana))).json.viewer,
-        { can_decide: false, reason: "not_asked" },
-        "a reader can't decide it",
-      );
-      eq(
-        (await one("decisions/ship.md", bearer(ana))).json.viewer,
-        { can_decide: false, reason: "no_write" },
-        "nor one asking them: they can't write",
-      );
-      eq((await one("decisions/nope.md")).status, 404, "no such decision");
-      eq(
-        (await one("decisions/ship.md", bearer(out))).status,
-        404,
-        "an outsider sees none",
-      );
-      // The tap: a /files commit by the one asked, setting `decided`, on the page's blob.
-      const r = await call<{ commit: { sha: string } }>(
-        "POST",
-        `/api/v3/repos/acceptance/${R}/files`,
-        {
-          auth: bearer(sync),
-          body: {
-            expect: d1,
-            message: "Decide: gauge",
-            edits: [
-              {
-                path: "projects/beta/decisions/name.md",
-                content: `---\noptions: [gauge, meter]\nfor: [${sync.name}]\ndecided: gauge\n---\n# Name the part\n\n## Decision\nShort.\n`,
-              },
-            ],
-          },
-        },
-      );
-      eq(r.status, 201, `the tap (${r.text})`);
-      const tap = r.json.commit.sha;
-      const done = (
-        await poll(
-          () => one("projects/beta/decisions/name.md", bearer(sync)),
-          (x) => x.json.decided === "gauge",
-          "decided",
-        )
-      ).json;
-      eq(
-        [
-          done.decided_by?.sha,
-          done.decided_by?.author.login,
-          done.decided_by?.pusher?.login,
-          done.known,
-          done.reported,
-        ],
-        [tap, sync.name, sync.name, true, false],
-        "who decided: the commit, its author and its witnessed pusher",
-      );
-      // A reported answer, pushed with other work: the setter is the commit that set it.
-      await git(work, "pull", "-q", remote(R, sync), "main");
-      put(
-        "decisions/ship.md",
-        `---\noptions: [friday, monday]\nrecommend: friday\nfor: ${ana.login ?? ana.name}\ndecided: friday\nreported: true\n---\n# Ship on Friday?\n`,
-      );
-      const set = await commit("Record the owner's answer: friday", bot);
-      put("STATUS.md", "# The program\n\nShipping Friday.\n");
-      const after = await commit("status", stranger);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const r2 = await poll(
-        rec,
-        (x) => x.built_from === after && x.decisions?.decided.length === 2,
-        "two decided",
-      );
-      eq(
-        r2.decisions!.decided.map((d) => [
-          d.path,
-          d.decided,
-          d.reported,
-          d.decided_by?.sha,
-          d.decided_by?.pusher?.login,
-        ]),
-        [
-          ["decisions/ship.md", "friday", true, set, sync.name],
-          ["projects/beta/decisions/name.md", "gauge", false, tap, sync.name],
-        ],
-        "most recently decided first",
-      );
-      eq(
-        [r2.decisions!.open_total, r2.decisions!.for_you.length],
-        [1, 1],
-        "one still open",
-      );
-      // Feedback: sync asks (a push after the index is built, so it's a diff that brings the file
-      // in); someone else adds text under "## Feedback"; it waits on sync until they change the file.
-      const owner = "projects/beta/decisions/budget.md";
-      const mine = async () =>
-        (await rec(bearer(sync))).decisions!.for_you.map((d) => d.path);
-      const files = async (
-        auth: string | undefined,
-        expect: string,
-        content: string,
-      ) => {
-        const w = await call<{ commit: { sha: string } }>(
-          "POST",
-          `/api/v3/repos/acceptance/${R}/files`,
-          {
-            ...(auth === undefined ? {} : { auth }),
-            body: {
-              expect,
-              message: "Feedback",
-              edits: [{ path: owner, content }],
-            },
-          },
-        );
-        eq(w.status, 201, `a /files commit (${w.text})`);
-        return w.json.commit.sha;
-      };
-      const asked = await files(
-        bearer(sync),
-        after,
-        "---\noptions: [yes, no]\n---\n# Spend it?\n",
-      );
-      await poll(
-        () => one(owner, bearer(sync)),
-        (x) => x.status === 200,
-        "asked",
-      );
-      eq(await mine(), [], "nothing waits on the asker yet");
-      const fb = await files(
-        undefined,
-        asked,
-        "---\noptions: [yes, no]\n---\n# Spend it?\n\n## Feedback\nWhat would no cost?\n",
-      );
-      const withFeedback = (
-        await poll(
-          () => one(owner, bearer(sync)),
-          (x) => x.status === 200 && x.json.feedback !== null,
-          "feedback",
-        )
-      ).json;
-      eq(
-        [
-          withFeedback.asked_by?.login,
-          withFeedback.asked_by?.pushed_by,
-          withFeedback.feedback?.login === sync.name,
-        ],
-        [sync.name, null, false],
-        "asked by sync; the feedback is someone else's",
-      );
-      eq(await mine(), [owner], "it waits on the asker");
-      await files(
-        bearer(sync),
-        fb,
-        "---\noptions: [yes, no, later]\n---\n# Spend it?\n\n## Feedback\nWhat would no cost?\n\n## later\nAfter the launch.\n",
-      );
-      await poll(
-        () => one(owner, bearer(sync)),
-        (x) => x.json.options.length === 3,
-        "revised",
-      );
-      eq(
-        [(await one(owner, bearer(sync))).json.feedback, await mine()],
-        [null, []],
-        "the asker's revision answers it",
-      );
-      // A mirror: sync pushes every commit, but the authors are who asked and who answered.
-      await git(work, "pull", "-q", remote(R, sync), "main");
-      const mirrored = "projects/beta/decisions/mirror.md";
-      const anaLogin = ana.login ?? ana.name;
-      const anaAuthor = `Ana <${anaLogin}@agents.invalid>`;
-      put(
-        mirrored,
-        `---\noptions: [x, y]\nfor: [${anaLogin}]\n---\n# Which?\n`,
-      );
-      await commit("Ask which", bot);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const askedM = (
-        await poll(
-          () => one(mirrored, bearer(sync)),
-          (x) => x.status === 200,
-          "mirrored ask",
-        )
-      ).json;
-      eq(
-        [
-          askedM.asked_by?.login,
-          askedM.asked_by?.name,
-          askedM.asked_by?.pushed_by,
-          askedM.feedback,
-        ],
-        [botLogin, "Bot", sync.name, null],
-        "asked by the commit's author, pushed by the mirror",
-      );
-      put(
-        mirrored,
-        `---\noptions: [x, y]\nfor: [${anaLogin}]\n---\n# Which?\n\n## Feedback\nWhat is y?\n`,
-      );
-      await commit("Feedback on which", anaAuthor);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const fedM = (
-        await poll(
-          () => one(mirrored, bearer(sync)),
-          (x) => x.status === 200 && x.json.feedback !== null,
-          "mirrored feedback",
-        )
-      ).json;
-      eq(
-        [fedM.asked_by?.login, fedM.feedback?.login, fedM.feedback?.pushed_by],
-        [botLogin, anaLogin, sync.name],
-        "the feedback is the other author's, though sync pushed both",
-      );
-      put(
-        mirrored,
-        `---\noptions: [x, y, z]\nfor: [${anaLogin}]\n---\n# Which?\n\n## Feedback\nWhat is y?\n\n## z\nNeither.\n`,
-      );
-      await commit("Add z", bot);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const revisedM = (
-        await poll(
-          () => one(mirrored, bearer(sync)),
-          (x) => x.json.options.length === 3,
-          "mirrored revision",
-        )
-      ).json;
-      eq(
-        [revisedM.asked_by?.login, revisedM.feedback],
-        [botLogin, null],
-        "the asking author's revision answers it",
-      );
-    },
+  // Retired: "record: decisions: open ones, whom they ask, and who decided". It read decision files
+  // through MCP's `decision` tool and the record's `decisions`, which landing 1 of 2 of back-word's
+  // 34edaa379 removed with ask/decide ("The decision tools and pages go"; landing 2 takes the record's
+  // decision kind); questions are issues and mentions now. The later checks need what it set up: the
+  // config naming each project's branch, and the stranger's authorship of it.
+  await git(work, "checkout", "-q", "main");
+  put(
+    ".githost/config",
+    "status: STATUS.md\nbranch: project/{name}\nissues: issues/\nboard:\n  column: state\n  order: rank\n",
   );
+  const configured = await commit("config", stranger);
+  await git(work, "push", "-q", remote(R, sync), "main");
+  await indexed(configured, "the config");
 
   await check(
     "record: a branched project's issues are its branch and the default branch, unioned by path against where they last met",
@@ -2109,20 +1749,10 @@ export async function run(t: Helpers) {
       const issue = (name: string, state: string) =>
         put(`${dir}/${name}`, `---\nstate: ${state}\n---\n# ${name}\n`);
       const cards = async () =>
-        (
-          await ok<Board>(
-            "GET",
-            `${path}/board?project=${encodeURIComponent("projects/alpha")}`,
-          )
-        ).columns
+        (await readBoard(full, "projects/alpha")).json.columns
           .flatMap((c) => c.cards)
           .filter((k) => k.path.startsWith(`${dir}/u-`))
-          .map((k) => [
-            k.path.slice(dir.length + 1),
-            k.state,
-            k.branch,
-            k.diverged,
-          ])
+          .map((k) => [k.path.slice(dir.length + 1), k.state, k.branch])
           .sort((x, y) => String(x[0]).localeCompare(String(y[0])));
       // Filed on main: on the branched project's board without a merge.
       await git(work, "checkout", "-q", "main");
@@ -2132,9 +1762,9 @@ export async function run(t: Helpers) {
       await commit("file three of alpha's issues on main", bot);
       await git(work, "push", "-q", remote(R, sync), "main");
       const filed = [
-        ["u-branch-gone.md", "todo", null, false],
-        ["u-edit.md", "todo", null, false],
-        ["u-main-gone.md", "todo", null, false],
+        ["u-branch-gone.md", "todo", null],
+        ["u-edit.md", "todo", null],
+        ["u-main-gone.md", "todo", null],
       ];
       await poll(cards, (x) => x.length === 3, "main's issues");
       eq(await cards(), filed, "read from main");
@@ -2153,8 +1783,8 @@ export async function run(t: Helpers) {
       await commit("close u-edit, drop u-main-gone, file u-main-new", bot);
       await git(work, "push", "-q", remote(R, sync), "main");
       const after = [
-        ["u-edit.md", "doing", "project/alpha", true],
-        ["u-main-new.md", "todo", null, false],
+        ["u-edit.md", "doing", "project/alpha"],
+        ["u-main-new.md", "todo", null],
       ];
       await poll(
         cards,
@@ -2164,53 +1794,53 @@ export async function run(t: Helpers) {
       eq(
         await cards(),
         after,
-        "both changed u-edit: the branch's, marked; each side's deletion since they met wins; main's new file shows",
+        "both changed u-edit: the branch's; each side's deletion since they met wins; main's new file shows",
+      );
+      // "marked diverged: true" (docs/api/issues.md "The board"): MCP's brief card says `diverged: true`
+      // where it applies and leaves it out otherwise (apps/mcp/src/tools/board-tools.ts `brief`).
+      const marks = (await readBoard(full, "projects/alpha")).json.columns
+        .flatMap((c) => c.cards)
+        .filter((k) => k.path.startsWith(`${dir}/u-`))
+        .map((k) => [k.path.slice(dir.length + 1), k.diverged])
+        .sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+      eq(
+        marks,
+        [
+          ["u-edit.md", true],
+          ["u-main-new.md", false],
+        ],
+        "the card both sides changed is marked diverged",
       );
     },
   );
 
-  await check(
-    "record: a card says when each assignee last updated a ref here, and null for one who never has",
-    async () => {
-      await git(work, "checkout", "-q", "main");
-      await git(work, "pull", "-q", remote(R, sync), "main");
-      const p = "issues/active.md";
-      put(
-        p,
-        `---\nstate: todo\nassignees: ["@${sync.name.toUpperCase()}", nobody-here]\n---\n# Who's around\n`,
-      );
-      await commit("file active", bot);
-      await git(work, "push", "-q", remote(R, sync), "main");
-      const card = async () =>
-        (await ok<Board>("GET", `${path}/board`)).columns
-          .flatMap((c) => c.cards)
-          .find((k) => k.path === p);
-      const k = (await poll(card, (x) => x !== undefined, "the card"))!;
-      const mine = k.assignees_active[`@${sync.name.toUpperCase()}`];
-      expect(
-        typeof mine === "string" && Date.now() - Date.parse(mine) < 10 * 60_000,
-        `sync pushed just now, matched case aside and with "@": ${JSON.stringify(k.assignees_active)}`,
-      );
-      eq(k.assignees_active["nobody-here"], null, "never updated a ref here");
-    },
-  );
+  // Retired: a card's `assignees_active` (when each assignee last updated a ref) was the old
+  // gateway's record migration 0017. No doc promises it and nothing on the system makes it
+  // (sys-battery on githost#19).
 
   await check(
     "projects: any repository makes a project or an issue with no setup, one commit as the caller",
     async () => {
       const P = `${R}-plain`;
-      await ok("POST", "/api/repos", {
-        body: { name: P, writers: [sync.name], readers: [kim.name] },
-      });
+      await mkRepo(P, { writers: [sync], readers: [kim] });
       const plain = join(tmp, "record-plain");
       await git(tmp, "init", "-q", "-b", "main", plain);
       writeFileSync(join(plain, "README.md"), "code\n");
       await git(plain, "add", ".");
       await git(plain, "commit", "-qm", "code", `--author=${stranger}`);
       await git(plain, "push", "-q", remote(P, sync), "main");
+      // The record reads a repository's first push before it has an issue folder to write to.
+      await poll(
+        () =>
+          ok<Record_>("GET", `/api/repos/acceptance/${P}/record`, {
+            auth: bearer(sync),
+          }),
+        (v) => !v.pending && v.built_from !== null,
+        "the plain repository's record",
+      );
       const made = await call<{ path: string; commit: string }>(
         "POST",
-        `/api/repos/${P}/projects`,
+        `/api/repos/acceptance/${P}/projects`,
         { auth: bearer(sync), body: { name: "Web UI", parent: "projects" } },
       );
       eq(
@@ -2220,7 +1850,7 @@ export async function run(t: Helpers) {
       );
       eq(
         (
-          await call("POST", `/api/repos/${P}/projects`, {
+          await call("POST", `/api/repos/acceptance/${P}/projects`, {
             auth: bearer(sync),
             body: { name: "web ui", parent: "projects" },
           })
@@ -2230,7 +1860,7 @@ export async function run(t: Helpers) {
       );
       eq(
         (
-          await call("POST", `/api/repos/${P}/projects`, {
+          await call("POST", `/api/repos/acceptance/${P}/projects`, {
             auth: bearer(kim),
             body: { name: "Mine" },
           })
@@ -2240,7 +1870,7 @@ export async function run(t: Helpers) {
       );
       eq(
         (
-          await call("POST", `/api/repos/${P}/projects`, {
+          await call("POST", `/api/repos/acceptance/${P}/projects`, {
             auth: bearer(sync),
             body: { name: "x", parent: "../up" },
           })
@@ -2250,19 +1880,21 @@ export async function run(t: Helpers) {
       );
       const issue = await call<{ subject: string; commit: string | null }>(
         "POST",
-        `/api/repos/${P}/conversations`,
+        `/api/repos/acceptance/${P}/conversations`,
         { auth: bearer(sync), body: { title: "First bug" } },
       );
       eq(
         [issue.status, issue.json.subject, typeof issue.json.commit],
         [201, "file:issues/first-bug.md", "string"],
-        "an issue file, its folder made by the same commit",
+        `an issue file, its folder made by the same commit: ${issue.text}`,
       );
       const page = await poll(
         () =>
           ok<{
             projects: { path: string; status_line: string | null }[];
-          }>("GET", `/api/repos/${P}/projects?path=`),
+          }>("GET", `/api/repos/acceptance/${P}/projects?path=`, {
+            auth: bearer(sync),
+          }),
         (v) => v.projects.length === 1,
         "the new project on the root's page",
       );
@@ -2272,12 +1904,14 @@ export async function run(t: Helpers) {
         "the project, after the pass",
       );
       const board = await poll(
-        () => ok<Board>("GET", `/api/repos/${P}/board`),
-        (b) => b.columns.some((c) => c.cards.length > 0),
+        () => readBoard(`acceptance/${P}`, undefined, bearer(sync)),
+        (b) =>
+          (b.json as Board | null)?.columns.some((c) => c.cards.length > 0) ===
+          true,
         "the issue on the board",
       );
       eq(
-        board.columns.flatMap((c) => c.cards.map((k) => k.path)),
+        board.json.columns.flatMap((c) => c.cards.map((k) => k.path)),
         ["issues/first-bug.md"],
         "the issue on the root's board",
       );

@@ -104,7 +104,10 @@ void describe("push info", () => {
 
 void describe("devices", () => {
   void test("listed as the settings page reads them: HH:MM in the device's zone, ISO times", async () => {
-    const r = reads(() => ({ status: 200, body: { devices: [device] } }));
+    const r = reads(() => ({
+      status: 200,
+      body: { devices: [device] } satisfies Inbox.DevicesAnswer,
+    }));
     assert.deepEqual(await r.push.pushDevices(), [
       {
         id: "d1",
@@ -267,7 +270,10 @@ void describe("devices", () => {
     const r = reads((s) =>
       s.method === "DELETE"
         ? { status: 204 }
-        : { status: 200, body: { result: "gone" } },
+        : {
+            status: 200,
+            body: { result: "gone" } satisfies Inbox.DeviceTestAnswer,
+          },
     );
     await r.push.removePushDevice("d1");
     assert.deepEqual(await r.push.testPushDevice("d1"), { result: "gone" });
@@ -285,7 +291,7 @@ void describe("marks", () => {
   void test("a mark answers where it stood, as the ISO time the pages parse, or null", async () => {
     const r = reads(() => ({
       status: 200,
-      body: { previous: Date.UTC(2026, 5, 1) },
+      body: { previous: Date.UTC(2026, 5, 1) } satisfies Inbox.MarkAnswer,
     }));
     assert.equal(await r.push.mark("feed", 0), "2026-06-01T00:00:00.000Z");
     assert.deepEqual(r.sent[0], {
@@ -296,10 +302,10 @@ void describe("marks", () => {
       body: { at: 0 },
     });
     assert.equal(
-      await reads(() => ({ status: 200, body: { previous: null } })).push.mark(
-        "feed",
-        5,
-      ),
+      await reads(() => ({
+        status: 200,
+        body: { previous: null } satisfies Inbox.MarkAnswer,
+      })).push.mark("feed", 5),
       null,
     );
   });

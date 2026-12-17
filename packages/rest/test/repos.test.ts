@@ -12,6 +12,7 @@ import {
   BLANK,
   HUBBER,
   ORIGIN,
+  SECRET,
   SECRET_ERROR,
   WEB,
   mona,
@@ -41,7 +42,60 @@ void describe("getRepo", () => {
     // A repository with refs names its default branch; the protected patterns come as Repo has them.
     assert.equal(a.repository.default_branch, "main");
     assert.deepEqual(a.repository.protected_refs, ["main", "release/*"]);
+    // A writer isn't shown how pulls may be merged; GitHub shows that to an administrator.
+    assert.equal("allow_auto_merge" in a.repository, false);
     within(counts, BOUNDS.getRepo, 2);
+  });
+
+  void it("shows a fork's parent and source, each as the caller reads it, and leaves out one it can't", async () => {
+    const { deps, counts } = world(mona);
+    // BLANK as a fork of WEB, in a network that grew from `source`.
+    const forkOf = (source: number): typeof deps => ({
+      ...deps,
+      repo: {
+        get: async (ref) => {
+          const v = await deps.repo.get(ref);
+          return ref.repoId === BLANK
+            ? { ...v, repo: { ...v.repo, parentId: WEB }, sourceId: source }
+            : v;
+        },
+      },
+    });
+    const a = await getRepo(forkOf(WEB), "hubber", "blank");
+    assert.equal(a.redirected, false);
+    assert.equal(a.repository.parent?.full_name, "hubber/web");
+    assert.equal(a.repository.parent.role_name, "write");
+    assert.equal(a.repository.source?.full_name, "hubber/web");
+    within(counts, BOUNDS.getRepo, 4);
+    // A source the caller can't read isn't shown; the parent still is.
+    const b = await getRepo(forkOf(SECRET), "hubber", "blank");
+    assert.equal(b.redirected, false);
+    assert.equal(b.repository.parent?.full_name, "hubber/web");
+    assert.equal("source" in b.repository, false);
+    // A repository that isn't a fork has neither, and asks nothing more.
+    const c = world(mona);
+    const plain = await getRepo(c.deps, "hubber", "web");
+    assert.equal(plain.redirected, false);
+    assert.equal("parent" in plain.repository, false);
+    within(c.counts, 2, 2);
+  });
+
+  void it("shows an administrator the merge settings an edit sets, so they can read back what they set", async () => {
+    const { deps } = world(mona);
+    const a = await getRepo(deps, "hubber", "blank");
+    assert.equal(a.redirected, false);
+    assert.equal(a.repository.role_name, "admin");
+    const r: Readonly<Record<string, unknown>> = a.repository;
+    assert.deepEqual(
+      [
+        r["allow_merge_commit"],
+        r["allow_squash_merge"],
+        r["allow_rebase_merge"],
+        r["allow_auto_merge"],
+        r["delete_branch_on_merge"],
+      ],
+      [true, true, true, false, false],
+    );
   });
   void it("answers an empty repository's default branch as null, as GitHub does", async () => {
     const { deps, counts } = world(mona);

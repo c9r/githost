@@ -29,7 +29,9 @@ import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
+import * as TimelineSql from "../timeline/timeline-sql.ts";
 import * as IngestSql from "./ingest-sql.ts";
+import * as Ingest from "./ingest.ts";
 import {
   MAX_DELIVER_EVENTS,
   SEARCH_TEXT,
@@ -116,6 +118,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     !isIds(v.requested) ||
     !isIds(v.labelIds) ||
     v.labelIds.length > Reviews.MAX_LABELS ||
+    !isIntOrNull(v.parent) ||
+    !isIntOrNull(v.typeId) ||
     !isInt(v.createdAt) ||
     !isInt(v.updatedAt) ||
     !isIntOrNull(v.closedAt) ||
@@ -137,6 +141,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     assignees: v.assignees,
     requested: v.requested,
     labelIds: v.labelIds,
+    parent: v.parent,
+    typeId: v.typeId,
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
     closedAt: v.closedAt,
@@ -229,6 +235,32 @@ function parseEvent(v: unknown): StreamEvent | null {
       return isInt(v.accountId)
         ? { ...base, type: v.type, accountId: v.accountId }
         : null;
+    case "account/session": {
+      const moment = Ingest.SESSION_MOMENTS.find((m) => m === v.moment);
+      const why =
+        v.why === null ? null : Ingest.SESSION_WHYS.find((w) => w === v.why);
+      return isInt(v.accountId) &&
+        isStr(v.session) &&
+        v.session !== "" &&
+        moment !== undefined &&
+        why !== undefined &&
+        (moment === "waiting" ? isInt(v.until) : v.until === null) &&
+        (v.detail === null ||
+          (isStr(v.detail) && v.detail.length <= Ingest.MAX_SESSION_DETAIL))
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            session: v.session,
+            moment,
+            why,
+            until: moment === "waiting" && isInt(v.until) ? v.until : null,
+            detail: isStr(v.detail) && v.detail.trim() !== "" ? v.detail : null,
+            // Absent from a moment its Account wrote before it said who.
+            by: moment === "ended" && isInt(v.by) ? v.by : null,
+          }
+        : null;
+    }
     case "account/plan": {
       const limits = parseLimits(v.limits);
       return isInt(v.accountId) && limits !== null
@@ -491,6 +523,7 @@ function applyEvent(
     case "account/retired":
     case "account/grant":
     case "account/chain":
+    case "account/session":
       if (stream.kind !== "account" || stream.id !== e.accountId) return false;
       break;
     case "repo/created":
@@ -569,6 +602,11 @@ function applyEvent(
       // A repository's collaborators stop listing it as its maker's.
       MadeOps.gone(context, e.accountId);
       ReachOps.retired(context, e.accountId, Date.now());
+      // And every other organization's that counts it as a member.
+      ViewsOps.retired(context, e.accountId, Date.now());
+      return true;
+    case "account/session":
+      TimelineSql.insertSession(sql, e);
       return true;
     case "account/chain":
       // An unreadable chain is kept as none: only the agent and the home's owners read its pages.

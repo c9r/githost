@@ -32,7 +32,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "./deps.ts";
 import { count, invalid, oneOf, onlyFields, text, type Body } from "./body.ts";
 import { reactionContent, reactionShape } from "./issues.ts";
-import { namesOf, notFound, reachAsked, repoAndMentions } from "./names.ts";
+import { namesOf, notFound, repoAndMentions } from "./names.ts";
 import {
   cursorOf,
   keyOf,
@@ -125,7 +125,7 @@ export async function submitReview(
   reviewId: number,
   b: Body,
 ) {
-  onlyFields(b, ["event", "body", "reach"]);
+  onlyFields(b, ["event", "body"]);
   const event = oneOf(b, "event", [
     "APPROVE",
     "REQUEST_CHANGES",
@@ -134,7 +134,6 @@ export async function submitReview(
   if (event === undefined)
     throw invalid("event is required: APPROVE, REQUEST_CHANGES or COMMENT");
   const body = text(b, "body");
-  const reach = reachAsked(b["reach"]);
   const d = await repoNamed(deps, owner, name);
   const draft = await ownPending(deps, d, number, reviewId);
   const said = [
@@ -142,20 +141,16 @@ export async function submitReview(
     ...draft.comments.map((c) => c.body),
   ];
   const { mentionsIn } = await repoAndMentions(deps, owner, name, said);
-  const told = said.map((t) => mentionsIn(t, reach));
+  const told = said.map((t) => mentionsIn(t));
   const mentions = [...new Set(told.flatMap((m) => m.mentions ?? []))];
   const mentionedTeams = [
     ...new Set(told.flatMap((m) => m.mentionedTeams ?? [])),
   ];
-  const asked = Object.fromEntries(
-    told.flatMap((m) => Object.entries(m.reach ?? {})),
-  );
   const v = await submitPending(deps.collab, d.id, number, {
     event,
     ...(body === undefined ? {} : { body }),
     ...(mentions.length === 0 ? {} : { mentions }),
     ...(mentionedTeams.length === 0 ? {} : { mentionedTeams }),
-    ...(Object.keys(asked).length === 0 ? {} : { reach: asked }),
   });
   return { review: await reviewOf(deps, d, v), said };
 }

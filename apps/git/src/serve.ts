@@ -29,7 +29,7 @@ import {
 } from "./protocol.ts";
 import { reportStatus, WireError } from "./wire/wire.ts";
 import {
-  ANON_PERIOD_S,
+  VERIFY_PERIOD_S,
   CREDENTIAL_PERIOD_S,
   GIT_LIMIT,
   GIT_STARTS,
@@ -135,25 +135,50 @@ function text(status: number, body: string): Response {
 const RATE_RETRY_S = 60;
 
 /** Seconds git is told to wait on a 503 that names none. */
-const UNAVAILABLE_RETRY_S = 5;
+export const UNAVAILABLE_RETRY_S = 5;
+
+/** A Durable Object error the runtime marks as worth retrying: an overloaded or resetting object. */
+function retryableObjectError(e: Error): boolean {
+  return (
+    ("overloaded" in e && e.overloaded === true) ||
+    ("retryable" in e && e.retryable === true)
+  );
+}
+
+/** git's 503: try again in `wait` seconds, with words git prints. */
+function unavailable(message: string, wait: number): Response {
+  return new Response(`${message}\n`, {
+    status: 503,
+    headers: {
+      "retry-after": String(wait),
+      "content-type": "text/plain; charset=utf-8",
+      ...NO_CACHE,
+    },
+  });
+}
+
+const BUSY =
+  "githost is busy with this repository just now. Try again shortly.";
 
 /**
  * What git answers for an error a call threw. A refusal keeps its status and says why, so git
  * prints the reason rather than "500": a 4xx from auth or repo (403 agent-stopped, say) as given,
- * 429 with its Retry-After, and 401 as git's challenge with auth's words. A 503 (a seal a Worker
- * can't open while a deploy changes over) stays a 503 with Retry-After, so the client can try again
- * once it's over. Anything else is a 500.
+ * 429 with its Retry-After, and 401 as git's challenge with auth's words. A repository that is busy
+ * rather than broken is a 503 with Retry-After, so the client can try again: a 503 (a seal a Worker
+ * can't open while a deploy changes over, or lib's domain-fetch finding an object overloaded), a
+ * 502 or 504 (a hop that failed or timed out), or a Durable Object error the runtime marks
+ * overloaded or retryable. Anything else is a 500.
  */
 export function failedResponse(e: unknown): Response {
-  if (!(e instanceof HttpError)) return text(500, "internal error");
+  if (!(e instanceof Error)) return text(500, "internal error");
+  if (!(e instanceof HttpError))
+    return retryableObjectError(e)
+      ? unavailable(BUSY, UNAVAILABLE_RETRY_S)
+      : text(500, "internal error");
   if (e.status === 503)
-    return new Response(`${e.message}\n`, {
-      status: 503,
-      headers: {
-        "retry-after": String(e.retryAfter ?? UNAVAILABLE_RETRY_S),
-        ...NO_CACHE,
-      },
-    });
+    return unavailable(e.message, e.retryAfter ?? UNAVAILABLE_RETRY_S);
+  if (e.status === 502 || e.status === 504)
+    return unavailable(BUSY, e.retryAfter ?? UNAVAILABLE_RETRY_S);
   if (e.status === 401) return challenge(e.message);
   if (e.status === 429) return tooMany(e.retryAfter ?? RATE_RETRY_S, e.message);
   if (e.status >= 400 && e.status < 500) return text(e.status, e.message);
@@ -615,7 +640,7 @@ async function identify(
     // since its seal was cached goes on with a fresh seal, if auth gives one. It verified within the
     // minute, so its address isn't charged again.
     if (charged.refused === "credential") return challenge();
-  } else if (!(await deps.admitVerify(ip))) return tooMany(ANON_PERIOD_S);
+  } else if (!(await deps.admitVerify(ip))) return tooMany(VERIFY_PERIOD_S);
   const v = await deps.verify(credential, rid);
   if ("seal" in v) {
     await deps.cacheSeal(credential, v.seal, v.exp);

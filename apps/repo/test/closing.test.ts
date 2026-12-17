@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import * as IssuesClosing from "../src/issues/issues-closing.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as ProjectItemsSql from "../src/project-items/project-items-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
@@ -142,7 +143,7 @@ function move(
   old: string,
   next: string,
   ownerId: number | null = null,
-  hook?: string,
+  over: Partial<Acts.Def> = {},
 ): void {
   access.context.storage.transactionSync(() =>
     RefsOps.apply(
@@ -152,9 +153,6 @@ function move(
         act: actOf(by, ownerId, over),
         reason: "push",
         session: null,
-        chain: [],
-        hook,
-        countsAs: null,
       },
       T0,
       true,
@@ -880,8 +878,7 @@ describe("closes #n for issue files", () => {
         numbers: out.files.slice(0, 20),
         pull: null,
         commit: C,
-        by: { accountId: PERSON, ownerId: null },
-        grantVersion: null,
+        by: { accountId: PERSON, chain: [] },
         tries: 0,
       },
       {
@@ -889,14 +886,13 @@ describe("closes #n for issue files", () => {
         numbers: out.files.slice(20),
         pull: null,
         commit: C,
-        by: { accountId: PERSON, ownerId: null },
-        grantVersion: null,
+        by: { accountId: PERSON, chain: [] },
         tries: 0,
       },
     ]);
   });
 
-  it("carries the grant version an agent pushed with to the jobs that close as it, and starts a new range once that changed", async () => {
+  it("closes as the act that pushed, and starts a new range once what the pusher could do changed", async () => {
     const out = await withCollab(async (plain) => {
       const { sql } = plain.context;
       const file = sql
@@ -930,17 +926,85 @@ describe("closes #n for issue files", () => {
       await drain(access);
       return {
         ranges,
-        jobs: access.context.sql
-          .exec<{ v: number | null }>(
-            "SELECT json_extract(payload, '$.grantVersion') AS v FROM actor_queue WHERE type = 'record/close'",
-          )
-          .toArray(),
+        jobs: acts(
+          "payload ->> '$.act' AS act FROM actor_queue WHERE type = 'record/close'",
+        ),
       };
     });
     expect(out.ranges).toEqual([
-      { v: 3, new: C },
-      { v: 4, new: D },
+      [AGENT, [OWNER], 0],
+      [AGENT, [OWNER], 1],
     ]);
-    expect(out.jobs).toEqual([{ v: 3 }]);
+    // An organization's agent holds a role only through its chain: the job judges it with it.
+    expect(out.jobs).toEqual([[AGENT, [OWNER], 0]]);
+  });
+
+  it("closes an issue of a folder's Project only when the pusher's paths cover the folder, else says why it stays open", async () => {
+    const HOOKS = 70;
+    const out = await withCollab(async (plain) => {
+      const { sql } = plain.context;
+      ProjectItemsSql.setFolder(sql, HOOKS, "projects/hooks");
+      const filed = (title: string): number => {
+        const n = issue(plain, title);
+        ProjectItemsSql.join(sql, n, { projectId: HOOKS, itemId: n }, T0);
+        return n;
+      };
+      const outside = filed("Outside the token");
+      const loose = issue(plain, "In no folder");
+      const inside = filed("Within the token");
+      const queuedOne = filed("Moved by nobody");
+      const access = withLog(
+        plain,
+        chain([
+          commitOf(D, "Fixes #" + String(queuedOne)),
+          commitOf(C, "Fixes #" + String(inside)),
+          commitOf(
+            B,
+            "Fixes #" + String(outside) + ", fixes #" + String(loose),
+          ),
+        ]),
+        [],
+      );
+      // As can() records a token held to `paths`.
+      const on = (old: string, next: string, paths: readonly string[]): void =>
+        move(access, OWNER, "refs/heads/main", old, next, null, {
+          credential: onToken(paths),
+        });
+      const state = (n: number) => IssuesSql.selectRow(sql, n)?.state;
+      const held = (n: number) =>
+        sql
+          .exec<{ why: string | null }>(
+            "SELECT json_extract(data, '$.heldOpen') AS why FROM issue_events WHERE number = ? AND json_extract(data, '$.event') = 'referenced'",
+            n,
+          )
+          .toArray()
+          .map((r) => r.why);
+      on(ZERO, A, ["projects/other/"]);
+      on(A, B, ["projects/other/"]);
+      await drain(access);
+      const first = {
+        outside: state(outside),
+        loose: state(loose),
+        why: held(outside),
+      };
+      on(B, C, ["projects/hooks/"]);
+      await drain(access);
+      // Moved by nobody githost can name: nothing says what they may do, so nothing closes.
+      move(access, OWNER, "refs/heads/main", C, D, null, Acts.nobody);
+      await drain(access);
+      return {
+        first,
+        inside: state(inside),
+        queued: state(queuedOne),
+        queuedWhy: held(queuedOne),
+      };
+    });
+    expect(out.first.outside).toBe("open");
+    expect(out.first.loose).toBe("closed");
+    expect(out.first.why).toHaveLength(1);
+    expect(out.first.why[0]).toContain("projects/hooks/");
+    expect(out.inside).toBe("closed");
+    expect(out.queued).toBe("open");
+    expect(out.queuedWhy[0]).toContain("queued work");
   });
 });

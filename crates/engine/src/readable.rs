@@ -54,22 +54,6 @@ pub(crate) struct Judge {
 impl Judge {
     /// `r`'s set and packs, under `view` (which lists every pack `fresh` names).
     pub(crate) fn of(cfg: &Cfg, repo: &str, view: &View, r: &Readable) -> Res<Judge> {
-        let reach = match &r.reach {
-            None => None,
-            Some(k) if !valid_key(k, repo) => return Err(format!("readable: {k} isn't this repository's").into()),
-            Some(k) => {
-                let path = fetched(cfg, repo, k)?;
-                let file = std::fs::File::open(&path)?;
-                if file.metadata()?.len() == 0 {
-                    // Nothing reachable (a repository with no refs): a map of no bytes isn't one.
-                    Some(Set::Empty)
-                } else {
-                    // SAFETY: the file is written whole under another name and renamed into place,
-                    // and never written again (`install`), so no mapping sees it change.
-                    Some(Set::Mapped(unsafe { memmap2::Mmap::map(&file)? }))
-                }
-            }
-        };
         let dir = view.dir().join("objects").join("pack");
         let mut fresh = Vec::new();
         for k in &r.fresh {
@@ -77,7 +61,19 @@ impl Judge {
             let Ok(name) = listed_name(cfg, repo, k) else { continue };
             fresh.push(gix_pack::index::File::at(dir.join(format!("pack-{name}.idx")), gix::hash::Kind::Sha1)?);
         }
-        Ok(Judge { reach, fresh })
+        Ok(Judge { reach: reach(cfg, repo, r)?, fresh })
+    }
+
+    /// `r`'s set and packs, among `packs` (ranged.rs `open`, which opened every pack `fresh` names
+    /// that's still listed).
+    pub(crate) fn of_packs(cfg: &Cfg, repo: &str, packs: &[crate::ranged::Pack], r: &Readable) -> Res<Judge> {
+        let mut fresh = Vec::new();
+        for k in &r.fresh {
+            // Rewritten since the list was read: its output is listed in its place.
+            let Some(p) = packs.iter().find(|p| p.key() == k.as_str()) else { continue };
+            fresh.push(gix_pack::index::File::at(p.idx.path(), gix::hash::Kind::Sha1)?);
+        }
+        Ok(Judge { reach: reach(cfg, repo, r)?, fresh })
     }
 
     /// May `id` be read by its id?
@@ -89,6 +85,26 @@ impl Judge {
     pub(crate) fn refused<'a>(&self, ids: &'a [String]) -> Option<&'a str> {
         ids.iter().find(|s| ObjectId::from_hex(s.as_bytes()).map_or(true, |id| !self.holds(&id))).map(String::as_str)
     }
+}
+
+/// The last scan's reachable set that `r` names, mapped.
+fn reach(cfg: &Cfg, repo: &str, r: &Readable) -> Res<Option<Set>> {
+    Ok(match &r.reach {
+        None => None,
+        Some(k) if !valid_key(k, repo) => return Err(format!("readable: {k} isn't this repository's").into()),
+        Some(k) => {
+            let path = fetched(cfg, repo, k)?;
+            let file = std::fs::File::open(&path)?;
+            if file.metadata()?.len() == 0 {
+                // Nothing reachable (a repository with no refs): a map of no bytes isn't one.
+                Some(Set::Empty)
+            } else {
+                // SAFETY: the file is written whole under another name and renamed into place,
+                // and never written again (`install`), so no mapping sees it change.
+                Some(Set::Mapped(unsafe { memmap2::Mmap::map(&file)? }))
+            }
+        }
+    })
 }
 
 /// A stored set's ids, sorted.

@@ -225,6 +225,7 @@ async function listIssues(
     assignee: p.get("assignee"),
     creator: p.get("creator"),
     mentioned: p.get("mentioned"),
+    type: p.get("type"),
     milestone: p.get("milestone"),
     since: p.get("since"),
     sort: p.get("sort"),
@@ -245,6 +246,7 @@ async function listRepoComments(
     owner,
     name,
     pageQueryOf(call.url),
+    call.url.searchParams.get("since"),
   );
   return pageResponse(deps.origin, call.url, page);
 }
@@ -396,6 +398,69 @@ async function assigneesRoute(
     ),
     add ? 201 : 200,
   );
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/issues/:number/sub_issues */
+async function listSubIssues(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const deps = await depsOf(call, READ_METER);
+  const page = await Issues.listSubIssues(
+    deps,
+    owner,
+    name,
+    n,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/issues/:number/parent */
+async function getParent(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const deps = await depsOf(call, READ_METER);
+  return json(await Issues.getParent(deps, owner, name, n));
+}
+
+/**
+ * @route POST /api/v3/repos/:owner/:repo/issues/:number/sub_issues
+ * @route DELETE /api/v3/repos/:owner/:repo/issues/:number/sub_issue
+ * @route PATCH /api/v3/repos/:owner/:repo/issues/:number/sub_issues/priority
+ */
+async function subIssueRoute(
+  call: RestCall,
+  how: "add" | "remove" | "reprioritize",
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const { deps, body } = await writing(call);
+  if (how === "add")
+    return json(await Issues.addSubIssue(deps, owner, name, n, body), 201);
+  if (how === "remove")
+    return json(await Issues.removeSubIssue(deps, owner, name, n, body));
+  return json(await Issues.reprioritizeSubIssue(deps, owner, name, n, body));
+}
+
+/** @route POST /api/v3/repos/:owner/:repo/issues/import */
+async function importRoute(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const { deps, body } = await writing(call);
+  const { issue, made } = await Issues.importIssue(deps, owner, name, body);
+  return json(issue, made ? 201 : 200);
 }
 
 /**
@@ -556,10 +621,14 @@ export {
   listMilestones,
   listReactions,
   listRepoComments,
+  importRoute,
   lockRoute,
   milestoneRoute,
   getIssue,
   listComments,
+  listSubIssues,
+  getParent,
+  subIssueRoute,
   patchIssue,
   postComment,
   postIssue,

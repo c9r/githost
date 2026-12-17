@@ -79,13 +79,13 @@ function receiveMergeQueueMessage(
 const mergeQueuePolicies: Queue.Policies<MergeQueueMessage> = {
   "merge-queue/build": {
     kind: "may-be-dropped",
-    why: "One group build at a time, ordered behind the change that started it. A lost build leaves its entry building past the stall time, and the base's tick queues it again. MergePath's engine merge and push hooks.",
-    cost: 4,
+    why: "One group build at a time, ordered behind the change that started it. A lost build leaves its entry building past the stall time, and the base's tick queues it again. MergePath's engine merge and push hooks, or when the engine finds a githost token the refusal's owner login and leaked-queue send (2). Before them, whether the agents that arranged the merge were stopped since (merge-arranged.ts, ≤2).",
+    cost: 8,
   },
   "merge-queue/land": {
     kind: "may-be-dropped",
-    why: "Lands the first entry once its group passed. A lost landing leaves its entry locked past the stall time, and the base's tick queues it again. MergePath's prepare: can() for the enqueuer, its changed paths when path-limited (2), and the hooks it registers (2).",
-    cost: 5,
+    cost: 14,
+    why: "Lands the first entries whose groups passed, at most MAX_LAND_TOGETHER (5) whatever the rule's max_entries_to_merge. A lost landing leaves its first entry locked past the stall time, and the base's tick queues it again. MergePath's prepare for each (LAND_SUBREQUESTS_PER_ENTRY, 6): can() for the enqueuer, its changed paths when path-limited (2), the hooks it registers (2), and the enqueuer's login.",
   },
   "merge-queue/tick": {
     kind: "may-be-dropped",

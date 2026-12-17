@@ -157,11 +157,13 @@ function seedMain(access: Repo.ContextAccess): void {
 }
 
 describe("overlap: the index", () => {
-  it("takes branches other than the default and the merge queue's, and pull heads; a delete forgets", async () => {
+  it("takes branches other than the default, the merge queue's and saved work (ended/), and pull heads; a delete forgets", async () => {
     await withCollab(async (access) => {
       seedMain(access);
       push(access, agent, "main", B, changed("x.ts"));
       push(access, agent, "gh-readonly-queue/main/pr-1", B, changed("x.ts"));
+      // A stopped agent's saved work is a copy, not work going on.
+      push(access, agent, "ended/a1/20261216T1200Z", B, changed("x.ts"));
       expect(queued(access).filter((m) => m.type === "overlap/fold")).toEqual(
         [],
       );
@@ -550,7 +552,12 @@ describe("overlap: reads", () => {
 /** `access` answering mergeability's paths with `paths` (or failing), recording calls. */
 function measuring(
   access: Repo.ContextAccess,
-  paths: string[] | "fail" | "refused" | { truncated: string[] },
+  paths:
+    | string[]
+    | "fail"
+    | "refused"
+    | { truncated: string[] }
+    | { unrelated: string[] },
   calls: EngineCall[],
 ): Repo.ContextAccess {
   const engine =
@@ -569,13 +576,27 @@ function measuring(
               { ok: true, value: { paths: { paths, truncated: false } } },
               calls,
             )
-          : engineAnswering(
-              {
-                ok: true,
-                value: { paths: { paths: paths.truncated, truncated: true } },
-              },
-              calls,
-            );
+          : "unrelated" in paths
+            ? engineAnswering(
+                {
+                  ok: true,
+                  value: {
+                    paths: {
+                      paths: paths.unrelated,
+                      truncated: false,
+                      unrelated: true,
+                    },
+                  },
+                },
+                calls,
+              )
+            : engineAnswering(
+                {
+                  ok: true,
+                  value: { paths: { paths: paths.truncated, truncated: true } },
+                },
+                calls,
+              );
   return {
     ...access,
     context: { ...access.context, ports: { ...access.context.ports, engine } },
@@ -704,6 +725,30 @@ describe("overlap: review round 1", () => {
     });
   });
 
+  it("never tells of saved work (ended/), even indexed before it was left out and pushed a moment ago", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      const access = measuring(plain, ["shared.ts"], calls);
+      const saved = HEADS + "ended/a1/20261216T1200Z";
+      access.context.sql.exec(
+        "INSERT INTO refs (name, oid) VALUES (?, ?)",
+        saved,
+        B,
+      );
+      access.context.sql.exec(
+        "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'shared.ts', ?, NULL, ?)",
+        saved,
+        AGENT,
+        T0,
+      );
+      push(access, agent2, "new", C, changed("shared.ts"));
+      await foldAll(access);
+      expect(notices(access, AGENT)).toEqual([]);
+      expect(notices(access, AGENT2)).toEqual([]);
+    });
+  });
+
   it("a stacked branch is measured against its pull request's base", async () => {
     const calls: EngineCall[] = [];
     await withCollab(async (plain) => {
@@ -740,6 +785,27 @@ describe("overlap: review round 1", () => {
       await foldAll(access, T0);
       expect(calls).toHaveLength(5);
       expect(rowsOf(access, "feature")).toEqual(["new.ts", "old.ts"]);
+    });
+  });
+
+  it("a branch of another history (no merge base with the default branch) holds no paths and tells no one", async () => {
+    await withCollab(async (plain) => {
+      seedMain(plain);
+      push(plain, agent2, "project", B, changed("PRINCIPLES.md"));
+      await foldAll(plain);
+      const calls: EngineCall[] = [];
+      // Another history: the engine finds no merge base, so its paths are every file it has.
+      const access = measuring(
+        plain,
+        { unrelated: ["PRINCIPLES.md", "a.md", "b.md"] },
+        calls,
+      );
+      push(access, agent, "orphan", C, changed("PRINCIPLES.md"));
+      await foldAll(access);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(rowsOf(access, "orphan")).toEqual([]);
+      expect(notices(access, AGENT2)).toEqual([]);
+      expect(notices(access, AGENT)).toEqual([]);
     });
   });
 
@@ -980,12 +1046,18 @@ describe("overlap: a merged pull request changes the watched files", () => {
     await withCollab(async (access) => {
       const merge = (number: number, oid: string): void =>
         access.context.storage.transactionSync(() =>
-          PullsOps.recordMerged(access, acting(OTHER, "admin"), number, {
-            at: T0 + 2,
-            by: person,
-            oid,
-            method: "merge",
-          }),
+          PullsOps.recordMerged(
+            access,
+            acting(OTHER, "admin"),
+            number,
+            {
+              at: T0 + 2,
+              by: person,
+              oid,
+              method: "merge",
+            },
+            null,
+          ),
         );
       seedMain(access);
       push(access, agent2, "nav", C, changed("src/nav.ts"));

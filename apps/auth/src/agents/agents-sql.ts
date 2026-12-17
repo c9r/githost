@@ -182,6 +182,8 @@ interface InTree extends Owned {
   readonly path: string;
   /** How many live agents it made: past the depth asked, where to look further. */
   readonly children: number;
+  /** Who made the root it's under: the person heading its chain (a retired agent's id, where one made it). */
+  readonly top: number | null;
 }
 
 /**
@@ -199,20 +201,27 @@ function pageTree(
   limit: number,
 ): InTree[] {
   const rows = sql
-    .exec<OwnedRow & { depth: number; path: string; children: number }>(
-      "WITH RECURSIVE T (id, depth, path) AS (" +
-        "SELECT accountId, 1, nameLc FROM OwnedAgent WHERE retiredAt IS NULL AND made = 1 AND " +
+    .exec<
+      OwnedRow & {
+        depth: number;
+        path: string;
+        children: number;
+        top: number | null;
+      }
+    >(
+      "WITH RECURSIVE T (id, depth, path, top) AS (" +
+        "SELECT accountId, 1, nameLc, creatorId FROM OwnedAgent WHERE retiredAt IS NULL AND made = 1 AND " +
         "(CASE WHEN ? IS NULL THEN creatorId NOT IN (SELECT accountId FROM OwnedAgent " +
         "WHERE retiredAt IS NULL AND made = 1) " +
         "ELSE creatorId = ? END) " +
-        "UNION ALL SELECT o.accountId, T.depth + 1, T.path || char(1) || o.nameLc " +
+        "UNION ALL SELECT o.accountId, T.depth + 1, T.path || char(1) || o.nameLc, T.top " +
         "FROM T JOIN OwnedAgent o ON o.creatorId = T.id " +
         "WHERE T.depth < ? AND o.retiredAt IS NULL AND o.made = 1) " +
         "SELECT " +
         OWNED_COLUMNS.split(", ")
           .map((c) => "a." + c)
           .join(", ") +
-        ", T.depth AS depth, T.path AS path, " +
+        ", T.depth AS depth, T.path AS path, T.top AS top, " +
         "(SELECT count(*) FROM OwnedAgent c WHERE c.creatorId = T.id AND c.retiredAt IS NULL " +
         "AND c.made = 1) AS children " +
         "FROM T JOIN OwnedAgent a ON a.accountId = T.id WHERE T.path > ? " +
@@ -229,6 +238,7 @@ function pageTree(
     depth: r.depth,
     path: r.path,
     children: r.children,
+    top: r.top,
   }));
 }
 

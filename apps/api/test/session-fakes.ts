@@ -1,10 +1,11 @@
 // auth's session routes at an agent's Account, as the fakes answer them (src/rest/sessions-ops.ts):
 // one live session, SESSION, asleep, started by mona (101).
+import type * as Session from "@githost/auth/session";
 import type { Answer, Sent } from "./fakes.ts";
 
 const SESSION = "0123456789abcdef0123";
 
-const VIEW = {
+const VIEW: Session.View = {
   id: SESSION,
   runner: "0123456789abcdef",
   runnerOwnerId: 101,
@@ -25,17 +26,20 @@ const VIEW = {
   endedWhy: null,
   unheardAt: null,
   wakeRefused: null,
+  waitsUntil: null,
+  failed: null,
   goalSetAt: 1000,
   goalSetBy: 101,
   goalVersion: 0,
   endedBy: null,
+  cause: null,
   wokenBy: null,
   wokenAt: null,
   kept: null,
   guide: null,
 };
 
-const DETAIL = {
+const DETAIL: Session.Detail = {
   ...VIEW,
   usage: {
     activity: "idle",
@@ -47,8 +51,6 @@ const DETAIL = {
         uncached: 6,
         cached: 5,
         output: 3,
-        cacheCreation: 4,
-        cacheRead: 5,
       },
     ],
   },
@@ -63,25 +65,61 @@ function sessionAccount(s: Sent): Answer | undefined {
   if (path === "/session/list")
     return {
       status: 200,
-      body: { sessions: [DETAIL], next: 1000, prunedBefore: null },
+      body: {
+        sessions: [DETAIL],
+        next: 1000,
+        prunedBefore: null,
+      } satisfies Session.List,
     };
   if (path === "/session" && s.method === "POST")
     return {
       status: 200,
-      body: { ...VIEW, id: "f".repeat(20), state: "starting" },
+      body: {
+        ...VIEW,
+        id: "f".repeat(20),
+        state: "starting",
+      } satisfies Session.View,
     };
   if (path === "/session/goal" || path === "/session/role")
-    return { status: 200, body: { ...VIEW, goalVersion: 1 } };
+    return {
+      status: 200,
+      body: { ...VIEW, goalVersion: 1 } satisfies Session.View,
+    };
   if (path === "/session" && s.method === "DELETE")
     return { status: 204, body: null };
   if (path === "/session/wake") return { status: 204, body: null };
   if (path === "/transcripts/" + SESSION)
     return {
       status: 200,
-      body: { from: 0, text: '{"type":"user"}\n', next: 16, final: false },
+      body: {
+        from: 0,
+        text: '{"type":"user"}\n',
+        next: 16,
+        final: false,
+      } satisfies Session.TranscriptPage,
+    };
+  if (path === "/browser/code")
+    return {
+      status: 201,
+      body: {
+        code: "ghb_" + "c".repeat(43) + ".1.1099511628801",
+        expiresAt: Date.UTC(2026, 11, 16, 22, 1),
+      },
     };
   if (path === "/session/usage")
-    return { status: 200, body: { reports: 1, budget: null } };
+    return {
+      status: 200,
+      body: {
+        budget: {
+          budget: 5_000_000,
+          spent: 1_000_000,
+          allotted: 0,
+          unpriced: [],
+          exhaustedAt: null,
+        },
+        lowered: null,
+      } satisfies Session.UsageRecorded,
+    };
   return undefined;
 }
 

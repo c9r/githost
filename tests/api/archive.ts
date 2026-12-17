@@ -19,12 +19,12 @@ interface Restored {
   ref: string;
   sha: string;
 }
+/** GitHub's repository activity: one ref update from the ref log. */
 interface LogRow {
   ref: string;
-  old: string;
-  new: string;
-  reason: string;
-  archived: string | null;
+  before: string | null;
+  after: string | null;
+  activity_type: string;
 }
 
 export async function run(t: Helpers) {
@@ -33,9 +33,7 @@ export async function run(t: Helpers) {
   const wri = await mk("ar-wri");
   const rdr = await mk("ar-rdr");
   const repo = `ar-${R}`;
-  await ok("POST", "/api/repos", {
-    body: { name: repo, writers: [wri.name], readers: [rdr.name] },
-  });
+  await t.mkRepo(repo, { writers: [wri.name], readers: [rdr.name] });
   const v3 = (p: string) => `/api/v3/repos/acceptance/${repo}${p}`;
   const work = join(tmp, "ar-work");
   mkdirSync(work, { recursive: true });
@@ -87,10 +85,10 @@ export async function run(t: Helpers) {
         ["force_push", wri.name, "Bot"],
         "what replaced it, and who",
       );
-      // The update's log row names the tip it kept; the branch's own log reads it.
+      // The update's activity row names the tip it replaced; the branch's own activity reads it.
       const log = await ok<LogRow[]>(
         "GET",
-        `/api/repos/${repo}/log?ref=refs/heads/main&limit=5`,
+        v3(`/activity?ref=refs/heads/main&per_page=5`),
         { auth: bearer(wri) },
       );
       expect(
@@ -98,13 +96,17 @@ export async function run(t: Helpers) {
         "one ref's log",
       );
       eq(
-        [log[0]?.old, log[0]?.archived],
-        [lost, tip.name],
+        [log[0]?.before, log[0]?.activity_type],
+        [lost, "force_push"],
         "the force push's row",
       );
-      eq(log.at(-1)?.archived, null, "a creation kept nothing");
+      eq(
+        log.at(-1)?.activity_type,
+        "branch_creation",
+        "a creation kept nothing",
+      );
       expect(
-        /^refs\/archive\/heads\/main\/\d{8}T\d{6}Z$/.test(tip.name),
+        /^refs\/archive\/heads\/main\/\d{8}T\d{6}Z-\d+$/.test(tip.name),
         `name ${tip.name}`,
       );
       eq(
@@ -115,13 +117,11 @@ export async function run(t: Helpers) {
       // Never advertised, never in the REST lists.
       const adv = await git(work, "ls-remote", "origin");
       expect(!adv.includes("refs/archive/"), `advertised: ${adv}`);
-      const refs = await ok<{ name: string }[]>(
-        "GET",
-        `/api/repos/${repo}/refs`,
-        { auth: bearer(wri) },
-      );
+      const refs = await ok<{ ref: string }[]>("GET", v3("/git/refs"), {
+        auth: bearer(wri),
+      });
       expect(
-        !refs.some((r) => r.name.startsWith("refs/archive/")),
+        !refs.some((r) => r.ref.startsWith("refs/archive/")),
         "listed in /refs",
       );
       const branches = await ok<{ name: string }[]>("GET", v3("/branches"), {
@@ -152,11 +152,21 @@ export async function run(t: Helpers) {
   });
 
   await check(
-    "archive: a deleted branch is kept, and a reader sees but can't restore it",
+    "archive: a deleted branch is kept; a reader neither sees nor restores it",
     async () => {
       await git(work, "push", "-q", "origin", `${second}:refs/heads/topic`);
       await git(work, "push", "-q", "origin", "--delete", "topic");
-      const k = await kept("refs/heads/topic", rdr);
+      // Only someone who can write there sees the list (docs/api/archived-refs.md), so a reader
+      // is refused where the old gateway let them look.
+      const seen = await call(
+        "GET",
+        v3("/archived-refs?ref=refs%2Fheads%2Ftopic"),
+        {
+          auth: bearer(rdr),
+        },
+      );
+      eq(seen.status, 403, `reader lists: ${seen.text}`);
+      const k = await kept("refs/heads/topic");
       eq(
         k.map((x) => x.sha),
         [second],
@@ -198,14 +208,10 @@ export async function run(t: Helpers) {
         [],
         "no longer deleted",
       );
-      const log = await ok<LogRow[]>("GET", `/api/repos/${repo}/log?limit=1`, {
+      const log = await ok<LogRow[]>("GET", v3("/activity?per_page=1"), {
         auth: bearer(wri),
       });
-      eq(
-        [log[0]?.ref, log[0]?.new, log[0]?.reason],
-        ["refs/heads/topic", second, "restore"],
-        "logged",
-      );
+      eq([log[0]?.ref, log[0]?.after], ["refs/heads/topic", second], "logged");
     },
   );
 

@@ -719,7 +719,10 @@ function letGoOf(
         break;
     }
   if (freed > 0) StoredSql.addStoredBytes(sql, -freed);
+  if (kept) {
+    ReclaimOps.noteExpired(sql, now);
     ReclaimOps.askReclaim(sql, now);
+  }
   return n;
 }
 

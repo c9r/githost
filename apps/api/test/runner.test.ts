@@ -52,13 +52,13 @@ describe("the runner protocol's credential", () => {
     });
     expect(bad.status).toBe(401);
     expect(bad.body).toEqual({ error: "bad runner credential" });
-    expect(w.anon.keys.length).toBe(2);
+    expect(w.verify.keys.length).toBe(2);
     // Nothing reached a queue.
     expect(w.sent.filter((s) => s.to === "runner-queue")).toEqual([]);
   });
 
   it("answers 429 once the address is past its limit", async () => {
-    const w = fakeWorld({ account: account(), anonAllow: 1 });
+    const w = fakeWorld({ account: account(), verifyAllow: 1 });
     const bad = { auth: "Bearer " + Credential.mint("n", OWNER), body: {} };
     expect((await call(w, "POST", "/api/runner/report", bad)).status).toBe(401);
     expect((await call(w, "POST", "/api/runner/report", bad)).status).toBe(429);

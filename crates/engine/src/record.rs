@@ -3,7 +3,7 @@
 //! updates (the Repo DO's alarm, coalesced), never on a read.
 //!
 //! `{head: ref|null, tips: [[name, oid]]}` → `{githost, config, built_from,
-//! ref, status, projects, notes, branches, branches_total, activity, for_you}`. Only a repository
+//! ref, status, projects, notes, branches, branches_total, activity}`. Only a repository
 //! with a `.githost/` folder on its default branch has a record: without one the answer is
 //! `{githost: false}`. Its places come from `.githost/config` (config.rs): `status:` and `plan:`
 //! (a file name, or names tried in order). The root is always a project; below it, any directory
@@ -80,16 +80,10 @@ const TREE_BUDGET: usize = 20_000;
 const ENTRY_BUDGET: usize = 400_000;
 /// Files a commit's diff lists, at most.
 const DIFF_FILES: usize = 300;
-/// for_you: lines read under one file's "For you" heading, and in all.
-const FOR_OWNER_PER_FILE: usize = 20;
-const FOR_OWNER: usize = 50;
 /// Blobs larger than this aren't read for headings, status lines or matches.
 const BLOB_MAX: u64 = 1 << 20;
 /// Branches the record leaves out, as the Activity feed does (the merge queue's working refs).
 const QUEUE: &str = "refs/heads/gh-readonly-queue/";
-/// The heading whose lines are the owner's (lead's convention; any level, any case).
-/// The headings whose lines are asks: "For you", and "For the owner" as files from before say.
-const FOR_YOU_HEADINGS: [&str; 2] = ["for you", "for the owner"];
 
 pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let pairs = |k: &str| -> Vec<(String, ObjectId)> {
@@ -122,7 +116,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let head = tips.iter().find(|t| is_head(&t.0)).map(|t| t.1);
     let Some(head) = head else {
         return Ok(json!({"built_from": null, "ref": head_name, "status": null, "projects": [], "notes": [], "branches": [],
-            "branches_total": tips.len(), "activity": r.activity(&tips, None, &HashSet::new(), None)?, "for_you": []}));
+            "branches_total": tips.len(), "activity": r.activity(&tips, None, &HashSet::new(), None)?}));
     };
 
     // The places: by convention, each overridden by `.githost/config` at the default branch's tip
@@ -208,7 +202,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         // No issue file yet: an empty index (record/issues.rs empty_index), so the first one is a diff.
         let issues = if index.is_empty() { Value::Null } else { r.empty_index(head, &index, &detected, &sources)? };
         return Ok(json!({"githost": true, "config": config, "places": places_memo, "markdown_version": markdown::VERSION, "built_from": head.to_string(), "ref": head_name, "status": null, "plan": null,
-            "issues": issues, "projects": [], "projects_truncated": false, "notes": [], "branches": [], "branches_total": tips.len(), "activity": [], "for_you": []}));
+            "issues": issues, "projects": [], "projects_truncated": false, "notes": [], "branches": [], "branches_total": tips.len(), "activity": []}));
     }
     let places = Places { status: root_status, status_names: status_names.clone(), projects: detected.clone(), index: index.clone() };
     // The issue index (record/issues.rs): asked for with every pass, so it costs no engine call of
@@ -275,7 +269,6 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         }
         None => Value::Null,
     };
-    let mut for_you: Vec<Value> = Vec::new();
     // Every project: its files, and its work: non-merge commits attributed to it (the deepest
     // project holding a changed path), on the default branch and on any other branch.
     let mut projects: Vec<Value> = Vec::new();
@@ -313,9 +306,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
         }
         // A project's files are read where its status is fresh: its branch, when it has one.
-        // The root's lines date from its status document's last change, not its newest work.
-        let root_last = if p.path.is_empty() { walk.status_last.map(|id| r.commit(id)).transpose()? } else { None };
-        let mut at = (head, default_name.clone(), root_last.unwrap_or_else(|| last.clone()));
+        let mut at = (head, default_name.clone());
         let branch = match branch_of(&p.path) {
             Some((bname, tip)) => {
                 let (ahead, behind, ac, bc) = r.ahead_behind(tip, head)?;
@@ -325,28 +316,17 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
                     Some(f) => r.status_line(tip, &f)?,
                     None => None,
                 };
-                at = (tip, bname.clone(), blast.clone());
+                at = (tip, bname.clone());
                 json!({"name": bname, "sha": tip.to_string(), "ahead": ahead, "behind": behind, "capped": ac || bc, "ahead_capped": ac, "behind_capped": bc, "last": blast, "status_line": line})
             }
             None => Value::Null,
         };
-        let (fc, fb, fl) = at;
+        let (fc, fb) = at;
         // A project's status is its writer's: the commit that made it, never the project's newest
         // work (a card moved after it isn't a word of it). Null past the walks' bounds.
         let status_file = r.first_file(fc, &p.path, &status_names)?;
         let made = status_file.as_ref().and_then(|f| r.shown.get(f)).and_then(|s| s.made);
         let made = made.map(|id| r.commit(id)).transpose()?;
-        let mut lines = Vec::new();
-        for (file, last) in [(status_file.clone(), made.as_ref().unwrap_or(&fl)), (r.first_file(fc, &p.path, &plan_names)?, &fl)] {
-            if let Some(f) = file {
-                r.for_owner(&mut lines, fc, &f, &fb, Some(p.path.as_str()).filter(|x| !x.is_empty()), last)?;
-            }
-        }
-        for l in &lines {
-            if for_you.len() < FOR_OWNER {
-                for_you.push(l.clone());
-            }
-        }
         let status_path = r.first_file(head, &p.path, &status_names)?;
         let (line, heading) = match &status_path {
             Some(f) => r.status_head(head, f)?,
@@ -363,7 +343,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         };
         // Its status file's heading: the name it was started with, when it's that (the record's call).
         projects.push(json!({"path": p.path, "name": name, "heading": heading, "parent": places.parent_of(&p.path), "status_path": status_path, "status_line": line,
-            "plan": r.plan(head, &p.path, &plan_names)?, "last": last, "authors": authors, "branch": branch, "for_owner": lines, "activity": activity,
+            "plan": r.plan(head, &p.path, &plan_names)?, "last": last, "authors": authors, "branch": branch, "activity": activity,
             "status": document}));
     }
     let mut branches = Vec::new();
@@ -380,7 +360,7 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     let plan = r.plan(head, "", &plan_names)?;
     Ok(json!({"githost": true, "config": config, "places": places_memo, "markdown_version": markdown::VERSION, "built_from": head.to_string(), "ref": head_name, "status": status, "plan": plan, "issues": issues,
         "projects": projects, "projects_truncated": projects_truncated, "notes": notes,
-        "branches": branches, "branches_total": tips.len(), "activity": activity, "for_you": for_you}))
+        "branches": branches, "branches_total": tips.len(), "activity": activity}))
 }
 
 /// Where the record's files are (.githost/config), and the projects detected.
@@ -941,24 +921,6 @@ impl Rec<'_> {
         Ok(hits)
     }
 
-    /// The lines under a "For you" heading in `path` at `commit`, appended to `out` (each
-    /// once by path and text, ≤ FOR_OWNER in all).
-    fn for_owner(&mut self, out: &mut Vec<Value>, commit: ObjectId, path: &str, branch: &str, project: Option<&str>, last: &Value) -> Res<()> {
-        let Some(b) = self.blob_at(commit, path)? else {
-            return Ok(());
-        };
-        for (line, text) in for_owner_lines(&String::from_utf8_lossy(&b)) {
-            if out.len() >= FOR_OWNER {
-                break;
-            }
-            if out.iter().any(|v| v["path"] == path && v["text"] == text.as_str()) {
-                continue;
-            }
-            out.push(json!({"path": path, "branch": branch, "project": project, "line": line, "text": text, "last": last}));
-        }
-        Ok(())
-    }
-
     /// The default branch's recent history, newest first by commit time, all parents, at most
     /// SCAN commits. Merge commits are skipped for attribution: the work is the merged commits',
     /// whoever merged (on a mirror, the sync identity).
@@ -1250,59 +1212,6 @@ impl Rec<'_> {
     }
 }
 
-/// A heading's text (lowercased, a closing colon dropped) is "For you" (or "For the owner") when
-/// it is that, or starts with it followed by a colon or whitespace: "For you (deploy is your
-/// call)" does, "For your review" and "For the owners" don't.
-fn owner_heading(title: &str) -> bool {
-    FOR_YOU_HEADINGS.iter().any(|h| title.strip_prefix(h).is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with(char::is_whitespace)))
-}
-
-/// The lines under a heading "For you" (see owner_heading; any level), up to the
-/// next heading of the same or a higher level: (1-based line, text), list markers dropped, blank
-/// lines and fenced code skipped, ≤ FOR_OWNER_PER_FILE, each ≤ LINE_CHARS.
-fn for_owner_lines(text: &str) -> Vec<(usize, String)> {
-    let level = |l: &str| -> Option<usize> {
-        let n = l.bytes().take_while(|b| *b == b'#').count();
-        (1..=6).contains(&n).then_some(n).filter(|_| l[n..].starts_with(' ') || l.len() == n)
-    };
-    let mut out = Vec::new();
-    let mut under: Option<usize> = None;
-    let mut fenced = false;
-    for (i, raw) in text.lines().enumerate() {
-        let l = raw.trim();
-        if l.starts_with("```") || l.starts_with("~~~") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
-            continue;
-        }
-        if let Some(n) = level(l) {
-            let title = l[n..].trim().trim_end_matches('#').trim().trim_end_matches(':').trim().to_lowercase();
-            if under.is_some_and(|u| n <= u) {
-                under = None;
-            }
-            if owner_heading(&title) {
-                under = Some(n);
-            }
-            continue;
-        }
-        if under.is_none() || l.is_empty() {
-            continue;
-        }
-        let item = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).or_else(|| l.strip_prefix("+ ")).unwrap_or(l);
-        let item = match item.split_once(". ") {
-            Some((n, rest)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => rest,
-            _ => item,
-        };
-        out.push((i + 1, truncate(item.trim(), LINE_CHARS)));
-        if out.len() >= FOR_OWNER_PER_FILE {
-            break;
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1322,17 +1231,6 @@ mod tests {
             })
             .collect();
         record(&g, &json!({"head": head, "tips": tips})).unwrap()
-    }
-
-    #[test]
-    fn for_the_owner_lines() {
-        let t = "# S\n\nintro\n\n## For the owner\n\n- Pick a name. @x\n1. Approve spend.\n```\ncode\n```\n### Detail\nstill under\n## Next\nnot this\n# For The Owner:\nlast\n";
-        assert_eq!(for_owner_lines(t), vec![(7, "Pick a name. @x".to_string()), (8, "Approve spend.".to_string()), (13, "still under".to_string()), (17, "last".to_string())]);
-        assert_eq!(for_owner_lines("# For the owners\nno\n"), vec![]);
-        assert_eq!(for_owner_lines("## For you\n- Pick.\n## For your review\nno\n# For You:\nApprove.\n"), vec![(2, "Pick.".to_string()), (6, "Approve.".to_string())]);
-        assert_eq!(for_owner_lines("## For you\n- Pick.\n## For your review\nno\n# For you: spend\nApprove.\n"), vec![(2, "Pick.".to_string()), (6, "Approve.".to_string())]);
-        assert_eq!(for_owner_lines("## For the owner (deploy is the owner's call)\n- Deploy.\n"), vec![(2, "Deploy.".to_string())]);
-        assert_eq!(for_owner_lines("## For the owner: spend\nApprove.\n## For the ownership\nno\n"), vec![(2, "Approve.".to_string())]);
     }
 
     #[test]
@@ -1422,11 +1320,6 @@ mod tests {
         let on_api: Vec<&str> = api["activity"].as_array().unwrap().iter().map(|a| a["project"].as_str().unwrap()).collect();
         assert_eq!(on_api, vec!["projects/api", ""], "api's page lists start too, the root's: {api}");
         assert_eq!(api["last"].get("project"), None, "a project's last is a commit: {api}");
-        let fy: Vec<(String, String, String)> =
-            v["for_you"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap().into(), f["branch"].as_str().unwrap().into(), f["text"].as_str().unwrap().into())).collect();
-        assert_eq!(fy, vec![("STATUS.md".into(), "main".into(), "Name the host.".into()), ("projects/web/STATUS.md".into(), "project/web".into(), "Review the page.".into())]);
-        assert_eq!(v["for_you"][0]["last"]["subject"], "start");
-        assert_eq!((v["for_you"][0]["project"].clone(), v["for_you"][1]["project"].clone()), (Value::Null, json!("projects/web")));
     }
 
     #[test]
@@ -1444,7 +1337,6 @@ mod tests {
         let v = run(&r, "refs/heads/main", &[]);
         assert_eq!((made(&v, "projects/api"), made(&v, "projects/web")), (json!("statuses"), json!("statuses")));
         assert_eq!(project(&v, "projects/api")["last"]["subject"], "move a card", "the project's newest work is still that");
-        assert_eq!(v["for_you"][0]["last"]["subject"], "statuses", "an ask dates from the status that makes it");
         r.commit("projects/api/STATUS.md", "# API\n\nRoutes done.\n", "routes done");
         assert_eq!(made(&run(&r, "refs/heads/main", &[]), "projects/api"), "routes done");
         // On the project's branch: its own status, not the branch's newest commit.
@@ -2363,7 +2255,7 @@ mod tests {
         assert_eq!((v["status"].clone(), v["plan"].clone()), (Value::Null, Value::Null));
         // Its issue index is empty and finished, so the first issue file is a diff (empty_index).
         assert_eq!((v["issues"]["mode"].clone(), v["issues"]["files"].clone(), v["issues"]["next"].clone()), (json!("page"), json!([]), Value::Null));
-        for k in ["projects", "notes", "branches", "activity", "for_you"] {
+        for k in ["projects", "notes", "branches", "activity"] {
             assert_eq!(v[k], json!([]), "{k}");
         }
         assert_eq!(v["places"]["projects"], json!([""]));

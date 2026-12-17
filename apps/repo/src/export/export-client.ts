@@ -86,6 +86,31 @@ async function page(
   ).json<Page>();
 }
 
+/**
+ * `GET …/:id/keys/:part?after=` (program#364): the repository's keys (`keys`), a page of their givings to
+ * agents (`users`) or of their record of use (`used`), accounts by login (export-keys.ts). The JSON as it came.
+ */
+async function keys(
+  access: ExportAccess,
+  owner: string,
+  name: string,
+  id: string,
+  part: string,
+  after: string | null,
+): Promise<unknown> {
+  return (
+    await call(
+      access,
+      base(owner, name) +
+        "/" +
+        seg(id) +
+        "/keys/" +
+        seg(part) +
+        (after === null ? "" : "?after=" + encodeURIComponent(after)),
+    )
+  ).json<unknown>();
+}
+
 /** `GET …/:id/objects?prefix=&cursor=`: a page of the objects under one of the manifest's prefixes. */
 async function objects(
   access: ExportAccess,
@@ -158,4 +183,4 @@ async function restore(
 }
 
 export type { ExportAccess };
-export { drop, manifest, object, objects, page, restore, start };
+export { drop, keys, manifest, object, objects, page, restore, start };

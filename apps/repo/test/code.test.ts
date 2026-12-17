@@ -17,6 +17,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type {
   CodeAction,
   CodeActions,
+  CodeGranted,
   CodeRequest,
   CodeResult,
   Granted,
@@ -33,6 +34,7 @@ import * as ForksSql from "../src/forks/forks-sql.ts";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import type { CodeBytes, SurfaceAccess } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
+import * as ReclaimOps from "../src/packs/reclaim-ops.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as Rules from "./fixtures/rules.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
@@ -73,7 +75,7 @@ function stub(repoId: number): DurableObjectStub<RepoDomain> {
 
 /** The engine's JSON calls from the Domain, and what it answers each action. */
 interface DomainCall {
-  readonly granted: Granted;
+  readonly granted: CodeGranted;
   readonly action: CodeAction;
   readonly params: Engine.Params;
 }
@@ -97,7 +99,11 @@ async function repository(
     instance.ports = {
       ...instance.portsOf(),
       engine: {
-        code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
+        code<T>(
+          granted: CodeGranted,
+          action: CodeAction,
+          params: Engine.Params,
+        ) {
           calls.push({ granted, action, params });
           // The fake's answers are the engine's JSON, which the caller types.
           return Promise.resolve(answering(action, params) as Engine.Answer<T>);
@@ -193,6 +199,7 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
   return {
     domain: {
       receivePack: unused,
+      follow: async () => "unknown" as const,
       uploadPack: unused,
       importPack: unused,
       code: (_, req): Promise<CodeResult> => {
@@ -215,6 +222,10 @@ function serviceEngine(calls: CodeRequest[]): EnginePort {
       },
     },
     service: { concat: unused },
+    reader: {
+      follow: async () => "unknown" as const,
+      uploadPack: () => Promise.reject(new Error("not a reader call")),
+    },
   };
 }
 
@@ -278,6 +289,71 @@ describe("RepoService /code", () => {
   beforeAll(async () => {
     owner = await surfaceClaim(true);
     stranger = await surfaceClaim(false);
+  });
+
+  it("grants a code read its hidden packs as lazy, and none once a ref's move may reach them", async () => {
+    const calls = await repository(3191, "lazy", "private", REFS, () => ({
+      ok: true,
+      value: {
+        commit: MAIN,
+        path: "",
+        entries: [],
+        truncated: false,
+        total: 0,
+      },
+    }));
+    const visible = "r3191/1700000000001-p1.pack";
+    const hidden = "r3191/1700000000002-p2.pack";
+    await runInDurableObject(
+      stub(3191),
+      (_: RepoDomain, state: DurableObjectState) => {
+        listPack(
+          state.storage.sql,
+          {
+            key: hidden,
+            objects: 20,
+            bytes: 2000,
+            duplicates: 0,
+            agent: "acme",
+            cut: null,
+            merged: null,
+            hidden: true,
+          },
+          2,
+        );
+      },
+    );
+    // Each read at its own path: the code cache would answer a second read of the same.
+    const read = async (path: string): Promise<DomainCall> => {
+      calls.length = 0;
+      await codeClient.read(access(owner, serviceEngine([])), {
+        repo: { owner: "acme", name: "lazy" },
+        action: "tree",
+        params: { path },
+      });
+      const [call] = calls;
+      if (call === undefined) throw new Error("no code call");
+      return call;
+    };
+    // Every live pack is granted; the hidden one is filled only if the read names what it alone holds.
+    const first = await read("lazy-first");
+    expect(first.granted.scope.keys).toEqual([visible, hidden]);
+    expect(first.granted.lazy).toEqual([hidden]);
+    // An API write (a web commit, a merge, a revert) moves a ref through applyRefs, which marks the
+    // hidden packs: the new tip may reach into one, so a cold read fills them all again.
+    await runInDurableObject(
+      stub(3191),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ReclaimOps.noteHidden(
+          state.storage.sql,
+          { kept: false, moved: true },
+          Date.now(),
+        );
+      },
+    );
+    const moved = await read("lazy-moved");
+    expect(moved.granted.scope.keys).toEqual([visible, hidden]);
+    expect(moved.granted.lazy).toEqual([]);
   });
 
   it("answers tree at HEAD's branch under a code grant for the reader", async () => {

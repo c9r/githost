@@ -26,6 +26,7 @@ import * as AnswersSql from "../../src/answers/answers-sql.ts";
 import type * as Issues from "../../src/issues/issues.ts";
 import * as SaidSql from "../../src/said/said-sql.ts";
 import * as IssuesSql from "../../src/issues/issues-sql.ts";
+import * as ProjectItemsSql from "../../src/project-items/project-items-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as MirrorSql from "../../src/mirror/mirror-sql.ts";
 import * as RetentionSql from "../../src/retention/retention-sql.ts";
@@ -50,7 +51,7 @@ import { noEngine } from "./engine-fake.ts";
 import { NO_JOBS } from "./jobs-fake.ts";
 import { NO_PLANNER } from "./planner-fake.ts";
 import { NO_BEACON } from "./beacon-fake.ts";
-import { NO_CROSS_REFS } from "./cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./webhooks-fake.ts";
 import { recorded } from "../../src/repo/acting.ts";
 
@@ -91,6 +92,7 @@ const onBranches = (
 const ports: Repo.Ports = {
   beacon: NO_BEACON,
   crossRefs: NO_CROSS_REFS,
+  projectFacts: NO_PROJECTS,
   webhooks: NO_WEBHOOKS,
   forks: unusedForks,
   jobs: NO_JOBS,
@@ -120,6 +122,7 @@ const ports: Repo.Ports = {
     teamIds: () => Promise.resolve([]),
     expandTeams: () => Promise.resolve({ members: [], next: null }),
     owns: async () => false,
+    issueTypes: async () => [],
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
     removeStatus: () => Promise.resolve(),
     markAnswered: () => Promise.resolve(),
@@ -164,6 +167,7 @@ async function withCollab<T>(
         ...EventsSql.migrations,
         ...WebhooksSql.migrations,
         ...IssuesSql.migrations,
+        ...ProjectItemsSql.migrations,
         ...PullsSql.migrations,
         ...StoredSql.migrations,
         ...RefsSql.migrations,

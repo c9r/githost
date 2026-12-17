@@ -72,7 +72,7 @@ each page shows what's there, with a blank slate that says how it starts when no
 - `/<owner>/<repo>`: the Overview. It rolls up the repository's own parts, the most important of
   each: description and README, getting started (empty: the way to a first push, `RepoStart`;
   otherwise a quiet Clone in About), access, recent ref updates and pull requests, and, where the
-  files hold them, For you, the status, projects, latest changes and notes. `?ref=` answers 301
+  files hold them, the issues assigned to you, the status, projects, latest changes and notes. `?ref=` answers 301
   to `/tree?ref=`.
 - `/<owner>/<repo>/tree`: Code's front page, README and all (`CodeHome`).
 - `/projects`: every project's issues as a board (`?view=list` for the list), the project chosen
@@ -80,7 +80,7 @@ each page shows what's there, with a blank slate that says how it starts when no
   filters are in the URL too.
 - `/projects/<path>`: a project's board, the same page at its scope. `/projects/<path>/overview` is
   its status, plan, sub-projects and latest changes; the root's is the Overview.
-- `/issues/<path>.md`: an issue file, beside `/issues/<n>` for a database issue. `<path>` leaves out the root's `issues/` folder (`@githost/lib/record-page`), as a decision's page leaves out `decisions/`; a root file's address is one segment, which `[n].astro` hands to the file's page.
+- `/issues/<path>.md`: an issue file, beside `/issues/<n>` for a database issue. `<path>` leaves out the root's `issues/` folder (`@githost/lib/record-page`); a root file's address is one segment, which `[n].astro` hands to the file's page.
 - `/record`, `/record/<path>`, `/board` and `/board/<path>` answer 301 to where they are now.
 
 `/projects/<path>/overview` is always an overview, and `/projects/<path>/board` (the older board
@@ -262,8 +262,8 @@ other way. The old `/r/<name>/…` answers 301 to `/acceptance/<name>/…`, keep
 **The root is shared**: `/<login>` (users, agents, orgs) and `/<owner>/<repo>` sit beside the
 UI's own top-level pages, and static routes win. So every top-level page is a reserved login:
 `TOP_LEVEL` in `lib/nav.ts` lists them, `apps/web/test/routes.test.ts` checks each is a page
-and is in the gateway's `RESERVED` (`apps/gateway/src/accounts/names.ts`). A new top-level page
-goes in `TOP_LEVEL`, and plat-accounts adds it to `RESERVED`. One known shadow: an acceptance
+and is in auth's `RESERVED` (`apps/auth/src/account/names.ts`). A new top-level page
+goes in `TOP_LEVEL`, and auth's owner adds it to `RESERVED`. One known shadow: an acceptance
 repository named `repos` loses `/acceptance/repos/<x>/log` to the acceptance log endpoint.
 
 **Every `html_url` the API gives opens a page.** GitHub's shapes that have no page of their own
@@ -314,15 +314,15 @@ the planes stepping lighter toward the viewer (`#080a10` chrome, `#0c0f16` band,
 ground, then the things on it; a page that puts content straight on the ground (no sheet) reads as
 unfinished, and is a thing to compose in the rollout.
 
-| token                                                        | is                                                                          |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| `--bg-page`                                                  | the ground under everything (`html`)                                        |
-| `--bg-canvas`                                                | sheets: cards, Boxes, the conversation, forms, inputs, secondary buttons    |
-| `--bg-subtle`                                                | a sheet's head or a quieter region in it (box headers, the decision's head) |
-| `--bg-inset`                                                 | below the sheet: code, diffs' gutters                                       |
-| `--bg-overlay`                                               | menus and popovers (with `--shadow-overlay`)                                |
-| `--bg-chrome`, `--bg-header`                                 | the app header; the repository band                                         |
-| `--bg-hover`, `--bg-active`, `--bg-selected`, `--bg-neutral` | hover; pressed; selected; a neutral filled chip                             |
+| token                                                        | is                                                                       |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| `--bg-page`                                                  | the ground under everything (`html`)                                     |
+| `--bg-canvas`                                                | sheets: cards, Boxes, the conversation, forms, inputs, secondary buttons |
+| `--bg-subtle`                                                | a sheet's head or a quieter region in it (box headers)                   |
+| `--bg-inset`                                                 | below the sheet: code, diffs' gutters                                    |
+| `--bg-overlay`                                               | menus and popovers (with `--shadow-overlay`)                             |
+| `--bg-chrome`, `--bg-header`                                 | the app header; the repository band                                      |
+| `--bg-hover`, `--bg-active`, `--bg-selected`, `--bg-neutral` | hover; pressed; selected; a neutral filled chip                          |
 
 **Ink.** Text is warm ink, never pure black or white: `--fg-default`; `--fg-muted` for meta (never for
 what someone wrote); `--fg-subtle` for placeholders and the quietest controls. Each is ≥ 4.5:1 on
@@ -459,7 +459,7 @@ descent), and a fixed height over a short line rides the words to the top. The g
 font's own metrics, and flags one more than 1.5px off. Layout is in CSS pixels, so what it reads at
 1x holds at 2x and 3x.
 
-**One h1.** A page has one h1, its subject: the pull request, the issue, the file, the decision, or
+**One h1.** A page has one h1, its subject: the pull request, the issue, the file, or
 the repository itself on its front page and its folders. The repository header is a heading only there (RepoHeader's
 `primary`); elsewhere its name is a link. Markdown shown inside a page with its own subject (a
 README, a status, release notes) goes through `nested()` (lib/nest.ts): its headings keep their
@@ -587,7 +587,7 @@ panel; then the viewer's own review. Each piece and why it is the way it is:
 | `MergeBox`                                         | the second landing: a head tinted in the verdict's color with a 20px headline in the state's words ("Review required", "Ready to merge"), a subline saying what's needed, then each requirement as a two-line row on a `.disc`, with the checks folded in as the last row (`ChecksSummary row`). Its state icon also ends the rail                                                                                                                                                                                                                                                                                              |
 | `ReviewForm`                                       | **Review**, the page's signature, below the merge panel: "Review on ‹sha›", then three equal answers, Approve, Request changes, Ask ‹who› (they decide in your place), each named by its effect, from the decisions API's `viewer` fields (the author gets "Request a review" with Ask only; a reader the reason, and that comments are still open). The sheet has a firmer edge and its head on `--bg-subtle`, so it reads as a different kind of surface, not a louder one. Keys A/F/D show on hover or focus. The act reads "Send", muted, until a choice is made, then names it in the primary: the one primary on the page |
 | `Composer`                                         | the comment box at the end. `quiet` makes Comment secondary when another act leads the view. Give it `here` (the issue or pull request) and it carries the reach line                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `Reach`                                            | the reach line under a comment box (Composer, the issue file's form): a row per agent the draft mentions, its state first, and, where the viewer's role allows, one box, "Interrupt it now" or "Wake it now", with what it means beside it; unchecked, the comment is only sent. The form's `data-reach-button` buttons name the act ("Comment and wake builder-7"). It reads runner's `GET /api/v3/users/<agent>/reach` once per completed mention; the words are `lib/reach.ts`. Why a checkbox and not a segmented pair: program repo `projects/design/reach-ui/NOTES.md`                                                    |
+| `Reach`                                            | the reach line under a comment box (Composer, the issue file's form): a row per agent the draft mentions, its state first, then when it will read the comment: after the step it's on, or woken, when the viewer can write here, else at its next pause or wake. There's no choice to make: who writes decides. It reads runner's `GET /api/v3/users/<agent>/reach` once per completed mention; the words are `lib/reach.ts`                                                                                                                                                                                                    |
 | `Sidebar`                                          | one sticky sheet beside the conversation: diffstat, reviewers, who's in the conversation (users and agents side by side, with their kind), then assignees, labels and milestone with Edit at the heading's right                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 **StateLabel by kind.** The word defaults to the state (underscores become spaces); pass `label`

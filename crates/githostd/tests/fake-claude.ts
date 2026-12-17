@@ -81,6 +81,8 @@ type Knobs = {
   daemonEnv?: Record<string, string>;
 };
 type Script = {
+  /** Folders (relative to the session's) to wait for before anything else, as an agent waits for a clone githostd makes after launch. */
+  waitFor?: string[];
   write?: Record<string, string>;
   git?: string[][];
   leave?: string[];
@@ -476,6 +478,11 @@ async function session(id: string): Promise<void> {
     }
   }
   const script = readJson<Script>(join(row.cwd, ".fake-claude.json"), {});
+  for (const p of script.waitFor ?? []) {
+    const until = Date.now() + 60_000;
+    while (!existsSync(join(row.cwd, p)) && Date.now() < until)
+      await new Promise((r) => setTimeout(r, 100));
+  }
   // githost's plugin: one take (and its ack), as its long-poll loop does while the session lives.
   const plugin = async (): Promise<void> => {
     const g = connected.at(0);

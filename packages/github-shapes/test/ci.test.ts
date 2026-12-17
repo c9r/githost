@@ -106,6 +106,8 @@ const job = (
   headOid: OID_B,
   headBranch: "wrap-header",
   name,
+  key: name,
+  needs: name === "test" ? ["lint"] : [],
   status: "completed",
   conclusion,
   steps: [
@@ -288,6 +290,9 @@ void describe("jobs", () => {
     });
     assert.equal(test.summary_url, null);
     assert.equal(test.runner_name, null);
+    // The job's key in its workflow and the keys it waits for, as the workflow named them.
+    assert.equal(test.key, "test");
+    assert.deepEqual(test.needs, ["lint"]);
   });
 
   void it("wraps a job in its webhook payload", () => {

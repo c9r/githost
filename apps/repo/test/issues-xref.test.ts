@@ -1,7 +1,7 @@
 // Cross-references (src/issues/issues-xref.ts): what a body's `#n` records here, what it names in
-// other repositories, what a
-// public write enqueues (and a private one doesn't), the resolve step's one directory batch and its
-// per-target sends, and the target's record of each source, once.
+// other repositories, what a write enqueues, the resolve step's one directory batch and its
+// per-target sends (a private repository's without its words), and the target's record of each
+// source, once.
 import * as ActsSql from "../src/acts/acts-sql.ts";
 import { describe, expect, it } from "vitest";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
@@ -9,13 +9,7 @@ import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as IssuesXref from "../src/issues/issues-xref.ts";
 import type * as CrossRefsPort from "../src/repo/cross-refs-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
-import {
-  OWNER,
-  T0,
-  acting,
-  queued,
-  withCollab,
-} from "./fixtures/collab-world.ts";
+import { OWNER, T0, acting, withCollab } from "./fixtures/collab-world.ts";
 
 const owner = acting(OWNER, "admin");
 
@@ -79,15 +73,60 @@ function fakePort(ids: Record<string, number>): {
 
 describe("cross-references: what a body names", () => {
   it("reads owner/name#n once each, in order, and not in a URL, a path or a word", () => {
+    // One paragraph, so each carries all of it.
+    const WHOLE =
+      "See acme/api#12 and Acme/API#12, also octo-org/web.site#3. " +
+      "Not https://example.com/acme/api#4, not a/b/c#5, not xacme/api#6x, not acme/api#0.";
+    expect(IssuesXref.crossRefsOf(WHOLE)).toEqual([
+      {
+        owner: "acme",
+        name: "api",
+        number: 12,
+        sentence: WHOLE,
+      },
+      {
+        owner: "octo-org",
+        name: "web.site",
+        number: 3,
+        sentence: WHOLE,
+      },
+    ]);
+  });
+
+  it("keeps the paragraph that names each, on one line, so the reason before the reference comes with it", () => {
+    // "The same goes for #1." is how people write: its paragraph says what goes.
     expect(
-      IssuesXref.crossRefsOf(
-        "See acme/api#12 and Acme/API#12, also octo-org/web.site#3. " +
-          "Not https://example.com/acme/api#4, not a/b/c#5, not xacme/api#6x, not acme/api#0.",
+      IssuesXref.ownRefsOf(
+        "Notes from the run.\n\nThe cron runs twice, not once.\nThe same goes for #3. Another sentence.\n\nUnrelated.",
       ),
     ).toEqual([
-      { owner: "acme", name: "api", number: 12 },
-      { owner: "octo-org", name: "web.site", number: 3 },
+      {
+        number: 3,
+        sentence:
+          "The cron runs twice, not once. The same goes for #3. Another sentence.",
+      },
     ]);
+    // In a list, the item alone: the items beside it are other thoughts.
+    expect(
+      IssuesXref.ownRefsOf(
+        "Two problems:\n- The cron runs twice,\n  so #3 is wrong.\n- #4 is fine.",
+      ),
+    ).toEqual([
+      { number: 3, sentence: "- The cron runs twice, so #3 is wrong." },
+      { number: 4, sentence: "- #4 is fine." },
+    ]);
+  });
+
+  it("past a few hundred characters, keeps the sentence before with the one that names it, else that one cut around it", () => {
+    const filler = "Background that goes on for a while. ".repeat(12);
+    const [two] = IssuesXref.ownRefsOf(
+      filler + "The cron runs twice. The same goes for #3. " + filler,
+    );
+    expect(two?.sentence).toBe("The cron runs twice. The same goes for #3.");
+    const long = "x ".repeat(400) + "see #5 " + "y ".repeat(400);
+    const [ref] = IssuesXref.ownRefsOf(long);
+    expect(ref?.sentence.length).toBeLessThanOrEqual(400);
+    expect(ref?.sentence).toContain("see #5");
   });
 
   it("doesn't read references in code spans or fenced blocks", () => {
@@ -95,7 +134,7 @@ describe("cross-references: what a body names", () => {
       IssuesXref.crossRefsOf(
         "In `acme/api#1`, and\n```\nacme/api#2\n```\nbut acme/api#3.",
       ),
-    ).toEqual([{ owner: "acme", name: "api", number: 3 }]);
+    ).toMatchObject([{ owner: "acme", name: "api", number: 3 }]);
   });
 
   it("seeks a target's cross-references by source, not by reading every event", async () => {
@@ -144,11 +183,13 @@ describe("cross-references: out of a public repository", () => {
       const out: IssuesXref.OutMessage = {
         type: "issues/xref-out",
         by: owner.actor,
-        refs: [
-          { owner: "acme", name: "api", number: 7 },
-          { owner: "acme", name: "missing", number: 2 },
-          { owner: "acme", name: "self", number: 1 },
-        ],
+        act: ActsSql.put(access.context.sql, owner.act),
+        refs: [7, 2, 1].map((number, i) => ({
+          owner: "acme",
+          name: ["api", "missing", "self"][i] ?? "",
+          number,
+          sentence: "Needs acme/api#7, acme/missing#2 and acme/self#1.",
+        })),
         source: { number: issue.number, title: "Wire it up", isPull: false },
       };
       expect(payloads(access, "issues/xref-out")).toEqual([out]);
@@ -161,10 +202,13 @@ describe("cross-references: out of a public repository", () => {
         target: 900,
         number: 7,
         source: {
-          number: issue.number,
-          title: "Wire it up",
-          isPull: false,
           repoId: 1001,
+          number: issue.number,
+          isPull: false,
+          said: {
+            title: "Wire it up",
+            sentence: "Needs acme/api#7, acme/missing#2 and acme/self#1.",
+          },
         },
       };
       expect(payloads(access, "issues/xref-send")).toEqual([send]);
@@ -173,9 +217,9 @@ describe("cross-references: out of a public repository", () => {
     });
   });
 
-  it("tells from comments and body edits too, and nothing from a private repository", async () => {
-    const fake = fakePort({});
-    await withCollab((plain) => {
+  it("tells from comments and body edits too, and a private repository's without its words", async () => {
+    const fake = fakePort({ "acme/api": 900 });
+    await withCollab(async (plain) => {
       const access = withPorts(plain, fake.port);
       const issue = IssuesOps.openIssue(
         access,
@@ -210,9 +254,31 @@ describe("cross-references: out of a public repository", () => {
         { number: issue.number, body: "private acme/api#3", mentions: [] },
         T0,
       );
-      expect(
-        queued(access).filter((m) => m.type === "issues/xref-out"),
-      ).toHaveLength(2);
+      expect(payloads(hidden, "issues/xref-out")).toHaveLength(3);
+      const out: IssuesXref.OutMessage = {
+        type: "issues/xref-out",
+        by: owner.actor,
+        act: ActsSql.put(access.context.sql, owner.act),
+        refs: [
+          {
+            owner: "acme",
+            name: "api",
+            number: 3,
+            sentence: "private acme/api#3",
+          },
+        ],
+        source: { number: issue.number, title: "T", isPull: false },
+      };
+      await IssuesXref.outStep(hidden.context, out, T0);
+      // Which issue named it, and nothing it said.
+      expect(payloads(hidden, "issues/xref-send")).toEqual([
+        {
+          type: "issues/xref-send",
+          target: 900,
+          number: 3,
+          source: { repoId: 1001, number: issue.number, isPull: false },
+        },
+      ]);
     });
   });
 });
@@ -223,7 +289,18 @@ describe("cross-references: within the repository", () => {
       IssuesXref.ownRefsOf(
         "Fixes #3, then (#4) and #3. Not a#5, https://x.test/a/b#6, &#7;, acme/api#8, #0 or `#9`.\n```\n#10\n",
       ),
-    ).toEqual([3, 4]);
+    ).toEqual([
+      {
+        number: 3,
+        sentence:
+          "Fixes #3, then (#4) and #3. Not a#5, https://x.test/a/b#6, &#7;, acme/api#8, #0 or `#9`.",
+      },
+      {
+        number: 4,
+        sentence:
+          "Fixes #3, then (#4) and #3. Not a#5, https://x.test/a/b#6, &#7;, acme/api#8, #0 or `#9`.",
+      },
+    ]);
     const many = Array.from({ length: 30 }, (_, i) => "#" + String(i + 1));
     expect(IssuesXref.ownRefsOf(many.join(" "))).toHaveLength(20);
   });
@@ -248,8 +325,8 @@ describe("cross-references: within the repository", () => {
         T0,
       );
       const full = open("In full", "");
-      // Its own name in full, once resolved: the same event, crediting who wrote it, and nothing
-      // for a repository that isn't this one.
+      // Its own name in full, once resolved: the same event, crediting who wrote it; another
+      // repository is told only which issue named it.
       await IssuesXref.outStep(
         access.context,
         {
@@ -257,18 +334,35 @@ describe("cross-references: within the repository", () => {
           by: owner.actor,
           act: ActsSql.put(access.context.sql, owner.act),
           refs: [
-            { owner: "acme", name: "self", number: target },
-            { owner: "acme", name: "api", number: 7 },
+            {
+              owner: "acme",
+              name: "self",
+              number: target,
+              sentence: "acme/self#1",
+            },
+            { owner: "acme", name: "api", number: 7, sentence: "acme/api#7" },
           ],
           source: { number: full, title: "In full", isPull: false },
         },
         T0,
       );
-      expect(payloads(access, "issues/xref-send")).toEqual([]);
+      expect(payloads(access, "issues/xref-send")).toEqual([
+        {
+          type: "issues/xref-send",
+          target: 900,
+          number: 7,
+          source: { repoId: 1001, number: full, isPull: false },
+        },
+      ]);
       const own = access.context.entity.name;
       open("Own name", `See octo/${own}#1 and acme/api#7`);
       expect(payloads(access, "issues/xref-out")).toMatchObject([
-        { refs: [{ owner: "octo", name: own, number: 1 }] },
+        {
+          refs: [
+            { owner: "octo", name: own, number: 1 },
+            { owner: "acme", name: "api", number: 7 },
+          ],
+        },
       ]);
       const { context } = access;
       return IssuesSql.selectEvents(
@@ -289,7 +383,7 @@ describe("cross-references: within the repository", () => {
 });
 
 describe("cross-references: into the target", () => {
-  it("records each source once, with its title, and refuses an issue that isn't here", async () => {
+  it("records each source once, with its title and the sentence that named it, and refuses an issue that isn't here", async () => {
     await withCollab((access) => {
       const issue = IssuesOps.openIssue(
         access,
@@ -300,8 +394,8 @@ describe("cross-references: into the target", () => {
       const source: CrossRefsPort.Source = {
         repoId: 900,
         number: 7,
-        title: "Wire it up",
         isPull: true,
+        said: { title: "Wire it up", sentence: "Needs acme/self#1." },
       };
       const { context } = access;
       expect(IssuesXref.received(context, issue.number, source, T0)).toBe(true);
@@ -327,6 +421,8 @@ describe("cross-references: into the target", () => {
             state: null,
             draft: null,
             mergedAt: null,
+            // Kept with the event, so whoever reads the issue meets what it said, not only where.
+            sentence: "Needs acme/self#1.",
           },
         ],
       ]);

@@ -19,6 +19,7 @@ function toHttpErrorResponse(error: unknown): Response {
           ...(error.planLimit === undefined
             ? {}
             : { planLimit: error.planLimit }),
+          ...(error.errors === undefined ? {} : { errors: error.errors }),
         }
       : { message: "Internal error" };
   const headers: Record<string, string> = {

@@ -7,6 +7,7 @@
 //   POST   /api/repos/:r/export                              → 201 manifest
 //   GET    /api/repos/:r/export/:id                          → manifest
 //   GET    /api/repos/:r/export/:id/tables/:table?after=n    → {columns, rows, next}
+//   GET    /api/repos/:r/export/:id/keys/:part?after=        → the keys, their givings or their use, by login
 //   GET    /api/repos/:r/export/:id/objects?prefix=i&cursor= → {objects: [{path, size}], cursor}
 //   GET    /api/repos/:r/export/:id/object?path=             → the bytes
 //   GET    /api/repos/:r/export/:id/collaborators?after=n    → {collaborators, unnamed, next}
@@ -25,15 +26,19 @@
 //   POST   /api/repos/:r/restore/:id/uploads?path=                   → 201 {upload, partSize}
 //   PUT    /api/repos/:r/restore/:id/uploads/:u/parts/:n?path=       → {partNumber, etag}
 //   POST   /api/repos/:r/restore/:id/uploads/:u/complete?path=       → {path, size}
+//   POST   /api/repos/:r/restore/:id/keys/:part {rows}             → {restored, skipped, dropped}
 //   POST   /api/repos/:r/restore/:id/commit                          → {rows}
 //   DELETE /api/repos/:r/restore/:id                                 → 204
 //
 // `:r` is `owner%2Fname`, as backup.ts names it, or `:owner/:repo`. A site administrator goes on
-// S(api, admin) instead (access, below): the operator's whole-instance backup.
+// S(api, admin) instead (access, below): the operator's whole-instance backup. So does the
+// instance's scheduled backup, acting for its administrator (admin/instance-export.ts), on the
+// export routes alone: never a restore.
 import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { namedByIds, reads, repoByName } from "@githost/directory/read";
 import * as ExportClient from "@githost/repo/export-client";
 import * as TenantClient from "@githost/repo/tenant";
+import { recordBackupExport } from "../admin/export-token.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { isSiteAdmin } from "./org-people-ops.ts";
 import { json } from "./rest-http.ts";
@@ -42,6 +47,7 @@ import {
   READ_METER,
   WRITE_METER,
   type RestCall,
+  type RestCaller,
 } from "./rest-ops.ts";
 
 /** Grants on a page: the most the Tenant gives at once. */
@@ -62,21 +68,45 @@ const notAllowed = (): HttpError =>
  * Repo asks for the repository's admins (members:admin).
  */
 async function access(call: RestCall): Promise<ExportClient.ExportAccess> {
+  return (await accessOf(call)).access;
+}
+
+/** access(), and the caller it was made for: a backup token's export is recorded once it starts. */
+async function accessOf(call: RestCall): Promise<{
+  readonly access: ExportClient.ExportAccess;
+  readonly caller: RestCaller;
+}> {
+  const caller = await callerOf(
+    call,
+    call.request.method === "GET" ? READ_METER : WRITE_METER,
+  );
   return {
-    RepoService: call.env.RepoService,
-    token: await claimFor(call, "export"),
+    access: {
+      RepoService: call.env.RepoService,
+      token: await claimFor(call, caller, "export"),
+    },
+    caller,
   };
 }
 
 /** access()'s token: S(api, admin) for a site administrator, else S(api, `purpose`) on the caller's seal. */
 async function claimFor(
   call: RestCall,
+  caller: RestCaller,
   purpose: "export" | "reach",
 ): Promise<string> {
-  const caller = await callerOf(
-    call,
-    call.request.method === "GET" ? READ_METER : WRITE_METER,
-  );
+  // The scheduled backup (admin/instance-export.ts): as its site administrator, confirmed already.
+  if (caller.instanceExport !== undefined)
+    return await serviceClaim(
+      call.env.SERVICE_KEYS,
+      {
+        callee: "repo",
+        purpose: "admin",
+        acting: { kind: "for", id: caller.instanceExport.adminId },
+        rid: caller.rid,
+      },
+      caller.now,
+    );
   const p = caller.principal;
   if (caller.seal === undefined || p === undefined)
     throw new HttpError({
@@ -126,7 +156,14 @@ async function grantsPage(
     });
   const tenant = {
     TenantDomain: call.env.TenantDomain,
-    token: await claimFor(call, "reach"),
+    token: await claimFor(
+      call,
+      await callerOf(
+        call,
+        call.request.method === "GET" ? READ_METER : WRITE_METER,
+      ),
+      "reach",
+    ),
   };
   const directory = reads(call.env.directory);
   const repo = await repoByName(directory, owner, name);
@@ -190,7 +227,18 @@ async function exportRoute(
   const [id, what, table] = rest;
   if (id === undefined) {
     if (method !== "POST") throw notAllowed();
-    return json(await ExportClient.start(await access(call), owner, name), 201);
+    const { access: started, caller } = await accessOf(call);
+    const manifest = await ExportClient.start(started, owner, name);
+    // A backup token's export (program#375), in its administrator's audit log through that token (1).
+    const backup = caller.instanceExport;
+    if (backup?.token !== undefined)
+      await recordBackupExport(
+        call.env,
+        { adminId: backup.adminId, token: backup.token },
+        manifest.repo.id,
+        caller,
+      );
+    return json(manifest, 201);
   }
   if (what === undefined) {
     if (method === "GET")
@@ -213,6 +261,17 @@ async function exportRoute(
         id,
         table,
         query.get("after") ?? "0",
+      ),
+    );
+  if (what === "keys" && table !== undefined && rest.length === 3)
+    return json(
+      await ExportClient.keys(
+        await access(call),
+        owner,
+        name,
+        id,
+        table,
+        query.get("after"),
       ),
     );
   if (rest.length !== 2) throw notFound();

@@ -20,7 +20,8 @@ interface MarkSpec {
     | "wake_state"
     | "push_state"
     | "retention_state"
-    | "timeline_state";
+    | "timeline_state"
+    | "mentions_state";
   readonly column:
     | "settle_at"
     | "judge_at"

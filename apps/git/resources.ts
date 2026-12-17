@@ -4,6 +4,7 @@
 import {
   anonLimiter,
   credentialLimiter,
+  verifyLimiter,
   gitLimiter,
   gitStartLimiter,
   NONE,
@@ -19,6 +20,7 @@ export const resources: ResourcesOf = (mode) => ({
   ratelimits: [
     anonLimiter(mode),
     credentialLimiter(mode),
+    verifyLimiter(mode),
     gitLimiter(mode),
     gitStartLimiter(mode),
   ],

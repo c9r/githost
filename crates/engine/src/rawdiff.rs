@@ -112,12 +112,17 @@ fn tree_diff(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, cap: &mu
             continue; // a pure rename or mode change
         }
         // Sized from the object headers before loading: a side far past the cap is never read.
-        let size = |i: Option<ObjectId>, m: gix::objs::tree::EntryMode| i.filter(|_| !m.is_commit()).and_then(|i| g.find_header(i).ok()).map_or(0, |h| h.size());
-        if size(oid, omode).max(size(nid, nmode)) > 4 * cap.max_bytes as u64 {
+        let size = |i: Option<ObjectId>, m: gix::objs::tree::EntryMode| -> Res<u64> {
+            Ok(match i.filter(|_| !m.is_commit()) {
+                Some(i) => g.find_header(i)?.size(),
+                None => 0,
+            })
+        };
+        if size(oid, omode)?.max(size(nid, nmode)?) > 4 * cap.max_bytes as u64 {
             return Ok(Err(TooLarge));
         }
-        let od = oid.map(|i| blob_data(g, &i, omode)).unwrap_or_default();
-        let nd = nid.map(|i| blob_data(g, &i, nmode)).unwrap_or_default();
+        let od = oid.map(|i| blob_data(g, &i, omode)).transpose()?.unwrap_or_default();
+        let nd = nid.map(|i| blob_data(g, &i, nmode)).transpose()?.unwrap_or_default();
         let null = ObjectId::null(g.object_hash());
         let index = format!(
             "index {}..{}{}\n",
