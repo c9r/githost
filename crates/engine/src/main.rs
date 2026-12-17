@@ -2271,6 +2271,31 @@ struct Found {
     tokens: leaked::Seen,
 }
 
+/// A pack the engine made (a merge's, a suggestion's, the git database API's), looked through whole before any of
+/// it is stored, as receive looks through a push, for githost's own tokens (leaked.rs). Indexed into `scratch`, removed after; decoded once, so
+///
+fn look_made(scratch: &Path, pack: &Path) -> Res<Vec<String>> {
+    struct Gone<'a>(&'a Path);
+    impl Drop for Gone<'_> {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(self.0).ok();
+        }
+    }
+    std::fs::remove_dir_all(scratch).ok();
+    let _gone = Gone(scratch);
+    let out = index_in(&scratch.join("pack"), &mut std::io::BufReader::new(std::fs::File::open(pack)?))?;
+    let (Some(idx_path), Some(data_path)) = (out.index_path.as_ref(), out.data_path.as_ref()) else {
+        return Ok(Vec::new());
+    };
+    let found = references(idx_path, data_path)?;
+    let db = gix::odb::at(scratch, gix::hash::Kind::Sha1)?;
+    let commits: Vec<ObjectId> = found.commits.iter().filter_map(|c| ObjectId::from_hex(c.as_bytes()).ok()).collect();
+    if !found.tokens.is_empty() {
+        return Err(Box::new(leaked::TokensFound { found: found.tokens.found(&db, &commits)?, more: found.tokens.more }));
+    }
+    Ok(Vec::new())
+}
+
 /// Decode every object of a pack once, in parallel, walking its delta trees (each base is
 /// inflated once and each delta applied once, however deep the chains), and collect what the
 /// commits, trees and tags reference. Blobs reference nothing. Cost grows with the pack, not
