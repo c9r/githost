@@ -347,6 +347,7 @@ const UNDER_USER = new Set([
   "adopt",
   "reassign",
   "stop",
+  "remove",
   "budget",
   "usage",
   "messages",
@@ -628,6 +629,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         : notAllowed();
     if (what === "stop" && login.includes("/") && rest.length === 0)
       return await SessionsOps.stopRoute(call, login);
+    if (what === "remove" && login.includes("/") && rest.length === 0)
+      return await SessionsOps.removeRoute(call, login);
     if (what === "tokens" && rest.length <= 1)
       return await TokensOps.tokensRoute(
         call,
