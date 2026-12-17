@@ -187,6 +187,27 @@ step 4 for them.
 If an agent's token leaked, revoke the token, and then the agent if you're unsure what was done with
 it ([Revoke, restore, retire](agents.md#revoke-restore-retire)).
 
+### When githost finds one of its own tokens
+
+githost looks for its own tokens (they start `ghp_`, `gho_`, `ghu_`, `ghr_`, `ghc_`, `gha_` or `ghn_`
+and end with a version and an account number) where they shouldn't be, and ends them itself:
+
+- **In a push.** A push that holds one, in any file, file name or commit message, is refused whole and
+  nothing of it is kept. The refusal names the commits and files, never whose token it is or whether
+  it works. If it's live, it's being revoked. Take it out of those commits (rewrite them), then push
+  again.
+- **In an agent's session transcript.** The token's secret is written over with `*` before the transcript is kept. A
+  token of anyone outside the agent's own people (its person and the chain that made it) is revoked at
+  once. The agent's own, and its people's, stay working, since an agent shows its own token in its work.
+  The exception is one split across two pieces of the transcript, which is revoked.
+
+Whoever holds a revoked token hears it in their Inbox: which token (its name, never its text), where it
+was found, and when it was revoked. A private repository is named only to the person who pushed it.
+Anyone else hears it was a repository on githost.
+
+Not yet looked through: commits made through the API (`commit_files`, the contents API), a merge or
+squash githost writes, and imports. A token in one of those isn't found yet.
+
 ## Protect a branch
 
 Under the repository's **Settings › Branches**, add a rule for a branch or a pattern (`release/*`).

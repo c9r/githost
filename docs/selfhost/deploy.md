@@ -246,6 +246,26 @@ githost sees the request. githost is an API and git host and limits each address
 so every deploy turns the zone's Browser Integrity Check off, and its end checks that a request with
 urllib's User-Agent reaches `/api/instance`. Turning it back on in the dashboard lasts until the next deploy.
 
+## Sign-in, guarded
+
+A deploy run where git holds a credential for the instance (the deploying agent's own) asks
+`GET /api/v3/user` with that token after each Worker's upload. Then it asks every 15 seconds for
+six minutes, the time Durable Objects take to adopt new code. If two asks in a row fail, every
+Worker it uploaded goes back to the version it served before, the last uploaded first, with its
+objects reset at once. The deploy then stops and says why. It never runs a release that locks
+everyone out until someone notices. Going back runs the earlier code on whatever tables the new
+one made, so it holds only while those tables are additions the earlier code ignores.
+Whether going back on the engine Worker also returns its Containers to their earlier images is unverified: a version carries its images, but no rollback has run yet to show it. After one, compare the engine's image digests.
+
+### The way back stops at the newest destructive migration
+
+Once a release has applied a migration that drops or renames a column or table, rebuilds one, or deletes
+rows, Workers older than that release read tables that are no longer there. Going back is then only to
+versions at or after it; the way past is a restore from a backup taken before it. Before rolling back by
+hand, find the newest such migration between the target and what's live, and don't go behind it. On
+2026-12-17, main d89f05bf2 dropped the decisions tables, which made 549d5b5ae unusable as a way back even
+though it was the documented target. deploy-guard's rollback doesn't check this yet.
+
 ## What runs
 
 Eight Workers, `<prefix>-web`, `-api`, `-mcp`, `-git`, `-auth`, `-repo`, `-hooks` and `-engine`.

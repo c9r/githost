@@ -145,7 +145,7 @@ pub fn render_with(src: &str, resolve: &dyn Fn(&str, Target) -> Option<String>, 
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | Options::ENABLE_GFM
         | Options::ENABLE_MATH;
-    let events = merge_text(Parser::new_ext(src, opts));
+    let events = merge_text(money(Parser::new_ext(src, opts).collect(), opts).into_iter());
     // Heading ids: collect each heading's text and give it a unique slug.
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<Event> = Vec::with_capacity(events.len());
@@ -250,6 +250,36 @@ pub fn render_with(src: &str, resolve: &dyn Fn(&str, Target) -> Option<String>, 
     sanitize(&aligned(&raw), resolve)
 }
 
+/// Dollar amounts are prose, not math, as on GitHub: a closing `$` with a digit after it closes
+/// nothing, so `"$18.77" … "$0.84"` stays two amounts. pulldown-cmark pairs them into one inline
+/// math span; such a span goes back to its `$`s around its text, parsed as the prose it is. That
+/// parse is the span's alone, without the document's link reference definitions: a `[ref]` link
+/// between two amounts stays text.
+fn money<'a>(events: Vec<Event<'a>>, opts: Options) -> Vec<Event<'a>> {
+    let mut out: Vec<Event<'a>> = Vec::with_capacity(events.len());
+    let mut it = events.into_iter().peekable();
+    while let Some(ev) = it.next() {
+        let Event::InlineMath(tex) = &ev else {
+            out.push(ev);
+            continue;
+        };
+        let digit_after = matches!(it.peek(), Some(Event::Text(t)) if t.starts_with(|c: char| c.is_ascii_digit()));
+        if !digit_after {
+            out.push(ev);
+            continue;
+        }
+        out.push(Event::Text("$".into()));
+        // The span's text as inline prose: a paragraph's contents, else the text as it stands.
+        let inner: Vec<Event<'static>> = Parser::new_ext(tex, opts - Options::ENABLE_MATH).map(Event::into_static).collect();
+        match inner.as_slice() {
+            [Event::Start(Tag::Paragraph), body @ .., Event::End(TagEnd::Paragraph)] => out.extend(body.iter().cloned()),
+            _ => out.push(Event::Text(tex.clone().into_string().into())),
+        }
+        out.push(Event::Text("$".into()));
+    }
+    out
+}
+
 /// Adjacent text events as one: the parser splits text at characters that might have opened
 /// something (`_`, `*`, `[`), which would cut a URL in two.
 fn merge_text<'a>(events: impl Iterator<Item = Event<'a>>) -> Vec<Event<'a>> {
@@ -315,7 +345,9 @@ fn code_block(lang: &str, text: &str, left: &mut usize) -> String {
 }
 
 /// TeX → MathML Core, with the source kept in an annotation (screen readers and copying use it).
-/// What doesn't parse is shown as written, as GitHub does.
+/// What doesn't parse is shown as written, as GitHub does. An inline formula comes in a
+/// `span.math-inline`, which scrolls one wider than the line: WebKit lays inline `math` out as
+/// display: inline, where max-width and overflow don't apply (#68).
 fn math(tex: &str, display: bool) -> String {
     static CONVERTER: OnceLock<Option<math_core::LatexToMathML>> = OnceLock::new();
     let conv = CONVERTER.get_or_init(|| {
@@ -324,7 +356,8 @@ fn math(tex: &str, display: bool) -> String {
     });
     let mode = if display { math_core::MathDisplay::Block } else { math_core::MathDisplay::Inline };
     match conv.as_ref().map(|c| c.convert_with_local_state(tex, mode)) {
-        Some(Ok(r)) => r.mathml,
+        Some(Ok(r)) if display => r.mathml,
+        Some(Ok(r)) => format!("<span class=\"math-inline\">{}</span>", r.mathml),
         _ => {
             let d = if display { "$$" } else { "$" };
             format!("<code class=\"math-error\">{d}{}{d}</code>", escape(tex))
@@ -760,7 +793,7 @@ fn builder(url: impl Fn(&UrlKey) -> Rewrite + Send + Sync + 'static) -> ammonia:
             ("input", "type") => value == "checkbox",
             ("input", "disabled") | ("input", "checked") => true,
             ("code", "class") => value.strip_prefix("language-").is_some_and(lang_ok) || value == "math-error",
-            ("span", "class") => value.strip_prefix("t-").is_some_and(|k| k.len() == 1 && k.as_bytes()[0].is_ascii_lowercase()),
+            ("span", "class") => value == "math-inline" || value.strip_prefix("t-").is_some_and(|k| k.len() == 1 && k.as_bytes()[0].is_ascii_lowercase()),
             ("sup", "class") => value == "footnote-reference",
             ("div", "class") => {
                 value == "footnote-definition"
@@ -934,9 +967,23 @@ mod tests {
     }
 
     #[test]
+    fn dollar_amounts_are_prose_not_math() {
+        let html = render(r#"It reads "$18.77" on the heading line and "$0.84" at 390."#, &res);
+        assert!(!html.contains("<math"), "{html}");
+        assert!(html.contains("$18.77") && html.contains("$0.84"), "{html}");
+        // What lies between stays Markdown.
+        let html = render(r#""$5 for **all** of it" or "$10""#, &res);
+        assert!(!html.contains("<math") && html.contains("<strong>all</strong>") && html.contains("$5") && html.contains("$10"), "{html}");
+        // Math is still math.
+        let html = render("where $x^2$ grows", &res);
+        assert!(html.contains("<math"), "{html}");
+    }
+
+    #[test]
     fn math_is_mathml_with_its_source() {
         let html = render("Inline $x^2$ and\n\n$$\\frac{1}{2}$$\n\nBroken $\\nosuchcommand x$ stays.\n", &res);
-        assert!(html.contains("<math><semantics><mrow><msup><mi>x</mi><mn>2</mn></msup>") || html.contains("<math><semantics><msup>"), "{html}");
+        assert!(html.contains(r#"<span class="math-inline"><math><semantics><mrow><msup><mi>x</mi><mn>2</mn></msup>"#) || html.contains(r#"<span class="math-inline"><math><semantics><msup>"#), "{html}");
+        assert!(!html.contains(r#"<span class="math-inline"><math display="block">"#), "{html}");
         assert!(html.contains(r#"<math display="block">"#) && html.contains("<mfrac>"), "{html}");
         assert!(html.contains(r#"<annotation encoding="application/x-tex">x^2</annotation>"#), "{html}");
         assert!(html.contains(r#"<code class="math-error">$\nosuchcommand x$</code>"#), "{html}");

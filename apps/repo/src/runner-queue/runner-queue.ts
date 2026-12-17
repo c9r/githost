@@ -201,6 +201,8 @@ interface JobResult {
   readonly ok: boolean;
   readonly native_id?: string | undefined;
   readonly workdir?: string | undefined;
+  /** The session's Remote Control link (isRemoteControlUrl), when it runs under it and has one. */
+  readonly remote_control_url?: string | undefined;
   readonly error?: string | undefined;
   readonly resumed?: boolean | undefined;
   readonly why?: string | undefined;
@@ -275,6 +277,8 @@ interface Report {
     readonly session: string;
     readonly agent: string;
     readonly native_id?: string | undefined;
+    /** Its Remote Control link (isRemoteControlUrl), once it has one: a link can come after the start's ack. */
+    readonly remote_control_url?: string | undefined;
     readonly state: "running" | "asleep" | "ended";
     readonly why?: string | undefined;
   }[];
@@ -311,6 +315,16 @@ interface Ran {
   readonly start: number;
   readonly from: number;
   readonly to: number;
+}
+
+/**
+ * A Remote Control link as Claude Code prints it: `https://claude.ai/code/<id>`, the id letters,
+ * digits, `_` and `-`. Anything else a runner says is dropped, never shown or followed.
+ */
+const REMOTE_CONTROL_URL = /^https:\/\/claude\.ai\/code\/[A-Za-z0-9_-]{1,200}$/;
+
+function isRemoteControlUrl(value: unknown): value is string {
+  return typeof value === "string" && REMOTE_CONTROL_URL.test(value);
 }
 
 /** Most sessions and folders one report may carry (413 past it). */
@@ -395,5 +409,6 @@ export {
   REPORT_MAX_SESSIONS,
   RUNNER_KINDS,
   SESSION_STATES,
+  isRemoteControlUrl,
   runnerQueueObjectName as objectName,
 };

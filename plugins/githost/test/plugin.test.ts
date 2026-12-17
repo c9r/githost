@@ -363,7 +363,7 @@ void describe("the message", () => {
             reason: "ci_activity",
             subject: { ...run.subject, type: "check_suite", url: null },
             change: "",
-          } as unknown as StubLine,
+          },
         ],
         more: 0,
       },

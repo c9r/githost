@@ -345,6 +345,7 @@ function flightPack(
     {
       progress: (text) => line({ progress: text }),
       pack: line({ pack: true }),
+      timed: true,
     },
   );
 }
@@ -995,6 +996,8 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     sessionsTruncated: a.sessions_truncated ?? false,
     sessionsIgnored: a.sessions_ignored ?? 0,
     githost: a.hooks?.githost?.ref ?? null,
+    tokens: a.tokens ?? [],
+    tokensMore: a.tokens_more ?? false,
   };
 }
 

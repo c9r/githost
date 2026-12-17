@@ -13,6 +13,7 @@ import type {
   ProtectCheck,
   ReceiveHead as EngineReceiveHead,
   TipInfo,
+  TokensFound,
   UploadPackHead,
 } from "@githost/engine/contract";
 import type {
@@ -203,6 +204,10 @@ type ReceiveOutcome =
       readonly sessionsIgnored: number;
       /** The default branch, when the push changes its `.githost/` (the engine's hooks.githost); else null. */
       readonly githost: string | null;
+      /** githost's own tokens the refused push held (leaked.rs Found, never a token); [] for none. */
+      readonly tokens: readonly TokensFound[];
+      /** There were more tokens than `tokens` names. */
+      readonly tokensMore: boolean;
     };
 
 /** One pushed branch's changed paths as the commit step reads them; `changed` null: unknown. */

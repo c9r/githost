@@ -464,6 +464,35 @@ describe("followAnswer", () => {
     pack: encoder.encode("PACK:"),
   };
 
+  it("says when the first pack byte left, after the count and before the pack line, when timed", async () => {
+    const f = await stored(34);
+    const out = await read(
+      followAnswer(
+        {
+          bucket: env.packs,
+          repo: f.repo,
+          prefix: `flights/${f.repo}/${f.plan.hash}`,
+          plan: f.plan,
+          sleep: soon,
+          open: async () =>
+            events([
+              { progress: { counted: 120, written: 0 } },
+              { stored: 0 },
+              { stored: 1 },
+              { stored: 2 },
+              { done: true, total: 34, trailer: f.trailer, parts: f.parts },
+            ]),
+        },
+        { ...framing, timed: true },
+      ),
+    );
+    const text = new TextDecoder("latin1").decode(out);
+    const head = text.slice(0, text.indexOf("PACK:") + "PACK:".length);
+    expect(head).toMatch(
+      /^P:Counting objects: 120\rP:Counting objects: 120, done\.\nP:githost: first pack byte \d+\.\d s after the engine's answer\nPACK:$/,
+    );
+  });
+
   it("says the engine's count while it writes nothing, closes it, then the pack line and the pack", async () => {
     const f = await stored(34);
     const out = await read(

@@ -226,21 +226,35 @@ function lineReader(res: Response): () => Promise<unknown> {
   };
 }
 
-/** The engine's report of cover job `jobId`, through the report route's ops, then its swap. */
+/**
+ * The engine's report of cover job `jobId`, through RepoDomain's report route (POST /packs/jobs/:id,
+ * whose parse is what production's reports pass), then its swap.
+ */
 async function finish(
   repoId: number,
   jobId: string,
   result: PackJobReport["result"],
 ): Promise<void> {
+  const token = await testSeal({
+    iss: "repo",
+    key: TEST_KEYS.repoPrivate,
+    sub: { kind: "service", purpose: "pack-jobs", anonymous: true },
+  });
+  const res = await stub(repoId).fetch(`https://repo/packs/jobs/${jobId}`, {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + token,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      repo: "r" + String(repoId),
+      job_id: jobId,
+      kind: "cover",
+      result,
+    }),
+  });
+  expect(res.status, await res.clone().text()).toBeLessThan(300);
   await inRepo(repoId, (context) => {
-    context.storage.transactionSync(() =>
-      CoverOps.recordReport(context.sql, jobId, {
-        repo: "r" + String(repoId),
-        job_id: jobId,
-        kind: "cover",
-        result,
-      }),
-    );
     CoverOps.swap(context, { type: "packs/cover-swap", jobId });
   });
 }
@@ -457,7 +471,7 @@ describe("a clone's cover", () => {
     const next = lineReader(res);
     expect(await next()).toEqual({ wait: { stream: NEGOTIATED } });
     expect(await next()).toEqual({
-      progress: "githost: building one pack for this repository's clones",
+      progress: "githost: building one pack for this repository's clones\n",
     });
     const rest = await inRepo(951, (c) =>
       CoverSql.selectCoverBuilding(c.sql, "rest"),
@@ -1109,7 +1123,7 @@ describe("a clone's cover", () => {
     // The engine builds this clone's pack instead, under the negotiation already sent.
     const { said, line } = await pastProgress(next);
     expect(said.at(-1)).toBe(
-      "githost: the clone pack couldn't be built (engine: out of disk); building this clone's pack instead",
+      "githost: the clone pack couldn't be built (engine: out of disk); building this clone's pack instead\n",
     );
     expect(line).toMatchObject({ engine: {}, affinity: "r954" });
     await inRepo(954, (c) => {
@@ -1121,6 +1135,33 @@ describe("a clone's cover", () => {
           .toArray(),
       ).toEqual([{ reason: "a cover that failed" }]);
     });
+  });
+
+  it("never sends a clone larger than any engine's disk to the engine: it waits for the cover or is told why not", async () => {
+    await messy(979, []);
+    await inRepo(979, (c) => {
+      c.sql.exec("UPDATE packs SET bytes = ?", 11e9);
+    });
+    // Clean packs: the cover is re-headed, needing no engine disk, so it comes.
+    const soon = await (
+      await fetchPlan(979, cloneHead(979), false)
+    ).json<{ error?: string }>();
+    expect(soon.error).toMatch(
+      /larger than an engine's disk, so it can be cloned only from a ready cover; one is being made/,
+    );
+    // A caller that takes lines waits for the cover, as any clone with none ready does.
+    const next = lineReader(await fetchPlan(979, cloneHead(979), true));
+    expect(await next()).toMatchObject({ wait: { stream: NEGOTIATED } });
+    // A stray pack: the cover would be counted, filling every pack, which no engine holds.
+    await inRepo(979, (c) => {
+      c.sql.exec("UPDATE packs SET stray = 'unknown'");
+    });
+    const never = await (
+      await fetchPlan(979, cloneHead(979), false)
+    ).json<{ error?: string }>();
+    expect(never.error).toMatch(
+      /its cover can't be made from them as they are \(2 packs are marked .*\); it can't be cloned until that clears/,
+    );
   });
 
   it("drops every cover, ready or building, when told to, and the waiting clone gets the engine's pack", async () => {
@@ -1473,6 +1514,149 @@ async function building(
   if (cover === undefined) throw new Error("no cover asked for");
   return cover;
 }
+
+describe("a cover built for a tip that has since moved", () => {
+  // Pushes since a cover bottom on the tips they built on: a branch from an older main, main's tip
+  // as the pusher fetched it. The cover holds those when the ref log proves it (selectHeldTips).
+  const OLD = "4".repeat(40);
+  const TOPIC = "5".repeat(40);
+  const ZERO = "0".repeat(40);
+
+  /** A ref_log row of `ref` from `old` to `next`, `replaced` when it replaced its tip. */
+  function logged(
+    c: Repo.Context,
+    ref: string,
+    old: string,
+    next: string,
+    replaced = false,
+  ): void {
+    c.sql.exec(
+      "INSERT INTO ref_log (ref, old, new, at, replaced, act) VALUES (?, ?, ?, 3, ?, 0)",
+      ref,
+      old,
+      next,
+      replaced ? 1 : 0,
+    );
+  }
+
+  /** Branch `ref` pushed since, at `head`, in a pack of its own on `bottom`. */
+  function pushed(
+    c: Repo.Context,
+    repoId: number,
+    n: number,
+    ref: string,
+    bottom: string,
+    head: string,
+  ): Listed {
+    const p = pack(repoId, n, { bottom: [bottom], heads: [head] });
+    c.sql.exec(
+      "INSERT INTO refs (name, oid, peeled) VALUES (?, ?, NULL)",
+      ref,
+      head,
+    );
+    logged(c, ref, ZERO, head);
+    listPack(c.sql, p, 2);
+    return p;
+  }
+
+  it("streams a pack since whose bottom is an older tip of main beside base and rest, and the base alone", async () => {
+    await messy(997, []);
+    // Main was at OLD, then moved forward to MAIN, before any cover was asked.
+    await inRepo(997, (c) => {
+      logged(c, "refs/heads/main", ZERO, OLD);
+      logged(c, "refs/heads/main", OLD, MAIN);
+    });
+    const base = await built(997, await wholeThenBase(997), 20, 2000);
+    const topic = await inRepo(997, (c) =>
+      pushed(c, 997, 3, "refs/heads/topic", OLD, TOPIC),
+    );
+    // The base alone: main's tip and a branch from an older main.
+    await inRepo(997, (c) => {
+      expect(
+        CoverOps.covered(
+          c.sql,
+          PacksSql.select(c.sql),
+          [MAIN, TOPIC],
+          Date.now(),
+        ),
+      ).toMatchObject({
+        base: { id: base.id },
+        rest: undefined,
+        since: [{ key: topic.key }],
+      });
+    });
+    // Beside base and rest (asked once the base was ready, before the branch), through the clone's
+    // own route: both packs since bottom on the older main.
+    const r = await asked(997);
+    const rest = await built(997, r.jobId, 5, 150);
+    const later = await inRepo(997, (c) =>
+      pushed(c, 997, 4, "refs/heads/later", OLD, NEXT),
+    );
+    const got = await (
+      await fetchPlan(997, cloneHead(997, [MAIN, BASE, TOPIC, NEXT]), false)
+    ).json<{ concat: { packs: string[] } }>();
+    expect(got.concat.packs).toEqual([
+      base.key,
+      rest.key,
+      topic.key,
+      later.key,
+    ]);
+  });
+
+  it("never counts a tip its ref left by a rewrite, set by a queue ref, set after the ask, or on a ref not at a head", async () => {
+    await messy(998, []);
+    const GONE = "6".repeat(40);
+    const QUEUED = "7".repeat(40);
+    const LATE = "8".repeat(40);
+    const ASIDE = "9".repeat(40);
+    await inRepo(998, (c) => {
+      // Set, then rewritten away: no longer an ancestor of anything the cover holds.
+      logged(c, "refs/heads/old", ZERO, GONE);
+      logged(c, "refs/heads/old", GONE, MAIN, true);
+      // A merge queue ref's rewrites aren't marked replaced, so it proves nothing.
+      logged(c, "refs/heads/gh-readonly-queue/main/pr-1", ZERO, QUEUED);
+      logged(c, "refs/heads/gh-readonly-queue/main/pr-1", QUEUED, MAIN);
+      // A ref, outside the clone's, moved forward to a tip the cover didn't take.
+      logged(c, "refs/pull/1/head", ZERO, ASIDE);
+      logged(c, "refs/pull/1/head", ASIDE, "a".repeat(40));
+    });
+    const { base, rest } = await baseAndRest(998);
+    await inRepo(998, (c) => {
+      // Main set to LATE after the ask, then moved on: the cover never held it.
+      logged(c, "refs/heads/main", MAIN, LATE);
+      const since = [GONE, QUEUED, ASIDE, LATE].map((bottom, i) =>
+        pushed(
+          c,
+          998,
+          3 + i,
+          `refs/heads/t${String(i)}`,
+          bottom,
+          `b${String(i)}`.padEnd(40, "0"),
+        ),
+      );
+      for (const p of since) {
+        const want = p.cut?.heads[0] ?? "";
+        expect(
+          CoverOps.covered(
+            c.sql,
+            PacksSql.select(c.sql),
+            [MAIN, want],
+            Date.now(),
+          ),
+        ).toBeUndefined();
+      }
+      // Not served, but kept: the cover is still what serves main.
+      expect(
+        CoverOps.covered(
+          c.sql,
+          PacksSql.select(c.sql),
+          [MAIN, BASE],
+          Date.now(),
+        ),
+      ).toMatchObject({ base: { id: base.id }, rest: { id: rest.id } });
+    });
+  });
+});
 
 describe("a whole cover built as a flight", () => {
   it("is never followed by a reader whose wants are checked: the engine builds its pack", async () => {

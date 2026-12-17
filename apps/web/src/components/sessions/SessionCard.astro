@@ -58,6 +58,9 @@ const words = budget !== null ? budgetWords(budget) : { spent: "", rest: "", ove
       {goal !== null && <>, working on {goalHref(goal) !== null ? <a href={goalHref(goal)!}>{goalWords(goal)}</a> : <q>{goalWords(goal)}</q>}</>}
     </p>
   )}
+  {!none && live?.remoteControl === true && (
+    <p class="sc-use ink-links"><span class="sc-use-k">Remote Control</span> {live.remoteControlUrl !== null ? <a href={live.remoteControlUrl} target="_blank" rel="noopener noreferrer">Talk to it in the Claude app</a> : "on, in its person's Claude app"}</p>
+  )}
   {none && revoked !== null && (
     <p class="sc-why ink-links">It's revoked, so it can't start a session. {revoked.restore !== null ? <>Restore it in <a href={revoked.restore}>Settings › Agents</a>.</> : "Its owner can restore it."}</p>
   )}

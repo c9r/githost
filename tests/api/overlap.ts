@@ -653,10 +653,11 @@ export async function overlap(t: Helpers) {
         work,
       );
       eq(del.code, 0, `delete bot/fix: ${del.stderr}`);
-      const later = await ok<Hit[]>(
-        "GET",
-        `${V}/overlaps?path=src/geo.ts`,
-        as(quin),
+      // A deletion is a push too: its rows go when the index runs, a moment later.
+      const later = await poll(
+        () => ok<Hit[]>("GET", `${V}/overlaps?path=src/geo.ts`, as(quin)),
+        (l) => !l.some((h) => h.branch === "bot/fix"),
+        "bot/fix's rows gone",
       );
       expect(
         !later.some((h) => h.branch === "bot/fix"),

@@ -29,6 +29,7 @@ const PRODUCED: readonly QueueProducer[] = [
   { binding: "SessionMovedQueue", queue: "githost-session-moved" },
   { binding: "MemberLeftQueue", queue: "githost-member-left" },
   { binding: "UsageNoticeQueue", queue: "githost-usage-notice" },
+  { binding: "CredentialLeakedQueue", queue: "githost-credential-leaked" },
   { binding: "ModStartQueue", queue: "githost-mod-start" },
 ];
 
