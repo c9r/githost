@@ -125,7 +125,8 @@ RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE} && npm cache clean -
 # go}`) with githost's layer: githostd, Claude Code, githost's plugin, gh and its wrapper, tini and
 # the trust script. A codespace whose devcontainer.json names one of these bases starts on it
 # (program projects/runner/notebooks/devcontainer.md). The base's own `vscode` user (uid 1000, sudo)
-# is the agent, as its `remoteUser`. No browsers: they're our own image's, too large for every base.
+# is the agent, as its `remoteUser`; where a base names its uid 1000 otherwise (typescript-node's
+# `node`), it's renamed, so every base has one layout: `vscode`, HOME /home/vscode. No browsers: they're our own image's, too large for every base.
 FROM ${BASE} AS devcontainer
 USER root
 RUN apt-get update \
@@ -136,7 +137,11 @@ RUN apt-get update \
       > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/* && gh --version \
- && id vscode
+ && if ! id vscode > /dev/null 2>&1; then \
+      old="$(id -nu 1000)" && usermod -l vscode -d /home/vscode -m "$old" && groupmod -n vscode "$old"; \
+    fi \
+ && echo 'vscode ALL=(root) NOPASSWD:ALL' > /etc/sudoers.d/githost-vscode && chmod 0440 /etc/sudoers.d/githost-vscode \
+ && test "$(id -u vscode)" = 1000
 COPY --chmod=0755 crates/githostd/gh.sh /usr/local/bin/gh
 COPY --from=claude /usr/local/lib/node_modules/@anthropic-ai/claude-code /opt/githost/claude-code
 RUN ln -sf /opt/githost/claude-code/bin/claude.exe /usr/local/bin/claude && claude --version
