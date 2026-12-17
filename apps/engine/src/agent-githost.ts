@@ -55,7 +55,12 @@ type AgentSpend =
       /** The agent whose budget let the call go, and takes what it used; undefined: githost said none. */
       readonly budgetId?: number | undefined;
     }
-  | { readonly may: false; readonly message: string };
+  | {
+      readonly may: false;
+      readonly message: string;
+      /** The budget it draws on is spent: it waits for funds (the cause `budget`). */
+      readonly spent?: boolean | undefined;
+    };
 
 /** What a call to Claude used, as its answer said. */
 interface AgentUsed {
@@ -208,6 +213,7 @@ async function spendOf(
         typeof message === "string"
           ? message
           : "This agent may not call Claude",
+      spent: part("why") === "budget",
     };
   }
   const budgetId = part("budgetId");

@@ -547,6 +547,18 @@ void describe("ContainerEgress", () => {
         error: { type: "invalid_request_error", message: "Give a key" },
       }),
     });
+    // A spent budget is typed, so the runner reads its cause and not its words.
+    spend = {
+      status: 200,
+      body: JSON.stringify({ may: false, why: "budget", message: "Spent" }),
+    };
+    assert.deepEqual(await call("POST", "/claude/v1/messages", SENT), {
+      status: 400,
+      body: JSON.stringify({
+        type: "error",
+        error: { type: "budget_exceeded_error", message: "Spent" },
+      }),
+    });
     for (const status of [401, 500]) {
       spend = { status, body: "no" };
       const r = await call("POST", "/claude/v1/messages", SENT);

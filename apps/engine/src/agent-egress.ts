@@ -125,6 +125,9 @@ function claudeError(status: number, type: string, message: string): Response {
   return Response.json({ type: "error", error: { type, message } }, { status });
 }
 
+/** The error type of a call refused because the agent's budget is spent: the runner's cause `budget`. */
+const BUDGET_EXCEEDED = "budget_exceeded_error";
+
 /** A call to Claude on the owner's key, once githost says this agent may. */
 async function claude(
   request: Request,
@@ -176,7 +179,12 @@ async function claude(
   }
   if (!spend.may) {
     if (!request.bodyUsed) await request.body?.cancel();
-    return claudeError(400, "invalid_request_error", spend.message);
+    // A spent
+    // budget has a type of its own, so the runner reads the cause from the answer and not its words
+    // (plans/agent-life.md, piece 3): it ends the turn (a 400), and the session waits for funds.
+    return spend.spent === true
+      ? claudeError(400, BUDGET_EXCEEDED, spend.message)
+      : claudeError(400, "invalid_request_error", spend.message);
   }
   const answer = await Door.passOn(
     place,
