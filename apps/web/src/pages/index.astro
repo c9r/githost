@@ -1,186 +1,184 @@
 ---
-// Home: the front page for someone steering many agents. In the order they need it: what
-// the agents did and why (since the person last looked, each agent with whom it acts for and the
-// session behind its latest push), where the person's view is wanted (the decisions asked of them on
-// pull requests and runs, in every repository, then pull requests ready for review), and decisions only where they hold one (what they approved and may now merge). The
-// agents' work in motion (conflicts, revisions) follows what they did.
+// Home: where someone who leads many agents comes back to (program#393, journey 1). In the order
+// they read it: since when (their own marker), what's ready for them (reviews and merges, each with
+// its one act), then what each agent they answer for says it's on, in its own words, with what it did
+// since. Nothing of the machinery: no push counts, no refs, no "for githost" where it's obvious.
+// Opening the page moves nothing: "I'm caught up" at its foot does.
 import Blankslate from "../components/Blankslate.astro";
 import Button from "../components/Button.astro";
 import CloneUrl from "../components/CloneUrl.astro";
 import Steps from "../components/Steps.astro";
 import Step from "../components/Step.astro";
 import { AGENT_WORDS, CLONE_AS_AGENT } from "../lib/start";
-import Icon from "../components/Icon.astro";
 import Badge from "../components/Badge.astro";
 import StateLabel from "../components/StateLabel.astro";
 import Time from "../components/Time.astro";
 import Who from "../components/Who.astro";
-import Session from "../components/Session.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
-import type { AskedDecisions, GitEvent, Kind } from "../lib/api";
+import type { AskedDecisions, GitEvent } from "../lib/api";
 import { HOME_PULLS, firstRunOf, readHome } from "../lib/home/read";
+import type { AgentSaid } from "../lib/home/agents";
+import { onCard } from "../lib/home/order";
 import type { HomeRow } from "../lib/home/row";
-import { ordinal } from "../lib/collab-forms";
-import { accountPath, agentShown, commitPath, ownerObvious, plural, pullPath, pullsPath, queuePath, refName, repoPath, reviewPath } from "../lib/format";
-import { queueRef, tally } from "../lib/feed";
+import { accountPath, agentShown, issuePath, ownerObvious, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
+import { issueFilePath } from "../lib/record";
+import { queueRef } from "../lib/feed";
 import { flash } from "../lib/page";
 import { leftOut } from "../lib/reviews/read";
 
 const { me, services } = Astro.locals;
 const note = flash(Astro.url);
 
-// On the merged reads (lib/home/read.ts): the open pull requests across every repository the
-// viewer reads, longest waiting first and capped; the feed's newest page; and the viewer's
-// feed marker. The people and repositories they name come in one directory batch each; the first
-// few conflicting pull requests' paths from their merge boxes.
+// lib/home/read.ts: the open pull requests across every repository the viewer reads; the feed back
+// to their marker; the decisions asked of them; what the agents they answer for said last; and the
+// people and repositories these name.
 const home = await readHome(services);
-const rows: HomeRow[] = [...home.rows];
 type Row = HomeRow;
+const rows: Row[] = [...home.rows];
 
-const canDecide = (r: Row) => !!me && r.author !== me.name && (me.admin || me.kind === "admin" || r.canReview);
-const myVerdict = (r: Row) => r.myVerdict;
-const size = (r: Row) => r.size;
-
-// In a merge queue it's on its way, whatever its reviews or checks say, so it's nobody's move: one
-// group of its own, in the order each queue merges.
-const queued = rows.flatMap((r) => (r.queue !== null ? [{ ...r, queue: r.queue }] : [])).sort((a, b) => a.repo.localeCompare(b.repo) || a.target.localeCompare(b.target) || a.queue.position - b.queue.position);
-const unqueued = rows.filter((r) => r.queue === null);
-// A draft is its author's until marked ready, conflicts and all: it sits in its own group below, never
-// among conflicts to rebase, ready to merge or asking for review (its waitingOn says author).
-const drafts = unqueued.filter((r) => r.draft);
-const conflicting = unqueued.filter((r) => !r.draft && r.mergeable === "conflict");
-// Every one is listed; the first CONFLICTS_LISTED name their paths (one merge box each), the rest
-// say their files aren't listed, as a row without them always has.
-const blocked = conflicting;
-// A failing required check blocks the merge whatever the verdicts.
+// Ready for you: a pull request you may review, not yours, that waits on a review rather than its
+// author; then what you approved and may merge. Drafts, conflicts and failing checks are their
+// authors' to see to, so they aren't here (the pull request list has them).
+const canDecide = (r: Row) => me !== null && r.author !== me.name && (me.admin || me.kind === "admin" || r.canReview);
 const failingRequired = (r: Row) => r.checks?.failing.filter((c) => c.required) ?? [];
 const merges = (r: Row) => r.mergeable === "clean" || r.mergeable === "fast-forward";
-const ready = unqueued.filter((r) => !r.draft && merges(r) && failingRequired(r).length === 0 && r.state === "approved" && myVerdict(r) === "approve" && canDecide(r));
-// Whose move is it? The repository keeps it with each pull request (`waitingOn`): "author" when
-// changes were requested or a reviewer spoke since the last push. Those wait on their author, not
-// on a verdict. No extra call: the row carries it.
-const onAuthorsMove = (r: Row) => r.waitingOn?.kind === "author" || failingRequired(r).length > 0;
-const undecided = unqueued.filter((r) => !r.draft && r.mergeable !== "conflict" && !ready.includes(r) && myVerdict(r) !== "reject");
-const awaiting = undecided.filter((r) => !onAuthorsMove(r));
-const onAuthor = undecided.filter(onAuthorsMove);
-const truncated = home.truncated;
-const motion = queued.length + conflicting.length + onAuthor.length + drafts.length;
-
-// Since you last looked: the person's own read marker (FEED_MARK), kept in their Inbox so a phone
-// and a laptop share one place; a marker never set is undefined. The feed is what Home read, those
-// after the marker shown; with no marker, all of it.
-// Decisions asked of the viewer, in every repository they read, oldest asked first.
+const open = rows.filter((r) => r.queue === null && !r.draft && r.mergeable !== "conflict" && failingRequired(r).length === 0);
+const toMerge = open.filter((r) => merges(r) && r.state === "approved" && r.myVerdict === "approve" && canDecide(r));
+const toReview = open.filter((r) => !toMerge.includes(r) && r.myVerdict !== "reject" && r.waitingOn?.kind !== "author" && canDecide(r));
 const asked: AskedDecisions = home.asked;
-const seen = home.seen;
-const recent = { events: [...home.events] };
-const feed = { events: seen !== undefined ? recent.events.filter((e) => e.at > seen) : recent.events };
-const newest = Math.max(0, ...recent.events.map((e) => e.at));
-// The feed reads back to the marker, as deep as main's (500 events since it, 200 without one):
-// when the marker is older than all it read, more happened since than was read, so each tally is
-// a lower bound ("12+ pushes"), never a wrong exact number. Measured on the feed as read, before
-// rows Home doesn't count were left out.
-const cut = seen !== undefined && home.feedMore && home.oldest !== null && home.oldest > seen;
+const readyCount = asked.total + toReview.length + toMerge.length;
 
-const byAgent = new Map<string, { kind: string; events: GitEvent[] }>();
-for (const e of feed.events) {
-  // The merge queue's temporary branches move on the enqueuer's behalf, not as their pushes;
-  // the landing itself (the base moving) still counts.
-  if (e.type === "ref.updated" && queueRef(e.ref)) continue;
-  if (e.agent === me?.name || !tally(e)) continue;
-  const g = byAgent.get(e.agent) ?? { kind: e.kind, events: [] };
-  g.events.push(e);
-  byAgent.set(e.agent, g);
-}
-/** Where the agent's latest event happened: the pull request, or the commit a ref now points at. */
-function latestLink(e: GitEvent) {
-  if (e.type !== "ref.updated") return { href: pullPath(e.repo, e.number), text: e.type === "pull_request" && e.action === "opened" ? e.title : `pull request #${e.number}` };
-  if (e.new !== null && !/^0+$/.test(e.new)) return { href: commitPath(e.repo, e.new), text: refName(e.ref), pushed: true };
-  return null;
-}
-// Whom each agent acts for: its owner, from the directory (the built-in acceptance org says
-// nothing), for the agents the feed and the pull requests name. 0 calls: the rows carry it.
-type Prov = { on_behalf_of?: { login: string } | null; session?: string | null; sessions?: (string | { url: string })[] | null };
-const prov = (e: GitEvent) => e as GitEvent & Prov;
-const ownerOf = new Map<string, string>();
-for (const e of feed.events) { const o = prov(e).on_behalf_of?.login; if (o && o !== "acceptance") ownerOf.set(e.agent, o); }
-for (const r of rows) if (r.authorOwner !== undefined && r.authorOwner !== "") ownerOf.set(r.author, r.authorOwner);
-const sessionOf = (events: GitEvent[]) => {
-  for (const e of [...events].sort((a, b) => b.at - a.at)) { const p = prov(e); const last = p.sessions?.at(-1); const u = p.session ?? (typeof last === "string" ? last : last?.url); if (u) return u; }
-  return null;
-};
-const saidFor = (owner: string | undefined, events: readonly GitEvent[]): string | undefined =>
-  owner === undefined || events.every((e) => ownerObvious(owner, e.repo, me)) ? undefined : owner;
-const summary = [...byAgent].map(([agent, g]) => {
-  const counts = new Map<string, { words: [string, string]; n: number }>();
-  for (const e of g.events) {
-    const t = tally(e);
-    if (t) counts.set(t[0], { words: t, n: (counts.get(t[0])?.n ?? 0) + 1 });
+// Since you last looked: the person's own marker (FEED_MARK), kept in their Inbox so a phone and a
+// laptop share one place; undefined when never set. With none, the page is simply where things stand.
+const seen = home.seen;
+const since = (at: number) => seen === undefined || at > seen;
+const events = home.events.filter((e) => since(e.at) && e.agent !== me?.name && !(e.type === "ref.updated" && queueRef(e.ref)));
+
+/** What an agent did since, in people's terms, newest first: what it opened, merged or said, and the branches it pushed. */
+function actsOf(list: readonly GitEvent[]): { text: string; href: string; title?: string }[] {
+  const out: { key: string; text: string; href: string; title?: string }[] = [];
+  for (const e of [...list].sort((a, b) => b.at - a.at)) {
+    const one = (() => {
+      switch (e.type) {
+        case "ref.updated":
+          return e.new === null || /^0+$/.test(e.new) || !e.ref.startsWith("refs/heads/") ? null : { key: `push ${e.repo} ${e.ref}`, text: `pushed to ${refName(e.ref)}`, href: `${repoPath(e.repo)}/commits/${encodeURIComponent(refName(e.ref))}` };
+        case "pull_request":
+          if (e.action === "opened") return { key: `pr ${e.repo} ${e.number}`, text: `opened #${e.number}`, href: pullPath(e.repo, e.number), title: e.title };
+          if (e.action === "closed" && e.merged === true) return { key: `pr ${e.repo} ${e.number}`, text: `merged #${e.number}`, href: pullPath(e.repo, e.number), title: e.title };
+          return null;
+        case "pull_request_review":
+          return e.action === "submitted" ? { key: `pr ${e.repo} ${e.number}`, text: `reviewed #${e.number}`, href: pullPath(e.repo, e.number), title: e.title } : null;
+        case "pull_request_review_comment":
+        case "issue_comment":
+          return e.action === "created" ? { key: `c ${e.repo} ${e.number}`, text: `commented on #${e.number}`, href: e.pull ? pullPath(e.repo, e.number) : issuePath(e.repo, e.number), title: e.title } : null;
+      }
+    })();
+    if (one !== null && !out.some((o) => o.key === one.key)) out.push(one);
   }
-  return {
-    agent,
-    kind: g.kind,
-    last: Math.max(...g.events.map((e) => e.at)),
-    repos: [...new Set(g.events.map((e) => e.repo))],
-    what: [...counts.values()].map(({ words, n }) => (cut ? `${n}+ ${words[1]}` : `${n} ${words[n === 1 ? 0 : 1]}`)).join(", "),
-    latest: latestLink(g.events.reduce((x, e) => (e.at >= x.at ? e : x))),
-    owner: ownerOf.get(agent) ?? null,
-    // Whom it acts for, said only where it isn't obvious (lib/format.ts ownerObvious): an agent of
-    // githost's working in githost's repositories is just its name.
-    saidFor: saidFor(ownerOf.get(agent), g.events),
-    session: sessionOf(g.events),
-  };
-}).sort((a, b) => b.last - a.last);
-const back = "/";
-const conflictWords = (r: Row) => r.conflicts !== null && r.conflicts.length > 0 ? `${r.conflicts.join(", ")}${r.conflictCount > r.conflicts.length ? ` and ${r.conflictCount - r.conflicts.length} more` : ""}` : null;
-const rebaseNote = (r: Row) => `This conflicts with ${refName(r.target)}${conflictWords(r) !== null ? ` in ${conflictWords(r)}` : ""}. Please rebase onto ${refName(r.target)} and push a new revision.`;
-const pushes = feed.events.filter((e) => e.type === "ref.updated" && e.agent !== me?.name && !queueRef(e.ref)).length;
-// The lede says the page in the headings' own words: "7 agents active, 39 pushes. 5 ready for you, 2 ready to merge."
-const activity =
-  summary.length > 0
-    ? cut
-      ? `${summary.length}+ agents active since your last visit${pushes > 0 ? `, ${pushes}+ pushes` : ""}`
-      : `${plural(summary.length, "agent")} active${seen !== undefined ? " since your last visit" : ""}${pushes > 0 ? `, ${plural(pushes, "push", "pushes")}` : ""}`
-    : seen !== undefined
-      ? "Nothing new since your last visit"
-      : "No activity yet";
-// Ready for you: reviews asked of the viewer, then the pull requests ready for review.
-const waiting = asked.total + awaiting.length;
-const asks = [waiting > 0 ? `${waiting} ready for you` : "", ready.length > 0 ? `${ready.length} ready to merge` : ""].filter((x) => x !== "");
-const lede = [activity, ...(asks.length > 0 ? [asks.join(", ")] : [])].join(". ") + ".";
-// Where the work stands in the repositories the agents worked in lately, newest first: the way to
-// each one's come-back page ([owner]/[repo]/standing.astro), from the feed already read.
+  return out;
+}
+
+/** An agent's session, in a few words, where it's worth saying: a stop, a wait, a failure. Live says nothing. */
+function stateOf(now: AgentSaid["now"]): { words: string; tone: "quiet" | "attention" | "danger" } | null {
+  if (now === null) return null;
+  switch (now.moment) {
+    case "waiting":
+      return { words: "waiting for its usage limit", tone: "quiet" };
+    case "failed":
+      return now.why === "start" ? { words: "couldn't start", tone: "attention" } : now.why === "wake-refused" ? { words: "couldn't be woken", tone: "attention" } : { words: "stopped: a turn failed", tone: "danger" };
+    case "ended":
+      return now.why === "budget" ? { words: "stopped: its budget ran out", tone: "attention" } : now.why === "runner-lost" ? { words: "stopped: its computer stopped answering", tone: "attention" } : now.why === "renewed" ? null : now.why === "revoked" ? { words: "revoked", tone: "quiet" } : { words: "stopped", tone: "quiet" };
+    default:
+      return null;
+  }
+}
+
+// Each agent once: those the viewer answers for, by what they said, and any other agent that acted in
+// the viewer's repositories since. Shown when it said or did something since the marker (everyone,
+// with none), whoever spoke or acted last first.
+const AGENTS_SHOWN = 20;
+const byLogin = new Map<string, GitEvent[]>();
+for (const e of events) if (e.kind === "agent") byLogin.set(e.agent, [...(byLogin.get(e.agent) ?? []), e]);
+type AgentRow = { login: string; owner: string | undefined; said: AgentSaid["said"]; now: AgentSaid["now"]; acts: ReturnType<typeof actsOf>; repos: string[]; last: number };
+const listed = new Set<string>();
+const agentRows: AgentRow[] = [];
+for (const a of home.agents) {
+  const u = home.who(a.agentId);
+  if (u.type !== "Bot" || u.login === me?.name) continue;
+  listed.add(u.login);
+  const mine = byLogin.get(u.login) ?? [];
+  const last = Math.max(a.said?.at ?? 0, ...mine.map((e) => e.at));
+  agentRows.push({ login: u.login, owner: u.agent_owner?.login, said: a.said, now: a.now, acts: actsOf(mine), repos: [...new Set(mine.map((e) => e.repo))], last });
+}
+for (const [login, mine] of byLogin) {
+  if (listed.has(login)) continue;
+  const owner = mine.map((e) => (e as GitEvent & { on_behalf_of?: { login: string } | string | null }).on_behalf_of).map((o) => (typeof o === "string" ? o : o?.login)).find((o) => o !== undefined);
+  agentRows.push({ login, owner, said: null, now: null, acts: actsOf(mine), repos: [...new Set(mine.map((e) => e.repo))], last: Math.max(...mine.map((e) => e.at)) });
+}
+const moved = (r: AgentRow) => (r.said !== null && since(r.said.at)) || r.acts.length > 0 || (r.now !== null && since(r.now.at) && stateOf(r.now) !== null);
+// Every agent that has said what it's on stays, so each row carries its status in its own words; what's
+// new since the marker comes first, the rest after it, muted.
+const active = agentRows.filter((r) => r.said !== null || r.acts.length > 0 || moved(r)).sort((a, b) => (moved(a) !== moved(b) ? Number(moved(b)) - Number(moved(a)) : b.last - a.last));
+const shown = active.slice(0, AGENTS_SHOWN);
+/** The agents whose newest words are about a card of the order: who's on it, in their own words below. */
+const onIt = (repoId: number, c: Parameters<typeof onCard>[2]) => agentRows.filter((r) => onCard(r.said, repoId, c));
+// Whom an agent acts for, said only where it isn't obvious (lib/format.ts ownerObvious): an agent of
+// githost's, working in githost's repositories, is its name alone.
+const saidFor = (r: AgentRow) => (r.owner === undefined || ownerObvious(r.owner, r.said?.issue?.repo ?? r.repos[0], me) || r.repos.every((x) => ownerObvious(r.owner ?? "", x, me)) ? undefined : r.owner);
+const issueHref = (i: NonNullable<NonNullable<AgentSaid["said"]>["issue"]>) => ("number" in i ? issuePath(i.repo, i.number) : issueFilePath(i.repo, i.path));
+const issueText = (i: NonNullable<NonNullable<AgentSaid["said"]>["issue"]>) => ("number" in i ? `#${i.number}` : (i.path.split("/").at(-1) ?? i.path).replace(/\.md$/, "")) + ` in ${i.repo}`;
+
+// The lede: since when, and the counts in the sections' own words.
+// What landed: each move of a main branch, a pull request's merge included (eventRows folds a merge's
+// push into its merged row, so neither counts twice). Assumed: a repository's default branch is main
+// (or master); the feed row doesn't say which branch is the default.
+const MAIN = new Set(["refs/heads/main", "refs/heads/master"]);
+const landed = events.filter((e) => (e.type === "ref.updated" && MAIN.has(e.ref) && e.new !== null && !/^0+$/.test(e.new)) || (e.type === "pull_request" && e.action === "closed" && e.merged === true)).length;
+const said = agentRows.filter((r) => r.said !== null && since(r.said.at)).length;
+// What's new is counted since the marker; what's ready is how things stand now, so it's its own sentence.
+// The marker keeps the newest thing the page showed, not when it was pressed, so the lede says no time.
+const news = [
+  said > 0 ? `${plural(said, "agent")} said what ${said === 1 ? "it's" : "they're"} on` : "",
+  landed > 0 ? `${plural(landed, "change")} landed on main` : "",
+].filter((x) => x !== "");
+const newsWords = news.join(" and ");
+const readyWords = readyCount > 0 ? `${readyCount} ${readyCount === 1 ? "is" : "are"} ready for you.` : "";
+// Where the work stands, for the repositories the agents worked in lately: their come-back pages.
 const STANDS_SHOWN = 3;
-const stands = [...new Set(feed.events.filter((e) => e.agent !== me?.name).map((e) => e.repo))];
+const stands = [...new Set([...agentRows.flatMap((r) => (r.said?.issue ? [r.said.issue.repo] : [])), ...home.events.map((e) => e.repo)])];
 const standsShown = stands.slice(0, STANDS_SHOWN);
-const standsMore = stands.length - standsShown.length;
-// Nothing has happened yet (a new account): the empty states below say so, so the lede doesn't.
-const fresh = summary.length === 0 && seen === undefined;
-// First run: no repository you can push to (one you can only read, public, doesn't count) and no
-// agents of your own. Home is then the steps to get started, in order, and its sections appear
-// once there's something in them (others' work in public repositories is on Activity). Asked only
-// when nothing is open, so a Home with anything open makes no more calls than before
-// (tests/web/budget.ts).
-// Open: a decision asked of you, or a pull request you can review (one in a public
-// repository you only read isn't).
-const quiet = me !== null && asked.total === 0 && !rows.some(canDecide);
-const firstRun = quiet && me !== null && (await firstRunOf(services, me)) === true;
+// What "I'm caught up" moves the marker to: the newest thing this page showed.
+const newest = Math.max(0, ...home.events.map((e) => e.at), ...agentRows.map((r) => r.said?.at ?? 0));
+
+// First run: no repository you can push to and no agents of your own. Home is then the steps to get
+// started, in order. Asked only when nothing is ready for you (tests/web/budget.ts).
+const quiet = me !== null && readyCount === 0 && agentRows.length === 0;
+const firstRun = quiet && (await firstRunOf(services, me)) === true;
 const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.name ?? "<you>"}/<repository>.git`;
+const back = "/";
 ---
 <Layout title="Home" section="home">
-  <header class="ov-head">
-    <h1>Home</h1>
-    {!firstRun && !(fresh && asks.length === 0) && <p class="ov-lede">{lede}</p>}
+  <div class="hm">
+  <header class="hm-head">
+    <h1>{!firstRun && seen !== undefined ? "Since you last looked" : "Home"}</h1>
+    {!firstRun && (
+      <p class="hm-lede">
+        {seen !== undefined
+          ? <>{newsWords !== "" ? <>Since then, {newsWords}.</> : <>Nothing new since then.</>} {readyWords}</>
+          : newsWords !== "" || readyWords !== "" ? <>{newsWords !== "" && <>Lately, {newsWords}. </>}{readyWords}</> : <>What your agents say they're on, and what's ready for you.</>}
+      </p>
+    )}
     {!firstRun && leftOut(home.omitted) !== null && <p class="hint">{leftOut(home.omitted)}</p>}
-    {!firstRun && me !== null && stands.length > 0 && (
-      <p class="ov-stands ink-links">Where the work stands in {standsShown.map((r, i) => <>{i > 0 && (i === standsShown.length - 1 && standsMore === 0 ? " and " : ", ")}<a href={`${repoPath(r)}/standing`}>{r}</a></>)}{standsMore > 0 && <> and {standsMore} more</>}: what comes first, and what each agent on it says.</p>
+    {!firstRun && standsShown.length > 0 && (
+      <p class="hm-stands ink-links">Where the work stands: {standsShown.map((r, i) => <>{i > 0 && ", "}<a href={`${repoPath(r)}/standing`}>{r}</a></>)}{stands.length > standsShown.length && <> and {stands.length - standsShown.length} more</>}</p>
     )}
   </header>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
   {firstRun ? (
-    <section aria-labelledby="start-h" class="sheet ov-start">
+    <section aria-labelledby="start-h" class="sheet hm-start">
       <h2 id="start-h">Get started</h2>
-      <p class="ov-start-lede">Three steps to an agent's first work. What your agents do, and what they ask you, shows here once they start.</p>
+      <p class="hm-start-lede">Three steps to an agent's first work. What your agents say they're on shows here once they start.</p>
       <Steps>
         <Step n={1} title="Create a repository">
           <p>Where the work goes: its code, its issues and its pull requests.</p>
@@ -197,235 +195,153 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
       </Steps>
     </section>
   ) : (
-  <div class="ov-grid">
-    <div class="ov-main">
-      <section aria-labelledby="since-h" class="ov-sec">
-        <div class="sec-head">
-          <h2 id="since-h">Agent activity</h2>
-          <div class="sec-acts">
-            <a class="see-all" href="/activity">All activity</a>
-            {newest > 0 && byAgent.size > 0 && (
-              <form method="post" action="/seen">
-                <input type="hidden" name="at" value={String(newest)} />
-                <button class="btn btn-sm" type="submit">Mark all as read</button>
-              </form>
-            )}
-          </div>
-        </div>
-        {fresh ? (
-          <Blankslate icon="pulse" title="No agent activity yet">When an agent pushes, opens a pull request or comments in a repository you can see, it shows here. <a href="/new">Create a repository</a>, then <a href="/settings/agents">make an agent</a> and give it a token.</Blankslate>
-        ) : summary.length === 0 ? <p class="blankslate inline">Nothing new since your last visit.</p> : (
-          <ul class="sheet">
-            {summary.map((a) => (
-              <li class="event item-row roomy ov-agent">
-                <span class="ov-agent-mark"><IdentityMark name={a.agent} kind={a.kind as Kind} size={40} /></span>
-                <div class="item-main">
-                  <p class="ov-agent-who"><a class="ov-agent-name" href={accountPath(a.agent, a.kind)} title={a.agent}>{agentShown(a.agent, a.owner ?? undefined)}</a>{a.kind === "agent" && <span class="sr-only"> (agent)</span>}{a.saidFor !== undefined && <span class="ov-for ink-links">for <a href={`/${a.saidFor}`}>{a.saidFor}</a></span>}</p>
-                  <p class="what ink-links">{a.what} <span class="muted">in {a.repos.map((r, i) => <>{i > 0 && ", "}<a href={repoPath(r)}>{r}</a></>)}</span></p>
-                  {(a.latest || a.session) && (
-                    <p class="ov-agent-latest">
-                      {a.latest && <span class="ov-latest ink-links">{"pushed" in a.latest ? "Last pushed to" : "Latest"} <a class:list={{ mono: "pushed" in a.latest }} href={a.latest.href}>{a.latest.text}</a></span>}
-                      {a.session && <Session url={a.session} />}
-                    </p>
-                  )}
-                </div>
-                <div class="when"><Time at={a.last} /></div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {motion > 0 && (
-        <section aria-labelledby="motion-h" class="ov-sec">
-          <div class="sec-head"><h2 id="motion-h">In progress</h2></div>
-          <div class="sheet">
-            {queued.length > 0 && (
-              <section aria-labelledby="queued-h" class="sheet-group">
-                <h3 id="queued-h" class="sheet-group-h">In the merge queue</h3>
-                <ul class="sheet-rows">
-                  {queued.map((r) => (
-                    <li class="item-row">
-                      <span class:list={["disc lg", r.queue.state === "failed" && "tone-danger"]} aria-hidden="true"><Icon name={r.queue.state === "failed" ? "x-circle" : "git-merge"} size={16} /></span>
-                      <div class="item-main">
-                        <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /> <span>in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
-                        <p class="ov-why ink-links">{ordinal(r.queue.position)} in line for <a href={queuePath(r.repo, refName(r.target))}>{refName(r.target)}</a>{{ queued: "", building: " · checks running", landing: " · merging", failed: " · checks failing, so it leaves the queue" }[r.queue.state]}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {conflicting.length > 0 && (
-              <section aria-labelledby="blocked-h" class="sheet-group">
-                <h3 id="blocked-h" class="sheet-group-h">Has conflicts</h3>
-                <ul class="sheet-rows">
-                  {blocked.map((r) => (
-                    <li class="item-row">
-                      <span class="disc lg tone-danger" aria-hidden="true"><Icon name="x" size={16} /></span>
-                      <div class="item-main">
-                        <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a></span></p>
-                        <p class="ov-why ink-links">Conflicts in <span class="mono">{conflictWords(r) ?? "files not listed"}</span></p>
-                      </div>
-                      <form method="post" action={reviewPath(r.repo, r.id)} class="item-act">
-                        <input type="hidden" name="action" value="comment" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
-                        <input type="hidden" name="body" value={rebaseNote(r)} />
-                        <button class="btn btn-sm" type="submit" title={rebaseNote(r)}>Ask to rebase<span class="sr-only"> {r.title}</span></button>
-                      </form>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {onAuthor.length > 0 && (
-              <section aria-labelledby="author-h" class="sheet-group">
-                <h3 id="author-h" class="sheet-group-h">Needs changes</h3>
-                <ul class="sheet-rows">
-                  {onAuthor.map((r) => (
-                    <li class="item-row">
-                      <span class:list={["disc lg", failingRequired(r).length > 0 ? "tone-danger" : "tone-attention"]} aria-hidden="true"><Icon name={failingRequired(r).length > 0 ? "x-circle" : "pencil"} size={16} /></span>
-                      <div class="item-main">
-                        <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a> · <Time at={r.updatedAt} /></span></p>
-                        <p class="ov-why ink-links">{failingRequired(r).length > 0
-                          ? <>Has {failingRequired(r).length === 1 ? "a required check" : "required checks"} failing: {failingRequired(r).slice(0, 2).map((c, i) => <>{i > 0 && ", "}<a href={c.url ?? `${reviewPath(r.repo, r.id)}#checks`}>{c.name}</a></>)}{failingRequired(r).length > 2 && ` and ${failingRequired(r).length - 2} more`}</>
-                          : r.state === "rejected" ? "Has changes requested" : "Has new review comments since the last push"}</p>
-                      </div>
-                      <div class="item-act">{failingRequired(r).length > 0
-                        ? <a class="btn btn-sm" href={(failingRequired(r).length === 1 ? failingRequired(r)[0]?.url : undefined) ?? `${reviewPath(r.repo, r.id)}#checks`}>{failingRequired(r).length === 1 ? "View check" : "View checks"}<span class="sr-only"> {r.title}</span></a>
-                        : <a class="btn btn-sm" href={`${reviewPath(r.repo, r.id)}#comments`}>View comments<span class="sr-only"> {r.title}</span></a>}</div>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {drafts.length > 0 && (
-              <section aria-labelledby="drafts-h" class="sheet-group">
-                <h3 id="drafts-h" class="sheet-group-h">Drafts</h3>
-                <ul class="sheet-rows">
-                  {drafts.map((r) => (
-                    <li class="item-row">
-                      <span class="disc lg" aria-hidden="true"><Icon name="git-pull-request-draft" size={16} /></span>
-                      <div class="item-main">
-                        <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                        <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /> <span>into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a> · <Time at={r.updatedAt} /></span></p>
-                        <p class="ov-why">{r.author === me?.name ? "Your draft: mark it ready for review" : `${r.author} is still working on it`}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-          </div>
-        </section>
-      )}
-    </div>
-
-    <aside class="ov-side" aria-label="Ready for you">
-      <section aria-labelledby="await-h" class="ov-sec">
-        <div class="sec-head"><h2 id="await-h">Ready for you</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
-        {asked.items.length > 0 && (
-          <ul class="sheet-stack" aria-label="Reviews asked">
+    <>
+      {readyCount > 0 && (
+        <section aria-labelledby="ready-h" class="hm-sec">
+          <div class="sec-head"><h2 id="ready-h">Ready for you</h2><a class="see-all" href={pullsPath()}>All pull requests</a></div>
+          <ul class="sheet hm-ready">
             {asked.items.map((d) => (
-              <li class="sheet padded ov-card">
-                <a class="item-title" href={d.page}>{d.title}</a>
-                <p class="meta-line">{d.asked_by !== null ? <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.kind} forWhom={d.asked_by.owner} where={d.repo} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></> : <>Updated <Time at={Date.parse(d.updated)} /></>}</p>
-                <p class="meta-line">in <a href={repoPath(d.repo)}>{d.repo}</a></p>
-                <a class="btn btn-sm ov-card-act" href={d.page}>View<span class="sr-only"> {d.title}</span></a>
+              <li class="item-row hm-ask">
+                <div class="item-main">
+                  <a class="item-title" href={d.page}>{d.title}</a>
+                  <p class="meta-line">{d.asked_by !== null && <><Who name={d.asked_by.login ?? d.asked_by.name} kind={d.asked_by.kind} forWhom={d.asked_by.owner} where={d.repo} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /> · </>}<a href={repoPath(d.repo)}>{d.repo}</a></p>
+                </div>
+                <a class="btn btn-sm item-act" href={d.page}>Open<span class="sr-only"> {d.title}</span></a>
               </li>
             ))}
-          </ul>
-        )}
-        {asked.total > asked.items.length && <p class="hint">Showing the {asked.items.length} asked longest ago, of {asked.total}.</p>}
-        {awaiting.length === 0 ? (
-          asked.items.length === 0 && (rows.length === 0
-            ? <Blankslate icon="inbox" title="Nothing ready for you">Pull requests ready for your review show here.</Blankslate>
-            : <p class="blankslate inline">None right now.</p>)
-        ) : (
-          <ul class="sheet-stack">
-            {awaiting.map((r) => { const sz = size(r); return (
-              <li class="sheet padded ov-card">
-                <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /> <span>· <Time at={r.updatedAt} /></span></p>
-                <p class="meta-line">into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
-                <div class="signals">
-                  <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "merges cleanly", conflict: "conflicts", unknown: "Checking", error: "Couldn't check: open it to retry" }[r.mergeable]} />
-                  {r.checks?.state && <StateLabel kind="run" size="sm" state={{ failing: "failure", pending: "in_progress", passing: "success" }[r.checks.state]} label={{ failing: "checks failing", pending: "checks running", passing: "checks pass" }[r.checks.state]} />}
-                  {r.revision > 1 && <span class="small muted">rev {r.revision}</span>}
-                  {r.commentCount > 0 && <span class="small muted">{plural(r.commentCount, "comment")}</span>}
+            {toMerge.map((r) => (
+              <li class="item-row hm-ask">
+                <div class="item-main">
+                  <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
+                  <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={r.authorOwner !== "" ? r.authorOwner : undefined} where={r.repo} /> · you approved it · into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a></p>
                 </div>
-                <a class="btn btn-sm ov-card-act" href={`${reviewPath(r.repo, r.id)}${canDecide(r) ? "#review" : ""}`}>{canDecide(r) ? "Review" : "View"}<span class="sr-only"> on {r.title}</span></a>
-              </li>
-            ); })}
-          </ul>
-        )}
-        {truncated && <p class="hint">Showing the {HOME_PULLS} least recently updated. <a href={pullsPath()}>See all pull requests</a>.</p>}
-      </section>
-
-      {ready.length > 0 && (
-        <section aria-labelledby="ready-h" class="ov-sec">
-          <div class="sec-head"><h2 id="ready-h">Ready to merge</h2></div>
-          <p class="sec-sub">Approved by you, with no conflicts or failing checks.</p>
-          <ul class="sheet-stack">
-            {ready.map((r) => { const sz = size(r); return (
-              <li class="sheet padded ov-card">
-                <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
-                <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={ownerOf.get(r.author)} where={r.repo} /></p>
-                <p class="meta-line">into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{sz && <> · {plural(sz.files, "file")} <span class="adds">+{sz.adds}</span> <span class="dels">−{sz.dels}</span></>}</p>
-                <form method="post" action={reviewPath(r.repo, r.id)} class="ov-card-act">
+                <form method="post" action={reviewPath(r.repo, r.id)} class="item-act">
                   <input type="hidden" name="action" value="merge" /><input type="hidden" name="return" value={back} /><input type="hidden" name="title" value={r.title} />
                   <button class="btn btn-sm btn-merge merge" type="submit">Merge<span class="sr-only"> {r.title}</span></button>
                 </form>
               </li>
-            ); })}
+            ))}
+            {toReview.map((r) => (
+              <li class="item-row hm-ask">
+                <div class="item-main">
+                  <a class="item-title" href={reviewPath(r.repo, r.id)}>{r.title}</a>
+                  <p class="meta-line"><Who name={r.author} kind={r.authorKind} size={16} forWhom={r.authorOwner !== "" ? r.authorOwner : undefined} where={r.repo} /> · <Time at={r.updatedAt} /> · into <span class="ref"><span class="ref-t">{refName(r.target)}</span></span> in <a href={repoPath(r.repo)}>{r.repo}</a>{r.size && <> · {plural(r.size.files, "file")} <span class="adds">+{r.size.adds}</span> <span class="dels">−{r.size.dels}</span></>}</p>
+                  <div class="signals">
+                    <Badge value={r.mergeable} label={{ clean: "merges cleanly", "fast-forward": "merges cleanly", conflict: "conflicts", unknown: "Checking", error: "Couldn't check: open it to retry" }[r.mergeable]} />
+                    {r.checks?.state && <StateLabel kind="run" size="sm" state={{ failing: "failure", pending: "in_progress", passing: "success" }[r.checks.state]} label={{ failing: "checks failing", pending: "checks running", passing: "checks pass" }[r.checks.state]} />}
+                  </div>
+                </div>
+                <a class="btn btn-sm item-act" href={`${reviewPath(r.repo, r.id)}#review`}>Review<span class="sr-only"> {r.title}</span></a>
+              </li>
+            ))}
           </ul>
+          {(asked.total > asked.items.length || home.truncated) && <p class="hint">Showing the first of them; <a href={pullsPath()}>all pull requests</a> has every one{home.truncated ? ` (Home reads the ${HOME_PULLS} waiting longest)` : ""}.</p>}
         </section>
       )}
-    </aside>
-  </div>
+
+      {home.orders.map((o) => (
+        <section aria-labelledby={`order-${o.repoId}`} class="hm-sec">
+          <div class="sec-head"><h2 id={`order-${o.repoId}`}>What comes first{home.orders.length > 1 && <span class="hm-in"> in {o.repo}</span>}</h2><a class="see-all" href={`${repoPath(o.repo)}/standing`}>{home.orders.length > 1 ? "Where it stands" : `Where ${o.repo} stands`}</a></div>
+          <ol class="sheet hm-order">
+            {o.cards.map((c, i) => { const on = onIt(o.repoId, c); return (
+              <li class="item-row hm-card">
+                <span class="hm-rank" aria-hidden="true">{i + 1}</span>
+                <div class="item-main">
+                  <p class="hm-card-head"><a class="item-title" href={c.number !== null ? issuePath(o.repo, c.number) : issueFilePath(o.repo, c.path)}>{c.title}</a>{c.state !== null && <span class="hm-card-state">{c.state}</span>}</p>
+                  <p class="meta-line">{on.length > 0
+                    ? <>{on.map((r, j) => <>{j > 0 && ", "}<a class="hm-on" href={accountPath(r.login, "agent")} title={r.login}>{agentShown(r.login, r.owner)}</a></>)} {on.length === 1 ? "is" : "are"} on it</>
+                    : c.assignees.length > 0 ? <>Assigned to {c.assignees.map((a) => a.split("/").at(-1) ?? a).join(", ")}</> : <>Nobody's on this yet</>}</p>
+                </div>
+              </li>
+            ); })}
+          </ol>
+          {o.more > 0 && <p class="hint">{plural(o.more, "more open card")} in the order. <a href={`${repoPath(o.repo)}/standing`}>See the whole order</a>.</p>}
+        </section>
+      ))}
+
+      <section aria-labelledby="agents-h" class="hm-sec">
+        <div class="sec-head"><h2 id="agents-h">What your agents say</h2><a class="see-all" href="/agents">All agents</a></div>
+        {shown.length === 0 ? (
+          <Blankslate icon="pulse" title="No agents at work yet">When an agent says what it's on, or works in a repository you can see, it shows here. <a href="/settings/agents">Make an agent</a> and give it a token.</Blankslate>
+        ) : (
+          <ul class="sheet">
+            {shown.map((r) => { const st = stateOf(r.now); const f = saidFor(r); return (
+              <li class="item-row roomy hm-agent">
+                <span class="hm-mark"><IdentityMark name={r.login} kind="agent" size={32} /></span>
+                <div class="item-main">
+                  <p class="hm-who">
+                    <a class="hm-name" href={accountPath(r.login, "agent")} title={r.login}>{agentShown(r.login, r.owner)}</a><span class="sr-only"> (agent)</span>
+                    {f !== undefined && <span class="hm-for ink-links">for <a href={`/${f}`}>{f}</a></span>}
+                    {st !== null && <span class:list={["hm-state", `tone-${st.tone}`]}>{st.words}</span>}
+                  </p>
+                  {r.said !== null
+                    ? <p class:list={["hm-said", !since(r.said.at) && "hm-old"]}>{r.said.text}</p>
+                    : <p class="hm-said hm-none">Hasn't said what it's on.</p>}
+                  {r.said !== null && <p class="meta-line ink-links"><Time at={r.said.at} />{r.said.issue !== null && <> · on <a href={issueHref(r.said.issue)}>{issueText(r.said.issue)}</a></>}</p>}
+                  {r.acts.length > 0 && <p class="meta-line ink-links hm-acts">{seen !== undefined ? "Since: " : "Lately: "}{r.acts.slice(0, 3).map((a, i) => <>{i > 0 && ", "}<a href={a.href} title={a.title}>{a.text}</a></>)}{r.acts.length > 3 && <> and {r.acts.length - 3} more</>}</p>}
+                </div>
+              </li>
+            ); })}
+          </ul>
+        )}
+        {active.length > shown.length && (
+          <p class="hint">{active.length > shown.length && <>{plural(active.length - shown.length, "more agent")} said or did something. </>}<a href="/agents">See every agent</a>.</p>
+        )}
+      </section>
+
+      {me !== null && newest > 0 && (
+        <form method="post" action="/seen" class="hm-caught">
+          <input type="hidden" name="at" value={String(newest)} />
+          <button class="btn" type="submit">I'm caught up</button>
+          <span class="hm-caught-note">Next time, this page starts from here. Looking around doesn't move it.</span>
+        </form>
+      )}
+    </>
   )}
+  </div>
 </Layout>
 <style>
-  /* The page leads with one sentence, then two columns: on the left what the agents did and what
-     they're in the middle of; on the right what wants the person: their view, then their merges.
-     Sheets, rows, meta lines, discs and section heads are the library's (styles/components/);
-     what's here is this page's own layout and its agent rows. */
-  .ov-head { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-6); }
-  .ov-head h1 { margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); line-height: 1.2; }
-  .ov-lede { margin: 0; font-size: var(--text-md); color: var(--fg-muted); }
-  .ov-stands { margin: var(--space-2) 0 0; font-size: var(--text-body); }
-  .flash { margin-bottom: var(--space-5); }
-  .ov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 24rem; gap: var(--space-6) var(--space-8, 2.5rem); align-items: start; }
-  .ov-main, .ov-side { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
-  .ov-side { position: sticky; top: var(--space-4); }
-  @media (max-width: 63.99rem) { .ov-grid { grid-template-columns: minmax(0, 1fr); } .ov-side { position: static; order: -1; } }
-  /* First run: one sheet, the steps in order, each with its own button or command at its end. */
-  .ov-start { padding: var(--space-5) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-2); }
-  .ov-start h2 { margin: 0; font-size: var(--text-lg); }
-  .ov-start-lede { margin: 0 0 var(--space-3); color: var(--fg-muted); font-size: var(--text-sm); }
-  .ov-sec { display: flex; flex-direction: column; gap: var(--space-3); }
-  /* What each agent did: its mark, its name and whom it acts for, what it did, the latest thing
-     and the session behind it. The agents are the page's subject, so they read at body size. */
-  /* The agents are met here, so each critter is drawn at 40px (GitHub's size in a feed) and the row's
-     lead is as wide; the name's line sits level with the critter's upper half. */
-  .ov-agent.item-row { grid-template-columns: 2.5rem minmax(0, 1fr) auto; }
-  .ov-agent-mark { display: flex; }
-  .ov-agent-who { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; font-size: var(--text-body); }
-  .ov-agent-name { font-weight: var(--fw-medium); color: var(--fg-default); overflow-wrap: anywhere; }
-  .ov-for { font-size: var(--text-sm); color: var(--fg-muted); }
-  .ov-agent .what { font-size: var(--text-sm); color: var(--fg-default); }
-  .ov-agent-latest { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--space-4); font-size: var(--text-meta); color: var(--fg-muted); margin-top: var(--space-1); }
-  .ov-latest { min-width: 0; overflow-wrap: anywhere; }
-  .ov-latest a { margin-left: var(--space-1); }
-  .ov-agent .when { font-size: var(--text-meta); color: var(--fg-subtle); white-space: nowrap; padding-top: 0.2rem; }
-  .ov-why { font-size: var(--text-sm); color: var(--fg-default); }
-  /* For you: each pull request a card of its own, its act at the foot. */
-  .ov-card { display: flex; flex-direction: column; gap: var(--space-1); }
-  .ov-card p { margin: 0; }
-  .ov-card .signals { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: baseline; margin-top: var(--space-1); }
-  .ov-card-act { align-self: flex-start; margin: var(--space-2) 0 0; }
+  /* One column, read top to bottom in under a minute: since when, what's ready for you, what each
+     agent says. Sheets, rows, meta lines and section heads are the library's (styles/components/). */
+  .hm { max-width: 48rem; margin-inline: auto; display: flex; flex-direction: column; gap: var(--space-6); }
+  .hm-head { display: flex; flex-direction: column; gap: var(--space-2); }
+  .hm-head h1 { margin: 0; font-size: var(--text-title); font-weight: var(--fw-semibold); letter-spacing: var(--tracking-title); line-height: 1.2; }
+  .hm-lede { margin: 0; font-size: var(--text-md); color: var(--fg-muted); }
+  .hm-lede strong { color: var(--fg-default); font-weight: var(--fw-normal); }
+  .hm-stands { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  .hm-sec { display: flex; flex-direction: column; gap: var(--space-3); }
+  .hm-start { padding: var(--space-5) var(--card-pad); display: flex; flex-direction: column; gap: var(--space-2); }
+  .hm-start h2 { margin: 0; font-size: var(--text-lg); }
+  .hm-start-lede { margin: 0 0 var(--space-3); color: var(--fg-muted); font-size: var(--text-sm); }
+  /* What's ready: each with its one act at the row's end. */
+  .hm-ask.item-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .hm-ask .signals { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: baseline; margin-top: var(--space-1); }
+  /* Each agent: its mark, its name (and a stop or a wait, quietly), then what it says, in ink at
+     reading size: the line a person comes for. */
+  .hm-agent.item-row { grid-template-columns: 2rem minmax(0, 1fr); }
+  .hm-mark { display: flex; padding-top: 0.1rem; }
+  .hm-who { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--space-2); margin: 0; font-size: var(--text-sm); }
+  .hm-name { font-weight: var(--fw-semibold); color: var(--fg-default); overflow-wrap: anywhere; }
+  .hm-name:not(:hover, :focus-visible) { text-decoration-line: none; }
+  .hm-for { color: var(--fg-muted); }
+  .hm-state { color: var(--fg-muted); }
+  .hm-state.tone-attention { color: var(--fg-attention); }
+  .hm-state.tone-danger { color: var(--fg-danger); }
+  .hm-said { margin: var(--space-1) 0 0; font-size: var(--text-body); line-height: 1.5; color: var(--fg-default); overflow-wrap: anywhere; }
+  .hm-said.hm-old { color: var(--fg-muted); }
+  .hm-said.hm-none { color: var(--fg-muted); font-size: var(--text-sm); }
+  .hm-agent .meta-line { margin-top: var(--space-1); }
+  .hm-agent .meta-line + .meta-line { margin-top: 0; }
+  /* The top of the order: its rank, its title, and who's on it; their words are in the agents below. */
+  .hm-in { font-weight: var(--fw-normal); color: var(--fg-muted); }
+  .hm-card.item-row { grid-template-columns: 1.25rem minmax(0, 1fr); }
+  .hm-rank { color: var(--fg-muted); font-variant-numeric: tabular-nums; padding-top: 0.05rem; }
+  .hm-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin: 0; }
+  .hm-card-state { flex: none; font-size: var(--text-sm); color: var(--fg-muted); }
+  .hm-on { color: var(--fg-default); font-weight: var(--fw-medium); }
+  .hm-caught { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+  .hm-caught-note { font-size: var(--text-sm); color: var(--fg-muted); }
+  .flash { margin: 0; }
   .adds { color: var(--fg-success); }
   .dels { color: var(--fg-danger); }
 </style>

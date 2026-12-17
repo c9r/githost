@@ -87,7 +87,7 @@ const none =
   };
 
 /** Whether a card's own schema, or the page's, says it's closed. */
-function openCards(board: Record_.Board | null): Record_.Card[] {
+export function openCards(board: Record_.Board | null): Record_.Card[] {
   const schema = board?.schema ?? null;
   if (board === null || schema === null) return [];
   return board.columns
