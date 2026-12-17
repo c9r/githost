@@ -233,23 +233,6 @@ function namedIn(
   return { repo: null, number: Number(alone) };
 }
 
-/**
- * A status's words with an `assuming` list said in them, as sentences after the text, the way the
- * migration said the kept ones (migrations/status/0006). For a client written before statuses were
- * prose, which may still send one: what it says isn't lost.
- */
-function withAssuming(text: string, assuming: unknown): string {
-  if (!Array.isArray(assuming)) return text;
-  const items: readonly unknown[] = assuming;
-  const said = items
-    .flatMap((b) =>
-      typeof b === "string" && b.trim() !== "" ? [b.trim()] : [],
-    )
-    .map((b) => (/[.!?]$/.test(b) ? b : b + "."));
-  if (said.length === 0) return text;
-  return text + (/[.!?]$/.test(text) ? "" : ".") + " " + said.join(" ");
-}
-
 /** An issue as it's written: `owner/name#12`, or an issue file's `owner/name:issues/x.md`. */
 function formatIssue(issue: StatusNamed): string {
   return "number" in issue
@@ -286,5 +269,4 @@ export {
   MAX_TEXT,
   formatIssue,
   namedIn,
-  withAssuming,
 };

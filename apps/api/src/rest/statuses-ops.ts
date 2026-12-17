@@ -176,6 +176,11 @@ async function postStatus(call: RestCall): Promise<Response> {
       422,
       "a status is just text: name the issue in it, as owner/name#12",
     );
+  if (body["assuming"] !== undefined)
+    throw fail(
+      422,
+      "a status is just text: say in it what you haven't checked",
+    );
   const caller = await signedIn(call, true);
   const { principal } = caller;
   if (principal.kind !== "agent" || principal.owner === null)
@@ -188,8 +193,7 @@ async function postStatus(call: RestCall): Promise<Response> {
     tenant(call, caller),
     { tenantId: principal.owner },
     {
-      // A client written before statuses were prose may still send its list.
-      text: Status.withAssuming(text, body["assuming"]),
+      text,
       issue: await issueIn(call, caller, text),
     },
   );

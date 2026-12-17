@@ -3739,9 +3739,7 @@ const CASES: readonly Case[] = [
         auth: "Bearer " + w.accounts.agent.token,
         body: {
           // A status is just text: the issue it names first indexes it.
-          text: "Moving the carriers for acceptance/pin#7",
-          // A client written before statuses were prose may still send its list.
-          assuming: ["One server runs it; I haven't checked"],
+          text: "Moving the carriers for acceptance/pin#7, on one server, which I haven't checked",
         },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -3753,7 +3751,7 @@ const CASES: readonly Case[] = [
       expect(
         w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
       ).toEqual({
-        text: "Moving the carriers for acceptance/pin#7. One server runs it; I haven't checked.",
+        text: "Moving the carriers for acceptance/pin#7, on one server, which I haven't checked",
         issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
       });
       return w;
