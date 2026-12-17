@@ -2622,12 +2622,12 @@ async function requireMachineOpener(access: Account.ContextAccess): Promise<{
       type: "machine-login-person-only",
       message:
         login === undefined
-          ? "It runs on someone's Claude login, so only they can open its machine"
+          ? "It runs on someone's Claude login, so only they can open its codespace"
           : "Runs on " +
             login +
             "'s Claude login, so only " +
             login +
-            " can open its machine",
+            " can open its codespace",
     });
   }
   return { principal, agent };
@@ -2742,7 +2742,18 @@ async function openMachine(
     return res;
   // A shell is relayed here, so its end is seen and recorded where its start was (rule 4): the visit's
   // "to" doesn't rest on anything that ends with an isolate.
-  return relayShell(res.webSocket, () => {
+  // Whether the visitor may still be in it: the gate again, as it stands now. A refusal (removed from the
+  // chain, Remote Control switched on, the agent retired) ends the shell; a gate that couldn't be asked
+  // (a failed read) leaves it open until the next check.
+  const stillMay = async (): Promise<boolean> => {
+    try {
+      await requireMachineOpener(access);
+      return true;
+    } catch (error) {
+      return !(error instanceof HttpError && error.status < 500);
+    }
+  };
+  return relayShell(res.webSocket, stillMay, () => {
     AuditActs.byCaller(access, Date.now(), () => {
       AuditSql.entry(context.sql, {
         what: "machine",
@@ -2976,8 +2987,19 @@ function listCodespaces(
   };
 }
 
-/** Relay a shell's WebSocket through this object, calling `ended` once when either end closes. */
-function relayShell(door: WebSocket, ended: () => void): Response {
+/** How often an open shell asks again whether its visitor may still be in it (rev-auth on #394). */
+const RECHECK_MS = 5 * 60_000;
+
+/**
+ * Relay a shell's WebSocket through this object, calling `ended` once when either end closes. A shell
+ * doesn't outlive the right to open it: traffic either way (a visitor idle at a `tail -f` still receives)
+ * asks `stillMay` again once RECHECK_MS has passed since it last did, and a refusal closes both ends 4403.
+ */
+function relayShell(
+  door: WebSocket,
+  stillMay: () => Promise<boolean>,
+  ended: () => void,
+): Response {
   door.accept();
   const pair = new WebSocketPair();
   const [client, server] = [pair[0], pair[1]];
@@ -2999,7 +3021,23 @@ function relayShell(door: WebSocket, ended: () => void): Response {
         // Already closed.
       }
   };
+  let checked = Date.now();
+  let asking = false;
+  const recheck = (): void => {
+    const now = Date.now();
+    if (asking || now - checked < RECHECK_MS) return;
+    asking = true;
+    checked = now;
+    void stillMay()
+      .then((may) => {
+        if (!may) end(4403, "no longer yours to open");
+      })
+      .finally(() => {
+        asking = false;
+      });
+  };
   server.addEventListener("message", (event) => {
+    recheck();
     try {
       door.send(event.data as string | ArrayBuffer);
     } catch {
@@ -3007,6 +3045,7 @@ function relayShell(door: WebSocket, ended: () => void): Response {
     }
   });
   door.addEventListener("message", (event) => {
+    recheck();
     try {
       server.send(event.data as string | ArrayBuffer);
     } catch {

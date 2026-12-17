@@ -10,14 +10,24 @@
 //!   another container holds it, 404 when the agent isn't opted in (or this container start was
 //!   given it already: it's answered once per boot, before any agent process runs).
 //! - `PUT  /claude-login` `{claudeAiOauth, generation}`: a pair Claude Code refreshed, kept only
-//!   if its `expiresAt` is newer (200 `{kept}`, or 204 for kept; a refresh rotates the refresh
+//!   if its `expiresAt` is newer (204 kept, or 200 `{kept: false}`; a refresh rotates the refresh
 //!   token, so the one githostd was given goes stale). It renews the lease too.
 //! - `POST /claude-login/lease` `{generation}`: renewed every minute; the lease lasts five.
 //! - `DELETE /claude-login/lease`: given back when the last session under it ends.
 //!
-//! A PUT or renewal answered 409 (or 404: the agent was stopped, or turned Remote Control off), or
-//! one carrying a generation the store has since re-seeded past, means the lease is lost: githostd
-//! takes the file away and ends the sessions under it (runner.rs `lose_login`).
+//! A PUT or renewal can also answer (`Answer`):
+//! - 200 `{claudeAiOauth, generation}`: the owner set a new login (keys-store's re-seed), given to
+//!   the lease that holds it, once. githostd stops the sessions under it, writes the new pair,
+//!   goes on under the new generation and brings them back with `claude respawn`, on the same
+//!   Remote Control link (runner.rs `reseed`). A restart rather than the file swapped under a
+//!   running Claude Code, whose own refresh of the old pair could write it back over the new one.
+//! - 410: the owner forgot the login. 409 or 404: lost (another container took it, the lease
+//!   lapsed, the agent stopped or turned Remote Control off). Either way the file goes before
+//!   anything is said, and the sessions under it end (runner.rs `lose_login`).
+//!
+//! The login is given once per container start (boot): a githostd started again in the same one
+//! goes on with the file and the lease it has, and never asks for it again (runner.rs
+//! `adopt_login`).
 //!
 //! Nothing here logs, records or echoes the pair. The file is written 0600, never saved with the
 //! agent's memory (runner.rs `remember` skips it), hidden from the session's sandboxed commands
@@ -39,14 +49,45 @@ pub fn expires_at(pair: &serde_json::Value) -> Option<i64> {
     pair["claudeAiOauth"]["expiresAt"].as_i64()
 }
 
-/// What the store did with a refreshed pair.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Put {
-    Kept,
-    /// It had one as new already.
-    NotNewer,
-    /// Not this container's any more: lost.
+/// What the store answered a refreshed pair or a renewal.
+#[derive(Debug, PartialEq)]
+pub enum Answer {
+    /// Still this container's. `kept: false`: a PUT whose pair wasn't newer than the store's.
+    Held { kept: bool },
+    /// The owner set a new login: this pair, under this generation from now on.
+    Reseeded {
+        pair: serde_json::Value,
+        generation: i64,
+    },
+    /// Not this container's any more.
     Lost,
+    /// The owner forgot the login.
+    Gone,
+}
+
+/// The answer to a PUT or a renewal, from its status and body. `what` names the ask in an error.
+fn answer(r: &mut ureq::http::Response<ureq::Body>, what: &str) -> Res<Answer> {
+    match r.status().as_u16() {
+        204 => Ok(Answer::Held { kept: true }),
+        200 => {
+            let said: serde_json::Value = r.body_mut().read_json().unwrap_or_default();
+            if said.get("claudeAiOauth").is_some() {
+                let pair = serde_json::json!({ "claudeAiOauth": said["claudeAiOauth"] });
+                return match (expires_at(&pair), said["generation"].as_i64()) {
+                    (Some(_), Some(generation)) => Ok(Answer::Reseeded { pair, generation }),
+                    _ => Err(format!(
+                        "{what}: the new login came without claudeAiOauth.expiresAt or a generation"
+                    )),
+                };
+            }
+            Ok(Answer::Held {
+                kept: said["kept"] != false,
+            })
+        }
+        404 | 409 => Ok(Answer::Lost),
+        410 => Ok(Answer::Gone),
+        s => Err(format!("{what}: the store answered {s}")),
+    }
 }
 
 /// The store on the container's door.
@@ -108,37 +149,25 @@ impl Store {
     }
 
     /// Give the store a pair Claude Code refreshed, under the lease of `generation`.
-    pub fn put(&self, pair: &serde_json::Value, generation: i64) -> Res<Put> {
+    pub fn put(&self, pair: &serde_json::Value, generation: i64) -> Res<Answer> {
         let body = serde_json::json!({
             "claudeAiOauth": pair["claudeAiOauth"],
             "generation": generation,
         });
+        let what = "keeping the refreshed Claude login";
         let mut r = self
             .http
             .put(&self.url)
             .header("content-type", "application/json")
             .send(body.to_string().as_bytes())
-            .map_err(|e| format!("keeping the refreshed Claude login: {e}"))?;
-        match r.status().as_u16() {
-            204 => Ok(Put::Kept),
-            200 => {
-                let said: serde_json::Value = r.body_mut().read_json().unwrap_or_default();
-                Ok(if said["kept"] == true {
-                    Put::Kept
-                } else {
-                    Put::NotNewer
-                })
-            }
-            404 | 409 => Ok(Put::Lost),
-            s => Err(format!(
-                "keeping the refreshed Claude login: the store answered {s}"
-            )),
-        }
+            .map_err(|e| format!("{what}: {e}"))?;
+        answer(&mut r, what)
     }
 
-    /// Renew the lease of `generation`. Ok(false): lost.
-    pub fn renew(&self, generation: i64) -> Res<bool> {
-        let r = self
+    /// Renew the lease of `generation`.
+    pub fn renew(&self, generation: i64) -> Res<Answer> {
+        let what = "renewing the Claude login's lease";
+        let mut r = self
             .http
             .post(format!("{}/lease", self.url))
             .header("content-type", "application/json")
@@ -147,14 +176,8 @@ impl Store {
                     .to_string()
                     .as_bytes(),
             )
-            .map_err(|e| format!("renewing the Claude login's lease: {e}"))?;
-        match r.status().as_u16() {
-            200 | 204 => Ok(true),
-            404 | 409 => Ok(false),
-            s => Err(format!(
-                "renewing the Claude login's lease: the store answered {s}"
-            )),
-        }
+            .map_err(|e| format!("{what}: {e}"))?;
+        answer(&mut r, what)
     }
 
     /// Give the lease back.
@@ -197,6 +220,14 @@ pub fn refreshed(home: &Path, known: i64) -> Option<(serde_json::Value, i64)> {
     (at > known).then_some((pair, at))
 }
 
+/// Whether the file's access token has expired without Claude Code refreshing it: its own refresh
+/// failed (the store may have a new login for it), so the lease is asked at once, not in a minute.
+pub fn expired(home: &Path, now_ms: i64) -> bool {
+    read(home)
+        .and_then(|p| expires_at(&p))
+        .is_some_and(|at| at <= now_ms)
+}
+
 /// Take the file away: nothing of the login stays in the container once no session uses it.
 pub fn remove(home: &Path) {
     let _ = std::fs::remove_file(file(home));
@@ -234,7 +265,9 @@ mod tests {
         let url = format!("http://{}", server.server_addr().to_ip().unwrap());
         let answers = std::thread::spawn(move || {
             let mut seen = Vec::new();
-            for status in [200, 409, 404, 204, 200, 200, 409, 204, 409, 204] {
+            for status in [
+                200, 409, 404, 204, 200, 200, 409, 204, 409, 204, 200, 410, 200,
+            ] {
                 let mut rq = server.recv().unwrap();
                 let mut body = String::new();
                 let _ = rq.as_reader().read_to_string(&mut body);
@@ -244,6 +277,8 @@ mod tests {
                     (1, 200) => given,
                     (5, 200) => r#"{"kept":false}"#,
                     (6, 200) => r#"{"kept":true}"#,
+                    (11, 200) => r#"{"claudeAiOauth":{"accessToken":"b","refreshToken":"s","expiresAt":7},"generation":4}"#,
+                    (13, 200) => r#"{"claudeAiOauth":{"accessToken":"b"},"generation":4}"#,
                     _ => "",
                 })
                 .with_status_code(status);
@@ -264,14 +299,32 @@ mod tests {
         );
         assert!(store.take().unwrap_err().contains("isn't opted in"));
         let pair = serde_json::json!({ "claudeAiOauth": { "expiresAt": 9 } });
-        use super::Put;
-        assert_eq!(store.put(&pair, 3), Ok(Put::Kept));
-        assert_eq!(store.put(&pair, 3), Ok(Put::NotNewer));
-        assert_eq!(store.put(&pair, 3), Ok(Put::Kept));
-        assert_eq!(store.put(&pair, 3), Ok(Put::Lost));
-        assert_eq!(store.renew(3), Ok(true));
-        assert_eq!(store.renew(3), Ok(false));
+        use super::Answer;
+        let held = |kept| Ok(Answer::Held { kept });
+        assert_eq!(store.put(&pair, 3), held(true));
+        assert_eq!(store.put(&pair, 3), held(false));
+        assert_eq!(store.put(&pair, 3), held(true));
+        assert_eq!(store.put(&pair, 3), Ok(Answer::Lost));
+        assert_eq!(store.renew(3), held(true));
+        assert_eq!(store.renew(3), Ok(Answer::Lost));
         store.release().unwrap();
+        // The owner set a new login: given in the renewal's answer, in Claude Code's file's form.
+        match store.renew(3) {
+            Ok(Answer::Reseeded { pair, generation }) => {
+                assert_eq!((super::expires_at(&pair), generation), (Some(7), 4));
+                assert_eq!(pair.as_object().unwrap().len(), 1);
+            }
+            other => panic!("{other:?}"),
+        }
+        // The owner forgot it.
+        assert_eq!(store.put(&pair, 4), Ok(Answer::Gone));
+        // A new login with no expiry isn't one: said, never written.
+        assert!(
+            store
+                .renew(4)
+                .unwrap_err()
+                .contains("without claudeAiOauth.expiresAt")
+        );
         let seen = answers.join().unwrap();
         assert_eq!(seen[0], "GET /claude-login ");
         assert_eq!(

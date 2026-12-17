@@ -731,8 +731,8 @@ async function requireReassigner(access: Account.ContextAccess): Promise<void> {
 
 /**
  * What a reassign of `childId` to `to` checks here: this account is live, both are its children and
- * not the same, the chain `childId` would head stays within MAX_CLAIMS_CHAIN, a retired child stays,
- * and one with an allotment goes only to an agent with a budget of its own to hold it. The chain.
+ * not the same, the chain `childId` would head stays within MAX_CLAIMS_CHAIN, and a retired child
+ * stays. The chain.
  */
 function requireReassignable(
   context: Account.Context,
