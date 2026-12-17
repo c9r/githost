@@ -327,12 +327,15 @@ const count = (n: number) => (n === 1 ? "1 item" : `${n} items`);
     const r = row.item;
     const d = daysOf(r.start, r.target);
     const ok = can.write && startField !== undefined && targetField !== undefined;
-    const input = (f: Projects.FieldVal, v: Projects.RoadmapEnd, name: string, label: string) =>
-      f.dataType === "ITERATION" ? (
+    // Each field also posts what it held as drawn (was:<fieldId>), so the write names only what changed.
+    const input = (f: Projects.FieldVal, v: Projects.RoadmapEnd, name: string, label: string) => <>
+      <input type="hidden" name={`was:${f.fieldId}`} value={valueOf(v)} />
+      {f.dataType === "ITERATION" ? (
         <label>{label}<select name={name} disabled={!ok}><option value="">None</option>{(f.iteration?.iterations ?? []).map((it) => <option value={it.id} selected={valueOf(v) === it.id}>{it.title} · {rangeLabel(dayOf(it.startDate), dayOf(it.startDate) + it.duration - 1, thisYear)}</option>)}</select></label>
       ) : (
         <label>{label}<input type="date" name={name} value={valueOf(v)} disabled={!ok} data-date={name} /></label>
-      );
+      )}
+    </>;
     return (
       <div popover id={pop(r)} class="rm-pop" data-item={r.itemId}>
         <form method="post" action={action} class="rm-pop-in" data-dates={r.itemId}>
