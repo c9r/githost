@@ -387,6 +387,7 @@ const lineComment = (
   repoId: 501,
   commentId,
   pull: 7,
+  threadResolved: false,
   reviewId: commentId === 1 ? 3 : null,
   author: { accountId, ownerId: null },
   authorRelation: "member",
@@ -2897,6 +2898,7 @@ describe("the issue tools", () => {
           state: null,
           draft: null,
           mergedAt: null,
+          closedAt: null,
           sentence:
             repoId === 501 ? "It runs on two servers, so #7 is wrong." : null,
         },
