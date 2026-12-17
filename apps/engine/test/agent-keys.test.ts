@@ -509,12 +509,14 @@ void describe("a CI job's keys", () => {
       image: "i",
       secret: "s".repeat(40),
       door: "12-34",
+      instance: undefined,
     });
     assert.equal(plain["GITHOST_INTERCEPT"], undefined);
     const { env: withKeys = {} } = await jobStart({
       image: "i",
       secret: "s".repeat(40),
       door: "12-34",
+      instance: undefined,
       env: AgentKeys.TRUST_ENV,
     });
     assert.equal(withKeys["GITHOST_INTERCEPT"], "1");
