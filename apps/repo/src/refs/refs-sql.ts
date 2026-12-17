@@ -20,6 +20,8 @@ import migration0012 from "../../migrations/refs/0012-commit-written-as.sql";
 import migration0013 from "../../migrations/refs/0013-commit-stands-for.sql";
 import migration0014 from "../../migrations/refs/0014-squashed.sql";
 import migration0015 from "../../migrations/refs/0015-ref-log-new.sql";
+import migration0016 from "../../migrations/refs/0016-ref-oids.sql";
+import migration0017 from "../../migrations/refs/0017-kept-oids.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -64,6 +66,8 @@ const refsMigrations: readonly Migration[] = [
   },
   { aspect: "refs", version: 14, name: "squashed", sql: migration0014 },
   { aspect: "refs", version: 15, name: "ref-log-new", sql: migration0015 },
+  { aspect: "refs", version: 16, name: "ref-oids", sql: migration0016 },
+  { aspect: "refs", version: 17, name: "kept-oids", sql: migration0017 },
 ];
 
 /** The merge queue's own branches: rebuilt as the queue moves, never anyone's work to restore. */

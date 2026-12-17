@@ -13,7 +13,7 @@
  * @example <LogTable repo={name} entries={log} caption="Newest updates first" />
  */
 import type { LogEntry } from "../lib/api";
-import { commitPath, describeUpdate, longDate, pullPath, reasonLabel, refName } from "../lib/format";
+import { commitPath, describeUpdate, pullPath, reasonLabel, refName } from "../lib/format";
 import { keptTip, RESTORE_WINDOW_DAYS } from "../lib/restore";
 import Button from "./Button.astro";
 import DataTable from "./DataTable.astro";
@@ -75,7 +75,7 @@ const anyKept = entries.some((l) => keptOf(l) !== null);
             <td class:list={["kept", { "kept-none": !kept }]} data-label="Kept until">
               {kept ? (
                 <span class="kept-in">
-                  <span class="muted"><time datetime={new Date(kept.until).toISOString()}>{longDate(kept.until)}</time></span>
+                  <span class="muted"><Time at={kept.until} format="long" /></span>
                   {again && <Button size="sm" href={again}><span>Restore…<span class="sr-only"> {refName(l.ref)} to {l.old?.slice(0, 8) ?? ""}</span></span></Button>}
                   {off && <Button size="sm" href={off}><span>Remove tip…<span class="sr-only"> {l.old?.slice(0, 8) ?? ""}, once {refName(l.ref)}, for good</span></span></Button>}
                 </span>

@@ -54,6 +54,8 @@ interface PlansJob extends PlansJobDef {
   readonly cancelAt: number | null;
   readonly tries: number;
   readonly error: string | null;
+  /** The Container size its `runs-on` names, once it's ready; undefined for the default. */
+  readonly instance: Plan.Instance | undefined;
 }
 
 type PlansOutputs = { readonly [name: string]: string };

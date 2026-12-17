@@ -8,7 +8,7 @@
 //          [--config githost.config.jsonc] [--secrets-dir DIR] [--acceptance] [--namespace 3001]
 //          [--check-repo OWNER/NAME] [--rotate-key RING]... [--keep-live [--keep-images [--new-images KEY,…]] [--account ID --zone-id ID]]
 //   node scripts/selfhost-system.ts --resume --host githost.ai --prefix gh [--account ID --zone-id ID]
-//   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh]
+//   node scripts/selfhost-system.ts --remove --host githost.ai --prefix gh [--confirm gh] [--account ID]
 //
 // In order:
 //   1. the account: the one holding the host's zone, through cf's `githost` profile
@@ -234,7 +234,8 @@ if (!/^[a-z][a-z0-9-]{0,20}$/.test(prefix))
   fail("--prefix <name>: lowercase letters, digits and dashes.");
 
 // --remove: the instance down whole (scripts/selfhost/remove.ts). It needs no secrets or settings,
-// only the account, which it finds as a deploy does, through the host's zone.
+// only the account, which it finds as a deploy does: named with --account (a token that may not
+// list zones), or through the host's zone. Everything it removes is the account's, none the zone's.
 if (flags.remove) {
   const remove = flags.confirm === prefix;
   if (flags.confirm !== undefined && !remove)
@@ -242,20 +243,29 @@ if (flags.remove) {
       `--confirm names the prefix being removed: --confirm ${prefix}. It was ${flags.confirm}.`,
     );
   const cf = realCf();
-  const zone = await zoneOf(host, (name) =>
-    cf
-      .run(["zones", "list", "--name", name])
-      .then((r) =>
-        r.code === 0
-          ? jsonOf<Zone[]>(r, "cf zones list")
-          : fail(`cf zones list failed:\n${said(r)}`),
-      ),
-  );
-  if (zone === undefined)
-    fail(
-      `cf's profile (${authProfile()}) reaches no zone that holds ${host}, so it can't tell which account to remove ${prefix} from.`,
+  const removeAccount = async (): Promise<string> => {
+    if (flags.account !== undefined) {
+      if (!/^[0-9a-f]{32}$/.test(flags.account))
+        fail(`--account ${flags.account}: an account id is 32 hex digits.`);
+      return flags.account;
+    }
+    const zone = await zoneOf(host, (name) =>
+      cf
+        .run(["zones", "list", "--name", name])
+        .then((r) =>
+          r.code === 0
+            ? jsonOf<Zone[]>(r, "cf zones list")
+            : fail(`cf zones list failed:\n${said(r)}`),
+        ),
     );
-  cf.setAccount(zone.account.id);
+    return (
+      zone?.account.id ??
+      fail(
+        `cf's profile (${authProfile()}) reaches no zone that holds ${host}, so it can't tell which account to remove ${prefix} from. Name it: --account <id>`,
+      )
+    );
+  };
+  cf.setAccount(await removeAccount());
   step(
     remove
       ? `Removing the instance with prefix ${prefix}`
@@ -273,6 +283,10 @@ if (flags.remove) {
   if (removal.others.length > 0)
     say(
       `  left in place, another instance's (its prefix starts with ${prefix}-):\n    ${removal.others.join("\n    ")}`,
+    );
+  if (removal.unread.length > 0)
+    say(
+      `  !! unread, so neither listed nor removed: ${removal.unread.join("; ")}\n  !! delete ${prefix}'s of them with a profile that can read them`,
     );
   if (!remove) {
     say(
