@@ -61,7 +61,7 @@ const { id, user, at, verb = "commented", body, html, reactions, target, canReac
 const credited = imported === undefined ? null : ({
   push: "which they pushed themselves.",
   mapped: "credited by the owner's identity mapping at",
-  placeholder: "an identity from before githost.",
+  placeholder: "credited to an identity from before githost.",
   ghost: "which githost can't tie to an account.",
 } as const)[imported.from.credit];
 // "and asked builder-7 and scout to look now": what its author did (lib/reach.ts markWords).
