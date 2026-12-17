@@ -612,7 +612,7 @@ fn disk_bytes(p: &Path) -> u64 {
 }
 
 /// sha256 of `s`, as 64 lowercase hex digits.
-fn sha256_hex(s: &str) -> String {
+pub(crate) fn sha256_hex(s: &str) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -749,8 +749,10 @@ pub(crate) fn begin(plan: Plan) -> Result<Start, Busy> {
         // a slow clone beats a refused one.
         return built_alone(Alone::Disk);
     }
-    // At most one finished flight a repository: an older one nobody reads goes.
-    let repo = key.split('\n').next().unwrap_or("").to_owned();
+    // At most one finished flight a repository: an older one nobody reads goes. The plan's repo, not
+    // the key's first line, which for a cover's flight is its parts' prefix (`<repo>/cover-…`): find
+    // matches a follow on the repo.
+    let repo = plan.repo;
     sweep(&mut map, Some(&repo));
     let path = dir.join(format!("{}.pack", crate::unique_id()));
     if std::fs::File::create(&path).is_err() {
@@ -1092,6 +1094,31 @@ fn trailer(file: &std::fs::File, total: u64) -> Res<String> {
 }
 
 /// The R2 flight `hash` of `repo`, if this process knows it.
+/// Cover flights that failed before they began (busy, a failed fill), by repository and hash, with
+/// why and when: a follow that waits for one (main.rs awaited_flight) hears it at once. Kept for
+/// [`UNFLOWN_KEPT`], a few at most per repository a minute.
+type Unflown = HashMap<(String, String), (Instant, String)>;
+
+fn unflown() -> &'static Mutex<Unflown> {
+    static U: std::sync::OnceLock<Mutex<Unflown>> = std::sync::OnceLock::new();
+    U.get_or_init(Mutex::default)
+}
+
+/// How long an unflown cover's failure is kept for its followers.
+const UNFLOWN_KEPT: Duration = Duration::from_secs(600);
+
+/// A cover flight of `repo`'s, `hash`, failed before it began, because `why`.
+pub(crate) fn note_unflown(repo: &str, hash: &str, why: &str) {
+    let mut u = lock(unflown());
+    u.retain(|_, (at, _)| at.elapsed() < UNFLOWN_KEPT);
+    u.insert((repo.to_owned(), hash.to_owned()), (Instant::now(), why.to_owned()));
+}
+
+/// Why a cover flight of `repo`'s, `hash`, failed before it began, if it did lately.
+pub(crate) fn unflown_why(repo: &str, hash: &str) -> Option<String> {
+    lock(unflown()).get(&(repo.to_owned(), hash.to_owned())).filter(|(at, _)| at.elapsed() < UNFLOWN_KEPT).map(|(_, why)| why.clone())
+}
+
 pub(crate) fn find(repo: &str, hash: &str) -> Option<Arc<Flight>> {
     lock(&flights().map).values().find(|f| f.r2 && f.repo == repo && f.hash == hash).cloned()
 }
@@ -1104,9 +1131,9 @@ const UNFOLLOWED: Duration = Duration::from_millis(300);
 
 /// How often a follower hears something while nothing changes.
 #[cfg(not(test))]
-const KEEPALIVE: Duration = Duration::from_secs(5);
+pub(crate) const KEEPALIVE: Duration = Duration::from_secs(5);
 #[cfg(test)]
-const KEEPALIVE: Duration = Duration::from_millis(50);
+pub(crate) const KEEPALIVE: Duration = Duration::from_millis(50);
 
 /// Follow an R2 flight from part `from`: NDJSON events into `out`, each line flushed. `{"stored":n}`
 /// for each part stored; `{"progress":{"counted":n,"written":b}}` (objects counted, bytes written)
