@@ -5546,7 +5546,7 @@ const REST: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/code/routes.ts:410",
     check: "Legacy raw over 100 MB -> 413.",
-    system: "crates/engine/src/api.rs:314",
+    system: "crates/engine/src/api.rs:303",
     anchor: "if size > crate::code::MAX_BLOB {",
     status: "different",
     how: "Main's legacy /api/repos/:repo/ code routes aren't GitHub's and aren't served here: web and mcp read repo's /code (RepoService POST /code/:action) directly, and REST v3 serves the GitHub routes. The check holds where the read moved, in repo's /code: a file's bytes past MAX_BLOB (100 MB) are refused by the engine from the blob's header, 413, which RepoService passes on (REST v3 answers 403 too_large).",
