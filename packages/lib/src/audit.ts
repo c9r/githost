@@ -19,7 +19,7 @@ interface AuditBy {
 
 /** The credential: a token by its id, never its value, and an agent's session. */
 interface AuditThrough {
-  readonly kind: "signed-in" | "token" | "session" | "connector";
+  readonly kind: "signed-in" | "token" | "session" | "browser" | "connector";
   readonly id: string | null;
   readonly session: string | null;
 }
@@ -33,6 +33,8 @@ type AuditWhy =
   | "organization-made"
   /** A repository's makers, with the repository. */
   | "repository-made"
+  /** What a repository's making gave the agents above its maker, taken back (reach 0019). */
+  | "chain-roles-removed"
   | "repository-purged"
   | "repository-transferred"
   /** A deleted repository's window ended; `act` is the deletion's. */
@@ -49,6 +51,8 @@ type AuditWhy =
   | "budget-spent"
   /** An agent's reports passed up to its creator, because it was stopped; `act` is the stop's. */
   | "supervisor-stopped"
+  /** An agent handed by its creator to another of that one's agents; `act` is the reassign's. */
+  | "reassigned"
   /** An agent's start undone (its runner refused it): the stop it lifted stands again. */
   | "start-undone";
 
@@ -91,6 +95,7 @@ const THROUGH_KINDS: readonly AuditThrough["kind"][] = [
   "signed-in",
   "token",
   "session",
+  "browser",
   "connector",
 ];
 const isId = (v: unknown): v is number =>
@@ -162,12 +167,21 @@ type AuditWhat =
   /** An agent's creator, who answers for it: reassigned, or passed up when its creator stopped. */
   | "creator"
   /** That an agent's goal was set (its version); the words are kept apart, where they can be taken out. */
-  | "goal";
+  | "goal"
+  /**
+   * An export a backup token (`instance_export`, program#375) started, at its account: which token,
+   * and the repository (its id) or the accounts (null). A read, not a change of access, written so
+   * whoever sees an export can tell which token did it and revoke that one.
+   */
+  | "export"
 
 /** Whose access it is. `everyone` in the organization `id`. */
 interface AuditWho {
-  /** `workflows`: a repository's CI workflows, by the repository's keys scope (`r12`), given a key. */
-  readonly kind: "account" | "team" | "everyone" | "workflows";
+  /**
+   * `workflows`: a repository's CI workflows, by the repository's keys scope (`r12`), given a key. `mirror`:
+   * its mirror (githost's own push of it to GitHub), by the same scope, given a key.
+   */
+  readonly kind: "account" | "team" | "everyone" | "workflows" | "mirror";
   readonly id: number | string;
 }
 
@@ -221,6 +235,25 @@ interface AuditCopiesBody {
 interface AuditNamedAccount {
   readonly id: number;
   readonly name: string;
+}
+
+/**
+ * An entry as a reader is given it: where it was written (`origin`, as `r7`; null for this object's
+ * own), the entry, and what the accounts and the repository it names were called then, as far as
+ * this object knows.
+ */
+interface AuditListed {
+  readonly seq: number;
+  readonly origin: string | null;
+  readonly entry: AuditEntry;
+  readonly names: readonly AuditNamedAccount[];
+  readonly repository: string | null;
+}
+
+/** A page of entries, newest first: `next` is the seq to read on before, null at the start. */
+interface AuditPage {
+  readonly entries: readonly AuditListed[];
+  readonly next: number | null;
 }
 
 /** What the claims say about who acts, and their login now (for audit_names). */
@@ -287,5 +320,7 @@ export type {
   AuditCopy as Copy,
   AuditCopiesBody as CopiesBody,
   AuditNamedAccount as NamedAccount,
+  AuditListed as Listed,
+  AuditPage as Page,
 };
 export { NOBODY, actorOf, actorOfClaims, causeOf, parseCause };

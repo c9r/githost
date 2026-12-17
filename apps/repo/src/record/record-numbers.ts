@@ -208,6 +208,10 @@ async function issuesOf(
       closedAt: shut?.at ?? null,
       closedBy: shut === null ? null : actorOf(shut.author),
       mergedAt: null,
+      // An issue file's parent and children are its front matter's, until the import brings them in as sub-issues.
+      parent: null,
+      subIssues: { total: 0, completed: 0 },
+      type: null,
       version: r.oid ?? "0",
       file: {
         path: r.path,
@@ -464,10 +468,29 @@ async function behalfOf(
     );
   return RecordWrites.writerOf(
     access.context,
-    { ...answer, paths, behalf: true },
+    { ...answer, paths: narrowed(answer.paths, paths), behalf: true },
     to,
   );
 }
+
+/**
+ * What githost may write for someone, inside what they may write themselves: a write passes the
+ * caller's own limits (a grant's, a token's or a role's paths) first, refused as they'd refuse it,
+ * then githost's. Committing for someone never reaches past their own limits.
+ */
+const narrowed = (
+  own: CanAnswer["paths"],
+  githost: CanAnswer["paths"],
+): CanAnswer["paths"] => ({
+  limited: own.limited,
+  scopes: own.scopes,
+  check: (changed, complete) => {
+    const theirs = own.limited
+      ? own.check(changed, complete)
+      : { ok: true as const };
+    return theirs.ok ? githost.check(changed, complete) : theirs;
+  },
+});
 
 /**
  * Who asks the question to be filed at `path`: one who may push it, or anyone with a role here and
@@ -641,6 +664,8 @@ async function viewerOf(
       react: refused("This issue is a file, which takes no reactions."),
     },
     reactions: [],
+    // An issue file has no subscriptions yet (docs/using/notifications.md#subscriptions).
+    subscription: null,
   };
 }
 
@@ -736,6 +761,7 @@ async function page(
     timeline: windowOf(context, f, params),
     labels: { items: [], total: 0 },
     milestones: { items: [], total: 0 },
+    types: [],
   };
 }
 
@@ -754,6 +780,73 @@ async function comments(
   return {
     items: commentsAt(context, f, Math.max(0, total - q.last), q.last),
     next: null,
+  };
+}
+
+/**
+ * `GET /issues/comments`: a page of the repository's live comments, numbered issues' and then issue
+ * files', each in its id's order, so one cursor (the last id) walks both: comment files' ids all lie
+ * above Record_.COMMENT_ID_BASE. Files' comments are only for a caller who may read the contents, as
+ * the issue list's files are. `since` keeps those changed at or after it; `skip` passes over the
+ * first that many of both. No subrequest past the two permission checks.
+ */
+async function repoComments(
+  access: Repo.ContextAccess,
+  q: {
+    readonly after: number;
+    readonly since: number;
+    readonly limit: number;
+    readonly skip: number;
+  },
+): Promise<Repo.Page<Issues.CommentVal>> {
+  await allows(access, "issues:read");
+  const { sql, entity } = access.context;
+  const numbered =
+    q.after >= Record_.COMMENT_ID_BASE
+      ? { items: [], next: null }
+      : IssuesSql.selectRepoComments(
+          sql,
+          entity.repoId,
+          q.after,
+          q.limit,
+          q.skip,
+          q.since,
+        );
+  const room = q.limit - numbered.items.length;
+  // A full page of them still asks the files for one, to know whether a next page starts there.
+  if (numbered.next !== null) return numbered;
+  const reads =
+    (await ifAllowed(allows(access, "contents:read").then(() => true))) ===
+    true;
+  if (!reads) return numbered;
+  // What the skip didn't spend on numbered comments: none left when it reached one of them.
+  const skip =
+    q.skip === 0 || numbered.items.length > 0
+      ? 0
+      : Math.max(
+          0,
+          q.skip -
+            (q.after >= Record_.COMMENT_ID_BASE
+              ? 0
+              : IssuesSql.countRepoComments(sql, q.after, q.since)),
+        );
+  const files = RecordSql.selectCommentsById(
+    sql,
+    Math.max(q.after, Record_.COMMENT_ID_BASE),
+    q.since,
+    room + 1,
+    skip,
+  );
+  const items = [
+    ...numbered.items,
+    ...files
+      .slice(0, room)
+      .map((row) => commentOf(entity.repoId, row.issue_number, row)),
+  ];
+  return {
+    items,
+    next:
+      files.length > room ? String(items.at(-1)?.commentId ?? q.after) : null,
   };
 }
 
@@ -779,7 +872,6 @@ async function comment(
   post: {
     readonly body: string;
     readonly mentions: readonly Repo.AccountId[];
-    readonly reach: Issues.ReachChoices;
   },
   now: number,
 ): Promise<Issues.CommentVal> {
@@ -1176,6 +1268,7 @@ export {
   read,
   page,
   comments,
+  repoComments,
   timeline,
   comment,
   edit,

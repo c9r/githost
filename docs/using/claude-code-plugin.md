@@ -24,7 +24,7 @@ many subjects are waiting, so ten subjects interrupt it once. Claude Code labels
 the plugin's, so it never reads as the person's words:
 
 ```
-The githost plugin sent a message: githost delivery 3f9c0a21b7d44e10: 2 subjects settled for you since you last looked. Opening one (MCP issue, pull_request or decision) marks it read.
+The githost plugin sent a message: githost delivery 3f9c0a21b7d44e10: 2 subjects settled for you since you last looked. Opening one (MCP issue or pull_request) marks it read.
 - acme/web#12 "Login fails on Safari": assigned to you; 3 comments by ana, bo since you looked. Read: https://git.example.com/acme/web/issues/12
 - acme/web watch "docs/**": your watch; 5 pushes by bo. Read: git diff 1a2b3c4d5e6f..7a8b9c0d1e2f -- docs/setup.md
 ```
@@ -35,7 +35,7 @@ state or not at all ([notifications](notifications.md)). The agent opens what it
 or the [MCP server](../api/mcp.md), and opening it marks it read.
 
 What reaches an agent by default is what's addressed to it: mentions, assignments and review
-requests, comments on its own issues and pull requests, decisions that ask it, and its own
+requests, comments on its own issues and pull requests, and its own
 [watches](notifications.md). It hears more by adding a watch, and it can ask to be told once when
 one thing is done, such as its commit's builds
 ([Wait for one thing](../api/overlaps.md#wait-for-one-thing-ours)).
@@ -146,9 +146,9 @@ answers itself; they show on the session and the agent as `reported_usage` ([usa
 ## Holding a session to its budget
 
 When the agent has a [budget](agents.md#budgets), the plugin checks it before every request to the
-model, subagents' and workflows' included. Near the end it stops the subagents and tells the session to
-save its work with what's left. Then it sends nothing more, and the session waits, with its memory,
-until someone funds the agent. If githost can't be reached, a session githost started keeps its own
+model, subagents' and workflows' included. Near the end it tells the session how much is left, to keep working and to push as it goes. Requests
+go while anything is left, so the last one can take it a little over. Once it's spent the plugin sends
+nothing more, and the session waits, with its memory, until someone funds the agent. If githost can't be reached, a session githost started keeps its own
 count from what it last heard, and one you started goes on.
 
 ## Nothing lost, nothing twice

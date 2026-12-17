@@ -93,6 +93,7 @@ const tenant: Tenant.Port = {
   teamIds: async () => [],
   expandTeams: async () => ({ members: [], next: null }),
   owns: async () => false,
+  issueTypes: async () => [],
 };
 
 async function seal(who: Principal): Promise<string> {
@@ -764,9 +765,9 @@ describe("forks", () => {
         ...ports,
         engine: {
           ...ports.engine,
-          // No code search segments: the purge's first pass finds none.
+          // No code search segments or flights: the purge's first passes find none.
           listPacks: async (_repo, cursor, area) =>
-            area === "search"
+            area !== undefined
               ? { objects: [], cursor: null }
               : cursor === null
                 ? {
@@ -914,15 +915,23 @@ describe("forks", () => {
       visibility: "public",
     });
     const parentId = (made.body as { repoId: number }).repoId;
-    const insert = (repoId: number, visibility: "public" | "private") =>
+    const insert = (
+      repoId: number,
+      visibility: "public" | "private",
+      madeBy: number = PARENT,
+    ) =>
       runInDurableObject(domain(parentId), (_i, state: DurableObjectState) => {
-        ForksSql.insertFork(state.storage.sql, {
-          repoId,
-          ownerId: PARENT,
-          name: "fork-" + String(repoId),
-          visibility,
-          createdAt: repoId,
-        });
+        ForksSql.insertFork(
+          state.storage.sql,
+          {
+            repoId,
+            ownerId: PARENT,
+            name: "fork-" + String(repoId),
+            visibility,
+            createdAt: repoId,
+          },
+          madeBy,
+        );
       });
     await insert(990_001, "public");
     await insert(990_002, "private");
@@ -980,6 +989,24 @@ describe("forks", () => {
     );
     expect(snapshot.status, await snapshot.text()).toBe(403);
     expect(await listed(user(PARENT, "openly"))).toEqual([990_002, 990_001]);
+
+    // An agent's fork is its person's: listed to the agent that made it and to its person, and not
+    // to the person's other agents, whose grants may not reach it. listForks passes allows()'s
+    // account, the agent's own id, as the viewer.
+    const MAKER = 2 ** 40 + 4421;
+    const OTHER = 2 ** 40 + 4422;
+    await insert(990_004, "private", MAKER);
+    const seenBy = (viewer: number): Promise<number[]> =>
+      runInDurableObject(domain(parentId), (_i, state: DurableObjectState) =>
+        ForksSql.selectForks(state.storage.sql, viewer, null, 10).forks.map(
+          (f) => f.repoId,
+        ),
+      );
+    expect(await seenBy(MAKER), "maker").toEqual([990_004, 990_001]);
+    expect(await seenBy(OTHER), "other").toEqual([990_001]);
+    expect(await listed(user(PARENT, "openly"))).toEqual([
+      990_004, 990_002, 990_001,
+    ]);
   });
 
   it("syncs a private fork by carrying what the parent's branch reaches, listing none of the parent's packs (G-fork-23)", async () => {

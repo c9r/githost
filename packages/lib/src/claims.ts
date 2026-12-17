@@ -207,8 +207,19 @@ const MAX_SEAL_AUD = ISSUER_NAMES.length;
 const MAX_TOKEN_REPOS = MAX_GRANT_REPOS;
 const MAX_TOKEN_REFS = MAX_GRANT_REFS;
 const MAX_TOKEN_PATHS = MAX_GRANT_PATHS;
+/**
+ * What a token may carry beyond any repository's permissions. `instance_export: read` reads the
+ * instance's whole export, for a backup job (program#375): only a site administrator's own token,
+ * made signed in, with an end, no repositories and no other permission (auth's createToken), and
+ * taken only by api's exportReader, which asks auth again whether its person is an administrator.
+ * Never in GRANT_PERMISSIONS: no agent carries one.
+ */
+const INSTANCE_PERMISSIONS = ["instance_export"] as const;
 /** The permission names a token's scopes may hold, so at most this many. */
-const TOKEN_SCOPES: readonly string[] = TOKEN_PERMISSIONS;
+const TOKEN_SCOPES: readonly string[] = [
+  ...TOKEN_PERMISSIONS,
+  ...INSTANCE_PERMISSIONS,
+];
 /**
  * A token's ref pattern, normalized, and a token's path entry, at most, in UTF-8 bytes
  * (bytes.ts utf8Length): creation, signing and this bound count the same way.
@@ -391,8 +402,9 @@ interface ClaimsToken {
 
 /**
  * What a fine-grained token may do, as GitHub names it: each permission it holds, in
- * TOKEN_PERMISSIONS' order; metadata read always, since any token sees a repository it reaches; and
- * agents write for one that manages an organization's agents. What a holder is told (api's
+ * TOKEN_PERMISSIONS' order; metadata read always, since any token sees a repository it reaches;
+ * agents write for one that manages an organization's agents; and each instance permission it
+ * holds (INSTANCE_PERMISSIONS). What a holder is told (api's
  * X-Githost-Token-Permissions, mcp's whoami).
  */
 function permissionsOfToken(
@@ -405,6 +417,10 @@ function permissionsOfToken(
     else if (name === "metadata") out.push([name, "read"]);
   }
   if (token.agentsOrg !== null) out.push(["agents", "write"]);
+  for (const name of INSTANCE_PERMISSIONS) {
+    const level = token.scopes[name];
+    if (level !== undefined) out.push([name, level]);
+  }
   return out;
 }
 
@@ -431,6 +447,12 @@ type ClaimsCredential =
     }
   /** An agent's session token, its runner's (`session` names the session). */
   | { readonly kind: "session" }
+  /**
+   * An agent's session in its container's browser (`ghw_`, a cookie that session's token got for
+   * githost's pages alone): the session token's identity and authority, and its limits (`session`
+   * names the session), for pages only. Never git's, the API's or MCP's.
+   */
+  | { readonly kind: "browser" }
   /** A connected app's access token. */
   | { readonly kind: "connector"; readonly app: string };
 
@@ -1000,12 +1022,29 @@ function parseToken(value: unknown): ClaimsToken | undefined {
   };
 }
 
+/**
+ * Whether `p` is an agent on its own token: a token it was given, its session's token (`session`),
+ * or that session's browser cookie (`browser`), which is the same authority as the session's token.
+ * Every gate that admits "an agent on its own token" asks this, so no gate weighs the kinds itself
+ * and a new kind can't be forgotten in one. What outlasts a session is refused apart, by the seal's
+ * `session` (auth's requireNotSession).
+ */
+function isOwnAgentToken(p: ClaimsPrincipal): boolean {
+  return (
+    p.kind === "agent" &&
+    (p.credential.kind === "token" ||
+      p.credential.kind === "session" ||
+      p.credential.kind === "browser")
+  );
+}
+
 /** A principal's credential, or undefined: an absent or unknown one never reads as signed in. */
 function parseCredential(value: unknown): ClaimsCredential | undefined {
   if (!isRecord(value)) return undefined;
   switch (value.kind) {
     case "signed-in":
     case "session":
+    case "browser":
       return hasOnly(value, ["kind"]) ? { kind: value.kind } : undefined;
     case "connector":
       return hasOnly(value, ["kind", "app"]) && isName(value.app)
@@ -1905,6 +1944,7 @@ export type {
   PacksPurpose,
 };
 export {
+  isOwnAgentToken,
   longestLifetime,
   CLAIMS_KID,
   CLAIMS_MS,
@@ -1945,6 +1985,7 @@ export {
   SEAL_PREFIX,
   SEAL_VERSION,
   GRANT_PERMISSIONS,
+  INSTANCE_PERMISSIONS,
   TOKEN_PERMISSIONS,
   permissionsOfToken,
   TOKEN_SCOPES,

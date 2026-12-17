@@ -3,9 +3,10 @@
 // directory, and forwards to the repository's RepoDomain with the same claim, which decides.
 //
 // - `POST /git/refs`: 2 subrequests (D1, RepoDomain).
-// - `POST /git/fetch`: at most 4 (D1, RepoDomain's plan, then EngineService concat; or EngineDomain
-//   upload-pack and EngineService tmp, for the pack the engine stored). The pack never passes
-//   through a Domain: RepoService pipes the engine's stream into its answer.
+// - `POST /git/fetch`: at most 4 (D1, RepoDomain's plan, then one of: EngineService concat; a
+//   reader's upload-pack, and its second choice when the first is busy (readers.ts); or, with no
+//   readers or a build too large for one, EngineDomain upload-pack). The pack never passes through
+//   a Domain: RepoService pipes the engine's stream into its answer.
 // - `POST /git/receive`: at most 6 (D1, RepoDomain's start, EngineDomain receive-pack with the
 //   pack piped, the hooks leaf's /register and /push, RepoDomain's commit). The leaf is called only
 //   when there's something to judge or register, once per route whatever the push carries. A push
@@ -24,6 +25,7 @@ import { whileStopped } from "../while-stopped.ts";
 import type { Env } from "../cloudflare.ts";
 import type { EnginePort } from "../packs/engine-port.ts";
 import { readFrame } from "../packs/frame.ts";
+import { bytesBody, peek, stagePack } from "./push-parts.ts";
 import type {
   Command,
   FetchLine,
@@ -38,16 +40,24 @@ import {
   type ProposeOptions,
   type ReceiveCommit,
   type ReceiveOutcome,
+  type ReceiveStage,
   type ReceiveStart,
   type ReceiveStarted,
   type Report,
   type StreamLine,
 } from "./git.ts";
-import type {
-  ConcatRequest,
-  ReceiveAnswer,
-  TipPaths,
+import {
+  type ConcatRequest,
+  type FlightPlan,
+  type Forgotten,
+  READER_BUSY,
+  type ReceiveAnswer,
+  type TipPaths,
+  type UploadPackHead,
+  type UploadPackResult,
 } from "@githost/engine/contract";
+import { fitsReader } from "@githost/engine/admission";
+import { holdUpTo, readerChoices, readerCount } from "./readers.ts";
 import { CHANGED_MAX } from "../watches/watches.ts";
 import type * as Refs from "../refs/refs.ts";
 import { sessionError, validateSession } from "../provenance/session.ts";
@@ -57,7 +67,9 @@ import type * as PushHooks from "../pushhooks/pushhooks.ts";
 import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
 import { SKIP_OPTION } from "../pushhooks/pushhooks.ts";
 import { RECEIVE_HEADER } from "./git-receive.ts";
-import { answer } from "./git-answer.ts";
+import { answer, answerAfter, type Part } from "./git-answer.ts";
+import { followAnswer } from "./follow.ts";
+import { HEAD_CALLS } from "@githost/engine/flights";
 import { Lines, LINES } from "./git-lines.ts";
 import {
   parseFetchHead,
@@ -149,7 +161,10 @@ async function postFetch(
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
-        Accept: LINES,
+        // No `accept: LINES` yet: a clone with no base and rest ready has the engine build it while
+        // they're asked for (cover-ops.ts), rather than waiting on them. A wait that ends with a rest
+        // failed or superseded now falls back to the engine (waited, builtPack); lines come back once
+        // a system test has run a wait end to end and a busy repository's rests are measured.
       },
       body: JSON.stringify(head),
     },
@@ -166,7 +181,11 @@ async function postFetch(
   if (lines !== null && isWait(first))
     return answer([
       line({ stream: first.wait.stream }),
-      waited(lines, (c) => engine.service.concat(service, c)),
+      waited(
+        lines,
+        (c) => engine.service.concat(service, c),
+        (p) => builtPack(env, engine, storageKey(repoId), p, rest),
+      ),
     ]);
   if (!isPlan(first)) throw new Error("repo's fetch answer has no plan");
   const plan = first;
@@ -179,27 +198,234 @@ async function postFetch(
   }
   // The keys the engine says it forgot stay on the forget list until a write's transaction drops
   // them (a fetch records nothing): the next grant names them again, which the engine takes as done.
-  const built = await engine.domain.uploadPack(
-    { EngineDomain: env.EngineDomain },
-    plan.engine,
-    rest,
-  );
-  if (built.kind === "whole")
-    return answer([
+  // A line now, before the build: git's Worker answers git at once (an empty progress line, which
+  // it says nothing for before the pack), so a build that waits for room holds back no headers. A
+  // failure after it is said as a line, which git's Worker gives git as ERR.
+  const repo = storageKey(repoId);
+  return answerAfter([line({ progress: "" })], async () => {
+    try {
+      return await built(env, engine, repo, plan, rest);
+    } catch (e) {
+      console.log(
+        `fetch ${repo}: the build failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      return [
+        line({
+          error:
+            e instanceof HttpError && e.status < 500
+              ? `githost: ${e.message}`
+              : "githost: the pack couldn't be built just now; fetch again",
+        }),
+      ];
+    }
+  });
+}
+
+const READERS_FULL =
+  "githost: githost's readers are full; try again in a minute";
+
+/**
+ * The engine's answer for a plan, as the lines and bytes git's Worker relays: its protocol lines
+ * then its pack, followed from R2 when the engine built it as a flight (follow.ts), else piped as
+ * the engine writes it. Either way the client's first bytes leave before the pack is finished.
+ */
+async function built(
+  env: Env,
+  engine: EnginePort,
+  repo: string,
+  plan: { engine: UploadPackHead; affinity: string },
+  rest: ReadableStream<Uint8Array>,
+): Promise<Part[]> {
+  const head: UploadPackHead = { ...plan.engine, follow: true };
+  const b = await build(env, engine, { ...plan, engine: head }, rest);
+  if (b === "busy") return [line({ error: READERS_FULL })];
+  const r = b.result;
+  if (r.kind === "whole")
+    return [
       line({ engine: { bytes: 0, sideband: 0 } }),
       line({ pack: true }),
-      built.body,
-    ]);
-  // The engine's protocol lines, then its pack as it writes it: the client's first bytes leave
-  // before the pack is finished, and nothing is stored.
-  return answer([
-    line({
-      engine: { bytes: built.lines.byteLength, sideband: built.sideband },
-    }),
-    built.lines,
-    line({ pack: true }),
-    built.pack,
-  ]);
+      r.body,
+    ];
+  const lines = [
+    line({ engine: { bytes: r.lines.byteLength, sideband: r.sideband } }),
+    r.lines,
+  ];
+  if (r.kind === "stream") return [...lines, line({ pack: true }), r.pack];
+  return [...lines, flightPack(env, engine, repo, head, b.served, r.flight)];
+}
+
+/**
+ * A flight's pack line and pack, followed from R2, going back for the parts not there yet to
+ * whoever built it. The pack line comes from the follow, after the engine's count of what goes in it.
+ */
+function flightPack(
+  env: Env,
+  engine: EnginePort,
+  repo: string,
+  head: UploadPackHead,
+  served: string | null,
+  flight: FlightPlan,
+): ReadableStream<Uint8Array> {
+  const open = (from: number) =>
+    served === null
+      ? engine.domain.follow({ EngineDomain: env.EngineDomain }, head, {
+          hash: flight.hash,
+          from,
+        })
+      : engine.reader.follow({ EngineReader: env.EngineReader }, served, head, {
+          hash: flight.hash,
+          from,
+        });
+  return followAnswer(
+    { bucket: env.packs, repo, plan: flight, open },
+    {
+      progress: (text) => line({ progress: text }),
+      pack: line({ pack: true }),
+    },
+  );
+}
+
+/** `first`, then `rest`; a failure in `rest` aborts the whole. */
+function prefixed(
+  first: Uint8Array,
+  rest: ReadableStream<Uint8Array>,
+): ReadableStream<Uint8Array> {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const w = writable.getWriter();
+  void w
+    .write(first)
+    .then(() => {
+      w.releaseLock();
+      return rest.pipeTo(writable);
+    })
+    .catch(() => undefined);
+  return readable;
+}
+
+/**
+ * The engine's pack for a clone that waited for a cover none could serve (the cover failed, or the
+ * repository moved on past the builds one clone waits for): its pack line and pack, since the
+ * negotiation went first, from the wait. The engine's own protocol lines are a full clone's, the
+ * same, and are dropped. A `whole` answer has them inside its body, so it can't follow a negotiation
+ * already sent: said as an error, as is a full reader pool. Subrequests: build's HEAD_CALLS, then
+ * the follow's.
+ */
+async function builtPack(
+  env: Env,
+  engine: EnginePort,
+  repo: string,
+  plan: { engine: UploadPackHead; affinity: string },
+  rest: ReadableStream<Uint8Array>,
+): Promise<ReadableStream<Uint8Array> | { error: string }> {
+  const head: UploadPackHead = { ...plan.engine, follow: true };
+  const b = await build(env, engine, { ...plan, engine: head }, rest);
+  if (b === "busy") return { error: READERS_FULL };
+  const r = b.result;
+  if (r.kind === "whole") {
+    await r.body.cancel().catch(() => undefined);
+    return {
+      error:
+        "githost: the engine answered this clone whole, after its negotiation; try again",
+    };
+  }
+  if (r.kind === "stream") return prefixed(packLine(undefined), r.pack);
+  return flightPack(env, engine, repo, head, b.served, r.flight);
+}
+
+/**
+ * Whether a head call failed in a way another try might not: the engine's 5xx, or a cut, which the
+ * runtime marks retryable (a Durable Object reset) or names as a lost connection. Anything else
+ * is a bug, which another try would only repeat.
+ */
+function cutHead(e: unknown): boolean {
+  if (!(e instanceof HttpError))
+    return (
+      e instanceof Error &&
+      (Reflect.get(e, "retryable") === true ||
+        /connection|network|disconnected|reset|broken|cut short/i.test(
+          e.message,
+        ))
+    );
+  return (
+    e.status === 500 ||
+    e.status === 502 ||
+    e.status === 504 ||
+    (e.status === 503 && e.type !== READER_BUSY)
+  );
+}
+
+/**
+ * A plan's build (design/engine-reads.md §2): on a reader when there are any and the build fits one,
+ * else on the repository's EngineDomain. A busy first choice is tried once more on the second, when
+ * the client's request was small enough to keep; "busy" when the last choice had no room either. A
+ * head cut on the way (a reset of the object it went through) is tried again on the same choice,
+ * nothing having reached git. `served`: the reader that answered, or null for EngineDomain, which
+ * the follow goes back to. Subrequests: at most HEAD_CALLS, the spill and the tries together.
+ */
+async function build(
+  env: Env,
+  engine: EnginePort,
+  plan: { engine: UploadPackHead; affinity: string },
+  rest: ReadableStream<Uint8Array>,
+): Promise<
+  { result: UploadPackResult & Forgotten; served: string | null } | "busy"
+> {
+  const held = await holdUpTo(rest);
+  const body = (): ReadableStream<Uint8Array> =>
+    held.kind === "bytes" ? bytesBody(held.bytes) : held.stream;
+  const n = readerCount(env.ENGINE_READERS);
+  const access = { EngineReader: env.EngineReader };
+  let choices: { reader: string | null; last: boolean }[];
+  if (n === 0 || !fitsReader(plan.engine.objects))
+    choices = [{ reader: null, last: true }];
+  else {
+    const [first, second] = readerChoices(plan.affinity, n);
+    if (first === undefined) throw new Error("readers: no first choice");
+    choices =
+      second === undefined || held.kind === "stream"
+        ? [{ reader: first, last: true }]
+        : [
+            { reader: first, last: false },
+            { reader: second, last: true },
+          ];
+  }
+  let at = 0;
+  for (let call = 1; ; call++) {
+    const choice = choices[at];
+    if (choice === undefined) throw new Error("readers: no choice left");
+    try {
+      const result =
+        choice.reader === null
+          ? await engine.domain.uploadPack(
+              { EngineDomain: env.EngineDomain },
+              plan.engine,
+              body(),
+            )
+          : await engine.reader.uploadPack(
+              access,
+              choice.reader,
+              plan.engine,
+              held.kind === "bytes" ? held.bytes : held.stream,
+              choice.last,
+            );
+      return { result, served: choice.reader };
+    } catch (e) {
+      const busy =
+        e instanceof HttpError && e.status === 503 && e.type === READER_BUSY;
+      if (busy && at + 1 < choices.length && call < HEAD_CALLS) {
+        console.log(
+          `readers: ${String(choice.reader)} busy, ${String(choices[at + 1]?.reader)} next`,
+        );
+        at++;
+        continue;
+      }
+      if (busy) return "busy";
+      if (!cutHead(e) || held.kind !== "bytes" || call >= HEAD_CALLS) throw e;
+      console.log(
+        `fetch: the head was cut (${e instanceof Error ? e.message : String(e)}); try ${String(call + 1)}`,
+      );
+    }
+  }
 }
 
 /** The line before a pack's bytes: with its length when repo gave it. */
@@ -227,13 +453,16 @@ function isPlan(v: unknown): v is FetchPlan {
 
 /**
  * After a wait's negotiation: the progress lines as they come, then the cover's pack with its
- * length, or the error. A plan after a wait always streams (never the engine's, never another
- * negotiation); anything else is said as an error. A failure mid-pack aborts the answer, which git
- * tells the client on band 3.
+ * length, or the engine's pack for this clone when no cover could serve it (builtPack), or the
+ * error. Never another negotiation: anything but a pack's plan or an error is a fault, said as
+ * one. A failure mid-pack aborts the answer, which git tells the client on band 3.
  */
 function waited(
   lines: Lines,
   concat: (c: ConcatRequest) => Promise<ReadableStream<Uint8Array>>,
+  build: (
+    plan: Extract<FetchPlan, { engine: unknown }>,
+  ) => Promise<ReadableStream<Uint8Array> | { error: string }>,
 ): ReadableStream<Uint8Array> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   // Held until the pack is piped: a failure before then aborts through it (the writable itself
@@ -252,6 +481,19 @@ function waited(
       if (isPlan(next) && "error" in next) {
         await w.write(line({ error: next.error }));
         await w.close();
+        return;
+      }
+      if (isPlan(next) && "engine" in next) {
+        const built = await build(next);
+        if ("error" in built) {
+          await w.write(line({ error: built.error }));
+          await w.close();
+          return;
+        }
+        // Its pack line comes with it (builtPack).
+        w.releaseLock();
+        writer = null;
+        await built.pipeTo(writable);
         return;
       }
       if (!isPlan(next) || !("stream" in next) || next.concat === null)
@@ -303,11 +545,11 @@ async function postReceive(
       }),
     ]);
   const repo = env.RepoDomain.getByName(storageKey(repoId));
-  const call = async (
+  const send = (
     path: string,
-    body: ReceiveStart | ReceiveCommit,
-  ): Promise<Response> => {
-    const res = await repo.fetch("https://repo/git/receive/" + path, {
+    body: ReceiveStart | ReceiveStage | ReceiveCommit,
+  ): Promise<Response> =>
+    repo.fetch("https://repo/git/receive/" + path, {
       method: "POST",
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
@@ -317,6 +559,11 @@ async function postReceive(
       },
       body: JSON.stringify(body),
     });
+  const call = async (
+    path: string,
+    body: ReceiveStart | ReceiveCommit,
+  ): Promise<Response> => {
+    const res = await send(path, body);
     if (!res.ok) throw await fromHttpErrorResponse(res);
     return res;
   };
@@ -327,25 +574,30 @@ async function postReceive(
       atomic,
       declared: head.declared,
       hooksOption: hooksOption(head.options.pushOptions),
+      staged: false,
     })
   ).json<ReceiveStarted>();
   if ("refused" in started) return answer([line(started)]);
   if ("report" in started)
     return answer([line({ report: inOrder(head.commands, started.report) })]);
   const s = started.started;
-  // Held to progress, not to a total time (main's push-deadline.ts): each chunk the engine takes
-  // re-arms the watch, and once the body has all gone the engine has the same time again to
-  // answer. One that stops taking the body or never answers ends the push, and no ref moves.
-  const engineAnswer = await watched(
-    rest,
-    (body) =>
-      engine.domain.receivePack(
-        { EngineDomain: env.EngineDomain },
-        s.engine,
-        body,
-      ),
-    ENGINE_STALL_MS,
-  );
+  // The pack's upload, asked for only once it's read past MAX_DIRECT: "unknown" from a RepoDomain
+  // before push-via-r2's stage (a deploy's minutes when objects still run the old code).
+  const stage = async (): Promise<
+    { readonly uploadId: string } | "unknown"
+  > => {
+    const res = await send("stage", { id: s.id });
+    if (res.status === 404) {
+      await res.body?.cancel();
+      return "unknown";
+    }
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const id: unknown = Reflect.get(Object(await res.json()), "uploadId");
+    if (typeof id !== "string" || id === "")
+      throw new Error("repo's stage answered no upload");
+    return { uploadId: id };
+  };
+  const engineAnswer = await received(env, engine, s.engine, stage, rest);
   const verdict =
     engineAnswer === STALLED ? null : await judgePush(hooks, s, engineAnswer);
   const committed = await (
@@ -366,6 +618,7 @@ async function postReceive(
       hooks: verdict,
       session,
       propose: proposeOptions(head.options.pushOptions),
+      staged: engineAnswer !== STALLED && engineAnswer.staged,
     })
   ).json<{ report: Report }>();
   const report = inOrder(head.commands, committed.report);
@@ -381,6 +634,103 @@ async function postReceive(
     }),
   ]);
 }
+
+/**
+ * The engine's answer for a push's pack (push-via-r2.md). One within MAX_DIRECT bytes is held here
+ * and sent as it is; a larger one is written to R2 at the receive's key first, and the engine reads
+ * it from there. Either way the call can be made again from what's held: a cut one (a deploy's
+ * reset, a Container stopped, a connection lost) is, at most ENGINE_TRIES times, so once git has
+ * sent its pack nothing short of losing R2 loses it. `staged`: the pack is in R2 whatever the
+ * engine answered, which the commit garbages unless it lists it.
+ */
+/** Start's receive, open. */
+type Started = Extract<ReceiveStarted, { started: unknown }>["started"];
+
+export async function received(
+  env: Pick<Env, "packs" | "EngineDomain">,
+  engine: EnginePort,
+  head: Started["engine"],
+  stage: () => Promise<{ readonly uploadId: string } | "unknown">,
+  pack: ReadableStream<Uint8Array>,
+): Promise<(ReceiveAnswer & { staged: boolean }) | typeof STALLED> {
+  // Held to progress, not to a total time (main's push-deadline.ts): each chunk re-arms the watch.
+  // A client that stops sending ends the push, and no ref moves. What git declared isn't asked: at
+  // githost.ai's edge a push comes with no length, so the pack itself says which way it goes.
+  const read = await watched(
+    pack,
+    (body) => peek(body, MAX_DIRECT),
+    ENGINE_STALL_MS,
+  );
+  if (read === STALLED) return STALLED;
+  let held: Uint8Array = new Uint8Array(0);
+  let staged = false;
+  if (read.ended) held = read.head;
+  else {
+    const staging = await stage();
+    // A RepoDomain from before the stage: piped to the engine as it comes, once, as before
+    // push-via-r2, since nothing is held to try it again with.
+    if (staging === "unknown") {
+      const piped = await watched(
+        read.rest,
+        (body) =>
+          engine.domain.receivePack(
+            { EngineDomain: env.EngineDomain },
+            { ...head, stored: false },
+            body,
+          ),
+        ENGINE_STALL_MS,
+      );
+      return piped === STALLED ? STALLED : { ...piped, staged: false };
+    }
+    const upload = env.packs.resumeMultipartUpload(
+      // Where the engine's egress reads it: a pack's R2 key is `packs/<key>` (engine packstore.ts).
+      `packs/${head.key}`,
+      staging.uploadId,
+    );
+    const written = await watched(
+      read.rest,
+      (body) => stagePack(upload, body, MAX_STAGED_BYTES),
+      ENGINE_STALL_MS,
+    );
+    if (written === STALLED) return STALLED;
+    staged = true;
+  }
+  const call = { ...head, stored: staged };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const answer = await watched(
+        bytesBody(held),
+        (body) =>
+          engine.domain.receivePack(
+            { EngineDomain: env.EngineDomain },
+            call,
+            staged ? null : body,
+          ),
+        ENGINE_STALL_MS,
+      );
+      if (answer === STALLED && attempt < ENGINE_TRIES) continue;
+      return answer === STALLED ? STALLED : { ...answer, staged };
+    } catch (e) {
+      // A refusal is the engine's answer, not a cut: 4xx goes to git as it did.
+      if (attempt >= ENGINE_TRIES || (e instanceof HttpError && e.status < 500))
+        throw e;
+      console.warn(
+        `receive ${head.key}: engine call ${String(attempt)} cut (${e instanceof Error ? e.message : String(e)}); again`,
+      );
+    }
+  }
+}
+
+/**
+ * A pack this size or less goes to the engine as it is, held here for a retry. Held per push, not
+ * from push-parts' pool: kept small, so 40 pushes at once on one isolate hold 10 MiB at most. Most
+ * agents' pushes are a few KiB; one larger pays a put to R2 and the engine's read of it back.
+ */
+const MAX_DIRECT = 256 * 1024;
+/** The most a staged pack may be: above git's 100 MB body cap (serve.ts MAX_PUSH_BODY), never reached by one it let through. */
+const MAX_STAGED_BYTES = 128 * 1024 * 1024;
+/** Calls of the engine for one push's pack: the first, and two after a cut. */
+const ENGINE_TRIES = 3;
 
 /**
  * A push's `-o session=<url>` (provenance, docs/api/record.md): its normalized URL, null without
@@ -531,6 +881,7 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     commits: a.commits,
     carriedBy: a.carried_by ?? null,
     sessions: a.sessions ?? [],
+    sessionsTruncated: a.sessions_truncated ?? false,
     sessionsIgnored: a.sessions_ignored ?? 0,
     githost: a.hooks?.githost?.ref ?? null,
   };

@@ -122,9 +122,9 @@ async function postCharge(
   return AccountOps.json(state);
 }
 
-/** GET /rate: the caps and buckets, to a site administrator. */
+/** GET /rate: the caps and buckets, to a site administrator (or S(api, instance-export) for one: isSiteAdminReading). */
 async function getRate(access: Account.ContextAccess): Promise<Response> {
-  if (!(await AccountOps.isSiteAdmin(access)))
+  if (!(await AccountOps.isSiteAdminReading(access)))
     throw new HttpError({
       status: 403,
       type: "forbidden",

@@ -36,6 +36,7 @@ import type { Bindings } from "../cloudflare.ts";
 import {
   MAX_CREDENTIAL_LENGTH,
   ANON_PERIOD_S,
+  VERIFY_PERIOD_S,
   CREDENTIAL_PERIOD_S,
   chargeVerify,
   chargeCredential,
@@ -267,8 +268,8 @@ async function authenticate(
     // A cached seal that no longer opens (a key rotated away): verify afresh, as a miss.
     await forget(sealCache, credential);
   }
-  if (!(await chargeVerify(env.AnonLimiter, req.ip)))
-    return { kind: "limited", retryAfter: ANON_PERIOD_S };
+  if (!(await chargeVerify(env.VerifyLimiter, req.ip)))
+    return { kind: "limited", retryAfter: VERIFY_PERIOD_S, verify: true };
   return await verify(env, credential, sealKey, req);
 }
 

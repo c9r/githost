@@ -1,9 +1,11 @@
 ---
 // One session of an agent's: what it is (state, goal, runner, who started it, how it ended) and its
 // transcript, tailed live as a CI job's log is (islands/Transcript.tsx), with each act it made placed
-// after the line it followed. Like a job page, its facts sit over the log. Calls: the agent's
-// sessions, the transcript's first page, the agent's latest activity, and the owner's runners (for
-// the runner's name): four, plus the shell's two.
+// after the line it followed. Like a job page, its facts sit over the log. Under a live session's
+// log is the agent's note box (program#379): what's written there reaches this session, and shows in
+// the log as it hears it. Calls: the agent's sessions, the transcript's first page, the agent's
+// latest activity, and the owner's runners (for the runner's name): four, plus the shell's two; a
+// note sent is one call, then a redirect.
 import Blankslate from "../../../../components/Blankslate.astro";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
@@ -14,18 +16,37 @@ import Transcript from "../../../../islands/Transcript.tsx";
 import Layout from "../../../../layouts/Layout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { sessionPage, type SessionPage } from "../../../../lib/account/sessions";
-import { agentPath, agentsPath, blobPath, commitPath, loginParam, issuePath, repoPath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
+import { agentPath, agentsPath, blobPath, commitPath, loginParam, repoPath, treePath, runnersPath, sessionPath, sessionsPath, span } from "../../../../lib/format";
 import { flash } from "../../../../lib/page";
-import { issueFilePath } from "../../../../lib/record";
-import { endedWords, failedWhy, budgetWords, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
+import { endedWords, failedWhy, budgetWords, goalHref, goalWords, keptWords, usageWords, shownState } from "../../../../lib/sessions";
 import { anchor, parse } from "../../../../lib/transcript";
 import { sessionActs } from "../../../../lib/acts";
 import Icon from "../../../../components/Icon.astro";
+import NoteBox from "../../../../components/agents/NoteBox.astro";
+import * as Inbox from "../../../../lib/inbox/read";
 
 const name = loginParam(Astro.params.name);
 const id = Astro.params.id!;
 const { services, me } = Astro.locals;
 const offset = Math.max(0, Number(Astro.url.searchParams.get("offset") ?? 0) || 0);
+const short = name.slice(name.indexOf("/") + 1);
+// A note that wasn't sent: shown again with why. The Inbox decides who may write to the agent.
+let noteRefused: { readonly text: string; readonly why: string } | null = null;
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  if (String(form.get("action") ?? "") !== "message") return Astro.redirect(Astro.url.pathname, 303);
+  const text = String(form.get("text") ?? "");
+  if (text.trim() === "") noteRefused = { text, why: "Write a message first." };
+  else
+    try {
+      await Inbox.message(services, { login: name }, text);
+      return Astro.redirect(`${Astro.url.pathname}?sent=1#note-to-h`, 303);
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      noteRefused = { text, why: e.status === 404 ? `${short} can't be reached by you.` : e.message };
+    }
+  Astro.response.status = 422;
+}
 let read: SessionPage;
 try {
   read = await sessionPage(services, name, id, offset);
@@ -42,7 +63,12 @@ const isCurrent = isLive && read.renewedBy === null;
 // The agent's budget is the agent's: it shows on its live session only.
 const budget = read.budget;
 const state = shownState(s, budget);
-const canAct = me?.name !== name && isLive && isCurrent;
+// A retired agent's sessions are all over; nothing here acts on it.
+const canAct = me?.name !== name && isLive && isCurrent && read.agent.retiredAt === undefined;
+// The box shows to a signed-in person or agent other than this one, on the session that hears it.
+const canWrite = me !== null && canAct;
+// Just sent: said beside the box, where the redirect lands, not in the page's flash at the top.
+const sent = Astro.url.searchParams.get("sent") === "1";
 const limited = budget !== null && budget.budget !== null;
 const newer = read.renewedBy ?? undefined;
 const older = read.older;
@@ -53,8 +79,13 @@ const page = read.transcript;
 // The line each act follows, where the first page reaches it (the island places the rest).
 const lineOf = new Map<string, number>();
 if (offset === 0) for (const [n, as] of anchor(parse(page.text).rows, acts)) for (const a of as) lineOf.set(a.key, n);
+// The top says what it did last where people read, and, asleep, that it's done for now and what
+// wakes it: a person watching only this page read "Asleep" as stuck when the agent had answered
+// them on the issue (agent-programs' staffing trial; design-head).
+const latest = acts.at(-1);
+const asleep = state === "asleep";
 const title = s.goal !== null ? goalWords(s.goal) : (s.message?.split("\n")[0] ?? "Session");
-const goalHref = s.goal === null ? null : "number" in s.goal ? issuePath(s.goal.repo, s.goal.number) : issueFilePath(s.goal.repo, s.goal.path);
+const goalLink = s.goal === null ? null : goalHref(s.goal);
 const note = flash(Astro.url);
 const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
 ---
@@ -76,6 +107,12 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         )}
         <Fragment slot="description"><a href={agentPath(name)}>{name.slice(name.indexOf("/") + 1)}</a>'s session on {runner ?? <span class="mono">{s.runner.slice(0, 8)}</span>}</Fragment>
       </PageHeader>
+      {(asleep || latest !== undefined) && (
+        <p class="ss-latest ink-links">
+          {asleep && <span>Asleep: nothing for it to do now. A comment, a message or an assignment wakes it.</span>}
+          {latest !== undefined && <span>{asleep ? "Last" : "Latest"}, it {latest.verb} <a href={latest.href}>{latest.what}{latest.code !== undefined && <> <span class="mono">{latest.code}</span></>}</a> <Time at={latest.at} />{latest.said !== undefined && <>: <q>{latest.said}</q></>}</span>}
+        </p>
+      )}
       {state === "unheard" && (
         <Flash variant="danger" title="Unreachable.">
           It's running, but nothing has taken its messages{s.unheardSince !== null ? <> since <Time at={s.unheardSince} /></> : null}, so it doesn't hear its goal or anyone writing to it. Its githost plugin is usually missing or has stopped. Renewing starts a fresh session with it.
@@ -103,7 +140,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
           </ul></dd></div>
         )}
         <div><dt>Started</dt><dd><span><Time at={s.startedAt} /> by {s.startedBy}</span></dd></div>
-        <div><dt>Goal</dt><dd>{s.goal !== null && goalHref !== null ? <><a href={goalHref}>{goalWords(s.goal)}</a>{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
+        <div><dt>Goal</dt><dd>{s.goal !== null ? <>{goalLink !== null ? <a href={goalLink}>{goalWords(s.goal)}</a> : <q>{goalWords(s.goal)}</q>}{"repo" in s.goal && s.goal.text !== undefined && <span>: <q>{s.goal.text}</q></span>}{s.goalSetBy !== null && s.goalSetAt !== null && s.goalSetAt > s.startedAt + 1000 && <span class="muted"> · set by {s.goalSetBy} <Time at={s.goalSetAt} /></span>}</> : <span class="muted">none</span>}</dd></div>
         {s.role !== null && <div><dt>Role</dt><dd><span>{s.role.role} <span class="muted">from</span> <a href={s.role.files[0] !== undefined ? blobPath(s.role.program, s.role.commit, s.role.files[0]) : treePath(s.role.program, s.role.commit)} title={`The guide as read at ${s.role.commit}`}>{s.role.program}@<span class="mono">{s.role.commit.slice(0, 7)}</span></a></span></dd></div>}
         <div><dt>Runner</dt><dd>{runner !== null ? <a href={runnersPath(owner === me?.name ? null : owner, s.runner)}>{runner}</a> : <span class="mono">{s.runner.slice(0, 8)}</span>}</dd></div>
         {older && <div><dt>Renewed from</dt><dd><a href={sessionPath(name, older.id)}>the session of <Time at={older.startedAt} /></a></dd></div>}
@@ -123,7 +160,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
           {acts.map((a) => (
             <li class="ss-act">
               <span class="disc tone-done" aria-hidden="true"><Icon name={a.icon} size={14} /></span>
-              <span class="ss-act-what">{a.verb} <a href={a.href}>{a.what}{a.code !== undefined && <> <span class="mono">{a.code}</span></>}</a></span>
+              <span class="ss-act-what">{a.verb} <a href={a.href}>{a.what}{a.code !== undefined && <> <span class="mono">{a.code}</span></>}</a>{a.said !== undefined && <span class="ss-said">“{a.said}”</span>}</span>
               <span class="ss-act-meta"><a class="ss-act-line" href={`#${a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}`}>{lineOf.has(a.key) ? `after line ${lineOf.get(a.key)}` : "in the transcript"}</a> <span class="ss-act-when"><Time at={a.at} /></span></span>
             </li>
           ))}
@@ -139,6 +176,14 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
         <Transcript client:load agent={name} session={id} page={here} api={`/-/read/transcript?${new URLSearchParams({ agent: name, session: id })}`} start={s.startedAt} end={s.endedAt} state={state} text={page.text} next={page.next} bytes={page.end} complete={page.final} acts={acts} turns={s.usage?.turns ?? 0} />
       )}
     </section>
+
+    {canWrite && (
+      <div class="stack">
+        {noteRefused !== null && <Flash variant="danger" title="Not sent." focus>{noteRefused.why}</Flash>}
+        {sent && noteRefused === null && <Flash variant="success" title="Sent." focus>It shows in the transcript above when {short} hears it.</Flash>}
+        <NoteBox to={name} short={short} action={here} draft={noteRefused?.text ?? ""} />
+      </div>
+    )}
   </div>
 </Layout>
 <style>
@@ -206,7 +251,11 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
   .tx-thought .tx-text { margin-top: var(--space-1); font-size: var(--text-sm); color: var(--fg-muted); }
   .tx-note .tx-text { font-size: var(--text-meta); color: var(--fg-muted); font-style: italic; }
   /* An act: the record's event, where it happened in the conversation. */
-  .tx-act .tx-body { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+  .tx-act .tx-body { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--text-sm); }
+  .ss-latest { margin: 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-body); color: var(--fg-muted); }
+  .ss-latest q { color: var(--fg-default); }
+  /* What it said there, quoted under the act: an answer reads as one, not as a bare "commented". */
+  .tx-said, .ss-said { display: block; margin-top: 2px; color: var(--fg-muted); font-weight: var(--fw-normal); overflow-wrap: anywhere; }
   .tx-act .disc { flex: none; }
   .tx-act a { color: var(--fg-default); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: var(--border-default); }
   .tx-act a:hover { color: var(--fg-accent); text-decoration-color: currentColor; }

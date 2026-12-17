@@ -353,7 +353,20 @@ function verdictOf(v: unknown): KeyEgress.Answer {
   }
   if (!isStrings(hosts))
     throw new Error("/api/runner/keys/use: a verdict of no known form");
-  return { may: true, box: v.box, where: { hosts, headers: read } };
+  // A restored key's: the id its box was sealed under, which must read as a key's id.
+  const sealedAs = v.sealedAs;
+  if (
+    sealedAs !== undefined &&
+    (typeof sealedAs !== "string" ||
+      KeyPlace.parseKeyId(sealedAs) === undefined)
+  )
+    throw new Error("/api/runner/keys/use: a verdict of no known form");
+  return {
+    may: true,
+    box: v.box,
+    where: { hosts, headers: read },
+    ...(sealedAs === undefined ? {} : { sealedAs }),
+  };
 }
 
 /** May the caller use this key for this call now: one use, asked by itself. A job is named in the body. */
@@ -369,8 +382,9 @@ async function askUse(
     caller.kind === "agent"
       ? { uses: [question] }
       : caller.kind === "mirror"
-        ? // The keys object answers only for a key of its own repository given to the mirror.
-          { mirror: true, uses: [question] }
+        ? // The mirror's repository: its keys object answers only for that repository's own key given to the
+          // mirror, and refuses a use that names another.
+          { mirror: caller.repoId, uses: [question] }
         : {
             // Its id in its repository: the keys object asked is that repository's alone (the key's id says).
             job: caller.jobId,

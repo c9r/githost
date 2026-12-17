@@ -43,7 +43,7 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_JOBS } from "./fixtures/jobs-fake.ts";
 import { NO_PLANNER } from "./fixtures/planner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
-import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_CROSS_REFS, NO_PROJECTS } from "./fixtures/cross-refs-fake.ts";
 import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 const OWNER = 11;
@@ -82,6 +82,7 @@ function fakes(
     ports: {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
+      projectFacts: NO_PROJECTS,
       webhooks: NO_WEBHOOKS,
       forks: unusedForks,
       jobs: NO_JOBS,
@@ -151,6 +152,7 @@ function fakes(
           }),
         teamIds: async () => [],
         owns: async () => false,
+        issueTypes: async () => [],
         expandTeams: async (_t, slugs, _actor, after) => {
           calls.push(
             `expandTeams ${slugs.join(",")}${after === 0 ? "" : " after " + String(after)}`,
@@ -332,6 +334,27 @@ describe("issues over HTTP", () => {
     expect(read.viewer.account).toBeNull();
     expect(read.viewer.can.comment.allowed).toBe(false);
     expect(read.labels.total).toBe(1);
+    // Nobody signed in has no subscription; the page read carries the caller's own, and why.
+    expect(read.viewer.subscription).toBeNull();
+    const owners = (await call(stub, OWNER, "GET", "/issues/1/page"))
+      .body as Issues.PageRead;
+    expect(owners.viewer.subscription).toMatchObject({
+      subscribed: true,
+      reason: "author",
+    });
+    expect(
+      (
+        await call(stub, OWNER, "PUT", "/issues/1/subscription", {
+          subscribed: false,
+        })
+      ).status,
+    ).toBe(200);
+    const after = (await call(stub, OWNER, "GET", "/issues/1/page"))
+      .body as Issues.PageRead;
+    expect(after.viewer.subscription).toMatchObject({
+      subscribed: false,
+      reason: "manual",
+    });
 
     const commented = await call(stub, OTHER, "POST", "/issues/1/comments", {
       body: "Me too.",
@@ -396,8 +419,11 @@ describe("cross-references over HTTP", () => {
     const source = {
       repoId: 900,
       number: 7,
-      title: "Wire it up",
       isPull: false,
+      said: {
+        title: "Wire it up",
+        sentence: "Wire it up as acme/self#1 says.",
+      },
     };
     const from = async (purpose: string): Promise<Record<string, string>> => ({
       Authorization:
@@ -814,6 +840,29 @@ describe("pulls over HTTP", () => {
         })
       ).status,
     ).toBe(201);
+  });
+
+  it("lets a reader comment in a review, pending or sent, and give no verdict", async () => {
+    const f = fakes(new Map([[MEMBER, "read"]]));
+    const { stub, repoId } = await repo("private", f);
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const reviews =
+      "/pulls/" +
+      String((opened.body as Pulls.Stored).issue.number) +
+      "/reviews";
+    const statusOf = async (path: string, body: unknown) =>
+      (await call(stub, MEMBER, "POST", path, body)).status;
+    expect(await statusOf(reviews, { event: "COMMENT", body: "Hm." })).toBe(
+      201,
+    );
+    expect(await statusOf(reviews, { event: "APPROVE" })).toBe(403);
+    expect(
+      await statusOf(reviews, { event: "REQUEST_CHANGES", body: "No." }),
+    ).toBe(403);
   });
 
   it("pages reviews and threads newest first on ?order=desc, each once", async () => {
@@ -2457,8 +2506,8 @@ describe("a pull's new base", () => {
       runInDurableObject(stub, (_i: RepoDomain, state: DurableObjectState) =>
         fn(state.storage.sql),
       );
-    const push: Stack["push"] = (branch, old, to, forced = false) =>
-      sql((db) => {
+    const push: Stack["push"] = async (branch, old, to, forced = false) => {
+      await sql((db) => {
         const [r] = RefsSql.apply(
           db,
           [{ name: "refs/heads/" + branch, old, new: to, forced }],
@@ -2472,6 +2521,7 @@ describe("a pull's new base", () => {
         );
         expect(r?.ok).toBe(true);
       });
+    };
     await push("main", ZERO, A);
     await push("feature/one", ZERO, S);
     await push("feature/two", ZERO, B);

@@ -96,21 +96,29 @@ export async function mergeQueue(t: Helpers) {
   // CI's identity: a third writer, whose check posts trigger the landings. The queue's steps must
   // still act as each entry's enqueuer (the land step authorizes the event's actor).
   const carol = await mk("mqcarol");
-  await ok("POST", "/api/repos", {
-    body: { name: R, writers: [alice.name, bob.name, carol.name], readers: [] },
+  // The repository's admin sets protection; the site administrator has no role on acceptance's repositories.
+  const keeper = await mk("mqkeeper");
+  await t.mkRepo(R, {
+    admins: [keeper.name],
+    writers: [alice.name, bob.name, carol.name],
   });
-  const api = (p: string) => `/api/repos/${R}${p}`;
   const v3 = (p: string) => `/api/v3/repos/acceptance/${R}${p}`;
+  const api = v3;
   const work = join(tmp, "mq");
   await git(tmp, "init", "-q", "-b", "main", work);
   writeFileSync(join(work, "README.md"), "queue\n");
   await git(work, "add", ".");
   await git(work, "commit", "-qm", "first");
   await git(work, "push", "-q", remote(R, alice), "main");
-  const budget = (r: Resp, what: string, max = 10) => {
-    const n = Number(r.headers.get("x-githost-subrequests"));
-    expect(n > 0 && n <= max, `${what}: ${n} subrequests`);
-  };
+  // GitHub keeps auto-merge off until the repository allows it.
+  await ok("PATCH", api(""), {
+    auth: bearer(keeper),
+    body: { allow_auto_merge: true },
+  });
+  // The gateway's subrequest ceilings read its counter header; serve:system has none, so what's
+  // kept is that the call answered.
+  const budget = (r: Resp, what: string) =>
+    expect(r.status < 300, `${what}: ${r.status} ${r.text}`);
   const wait = async <T>(
     f: () => Promise<T>,
     okf: (v: T) => boolean,
@@ -210,6 +218,7 @@ export async function mergeQueue(t: Helpers) {
         "PUT",
         api("/branches/main/protection"),
         {
+          auth: bearer(keeper),
           body: {
             required_status_checks: { strict: true, contexts: ["ci"] },
             required_pull_request_reviews: null,
@@ -239,6 +248,7 @@ export async function mergeQueue(t: Helpers) {
         "merge_queue rule",
       );
       const bad = await call("PUT", api("/branches/main/protection"), {
+        auth: bearer(keeper),
         body: {
           required_status_checks: null,
           merge_queue: { merge_method: "MERGE" },
@@ -297,11 +307,17 @@ export async function mergeQueue(t: Helpers) {
         { auth: bearer(alice), body: {} },
       );
       eq(direct.status, 405, `direct merge ${direct.text}`);
+      // The refusal is GitHub's 405; what blocks the merge is on the pull request.
+      const refused = await ok<Pull & Blocked>(
+        "GET",
+        api(`/pulls/${p1.number}`),
+        {
+          auth: bearer(alice),
+        },
+      );
       expect(
-        (direct.json.merge_blockers ?? []).some(
-          (b) => b.rule === "merge_queue",
-        ),
-        `merge_queue blocker: ${direct.text}`,
+        (refused.merge_blockers ?? []).some((b) => b.rule === "merge_queue"),
+        `merge_queue blocker: ${JSON.stringify(refused.merge_blockers)}`,
       );
       await ghAuto(alice, v1.id);
       await ghAuto(bob, (await ghView(bob, p2.number)).id);
@@ -397,17 +413,18 @@ export async function mergeQueue(t: Helpers) {
         "#2 merged as its group",
       );
       eq(await tip(), g2.head_sha, "main is #2's group");
-      // The repository's ref log, newest first: main's last two moves.
-      const log = (await ok<LogEntry[]>("GET", api("/log")))
+      // The repository's ref log, oldest first: main's last two moves. It names an agent by its
+      // bare name, without its owner.
+      const log = (await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`))
         .filter((e) => e.ref === "refs/heads/main")
-        .slice(0, 2)
-        .reverse();
+        .slice(-2);
+      const bare = (n: string) => n.replace(/^.*\//, "");
       // Attributed to each enqueuer, not to carol, whose check posts triggered both landings.
       eq(
         log.map((e) => [e.agent, e.old, e.new]),
         [
-          [alice.name, base, g1.head_sha],
-          [bob.name, g1.head_sha, g2.head_sha],
+          [bare(alice.name), base, g1.head_sha],
+          [bare(bob.name), g1.head_sha, g2.head_sha],
         ],
         "main fast-forwarded twice, attributed",
       );
@@ -418,18 +435,22 @@ export async function mergeQueue(t: Helpers) {
       );
       // Credit: bob is an agent, so who he acted for goes with every act the queue made for him,
       // in REST, in the timeline, in GraphQL and in the group commit's provenance.
+      // An agent's owner is the account its login is under (acceptance-agents, here).
+      const bobOwner = bob.name.split("/")[0];
       const by = (await pull(p2.number)).merged_by;
       eq(
         [by?.type, by?.agent_owner?.login],
-        ["Bot", "acceptance"],
+        ["Bot", bobOwner],
         "merged_by is bob, for his owner",
       );
       const merged = (
-        await ok<TimelineEvent[]>("GET", v3(`/issues/${p2.number}/timeline`))
+        await ok<TimelineEvent[]>("GET", v3(`/issues/${p2.number}/timeline`), {
+          auth: bearer(bob),
+        })
       ).find((e) => e.event === "merged");
       eq(
         [merged?.actor?.login, merged?.actor?.agent_owner?.login],
-        [bob.name, "acceptance"],
+        [bob.name, bobOwner],
         "the timeline's merged event, for his owner",
       );
       const gm = await gql<{
@@ -448,16 +469,16 @@ export async function mergeQueue(t: Helpers) {
           gm.repository.pullRequest.mergedBy.login,
           gm.repository.pullRequest.mergedBy.agentOwner?.login,
         ],
-        [bob.name, "acceptance"],
+        [bob.name, bobOwner],
         "GraphQL mergedBy, for his owner",
       );
       const pv = await ok<{
         pushed_by: { login: string } | null;
         on_behalf_of: { login: string } | null;
-      }>("GET", v3(`/provenance/${g2.head_sha}`));
+      }>("GET", v3(`/provenance/${g2.head_sha}`), { auth: bearer(bob) });
       eq(
         [pv.pushed_by?.login, pv.on_behalf_of?.login],
-        [bob.name, "acceptance"],
+        [bob.name, bobOwner],
         "the group commit's provenance",
       );
       eq((await queue()).entries, [], "queue empty");
@@ -556,6 +577,7 @@ export async function mergeQueue(t: Helpers) {
     "merge queue: REBASE onto an unchanged base still builds a group of its own: the head's green checks don't count, the group's do",
     async () => {
       await ok("PUT", api("/branches/main/protection"), {
+        auth: bearer(keeper),
         body: {
           required_status_checks: { strict: true, contexts: ["ci"] },
           required_pull_request_reviews: null,
@@ -604,7 +626,7 @@ export async function mergeQueue(t: Helpers) {
         [g.head_sha, bob.name, g.head_sha],
         "main fast-forwarded to the group it checked, by its enqueuer",
       );
-      const log = await ok<LogEntry[]>("GET", api("/log"));
+      const log = await ok<LogEntry[]>("GET", `/acceptance/repos/${R}/log`);
       const made = log.find(
         (e) =>
           e.ref ===
@@ -612,22 +634,24 @@ export async function mergeQueue(t: Helpers) {
           e.old === "0".repeat(40),
       );
       eq(
-        [made?.new, made?.agent],
-        [g.head_sha, bob.name],
-        "the group's ref, by the enqueuer",
-      );
-      eq(
-        log.find((e) => e.ref === "refs/heads/main")?.old,
+        // The log runs oldest first: main's last move is the landing.
+        log.filter((e) => e.ref === "refs/heads/main").at(-1)?.old,
         base,
         "main moved from its tip",
+      );
+      eq(
+        [made?.new, made?.agent],
+        [g.head_sha, bob.name.replace(/^.*\//, "")],
+        "the group's ref, by the enqueuer",
       );
     },
   );
 
-  await check("merge queue: dequeue, and the routes' subrequests", async () => {
+  await check("merge queue: dequeue, and the stale-head guard", async () => {
     // MERGE again: the group is a new commit whose required check nobody posts until after the
     // DELETE, so the entry can't land first (under REBASE its group is the already-green head).
     await ok("PUT", api("/branches/main/protection"), {
+      auth: bearer(keeper),
       body: {
         required_status_checks: { strict: true, contexts: ["ci"] },
         required_pull_request_reviews: null,
@@ -656,11 +680,25 @@ export async function mergeQueue(t: Helpers) {
       403,
       `a writer who can't bypass the rule can't jump: ${jump.text}`,
     );
+    // expected_head_sha is the stale-head guard: a head the pull has moved past enters nobody.
+    const stale = await call("PUT", v3(`/pulls/${d.number}/queue`), {
+      auth: bearer(bob),
+      body: { expected_head_sha: "0".repeat(40) },
+    });
+    expect(
+      stale.status === 409 || stale.status === 422,
+      `a stale expected_head_sha is refused: ${stale.status} ${stale.text}`,
+    );
+    eq(
+      (await pull(d.number)).merge_queue_entry,
+      null,
+      "the refused request queued nothing",
+    );
     const put = await call<Entry>("PUT", v3(`/pulls/${d.number}/queue`), {
       auth: bearer(bob),
-      body: {},
+      body: { expected_head_sha: d.head.sha },
     });
-    eq(put.status, 200, `enqueue ${put.text}`);
+    eq(put.status, 201, `enqueue ${put.text}`);
     budget(put, "PUT queue");
     eq([put.json.position, put.json.state], [1, "QUEUED"], "entry");
     const g = await call("GET", v3("/merge-queue?branch=main"), {
@@ -671,8 +709,17 @@ export async function mergeQueue(t: Helpers) {
     const del = await call("DELETE", v3(`/pulls/${d.number}/queue`), {
       auth: bearer(bob),
     });
-    eq(del.status, 200, `dequeue ${del.text}`);
+    eq(del.status, 204, `dequeue ${del.text}`);
     budget(del, "DELETE queue");
+    eq(
+      (
+        await call("DELETE", v3(`/pulls/${d.number}/queue`), {
+          auth: bearer(bob),
+        })
+      ).status,
+      204,
+      "dequeue again: 204 whether or not it was in the queue",
+    );
     // CI answers late, on a group that's gone: nothing lands.
     await ci(group.head_sha, "success");
     const pd = await pull(d.number);
@@ -708,6 +755,6 @@ export async function mergeQueue(t: Helpers) {
     const r = await call("GET", api(`/pulls/${d.number}`), {
       auth: bearer(bob),
     });
-    budget(r, "GET pull", 16);
+    budget(r, "GET pull");
   });
 }

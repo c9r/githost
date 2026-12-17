@@ -163,10 +163,29 @@ interface KeyQuery {
 /** Cut off, itself or an agent above it; stopped for now; or without access to the repository. */
 type KeyRefusal = "agent" | "stopped" | "repository";
 
-/** `endedAt`: when the agent last had no grant at all. What it was given before then isn't its any more. */
+/**
+ * `endedAt`: when the agent last had no grant at all. What it was given before then isn't its any more.
+ * `chain`: who is above it now, as its home keeps it (creator first): an agent gives a key only to those below it.
+ */
 type KeyStanding =
-  | { readonly may: true; readonly endedAt: number | null }
+  | {
+      readonly may: true;
+      readonly endedAt: number | null;
+      readonly chain: readonly number[];
+    }
   | { readonly may: false; readonly why: KeyRefusal };
+
+/** `GET /reach/key-saver`, at an agent's home: whether `above` is above it now (reach-keys-ops.ts keySaver). */
+interface KeySaverQuery {
+  readonly accountId: number;
+  readonly above: number;
+}
+
+interface KeySaverAnswer {
+  readonly above: boolean;
+  /** The agent has retired: its key is given by whoever may change it (keys-ops.ts requireGiver). */
+  readonly retired: boolean;
+}
 
 /** `GET /reach/key-grant`, at the agent's home: its half of that, with who is above it. */
 type KeyGrant =
@@ -728,6 +747,8 @@ export type {
   AgentKeys,
   KeyRefusal,
   KeyStanding,
+  KeySaverQuery,
+  KeySaverAnswer,
   TeamRepo,
   TeamReposAnswer,
   MembersQuery,

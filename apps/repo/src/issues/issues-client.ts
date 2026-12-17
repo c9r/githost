@@ -76,6 +76,7 @@ async function listIssues(
       author: q.author ?? null,
       mentioned: q.mentioned ?? null,
       milestone: q.milestone ?? null,
+      type: q.type ?? null,
       since: q.since ?? null,
       sort: q.sort ?? null,
       direction: q.direction ?? null,
@@ -164,6 +165,20 @@ async function promoteItem(
   ).json<Issues.Promoted>();
 }
 
+/** `POST /issues/import {path}`: the issue file made an issue (a repository admin); whether it was new. */
+async function importIssue(
+  access: CollabAccess,
+  repoId: number,
+  path: string,
+  partial: boolean,
+): Promise<{ readonly issue: Issues.Val; readonly made: boolean }> {
+  const r = await callRepo(access, repoId, "POST", "/issues/import", {
+    path,
+    partial,
+  });
+  return { issue: await r.json<Issues.Val>(), made: r.status === 201 };
+}
+
 /** `PUT /issues/:n/lock`, or `DELETE` to unlock. */
 async function lockIssue(
   access: CollabAccess,
@@ -176,6 +191,40 @@ async function lockIssue(
       reason: lock.reason,
     });
   else await callRepo(access, repoId, "DELETE", issuePath(number) + "/lock");
+}
+
+/** `PUT /issues/:n/subscription`: the caller subscribes (`manual`) or unsubscribes itself. */
+async function subscribeIssue(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  subscribed: boolean,
+): Promise<Issues.Subscription> {
+  return (
+    await callRepo(access, repoId, "PUT", issuePath(number) + "/subscription", {
+      subscribed,
+    })
+  ).json<Issues.Subscription>();
+}
+
+/** `GET /subscriptions`: a page of the caller's subscriptions here, by number after `after`. */
+async function listSubscriptions(
+  access: CollabAccess,
+  repoId: number,
+  after: number,
+  limit: number,
+): Promise<{
+  readonly subscriptions: readonly Issues.Subscription[];
+  readonly next: number | null;
+}> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/subscriptions?after=" + String(after) + "&limit=" + String(limit),
+    )
+  ).json();
 }
 
 /** `POST /issues/:n/labels` (add) or `PUT` (replace). */
@@ -229,6 +278,101 @@ async function assignIssue(
       mode === "add" ? "POST" : "DELETE",
       issuePath(number) + "/assignees",
       { assignees },
+    )
+  ).json<Issues.Val>();
+}
+
+// sub-issues
+
+/** `GET /issues/:n/sub_issues`: its sub-issues in their order, `limit` of them past `skip`. */
+async function listSubIssues(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  page: {
+    readonly limit?: number | undefined;
+    readonly skip?: number | undefined;
+  } = {},
+): Promise<Repo.Page<Issues.Val>> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      issuePath(number) + "/sub_issues" + pageQuery(page),
+    )
+  ).json<Repo.Page<Issues.Val>>();
+}
+
+/** `GET /issues/:n/parent`: its parent (404 when it has none). */
+async function getParent(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(access, repoId, "GET", issuePath(number) + "/parent")
+  ).json<Issues.Val>();
+}
+
+/** `GET /issues/:n/family`: its parent and sub-issues, as links show them. */
+async function getFamily(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+): Promise<Issues.Family> {
+  return (
+    await callRepo(access, repoId, "GET", issuePath(number) + "/family")
+  ).json<Issues.Family>();
+}
+
+/** `POST /issues/:n/sub_issues`: the parent after. */
+async function addSubIssue(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  add: Issues.SubIssueAdd,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(access, repoId, "POST", issuePath(number) + "/sub_issues", {
+      sub_issue_id: add.subIssue,
+      replace_parent: add.replaceParent,
+    })
+  ).json<Issues.Val>();
+}
+
+/** `DELETE /issues/:n/sub_issue`: the parent after. */
+async function removeSubIssue(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  subIssue: number,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(access, repoId, "DELETE", issuePath(number) + "/sub_issue", {
+      sub_issue_id: subIssue,
+    })
+  ).json<Issues.Val>();
+}
+
+/** `PATCH /issues/:n/sub_issues/priority`: the parent after. */
+async function moveSubIssue(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  move: Issues.SubIssueMove,
+): Promise<Issues.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PATCH",
+      issuePath(number) + "/sub_issues/priority",
+      {
+        sub_issue_id: move.subIssue,
+        ...(move.after === undefined ? {} : { after_id: move.after }),
+        ...(move.before === undefined ? {} : { before_id: move.before }),
+      },
     )
   ).json<Issues.Val>();
 }
@@ -307,14 +451,23 @@ async function listTimeline(
   ).json<Repo.Page<Issues.TimelineItem>>();
 }
 
-/** `GET /issues/comments`: a page of the repository's comments, oldest first. */
+/**
+ * `GET /issues/comments`: a page of the repository's comments, numbered issues' then issue files',
+ * each oldest first; with `since` (epoch ms), only those changed at or after it.
+ */
 async function listRepoComments(
   access: CollabAccess,
   repoId: number,
-  page: Repo.PageParams = {},
+  page: Repo.PageParams & { readonly since?: number | undefined } = {},
 ): Promise<Repo.Page<Issues.CommentVal>> {
+  const asked = query({
+    cursor: page.cursor ?? null,
+    limit: page.limit ?? null,
+    skip: skipOf(page),
+    since: page.since ?? null,
+  });
   return (
-    await callRepo(access, repoId, "GET", "/issues/comments" + pageQuery(page))
+    await callRepo(access, repoId, "GET", "/issues/comments" + asked)
   ).json<Repo.Page<Issues.CommentVal>>();
 }
 
@@ -644,6 +797,8 @@ async function restoreVersion(
 
 export type { CollabAccess, Mentions, Method };
 export {
+  subscribeIssue,
+  listSubscriptions,
   callRepo,
   listIssues as list,
   openIssue as open,
@@ -651,10 +806,17 @@ export {
   readIssuePage as page,
   editIssue as edit,
   promoteItem as promote,
+  importIssue,
   lockIssue as lock,
   labelIssue as label,
   unlabelIssue as unlabel,
   assignIssue as assign,
+  listSubIssues,
+  getParent,
+  getFamily,
+  addSubIssue,
+  removeSubIssue,
+  moveSubIssue,
   listComments,
   listLastComments,
   commentOn,

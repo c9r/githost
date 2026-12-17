@@ -4,6 +4,7 @@
 // repository: a session's goal, a message) goes into its subject's slot, and nothing reaches the
 // threads until slots/settle fires it; an account notice is its own thread at once. Every write is
 // one transaction; nothing here awaits.
+import * as MentionsOps from "../mentions/mentions-ops.ts";
 import { reads } from "@githost/directory/d1";
 import { type MessageEnds, messageEnds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -84,6 +85,8 @@ function deliverIn(
     )
       return;
     SlotsOps.deliver(context, d, d.reason, t);
+    // A mention of an agent waits for its session to take it in, then its comment hears it was heard.
+    MentionsOps.pend(context, key, d);
     return;
   }
   // An account notice is its own thread, keyed by its event.
@@ -191,9 +194,10 @@ async function isNear(
   const top = ends.rootIsOrg
     ? topOf(ChainSql.select(context.sql)?.chain)
     : senderTop;
-  // The person themself at one end, rather than another agent of theirs.
+  // The person themself at one end (by hand or through their connector), rather than another
+  // agent of theirs.
   const inPerson = ends.rootIsOrg
-    ? sender.kind === "user"
+    ? sender.kind !== "agent"
     : root === context.entity.accountId;
   if (person === undefined || (!inPerson && person !== top)) return false;
   const standing = await context.ports.tenant.standing(org, person);
@@ -315,9 +319,20 @@ function message(
       to: { id: context.entity.accountId, home: how.home },
       text: m.text,
       session: sender.session,
+      steering: steers(context, sender),
     });
   });
   return { messageId: id };
+}
+
+/**
+ * Whether a message steers this Inbox's agent (its stream's notes): from a person, or from an agent
+ * above it in its chain as its credential last said it. A teammate's or a reader's doesn't.
+ */
+function steers(context: Ctx.Context, sender: Inbox.Sender): boolean {
+  if (sender.kind !== "agent") return true;
+  const chain = ChainSql.select(context.sql);
+  return chain !== undefined && chain.chain.includes(sender.id);
 }
 
 /** `POST /threads/read`'s body. */

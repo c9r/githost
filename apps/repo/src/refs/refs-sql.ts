@@ -772,21 +772,40 @@ function selectLogSeq(sql: SqlStorage): number {
 }
 
 /**
- * Whether a ref has moved away from a commit since ref_log's `seq`: a deletion or a forced update
- * (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
+ * The first ref to move away from a commit since ref_log's `seq`, and how: a deletion or a forced
+ * update (`replaced`), or a merge queue ref moved or deleted, which never keeps its tip. What a clone's
  * cover holds (packs/cover-ops.ts) may be unreachable then. A range of the primary key.
  */
-function movedAwaySince(sql: SqlStorage, seq: number): boolean {
-  return (
-    sql
-      .exec(
-        "SELECT 1 FROM ref_log WHERE seq > ? AND (replaced = 1 OR (ref LIKE ? AND old != ?)) LIMIT 1",
-        seq,
-        QUEUE_REFS + "%",
-        ZERO_OID,
-      )
-      .toArray().length > 0
-  );
+function movedAwaySince(
+  sql: SqlStorage,
+  seq: number,
+  prefixes: readonly string[] = [""],
+): { readonly ref: string; readonly how: string } | undefined {
+  // Only refs under `prefixes` (a clone's cover: the branches and tags a clone is given), each a
+  // range of names, so the ref_log rows of other refs (land.ts's queue refs, review refs) don't count.
+  const within = prefixes
+    .map(
+      (_, i) =>
+        `(ref >= ?${String(4 + 2 * i)} AND ref < ?${String(5 + 2 * i)})`,
+    )
+    .join(" OR ");
+  const row = sql
+    .exec<{ ref: string; new: string; replaced: number }>(
+      `SELECT ref, new, replaced FROM ref_log WHERE seq > ?1 AND (replaced = 1 OR (ref LIKE ?2 AND old != ?3)) AND (${within}) ORDER BY seq LIMIT 1`,
+      seq,
+      QUEUE_REFS + "%",
+      ZERO_OID,
+      ...prefixes.flatMap((p) => [p, p + TOP]),
+    )
+    .toArray()[0];
+  if (row === undefined) return undefined;
+  const how =
+    row.new === ZERO_OID
+      ? "deleted"
+      : row.replaced === 1
+        ? "forced"
+        : "moved (a queue ref)";
+  return { ref: row.ref, how };
 }
 
 /** The branches and tags at any of `oids` (a JSON array, at most a few hundred), or peeled to one: one scan. */
@@ -923,6 +942,7 @@ export type {
   RefLogRow as LogRow,
   KeptRow,
   AcceptanceLogRow,
+  LastMove,
 };
 /**
  * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
@@ -941,7 +961,69 @@ const KEPT_ROOTS: readonly string[] = [
 ];
 const ROOTS: readonly string[] = [...REF_ROOTS, ...KEPT_ROOTS];
 
+/**
+ * The login `agentId` last pushed `ref` as, or null when no push of theirs kept one: who to name
+ * beside a ref's work (overlap-ops.ts pushLines). One indexed read (ref_log_ref).
+ */
+function selectPusherLogin(
+  sql: SqlStorage,
+  ref: string,
+  agentId: number,
+): string | null {
+  return (
+    sql
+      .exec<{ login: string }>(
+        "SELECT a.login FROM ref_log l JOIN acts a ON a.id = l.act WHERE l.ref = ? AND l.agent_id = ? AND a.login IS NOT NULL ORDER BY l.seq DESC LIMIT 1",
+        ref,
+        agentId,
+      )
+      .toArray()[0]?.login ?? null
+  );
+}
+
+/** A ref's last move, when it moved to `oid`: when, its place in the log, and who (undefined for githost). */
+interface LastMove {
+  readonly at: number;
+  readonly seq: number;
+  readonly by: Repo.Actor | undefined;
+  readonly act: Acts.Id;
+}
+
+/** `ref`'s last logged move, if it moved to `oid`; undefined when the log ends elsewhere or is empty. */
+function selectLastMove(
+  sql: SqlStorage,
+  ref: string,
+  oid: string,
+): LastMove | undefined {
+  const row = sql
+    .exec<{
+      seq: number;
+      new: string;
+      at: number;
+      agentId: number | null;
+      agentOwnerId: number | null;
+      act: number;
+    }>(
+      "SELECT seq, new, at, agent_id AS agentId, agent_owner_id AS agentOwnerId, act FROM ref_log " +
+        "WHERE ref = ? ORDER BY seq DESC LIMIT 1",
+      ref,
+    )
+    .toArray()[0];
+  if (row === undefined || row.new !== oid) return undefined;
+  return {
+    at: row.at,
+    seq: row.seq,
+    act: row.act,
+    by:
+      row.agentId === null
+        ? undefined
+        : { accountId: row.agentId, ownerId: row.agentOwnerId },
+  };
+}
+
 export {
+  selectLastMove,
+  selectPusherLogin,
   iterateBranches,
   selectLogSeq,
   movedAwaySince,

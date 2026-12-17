@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { receiver } from "./hookserver.ts";
 import type { Delivery } from "./hookserver.ts";
-import { must, type Helpers, type Resp } from "./types.ts";
+import { must, type Helpers } from "./types.ts";
 
 interface Session {
   url: string;
@@ -21,9 +21,9 @@ interface Provenance {
 }
 /** A pull request read on its own carries a summary of its commits' provenance. */
 interface PullProvenance {
-  sessions: Session[];
+  sessions: { id: string; pushed_by: { login: string; id: number } }[];
+  total: number;
   truncated: boolean;
-  agents: unknown;
 }
 interface Pull {
   number: number;
@@ -38,28 +38,14 @@ interface V3Commit {
   commit: { author: { name: string } };
   provenance: Provenance;
 }
-interface ApiCommit {
-  oid: string;
-  provenance: Provenance;
-}
 interface Blame {
   ranges: { commit: string }[];
   commits: Record<string, { provenance: Provenance }>;
 }
-interface LogRow {
-  new: string;
-  agent_id: number;
-  on_behalf_of: unknown;
-  session: string;
-  chain: unknown;
-}
 interface FeedEvent {
   type: string;
-  new?: string;
-  agent_id: number;
-  on_behalf_of: unknown;
-  session?: string;
-  sessions: unknown;
+  actor?: { login: string } | null;
+  payload?: { head?: string; session?: string };
 }
 /** The body of a "push" or "provenance" webhook. */
 interface ProvenanceHook {
@@ -77,69 +63,44 @@ const hook = (d: Delivery) => d.payload as ProvenanceHook | null;
 
 export async function run(t: Helpers) {
   const expect: Helpers["expect"] = t.expect;
-  const { check, eq, ok, call, git, sh, tmp, mk, bearer, remote, R } = t;
-  const poll = async <T>(
-    f: () => Promise<T>,
-    okf: (v: T) => boolean,
-    what: string,
-  ) => {
-    const t0 = Date.now();
-    for (;;) {
-      const v = await f();
-      if (okf(v)) return v;
-      if (Date.now() - t0 > 15_000)
-        throw new Error(
-          `${what}: not after 15 s: ${JSON.stringify(v).slice(0, 300)}`,
-        );
-      await new Promise((r) => setTimeout(r, 50));
-    }
-  };
+  const {
+    check,
+    eq,
+    ok,
+    call,
+    git,
+    sh,
+    tmp,
+    mk,
+    mkRepo,
+    bearer,
+    remote,
+    R,
+    until,
+  } = t;
   // A person and the agent it owns (on_behalf_of), a second writer, a reader and an outsider.
-  const ana = await ok<{ name: string; token: string; id: number }>(
-    "POST",
-    "/api/users",
-    { body: { login: `pv-ana-${R}` } },
-  );
+  const ana = await mk("pv-ana", "user");
   const botName = `pv-bot-${R}`;
-  const made = await ok<{ id: number; login: string }>(
+  const made = await ok<{ id: number; login: string; token: string }>(
     "POST",
     "/api/v3/user/agents",
-    { auth: bearer(ana), body: { login: botName } },
+    { auth: bearer(ana), body: { name: botName } },
   );
   const botLogin = made.login;
-  const minted = await ok<{ token: string }>(
-    "POST",
-    `/api/v3/users/${encodeURIComponent(botLogin)}/tokens`,
-    {
-      auth: bearer(ana),
-      body: {
-        name: "pv",
-        permissions: {
-          contents: "write",
-          pull_requests: "write",
-          metadata: "read",
-        },
-        repositories: [`acceptance/pv-${R}`],
-        expires_at: null,
-      },
-    },
-  );
   // Basic for an owned agent ignores the username (the token alone identifies it): the bare name serves the git URL.
-  const bot = { name: botName, token: minted.token };
+  const bot = { name: botName, token: made.token };
   const kai = await mk("pv-kai"); // writer, not the pusher
   const rdr = await mk("pv-rdr"); // reader
   const out = await mk("pv-out"); // outsider
-  const adm = await mk("pv-adm", "user", true); // site admin
-  const repo = `pv-${R}`;
-  await ok("POST", "/api/repos", {
-    body: {
-      name: repo,
-      writers: [botLogin, kai.name, ana.name],
-      readers: [rdr.name],
-    },
+  const adm = await mk("pv-adm"); // the repository's admin
+  const repo = await mkRepo(`pv-${R}`, {
+    admins: [adm.name],
+    writers: [botLogin, kai.name, ana.name],
+    readers: [rdr.name],
   });
-  const V = `/api/v3/repos/acceptance/${repo}`;
-  const A = `/api/repos/${repo}`;
+  const bare = repo.slice("acceptance/".length);
+  const V = `/api/v3/repos/${repo}`;
+  const feedPath = `/api/events?repo=${encodeURIComponent(repo)}&limit=100`;
   const as = (a: { token: string }) => ({ auth: bearer(a) });
   const S = (n: string) => `https://agents.example/session/${n}`;
   const work = join(tmp, "pv");
@@ -228,7 +189,6 @@ export async function run(t: Helpers) {
         ["GET", `${V}/commits/${cPush}`],
         ["GET", `${V}/commits`],
         ["GET", `${V}/blame/a.txt`],
-        ["GET", `${A}/blame?path=a.txt`],
         ["GET", `${V}/pulls`],
         [
           "POST",
@@ -422,7 +382,10 @@ export async function run(t: Helpers) {
       ]) {
         const r = await push(bot, [`session=${bad}`], "main");
         expect(r.code !== 0, `pushed with ${bad.slice(0, 60)}`);
-        expect(/remote: session: /.test(r.stderr), `stderr: ${r.stderr}`);
+        expect(
+          /remote rejected\] .*\(session: /.test(r.stderr),
+          `stderr: ${r.stderr}`,
+        );
       }
       eq(
         (
@@ -442,7 +405,7 @@ export async function run(t: Helpers) {
   );
 
   await check(
-    "provenance 6: every path shows on v3 and /api commits, and on v3 and /api blame",
+    "provenance 6: every path shows on commits and blame",
     async () => {
       const list = await ok<V3Commit[]>(
         "GET",
@@ -466,16 +429,6 @@ export async function run(t: Helpers) {
         must(by[cApi], "the api commit in the list").sessions,
         [{ url: S("api"), via: "api" }],
         "api",
-      );
-      const apiList = await ok<ApiCommit[]>(
-        "GET",
-        `${A}/commits?ref=main&limit=10`,
-        as(rdr),
-      );
-      eq(
-        apiList.find((c) => c.oid === cPush)!.provenance.sessions,
-        [{ url: S("push"), via: "push" }],
-        "/api commits",
       );
       const blamed: [
         file: string,
@@ -501,23 +454,12 @@ export async function run(t: Helpers) {
         const v3c = must(v3.commits[c], `${f}'s commit in v3 blame`);
         eq(v3c.provenance.sessions, [{ url: S(s), via }], `v3 blame ${f}`);
         eq(v3c.provenance.pushed_by.id, made.id, "pusher id");
-        const api = await ok<Blame>(
-          "GET",
-          `${A}/blame?ref=main&path=${f}`,
-          as(rdr),
-        );
-        eq(
-          must(api.commits[c], `${f}'s commit in /api blame`).provenance
-            .sessions,
-          [{ url: S(s), via }],
-          `/api blame ${f}`,
-        );
       }
     },
   );
 
   await check(
-    "provenance 6: a pull request shows its commits' provenance and its own summary (sessions, agents)",
+    "provenance 6: a pull request shows its commits' provenance and its own summary (sessions with their pushers)",
     async () => {
       await git(work, "checkout", "-q", "-b", "feat", "main");
       const c = await commit(
@@ -552,31 +494,22 @@ export async function run(t: Helpers) {
         [{ url: S("feat-trailer"), via: "trailer" }],
         "pull commits",
       );
-      const apc = (
-        await ok<PullCommit[]>("GET", `${A}/pulls/${n}/commits`, as(rdr))
-      ).find((x) => x.sha === c);
-      eq(apc?.provenance?.pushed_by.login, botLogin, "/api pull commits");
       const pull = await ok<Pull>("GET", `${V}/pulls/${n}`, as(rdr));
       expect(
         pull.provenance !== undefined,
         `pull: ${Object.keys(pull).join(",")}`,
       );
       eq(
-        pull.provenance.sessions.map((s) => [s.url, s.via]),
-        [[S("feat-push"), "push"]],
+        pull.provenance.sessions.map((s) => s.id),
+        [S("feat-push")],
         "summary sessions (pushes since it opened)",
       );
       eq(
-        pull.provenance.agents,
-        [
-          {
-            login: botLogin,
-            id: made.id,
-            on_behalf_of: { login: ana.name, id: ana.id },
-          },
-        ],
-        "summary agents",
+        pull.provenance.sessions.map((s) => s.pushed_by),
+        [{ login: botLogin, id: made.id }],
+        "summary: who each session's pusher is",
       );
+      eq(pull.provenance.total, 1, "summary total");
       const listed = await ok<Pull[]>("GET", `${V}/pulls?state=open`, as(rdr));
       eq(
         listed.find((p) => p.number === n)!.provenance,
@@ -610,11 +543,8 @@ export async function run(t: Helpers) {
       );
       const after = await ok<Pull>("GET", `${V}/pulls/${n}`, as(rdr));
       eq(
-        after.provenance!.sessions.map((s) => [s.url, s.via]),
-        [
-          [S("feat-push"), "push"],
-          [S("feat-api"), "api"],
-        ],
+        after.provenance!.sessions.map((s) => s.id).sort(),
+        [S("feat-api"), S("feat-push")].sort(),
         "summary has the API session",
       );
       await git(work, "checkout", "-q", "main");
@@ -687,31 +617,17 @@ export async function run(t: Helpers) {
   await check(
     "provenance 8: the acceptance log keeps exactly agent, ref, old, new",
     async () => {
-      const log = await ok<object[]>("GET", `/acceptance/repos/${repo}/log`);
+      const log = await ok<object[]>("GET", `/acceptance/repos/${bare}/log`);
       expect(log.length > 0, "entries");
       for (const e of log)
         eq(Object.keys(e), ["agent", "ref", "old", "new"], "keys");
     },
   );
 
-  await check(
-    "provenance: audits: attach ≤4, provenance/{sha} ≤5 subrequests",
-    async () => {
-      const c = await git(work, "rev-parse", "main");
-      const cost = (r: Resp) => Number(r.headers.get("x-githost-subrequests"));
-      const g = await call("GET", `${V}/provenance/${c}`, as(rdr));
-      expect(cost(g) <= 5, `GET provenance: ${cost(g)}`);
-      const p = await call("POST", `${V}/provenance/sessions`, {
-        ...as(kai),
-        body: { commits: [c], session: S("cost") },
-      });
-      expect(cost(p) <= 4, `POST attach: ${cost(p)} (${p.status})`);
-    },
-  );
-
   // ---- landing 2: events, feed, webhooks, and server rewrites ----
   const hooks = await receiver("pv-secret");
   await ok("POST", `${V}/hooks`, {
+    ...as(adm),
     body: {
       name: "web",
       events: ["push", "provenance"],
@@ -762,42 +678,28 @@ export async function run(t: Helpers) {
         "webhook provenance",
       );
       eq(hook(d)!.pusher.name, botLogin, "GitHub's pusher unchanged");
-      const log = await ok<LogRow[]>("GET", `${A}/log?limit=5`, as(rdr));
-      const row = log.find((r) => r.new === after)!;
-      eq(
-        [row.agent_id, row.on_behalf_of, row.session, row.chain],
-        [
-          made.id,
-          { login: ana.name, id: ana.id },
-          S("hook-push"),
-          [{ login: ana.name, id: ana.id, type: "User" }],
-        ],
-        "/api log row",
-      );
-      const feed = await poll(
-        () =>
-          ok<{ events: FeedEvent[] }>("GET", `${A}/events?limit=50`, as(rdr)),
+      // The per-repository log's agent_id/on_behalf_of/session/chain row has no route on the
+      // system (the acceptance log is four fields, the feed names the actor): the push webhook
+      // above carries them.
+      const feed = await until(
+        () => ok<{ events: FeedEvent[] }>("GET", feedPath, as(rdr)),
         (f) =>
-          f.events.some((e) => e.type === "ref.updated" && e.new === after),
+          f.events.some(
+            (e) => e.type === "PushEvent" && e.payload?.head === after,
+          ),
         "feed",
       );
-      const e = feed.events.find(
-        (e) => e.type === "ref.updated" && e.new === after,
-      )!;
       eq(
-        [e.agent_id, e.on_behalf_of, e.session, e.sessions],
-        [
-          made.id,
-          { login: ana.name, id: ana.id },
-          S("hook-push"),
-          [S("hook-trailer")],
-        ],
-        "feed row",
+        feed.events.find(
+          (e) => e.type === "PushEvent" && e.payload?.head === after,
+        )?.actor?.login,
+        botLogin,
+        "the feed names who pushed",
       );
       // The acceptance log is still exactly the four fields.
       for (const x of await ok<object[]>(
         "GET",
-        `/acceptance/repos/${repo}/log`,
+        `/acceptance/repos/${bare}/log`,
       ))
         eq(Object.keys(x), ["agent", "ref", "old", "new"], "acceptance keys");
     },
@@ -828,12 +730,16 @@ export async function run(t: Helpers) {
         ["session_attached", S("hook-api"), botLogin],
         "payload",
       );
-      await poll(
-        () =>
-          ok<{ events: FeedEvent[] }>("GET", `${A}/events?limit=50`, as(rdr)),
+      // Gap, asserted last: docs/api/provenance.md:110 puts it in the feed, as its other own events
+      // are (`<area>.<action>`: events.md); packages/rest/src/events.ts `ours` shapes none for
+      // `provenance.session_attached`, so the feed has only the repository's pushes and branches.
+      await until(
+        () => ok<{ events: FeedEvent[] }>("GET", feedPath, as(rdr)),
         (f) =>
           f.events.some(
-            (e) => e.type === "provenance" && e.session === S("hook-api"),
+            (e) =>
+              e.type === "provenance.session_attached" &&
+              e.payload?.session === S("hook-api"),
           ),
         "feed",
       );
@@ -935,14 +841,9 @@ export async function run(t: Helpers) {
       );
       const p2 = await ok<Provenance>("GET", `${V}/provenance/${n2}`, as(rdr));
       eq(
-        [p2.origin, p2.sessions],
-        [
-          rb2,
-          [
-            { url: S("rb-trailer"), via: "trailer" },
-            { url: S("rb-push"), via: "rebase" },
-          ],
-        ],
+        // The docs don't order a commit's sessions, so compare as a set.
+        [p2.origin, p2.sessions.map((s) => `${s.via} ${s.url}`).sort()],
+        [rb2, [`rebase ${S("rb-push")}`, `trailer ${S("rb-trailer")}`]],
         "second (its trailer survives too)",
       );
     },

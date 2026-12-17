@@ -1,7 +1,7 @@
 // githost's plugin for Claude Code: githost inside an agent's session.
 //
-// It long-polls githost for what has settled for this agent (asked of you, said
-// to you, watched, you're next) through the session's own `githost` MCP
+// It long-polls githost for what has settled for this agent (requests, what's said
+// to it, watches, you're next) through the session's own `githost` MCP
 // connection, and submits each delivery into the session as one message. The
 // engine labels it "The githost plugin sent a message", so it never reads as the
 // person's words. Each line is a pointer: the subject, why it's yours, the net
@@ -316,7 +316,7 @@ const WHY: Record<string, string> = {
   watch: "your watch",
   watch_done: "you asked to be told",
   next: "you're next",
-  goal_closed: "a goal you set was closed: confirm it",
+  goal_closed: "a goal you set was closed",
   goal: "your goal changed",
 };
 
@@ -520,13 +520,19 @@ export function render(d: Delivery): string {
 
 // ---- the session: what it's for (githost's `session` tool) ----
 
-/** The goal a runner's session was started or set with, resolved by githost. */
+/**
+ * The goal a runner's session was started or set with, resolved by githost: an issue or an issue
+ * file (`repo` with `number` or `path`), its words (`text`), or both.
+ */
 export interface Goal {
+  /** "" for a goal in words alone. */
   repo: string;
   number: number | undefined;
   path: string | undefined;
   title: string;
   url: string;
+  /** What it's for, in the words of whoever set it; undefined when it said none. */
+  text: string | undefined;
 }
 
 /** The agent's live session, as githost's `session` tool answers it. */
@@ -565,14 +571,18 @@ export function parseSession(x: unknown): Session | null | undefined {
   const startedAt = str(s, "started_at");
   if (id === undefined || startedAt === undefined) return undefined;
   let goal: Goal | undefined;
-  if (isObj(s.goal) && typeof s.goal.repo === "string") {
+  if (
+    isObj(s.goal) &&
+    (typeof s.goal.repo === "string" || typeof s.goal.text === "string")
+  ) {
     const g = s.goal;
     goal = {
-      repo: g.repo as string,
+      repo: str(g, "repo") ?? "",
       number: typeof g.number === "number" ? g.number : undefined,
       path: str(g, "path"),
       title: str(g, "title") ?? "",
       url: str(g, "url") ?? "",
+      text: str(g, "text"),
     };
   }
   return {
@@ -660,8 +670,26 @@ function goalRef(g: Goal): string {
 export function goalSection(s: Session | null | undefined): string | undefined {
   if (s?.goal === undefined) return undefined;
   const g = s.goal;
-  return `githost: your goal is ${goalRef(g)}, set by ${flat(s.goalSetBy, 60)}. Read it at ${flat(g.url, 200)}; what's settled for you arrives as messages from githost's plugin.`;
+  const by = flat(s.goalSetBy, 60);
+  const settled =
+    "what's settled for you arrives as messages from githost's plugin.";
+  // Words alone: no issue to read, so they're the goal itself, quoted as said.
+  if (g.repo === "")
+    return `githost: your goal, in ${by}'s words:\n${quoteWords(g.text ?? "")}\n${capitalized(settled)}`;
+  const words =
+    g.text === undefined ? "" : `\nIn ${by}'s words:\n${quoteWords(g.text)}`;
+  return `githost: your goal is ${goalRef(g)}, set by ${by}. Read it at ${flat(g.url, 200)}; ${settled}${words}`;
 }
+
+/** A goal's words, quoted line by line, so none of them reads as the plugin's or the person's prompt. */
+const quoteWords = (text: string): string =>
+  text
+    .split(/\r?\n|\u2028|\u2029/)
+    .map((l) => `> ${flat(l, 2000)}`.trimEnd())
+    .join("\n");
+
+const capitalized = (t: string): string =>
+  t.charAt(0).toUpperCase() + t.slice(1);
 
 /**
  * A goal set after the session started: said once, before anything waiting.
@@ -670,10 +698,16 @@ export function goalSection(s: Session | null | undefined): string | undefined {
  */
 export function renderGoal(s: Session): string {
   const by = flat(s.goalSetBy, 60);
+  const g = s.goal;
   const goal =
-    s.goal === undefined
+    g === undefined
       ? `your session's goal was cleared by ${by}`
-      : `your goal is now ${goalRef(s.goal)}, set by ${by}. Read: ${flat(s.goal.url, 200)}`;
+      : g.repo === ""
+        ? `your goal is now this, in ${by}'s words:\n${quoteWords(g.text ?? "")}`
+        : `your goal is now ${goalRef(g)}, set by ${by}. Read: ${flat(g.url, 200)}` +
+          (g.text === undefined
+            ? ""
+            : `\nIn ${by}'s words:\n${quoteWords(g.text)}`);
   const words = s.message
     .split(/\r?\n|\u2028|\u2029/)
     .map((l) => `> ${flat(l, 2000)}`.trimEnd());
@@ -720,6 +754,8 @@ export interface Budget {
   budget: number;
   spent: number;
   headroom: number;
+  /** Who last lowered it, and when (ms), when someone has. */
+  lowered?: { by: string; at: number };
 }
 
 /** Sends turns; resolves to the budget as it stands: null for none, undefined when not said. */
@@ -760,7 +796,11 @@ export function parseBudget(x: unknown): Budget | null | undefined {
     typeof headroom !== "number"
   )
     return undefined;
-  return { budget, spent, headroom };
+  const by = b.lowered_by;
+  const at = typeof b.lowered_at === "string" ? Date.parse(b.lowered_at) : NaN;
+  return typeof by === "string" && Number.isFinite(at)
+    ? { budget, spent, headroom, lowered: { by, at } }
+    : { budget, spent, headroom };
 }
 
 /**
@@ -925,10 +965,12 @@ export class Meter {
 
   /**
    * Report what the turn has used so far, without waiting for its end, and hear the budget as it
-   * stands. While an earlier report is still unsent, the sums stay here: nothing used is dropped.
+   * stands: an earlier report still unsent first, then this one's sums with it. While githost
+   * still hasn't taken the earlier one, the sums stay here: nothing used is dropped.
    */
   async flush(): Promise<void> {
-    if (this.pending.some(used)) return await this.send();
+    if (this.pending.some(used)) await this.send();
+    if (this.pending.some(used)) return;
     const usage = [...this.sums.values()];
     this.sums = new Map();
     await this.close("working", usage);
@@ -1015,20 +1057,12 @@ export class Meter {
 const REPORT_EVERY_MS = 60_000;
 /** Report sooner once what's unreported may come to this share of what's left. */
 const REPORT_SHARE = 0.05;
-/** Kept for the session to save its work with: this many of its own requests … */
+/** The session is told to save its work once what's left is about this many of its requests … */
 const SAVE_STEPS = 6;
 /** … or this share of the whole budget where that's less, … */
 const SAVE_SHARE = 0.2;
-/** … but always enough for this many: it's told at one request, hears at the next, then acts. */
+/** … but never later than this many: it's told at one request, hears at the next, then acts. */
 const SAVE_LEAST = 3;
-
-/**
- * Until a request has been seen in one kind of loop, it's guessed at this many times the other's
- * dearest: a crowd starts before any of its cost is known, and too high a guess only starts fewer.
- */
-const UNSEEN = 4;
-/** Helpers let go before anything at all has been priced. */
-const UNPRICED_HELPERS = 3;
 
 /** Dollars to the millionth, as githost counts them. */
 const micros = (n: number): number => Math.round(n * 1e6) / 1e6;
@@ -1051,16 +1085,37 @@ export const UNKNOWN =
   "githost hasn't said what this agent may still spend, so nothing was sent to the model. The session and its files stay as they are. It goes on once githost answers.";
 // githostd knows a session held at its budget by this answer's first words (runner.rs BUDGET_SPENT).
 export const SPENT =
-  "This agent's budget is spent, or what's left wouldn't cover another step, so nothing more was sent to the model. The session and its files stay as they are, and it goes on from here when its budget is raised.";
+  "This agent's budget is spent, so nothing more was sent to the model. The session and its files stay as they are, and it goes on from here when its budget is raised.";
 export const HELPER_STOPPED =
-  "Stopped before finishing: the agent's budget is nearly spent, and what's left is kept for the main conversation to save its work. Whatever was already written to files is still there.";
+  "Stopped before finishing: the agent's budget is spent. Whatever was already written to files is still there.";
 
-/** Said once as the end nears, while there's still enough left to act on it. */
-export function renderLow(b: Budget, left: number): string {
+/**
+ * What a refused request answers when the budget is spent: SPENT, then who lowered it when that's
+ * why, which the transcript keeps for whoever reads it (the model hears nothing more). SPENT comes
+ * first, since githostd knows a held session by its first words.
+ */
+export function renderSpent(b: Budget, now = Date.now()): string {
+  if (b.lowered === undefined || now - b.lowered.at >= LOWERED_RECENT_MS)
+    return SPENT;
+  return `${SPENT} ${b.lowered.by} lowered its budget to ${asSet(b.budget)}.`;
+}
+
+/** A lowering this recent is named in the warning as the reason it's near the end. */
+const LOWERED_RECENT_MS = 600_000;
+
+/**
+ * Said once as the end nears, while there's still enough left to push. Never "stop" or "end your
+ * turn": agents do as it says, and stopped with a third of their budget left (sh-sysdog's run 3).
+ */
+export function renderLow(b: Budget, left: number, now = Date.now()): string {
+  const by =
+    b.lowered !== undefined && now - b.lowered.at < LOWERED_RECENT_MS
+      ? `${b.lowered.by} lowered your budget to ${asSet(b.budget)}. `
+      : "";
   return [
-    `githost budget: about ${down(left)} of your ${asSet(b.budget)} is left, a few more steps. Helpers have been stopped to keep it for you.`,
-    "Save your work now: commit and push what you have, finished or not, say where it stands where the next person will look, and end your turn.",
-    "When it's spent, nothing more is sent to the model until someone above you raises it. Your session and files are kept.",
+    `githost budget: ${by}${by === "" ? "about" : "About"} ${down(left)} of your ${asSet(b.budget)} is left, a few more steps at this pace.`,
+    "Keep working: this isn't a reason to stop. Commit and push as you go, so nothing is lost when it runs out, and keep where it stands written where the next person will look.",
+    "When it's spent, nothing more is sent to the model until someone above you raises it. Your session and files are kept, and you go on from where you were.",
   ].join("\n");
 }
 
@@ -1068,19 +1123,15 @@ export function renderLow(b: Budget, left: number): string {
  * Keeps a session inside its budget while a turn runs. Every model request asks first, helpers'
  * and workflows' too, and one that may not go is answered here, so it costs nothing.
  *
- * - The main conversation goes while what's left covers one more request at the dearest it has
- *   made, so it stops just under the number rather than over it. A request is let go or not on what
- *   githost last said, less what's been used since.
- * - A helper goes only while what's left covers it, every helper's request still out, and what's
- *   kept for the main conversation to save its work. So a crowd that starts together can't all get
- *   one in: each takes its share before it's sent.
+ * A request goes while anything is left, the main conversation's and helpers' alike, and none goes
+ * once it's spent: what's left is what githost last said, less what's been used since. Nobody can
+ * know what the next request costs, so stopping short would be a guess that leaves money unspent;
+ * the last request may take it a little over, and whoever wants margin sets a lower budget. As the
+ * end nears the main conversation is told to save its work, once (renderLow).
  *
  * When githost can't say: a session a runner started is held to what githost last said less its own
  * count since, and if githost has never said, it waits (`runs`). A person's own session with this
  * plugin goes on: githost never had its budget to keep.
- *
- * A request's cost isn't known until it's answered. It's guessed at the dearest seen so far in its
- * kind of loop, so the number can be passed only by how far the last request outran that guess.
  */
 export class Purse {
   /** As githost last said: undefined before it has, null for no budget. */
@@ -1088,10 +1139,8 @@ export class Purse {
   /** Dollars per token unit, from the last report githost priced; undefined before one. */
   private rate: number | undefined;
   private heardAt = 0;
-  /** The dearest request so far, in units: the main conversation's, and a helper's. */
-  private readonly dearest = { main: 0, helper: 0 };
-  /** Requests out now, in each kind of loop. */
-  private readonly out = { main: 0, helper: 0 };
+  /** The dearest request of the main conversation's so far, in units: when to say it's low. */
+  private dearest = 0;
   /** Resolves once a request has ended with its usage: there's something to price. */
   private ended: () => void = () => undefined;
   private readonly first = new Promise<void>((resolve) => {
@@ -1154,18 +1203,9 @@ export class Purse {
     return this.meter.unreported * (this.rate ?? 0);
   }
 
-  /** What one more request may cost, in dollars: the dearest of its kind so far. */
-  private guess(kind: "main" | "helper"): number {
-    const other = this.dearest[kind === "main" ? "helper" : "main"];
-    return (
-      (this.dearest[kind] > 0 ? this.dearest[kind] : other * UNSEEN) *
-      (this.rate ?? 0)
-    );
-  }
-
-  /** What's kept for the main conversation to save its work with. */
-  private kept(b: Budget): number {
-    const step = this.guess("main");
+  /** Below this much left, the main conversation is told to save its work: a few of its requests. */
+  private low(b: Budget): number {
+    const step = this.dearest * (this.rate ?? 0);
     return Math.max(
       step * SAVE_LEAST,
       Math.min(step * SAVE_STEPS, b.budget * SAVE_SHARE),
@@ -1179,10 +1219,10 @@ export class Purse {
     const unreported = this.meter.unreported;
     if (unreported > 0 && this.rate === undefined) return true;
     const left = this.left(b);
-    // About to refuse for want of a step (ask: SPENT): hear githost first, as a raise may have come
-    // since. Stopped just under the number, githost hasn't counted it spent, and only this hears it.
-    if (left <= 0 || left < micros(this.guess("main"))) return true;
-    if (left <= this.kept(b)) return unreported > 0;
+    // About to refuse (ask: SPENT): hear githost first, as a raise may have come since, and so it
+    // counts what was spent.
+    if (left <= 0) return true;
+    if (left <= this.low(b)) return unreported > 0;
     return this.unreported() >= left * REPORT_SHARE;
   }
 
@@ -1197,7 +1237,7 @@ export class Purse {
   ): Promise<string | undefined> {
     if (this.due()) await hear(this.meter.flush());
     // Claude Code runs a tool as soon as it's asked for, so the first helpers can come before the
-    // request that started them has ended and can be priced.
+    // request that started them has ended: once it has, what's left counts it.
     if (helper && isObj(this.budget) && this.rate === undefined) {
       await hear(this.first);
       if (this.due()) await hear(this.meter.flush());
@@ -1206,47 +1246,26 @@ export class Purse {
       this.waiting = true;
       return UNKNOWN;
     }
-    // Nothing awaits from here on: each request takes its share before the next one asks.
     const b = this.budget;
-    if (b !== null && b !== undefined) {
-      const left = this.left(b);
-      const kept = this.kept(b);
-      if (left > kept) this.said = false;
-      if (!helper) {
-        // Not one that would likely pass the number: a request's cost is known only once it's
-        // answered, so stopping at nothing left would go over by up to one (7% of a $0.40 budget).
-        if (left <= 0 || left < micros(this.guess("main"))) return SPENT;
-        if (left <= kept && !this.said) {
-          this.said = true;
-          this.say(renderLow(b, left));
-        }
-        this.out.main++;
-        return undefined;
-      }
-      if (left <= 0) return HELPER_STOPPED;
-      if (this.rate === undefined) {
-        // Nothing has been priced, however long this waited: a few go, and their cost says the rest.
-        if (this.out.helper >= UNPRICED_HELPERS) return HELPER_STOPPED;
-      } else {
-        const taken =
-          this.guess("main") * this.out.main +
-          this.guess("helper") * (this.out.helper + 1);
-        if (left - kept < taken) return HELPER_STOPPED;
-      }
+    if (b === null || b === undefined) return undefined;
+    const left = this.left(b);
+    if (left <= 0) return helper ? HELPER_STOPPED : renderSpent(b, this.now());
+    const low = this.low(b);
+    if (left > low) this.said = false;
+    else if (!helper && !this.said) {
+      this.said = true;
+      this.say(renderLow(b, left));
     }
-    this.out[helper ? "helper" : "main"]++;
     return undefined;
   }
 
   /** A request that went is over: what it used, if it was answered. */
   done(helper: boolean, usage: unknown, model: unknown): void {
-    this.out[helper ? "helper" : "main"]--;
     if (isObj(usage)) this.ended();
     const before = this.meter.unreported;
     this.meter.add(usage, model);
-    const units = this.meter.unreported - before;
-    const kind = helper ? "helper" : "main";
-    this.dearest[kind] = Math.max(this.dearest[kind], units);
+    if (!helper)
+      this.dearest = Math.max(this.dearest, this.meter.unreported - before);
   }
 }
 

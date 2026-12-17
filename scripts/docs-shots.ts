@@ -38,6 +38,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { FEATURES } from "../apps/web/src/lib/features.ts";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { shots } from "./ui-pages.ts";
@@ -77,6 +78,13 @@ export function named(): Map<string, string[]> {
         out.set(m[1]!, [...(out.get(m[1]!) ?? []), relative(root, file)]);
     }
   }
+  // /features shows each area's real page as one of these shots, so they're named there too, and a
+  // docs edit that drops one doesn't take /features' picture with it.
+  for (const s of FEATURES)
+    out.set(s.shot.id, [
+      ...(out.get(s.shot.id) ?? []),
+      "apps/web/src/lib/features.ts",
+    ]);
   return out;
 }
 

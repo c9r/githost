@@ -9,6 +9,7 @@ import migration0006 from "../../../migrations/reviews/0006-waiting.sql";
 import migration0007 from "../../../migrations/reviews/0007-people.sql";
 import migration0008 from "../../../migrations/reviews/0008-labels.sql";
 import migration0009 from "../../../migrations/reviews/0009-dates-queue.sql";
+import migration0010 from "../../../migrations/reviews/0010-parent-type.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Reviews from "./reviews.ts";
@@ -23,6 +24,7 @@ const reviewsMigrations: readonly Migration[] = [
   { aspect: "reviews", version: 7, name: "people", sql: migration0007 },
   { aspect: "reviews", version: 8, name: "labels", sql: migration0008 },
   { aspect: "reviews", version: 9, name: "dates-queue", sql: migration0009 },
+  { aspect: "reviews", version: 10, name: "parent-type", sql: migration0010 },
 ];
 
 /** review_people's roles: the bits of `roles`. */
@@ -102,12 +104,13 @@ function upsertReview(
   const row = sql
     .exec<{ readonly rowid: number }>(
       "INSERT INTO reviews (repo_id, number, kind, state, title, author_id, involved, updated_at, comments, pull, " +
-        "waiting_key, waiting_since, created_at, closed_at, merged_at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo_id, number) DO UPDATE SET " +
+        "waiting_key, waiting_since, created_at, closed_at, merged_at, parent, type_id) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo_id, number) DO UPDATE SET " +
         "kind = excluded.kind, state = excluded.state, title = excluded.title, " +
         "author_id = excluded.author_id, involved = excluded.involved, updated_at = excluded.updated_at, " +
         "created_at = excluded.created_at, closed_at = excluded.closed_at, merged_at = excluded.merged_at, " +
         "comments = excluded.comments, pull = excluded.pull, waiting_key = excluded.waiting_key, " +
+        "parent = excluded.parent, type_id = excluded.type_id, " +
         "waiting_since = CASE WHEN reviews.waiting_key IS excluded.waiting_key THEN reviews.waiting_since " +
         "ELSE excluded.waiting_since END " +
         "WHERE excluded.updated_at >= reviews.updated_at RETURNING rowid",
@@ -126,6 +129,8 @@ function upsertReview(
       e.createdAt,
       e.closedAt,
       e.mergedAt,
+      e.parent,
+      e.typeId,
     )
     .toArray()[0]?.rowid;
   // The index entry follows the row it indexes (an older delivery wrote nothing).
@@ -398,6 +403,31 @@ function reviewsWhere(q: ReviewFilters): {
   }
   if (n.noLabel === true)
     where.push("NOT EXISTS (SELECT 1 FROM " + LIVE_LABELS + ")");
+  if (n.parent !== undefined) {
+    where.push("v.parent = ?");
+    args.push(n.parent);
+  }
+  // The Tenant's own issue types name it: an organization's, as it names them now.
+  if (n.type !== undefined) {
+    where.push(
+      "v.type_id IN (SELECT type_id FROM issue_types WHERE name = ? COLLATE NOCASE)",
+    );
+    args.push(n.type);
+  }
+  if (n.hasParent !== undefined)
+    where.push(n.hasParent ? "v.parent IS NOT NULL" : "v.parent IS NULL");
+  // A type its organization deleted is none, as the issue's own read has it.
+  if (n.typed !== undefined)
+    where.push(
+      (n.typed ? "" : "NOT ") +
+        "COALESCE(v.type_id IN (SELECT type_id FROM issue_types), 0)",
+    );
+  // A sub-issue is in its parent's repository (reviews_parent answers it).
+  if (n.subIssues !== undefined)
+    where.push(
+      (n.subIssues ? "" : "NOT ") +
+        "EXISTS (SELECT 1 FROM reviews c WHERE c.repo_id = v.repo_id AND c.parent = v.number)",
+    );
   if (n.merged === true) where.push("v.state = 'merged'");
   if (n.merged === false) where.push("v.kind = 'pull' AND v.state = 'closed'");
   if (n.draft !== undefined)

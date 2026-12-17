@@ -107,6 +107,34 @@ async function postSessionsOidc(
   );
 }
 
+/** POST /browser/code: a one-time code for the agent's own session to sign its browser in with. */
+async function postBrowserCode(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = CredentialOps.parseBrowserCodeBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await CredentialOps.mintBrowserCode(access, body, Date.now()),
+    201,
+  );
+}
+
+/** POST /browser/sessions: auth's sign-in trades a browser code for the page cookie's session. */
+async function postBrowserSessions(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = CredentialOps.parseBrowserSignInBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await CredentialOps.openBrowser(access.context, body, Date.now()),
+    201,
+  );
+}
+
 /** DELETE /sessions/current: sign out with the session's own token. */
 async function deleteSessionCurrent(
   access: Account.ContextAccess,
@@ -254,6 +282,47 @@ async function deleteToken(
     )
   )
     await AgentsOps.deliverGrantChange(access, "The token is revoked");
+  return new Response(null, { status: 204 });
+}
+
+/**
+ * POST /tokens/:tokenId/exported `{repository}`: an export a backup token (program#375) started, in
+ * the audit log, as this account's own act through that token. Only api, acting for this account
+ * (exportTokenReader confirmed it's a site administrator); the token must be a live backup token of
+ * its, or nothing is written (404). No subrequests.
+ */
+function postTokenExported(
+  access: Account.ContextAccess,
+  tokenId: string,
+  body: unknown,
+): Response {
+  const { caller, context } = access;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.acting.kind !== "for" ||
+    caller.opened.claims.acting.id !== context.entity.accountId
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only api, acting for this account, records its exports",
+    });
+  const repository: unknown = AccountOps.isRecord(body)
+    ? body["repository"]
+    : undefined;
+  if (
+    repository !== null &&
+    (typeof repository !== "number" ||
+      !Number.isSafeInteger(repository) ||
+      repository <= 0)
+  )
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "repository: a repository's id, or null for the accounts",
+    });
+  CredentialOps.recordExport(context, tokenId, repository, Date.now());
   return new Response(null, { status: 204 });
 }
 
@@ -538,6 +607,8 @@ async function postTokenRotate(
 }
 
 export {
+  postBrowserCode,
+  postBrowserSessions,
   deleteCredentials,
   deleteSessionCurrent,
   deleteToken,
@@ -548,6 +619,7 @@ export {
   postTokenRunner,
   postSessions,
   postSessionsOidc,
+  postTokenExported,
   postTokenRotate,
   postTokens,
   deleteTokensEnding,

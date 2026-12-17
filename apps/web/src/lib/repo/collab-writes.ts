@@ -16,7 +16,7 @@ import type { IssueUpdate, IssueWrites, ReactTarget } from "../collab-forms";
 import type { Services } from "../services/request";
 import { accountIds, onRepo } from "./collab";
 import { namedIn } from "../mentions";
-import { reachByIds } from "../reach";
+import { mentionIds } from "../reach";
 
 /** Repo's cap on one issue's assignees (GitHub's). */
 const MAX_ASSIGNEES = 10;
@@ -70,22 +70,20 @@ export function repoIssueWrites(
   number: number,
 ): IssueWrites {
   return {
-    async comment(body, reach) {
-      // The mentions and the reach line's choices (by login) as account ids, in one directory
-      // read; the Repo judges the choices against the mentions (issues-reach.ts).
+    async comment(body) {
+      // The mentions as account ids, in one directory read; the Repo judges how each hears it
+      // from who wrote it (issues-reach.ts).
       const { logins, teams } = candidates(body, repo.full);
-      const asked = Object.keys(reach);
       const found =
-        logins.length === 0 && asked.length === 0
+        logins.length === 0
           ? new Map<string, number>()
-          : await accountIds(s, [...new Set([...logins, ...asked])]);
-      const { mentions: ids, reach: chosen } = reachByIds(logins, reach, found);
+          : await accountIds(s, logins);
+      const ids = mentionIds(logins, found);
       const c = await onRepo(s, "repo comment", (a) =>
         IssuesClient.commentOn(a, repo.repoId, number, {
           body,
           mentions: ids,
           mentionedTeams: teams,
-          ...(Object.keys(chosen).length === 0 ? {} : { reach: chosen }),
         }),
       );
       return { id: c.commentId };
@@ -124,10 +122,24 @@ export function repoIssueWrites(
               assignees: logins.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
             }),
         ...(u.milestone === undefined ? {} : { milestone: u.milestone }),
+        ...(u.type === undefined ? {} : { type: u.type }),
       };
       await onRepo(s, "repo issue edit", (a) =>
         IssuesClient.edit(a, repo.repoId, number, patch),
       );
+    },
+    async setParent(to: number | null, from: number | null) {
+      if (to !== null)
+        await onRepo(s, "repo sub-issue add", (a) =>
+          IssuesClient.addSubIssue(a, repo.repoId, to, {
+            subIssue: number,
+            replaceParent: true,
+          }),
+        );
+      else if (from !== null)
+        await onRepo(s, "repo sub-issue remove", (a) =>
+          IssuesClient.removeSubIssue(a, repo.repoId, from, number),
+        );
     },
     async changeComment(entry, markdown) {
       const id = idOf(entry, "comment");
@@ -154,6 +166,11 @@ export function repoIssueWrites(
           : (["issue", idOf(target.issue, "issue")] as const);
       await onRepo(s, "repo react", (a) =>
         IssuesClient.react(a, repo.repoId, subject, id, content),
+      );
+    },
+    async subscribe(on) {
+      await onRepo(s, "repo subscribe", (a) =>
+        IssuesClient.subscribeIssue(a, repo.repoId, number, on),
       );
     },
   };

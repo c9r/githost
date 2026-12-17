@@ -58,8 +58,29 @@ function parseIssueBody(value: unknown): Status.Issue | null {
   );
 }
 
+const ANSWERS_FORM =
+  "answers: at most " +
+  String(Status.MAX_ANSWERS) +
+  " beliefs of your earlier statuses, each {status, n}, n its place in the status's assuming from 1";
+
+/** `answers`, absent as none: each belief once. Whether each is the agent's is say()'s to judge. */
+function parseAnswers(value: unknown): Status.Belief[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > Status.MAX_ANSWERS)
+    throw invalid(ANSWERS_FORM);
+  const answers: Status.Belief[] = [];
+  for (const a of value) {
+    if (!isObject(a) || !isInt(a.status) || !isInt(a.n) || a.n < 1)
+      throw invalid(ANSWERS_FORM);
+    const { status, n } = a;
+    if (!answers.some((b) => b.status === status && b.n === n))
+      answers.push({ status, n });
+  }
+  return answers;
+}
+
 /** `POST /statuses`'s body: 422 saying what's too long, so the agent can say it shorter. */
-function parseBody(body: Json): Status.Def {
+function parseBody(body: Json): Status.Say {
   if (!isStr(body.text) || line(body.text) === "")
     throw invalid("text: a sentence saying what you're on");
   const text = line(body.text);
@@ -86,7 +107,12 @@ function parseBody(body: Json): Status.Def {
         " characters each, one belief each; one is " +
         String(long.length),
     );
-  return { text, issue: parseIssueBody(body.issue), assuming };
+  return {
+    text,
+    issue: parseIssueBody(body.issue),
+    assuming,
+    answers: parseAnswers(body.answers),
+  };
 }
 
 /** `PUT /statuses/:id/answered`'s body. */
@@ -109,9 +135,9 @@ function parseAnswered(body: Json): Status.AnsweredFrom {
 /** `POST /statuses`: the agent acting says what it's on, at its own home. */
 function say(
   access: Tenant.ContextAccess,
-  def: Status.Def,
+  def: Status.Say,
   now: number,
-): Status.Val {
+): Status.Said {
   const p = TenantAuth.principalOf(access);
   if (p.kind !== "agent")
     throw new HttpError({
@@ -123,6 +149,23 @@ function say(
   TenantAuth.reposWithin(access, p);
   const { sql, entity } = access.context;
   if (p.owner !== entity.tenantId) throw notFound();
+  // One naming no belief of the agent's is a typo: refused, so the agent sees the belief it meant is
+  // still asked about.
+  for (const a of def.answers) {
+    const named = StatusSql.select(sql, a.status);
+    if (
+      named === undefined ||
+      named.agentId !== p.id ||
+      a.n > named.assuming.length
+    )
+      throw invalid(
+        "answers: no belief " +
+          String(a.n) +
+          " of a status " +
+          String(a.status) +
+          " of yours",
+      );
+  }
   const said = StatusSql.insert(sql, {
     ...def,
     at: now,

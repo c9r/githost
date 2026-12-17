@@ -50,6 +50,7 @@ import * as UserAgents from "./rest/user-agents-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
 import * as OrgV3Ops from "./rest/org-v3-ops.ts";
+import * as ProjectsOps from "./rest/projects-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
@@ -75,6 +76,7 @@ import { runnerProtocol } from "./runner/runner-protocol.ts";
 import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 import { Budget, budgeted } from "@githost/lib/subrequest-budget";
+import { exportReader } from "./admin/instance-export.ts";
 import { apiMaxSubrequests } from "./routes.ts";
 import { planLimitResponse } from "./rest/rest-http.ts";
 import { stampCredential } from "./rest/credential-http.ts";
@@ -246,7 +248,11 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
     repo !== undefined &&
     kept === "reclaim"
   )
-    return get ? await AdminRepos.getReclaimState(call, repo) : notAllowed();
+    return get
+      ? await AdminRepos.getReclaimState(call, repo)
+      : routing.request.method === "POST"
+        ? await AdminRepos.postReclaim(call, repo)
+        : notAllowed();
   if (
     s.length === 3 &&
     area === "repos" &&
@@ -339,6 +345,7 @@ const UNDER_USER = new Set([
   "retire",
   "repository_invitations",
   "adopt",
+  "reassign",
   "stop",
   "budget",
   "usage",
@@ -378,6 +385,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     routing.request.method === "GET" ? answer() : Promise.resolve(notAllowed());
   const [a, b, c] = s;
   if (s.length === 0) return await get(() => RestOps.getRoot(call));
+  // GitHub's Projects: /orgs|users/:owner/projectsV2/… and /user/:user_id/projectsV2/:n/drafts.
+  if (b !== undefined && c === "projectsV2") {
+    const answer = await ProjectsOps.routeProjects(call, s);
+    if (answer !== undefined) return answer;
+  }
   const post = (answer: () => Promise<Response>): Promise<Response> =>
     routing.request.method === "POST"
       ? answer()
@@ -539,6 +551,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => ReachOps.getReach(call, b + "/" + c));
   if (s.length === 3 && a === "users" && b !== undefined && c === "repos")
     return await get(() => RestOps.getUserRepos(call, b));
+  // An owned agent's repositories, its `owner/name` in two segments.
+  if (
+    s.length === 4 &&
+    a === "users" &&
+    b !== undefined &&
+    c !== undefined &&
+    !b.includes("/") &&
+    s[3] === "repos"
+  )
+    return await get(() => RestOps.getUserRepos(call, b + "/" + c));
   // Runners (runners-ops.ts): a person's own, or an organization's.
   if (a === "user" && b === "runners" && (s.length === 2 || s.length === 3))
     return await RunnersOps.runnersRoute(call, { kind: "user" }, c);
@@ -638,10 +660,25 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await SessionsOps.budgetRoute(call, login);
     if (what === "usage" && rest.length === 0 && login.includes("/"))
       return await SessionsOps.usageRoute(call, login);
+    if (
+      what === "usage" &&
+      rest.length === 1 &&
+      id === "goals" &&
+      login.includes("/")
+    )
+      return await SessionsOps.usageGoalsRoute(call, login);
     const slash = login.indexOf("/");
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>
         PrincipalsOps.postRetire(
+          call,
+          login.slice(0, slash),
+          login.slice(slash + 1),
+        ),
+      );
+    if (what === "reassign" && rest.length === 0 && slash > 0)
+      return await post(() =>
+        PrincipalsOps.postReassign(
           call,
           login.slice(0, slash),
           login.slice(slash + 1),
@@ -682,6 +719,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "usage"
   )
     return await SessionsOps.ownUsage(call, c);
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "sessions" &&
+    c !== undefined &&
+    s[3] === "web-session"
+  )
+    return await SessionsOps.ownWebSession(call, c);
   if (s.length === 2 && a === "user" && b === "statuses")
     return await post(() => StatusesOps.postStatus(call));
   if (s.length === 2 && a === "user" && b === "repos") {
@@ -791,12 +836,26 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (s.length === 3 && c === "plan")
       return await get(() => OrgV3Ops.getOrgPlan(call, b));
+    if (s.length === 3 && c === "issue-types")
+      return method === "POST"
+        ? await OrgV3Ops.postIssueType(call, b)
+        : await get(() => OrgV3Ops.getIssueTypes(call, b));
+    if (s.length === 4 && c === "issue-types" && s[3] !== undefined) {
+      const id = s[3];
+      return method === "PUT"
+        ? await OrgV3Ops.putIssueType(call, b, id)
+        : method === "DELETE"
+          ? await OrgV3Ops.deleteIssueType(call, b, id)
+          : notAllowed();
+    }
     if (s.length === 3 && c === "repos")
       return routing.request.method === "POST"
         ? await ReposOps.postOrgRepo(call, b)
         : await get(() => RestOps.getOrgRepos(call, b));
     if (s.length === 3 && c === "members")
       return await get(() => RestOps.getOrgMembers(call, b));
+    if (s.length === 3 && c === "audit-log")
+      return await get(() => OrgPeopleOps.getAuditLog(call, b));
     if (s.length === 3 && c === "teams")
       return method === "POST"
         ? await OrgV3Ops.postTeam(call, b)
@@ -1394,6 +1453,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await routeCi(call, routing.request.method, b, c, tail);
     return await routeIssues(call, routing.request.method, b, c, tail);
   }
+  // An owned agent named in two segments, `/users/ana/reviewer`, as gh and Octokit send it.
+  // Last, so every `/users/<login>/<what>` route above wins over an agent's name.
+  if (
+    s.length === 3 &&
+    a === "users" &&
+    b !== undefined &&
+    c !== undefined &&
+    !b.includes("/")
+  )
+    return await get(() => RestOps.getUser(call, b + "/" + c));
   return notFound();
 }
 
@@ -1865,6 +1934,8 @@ async function routeIssues(
       CollaboratorOps.getAssignee(call, owner, name, b),
     );
   if (a !== "issues" || b === undefined) return notFound();
+  if (s.length === 2 && b === "import")
+    return await only("POST", () => IssuesOps.importRoute(call, owner, name));
   // /issues/comments…: the repository's comments, one by id, and its reactions.
   if (b === "comments") {
     if (s.length === 2)
@@ -1931,6 +2002,23 @@ async function routeIssues(
     return await among(["POST", "DELETE"], () =>
       IssuesOps.assigneesRoute(call, method, owner, name, b),
     );
+  if (s.length === 3 && c === "sub_issues") {
+    if (method === "GET")
+      return await IssuesOps.listSubIssues(call, owner, name, b);
+    return await only("POST", () =>
+      IssuesOps.subIssueRoute(call, "add", owner, name, b),
+    );
+  }
+  if (s.length === 3 && c === "sub_issue")
+    return await only("DELETE", () =>
+      IssuesOps.subIssueRoute(call, "remove", owner, name, b),
+    );
+  if (s.length === 4 && c === "sub_issues" && d === "priority")
+    return await only("PATCH", () =>
+      IssuesOps.subIssueRoute(call, "reprioritize", owner, name, b),
+    );
+  if (s.length === 3 && c === "parent")
+    return await only("GET", () => IssuesOps.getParent(call, owner, name, b));
   if (s.length === 3 && c === "lock")
     return await among(["PUT", "DELETE"], () =>
       IssuesOps.lockRoute(call, method, owner, name, b),
@@ -2394,6 +2482,9 @@ async function answerApiRequest(
   // instead of being made, in every mode (@githost/lib/subrequest-budget; main's enforced budget).
   env = budgeted(env, new Budget(apiMaxSubrequests()));
   try {
+    // The scheduled backup's claim reaches its own reads alone (admin/instance-export.ts): anything
+    // else it asks for is refused here, before any route, so no route needs to know of it.
+    await exportReader({ env, request });
     // A stranger's JSON leaves out what's about people (rest/strangers.ts), for every route.
     return settleRate(
       request,

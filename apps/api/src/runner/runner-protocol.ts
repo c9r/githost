@@ -6,7 +6,8 @@
 //   GET  /api/runner                         → the runner, as githost has it
 //   POST /api/runner/jobs/take {wait}        → {job} or {job: null} after waiting ≤ 50 s; leased
 //   POST /api/runner/jobs/:id/ack {ok, …}    → {job}
-//   POST /api/runner/sessions/:id/state {state: running|asleep, why?}   why: its last turn failed
+//   POST /api/runner/sessions/:id/state {state: running|asleep, why?, until?}   why: its last turn failed
+//                                                                  until: asleep on a Claude limit till then (ms)
 //   POST /api/runner/report {sessions, folders, disk_free, budgets} → {stop, unknown}
 //   POST /api/runner/sessions/:id/token      → {token, expires_at (unix s)}; 409 once it has ended
 //   PUT  /api/runner/sessions/:id/transcript?offset=N[&final=1]  (raw bytes, ≤ 4 MiB)
@@ -37,6 +38,7 @@
 // take is 1, and when it finds nothing and the runner waits, the queue's channel 1 and at most
 // TAKE_RETRIES takes more, each after the channel says something is ready: 6 at most, however long
 // the wait.
+import type * as Claude from "@githost/auth/claude";
 import * as ClaudeClient from "@githost/auth/claude-client";
 import * as RunnerClient from "@githost/auth/runner-client";
 import * as SessionClient from "@githost/auth/session-client";
@@ -121,7 +123,7 @@ function containerOf(
 /** A credential that doesn't verify charges its address, as everywhere: past the limit, 429. */
 async function badCredential(call: ProtocolCall): Promise<HttpError> {
   const ip = call.request.headers.get("cf-connecting-ip");
-  return (await chargeVerify(call.env.AnonLimiter, ip))
+  return (await chargeVerify(call.env.VerifyLimiter, ip))
     ? refuse(401, "bad runner credential")
     : refuse(429, "too many bad runner credentials from this address");
 }
@@ -129,12 +131,36 @@ async function badCredential(call: ProtocolCall): Promise<HttpError> {
 const isRefusedCredential = (error: unknown): boolean =>
   error instanceof HttpError && (error.status === 401 || error.status === 403);
 
+/**
+ * The message call the engine asks for ({call}), or null with no body: a container's start or a token
+ * count.
+ */
+async function callOf(request: Request): Promise<Claude.Call | null> {
+  const text = await request.text();
+  if (text === "") return null;
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw refuse(400, "The body isn't JSON");
+  }
+  const call: unknown = Reflect.get(Object(body), "call");
+  // A body that names no call asks as an empty one does: the claim is checked at auth before
+  // anything else, so a caller whose claim doesn't verify is refused and charged for that.
+  if (call === undefined) return null;
+  if (typeof call !== "string") throw refuse(400, "Expected {call}");
+  return { call };
+}
+
 /** POST /api/runner/claude: the engine's ask for a container's agent, on its claim and nothing else. */
 async function claude(call: ProtocolCall): Promise<Response> {
   const container = containerOf(call, credentialOf(call));
   if (container === undefined) throw refuse(404, "Not Found");
+  const asked = await callOf(call.request);
   try {
-    return answer(await ClaudeClient.spend(container.access, container.ref));
+    return answer(
+      await ClaudeClient.spend(container.access, container.ref, asked),
+    );
   } catch (error) {
     if (isRefusedCredential(error)) throw await badCredential(call);
     throw error;
@@ -358,6 +384,15 @@ const queueAccess = (
   token: who.seal,
 });
 
+/** The later of a runner's last report and its last ask for work, ms; null when neither is known. */
+function lastHeard(
+  seenAt: number | null,
+  askedAt: number | null,
+): number | null {
+  const heard = Math.max(seenAt ?? 0, askedAt ?? 0);
+  return heard > 0 ? heard : null;
+}
+
 /** GET /api/runner: the runner and its live sessions, each agent by its login. */
 async function view(call: ProtocolCall, who: Verified): Promise<Response> {
   const v = await RunnerQueueClient.view(queueAccess(call, who), {
@@ -390,6 +425,13 @@ async function view(call: ProtocolCall, who: Verified): Promise<Response> {
       native_id: s.nativeId,
     })),
     open_jobs: v.openJobs,
+    // When it was last heard from (ms), reporting or asking for work: the engine ends a container
+    // whose githostd has gone silent. Asking counts too, so a report path failing on githost's side
+    // doesn't make a live githostd look dead.
+    seen_at: lastHeard(v.runner.seenAt, v.askedAt),
+    // When it last asked for work (ms), alone: githostd's main loop asks every 25 s or so and never
+    // waits on a save, a clone or a job, which a report can. Its silence with work open is a dead one.
+    asked_at: v.askedAt,
     // A container's one agent, for the engine, which ends the container (its container-life.ts).
     ...(ends === undefined
       ? {}
@@ -497,7 +539,11 @@ async function ack(
   }
 }
 
-/** POST /api/runner/sessions/:id/state {state, why?}. */
+/** A runner's `until`, when it's a time: anything else is no wait, never a refused report. */
+const untilOf = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined;
+
+/** POST /api/runner/sessions/:id/state {state, why?, until?}. */
 async function state(
   call: ProtocolCall,
   who: Verified,
@@ -512,7 +558,11 @@ async function state(
       queueAccess(call, who),
       { runnerId: who.runnerId },
       session,
-      { state: to, why: to === "asleep" ? str(b["why"], 500) : undefined },
+      {
+        state: to,
+        why: to === "asleep" ? str(b["why"], 500) : undefined,
+        until: to === "asleep" ? untilOf(b["until"]) : undefined,
+      },
     );
   } catch (error) {
     if (error instanceof HttpError && error.status === 404)
