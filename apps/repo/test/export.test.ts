@@ -466,6 +466,46 @@ describe("RepoService /export", () => {
     });
   });
 
+  it("a migration that rebuilds a table the snapshot holds drops it: its rowids may be others now (rev-wire)", async () => {
+    const r = await repository("private");
+    await sql(r.repoId, (s) => {
+      for (const n of ["a", "b", "c"])
+        s.exec(
+          "INSERT INTO refs (name, oid, peeled) VALUES (?, ?, NULL)",
+          "refs/heads/" + n,
+          A,
+        );
+      s.exec("DELETE FROM refs WHERE name = 'refs/heads/a'");
+    });
+    const m = await body<Manifest>(await call(r.name, "POST", ""), 201);
+    // The copy renumbers: b and c take rowids 1 and 2, where the moment had 2 and 3.
+    const rebuilt: Migration = {
+      aspect: "later",
+      version: 1,
+      name: "rebuilt",
+      sql:
+        "CREATE TABLE refs_new (name TEXT PRIMARY KEY, oid TEXT NOT NULL, peeled TEXT);" +
+        "INSERT INTO refs_new (name, oid, peeled) SELECT name, oid, peeled FROM refs ORDER BY rowid;" +
+        "DROP TABLE refs; ALTER TABLE refs_new RENAME TO refs;",
+    };
+    await runInDurableObject(
+      domain(r.repoId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        ExportOps.migrate(state.storage, [...MIGRATIONS, rebuilt]);
+      },
+    );
+    expect((await call(r.name, "GET", "/" + m.id)).status).toBe(404);
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec(
+            "SELECT name FROM sqlite_master WHERE name LIKE '\\_x\\_%' ESCAPE '\\'",
+          )
+          .toArray(),
+      ),
+    ).toEqual([]);
+  });
+
   it("a snapshot whose triggers copy `*` (older code) is dropped before migrating", async () => {
     const r = await repository("private");
     const m = await body<Manifest>(await call(r.name, "POST", ""), 201);

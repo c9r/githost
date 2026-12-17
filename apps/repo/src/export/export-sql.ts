@@ -378,8 +378,9 @@ function dropBeforeMigrating(sql: SqlStorage): boolean {
 /**
  * After migrating: keep the open snapshot if the migrations left it whole, else drop it, and say
  * which ("unchanged" when there was nothing to look at). Whole means every table it holds is still
- * there with the columns it was taken with, and its saved rows' and copies' tables are too. A
- * column renamed or dropped, or a table rebuilt, is not. A kept snapshot's triggers are put back
+ * there with the columns it was taken with and the triggers it was given, and its saved rows' and
+ * copies' tables are too. A column renamed or dropped, or a table rebuilt (which drops its
+ * triggers), is not. A kept snapshot's triggers are put back
  * from its manifest, so a unique index a migration added is one a REPLACE's deleted row is saved
  * for, and a trigger a rebuilt table lost comes back only if its table is still whole. Triggers
  * with no export row are a snapshot whose row is gone: dropped too.
@@ -398,12 +399,27 @@ function keepAfterMigrating(sql: SqlStorage): "unchanged" | "kept" | "dropped" {
   }
   if (sameMigrations(sql, open.manifest) && !hasTriggers(sql, true))
     return "unchanged";
+  // A table rebuilt (SQLite's recipe for what ALTER can't do: copy into a new table, drop, rename)
+  // may have renumbered its rowids, so the moment's top and saved rows name other rows (rev-wire).
+  // Dropping it took its triggers with it, so a held table without them isn't whole, even one
+  // rebuilt with its rowids kept: a lost snapshot, never a wrong one.
+  const triggers = new Set(
+    sql
+      .exec<{ name: string; sql: string }>(SNAPSHOT_TRIGGERS)
+      .toArray()
+      .map((t) => t.name),
+  );
   const whole = open.manifest.tables.every((t) => {
     const top = open.tops[t.name];
     if (top === undefined) return true; // people: the export's own, not a table's
     if (top === "copied") return hasTable(sql, copied(t.name));
     const live = new Set(columnsOf(sql, t.name));
-    return hasTable(sql, saved(t.name)) && t.columns.every((c) => live.has(c));
+    return (
+      hasTable(sql, saved(t.name)) &&
+      t.columns.every((c) => live.has(c)) &&
+      triggers.has(`_x_u_${t.name}`) &&
+      triggers.has(`_x_d_${t.name}`)
+    );
   });
   if (!whole) {
     drop(sql);
