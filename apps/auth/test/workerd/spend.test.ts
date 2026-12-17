@@ -630,9 +630,12 @@ describe("usage", () => {
     const sent = (await sentTo(env.RepoDomain, "r" + String(REPO))).filter(
       (s) => s.path === "/spend/goal",
     );
+    // With its chain, so it reaches the repository as its own seal would.
     expect(sent.map((s) => s.body)).toEqual([
       {
         ownerId: ACCOUNTS.person,
+        chain: [ACCOUNTS.person],
+        budgetId: ACCOUNTS.agent,
         issue: { number: 7 },
         microUsd: 100,
         at: anyNumber,
