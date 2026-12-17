@@ -1596,6 +1596,20 @@ describe("threads: settling, counts and reads", () => {
       as("stranger"),
     );
     expect(await unread(name, "stranger")).toBe(1);
+    // Every signed-in page's header asks for this count: it reads the unread open threads alone
+    // (threads_unread), never every open thread the Inbox has kept.
+    const plan = await runInDurableObject(
+      stubOf(name),
+      (_: InboxDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ detail: string }>(
+            "EXPLAIN QUERY PLAN SELECT COUNT(*) AS n FROM threads INDEXED BY threads_unread WHERE unread = 1 AND done = 0 AND 1",
+          )
+          .toArray()
+          .map((r) => r.detail)
+          .join(" "),
+    );
+    expect(plan).toMatch(/threads_unread/);
     const all = await threadsOf(name, "stranger", "?all=true");
     expect(all.threads.map((t) => t.threadId)).not.toContain(second.threadId);
     expect(
