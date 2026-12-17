@@ -5897,6 +5897,42 @@ describe("the feed and reviews, as a reader sees them", () => {
     expect(await userNow("member")).toMatchObject({
       now: { status: { text: "Ours", scope: { kind: "home" } } },
     });
+
+    // One that names an issue in a private repository: seen where the caller's credential reads its
+    // issues, not by its role alone (a token narrowed to another repository, or without issues).
+    await ok(home, "PUT", "/user-status", as("orgAgent"), {
+      text: "Fixing octo-org/vault#1",
+      issue: { repoId: REPOS.orgRepo, repo: "octo-org/vault", number: 1 },
+    });
+    expect(await userNow("member")).toMatchObject({
+      now: { status: { text: "Fixing octo-org/vault#1" } },
+      judge: null,
+    });
+    const token = {
+      id: "t-user-status",
+      refs: null,
+      paths: null,
+      expiresAt: null,
+      agentsOrg: null,
+    };
+    for (const [repos, scopes] of [
+      [[REPOS.personRepo], { metadata: "read", issues: "read" }],
+      ["all", { metadata: "read" }],
+    ] as const) {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: { ...principal("member"), token: { ...token, repos, scopes } },
+      });
+      const r = await env.TenantDomain.getByName(home).fetch(
+        "https://tenant.local/user-status?accountId=" + String(A.orgAgent),
+        { headers: { Authorization: "Bearer " + seal } },
+      );
+      expect(await r.json(), JSON.stringify(repos)).toEqual({
+        now: null,
+        judge: null,
+      });
+    }
   });
 
   it("refuses a status that isn't an agent's at its home, or is past its limits", async () => {

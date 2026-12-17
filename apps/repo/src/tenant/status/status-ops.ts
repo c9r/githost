@@ -339,13 +339,22 @@ function seenBy(
     (accountId: number) =>
       accountId === p.id || (!narrowed && answersFor(access, accountId)),
   );
+  // The credential must read the repository's issues (its token's and grant's repositories and
+  // permissions), wherever the repository is: a role alone isn't enough. The front's said/ call
+  // asks the same of another owner's.
+  const refused = once(
+    (repoId: number) =>
+      TenantAuth.refusalWithin(access, p, repoId, "issues", "read") !== null,
+  );
   const reads = once((repoId: number) => readsRepoHere(access, p, repoId));
   const inside = once(() => !narrowed && TenantAuth.isInside(access, p));
   return (status) => {
     if (answers(status.agentId)) return true;
     const { issue, scope } = status;
     if (issue !== null)
-      return reads(issue.repoId) || { kind: "repo", repoId: issue.repoId };
+      return refused(issue.repoId)
+        ? false
+        : reads(issue.repoId) || { kind: "repo", repoId: issue.repoId };
     switch (scope.kind) {
       case "public":
         return true;
