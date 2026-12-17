@@ -7,6 +7,7 @@
 // MCP session for 15 minutes (program design/mcp.md, "SessionDomain"), where the gateway sealed it
 // under AUTH_SECRET. The view is given the row's id. A session is its principal's alone, so another
 // connection's binding isn't found (the gateway's not_yours), and an expired one isn't either.
+import { subjectLinks } from "@githost/github-shapes/notifications";
 import { issueSlug } from "@githost/lib/record-page";
 import { namedByIds, reposByIds } from "@githost/directory/read";
 import * as InboxClient from "@githost/repo/inbox";
@@ -493,7 +494,12 @@ const showOpen: Tool = {
         kind,
         title: t.subject.title,
         repo,
-        page: t.subject.url !== "" ? t.subject.url : ctx.links + "/" + repo,
+        // Its web page, absolute: the Inbox keeps a by-id path (or none).
+        page:
+          t.subject.url !== ""
+            ? subjectLinks(ctx.links, repo, t.subject.type, t.subject.url)
+                .html_url
+            : ctx.links + "/" + repo,
         at: iso(t.updatedAt) ?? "",
       });
     }
