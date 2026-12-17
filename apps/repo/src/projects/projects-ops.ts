@@ -116,9 +116,18 @@ async function roleOf(
         : standing === "reader" && p.baseRole !== "none"
           ? "read"
           : "none";
-  if (p.public && Projects.ROLE_RANK[role] < Projects.ROLE_RANK.read)
+  // A collaborator's own role here, when it's higher (GitHub's project collaborators).
+  const own =
+    ctx.caller === undefined
+      ? undefined
+      : ProjectsSql.selectCollaboratorRole(ctx.sql, ctx.caller.id);
+  const best =
+    own !== undefined && Projects.ROLE_RANK[own] > Projects.ROLE_RANK[role]
+      ? own
+      : role;
+  if (p.public && Projects.ROLE_RANK[best] < Projects.ROLE_RANK.read)
     return "read";
-  return role;
+  return best;
 }
 
 /** At least `need`, or 404 for one who can't read it and 403 for one who reads but can't do this. */
@@ -1362,6 +1371,33 @@ async function patchView(
   return { ...framed(ctx), view: v };
 }
 
+/**
+ * updateProjectV2Collaborators: an admin's. Each set gives a person or an agent a role on this
+ * Project, or takes it away ("none"); the answer is every collaborator after it.
+ */
+async function updateCollaborators(
+  ctx: ProjectContext,
+  sets: readonly Projects.CollaboratorSet[],
+): Promise<Projects.FramedCollaborators> {
+  await allowed(ctx, "admin");
+  // Counted before anything is written: a refusal leaves the collaborators as they were.
+  const after = new Map(
+    ProjectsSql.selectCollaborators(ctx.sql).map((c) => [c.person.id, c.role]),
+  );
+  for (const s of sets)
+    if (s.role === "none") after.delete(s.person.id);
+    else after.set(s.person.id, s.role);
+  if (after.size > Projects.MAX_COLLABORATORS)
+    invalid(
+      `a Project has at most ${String(Projects.MAX_COLLABORATORS)} collaborators`,
+    );
+  ProjectsSql.setCollaborators(ctx.sql, sets, ctx.now);
+  return {
+    ...framed(ctx),
+    collaborators: ProjectsSql.selectCollaborators(ctx.sql),
+  };
+}
+
 /** deleteProjectV2View: a writer's; the view as it was. A Project keeps at least one. */
 async function deleteView(
   ctx: ProjectContext,
@@ -1509,6 +1545,7 @@ export type {
 };
 export {
   grid,
+  updateCollaborators,
   page,
   roadmap,
   viewItems,

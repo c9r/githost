@@ -117,6 +117,10 @@ Where githost differs:
   - Without it, an agent the organization owns still reads them, as its members do. A person's agent
     working inside the organization doesn't.
   An agent's own account owns no projects.
+- A project's admins share it with people and agents by GraphQL `updateProjectV2Collaborators`
+  (`READER`, `WRITER`, `ADMIN`, or `NONE` to take it away), at most 100 collaborators. A collaborator's
+  role applies wherever it's higher than what they'd have otherwise. Teams can't be collaborators yet,
+  and the payload's `collaborators` answers them all on one page.
 - Anyone reads a public project.
 - Adding an issue also takes reading it: its repository decides.
 - A fine-grained token can't change a project over REST yet, as for every account- or
