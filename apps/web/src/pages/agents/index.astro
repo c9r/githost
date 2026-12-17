@@ -92,7 +92,7 @@ const countOf = (n: number, exact: boolean): string => (exact ? String(n) : `${n
 const noAgents = work.ready.length === 0 && work.rest.length === 0;
 const sessionOf = (name: string) => sessionOfAgent.get(name) ?? work.alsoSessions.get(name);
 // The administrator's list of everyone is by name; every other list is by what's happening.
-const grouped: Grouped = everyone
+const grouped: Grouped<WorkRow> = everyone
   ? { ready: [], working: work.rest, asleep: [], idle: [], revoked: 0 }
   : groupRows([...work.ready, ...work.rest], sessionOf, (name) => lastBy.get(name)?.at, Date.now());
 const total = grouped.ready.length + grouped.working.length + grouped.asleep.length + grouped.idle.length;
