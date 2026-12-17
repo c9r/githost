@@ -119,7 +119,7 @@ void describe("issues", () => {
     );
   });
 
-  void it("shows whom a comment mentioned and whether each heard it to its author, each agent to its owner, and none to anyone else", async () => {
+  void it("shows whom a comment mentioned and whether each heard it to its author, each agent to its owner and itself, and none to anyone else", async () => {
     const heard = {
       login: "mona/helper",
       type: "Bot",
@@ -152,6 +152,14 @@ void describe("issues", () => {
       5,
     );
     assert.equal("mentioned" in stranger, false);
+    // The mentioned agent sees its own entry, and only its own (githost#70).
+    const itself = await getComment(
+      world({ accountId: AGENT }).deps,
+      "mona",
+      "kiosk",
+      5,
+    );
+    assert.deepEqual(itself.mentioned, [heard]);
     assert.equal(MONA, mona.accountId);
   });
 

@@ -661,6 +661,7 @@ function coverResult(value: unknown): CoverResult | undefined {
   const bytes: unknown = Reflect.get(value, "bytes");
   if (typeof key !== "string" || !count(objects) || !count(bytes))
     return undefined;
+  const reheaded = Reflect.get(value, "reheaded") === true;
   // Its timings ride along when they're counts (the repository logs them); else they're left out.
   const msRaw: unknown = Reflect.get(value, "ms");
   const t = (k: string): unknown =>
@@ -675,7 +676,8 @@ function coverResult(value: unknown): CoverResult | undefined {
       ? { ms: { fill, wait, build } }
       : {};
   const parted: unknown = Reflect.get(value, "parted");
-  if (parted === undefined) return { key, objects, bytes, ...ms };
+  const rh = reheaded ? { reheaded: true as const } : {};
+  if (parted === undefined) return { key, objects, bytes, ...ms, ...rh };
   const prefix: unknown =
     typeof parted === "object" && parted !== null
       ? Reflect.get(parted, "prefix")
@@ -694,7 +696,14 @@ function coverResult(value: unknown): CoverResult | undefined {
     parts > 0 &&
     count(total) &&
     total === bytes
-    ? { key, objects, bytes, parted: { prefix, parts, total }, ...ms }
+    ? {
+        key,
+        objects,
+        bytes,
+        parted: { prefix, parts, total },
+        ...ms,
+        ...rh,
+      }
     : undefined;
 }
 
@@ -1269,14 +1278,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         .map(([p, g]) => `${p}:${g}`)
         .join(","),
     });
+    /** The job's packs as RepoDomain counted them: what a cover's flight is admitted by before its fill. */
+    const counts = { objects: 0, bytes: 0 };
     for (const [name, field] of [
       [OBJECTS, "objects"],
       [BYTES, "bytes"],
     ] as const) {
       const n: unknown =
         typeof r === "object" && r !== null ? Reflect.get(r, field) : undefined;
-      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
+      if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) {
         headers.set(name, String(n));
+        counts[field] = n;
+      }
     }
     // This object holds its call through the job (runJob), so a rewrite answers when it ends
     // (reclaim.rs `wait`), not after its first seconds with a 202.
@@ -1322,9 +1335,11 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                       ...(job.beyond === undefined
                         ? {}
                         : { haves: [job.beyond.tip], exclude: job.beyond.key }),
+                      // With the packs' counts, so the engine begins the flight (and its
+                      // followers hear it) before it fills them (cover.rs flown).
                       ...(job.flight === undefined
                         ? {}
-                        : { flight: job.flight }),
+                        : { flight: { ...job.flight, ...counts } }),
                     },
                     rootsKey: job.rootsKey,
                   }

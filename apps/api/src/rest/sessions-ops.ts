@@ -243,6 +243,9 @@ function sessionOut(
     unheard_since: iso(s.unheardAt),
     // Absent from an auth older than them: none.
     waiting_until: iso(s.waitsUntil ?? null),
+    // Whether it runs under Remote Control; its link only for the person whose login it runs on.
+    remote_control: s.remoteControl,
+    remote_control_url: s.remoteControlUrl,
     failed: failedOut(s.failed),
     role: s.guide?.role ?? null,
     guide:

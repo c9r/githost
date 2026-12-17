@@ -428,6 +428,8 @@ const WHO: Account.WhoAmI = {
     unheardAt: null,
     wakeRefused: null,
     waitsUntil: null,
+    remoteControl: false,
+    remoteControlUrl: null,
     failed: null,
     goalSetAt: Date.UTC(2026, 11, 3),
     goalSetBy: 101,
@@ -483,6 +485,8 @@ const SCOUT_SESSION: Session.View = {
   unheardAt: null,
   wakeRefused: null,
   waitsUntil: null,
+  remoteControl: false,
+  remoteControlUrl: null,
   failed: null,
   goalSetAt: Date.UTC(2026, 11, 3),
   goalSetBy: 101,
@@ -2741,8 +2745,8 @@ describe("the issue tools", () => {
     ]);
   });
 
-  it("issue says when the agents a comment mentioned heard it: to a reader who isn't its author, only their own (program#379)", async () => {
-    const w = fakeWorld({
+  function mentionedWorld(): ReturnType<typeof fakeWorld> {
+    return fakeWorld({
       repo: (s) => {
         const answer = repoAnswer(s);
         if (!s.path.startsWith("/issues/7/page")) return answer;
@@ -2769,6 +2773,10 @@ describe("the issue tools", () => {
         };
       },
     });
+  }
+
+  it("issue says when the agents a comment mentioned heard it: to a reader who isn't its author, only their own (program#379)", async () => {
+    const w = mentionedWorld();
     const r = await callTool(w, w.accounts.person.token, "issue", {
       repo: "mona/kiosk",
       number: 7,
@@ -2781,6 +2789,33 @@ describe("the issue tools", () => {
       "items",
     );
     // Mona didn't write it (102 did): she sees her own agent, heard, and not someone else's.
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: 9,
+        mentioned: [
+          {
+            login: "mona/scout",
+            heard_at: "2026-12-03T00:00:00.000Z",
+            heard_in: "s-1",
+          },
+        ],
+      }),
+    ]);
+  });
+
+  it("issue shows the agent a comment mentioned its own entry, though it doesn't own itself (program#379)", async () => {
+    const w = mentionedWorld();
+    const r = await callTool(w, w.accounts.agent.token, "issue", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const items = at(
+      r.body,
+      "result",
+      "structuredContent",
+      "timeline",
+      "items",
+    );
     expect(items).toEqual([
       expect.objectContaining({
         id: 9,

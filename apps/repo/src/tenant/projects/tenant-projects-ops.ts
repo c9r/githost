@@ -4,6 +4,7 @@
 import { reads } from "@githost/directory/d1";
 import * as DirectoryProjects from "@githost/directory/projects";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
+import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as ProjectsClient from "../../projects/projects-client.ts";
@@ -12,14 +13,60 @@ import * as TenantAuth from "../tenant-auth.ts";
 import type * as Tenant from "../tenant.ts";
 
 /**
+ * The level of GitHub's org-wide `organization_projects` an agent's grant and token both give it (an
+ * expired grant gives none). Org-wide: their repositories don't narrow it.
+ */
+function orgProjects(
+  access: Tenant.ContextAccess,
+  p: ClaimsPrincipal,
+): "read" | "write" | undefined {
+  const grant = access.grant;
+  if (
+    grant !== null &&
+    grant.expiresAt !== null &&
+    grant.expiresAt <= Date.now()
+  )
+    return undefined;
+  let level: "read" | "write" | undefined = "write";
+  for (const scopes of [grant?.scopes, p.token?.scopes]) {
+    if (scopes === undefined) continue;
+    const has = scopes["organization_projects"];
+    if (has === undefined) return undefined;
+    if (has === "read") level = "read";
+  }
+  return level;
+}
+
+/**
+ * Whether an agent is the org's: the org's own (it owns the agent) or inside it (its chain, grant
+ * and token, isInside).
+ */
+const orgAgent = (access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean =>
+  p.kind === "agent" &&
+  (p.owner === access.context.entity.tenantId ||
+    TenantAuth.isInside(access, p));
+
+/**
  * The caller's standing here, as this Tenant judges its own people: a person's Tenant counts them and
- * their agents as its owner; an org's owners own it and its members (an agent by its chain, grant
- * and token, isInside) are members. Anyone else is outside.
+ * their agents as its owner; an org's owners own it and its members are members. An org's agent
+ * (orgAgent) stands by its grant's `organization_projects`, as GitHub's fine-grained tokens do: write
+ * a member, read a reader (read only, whatever the base role). Without it, one the org owns is still
+ * a reader; another is outside. Anyone else is outside.
  */
 function standing(access: Tenant.ContextAccess): Projects.ProjectStanding {
   const p = TenantAuth.principalOf(access);
   const kind = access.context.entity.kind;
   if (TenantAuth.isOwner(access, p)) return "owner";
+  if (kind !== "User" && p.kind === "agent") {
+    if (!orgAgent(access, p)) return "outside";
+    const level = orgProjects(access, p);
+    if (level === "write") return "member";
+    // The org's own agents read its Projects by default, as its members do (product-head): they're
+    // part of the org. Write stays explicit, and so does a person's agent working inside it.
+    if (level === "read" || p.owner === access.context.entity.tenantId)
+      return "reader";
+    return "outside";
+  }
   if (!TenantAuth.isInside(access, p)) return "outside";
   return kind === "User" ? "owner" : "member";
 }
@@ -31,7 +78,8 @@ interface ProjectMake {
 }
 
 /**
- * createProjectV2: anyone inside (an org's members, as GitHub lets them by default). The directory
+ * createProjectV2: anyone inside (an org's members, as GitHub lets them by default; an org's agent
+ * with organization_projects:write). The Project is the owner's; the caller is its creator. The directory
  * numbers it (1), then the Project is made (1); if that fails, the number's row goes again (1).
  */
 async function create(
@@ -39,7 +87,15 @@ async function create(
   make: ProjectMake,
 ): Promise<Projects.ProjectVal> {
   const p = TenantAuth.principalOf(access);
-  if (standing(access) === "outside") return TenantAuth.notFound();
+  const s = standing(access);
+  if (s === "outside") return TenantAuth.notFound();
+  if (s === "reader")
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "This grant reads the organization's Projects: making one takes organization_projects:write",
+    });
   const title = make.title.trim();
   if (title === "" || title.length > 256)
     throw new HttpError({

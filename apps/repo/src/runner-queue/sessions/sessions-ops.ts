@@ -19,6 +19,8 @@ interface MoveOptions {
   readonly kept?: readonly RunnerQueue.KeptWork[] | undefined;
   /** Asleep on its owner's Claude limit until then (ms): told to the agent's Account. */
   readonly until?: number | undefined;
+  /** Its Remote Control link, as its runner said it (an ack or a report): told only when it's new. */
+  readonly remoteControlUrl?: string | undefined;
 }
 
 function tellOf(
@@ -38,6 +40,7 @@ function tellOf(
       workdir: o.workdir ?? null,
       kept: o.kept ?? null,
       until: o.until ?? null,
+      remoteControlUrl: s.remoteControlUrl,
     },
     now,
   );
@@ -58,6 +61,12 @@ function moveSession(
   const sql = context.sql;
   const before = SessionsSql.selectSession(sql, id);
   if (before === undefined || before.state === "ended") return undefined;
+  // A new link is told even when nothing else moved: a respawn says the same one, which tells nobody,
+  // and a resume that couldn't reattach says its new one.
+  const linked =
+    o.remoteControlUrl === undefined
+      ? undefined
+      : SessionsSql.setRemoteControlUrl(sql, id, o.remoteControlUrl);
   if (before.state === "stopping" && state !== "ended") {
     if (o.nativeId !== undefined) {
       const noted = SessionsSql.setNativeId(sql, id, o.nativeId);
@@ -66,7 +75,11 @@ function moveSession(
     }
     return undefined;
   }
-  if (before.state === state && o.nativeId === undefined) return undefined;
+  if (before.state === state && o.nativeId === undefined) {
+    if (linked !== undefined && o.quiet !== true)
+      tellOf(context, linked, o, now);
+    return undefined;
+  }
   const after = SessionsSql.updateState(
     sql,
     id,
@@ -238,6 +251,7 @@ function reconcile(
           })
         : moveSession(context, s.session, s.state, now, {
             nativeId: s.native_id,
+            remoteControlUrl: s.remote_control_url,
           });
     if (m !== undefined) moved.push(m);
   }
