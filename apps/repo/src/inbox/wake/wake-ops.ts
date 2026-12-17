@@ -212,7 +212,11 @@ async function judge(
   const context = access.context;
   const { sql, storage } = context;
   const at = context.ports.now();
-  const listening = context.state.getWebSockets().length > 0;
+  // Only an open channel listens: one closing is still listed until its close is handled (and
+  // after), and counting it put the wake off a minute.
+  const listening = context.state
+    .getWebSockets()
+    .some((s) => s.readyState === WebSocket.OPEN);
   const j = storage.transactionSync(() => {
     const go = takeMark(sql, WakeSql.JUDGE_MARK, message.bit, at, message);
     return go === "run" ? check(context, listening, at) : undefined;
