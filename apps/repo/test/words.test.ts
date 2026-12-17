@@ -20,6 +20,7 @@ import {
   acting,
   withCollab,
 } from "./fixtures/collab-world.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const SECRET = "hunter2-is-the-password";
 const A = "a".repeat(40);
@@ -75,13 +76,11 @@ function tablesWith(sql: SqlStorage, kept: readonly string[]): string[] {
 }
 
 /** What the feed shows of each comment or review once the Tenant has applied all it was sent. */
-function shown(sql: SqlStorage): Record<string, string> {
+function shown(context: Repo.Context): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const row of sql
-    .exec<{ event: string }>(
-      "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq",
-    )
-    .toArray()) {
+  for (const row of ReplicationOps.pending(context).filter((r) =>
+    r.dest.startsWith("tenant:"),
+  )) {
     const e = parseEvent(JSON.parse(row.event));
     if (e === null) throw new Error("the Tenant refuses " + row.event);
     if (e.type === "feed/reworded")
@@ -100,8 +99,11 @@ function shown(sql: SqlStorage): Record<string, string> {
   return out;
 }
 
-/** The outbox holds what was said until it's sent: in order, so the last word wins (`shown`). */
-const SENT = "replication_out";
+/**
+ * The outbox holds what was said until it's sent: in order, so the last word wins (`shown`). Items
+ * for a destination that's behind are held in stream_held.
+ */
+const SENT = "stream_held";
 
 describe("words taken back leave every copy", () => {
   it("a comment: edited, deleted, and restored", async () => {
@@ -125,7 +127,7 @@ describe("words taken back leave every copy", () => {
       const afterEdit = tablesWith(sql, [SENT]);
       const deleted = post();
       IssuesOps.deleteComment(access, owner, deleted, T0 + 3);
-      const said = shown(sql);
+      const said = shown(access.context);
       // The tombstone's own row keeps the text for its window, and no read gives it.
       const afterDelete = tablesWith(sql, [SENT, "issue_comments"]);
       IssuesOps.restoreVersion(
@@ -140,7 +142,7 @@ describe("words taken back leave every copy", () => {
         afterEdit,
         afterDelete,
         said,
-        restored: shown(sql)["issue-comment/" + String(deleted)],
+        restored: shown(access.context)["issue-comment/" + String(deleted)],
       };
     });
     expect(out.afterEdit).toEqual([]);
@@ -164,16 +166,13 @@ describe("words taken back leave every copy", () => {
             T0 + 1,
           );
       }
-      shown(sql);
+      shown(access.context);
       return {
         tables: tablesWith(sql, [SENT]),
         // Told nobody's Inbox the text, edited or not.
-        inboxes: sql
-          .exec<{ n: number }>(
-            "SELECT COUNT(*) AS n FROM replication_out WHERE dest LIKE 'inbox:%' AND event LIKE ?",
-            "%" + SECRET + "%",
-          )
-          .one().n,
+        inboxes: ReplicationOps.pending(access.context).filter(
+          (r) => r.dest.startsWith("inbox:") && r.event.includes(SECRET),
+        ).length,
       };
     });
     expect(left).toEqual({ tables: [], inboxes: 0 });
@@ -214,7 +213,7 @@ describe("words taken back leave every copy", () => {
       );
       return {
         ids: [edited, deleted, review],
-        said: shown(sql),
+        said: shown(access.context),
         left: tablesWith(sql, [SENT, "review_comments"]),
       };
     });
@@ -248,7 +247,7 @@ describe("words taken back leave every copy", () => {
         .exec<{ id: number }>("SELECT review_id AS id FROM reviews")
         .one().id;
       PullsOps.editReview(access, person, number, review, "Say more", T0 + 2);
-      shown(sql);
+      shown(access.context);
       return {
         decided,
         kept,

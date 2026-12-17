@@ -265,13 +265,12 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   // Events: delivery.
   repo_retention:
     "when the source's next retention step is due, and the size last warned about: the target's own events arm its own",
-  repo_event_cursor:
-    "how far the source's Tenant acked the stream: the target's starts its own",
 
-  // Replication: delivery to the payer's Tenant and to Inboxes.
-  replication_cursor:
-    "replication cursors: the target's destinations start their own",
-  replication_out: "events in flight to the source's Tenant and Inboxes",
+  // The stream from the log: delivery to the payer's Tenant and to Inboxes.
+  stream_fanout:
+    "how far the source's fan-out went: the target's starts past its restored events",
+  stream_behind: "the source's destinations behind: the target's own are its own",
+  stream_held: "items held for the source's destinations behind",
 
   // Forks: the fork ledger. A restore is a repository of its own.
   fork_network: "a fork network's id: a restore is a repository of its own",

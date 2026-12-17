@@ -10,6 +10,7 @@
 // table (the actor queue, replication's outbox, stored, the export's own) aren't touched: they hold
 // this repository's work in flight. The repository's row keeps this repository's identity and takes
 // the export's settings.
+import { SLOTS } from "../replication/replication-ops.ts";
 import type {
   DurableObjectStorage,
   SqlStorage,
@@ -491,6 +492,13 @@ function commit(
   sql.exec(
     "INSERT INTO sqlite_sequence (name, seq) SELECT 'repo_events', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'repo_events')",
     lastEvent,
+  );
+  // The restored events were never this repository's to send: its fan-out starts past them.
+  sql.exec(
+    "INSERT INTO stream_fanout (id, done) SELECT 1, COALESCE(MAX(seq), 0) * ? + ? - 1 FROM repo_events WHERE true " +
+      "ON CONFLICT (id) DO UPDATE SET done = MAX(done, excluded.done)",
+    SLOTS,
+    SLOTS,
   );
   // Packs under this repository's key, as the objects were uploaded.
   const rekey = (k: string): string => targetKey + k.slice(k.indexOf("/"));

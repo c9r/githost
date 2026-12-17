@@ -22,6 +22,7 @@ import {
   thrown,
   withCollab,
 } from "./fixtures/collab-world.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const owner = acting(OWNER, "admin");
 const person = acting(PERSON, "read");
@@ -1127,13 +1128,10 @@ describe("issues: a comment's reach", () => {
           )
           .toArray()
           .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach),
-        excerpts: sql
-          .exec<{ payload: string }>(
-            "SELECT json_extract(event, '$.payload') AS payload FROM replication_out " +
-              "WHERE json_extract(event, '$.kind') = 'issues.comment_created' ORDER BY seq",
-          )
-          .toArray()
-          .map((r) => (JSON.parse(r.payload) as { excerpt?: unknown }).excerpt),
+        excerpts: ReplicationOps.pending(access.context)
+          .map((r) => JSON.parse(r.event) as { kind?: unknown; payload?: { excerpt?: unknown } })
+          .filter((e) => e.kind === "issues.comment_created")
+          .map((e) => e.payload?.excerpt),
       };
     });
     // The first five a writer mentions are asked to look now; the sixth isn't.

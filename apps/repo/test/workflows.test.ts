@@ -57,6 +57,7 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { recorded } from "../src/repo/acting.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const OWNER = 11;
 const STRANGER = 22;
@@ -601,11 +602,10 @@ describe("a hook on an issue", () => {
       await land(w, tells);
       bug(w, WRITER);
       await react(w);
-      return w.access.context.sql
-        .exec<{ dest: string; event: string }>(
-          "SELECT dest, event FROM replication_out WHERE dest LIKE 'inbox:%' AND event LIKE '%look at%'",
+      return ReplicationOps.pending(w.access.context)
+        .filter(
+          (r) => r.dest.startsWith("inbox:") && r.event.includes("look at"),
         )
-        .toArray()
         .map((r) => ({
           to: r.dest.split("@")[0],
           delivery: (JSON.parse(r.event) as { delivery: Inbox.Delivery })
@@ -635,16 +635,12 @@ describe("a hook on an issue", () => {
     const got = await inWorld(hides, async (w) => {
       await land(w, hides);
       bug(w, WRITER);
-      const { sql } = w.access.context;
-      sql.exec("DELETE FROM replication_out");
+      ReplicationOps.forgetPending(w.access.context);
       await react(w);
       return {
         body: comments(w)[0]?.body,
-        told: sql
-          .exec<{ dest: string; event: string }>(
-            "SELECT dest, event FROM replication_out WHERE dest LIKE 'inbox:%' ORDER BY seq",
-          )
-          .toArray()
+        told: ReplicationOps.pending(w.access.context)
+          .filter((r) => r.dest.startsWith("inbox:"))
           .map((r) => ({
             to: r.dest.split("@")[0],
             d: (JSON.parse(r.event) as { delivery: Inbox.Delivery }).delivery,
@@ -1400,11 +1396,9 @@ describe("one push of many issue files", () => {
         );
       await react(w);
       return {
-        told: w.access.context.sql
-          .exec(
-            "SELECT 1 FROM replication_out WHERE dest LIKE 'inbox:%' AND event LIKE '%opened #%'",
-          )
-          .toArray().length,
+        told: ReplicationOps.pending(w.access.context).filter(
+          (r) => r.dest.startsWith("inbox:") && r.event.includes("opened #"),
+        ).length,
         // More than a page of them: read whole.
         runs: w.access.context.sql
           .exec<{ message: string | null }>(
@@ -1443,11 +1437,8 @@ describe("a build", () => {
       );
   };
   const told = (w: World): string[] =>
-    w.access.context.sql
-      .exec<{ dest: string }>(
-        "SELECT dest FROM replication_out WHERE dest LIKE 'inbox:%' AND event LIKE '%done%'",
-      )
-      .toArray()
+    ReplicationOps.pending(w.access.context)
+      .filter((r) => r.dest.startsWith("inbox:") && r.event.includes("done"))
       .map((r) => r.dest.split("@")[0] ?? "");
 
   it("tells whoever began it, which another act of theirs wouldn't", async () => {
@@ -1578,11 +1569,10 @@ describe("a draft release", () => {
         return {
           stranger: await listed(STRANGER),
           writer: await listed(WRITER),
-          said: w.access.context.sql
-            .exec<{ event: string }>(
-              "SELECT event FROM replication_out WHERE dest LIKE 'inbox:%' AND event LIKE '%look%'",
+          said: ReplicationOps.pending(w.access.context)
+            .filter(
+              (r) => r.dest.startsWith("inbox:") && r.event.includes("look"),
             )
-            .toArray()
             .map((r) => r.event),
         };
       },
@@ -1767,11 +1757,9 @@ describe("a hook that starts an agent", () => {
       });
       // The notice went all the same.
       expect(
-        w.access.context.sql
-          .exec(
-            "SELECT 1 FROM replication_out WHERE dest LIKE 'inbox:%' AND event LIKE '%a bug%'",
-          )
-          .toArray(),
+        ReplicationOps.pending(w.access.context).filter(
+          (r) => r.dest.startsWith("inbox:") && r.event.includes("a bug"),
+        ),
       ).toHaveLength(1);
     });
   });

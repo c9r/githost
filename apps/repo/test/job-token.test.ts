@@ -22,6 +22,7 @@ import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const HEAD = "a".repeat(40);
 const AT = 1_765_000_000_000;
@@ -238,12 +239,12 @@ describe("what a job's token writes", () => {
       { body: "Fixed" },
     );
     expect(edited.status, JSON.stringify(edited.body)).toBe(200);
-    const inboxes = await inSql(w, (sql) =>
-      sql
-        .exec<{ dest: string }>("SELECT DISTINCT dest FROM replication_out")
-        .toArray()
-        .map((r) => r.dest),
-    );
+    const inboxes = await runInDurableObject(w.stub, (d: RepoDomain) => {
+      const context = d.initContext();
+      return context === undefined
+        ? []
+        : [...new Set(ReplicationOps.pending(context).map((r) => r.dest))];
+    });
     expect(
       inboxes.filter((d) => d.includes("inbox") && d.includes("-")),
     ).toEqual([]);

@@ -31,6 +31,7 @@ import {
   noEngine,
   type EngineCall,
 } from "./fixtures/engine-fake.ts";
+import * as ReplicationOps from "../src/replication/replication-ops.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -98,12 +99,8 @@ function notices(
   access: Repo.ContextAccess,
   accountId: number,
 ): Inbox.Delivery[] {
-  return access.context.sql
-    .exec<{ event: string }>(
-      "SELECT event FROM replication_out WHERE dest LIKE ? ORDER BY seq",
-      "inbox:" + String(accountId) + "@%",
-    )
-    .toArray()
+  return ReplicationOps.pending(access.context)
+    .filter((r) => r.dest === "inbox:" + String(accountId))
     .flatMap((r) => {
       const v = JSON.parse(r.event) as {
         type: string;
