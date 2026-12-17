@@ -146,8 +146,8 @@ function applyRefs(
   ReclaimOps.noteHidden(
     access.context.sql,
     {
-      kept: commands.some(
-        (c, i) => results[i]?.ok === true && RefsSql.keeps(c),
+      kept: commands.flatMap((c, i) =>
+        results[i]?.ok === true && RefsSql.keeps(c) ? [c.old] : [],
       ),
       moved:
         write.visibleOnly !== true &&

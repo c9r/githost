@@ -280,7 +280,6 @@ function said(
 interface Enterer {
   readonly acting: Issues.Acting;
   readonly bypass: boolean;
-  readonly version: number | null;
 }
 
 /**
@@ -370,8 +369,7 @@ function enqueue(
       seq,
       head: pull.headOid,
       enqueuer: by.acting.actor,
-      // Its seal's version: the landing, acting as the enqueuer, refuses it once that's stale.
-      // Its seal's chain: an organization's agent holds a role here only through it.
+      act: by.acting.act,
       jump,
       at: now,
     });
@@ -921,25 +919,38 @@ function landAsk(
   ref: MergeQueue.StepRef,
 ): Path.LandAsk | null {
   const { sql } = access.context;
-  const e = MergeQueueSql.selectEntry(sql, ref.number);
-  if (
-    e?.gen !== ref.gen ||
-    e.state !== "locked" ||
-    e.groupBase === null ||
-    e.groupHead === null
-  )
-    return null;
-  const q = queueOf(sql, e.base);
-  if (q === null) return null;
-  return {
-    number: e.number,
-    base: e.base,
-    head: e.head,
-    groupBase: e.groupBase,
-    groupHead: e.groupHead,
-    method: METHODS[q.config.method],
-    enqueuer: e.enqueuer,
-  };
+  const first = MergeQueueSql.selectEntry(sql, ref.number);
+  if (first?.gen !== ref.gen || first.state !== "locked") return [];
+  const q = queueOf(sql, first.base);
+  if (q === null) return [];
+  const asks: Path.LandAsk[] = [];
+  for (const e of MergeQueueSql.selectBase(sql, first.base)) {
+    if (
+      asks.length >= MAX_LAND_TOGETHER ||
+      e.state !== "locked" ||
+      e.groupBase === null ||
+      e.groupHead === null
+    )
+      break;
+    const ahead = asks.at(-1);
+    if (
+      ahead === undefined
+        ? e.number !== first.number
+        : e.groupBase !== ahead.groupHead
+    )
+      break;
+    asks.push({
+      number: e.number,
+      base: e.base,
+      head: e.head,
+      groupBase: e.groupBase,
+      groupHead: e.groupHead,
+      method: METHODS[q.config.method],
+      enqueuer: e.enqueuer,
+      by: e.by,
+    });
+  }
+  return asks;
 }
 
 /** The gate's reason while code owners for the head and tip aren't known yet (merge-gate.ts). */
