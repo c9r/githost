@@ -491,9 +491,10 @@ function parseDeliver(body: unknown): ParsedBatch {
       isObject(e) && isInt(e.seq) ? e.seq : contract("Every event needs a seq");
     return { seq, event: parseEvent(e), raw: e };
   });
+  // Increasing, with gaps: a Repo numbers its items by its log (replication-ops.ts SLOTS).
   for (let i = 1; i < events.length; i++)
-    if (events[i]?.seq !== (events[i - 1]?.seq ?? 0) + 1)
-      contract("Events must be in seq order and contiguous");
+    if ((events[i]?.seq ?? 0) <= (events[i - 1]?.seq ?? 0))
+      contract("Events must be in increasing seq order");
   return { stream, events };
 }
 
@@ -872,8 +873,8 @@ function failClosed(
 
 /**
  * `POST /replication/deliver`: apply the batch in one transaction. Events at or before the last
- * ack are acked again (a resend); a batch that starts past the next seq is answered `resendFrom`
- * and nothing is applied.
+ * ack are acked again (a resend). Seqs increase with gaps; the sender keeps what isn't acked and
+ * sends it in order, so a gap is never a loss.
  */
 function deliver(context: Tenant.Context, body: unknown): DeliverAnswer {
   const batch = parseDeliver(body);
@@ -959,7 +960,6 @@ function applyBatch(
     if (epoch > here.epoch) IngestSql.clearLatest(context.sql, batch.stream);
     const first = batch.events[0];
     if (first === undefined) return { acked, refused: [] };
-    if (first.seq > acked + 1) return { resendFrom: acked + 1 };
     const refused: number[] = [];
     let last = acked;
     const now = Date.now();
