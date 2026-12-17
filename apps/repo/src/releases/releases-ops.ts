@@ -222,6 +222,8 @@ function releaseEvent(
   row?: ReleasesSql.Row,
   /** What an edit did beside editing: unpublished it, or made a published prerelease a release. */
   turned?: "unpublished" | "released",
+  /** An edit's old values, as GitHub's `changes` has them. */
+  changes?: { [key: string]: Events.Json },
 ): void {
   const r =
     row ?? ReleasesSql.selectRow(context.sql, releaseId) ?? notFound("release");
@@ -240,6 +242,7 @@ function releaseEvent(
         tag: r.tag,
         was: keptOf(r),
         ...(turned === undefined ? {} : { [turned]: true }),
+        ...(changes === undefined ? {} : { changes }),
       },
     },
     now,
@@ -528,6 +531,14 @@ async function updateRelease(
       }) ?? notFound("Release");
     const wasPrerelease = current.prerelease !== 0;
     const prerelease = patch.prerelease ?? wasPrerelease;
+    // GitHub's `changes` on `release` edited: the old name and tag of what the edit changed. Not yet
+    // the old body (GitHub's changes.body.from): issues keep a replaced body as a version rather than
+    // in the event (events/words.ts), and releases keep no versions yet.
+    const changes: { [key: string]: Events.Json } = {};
+    if (patch.name !== undefined && patch.name !== current.name)
+      changes["name"] = { from: current.name };
+    if (patch.tag !== undefined && patch.tag !== current.tag)
+      changes["tag_name"] = { from: current.tag };
     releaseEvent(
       context,
       "releases.edited",
@@ -540,6 +551,7 @@ async function updateRelease(
         : !wasDraft && wasPrerelease && !prerelease
           ? "released"
           : undefined,
+      changes,
     );
     if (wasDraft && !draft)
       releaseEvent(
