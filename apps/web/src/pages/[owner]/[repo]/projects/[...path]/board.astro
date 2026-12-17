@@ -1,8 +1,9 @@
 ---
 /**
- * /projects/<path>/board: the older address of a project's board, answering 301 to /projects/<path>
- * (and /projects/board to /projects), except where the folder is itself named board or overview,
- * whose board is here (lib/record.ts boardPath).
+ * /projects/<path>/board: the older address of a project's board, answering 301 to /projects/<path>,
+ * except where the folder is itself named board or overview, whose board is here; /projects/board
+ * is every project folder's board (lib/record.ts boardPath), the Projects tab being the linked
+ * Projects.
  */
 import ProjectsPage from "../../../../../components/record/ProjectsPage.astro";
 import { boardPage } from "../../../../../lib/board-page";

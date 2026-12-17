@@ -2161,6 +2161,12 @@ describe("goal and role", () => {
     await world();
     const first = await started({ role: role("lead") });
     expect(await guideText()).toBe("Lead it.");
+    expect(
+      await runInDurableObject(
+        env.RepoDomain.getByName("r" + String(PROGRAM)),
+        (_i, state) => state.storage.get("guideFor"),
+      ),
+    ).toEqual({ owner: null, armed: null });
     await move(moveOf(first, 1, "running"));
     await program({ lead: "Lead it well." });
     const renewed = await start({ fresh: true, goal: null });
