@@ -218,6 +218,8 @@ export function codeReads(d: CodeReadDeps) {
         ref?: string | undefined;
         limit?: number | undefined;
         after?: string | undefined;
+        /** Leave merge commits out of the list (they're still walked through). */
+        noMerges?: boolean | undefined;
       } = {},
     ) => {
       try {
@@ -225,7 +227,12 @@ export function codeReads(d: CodeReadDeps) {
           d,
           r,
           "log",
-          given({ ref: q.ref, limit: q.limit ?? 50, after: q.after }),
+          given({
+            ref: q.ref,
+            limit: q.limit ?? 50,
+            after: q.after,
+            noMerges: q.noMerges === true ? true : undefined,
+          }),
         );
       } catch (e) {
         if (

@@ -778,6 +778,7 @@ async function log(call: CodeCall, p: Params): Answer<"log"> {
     start: [oid],
     limit: intParam(p, "limit", 50, 500),
     after: optString(p, "after") ?? null,
+    ...(p["noMerges"] === true ? { noMerges: true } : {}),
   });
   return joinCommits(call, commits);
 }

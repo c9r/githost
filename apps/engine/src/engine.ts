@@ -528,6 +528,8 @@ export interface CodeEngineCommit {
   committer: CodeSignature;
   message: string;
   sessions?: string[];
+  /** In a log that leaves merges out: the newest left-out merge that joined this commit. */
+  landedIn?: string | undefined;
 }
 
 /** A commit on the /code path: the Repo DO drops `tree` and `sessions` and joins who pushed it. */
@@ -988,7 +990,13 @@ export interface CodeActions {
   };
   /** Newest first; resumes after `after` (an oid). 422 CodeTimeout. */
   log: {
-    params: { ref?: string; limit?: number; after?: string };
+    /** `noMerges`: merge commits are walked through, not listed. */
+    params: {
+      ref?: string;
+      limit?: number;
+      after?: string;
+      noMerges?: boolean;
+    };
     answer: CodeListedCommit[];
   };
   /** History of a path, a page at a time: `next` is an opaque cursor. */
