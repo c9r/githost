@@ -373,7 +373,7 @@ impl Gate {
                 // job's estimate covers its peak, and the clone's delta window fits beside it.
                 if beside {
                     let c = container();
-                    eprintln!("gate {}: a request of {} MiB in beside jobs holding {} MiB estimated; anon {} MiB of {} MiB", self.name, weight / MIB, s.jobs / MIB, c.anon / MIB, c.limit / MIB);
+                    eprintln!("gate {}: a request of {} MiB in beside jobs holding {} MiB estimated, {} MiB held in all; anon {} MiB of {} MiB", self.name, weight / MIB, s.jobs / MIB, s.held / MIB, c.anon / MIB, c.limit / MIB);
                 }
                 s.queue.retain(|&(t, _)| t != ticket);
                 s.held += weight;
@@ -415,9 +415,9 @@ impl Gate {
 
     /// Whether a request of `weight` goes in beside the jobs held, though it doesn't fit the budget
     /// with them: it fits beside the other requests, and the container's memory holds it under
-    /// PRESSURE, counting the jobs at the larger of their estimate and the real anon: a repack
-    /// early in its count is far below its peak, and a clone let in then mustn't meet its growth
-    /// (rev-eng). A job (a compaction repack: 554 s of 4M objects on r112, admitted alone) never turns
+    /// PRESSURE, counting everything held at the larger of its estimate and the real anon: a repack
+    /// early in its count is far below its peak, and the clones let in then mustn't meet its growth,
+    /// nor each other's (rev-eng). A job (a compaction repack: 554 s of 4M objects on r112, admitted alone) never turns
     /// a clone away while there's memory for it, and a request is never preempted: a job's estimate
     /// is only an estimate, and the memory is the truth (r112 2026-12-17: an 8089 MiB estimate, 893
     /// MiB anon at its peak, both its clones "busy" after 120 s behind it).
@@ -425,7 +425,7 @@ impl Gate {
         s.jobs > 0
             && (self.budget == 0 || s.held - s.jobs + weight <= self.budget)
             && self.limit > 0
-            && (container().anon.max(s.jobs).saturating_add(weight) as f64) <= PRESSURE * self.limit as f64
+            && (container().anon.max(s.held).saturating_add(weight) as f64) <= PRESSURE * self.limit as f64
     }
 
     fn pressed(&self) -> bool {
@@ -1773,6 +1773,16 @@ mod tests {
         let g = leak(Gate::new("t", 100, 1 << 40));
         let job = g.admit_job(1 << 40).expect("alone");
         assert!(g.admit(1, Duration::from_millis(50)).is_err());
+        drop(job);
+
+        // And the requests already in beside it count too: a second one the budget among requests
+        // would take is refused once the estimates held reach the memory (rev-eng).
+        let l: u64 = 1 << 40;
+        let g = leak(Gate::new("t", l / 2, l));
+        let job = g.admit_job(l / 2).expect("alone");
+        let a = g.admit(l / 5, Duration::from_secs(1)).expect("beside the job");
+        assert!(g.admit(l / 5, Duration::from_millis(50)).is_err(), "past the memory, with the first request's estimate");
+        drop(a);
         drop(job);
 
         // Without a memory figure, nothing goes in beside a job.
