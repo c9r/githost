@@ -131,7 +131,7 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile --prefer-offline
       # A unit part runs whole wherever it's asked. The rest is the gate as it would run, reach
-      # included, less unit; a pull request's is tsc alone (with unit's parts, its gate is tsc,unit).
+      # included, less unit; a pull request's is tsc and config (with unit's parts, its gate is tsc, config and unit).
       - name: Gate
         env:
           PART: ${{ matrix.part }}
@@ -141,7 +141,7 @@ jobs:
           elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             node scripts/gate.ts --except unit
           else
-            node scripts/gate.ts --only tsc
+            node scripts/gate.ts --only tsc,config
           fi
       # main's build, for the next gate to start from: after the gate, whatever it found, since the
       # build is done by then. An exact hit has nothing new, and an existing key is never overwritten.
