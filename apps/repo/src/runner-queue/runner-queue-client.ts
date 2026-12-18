@@ -208,6 +208,7 @@ async function machineCall(
     "upgrade",
     "content-type",
     "content-length",
+    "content-digest",
     "if-none-match",
   ]) {
     const value = request.headers.get(name);

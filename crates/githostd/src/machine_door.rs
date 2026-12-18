@@ -22,8 +22,8 @@
 //! - `PUT /file?path=`: write the body there (`Content-Length` or chunked, at most `MAX_WRITE`), making the
 //!   folders above it. With `If-None-Match: *`, 412 if something is there. With `Content-Digest`,
 //!   bytes that don't match its sha-256 are never kept: 422 `damaged`, to be sent again.
-//! - `GET /tar`'s stream carries no digest: gzip's CRC-32 is its only check.
-//! - `GET /tar?path=`: the folder as a .tar.gz, streamed.
+//! - `GET /tar?path=`: the folder as a .tar.gz, streamed, with no digest: gzip's CRC-32 is its only
+//!   check.
 //! - `GET /lately?within=`: files changed in the last `within` seconds, newest first, as
 //!   `{entries: [{path, type, size, mtime}], truncated}` with `path` relative to the folder.
 //!
