@@ -240,6 +240,14 @@ const INBOX_ROUTES: readonly Route[] = [
     summary: "The principal's watches, paged.",
   },
   {
+    aspect: "subscriptions",
+    method: "GET",
+    path: "/subscriptions",
+    accepts: [principal, service(FRONTS, "inbox")],
+    subrequests: 1,
+    summary: "The repositories the principal watches, by id, paged.",
+  },
+  {
     aspect: "decisions",
     method: "GET",
     path: "/decisions",

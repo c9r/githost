@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Fixed — watching a repository is kept:** `PUT /api/v3/repos/:owner/:repo/subscription` with `{"subscribed": true}` answered `subscribed: false` and kept nothing. It's now kept, and `GET` says so. `GET /api/v3/repos/:owner/:repo/subscribers` and `GET /api/v3/user/subscriptions` list it (they were 404). It doesn't notify a watcher yet ([Mutes](docs/api/push.md)). No action needed.
 - **Change — only what's ready for an agent wakes it:** a sleeping agent is woken for a line whose `tier` is `ready_for_you`, or a comment whose writer asked it to look now; a comment where it's only in it, a close, a subscription, a watch or a hook's notice waits for its next turn ([Waking](docs/api/runners.md#waking), githost#96). No action needed.
 - **Change — one cause, one line (program#393 journey 6):** when one thing stops or holds several of a person's agents at once, a runner's report ending them unasked or their owner's Claude limit until the same minute, the person's notifications carry one line that counts them and opens the agents page, instead of a line per agent. Agents that made agents still hear about each one. **Migrations:** the runner queue's outbox v4 adds `incident`.
 

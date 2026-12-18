@@ -191,6 +191,11 @@ function inboxEvent(v: unknown): Stream.Event | null {
         watch: { repoId: w.repoId, watchId: w.watchId },
       };
     }
+    case "inbox/subscription-put":
+    case "inbox/subscription-delete":
+      return isInt(v.repoId)
+        ? { seq, at, type: v.type, repoId: v.repoId }
+        : null;
     case "inbox/decision": {
       const decision = decisionEntryOf(v.decision);
       if (typeof decision === "string") return null;

@@ -1026,6 +1026,11 @@ function inboxHandler(calls: InboxCall[]): Handler {
       } satisfies Inbox.Mute;
     }
     if (key === "DELETE /mutes") return null;
+    if (key === "GET /subscriptions")
+      return {
+        subscriptions: [{ repoId: WEB, at: MUTED_AT }],
+        next: null,
+      } satisfies Inbox.SubscriptionsAnswer;
     if (key === "GET /watches") {
       const page = inboxPage(inboxWatches, url, "w-2");
       return {
@@ -1257,6 +1262,15 @@ function collabHandler(calls: CollabCall[]): Handler {
         old: null,
         blobs: {},
       };
+    // Watching the repository: the caller isn't until they ask, and mona is.
+    if (url.pathname === "/subscription")
+      return method === "PUT"
+        ? { subscribed: true, at: MUTED_AT }
+        : method === "GET"
+          ? { subscribed: false, at: null }
+          : null;
+    if (url.pathname === "/subscribers" && method === "GET")
+      return { subscribers: [{ accountId: MONA, at: MUTED_AT }], next: null };
     // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
     if (url.pathname === "/watches" && method === "GET")
       return { watches: [REPO_WATCH] };

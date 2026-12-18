@@ -843,7 +843,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   // The caller's own Inbox (rest/user-inbox-ops.ts): push devices, mutes, watches, read markers.
   if (
     a === "user" &&
-    (b === "push" || b === "mutes" || b === "watches" || b === "marks")
+    (b === "push" ||
+      b === "mutes" ||
+      b === "watches" ||
+      b === "subscriptions" ||
+      b === "marks")
   ) {
     const m = routing.request.method;
     const d = s[3];
@@ -871,6 +875,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return m === "DELETE"
         ? await UserInbox.deleteMutes(call)
         : await get(() => UserInbox.getMutes(call));
+    if (s.length === 2 && b === "subscriptions")
+      return await get(() => UserInbox.getSubscriptions(call));
     if (s.length === 2 && b === "watches")
       return await get(() => UserInbox.getWatches(call));
     // A marker's thing may hold slashes (main's record:<repo id>/<project>): the rest of the path.
@@ -1261,7 +1267,7 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     // The caller's watches in the repository (main's api/v3-watches.ts; rest/watches-ops.ts).
     if (tail[0] === "watches" && tail.length <= 2)
       return await WatchesOps.watches(call, b, c, tail[1]);
-    // The caller's subscription to the repository: their mute of it (rest/watches-ops.ts).
+    // The caller's subscription to the repository, and who watches it (rest/watches-ops.ts).
     if (tail.length === 1 && tail[0] === "notifications") {
       if (routing.request.method === "GET")
         return await NotificationsOps.getRepoNotifications(call, b, c);
@@ -1278,6 +1284,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         return await WatchesOps.deleteSubscription(call, b, c);
       return notAllowed();
     }
+    if (tail.length === 1 && tail[0] === "subscribers")
+      return await get(() => WatchesOps.getSubscribers(call, b, c));
     if (tail.length === 1 && tail[0] === "collaborators")
       return await get(() => ReposOps.getCollaborators(call, b, c));
     // A collaborator's permission: …/collaborators/:username/permission, an agent's `owner/name`

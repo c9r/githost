@@ -420,30 +420,162 @@ export interface ReasonProps {
  * request never folds silently under a comment.
  */
 export const REASONS = {
-  goal: { github: false, tier: "ready_for_you", addressed: false, settle: "ask", told: false },
-  message: { github: false, tier: "ready_for_you", addressed: true, settle: "ask", told: false },
-  key_ask: { github: false, tier: "ready_for_you", addressed: true, settle: "ask", told: false },
-  invitation: { github: true, tier: "ready_for_you", addressed: false, settle: "ask", told: false },
-  budget: { github: false, tier: "ready_for_you", addressed: false, settle: "ask", told: false },
-  watch_done: { github: false, tier: "ready_for_you", addressed: false, settle: "ask", told: false },
-  delegated: { github: false, tier: "ready_for_you", addressed: true, settle: "ask", told: true },
-  review_requested: { github: true, tier: "ready_for_you", addressed: true, settle: "ask", told: true },
-  assign: { github: true, tier: "ready_for_you", addressed: true, settle: "ask", told: true },
-  goal_closed: { github: false, tier: "ready_for_you", addressed: true, settle: "file", told: true },
-  next: { github: false, tier: "ready_for_you", addressed: true, settle: "board", told: true },
-  mention: { github: true, tier: "ready_for_you", addressed: true, settle: "comment", told: true },
-  team_mention: { github: true, tier: "ready_for_you", addressed: true, settle: "comment", told: true },
+  goal: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "ask",
+    told: false,
+  },
+  message: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: false,
+  },
+  key_ask: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: false,
+  },
+  invitation: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "ask",
+    told: false,
+  },
+  budget: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "ask",
+    told: false,
+  },
+  watch_done: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "ask",
+    told: false,
+  },
+  delegated: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: true,
+  },
+  review_requested: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: true,
+  },
+  assign: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "ask",
+    told: true,
+  },
+  goal_closed: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "file",
+    told: true,
+  },
+  next: {
+    github: false,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "board",
+    told: true,
+  },
+  mention: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "comment",
+    told: true,
+  },
+  team_mention: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: true,
+    settle: "comment",
+    told: true,
+  },
   // A build of the reader's own work failed.
-  ci_activity: { github: true, tier: "ready_for_you", addressed: false, settle: "file", told: true },
-  comment: { github: true, tier: "in_it", addressed: false, settle: "comment", told: true },
-  hook: { github: false, tier: "in_it", addressed: false, settle: "comment", told: false },
+  ci_activity: {
+    github: true,
+    tier: "ready_for_you",
+    addressed: false,
+    settle: "file",
+    told: true,
+  },
+  comment: {
+    github: true,
+    tier: "in_it",
+    addressed: false,
+    settle: "comment",
+    told: true,
+  },
+  hook: {
+    github: false,
+    tier: "in_it",
+    addressed: false,
+    settle: "comment",
+    told: false,
+  },
   // An overlap, or the repository's guidance changed: the work under way may be wrong already.
-  subscribed: { github: true, tier: "in_it", addressed: false, settle: "comment", told: false },
-  watch: { github: false, tier: "in_it", addressed: false, settle: "board", told: false },
-  state_change: { github: true, tier: "in_it", addressed: false, settle: "file", told: true },
-  manual: { github: true, tier: "in_it", addressed: false, settle: "file", told: false },
-  author: { github: true, tier: "in_it", addressed: false, settle: "file", told: false },
-  account: { github: false, tier: "machinery", addressed: false, settle: "file", told: false },
+  subscribed: {
+    github: true,
+    tier: "in_it",
+    addressed: false,
+    settle: "comment",
+    told: false,
+  },
+  watch: {
+    github: false,
+    tier: "in_it",
+    addressed: false,
+    settle: "board",
+    told: false,
+  },
+  state_change: {
+    github: true,
+    tier: "in_it",
+    addressed: false,
+    settle: "file",
+    told: true,
+  },
+  manual: {
+    github: true,
+    tier: "in_it",
+    addressed: false,
+    settle: "file",
+    told: false,
+  },
+  author: {
+    github: true,
+    tier: "in_it",
+    addressed: false,
+    settle: "file",
+    told: false,
+  },
+  account: {
+    github: false,
+    tier: "machinery",
+    addressed: false,
+    settle: "file",
+    told: false,
+  },
 } as const satisfies Readonly<Record<string, ReasonProps>>;
 
 /** A notification reason: one of REASONS. */
@@ -661,20 +793,21 @@ export function threadSubscriptionShape(
 }
 
 /**
- * GitHub's repository subscription. githost has no repository-wide watching (it watches paths),
- * so `subscribed` is false; `ignored` is a mute of the repository.
+ * GitHub's repository subscription: `subscribed` is watching the repository, since `watchingSince`
+ * (the Repo's row); `ignored` is a mute of it (the Inbox's).
  */
 export function repoSubscriptionShape(
   origin: string,
   fullName: string,
   mute: Pick<MuteFacts, "createdAt"> | undefined,
+  watchingSince: number | null,
 ) {
   const url = origin + "/api/v3/repos/" + fullName;
   return {
-    subscribed: false,
+    subscribed: watchingSince !== null,
     ignored: mute !== undefined,
     reason: null,
-    created_at: iso(mute?.createdAt),
+    created_at: iso(mute?.createdAt ?? watchingSince ?? undefined),
     url: url + "/subscription",
     repository_url: url,
   };
