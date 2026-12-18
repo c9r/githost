@@ -2,7 +2,8 @@
 /**
  * An empty repository's way to its first push, Home's first run in the same words: the URL to
  * clone, then for whoever can push, a token (git asks for a name and one), the push, and an agent
- * as the other way in. A reader sees what's here to clone.
+ * as the other way in. A reader sees what's here to clone; an archived repository, only that it's empty
+ * (writer is false there: lib/can.ts).
  *
  * @example <RepoStart name={name} repo={repo} url={url} />
  */
@@ -26,7 +27,8 @@ const admin = viewerCan(repo, "administration:write");
 ---
 <section class="sheet start" aria-labelledby="start-h">
   <h2 id="start-h">{COPY.emptyRepo.title}</h2>
-  <p class="start-lede">{COPY.emptyRepo.body}</p>
+  {/* Archived, nobody can push: it says it holds nothing, without telling anyone how to push. */}
+  <p class="start-lede">{repo.archived ? "It was archived before anything was pushed, so it's empty and read-only." : COPY.emptyRepo.body}</p>
   <CloneUrl id="start-clone" url={url} label="Clone" size="md" class="start-clone" />
   {writer && (
     <Steps>
@@ -39,7 +41,7 @@ const admin = viewerCan(repo, "administration:write");
         <CloneUrl id="start-push" url={`git push ${url} HEAD:main`} label="Push command" labelHidden copyLabel="Copy the push command" size="md" />
       </Step>
       <Step n={3} title="Or have an agent push">
-        <p>{AGENT_WORDS} {admin ? <>Then add it under <a href={repoSettingsPath(name, "access")}>Access</a>, as a writer.</> : <>Someone who administers {repo.name} adds it as a writer.</>} {CLONE_AS_AGENT} <a href="/docs/start/agent">Quickstart for agents</a></p>
+        <p>{AGENT_WORDS} {admin ? <>Then add it under <a href={repoSettingsPath(name, "access")}>Collaborators</a>, as a writer.</> : <>Someone who administers {repo.name} adds it as a writer.</>} {CLONE_AS_AGENT} <a href="/docs/start/agent">Quickstart for agents</a></p>
         <Button slot="action" href="/settings/agents#new" icon="cpu">New agent</Button>
       </Step>
     </Steps>

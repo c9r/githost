@@ -33,10 +33,10 @@ const ASKED: Record<AgentPull["move"], string> = { reviewers: "Your review", mer
 ---
 <ul class="sheet sheet-rows pull-list" aria-labelledby={labelledby}>
   {asks.map((q) => (
-    <li class="item-row pull-row">
+    <li class="item-row pull-row" data-at={q.at} data-new-kind="ready">
       <span class="pull-mark is-ready" aria-hidden="true"><Icon name="comment" /></span>
       <div class="pull-body">
-        <p class="pull-title">Asked a question on <a href={q.href}>{q.title}</a> <span class="pull-where">{q.repo}#{q.number}</span></p>
+        <p class="pull-title" data-new-here>Asked a question on <a href={q.href}>{q.title}</a> <span class="pull-where">{q.repo}#{q.number}</span></p>
         <blockquote class="pull-words">{q.words}</blockquote>
         <p class="pull-meta"><span><Time at={q.at} /></span></p>
       </div>
@@ -47,10 +47,10 @@ const ASKED: Record<AgentPull["move"], string> = { reviewers: "Your review", mer
     const href = pullPath(p.repo, p.number);
     const wrong = troubles(p);
     return (
-      <li class="item-row pull-row">
+      <li class="item-row pull-row" data-at={as === "landed" ? (p.mergedAt ?? p.updatedAt) : p.updatedAt} data-new-kind={as}>
         <span class:list={["pull-mark", `is-${as}`]} aria-hidden="true"><Icon name={as === "landed" ? "git-merge" : as === "wrong" ? "x-circle" : as === "open" && p.draft ? "git-pull-request-draft" : "git-pull-request"} /></span>
         <div class="pull-body">
-          <p class="pull-title"><a href={href}>{p.title}</a> <span class="pull-where">{p.repo}#{p.number}</span></p>
+          <p class="pull-title" data-new-here><a href={href}>{p.title}</a> <span class="pull-where">{p.repo}#{p.number}</span></p>
           {as === "wrong" && <p class="pull-wrong">{wrong.join(", ").replace(/^./, (c) => c.toUpperCase())}{p.failing.length > 0 && <>: {p.failing.map((f, i) => <>{i > 0 && ", "}{f.url !== undefined ? <a href={f.url}>{f.name}</a> : f.name}</>)}</>}</p>}
           <p class="pull-meta">
             {p.additions !== undefined && p.deletions !== undefined && <span class="pull-size"><span class="add">+{n(p.additions)}</span> <span class="del">−{n(p.deletions)}</span>{p.files !== undefined && <> in {p.files === 1 ? "1 file" : `${n(p.files)} files`}</>}</span>}

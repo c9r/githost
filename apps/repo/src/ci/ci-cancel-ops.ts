@@ -35,16 +35,20 @@ function cancelJob(
   );
 }
 
-/** Stop run `runId`, unless it's over: nothing more of it starts, and what runs is told to stop. */
+/**
+ * Stop run `runId`, unless it's over: nothing more of it starts, and what runs is told to stop.
+ * `why` is kept with it, so its page can say who or what canceled it.
+ */
 function cancelRun(
   access: Repo.ContextAccess,
   runId: number,
   now: number,
+  why: Ci.CancelWhy,
 ): void {
   const { sql, entity } = access.context;
   const run = CiRunsSql.selectRun(sql, entity.repoId, runId);
   if (run === undefined || run.status === "completed") return;
-  CiRunsSql.requestCancel(sql, runId, now);
+  CiRunsSql.requestCancel(sql, runId, now, why);
   for (const job of CiRunsSql.selectJobs(
     sql,
     entity.repoId,

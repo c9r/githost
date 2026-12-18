@@ -1,10 +1,16 @@
 ---
-// An organization's teams (target URL `/orgs/<org>/teams`): its Tenant's, to its members only, by
-// id, each with how many members it has (lib/account/orgs.ts).
+// An organization's teams (target URL `/orgs/<org>/teams`, GitHub's Teams tab): its Tenant's, to its
+// members only, by id, each with how many members it has and leading to its page (lib/account/orgs.ts).
+// An owner makes one here, as GitHub's "New team", and lands on its page to add members.
 import Blankslate from "../../../../components/Blankslate.astro";
+import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import { HttpError } from "@githost/lib/http-error";
+import { createTeam } from "../../../../lib/account/org-settings";
+import { flash } from "../../../../lib/page";
 import Box from "../../../../components/Box.astro";
 import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
-import { plural } from "../../../../lib/format";
+import { plural, teamPath } from "../../../../lib/format";
 import { orgTabs } from "../../../../lib/nav";
 import { orgTeams, readOrg } from "../../../../lib/account/orgs";
 import Count from "../../../../components/Count.astro";
@@ -17,6 +23,20 @@ const { services } = Astro.locals;
 const o = await readOrg(services, org);
 // Teams are for members: an outsider gets the page an org without them would.
 if (o === null || o.viewerRole === null) return Astro.rewrite("/404");
+const owner = o.viewerRole === "owner";
+if (Astro.request.method === "POST") {
+  if (!owner) return Astro.rewrite("/404");
+  const name = String((await Astro.request.formData()).get("name") ?? "").trim();
+  if (name === "") return Astro.redirect(`${teamPath(o.login)}?${new URLSearchParams({ failed: "Give the team a name." })}#new-team`, 303);
+  try {
+    const slug = await createTeam(services, o, name);
+    return Astro.redirect(`${teamPath(o.login, slug)}?${new URLSearchParams({ done: `Team ${name} created. Add its members below.` })}`, 303);
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    return Astro.redirect(`${teamPath(o.login)}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}#new-team`, 303);
+  }
+}
+const note = flash(Astro.url);
 const list = await orgTeams(services, o, at.after === null ? 0 : Number(at.after));
 const teams = list.items;
 const total = exactly(list.total);
@@ -25,15 +45,21 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Teams · ${o.login}`} tabs={tabs}>
   <div class="stack">
-  {total.n > 0 ? <div class="sec-head"><h2>Teams <Count n={total} quiet /></h2></div> : <h2 class="sr-only">Teams</h2>}
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+  {total.n > 0 || owner ? (
+    <div class="sec-head">
+      <h2>Teams {total.n > 0 && <Count n={total} quiet />}</h2>
+      {owner && total.n > 0 && <div class="sec-acts"><Button size="sm" href="#new-team" icon="plus">New team</Button></div>}
+    </div>
+  ) : <h2 class="sr-only">Teams</h2>}
   {!teams.length ? (
-    <Blankslate icon="people" title="No teams yet">Teams group members so a repository can be granted to all of them at once.</Blankslate>
+    <Blankslate icon="people" title="No teams yet">Teams group members so a repository can be granted to all of them at once.{owner && " Make the first below."}</Blankslate>
   ) : (
     <Box flush>
       <ul class="box-rows">
         {teams.map((t) => (
           <li class="box-row">
-            <span class="box-row-main"><strong>{t.name}</strong>{t.description && <span class="box-row-meta"> {t.description}</span>}</span>
+            <span class="box-row-main"><a href={teamPath(o.login, t.slug)} class="ot-name">{t.name}</a>{t.description && <span class="box-row-meta"> {t.description}</span>}</span>
             <span class="box-row-side ot-counts">{t.members !== null && plural(t.members, "member")}{t.repos !== null && <>, {plural(t.repos, "repository", "repositories")}</>}</span>
           </li>
         ))}
@@ -41,9 +67,24 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
     </Box>
   )}
   <Pagination label="Team pages" previous={links.previous} following={links.next} />
+  {owner && (
+    <section id="new-team" class="stack-sm" aria-labelledby="new-team-h">
+      <div class="sec-head"><h2 id="new-team-h">New team</h2></div>
+      <form method="post" action={teamPath(o.login)} class="set-sheet set-add">
+        <div class="field">
+          <label for="team-name">Name</label>
+          <input id="team-name" name="name" type="text" autocomplete="off" aria-describedby="team-name-d" />
+          <span id="team-name-d" class="hint">Its members can then be given a repository all at once.</span>
+        </div>
+        <Button type="submit" variant="primary">Create team</Button>
+      </form>
+    </section>
+  )}
   </div>
 </ProfileLayout>
 <style>
+  .ot-name { font-weight: var(--fw-semibold); color: var(--fg-default); text-decoration: none; }
+  .ot-name:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
   /* How many members and repositories this team has: facts about it, in ink, named by their nouns (box-row-side is gray). */
   .box-row-side.ot-counts { color: var(--fg-default); font-size: var(--text-sm); }
 </style>

@@ -1,166 +1,41 @@
 ---
-// An organization's settings, for its owners (the Settings tab shows only to them; anyone else
-// gets a 404, as GitHub hides it): the base role every member gets on every org repository;
-// people (add a person or agent as member or owner, which invites anyone not yet a member; change
-// a role; remove through Confirm) and pending invitations; teams (create, delete through Confirm,
-// and with `?team=<slug>` one team's members to add or remove, and a repository to grant it).
-// Every change is the org's Tenant's, on the viewer's seal (lib/account/org-settings.ts); its
-// refusals become Flashes. Each list pages by key on its own (`m`, `t`, `tm` prefixes).
-// Subrequests stay fixed: the org, its owners, its members, invitations and one team's (named in
-// one directory call), its teams;
-// on a host with plans, the org's plan and, with billing, its subscription (lib/account/billing.ts).
-import BillingBox from "../../../components/BillingBox.astro";
+// An organization's settings, General (GitHub's /organizations/<org>/settings/profile), for its
+// owners: anyone else gets a 404, as GitHub hides it. What it is, in a line. The rest of its
+// settings are pages beside it (lib/nav.ts orgSettingsNav); its people and teams are its People
+// and Teams tabs, as on GitHub. Subrequests: the org, and saving its description.
 import Button from "../../../components/Button.astro";
-import PlanUsage from "../../../components/PlanUsage.astro";
-import Confirm from "../../../components/Confirm.astro";
-import InvitedRow from "../../../components/InvitedRow.astro";
 import Flash from "../../../components/Flash.astro";
-import Icon from "../../../components/Icon.astro";
-import Label from "../../../components/Label.astro";
-import IdentityMark from "../../../components/IdentityMark.astro";
-import ProfileLayout from "../../../layouts/ProfileLayout.astro";
+import SettingsLayout from "../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
-import { PERMISSIONS, type Permission } from "../../../lib/access";
-import { accountPath, orgSettingsPath, plural, runnersPath } from "../../../lib/format";
-import { orgTabs } from "../../../lib/nav";
+import { orgPeoplePath, orgSettingsPath, teamPath } from "../../../lib/format";
 import { flash } from "../../../lib/page";
-import type { BaseRole } from "../../../lib/orgs";
-import { orgTeams, readOrg, saveOrgDescription } from "../../../lib/account/orgs";
-import { billingOf, billingRedirect, planOf, switches } from "../../../lib/account/billing";
-import { checkoutNote, isBillingAction } from "../../../lib/billing";
-import {
-  addTeamMember, cancelInvite, createTeam, deleteTeam, grantTeamRepo, ownerCount, removeMember, removeTeamMember,
-  setBase, setMember, settingsPeople, teamIdOf,
-} from "../../../lib/account/org-settings";
-import Count from "../../../components/Count.astro";
-import Pagination from "../../../components/Pagination.astro";
-import { atLeast, exactly, keyAt, keyLinks, keyQuery, loginKey } from "../../../lib/paging";
+import { readOrg, saveOrgDescription } from "../../../lib/account/orgs";
 
 const { services } = Astro.locals;
-const o = await readOrg(services, Astro.params.org!, { base: true });
+const o = await readOrg(services, Astro.params.org!);
 if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
 const here = orgSettingsPath(o.login);
-const q = Astro.url.searchParams;
-const team = q.get("team");
-// Each list pages on its own (docs/contributing/ui.md "Long lists"); where you are in each is kept
-// through confirms and posts.
-const atMembers = keyAt(Astro.url, loginKey, "m");
-const atTeams = keyAt(Astro.url, undefined, "t");
-const atTeam = keyAt(Astro.url, undefined, "tm");
-const keep: Record<string, string> = { ...keyQuery(atMembers, "m"), ...keyQuery(atTeams, "t"), ...keyQuery(atTeam, "tm") };
-const back = (extra: Record<string, string>) => orgSettingsPath(o.login, { ...keep, ...(team !== null ? { team } : {}), ...extra });
-const BASES: readonly BaseRole[] = ["none", "read", "write", "admin"];
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  const action = String(form.get("action") ?? "");
-  const login = String(form.get("login") ?? "").trim();
-  const slug = String(form.get("team") ?? "");
-  const t = slug !== "" ? slug : (team ?? "");
-  const go = (done: string, q: Record<string, string> = {}) => Astro.redirect(`${orgSettingsPath(o.login, { ...q, done })}`, 303);
+  const text = String(form.get("description") ?? "").trim();
   try {
-    // Billing: off to Stripe Checkout or the customer portal for the org.
-    if (isBillingAction(action) && (await switches(services)).billing) return Astro.redirect(await billingRedirect(services, o.id, action, form, here), 303);
-    switch (action) {
-      case "description": {
-        const text = String(form.get("description") ?? "").trim();
-        await saveOrgDescription(services, o, text);
-        return go(text === "" ? "The description is cleared." : "The description is saved.");
-      }
-      case "base": {
-        const asked = String(form.get("role") ?? "none");
-        const role = BASES.find((b) => b === asked) ?? "none";
-        await setBase(services, o, role);
-        return go(role === "none" ? "Members now get no access by default." : `Members now get ${role} on every repository.`);
-      }
-      case "member": {
-        const role = form.get("role") === "owner" ? "owner" : "member";
-        if (login === "") return Astro.redirect(back({ failed: "Name the person to add." }), 303);
-        const how = await setMember(services, o, login, role);
-        if (how === "invited") return go(`${login} is invited to be ${role === "owner" ? "an owner" : "a member"} of ${o.login}. They join once they accept.`);
-        return go(`${login} is ${role === "owner" ? "an owner" : "a member"} of ${o.login}.`);
-      }
-      case "cancel-invite":
-        await cancelInvite(services, o, Number(form.get("id")));
-        return go(`${login}'s invitation is canceled.`);
-      case "remove-member":
-        await removeMember(services, o, login);
-        return go(`${login} is no longer a member, and has left its teams.`);
-      case "team": {
-        const name = String(form.get("name") ?? "").trim();
-        if (name === "") return Astro.redirect(back({ failed: "Give the team a name." }), 303);
-        const made = await createTeam(services, o, name);
-        return go(`Team ${name} created. Add its members here.`, { team: made });
-      }
-      case "delete-team":
-        await deleteTeam(services, o, t);
-        return go(`Team ${t} deleted. Its members keep their other access.`);
-      case "team-member":
-        if (login === "") return Astro.redirect(back({ failed: "Name the member to add." }), 303);
-        await addTeamMember(services, o, t, login);
-        return go(`${login} joined ${t}.`, { team: t });
-      case "remove-team-member":
-        await removeTeamMember(services, o, t, login);
-        return go(`${login} left ${t}.`, { team: t });
-      case "team-repo": {
-        const repo = String(form.get("repo") ?? "").trim().replace(new RegExp(`^${o.login}/`, "i"), "");
-        const asked = String(form.get("permission") ?? "push");
-        const permission: Permission = PERMISSIONS.find((p) => p.key === asked)?.key ?? "push";
-        if (repo === "") return Astro.redirect(back({ failed: "Name the repository." }), 303);
-        await grantTeamRepo(services, o, t, repo, permission);
-        return go(`${t} now has ${PERMISSIONS.find((p) => p.key === permission)?.label ?? permission} on ${o.login}/${repo}.`, { team: t });
-      }
-    }
+    await saveOrgDescription(services, o, text);
+    return Astro.redirect(orgSettingsPath(o.login, { done: text === "" ? "The description is cleared." : "The description is saved." }), 303);
   } catch (e) {
-    // 502: Stripe refused or couldn't be reached (auth's billing), which the page says in words.
-    if (!(e instanceof HttpError) || (e.status >= 500 && e.status !== 502)) throw e;
-    return Astro.redirect(back({ failed: `That didn't work: ${e.message}.` }), 303);
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    return Astro.redirect(orgSettingsPath(o.login, { failed: `That didn't work: ${e.message}.` }), 303);
   }
 }
-
-const num = (k: string | null) => (k === null ? 0 : Number(k));
-const teamId = team !== null ? await teamIdOf(services, o, team) : null;
-const on = await switches(services);
-const [people, teamList, owners, plan, billing] = await Promise.all([
-  settingsPeople(services, o, { membersCursor: atMembers.after, teamId, teamAfter: num(atTeam.after) }),
-  orgTeams(services, o, num(atTeams.after)),
-  ownerCount(services, o),
-  // A team's page (`?team=`) is about the team: the plan and billing stay on the main view.
-  on.plans && team === null ? planOf(services, o.id, o.login) : Promise.resolve(null),
-  on.billing && team === null ? billingOf(services, o.id) : Promise.resolve(null),
-]);
-const { members: memberList, team: teamMemberList, invites, invitesMore } = people;
-const membersLinks = keyLinks(Astro.url, atMembers, memberList.next, "m");
-const teamsLinks = keyLinks(Astro.url, atTeams, teamList.next === null ? null : String(teamList.next), "t");
-const teamLinks = teamMemberList === null ? null : keyLinks(Astro.url, atTeam, teamMemberList.next === null ? null : String(teamMemberList.next), "tm");
-// A team's members aren't counted by the Tenant: exact on the last page, a lower bound before it.
-const teamCount = teamMemberList === null ? null : teamMemberList.next === null && atTeam.after === null ? exactly(teamMemberList.items.length) : atLeast(teamMemberList.items.length + 1);
-const canceling = q.get("confirm") === "cancel-invite" ? invites.find((i) => String(i.id) === q.get("id")) : undefined;
-const members = memberList.items;
-const teams = teamList.items;
-const teamMembers = teamMemberList?.items ?? null;
-// The team asked for may be on another page of teams: its id says it exists.
-const current = team !== null ? (teams.find((t) => t.slug === team) ?? (teamId !== null ? { slug: team, name: team, description: null, members: null, repos: null } : undefined)) : undefined;
-const removing = q.get("confirm") === "remove-member" ? members.find((m) => m.login === q.get("login")) : undefined;
-const deleting = q.get("confirm") === "delete-team" ? current : undefined;
-const removingFromTeam = q.get("confirm") === "remove-team-member" ? teamMembers?.find((m) => m.login === q.get("login")) : undefined;
-const note = flash(Astro.url) ?? checkoutNote(Astro.url);
-const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
-const BASE: { key: BaseRole; label: string }[] = [
-  { key: "none", label: "No access: only what teams and grants give" },
-  { key: "read", label: "Read: every member can clone and comment" },
-  { key: "write", label: "Write: every member can push" },
-  { key: "admin", label: "Admin: every member administers every repository" },
-];
-const soleOwner = owners === 1;
+const note = flash(Astro.url);
 ---
-<ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Settings · ${o.login}`} tabs={tabs}>
+<SettingsLayout org={{ login: o.login, name: o.name }} title="General" current="general">
   <div class="stack-lg">
+    <div class="og-head">
+      <h1 class="og-h">General</h1>
+      <p class="og-d ink-links">Who’s in {o.login} and what they can do: its <a href={orgPeoplePath(o.login)}>People</a> and <a href={teamPath(o.login)}>Teams</a>.</p>
+    </div>
     {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
-
-    {plan && <PlanUsage plan={plan} level={2} id="plan" />}
-    {billing && <BillingBox billing={billing} action={here} level={2} org />}
-
     <section class="set-sec" aria-labelledby="desc-h">
       <h2 id="desc-h">Description</h2>
       <form method="post" action={here} class="set-sheet">
@@ -172,252 +47,14 @@ const soleOwner = owners === 1;
           </div>
         </div>
         <div class="set-foot">
-          <Button type="submit" variant="primary" name="action" value="description">Save</Button>
+          <Button type="submit" variant="primary">Save</Button>
         </div>
       </form>
     </section>
-
-    <section class="set-sec" aria-labelledby="base-h">
-      <h2 id="base-h">Base role</h2>
-      <form method="post" action={here} class="set-sheet">
-        <div class="set-row">
-          <div class="set-row-main">
-            <label for="base-role" class="set-row-h">What every member gets on every {o.login} repository</label>
-            <p class="set-row-d">Teams and direct grants add to it; they never take it away.</p>
-          </div>
-          <div class="set-row-side">
-            <select id="base-role" name="role">{BASE.map((b) => <option value={b.key} selected={b.key === (o.baseRole ?? "none")}>{b.label}</option>)}</select>
-            <Button type="submit" name="action" value="base">Save</Button>
-          </div>
-        </div>
-      </form>
-    </section>
-
-    <section class="set-sec" aria-labelledby="org-runners-h">
-      <h2 id="org-runners-h">Where agents run</h2>
-      <div class="set-sheet">
-        <div class="set-row">
-          <div class="set-row-main"><p class="set-row-d">On githost with {o.login}’s Claude key, or on {o.login}’s computers.</p></div>
-          <div class="set-row-side"><Button href={runnersPath(o.login)} icon="device-desktop">Where agents run</Button></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="set-sec" aria-labelledby="org-types-h">
-      <h2 id="org-types-h">Issue types</h2>
-      <div class="set-sheet">
-        <div class="set-row">
-          <div class="set-row-main"><p class="set-row-d">The kinds of issue every {o.login} repository can use, such as Bug, Task or Feature.</p></div>
-          <div class="set-row-side"><Button href={`/orgs/${encodeURIComponent(o.login)}/settings/issue-types`} icon="issue-opened">Issue types</Button></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="set-sec" aria-labelledby="org-audit-h">
-      <h2 id="org-audit-h">Audit log</h2>
-      <div class="set-sheet">
-        <div class="set-row">
-          <div class="set-row-main"><p class="set-row-d">Who changed who may reach what in {o.login}, a rule skipped, a repository made.</p></div>
-          <div class="set-row-side"><Button href={`/orgs/${encodeURIComponent(o.login)}/settings/audit-log`} icon="shield-check">Audit log</Button></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="set-sec" aria-labelledby="org-deleted-h">
-      <h2 id="org-deleted-h">Deleted repositories</h2>
-      <div class="set-sheet">
-        <div class="set-row">
-          <div class="set-row-main"><p class="set-row-d">{o.login}'s deleted repositories stay restorable for 90 days.</p></div>
-          <div class="set-row-side"><Button href={`/orgs/${encodeURIComponent(o.login)}/settings/repositories`} icon="repo">Deleted repositories</Button></div>
-        </div>
-      </div>
-    </section>
-
-    <section aria-labelledby="people-h" class="set-sec">
-      <div class="set-head">
-        <h2 id="people-h">Members</h2>
-        <p class="set-count"><Count n={exactly(memberList.total)} one="member" /></p>
-      </div>
-      <div class="set-sheet">
-        {members?.length ? (
-          <ul class="set-rows" aria-labelledby="people-h">
-            {members.map((m) => (
-              <li>
-                <div class="set-row">
-                  <div class="set-who">
-                    <IdentityMark name={m.login} kind={m.type} size={32} />
-                    <div class="set-row-main">
-                      <p class="set-row-h"><a href={accountPath(m.login, m.type)} class="set-name">{m.login}</a>{m.type === "Bot" && <> <Label size="sm">Agent</Label></>}</p>
-                      <p class="set-fact">{m.role === "owner" ? <>Owner<span class="muted">: its settings, members and teams</span></> : <>Member<span class="muted">: the base role, and what their teams give</span></>}</p>
-                    </div>
-                  </div>
-                  {removing !== m && (
-                    <div class="set-row-side">
-                      {/* An organization keeps an owner: the only one isn't offered to step down or leave. */}
-                      {m.role === "owner" && soleOwner ? <span class="small">The only owner</span> : <>
-                      <form method="post" action={here}>
-                        <input type="hidden" name="login" value={m.login} />
-                        <input type="hidden" name="role" value={m.role === "owner" ? "member" : "owner"} />
-                        <Button size="sm" type="submit" name="action" value="member">{m.role === "owner" ? "Make member" : "Make owner"}<span class="sr-only">: {m.login}</span></Button>
-                      </form>
-                      <Button size="sm" href={`${back({ confirm: "remove-member", login: m.login })}#remove-member`} aria-label={`Remove ${m.login}`}>Remove…</Button>
-                      </>}
-                    </div>
-                  )}
-                </div>
-                {removing === m && (
-                  <Confirm id="remove-member" title={`Remove ${m.login} from ${o.login}?`} action={here} value="remove-member" confirm="Yes, remove them" cancel={here}>
-                    They lose what membership gave them at once (the base role, their teams). Direct grants on repositories stay.
-                    <input slot="fields" type="hidden" name="login" value={m.login} />
-                  </Confirm>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : <p class="set-empty">No members yet.</p>}
-        {invites.length > 0 && (
-          <>
-            <h3 class="set-sub-h" id="invited-h">Invited <span class="set-count"><Count n={invitesMore ? atLeast(invites.length) : exactly(invites.length)} why="The Tenant lists its first 100 invitations, the org's and its repositories' together" /> waiting to accept</span></h3>
-            <ul class="set-rows inv-rows" aria-labelledby="invited-h">
-              {invites.map((i) => (
-                <InvitedRow login={i.login} owner={i.owner} inviter={i.inviter} created={i.createdAt} expires={i.expiresAt} cancelHref={`${orgSettingsPath(o.login, { confirm: "cancel-invite", id: String(i.id) })}#cancel-invite`} confirming={canceling === i} action={here} id={i.id} join />
-              ))}
-            </ul>
-            {invitesMore && <p class="set-row-d">More invitations are out than one read lists; answered or withdrawn ones make room for the rest.</p>}
-          </>
-        )}
-        <form method="post" action={here} class="set-add">
-          <div class="field">
-            <label for="member-login">Add a person</label>
-            <input id="member-login" name="login" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="login" aria-describedby="member-login-d" />
-            <p id="member-login-d" class="set-row-d">Its agents are the ones {o.login} starts, under <a href={`/orgs/${o.login}/agents`}>Agents</a>.</p>
-          </div>
-          <div class="field">
-            <label for="member-role">Role</label>
-            <select id="member-role" name="role"><option value="member">Member</option><option value="owner">Owner</option></select>
-          </div>
-          <Button type="submit" name="action" value="member">Add</Button>
-        </form>
-        <p class="set-row-d">A person is invited, and joins when they accept. An agent of yours or the organization's joins at once, as a member; a team it's on can let it merge past rules and approve as a code owner.</p>
-      </div>
-      <Pagination label="Member pages" previous={membersLinks.previous} following={membersLinks.next} />
-    </section>
-
-    <section aria-labelledby="teams-h" class="set-sec">
-      <div class="set-head">
-        <h2 id="teams-h">Teams</h2>
-        <p class="set-count"><Count n={exactly(teamList.total)} one="team" /></p>
-      </div>
-      <div class="set-sheet">
-        {teams?.length ? (
-          <ul class="set-rows" aria-labelledby="teams-h">
-            {teams.map((t) => (
-              <li class:list={["os-team", { current: t.slug === team }]}>
-                <div class="set-row">
-                  <div class="set-who">
-                    <span class="set-icon" aria-hidden="true"><Icon name="people" /></span>
-                    <div class="set-row-main">
-                      <p class="set-row-h"><a href={`${orgSettingsPath(o.login, { ...keep, team: t.slug })}#team`} class="set-name" aria-current={t.slug === team ? "true" : undefined}>{t.name}</a></p>
-                      {t.members !== null && <p class="set-fact">{plural(t.members, "member")}</p>}
-                    </div>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : <p class="set-empty">No teams yet. A team grants its members a role on chosen repositories at once.</p>}
-        <form method="post" action={here} class="set-add">
-          <div class="field">
-            <label for="team-name">New team</label>
-            <input id="team-name" name="name" type="text" autocomplete="off" placeholder="reviewers" />
-          </div>
-          <Button type="submit" name="action" value="team">Create team</Button>
-        </form>
-      </div>
-      <Pagination label="Team pages" previous={teamsLinks.previous} following={teamsLinks.next} />
-    </section>
-
-    {current && (
-      <section id="team" aria-labelledby="team-h" class="set-sec">
-        <div class="set-head">
-          <h2 id="team-h">Team {current.name}</h2>
-          <p class="set-count">{teamCount !== null ? <Count n={teamCount} one="member" /> : plural(0, "member")}</p>
-        </div>
-        <div class="set-sheet">
-          {teamMembers?.length ? (
-            <ul class="set-rows" aria-label={`Members of ${current.name}`}>
-              {teamMembers.map((m) => (
-                <li>
-                  <div class="set-row">
-                    <div class="set-who">
-                      <IdentityMark name={m.login} kind={m.type} size={24} />
-                      <p class="set-row-h"><a href={accountPath(m.login, m.type)} class="set-name">{m.login}</a>{m.type === "Bot" && <> <Label size="sm">Agent</Label></>}</p>
-                    </div>
-                    {removingFromTeam !== m && <div class="set-row-side"><Button size="sm" href={`${back({ confirm: "remove-team-member", login: m.login })}#remove-team-member`} aria-label={`Remove ${m.login} from ${current.name}`}>Remove…</Button></div>}
-                  </div>
-                  {removingFromTeam === m && (
-                    <Confirm id="remove-team-member" title={`Remove ${m.login} from ${current.name}?`} action={back({})} value="remove-team-member" confirm="Yes, remove them" cancel={back({})}>
-                      They lose what the team gave them at once.
-                      <input slot="fields" type="hidden" name="login" value={m.login} />
-                    </Confirm>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : <p class="set-empty">No members yet.</p>}
-          <form method="post" action={back({})} class="set-add">
-            <div class="field">
-              <label for="team-member">Add a member of {o.login}</label>
-              <input id="team-member" name="login" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="login" />
-            </div>
-            <Button type="submit" name="action" value="team-member">Add to team</Button>
-          </form>
-          <form method="post" action={back({})} class="set-add">
-            <div class="field">
-              <label for="team-repo">Grant a repository of {o.login}</label>
-              <input id="team-repo" name="repo" type="text" class="mono" autocomplete="off" spellcheck="false" placeholder="name" aria-describedby="team-repo-hint" />
-              <span class="hint" id="team-repo-hint">A repository's Settings → Access lists its teams, and removes a grant.</span>
-            </div>
-            <div class="field">
-              <label for="team-permission">Role</label>
-              <select id="team-permission" name="permission">{PERMISSIONS.map((p) => <option value={p.key} selected={p.key === "push"}>{p.label}</option>)}</select>
-            </div>
-            <Button type="submit" name="action" value="team-repo">Grant</Button>
-          </form>
-        </div>
-        {teamLinks !== null && <Pagination label={`Pages of ${current.name}'s members`} previous={teamLinks.previous} following={teamLinks.next} />}
-        <div class="set-sheet danger">
-          <div class="set-row">
-            <div class="set-row-main">
-              <p class="set-row-h">Delete this team</p>
-              <p class="set-row-d">Its members lose what it gave them on every repository.</p>
-            </div>
-            {!deleting && <div class="set-row-side"><Button size="sm" variant="outline-danger" href={`${back({ confirm: "delete-team" })}#delete-team`}>Delete team…</Button></div>}
-          </div>
-          {deleting && (
-            <Confirm id="delete-team" title={`Delete the ${current.name} team?`} action={back({})} value="delete-team" confirm="Yes, delete the team" cancel={back({})}>
-              Its members lose what the team gave them, on every repository, at once. Their other access stays.
-            </Confirm>
-          )}
-        </div>
-      </section>
-    )}
   </div>
-</ProfileLayout>
+</SettingsLayout>
 <style>
-  /* Pending invitations under the members, in the same sheet: a quiet subhead, then their rows. */
-  .set-sub-h {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
-    margin: 0;
-    padding: var(--space-3) var(--card-pad) var(--space-2);
-    border-top: 1px solid var(--border-default);
-    font-size: var(--text-sm);
-    font-weight: var(--fw-semibold);
-  }
-  .os-team.current {
-    background: var(--bg-selected);
-  }
-  .set-row-side form { margin: 0; }
+  .og-head { display: flex; flex-direction: column; gap: var(--space-1); padding-inline: var(--head-inset); }
+  .og-h { margin: 0; font-size: var(--text-lg); }
+  .og-d { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); }
 </style>

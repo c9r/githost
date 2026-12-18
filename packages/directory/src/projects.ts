@@ -40,6 +40,8 @@ export interface ProjectFacts {
   readonly folder: string | undefined;
   readonly shortDescription: string | undefined;
   readonly readme: string | undefined;
+  /** An organization's template (markProjectV2AsTemplate). */
+  readonly template: boolean;
 }
 
 /** The Project's title, visibility, state and folder, as its object has them now. One subrequest. */
@@ -51,7 +53,7 @@ export async function setProject(
 ): Promise<void> {
   await write(w, [
     statement<{ id: number }[]>({
-      sql: "UPDATE projects SET title = ?, title_lc = ?, public = ?, closed = ?, folder = ?, short_description = ?, readme = ?, updated_at = ? WHERE id = ? RETURNING id",
+      sql: "UPDATE projects SET title = ?, title_lc = ?, public = ?, closed = ?, folder = ?, short_description = ?, readme = ?, template = ?, updated_at = ? WHERE id = ? RETURNING id",
       params: [
         f.title,
         f.title.toLowerCase(),
@@ -60,6 +62,7 @@ export async function setProject(
         f.folder ?? null,
         f.shortDescription ?? null,
         f.readme ?? null,
+        f.template ? 1 : 0,
         at,
         id,
       ],
