@@ -4477,6 +4477,21 @@ jobs:
         JSON.stringify(await asked()) === '["rex"]',
         `asked after withdrawing hale: ${JSON.stringify(await asked())}`,
       );
+      // A swap that's refused (its author can't review it) leaves rex asked.
+      const { user } = await api<Pull>(
+        "GET",
+        `/api/v3/repos/acceptance/atlas/pulls/${n}`,
+      );
+      r = await hb.post(path, {
+        action: "reviewers",
+        reviewer: user.login,
+        requested: "rex",
+      });
+      expect(said(r, "failed") !== "", `asking the author: ${r.location}`);
+      expect(
+        JSON.stringify(await asked()) === '["rex"]',
+        `asked after a refused swap: ${JSON.stringify(await asked())}`,
+      );
       // Withdraw from the sidebar: nobody's asked.
       r = await hb.post(path, {
         action: "request_review",

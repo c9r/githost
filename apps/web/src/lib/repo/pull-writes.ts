@@ -95,18 +95,8 @@ export function repoPullWrites(
         });
       const adding = idsOf(add);
       const removing = idsOf(remove);
-      // Withdrawn first, as GitHub's timeline reads a review handed on: "removed the review
-      // request", then "requested a review from".
-      if (removing.length > 0)
-        await onRepo(s, "repo withdraw reviewers", (a) =>
-          PullsClient.requestReviewers(
-            a,
-            repoId,
-            number,
-            { reviewers: removing },
-            "remove",
-          ),
-        );
+      // Asked first: repo refuses a request whole (the author, or past the most a pull request
+      // takes), and by then nobody's request has been withdrawn, so someone is always still asked.
       if (adding.length > 0)
         await onRepo(s, "repo request reviewers", (a) =>
           PullsClient.requestReviewers(
@@ -115,6 +105,16 @@ export function repoPullWrites(
             number,
             { reviewers: adding },
             "add",
+          ),
+        );
+      if (removing.length > 0)
+        await onRepo(s, "repo withdraw reviewers", (a) =>
+          PullsClient.requestReviewers(
+            a,
+            repoId,
+            number,
+            { reviewers: removing },
+            "remove",
           ),
         );
     },
