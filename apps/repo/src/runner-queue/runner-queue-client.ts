@@ -61,6 +61,19 @@ async function viewRunnerQueue(
   ).json<RunnerQueue.ViewAnswer>();
 }
 
+/**
+ * `GET /placement` (auth's start): whether a computer can take a start now, online and with room,
+ * read from the queue's memory (MECHANISMS.md §8, placement at start). Writes nothing.
+ */
+async function placementOf(
+  access: RunnerQueue.DomainAccess,
+  ref: RunnerQueue.Ref,
+): Promise<RunnerQueue.Placement> {
+  return (
+    await callRunnerQueue(access, ref, "GET", "/placement")
+  ).json<RunnerQueue.Placement>();
+}
+
 /** `POST /revoke` (the owner). Idempotent. */
 async function revokeRunnerQueue(
   access: RunnerQueue.DomainAccess,
@@ -237,6 +250,7 @@ export {
   ackRunnerJob as ack,
   createRunnerQueue as create,
   enqueueRunnerJob as enqueue,
+  placementOf as placement,
   runnerEnded as ended,
   reportRunner as report,
   revokeRunnerQueue as revoke,

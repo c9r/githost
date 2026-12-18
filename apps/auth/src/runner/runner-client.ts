@@ -177,7 +177,25 @@ async function pickRunner(
   return response.json<Runner.Pick>();
 }
 
+/** `PUT /runners/runs-on/:agentId`: choose where an owned agent runs (null: the default). */
+async function setRunsOn(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  agentId: number,
+  runsOn: Runner.RunsOn | null,
+): Promise<Runner.RunsOn | { readonly runner: null }> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "PUT",
+    "/runners/runs-on/" + segment(String(agentId)),
+    { json: runsOn ?? { runner: null } },
+  );
+  return response.json<Runner.RunsOn | { readonly runner: null }>();
+}
+
 export {
+  setRunsOn,
   changeAllowed,
   listAllowed,
   registerRunner,

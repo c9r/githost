@@ -407,6 +407,14 @@ class AccountDomain extends DurableObject<Env> {
           params["accountId"] ?? "",
           "removed",
         );
+      case "GET /runners/runs-on/:agentId":
+        return await RunnerDomain.getRunsOn(access, params["agentId"] ?? "");
+      case "PUT /runners/runs-on/:agentId":
+        return await RunnerDomain.putRunsOn(
+          access,
+          params["agentId"] ?? "",
+          request,
+        );
       case "POST /runner/verify":
         return await RunnerDomain.postVerify(access);
       case "POST /runner/container":

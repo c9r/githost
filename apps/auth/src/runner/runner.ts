@@ -227,6 +227,16 @@ function mayStartOn(
 }
 
 /** POST /runners/pick. */
+/**
+ * Where an agent runs, as a person chose it (MECHANISMS.md §8, `runs-on`): a runner id of its owner's
+ * (their computer) or CONTAINER_RUNNER (githost's cloud); with `overflow`, a start that finds the
+ * computer offline or full goes to githost's cloud instead.
+ */
+interface RunnerRunsOn {
+  readonly runner: string;
+  readonly overflow: boolean;
+}
+
 interface RunnerPickBody {
   /** The agent whose session starts. */
   readonly agentId: number;
@@ -259,6 +269,11 @@ type RunnerPick =
       readonly online: boolean;
       /** For a container: what its RunnerQueue is constructed with. Null for a computer. */
       readonly container: RunnerContainer | null;
+      /**
+       * A computer picked from the agent's `runs-on` with overflow on: a start that finds it offline
+       * or full goes to githost's cloud instead. Absent otherwise.
+       */
+      readonly overflow?: boolean;
     }
   | { readonly picked: false; readonly why: "none" | "full" | "offline" }
   | {
@@ -339,6 +354,7 @@ export type {
   RunnerContainer as Container,
   RunnerPickBody as PickBody,
   RunnerPick as Pick,
+  RunnerRunsOn as RunsOn,
   RunnerAllowed as Allowed,
   RunnerAllowedList as AllowedList,
   RunnerAllowedChange as AllowedChange,

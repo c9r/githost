@@ -7,6 +7,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/runner/0001-initial.sql";
 import migration0002 from "../../migrations/runner/0002-container.sql";
 import migration0003 from "../../migrations/runner/0003-allowed.sql";
+import migration0004 from "../../migrations/runner/0004-runs-on.sql";
 import * as Runner from "./runner.ts";
 
 /** The runner aspect's migrations, spread into the Domain's list. Append only. */
@@ -14,6 +15,7 @@ const runnerMigrations: readonly Migration[] = [
   { aspect: "runner", version: 1, name: "initial", sql: migration0001 },
   { aspect: "runner", version: 2, name: "container", sql: migration0002 },
   { aspect: "runner", version: 3, name: "allowed", sql: migration0003 },
+  { aspect: "runner", version: 4, name: "runs-on", sql: migration0004 },
 ];
 
 const RUNNER_COLUMNS =
@@ -339,6 +341,46 @@ function changeAllowed(
   return changed;
 }
 
+/** Where an agent runs, as a person chose it; undefined for the default. One primary-key read. */
+function selectRunsOn(
+  sql: SqlStorage,
+  agentId: number,
+): Runner.RunsOn | undefined {
+  const row = sql
+    .exec<{ readonly runner: string; readonly overflow: number }>(
+      "SELECT runner, overflow FROM RunsOn WHERE agentId = ?",
+      agentId,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : { runner: row.runner, overflow: row.overflow === 1 };
+}
+
+/** Set where an agent runs (null: back to the default). One row written, or deleted. */
+function setRunsOn(
+  sql: SqlStorage,
+  agentId: number,
+  runsOn: Runner.RunsOn | null,
+  by: number,
+  now: number,
+): void {
+  if (runsOn === null) {
+    sql.exec("DELETE FROM RunsOn WHERE agentId = ?", agentId);
+    return;
+  }
+  sql.exec(
+    "INSERT INTO RunsOn (agentId, runner, overflow, setBy, setAt) VALUES (?, ?, ?, ?, ?) " +
+      "ON CONFLICT (agentId) DO UPDATE SET runner = excluded.runner, overflow = excluded.overflow, " +
+      "setBy = excluded.setBy, setAt = excluded.setAt",
+    agentId,
+    runsOn.runner,
+    runsOn.overflow ? 1 : 0,
+    by,
+    now,
+  );
+}
+
 export {
   selectAllowed,
   isAllowed,
@@ -346,6 +388,8 @@ export {
   countAllowed,
   changeAllowed,
   runnerMigrations as migrations,
+  selectRunsOn,
+  setRunsOn,
   selectRunner as select,
   selectRunnerByHash as selectByHash,
   selectRunnerByAgent as selectByAgent,

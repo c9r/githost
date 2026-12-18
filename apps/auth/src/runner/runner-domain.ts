@@ -78,6 +78,39 @@ async function changeAllowed(
   );
 }
 
+/** The agent id in a runs-on path, or 404. */
+function agentIdOf(raw: string): number {
+  const id = Number(raw);
+  if (!/^[1-9]\d{0,15}$/.test(raw) || !AccountOps.isId(id))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  return id;
+}
+
+/** GET /runners/runs-on/:agentId: where an owned agent runs, as chosen. */
+async function getRunsOn(
+  access: Account.ContextAccess,
+  agentId: string,
+): Promise<Response> {
+  return AccountOps.json(await RunnerOps.getRunsOn(access, agentIdOf(agentId)));
+}
+
+/** PUT /runners/runs-on/:agentId: choose where an owned agent runs. */
+async function putRunsOn(
+  access: Account.ContextAccess,
+  agentId: string,
+  request: Request,
+): Promise<Response> {
+  const id = agentIdOf(agentId);
+  const body = RunnerOps.parseRunsOnBody(await AccountOps.readJson(request));
+  return AccountOps.json(
+    await RunnerOps.setRunsOn(access, id, body, Date.now()),
+  );
+}
+
 /** POST /runner/verify: the bearer, a runner's credential, to its seal. */
 async function postVerify(access: Account.ContextAccess): Promise<Response> {
   if (access.caller.kind !== "raw")
@@ -110,6 +143,8 @@ async function postPick(
 
 export {
   changeAllowed,
+  getRunsOn,
+  putRunsOn,
   getAllowed,
   deleteRunner,
   getRunner,

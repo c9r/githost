@@ -558,7 +558,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{rate_limit: {core?, graphql?} | null}: cap one of a person's agents' rate limits, up to the defaults: the directory's name, auth's resolveAgent and the agent's PUT /rate, which decides (≤3). {login, rate_limit}.",
+      "{rate_limit: {core?, graphql?} | null}: cap one of a person's agents' rate limits, up to the defaults: the directory's name, auth's resolveAgent and the agent's PUT /rate, which decides (≤3). {login, rate_limit}. Or {runs_on: {runner: <computer id> | \"githost\", overflow?} | null}: where it runs (MECHANISMS.md §8), read at each start: the directory's name, auth's resolveAgent and the owner's PUT /runners/runs-on, which decides (≤3). {login, runs_on}.",
   },
   {
     aspect: "rest",

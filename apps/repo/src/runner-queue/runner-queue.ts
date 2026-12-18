@@ -57,6 +57,16 @@ interface RunnerQueueVal extends RunnerQueueDef {
   readonly leftHow: LeftHow | null;
 }
 
+/**
+ * Whether a runner can take a start now (`GET /placement`): `online`, a computer's socket open and
+ * heard (a container's is always true: githost boots it); `room`, its capacity less what runs and is
+ * starting there.
+ */
+interface Placement {
+  readonly online: boolean;
+  readonly room: number;
+}
+
 /** How a self-hosted runner's socket closed: §8's `ShuttingDown`/`Shutdown`, or `Failed`. */
 type LeftHow = "shutdown" | "failed";
 
@@ -421,6 +431,7 @@ export type {
   CapacityBody,
   ChannelFrame,
   LeftHow,
+  Placement,
 };
 export {
   JOB_KINDS,

@@ -94,6 +94,15 @@ const RUNNER_QUEUE_ROUTES: readonly Route[] = [
   {
     aspect: "link",
     method: "GET",
+    path: "/placement",
+    accepts: [service(["auth"], "session")],
+    subrequests: 0,
+    summary:
+      "A start's placement (MECHANISMS.md §8): {online, room}, whether a computer's socket is open and heard and how many more it takes, from memory and two index reads. Writes nothing, but a silent socket found here is closed and its leaving written once.",
+  },
+  {
+    aspect: "link",
+    method: "GET",
     path: "/socket",
     accepts: [runner],
     subrequests: 0,

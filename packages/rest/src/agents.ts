@@ -19,6 +19,7 @@ import { iso, textOrNull } from "@githost/github-shapes/time";
 import { HttpError } from "@githost/lib/http-error";
 import type { Caps } from "@githost/lib/ratelimit";
 import { setRateCaps } from "@githost/auth/ratelimit-client";
+import { setRunsOn } from "@githost/auth/runner-client";
 import * as Tenant from "@githost/repo/tenant";
 import type { Deps } from "./deps.ts";
 import { notFound, orgNamed, signedIn, splitAgentLogin } from "./names.ts";
@@ -40,6 +41,7 @@ export const BOUNDS = {
   revokeOwnAgent: 3,
   restoreOwnAgent: 3,
   capOwnAgent: 3,
+  placeOwnAgent: 3,
 } as const;
 
 /** An agent's owner as its shape names it. */
@@ -337,6 +339,69 @@ export async function capOwnAgent(
     { caps },
   );
   return ownerCapsShape(key.login, view.caps);
+}
+
+/** githost's cloud, as `runs_on.runner` names it (auth's Runner.CONTAINER_RUNNER). */
+const CLOUD = "githost";
+
+/**
+ * Where an owner chooses an agent runs, from a body's `runs_on` (MECHANISMS.md §8): `{runner, overflow?}`
+ * with `runner` one of their computers' ids or "githost", or null for the default.
+ */
+export function runsOnOf(
+  runsOn: unknown,
+): { readonly runner: string; readonly overflow: boolean } | null {
+  if (runsOn === null) return null;
+  if (typeof runsOn !== "object" || Array.isArray(runsOn))
+    throw invalidCaps("runs_on must be {runner, overflow} or null");
+  const given = new Map<string, unknown>(Object.entries(runsOn));
+  for (const name of given.keys())
+    if (name !== "runner" && name !== "overflow")
+      throw invalidCaps(
+        "runs_on has no field " + name + "; use runner and overflow",
+      );
+  const runner = given.get("runner");
+  const overflow = given.get("overflow") ?? false;
+  if (typeof runner !== "string" || runner === "")
+    throw invalidCaps(
+      "runs_on.runner: one of your computers' ids, or \"" +
+        CLOUD +
+        "\" for githost's cloud",
+    );
+  if (typeof overflow !== "boolean")
+    throw invalidCaps("runs_on.overflow must be true or false");
+  if (runner === CLOUD && overflow)
+    throw invalidCaps(
+      "runs_on.overflow is for a computer: githost's cloud has no overflow",
+    );
+  return { runner, overflow };
+}
+
+/**
+ * `PATCH /user/agents/:login {runs_on: {runner, overflow?} | null}`: where one of an owner's agents
+ * runs (MECHANISMS.md §8): their computer, githost's cloud, or their computer overflowing to the cloud
+ * when it's offline or full; null for the default. Read at each start. The owner's Account decides
+ * (a person, on a full credential; the computer must be theirs). Calls: ownAgent (2), auth's PUT
+ * /runners/runs-on (1).
+ */
+export async function placeOwnAgent(
+  deps: Deps,
+  login: string,
+  runsOn: unknown,
+) {
+  const chosen = runsOnOf(runsOn);
+  const viewer = signedIn(deps);
+  const { key } = await ownAgent(deps, login);
+  const set = await setRunsOn(
+    deps.auth,
+    { accountId: viewer.accountId },
+    key.accountId,
+    chosen,
+  );
+  return {
+    login: key.login,
+    runs_on: set.runner === null ? null : set,
+  };
 }
 
 // ---- The listing (MECHANISMS.md §1, "Reading agents as a team")

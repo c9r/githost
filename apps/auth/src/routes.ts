@@ -773,6 +773,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "runner",
+    method: "GET",
+    path: "/runners/runs-on/:agentId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Where an owned agent runs, as chosen (MECHANISMS.md §8, runs-on): {runner, overflow}, or {runner: null} for the default. Any member of the owner (whichMembers for an org, 1).",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/runners/runs-on/:agentId",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      'Choose where an owned agent runs: {runner: <a computer\'s id> | "githost", overflow?} or {runner: null} for the default. A person on a full credential, the owner or an org owner (whichMembers, 1). One row. Read at each start.',
+  },
+  {
+    aspect: "runner",
     method: "POST",
     path: "/runners/pick",
     accepts: [service(["auth"], "session")],

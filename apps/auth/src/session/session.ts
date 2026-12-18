@@ -295,9 +295,22 @@ type SessionPending = "guide" | "runner";
  * once it's all done), and whether this was the same start asked again (`again`), answered with the
  * session it started.
  */
+/**
+ * Where a start went and why (MECHANISMS.md §8, placement at start). `waiting`: it's queued on a
+ * computer that's offline or full, and runs when it's back or has room; the person is told, never left
+ * to wonder. `overflowed`: the agent's computer was offline or full, so it went to githost's cloud.
+ */
+interface SessionPlaced {
+  readonly runner: string;
+  readonly waiting: "offline" | "full" | null;
+  readonly overflowed: "offline" | "full" | null;
+}
+
 interface SessionStarted extends SessionView {
   readonly pending: readonly SessionPending[];
   readonly again: boolean;
+  /** Where this start went and why; absent for an answer to a start asked again. */
+  readonly placed?: SessionPlaced;
 }
 
 /** PUT /session/goal. */
@@ -1190,6 +1203,7 @@ export type {
   SessionCompact as Compact,
   SessionStartBody as StartBody,
   SessionStarted as Started,
+  SessionPlaced as Placed,
   SessionPending as Pending,
   SessionGoalBody as GoalBody,
   SessionRoleBody as RoleBody,

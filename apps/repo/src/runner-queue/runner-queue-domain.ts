@@ -298,6 +298,14 @@ class RunnerQueueDomain extends DurableObject<Env> {
         return this.channel(request, context);
       case "GET /socket":
         return this.socket(request, context);
+      case "GET /placement": {
+        const placement: RunnerQueue.Placement = {
+          online:
+            context.entity.kind === "container" || LinkOps.online(context, now),
+          room: Math.max(0, context.entity.capacity - JobsSql.busy(context.sql)),
+        };
+        return json(placement);
+      }
       case "POST /jobs/take": {
         // The size of the container asking, when it says (GITHOST_SIZE): a start asking another waits
         // for one of its size (jobs-ops.ts `resizing`).

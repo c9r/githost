@@ -52,7 +52,7 @@ import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import * as EndingOps from "../credential/ending-ops.ts";
 import * as RunnerClient from "../runner/runner-client.ts";
-import type * as Runner from "../runner/runner.ts";
+import * as Runner from "../runner/runner.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import { signService, type Acting } from "../sign.ts";
 import * as Stop from "../stop/stop.ts";
@@ -1186,7 +1186,11 @@ async function startAs(
   }
   // Asked of the owner whether a runner is named or not: a computer takes only those its list allows,
   // a resumed or renewed session's included.
-  const { id: runner, container } = await pickRunner(
+  const {
+    id: runner,
+    container,
+    placed,
+  } = await pickRunner(
     access,
     agent,
     by,
@@ -1346,6 +1350,7 @@ async function startAs(
     ...Session.viewOf(started),
     pending: pendingOf(context, ref),
     again: false,
+    placed,
   };
 }
 
@@ -1878,6 +1883,7 @@ async function pickRunner(
 ): Promise<{
   readonly id: string;
   readonly container: Runner.Container | null;
+  readonly placed: Session.Placed;
 }> {
   const { context } = access;
   const token = await signService({
@@ -1929,7 +1935,43 @@ async function pickRunner(
       message:
         "There's nowhere to run this agent. Its owner can add a Claude API key, and githost runs it in a container, or register a computer to run it on (githostd register)",
     });
-  return { id: picked.id, container: picked.container };
+  if (picked.container !== null)
+    return {
+      id: picked.id,
+      container: picked.container,
+      placed: { runner: picked.id, waiting: null, overflowed: null },
+    };
+  // A computer: whether it can take the start now, from its queue's memory (1 call, 0 W). Offline or
+  // full, a start whose `runs-on` overflows goes to githost's cloud when the owner has one; otherwise it
+  // waits there, and says so. A resumed or renewed session's runner is `runner` here, never a setting,
+  // so it has no overflow and stays put.
+  const queue = await runnerQueueAccess(access, "session");
+  const can = await RunnerQueueClient.placement(queue, { runnerId: picked.id });
+  const short = !can.online ? "offline" : can.room <= 0 ? "full" : null;
+  if (short === null)
+    return {
+      id: picked.id,
+      container: null,
+      placed: { runner: picked.id, waiting: null, overflowed: null },
+    };
+  if (picked.overflow === true) {
+    const cloud = await RunnerClient.pickRunner(
+      { AccountDomain: context.env.AccountDomain, token },
+      { accountId: agent.ownerId },
+      { agentId: agent.accountId, by: by.id, runner: Runner.CONTAINER_RUNNER },
+    );
+    if (cloud.picked)
+      return {
+        id: cloud.id,
+        container: cloud.container,
+        placed: { runner: cloud.id, waiting: null, overflowed: short },
+      };
+  }
+  return {
+    id: picked.id,
+    container: null,
+    placed: { runner: picked.id, waiting: short, overflowed: null },
+  };
 }
 
 /**

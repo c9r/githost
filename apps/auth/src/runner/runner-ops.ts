@@ -496,11 +496,19 @@ function pickRunner(
   if (context.entity.revokedAt !== null || context.entity.retiredAt !== null)
     return { picked: false, why: "none" };
   const { accountId } = context.entity;
+  // Where the agent runs, as a person chose it, when the start names none (MECHANISMS.md §8): its
+  // runner is picked as if named, and `overflow` goes back with the pick for the start to read.
+  const setting =
+    body.runner === null
+      ? RunnerSql.selectRunsOn(context.sql, body.agentId)
+      : undefined;
+  const asked = setting?.runner ?? body.runner;
+  const overflow = setting?.overflow ?? false;
   const container =
     Claude.containersOn(context.env.AGENT_CONTAINERS) &&
     (ClaudeSql.selectKey(context.sql, accountId) !== undefined ||
       Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, accountId));
-  if (body.runner === Runner.CONTAINER_RUNNER)
+  if (asked === Runner.CONTAINER_RUNNER)
     return container
       ? pickContainer(context, body, now)
       : {
@@ -519,14 +527,9 @@ function pickRunner(
     accountId,
     body.by,
   )?.runnerId;
-  if (body.runner === null && container)
-    return pickContainer(context, body, now);
+  if (asked === null && container) return pickContainer(context, body, now);
   const home = loads.find((load) => load.runner.id === beside);
-  if (
-    body.runner === null &&
-    home !== undefined &&
-    home.live < home.runner.capacity
-  )
+  if (asked === null && home !== undefined && home.live < home.runner.capacity)
     return Runner.pickedOf(home, now);
   const listed = RunnerSql.selectAllowedRunners(
     context.sql,
@@ -535,7 +538,7 @@ function pickRunner(
   );
   const may = (load: Runner.Load): boolean =>
     Runner.mayStartOn(load.runner, body.by, (id) => listed.has(id), beside);
-  if (body.runner === null) {
+  if (asked === null) {
     const allowed = loads.filter(may);
     const first = loads[0];
     return allowed.length === 0 && first !== undefined
@@ -544,13 +547,13 @@ function pickRunner(
   }
   // A resumed or renewed session's runner may be the agent's own container.
   const own = RunnerSql.selectByAgent(context.sql, accountId, body.agentId);
-  if (own !== undefined && own.id === body.runner && own.revokedAt === null)
+  if (own !== undefined && own.id === asked && own.revokedAt === null)
     return pickContainer(context, body, now);
-  const named = loads.find((load) => load.runner.id === body.runner);
+  const named = loads.find((load) => load.runner.id === asked);
   if (named === undefined) return { picked: false, why: "none" };
-  return may(named)
-    ? Runner.pickedOf(named, now)
-    : notAllowed(context, named.runner);
+  if (!may(named)) return notAllowed(context, named.runner);
+  const picked = Runner.pickedOf(named, now);
+  return picked.picked ? { ...picked, overflow } : picked;
 }
 
 /** A start refused on a computer, saying whose it is and who can allow it. */
@@ -648,7 +651,75 @@ async function changeAllowed(
   };
 }
 
+/** PUT /runners/runs-on/:agentId's body: `{runner, overflow}`, or `{runner: null}` for the default. */
+function parseRunsOnBody(body: unknown): Runner.RunsOn | null {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { runner, overflow } = body;
+  if (runner === null) return null;
+  if (
+    typeof runner !== "string" ||
+    runner === "" ||
+    runner.length > MAX_RUNNER_ID
+  )
+    throw invalid(
+      "runner: one of your computers' ids, \"githost\" for githost's cloud, or null for the default",
+    );
+  if (overflow !== undefined && typeof overflow !== "boolean")
+    throw invalid("overflow: true or false");
+  return { runner, overflow: overflow === true };
+}
+
+/** An owned agent of this owner, made and not revoked; 404 otherwise. */
+function requireOwnedAgent(context: Account.Context, agentId: number): void {
+  const agent = AgentsSql.selectOwned(context.sql, agentId);
+  if (agent === undefined || !agent.made || agent.revokedAt !== null)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not an agent of this owner",
+    });
+}
+
+/** GET /runners/runs-on/:agentId: where an agent runs, as chosen; `{runner: null}` for the default. */
+async function getRunsOn(
+  access: Account.ContextAccess,
+  agentId: number,
+): Promise<Runner.RunsOn | { readonly runner: null }> {
+  await requireRunnerRole(access, "member");
+  requireOwnedAgent(access.context, agentId);
+  return (
+    RunnerSql.selectRunsOn(access.context.sql, agentId) ?? { runner: null }
+  );
+}
+
+/**
+ * PUT /runners/runs-on/:agentId: choose where an agent runs (MECHANISMS.md §8): one of the owner's
+ * computers, githost's cloud, or the default. A person's choice, as for changing a runner, on a full
+ * credential: where an agent runs decides whose machine its work is on. A computer must be one of the
+ * owner's, live; whether whoever starts the agent may start it there is asked at each start, as for a
+ * start that names it. Read at each start (placement), never pushed to a running session.
+ */
+async function setRunsOn(
+  access: Account.ContextAccess,
+  agentId: number,
+  runsOn: Runner.RunsOn | null,
+  now: number,
+): Promise<Runner.RunsOn | { readonly runner: null }> {
+  const by = await requireRunnerRole(access, "owner");
+  const { context } = access;
+  requireOwnedAgent(context, agentId);
+  if (runsOn !== null && runsOn.runner !== Runner.CONTAINER_RUNNER)
+    requireLiveComputer(context, runsOn.runner);
+  context.storage.transactionSync(() =>
+    RunnerSql.setRunsOn(context.sql, agentId, runsOn, by, now),
+  );
+  return runsOn ?? { runner: null };
+}
+
 export {
+  getRunsOn,
+  parseRunsOnBody,
+  setRunsOn,
   changeAllowed,
   listAllowed,
   containerAgentOf,
