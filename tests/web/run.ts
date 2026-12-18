@@ -11102,7 +11102,11 @@ jobs:
       expect(
         bare.status === 200 &&
           shows(bare.html, "No projects linked to this repository") &&
-          shows(bare.html, "with Link a project.") &&
+          shows(
+            bare.html,
+            "open projects to link: choose one under Link a project",
+          ) &&
+          bare.html.includes('href="/orgs/pt-org/projects"') &&
           shows(bare.html, "Link a project") &&
           !bare.html.includes('class="lstate'),
         `the empty state: ${bare.status}`,
@@ -11192,7 +11196,7 @@ jobs:
             refused.html.replace(/&#39;|&#x27;/g, "'"),
             "You can't create projects for pt-org.",
           ),
-        `an outsider's New project: ${refused.status} ${/rp-new-err[^>]*>([^<]*)/.exec(refused.html)?.[1] ?? ""}`,
+        `an outsider's New project: ${refused.status} ${/np-err[^>]*>([^<]*)/.exec(refused.html)?.[1] ?? ""}`,
       );
       inBudget(tab, refused);
       v = await audit(tab, refused.html);
@@ -11204,6 +11208,274 @@ jobs:
           moved.location === "/pt-org/tab/projects/board?layout=table",
         `an old board address: ${moved.status} ${moved.location}`,
       );
+    },
+  );
+
+  // An owner's Projects, GitHub's /orgs/<org>/projects and /users/<user>/projects: the owner's
+  // profile with Projects current; Open / Closed with counts; Sort; search; 30 to a page;
+  // New project for whoever may make the owner's; private ones only to its people.
+  await check(
+    "projects lists: an org's and a person's Projects, open and closed, sorted, searched, paged, New project; private ones to members only; each axe-clean and in budget",
+    async () => {
+      const routes = pageRoutes(join(root, "apps/web/src/pages"));
+      const inBudget = (path: string, got: Page): void => {
+        const file = must(
+          routes.match(path) ?? undefined,
+          `the page for ${path}`,
+        );
+        const ceiling = must(CEILINGS[file], `${file}'s ceiling`);
+        expect(
+          got.calls <= ceiling,
+          `${path}: ${got.calls} subrequests > ${ceiling}`,
+        );
+      };
+      const gql = async <T>(query: string): Promise<T> => {
+        const r = await api<{ data: T | null; errors?: { message: string }[] }>(
+          "POST",
+          "/api/graphql",
+          { body: { query } },
+        );
+        expect(
+          r.errors === undefined && r.data !== null,
+          `graphql: ${JSON.stringify(r.errors)}`,
+        );
+        return r.data;
+      };
+      await api("POST", "/api/orgs", {
+        body: { login: "pl-org", owners: ["ada"] },
+      });
+      await api("POST", "/api/orgs", {
+        body: { login: "pl-empty", owners: ["ada"] },
+      });
+      const { organization, viewer } = await gql<{
+        organization: { id: string };
+        viewer: { id: string };
+      }>('query{organization(login:"pl-org"){id} viewer{id}}');
+      const make = async (
+        owner: string,
+        title: string,
+        set: string,
+      ): Promise<number> => {
+        const made = await gql<{
+          createProjectV2: { projectV2: { id: string; number: number } };
+        }>(
+          `mutation{createProjectV2(input:{ownerId:${JSON.stringify(owner)},title:${JSON.stringify(title)}}){projectV2{id number}}}`,
+        );
+        const p = made.createProjectV2.projectV2;
+        if (set !== "")
+          await gql(
+            `mutation{updateProjectV2(input:{projectId:${JSON.stringify(p.id)},${set}}){projectV2{id}}}`,
+          );
+        return p.number;
+      };
+      // Made in this order: Bulk 01–29 (private), "alpha tasks" (public), Old plans (closed), and
+      // Zebra roadmap (public, made last, so the most recently updated and the newest).
+      for (let i = 1; i <= 29; i++)
+        await make(organization.id, `Bulk ${String(i).padStart(2, "0")}`, "");
+      const alpha = await make(organization.id, "alpha tasks", "public:true");
+      await make(organization.id, "Old plans", "closed:true");
+      const zebra = await make(
+        organization.id,
+        "Zebra roadmap",
+        'public:true,shortDescription:"What ships when"',
+      );
+      const list = "/orgs/pl-org/projects";
+      const rows = (html: string): string =>
+        /<section class="lsheet[\s\S]*?<\/section>/.exec(html)?.[0] ?? "";
+      const titles = (html: string): string[] =>
+        [
+          ...rows(html).matchAll(
+            /class="lr-title[^"]*"[^>]*><a [^>]*>([\s\S]*?)<\/a>/g,
+          ),
+        ].map((m) => (m[1] ?? "").replace(/<[^>]*>/g, "").trim());
+      const page = await b.get(list);
+      expect(page.status === 200, `${list}: ${page.status}`);
+      const first = titles(page.html);
+      expect(
+        first.length === 30 &&
+          first[0] === "Zebra roadmap" &&
+          !first.includes("Old plans"),
+        `the open Projects, 30, recently updated first: ${first.slice(0, 3).join(", ")} (${first.length})`,
+      );
+      expect(
+        page.html.includes(`href="/orgs/pl-org/projects/${zebra}"`) &&
+          shows(page.html, "What ships when") &&
+          shows(page.html, "Private"),
+        "a row's link, its short description, Private on a private one",
+      );
+      expect(
+        /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Open<[\s\S]*?>31<[\s\S]*?>Closed<[\s\S]*?>1</.test(
+          page.html,
+        ),
+        "Open and Closed with both counts",
+      );
+      expect(
+        /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Projects</.test(
+          page.html,
+        ) && page.html.includes('href="/pl-org"'),
+        "the org's profile with its Projects tab current",
+      );
+      expect(
+        shows(page.html, "New project") &&
+          shows(page.html, "Recently updated") &&
+          shows(page.html, "Least recently updated"),
+        "New project and the Sort menu",
+      );
+      inBudget(list, page);
+      let v = await audit(list, page.html);
+      expect(v.length === 0, v.join("\n    "));
+      // The next page: the one left.
+      const older = must(
+        /href="([^"]*cursor=[^"]*)"/.exec(page.html)?.[1],
+        "the next page's link",
+      ).replace(/&amp;/g, "&");
+      const second = await b.get(older);
+      expect(
+        second.status === 200 && titles(second.html).length === 1,
+        `the second page: ${second.status} ${titles(second.html).join(", ")}`,
+      );
+      inBudget(older, second);
+      // Sort by title: GitHub's sort:title-asc, in any case.
+      const byTitle = `${list}?${new URLSearchParams({ query: "is:open sort:title-asc" }).toString()}`;
+      expect(
+        page.html.includes(`href="${byTitle.replace(/&/g, "&amp;")}"`),
+        "the Sort menu doesn't link sort:title-asc",
+      );
+      const sorted = await b.get(byTitle);
+      const st = titles(sorted.html);
+      expect(
+        sorted.status === 200 && st[0] === "alpha tasks" && st[1] === "Bulk 01",
+        `by title: ${st.slice(0, 3).join(", ")}`,
+      );
+      inBudget(byTitle, sorted);
+      v = await audit(byTitle, sorted.html);
+      expect(v.length === 0, v.join("\n    "));
+      const oldest = await b.get(
+        `${list}?${new URLSearchParams({ query: "sort:created-asc" }).toString()}`,
+      );
+      expect(
+        titles(oldest.html)[0] === "Bulk 01",
+        `oldest first: ${titles(oldest.html)[0]}`,
+      );
+      // Closed, and a search by title.
+      const closed = await b.get(
+        `${list}?${new URLSearchParams({ query: "is:closed" }).toString()}`,
+      );
+      expect(
+        titles(closed.html).join() === "Old plans",
+        `the closed one: ${titles(closed.html).join(", ")}`,
+      );
+      const searchPath = `${list}?${new URLSearchParams({ query: "is:open ROADMAP" }).toString()}`;
+      const searched = await b.get(searchPath);
+      expect(
+        titles(searched.html).join() === "Zebra roadmap" &&
+          searched.html.includes('value="is:open ROADMAP"'),
+        `a search: ${titles(searched.html).join(", ")}`,
+      );
+      inBudget(searchPath, searched);
+      // A stranger sees the public ones, and no New project.
+      const stranger = browser();
+      const seen = await stranger.get(list);
+      expect(
+        seen.status === 200 &&
+          titles(seen.html).join() === "Zebra roadmap,alpha tasks" &&
+          !shows(seen.html, "New project"),
+        `a stranger's list: ${seen.status} ${titles(seen.html).join(", ")}`,
+      );
+      inBudget(list, seen);
+      // New project: made for the org, then its page; listed after.
+      const made = await b.post(list, {
+        op: "create",
+        title: "Made from the list",
+      });
+      const madeAt = must(made.location ?? undefined, "where New project went");
+      expect(
+        made.status === 303 && /^\/orgs\/pl-org\/projects\/\d+$/.test(madeAt),
+        `New project: ${made.status} ${made.location}`,
+      );
+      inBudget(list, made);
+      expect(
+        titles((await b.get(list)).html)[0] === "Made from the list",
+        "the new Project isn't first on the list",
+      );
+      const unnamed = await b.post(list, { op: "create", title: " " });
+      expect(
+        unnamed.status === 200 &&
+          shows(unnamed.html, "Give the project a name.") &&
+          shows(unnamed.html, "Not created."),
+        `New project with no name: ${unnamed.status}`,
+      );
+      inBudget(list, unnamed);
+      v = await audit(list, unnamed.html);
+      expect(v.length === 0, v.join("\n    "));
+      // An org with none: the empty state alone.
+      const empty = await b.get("/orgs/pl-empty/projects");
+      expect(
+        empty.status === 200 &&
+          shows(empty.html, "pl-empty has no projects yet") &&
+          !empty.html.includes('class="lstate'),
+        `an org with no Projects: ${empty.status}`,
+      );
+      inBudget("/orgs/pl-empty/projects", empty);
+      v = await audit("/orgs/pl-empty/projects", empty.html);
+      expect(v.length === 0, v.join("\n    "));
+      // A person's: their own, and New project, made under /users.
+      const mine = await make(viewer.id, "Reading shelf", "");
+      const userList = "/users/ada/projects";
+      const ada = await b.get(userList);
+      expect(
+        ada.status === 200 &&
+          ada.html.includes(`href="/users/ada/projects/${mine}"`) &&
+          shows(ada.html, "New project") &&
+          /aria-current="page"[^>]*>(?:(?!<\/a>)[\s\S])*>Projects</.test(
+            ada.html,
+          ),
+        `a person's list: ${ada.status}`,
+      );
+      inBudget(userList, ada);
+      v = await audit(userList, ada.html);
+      expect(v.length === 0, v.join("\n    "));
+      const theirs = await stranger.get(userList);
+      expect(
+        theirs.status === 200 && !shows(theirs.html, "Reading shelf"),
+        `a stranger reads ada's private Project: ${theirs.status}`,
+      );
+      inBudget(userList, theirs);
+      const personal = await b.post(userList, {
+        op: "create",
+        title: "Personal",
+      });
+      expect(
+        personal.status === 303 &&
+          /^\/users\/ada\/projects\/\d+$/.test(personal.location ?? ""),
+        `a person's New project: ${personal.status} ${personal.location}`,
+      );
+      inBudget(userList, personal);
+      // Each kind's address for the other goes to its own; no such owner is a 404.
+      const asUser = await b.get("/users/pl-org/projects?query=is%3Aclosed");
+      expect(
+        asUser.status === 301 &&
+          asUser.location === "/orgs/pl-org/projects?query=is%3Aclosed",
+        `an org under /users: ${asUser.status} ${asUser.location}`,
+      );
+      const asOrg = await b.get("/orgs/ada/projects");
+      expect(
+        asOrg.status === 301 && asOrg.location === "/users/ada/projects",
+        `a person under /orgs: ${asOrg.status} ${asOrg.location}`,
+      );
+      for (const nobody of [
+        "/orgs/no-such-owner/projects",
+        "/users/no-such-owner/projects",
+      ])
+        expect((await b.get(nobody)).status === 404, `${nobody} isn't a 404`);
+      // The profiles link their Projects.
+      expect(
+        (await b.get("/pl-org")).html.includes(
+          'href="/orgs/pl-org/projects"',
+        ) && (await b.get("/ada")).html.includes('href="/users/ada/projects"'),
+        "a profile's Projects tab",
+      );
+      expect(alpha > 0, "alpha tasks made");
     },
   );
 
