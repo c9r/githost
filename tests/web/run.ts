@@ -1138,42 +1138,26 @@ jobs:
       { auth: asBuilder, body: {} },
     );
   });
-  // atlas's wiki (program#395): the repository atlas.wiki, its pages Markdown files by name
-  // (product/Product-Status.md is the page Product-Status), its _Sidebar and _Footer GitHub's.
+  // atlas's wiki (program#395): started in the browser, as a writer starts one (New page, which makes
+  // the repository atlas.wiki on its first page), then cloned and pushed with git as an agent would:
+  // a page kept in a folder (product/Product-Status.md is the page Product-Status), and GitHub's
+  // _Sidebar and _Footer.
   await api("PATCH", "/api/v3/repos/acceptance/atlas", {
     auth: `Bearer ${keeper.token}`,
     body: { has_wiki: true },
   });
-  // The wiki is made on its first page, as an agent makes it (MCP save_wiki_page), then cloned
-  // and pushed with git like any repository.
   {
-    const r = await fetch(`${BASE}/mcp`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${builder.token}`,
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        "mcp-protocol-version": "2025-06-18",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: {
-          name: "save_wiki_page",
-          arguments: {
-            repo: "acceptance/atlas",
-            page: "Home",
-            content: "# atlas\n",
-            base: null,
-          },
-        },
-      }),
+    const started = await b.post("/acceptance/atlas/wiki/_new", {
+      action: "save",
+      name: "Home",
+      base: "",
+      message: "Start the wiki",
+      content:
+        "Atlas reads and writes CSV.\n\n## Where things are\n\nSee [[Product Status]] for where it stands, and [[Release notes]] once they're written.\n\n## Who works here\n\nbuilder writes the code.\n\n## How to help\n\nOpen an issue.\n",
     });
-    const t = await r.text();
     expect(
-      r.ok && !t.includes('"isError":true'),
-      `starting the wiki: ${r.status} ${t.slice(0, 300)}`,
+      started.status === 303 && started.location === "/acceptance/atlas/wiki",
+      `starting the wiki: ${started.status} ${started.location ?? ""} ${started.html.slice(0, 300)}`,
     );
   }
   const ww = join(tmp, "atlas-wiki");
@@ -1181,12 +1165,8 @@ jobs:
   await git(tmp, "clone", "-q", wikiRemote, ww);
   mkdirSync(join(ww, "product"), { recursive: true });
   writeFileSync(
-    join(ww, "Home.md"),
-    "Atlas reads and writes CSV.\n\n## Where things are\n\nSee [[Product Status]] for where it stands, and [[Release notes]] once they're written.\n\n## Who works here\n\nbuilder writes the code.\n\n## How to help\n\nOpen an issue.\n",
-  );
-  writeFileSync(
     join(ww, "product/Product-Status.md"),
-    "# Product Status\n\nThe parser is quote-aware. Back to [[Home]].\n",
+    "# Product Status\n\nThe parser is quote-aware.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nBack to [[Home]].\n",
   );
   writeFileSync(
     join(ww, "_Sidebar.md"),
@@ -1194,7 +1174,7 @@ jobs:
   );
   writeFileSync(join(ww, "_Footer.md"), "Kept by the atlas team.\n");
   await git(ww, "add", ".");
-  await git(ww, "commit", "-qm", "Start the wiki");
+  await git(ww, "commit", "-qm", "Product status, the sidebar and the footer");
   await git(ww, "push", "-q", "origin", "HEAD");
   const pages: PageChecks = [
     // The Overview links to the pull request's review ("Review"); it doesn't press a one-click verdict.
@@ -1321,6 +1301,19 @@ jobs:
         "product/Product-Status.md",
         "Previous",
       ],
+    ],
+    [
+      "/acceptance/atlas/wiki/Product-Status/_edit",
+      [
+        "Editing Product Status",
+        "The parser is quote-aware.",
+        'value="Update Product Status"',
+        "Preview",
+      ],
+    ],
+    [
+      "/acceptance/atlas/wiki/_new?name=Release-notes",
+      ["New page", 'value="Release notes"', 'value="Create Release notes"'],
     ],
     [
       "/acceptance/atlas/blob?ref=main&path=README.md",
@@ -1538,6 +1531,92 @@ jobs:
       expect(v.length === 0, v.join("\n    "));
     });
   }
+
+  await check(
+    "wiki: an edit in the browser saves as a commit and reads at once; a preview shows the page; saves from one base merge, and an overlap reopens on the draft",
+    async () => {
+      const edit = "/acceptance/atlas/wiki/Product-Status/_edit";
+      const form = await b.get(edit);
+      const base = /name="base" value="([0-9a-f]{40,64})"/.exec(form.html)?.[1];
+      expect(
+        form.status === 200 && base !== undefined,
+        `the editor has no base: ${form.status}`,
+      );
+      const src =
+        "# Product Status\n\nThe parser is quote-aware.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nNext: **streaming**. Back to [[Home]].\n";
+      const preview = await b.post(edit, {
+        action: "preview",
+        base,
+        content: src,
+        message: "",
+      });
+      expect(
+        preview.status === 200 &&
+          preview.html.includes("<strong>streaming</strong>"),
+        `no preview: ${preview.status}`,
+      );
+      const saved = await b.post(edit, {
+        action: "save",
+        base,
+        content: src,
+        message: "Say what's next",
+      });
+      expect(
+        saved.status === 303 &&
+          saved.location === "/acceptance/atlas/wiki/Product-Status",
+        `not saved: ${saved.status} ${saved.location ?? ""}`,
+      );
+      const read = await b.get("/acceptance/atlas/wiki/Product-Status");
+      expect(
+        read.html.includes("<strong>streaming</strong>"),
+        "the saved edit doesn't read",
+      );
+      // A second save from the same base, in other lines: merged with the first, both kept.
+      const other =
+        "# Product Status\n\nThe parser is quote-aware and fast.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nBack to [[Home]].\n";
+      const again = await b.post(edit, {
+        action: "save",
+        base,
+        content: other,
+        message: "Say it's fast",
+      });
+      expect(
+        again.status === 303 &&
+          again.location === "/acceptance/atlas/wiki/Product-Status?merged=1",
+        `the second save didn't merge: ${again.status} ${again.location ?? ""}`,
+      );
+      const both = await b.get(
+        "/acceptance/atlas/wiki/Product-Status?merged=1",
+      );
+      expect(
+        both.html.includes("quote-aware and fast") &&
+          both.html.includes("<strong>streaming</strong>") &&
+          both.html.includes("both edits are kept"),
+        "the merge didn't keep both",
+      );
+      // A third from the same base, in a line both changed: not saved; the editor reopens on the draft.
+      const clash =
+        "# Product Status\n\nThe parser is quote-aware and slow.\n\nIt reads RFC 4180.\n\nIt writes it too.\n\nBack to [[Home]].\n";
+      const refused = await b.post(edit, {
+        action: "save",
+        base,
+        content: clash,
+        message: "Say it's slow",
+      });
+      expect(
+        refused.status === 200 &&
+          refused.html.includes("Nothing is saved yet") &&
+          // Whose the other save was: here, the writer's own.
+          refused.html.includes(
+            "You saved this page while you were writing here",
+          ) &&
+          refused.html.includes("quote-aware and slow") &&
+          // The draft is the editor's Markdown, with the other save's line kept.
+          refused.html.includes("Next: **streaming**."),
+        `the overlap didn't reopen on the draft: ${refused.status}`,
+      );
+    },
+  );
 
   await check(
     "notifications: a mention is ready for you, quoted, and opens on its comment; axe-clean; done removes it",

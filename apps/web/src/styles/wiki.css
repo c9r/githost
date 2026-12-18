@@ -123,6 +123,8 @@
 .wk-hint { margin-left: auto; padding: 0 var(--space-2) var(--space-2); color: var(--fg-muted); font-size: var(--text-xs); }
 .wk-hint code { font-size: inherit; }
 .wk-src { display: block; width: 100%; box-sizing: border-box; min-height: 28rem; padding: var(--space-4) var(--space-5); border: 0; resize: vertical; background: var(--bg-canvas); color: var(--fg-default); font: inherit; font-size: var(--text-md); line-height: var(--lh-body); outline: none; }
+/* The editor wears the ring for it: a second one, on the text alone, crosses the tabs. */
+.wk-src:focus, .wk-src:focus-visible { outline: none; box-shadow: none; }
 .wk-src::placeholder { color: var(--fg-subtle); }
 .wk-save { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
 .wk-field { display: grid; gap: var(--space-1); font-size: var(--text-sm); font-weight: var(--fw-medium); }

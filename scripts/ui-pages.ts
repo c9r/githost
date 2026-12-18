@@ -392,6 +392,16 @@ export function shots(s: Seed): Shot[] {
       path: "/geo/atlas/wiki/Architecture",
     },
     {
+      id: "wiki-edit",
+      title: "Editing a wiki page",
+      path: "/geo/atlas/wiki/Getting-Started/_edit",
+    },
+    {
+      id: "wiki-new",
+      title: "A new wiki page, from a link not written yet",
+      path: "/geo/atlas/wiki/_new?name=Glossary",
+    },
+    {
       id: "wiki-missing",
       title: "A wiki page nobody has written",
       path: "/geo/atlas/wiki/Glossary",
