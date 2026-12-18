@@ -1,0 +1,17 @@
+---
+// A Project's settings (target URL `/orgs/<org>/projects/<n>/settings`), GitHub's: its name, short
+// description and README, then visibility, close and delete (lib/projects/project-settings.ts).
+// Its forms post here and redirect back, or to the owner's page once the Project is deleted.
+import ProjectSettings from "../../../../../components/projects/ProjectSettings.astro";
+import { settingsPage, settingsWrite } from "../../../../../lib/projects/project-settings";
+
+const route = { kind: "orgs" as const, owner: Astro.params.org ?? "", number: Astro.params.n ?? "" };
+if (Astro.request.method === "POST") {
+  const to = await settingsWrite(Astro.locals.services, route, Astro.request);
+  if (to === undefined) return Astro.rewrite("/404");
+  return Astro.redirect(to, 303);
+}
+const page = await settingsPage(Astro.locals.services, route);
+if (page === undefined) return Astro.rewrite("/404");
+---
+<ProjectSettings page={page} url={Astro.url} />

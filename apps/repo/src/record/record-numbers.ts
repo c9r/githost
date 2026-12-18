@@ -144,9 +144,19 @@ async function issuesOf(
   // its schema's closed value (an issue file has no close of its own to read).
   const folder = RecordOps.issuesFolderOf(sql);
   const keys = new Map<string, Record_.IssueKeys>();
-  const closing = (path: string, project: string) => {
+  const keysOf = (project: string) => {
     const k = keys.get(project) ?? RecordOps.issueKeysOf(sql, project, folder);
     keys.set(project, k);
+    return k;
+  };
+  // Its board column: its front matter's state, as written (a list's first).
+  const columnOf = (front: Record_.Front, project: string) => {
+    const v = front[keysOf(project).state.key];
+    const first: unknown = Array.isArray(v) ? v[0] : v;
+    return typeof first === "string" && first !== "" ? first : null;
+  };
+  const closing = (path: string, project: string) => {
+    const k = keysOf(project);
     const to = k.state.closed;
     return (
       RecordSql.selectHistory(sql, path)
@@ -217,6 +227,7 @@ async function issuesOf(
         branch: r.branch,
         author: author?.name ?? null,
         assignees,
+        column: columnOf(front, r.project),
         truncated: r.body_truncated !== 0,
       },
     };
@@ -269,6 +280,7 @@ function commentOf(
       branch: r.branch,
       author: author?.name ?? null,
       assignees: [],
+      column: null,
       truncated: r.body_truncated !== 0,
     },
   };

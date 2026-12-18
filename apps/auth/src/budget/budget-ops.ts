@@ -441,7 +441,11 @@ async function tell(access: TellAccess, news: BudgetNews): Promise<boolean> {
   const { context } = access;
   const { entity } = context;
   if (entity.type !== "Bot") return true;
-  const url = "/agents/" + entity.login + "#budget";
+  // A person opens its fund box (program#393: the line's one act); the agent itself, its budget.
+  const url =
+    "/agents/" +
+    entity.login +
+    (isAgentId(news.to) ? "#budget" : "?tab=sessions&fund=1#fund");
   const delivery: InboxClient.Delivery = {
     event:
       "budget:" +
