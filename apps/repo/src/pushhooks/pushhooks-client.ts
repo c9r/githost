@@ -1,7 +1,6 @@
 // The push hooks aspect's typed client (backend-client): one function per route in
 // pushhooks-routes.ts, each one call to `r<repoId>`, on issues-client.ts's callRepo.
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
-import type { Listing } from "./pushhooks.ts";
 
 /** `GET /push-hooks?per_page=&before=`: the registration, the day's count, a page of runs. */
 async function listPushHooks(

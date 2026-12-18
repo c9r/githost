@@ -2,7 +2,7 @@
 // 2026-12-14), so the queue's steps are tested with fakes. `domainPath` is the real one
 // (merge-path.ts's queue functions); `unwiredPath` answers every build as failed and refuses every
 // landing, for tests that want nothing to merge.
-import type * as Acts from "../acts/acts.ts";
+import type * as PushHooks from "../pushhooks/pushhooks.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";

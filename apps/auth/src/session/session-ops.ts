@@ -65,7 +65,6 @@ import * as Stop from "../stop/stop.ts";
 import * as StopOps from "../stop/stop-ops.ts";
 import * as StopSql from "../stop/stop-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
-import * as TenantClient from "@githost/repo/tenant";
 import type { Ingest } from "@githost/repo/tenant";
 import * as TranscriptOps from "../transcript/transcript-ops.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
@@ -1617,7 +1616,7 @@ async function failPrepare(
  * what it was answered: the session started, or why not, in a sentence the hook's run shows. Asked
  * again with the same key, it answers as it did the first time and starts nothing.
  *
- * A refusal of the agent's own (its role in the repository, its budget, its stop, a live session) is an
+ * A refusal of the agent's own (who answers for the mod, its budget, its stop, a live session) is an
  * answer. Anything else (a repository or a runner's queue that didn't answer) is thrown, so the
  * message is tried again.
  */
@@ -1647,49 +1646,39 @@ async function startByMod(
 }
 
 /**
- * Whether this agent has a role of its own in the mod's repository (the repository's Tenant, 1): an
- * owner's agents do, and anyone else's once their owner accepted an invitation there. A public
- * repository's openness is no role, so no stranger's mod starts an agent on its owner's budget.
+ * Whoever landed a mod, as they stand at this agent now, or why they couldn't start it by hand
+ * (StopOps.standingsOf; an agent with its grant's `agents: write`). The organization's people (1), an
+ * agent's grant (1).
  */
-async function requireRoleAt(
+async function landerOf(
   access: Account.ContextAccess,
-  repo: Inbound.ModStartMessage["repo"],
-): Promise<void> {
-  const { env, entity, sql } = access.context;
-  const { accountId } = entity;
-  const token = await signService({
-    keys: env.SERVICE_KEYS,
-    purpose: "mod-start",
-    aud: ["repo"],
-    acting: { for: accountId },
-    rid: access.rid,
-  });
-  const chain = AgentsSql.selectTree(sql, accountId)?.chain ?? [];
-  const { roles } = await TenantClient.roles(
-    { TenantDomain: env.TenantDomain, token },
-    { tenantId: repo.tenantId },
-    {
-      repos: [repo.repoId],
-      accounts: [accountId],
-      granted: true,
-      chains: [{ accountId, chain }],
-    },
-  );
-  if (!roles.some((r) => r.repoId === repo.repoId && r.accountId === accountId))
-    throw refusedByMod(
-      entity.login +
-        " has no role in " +
-        repo.name +
-        ", and a mod starts only an agent that works there: give it access",
-    );
+  lander: Inbound.ModStartPerson,
+  now: number,
+): Promise<Stop.Standing | { readonly refused: string }> {
+  const { entity } = access.context;
+  const [standing] = await StopOps.standingsOf(access, [lander]);
+  if (standing === null || standing === undefined)
+    return {
+      refused:
+        `${lander.login}, who landed the mod, couldn't start ${entity.login} by hand` +
+        (lander.kind === "agent" ? ": it isn't in its chain" : ""),
+    };
+  if (standing.rank !== "agent") return standing;
+  try {
+    await AgentsOps.requireStartsAgents(access, standing, now);
+    return standing;
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status >= 500) throw error;
+    return { refused: `${error.message} (${lander.login} landed the mod)` };
+  }
 }
 
 /**
- * A mod's start, as its repository's mods bot: the agent has a role there (requireRoleAt), nobody
- * stopped it, and it has a budget with something left, which is what it spends. The session hears the
- * hook's words under a line saying which mod started it and who answers for that, and keeps it
- * (`cause`). A computer's own list still decides who starts work on it: it's asked about whoever
- * landed the mod.
+ * A mod's start, as its repository's mods bot, for whoever landed it: starting an agent spends its
+ * budget, so they must be able to start it by hand now (landerOf), as an assigner must. Nobody has
+ * stopped the agent, and it has a budget with something left. The session hears the hook's words under
+ * a line saying which mod started it and who answers for that, and keeps it (`cause`). A computer's own
+ * list still decides who starts work on it: it's asked about whoever landed the mod.
  */
 async function modStart(
   access: Account.ContextAccess,
@@ -1698,7 +1687,8 @@ async function modStart(
 ): Promise<Session.View> {
   const { context } = access;
   const { entity, sql } = context;
-  await requireRoleAt(access, m.repo);
+  const lander = await landerOf(access, m.lander, now);
+  if ("refused" in lander) throw refusedByMod(lander.refused);
   if (m.picker !== undefined) await refuseOwnPick(access, m.picker);
   const mark = StopOps.markOf(context);
   if (mark !== undefined)
@@ -1728,7 +1718,9 @@ async function modStart(
   const body: Session.StartBody = {
     runner: null,
     goal: m.goal === null ? null : { repo: m.repo.name, number: m.goal },
-    message: modLine(cause, m.lander.login) + (m.message === "" ? "" : "\n\n" + m.message),
+    message:
+      modLine(cause, m.lander.login) +
+      (m.message === "" ? "" : "\n\n" + m.message),
     role: null,
     fresh: false,
     resume: false,
@@ -1741,7 +1733,7 @@ async function modStart(
     cause,
     now,
     undefined,
-    m.lander,
+    lander,
   );
 }
 

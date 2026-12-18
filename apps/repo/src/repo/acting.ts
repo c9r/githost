@@ -2,11 +2,7 @@
 // The issues and pulls ops decide their per-field rules from it inside one transaction (issues-ops.ts
 // says why they don't call can() themselves), so their trust in Acting is trust in can(): no route
 // assembles a role by hand.
-import {
-  JOB_ID,
-  JOB_LOGIN,
-  MODS_ID,
-} from "@githost/directory/read";
+import { JOB_ID, JOB_LOGIN, MODS_ID } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as Acts from "../acts/acts.ts";
 import type * as Issues from "../issues/issues.ts";

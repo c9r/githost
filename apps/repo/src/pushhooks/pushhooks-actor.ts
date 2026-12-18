@@ -1,5 +1,5 @@
 // register.ts's hooks' messages, in this Domain's actor queue: what happened, for the hooks that
-// react to it (pushhooks-events.ts), the schedule hooks when they're due (pushhooks-schedule.ts), what each asked for (pushhooks-effects.ts), the agents they start (pushhooks-start.ts), 
+// react to it (pushhooks-events.ts), the schedule hooks when they're due (pushhooks-schedule.ts), what each asked for (pushhooks-effects.ts), the agents they start (pushhooks-start.ts),
 // each off the write that set it off. Nothing here runs inside the write that set a hook off.
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
@@ -7,14 +7,6 @@ import * as PushHooksEffects from "./pushhooks-effects.ts";
 import * as PushHooksEvents from "./pushhooks-events.ts";
 import * as PushHooksSchedule from "./pushhooks-schedule.ts";
 import * as PushHooksStart from "./pushhooks-start.ts";
-
-type PushHooksMessage =
-  | PushHooksEffects.CommentFileMessage
-  | PushHooksEffects.EffectsMessage
-  | PushHooksEvents.EventMessage
-  | PushHooksSchedule.ScheduleMessage
-  | PushHooksSchedule.TickMessage
-  | PushHooksStart.StartMessage;
 
 function receivePushHooksMessage(
   receive: Queue.ReceiveAccess<Repo.Context>,

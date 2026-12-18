@@ -7,11 +7,14 @@
 // Where it runs: RepoDomain's push start hands RepoService the registration (`Start`); RepoService
 // calls the leaf between the engine's answer and commit (≤ 1 register and 1 judge call), and
 // commit applies the verdict (`Verdict`) in its one transaction, with no call.
-import type { Every, ModsPermissions, Registration, Run } from "@githost/hooks/types";
+import type {
+  Every,
+  ModsPermissions,
+  Registration,
+  Run,
+} from "@githost/hooks/types";
 import type * as Repo from "../repo/repo.ts";
 
-/** Matchers, and globs per matcher, at most (crates/engine pushhooks.rs MATCHERS, GLOBS). */
-const MAX_MATCHERS = 64;
 const MAX_GLOBS = 32;
 /** The matchers' JSON, at most (a registration past it is refused when pushed). */
 const MAX_SPEC = 4096;
@@ -92,10 +95,28 @@ interface RegistrationWrite {
   readonly code: string | null;
 }
 
+/**
+ * The credential register.ts was landed with, kept since its mods' starts outlive the request: a start
+ * takes one that could start an agent by hand (pushhooks-landing.ts cannotStart).
+ */
+interface Carried {
+  readonly kind: "signed-in" | "token" | "session" | "browser" | "connector";
+  /** A token's id, so what a leaked one landed can be found. */
+  readonly id: string | null;
+  /** A fine-grained token's permissions; null: the account's own reach. */
+  readonly scopes: Readonly<Record<string, "read" | "write">> | null;
+  /** It writes only some branches or paths. */
+  readonly narrowed: boolean;
+  /** An agent's makers, each of whom caps what it may do; [] for a person. */
+  readonly chain: readonly Repo.AccountId[];
+}
+
 /** How the registered register.ts got onto the default branch. */
 interface Landing {
-  /** The act that landed it: whom its hooks act for. */
-  readonly act: Acts.Def;
+  readonly by: Repo.Actor | null;
+  readonly login: string | null;
+  /** Null: not recorded. */
+  readonly carried: Carried | null;
   readonly ref: string;
   readonly old: string;
   readonly new: string;
@@ -149,6 +170,7 @@ interface Listing {
 }
 
 export type {
+  Carried,
   Landed,
   Landing,
   Listing,

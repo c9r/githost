@@ -316,8 +316,6 @@ const TENANT_ROUTES: readonly Route[] = [
       // api's reach read, bounded by its viewer (reach-ops.ts rolesSeen): their own role on a
       // repository they read, anyone's on one they write.
       service(["api"], "reach"),
-      // auth's, for a mod's start: whether the agent has a role in the mod's repository.
-      service(["auth"], "mod-start"),
     ],
     subrequests: 0,
     summary:

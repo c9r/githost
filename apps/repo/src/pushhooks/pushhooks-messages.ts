@@ -3,7 +3,10 @@
 // this holds the shape, so a stored registration is always one judge() can read.
 import { HttpError } from "@githost/lib/http-error";
 import {
-  permissionsProblem, isHookEvent, scheduleProblem } from "@githost/hooks/types";
+  permissionsProblem,
+  isHookEvent,
+  scheduleProblem,
+} from "@githost/hooks/types";
 import type {
   Builtins,
   HookEvent,

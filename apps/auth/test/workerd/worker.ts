@@ -92,29 +92,6 @@ class FakeRepoDomainBase extends DurableObject<Env> {
     }
     // whichMembers, as the Tenant answers it: of the ids asked, its members and its owners. An
     // organization's are its first owner and those a test adds (`owners`, `members`).
-    // A mod's start asks whether the agent was given a role; a public repository's openness is none, so
-    // an ask that doesn't say `granted` is answered as if it counted. A test takes the role away.
-    if (request.method === "POST" && url.pathname === "/reach/roles") {
-      const asked = await request.json<{
-        repos: number[];
-        accounts: number[];
-        granted?: boolean;
-      }>();
-      const none =
-        (await this.ctx.storage.get<boolean>("no-roles")) === true &&
-        asked.granted === true;
-      return Response.json({
-        roles: none
-          ? []
-          : asked.repos.flatMap((repoId) =>
-              asked.accounts.map((accountId) => ({
-                repoId,
-                accountId,
-                role: "write",
-              })),
-            ),
-      });
-    }
     if (request.method === "POST" && url.pathname === "/reach/members/which") {
       const ids: unknown =
         typeof sent.body === "object" && sent.body !== null

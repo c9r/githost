@@ -210,12 +210,6 @@ function selectAutoMerge(
   };
 }
 
-/** What outlives the request that turned auto-merge on. One kept earlier holds more, which nothing reads. */
-interface EnabledWith {
-  /** An agent's makers, through whom alone an organization's agent holds a role; [] for a person. */
-  readonly chain: readonly Repo.AccountId[];
-}
-
 /**
  * Turn auto-merge on for `number` as `auto` says. `act`: its enabler's, which the merge goes on
  * within (can.ts canStill).

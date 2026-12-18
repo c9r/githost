@@ -26,6 +26,7 @@ import * as PushHooksJudge from "./pushhooks-judge.ts";
 import * as PushHooksOps from "./pushhooks-ops.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import {
+  type Carried,
   BUILTIN,
   type Landing,
   type RegistrationWrite,
@@ -230,8 +231,8 @@ function commitSwitch(
   s: Switch,
   act: Acts.Def,
   now: number,
-  /** The pull request whose merge switched it (the queue's). */
-  pull: number | null = null,
+  /** Who lands it, and the pull request, when that isn't the caller's own act (the queue's). */
+  by?: Pick<Landed, "write" | "pull" | "carried">,
 ): void {
   const { sql } = access.context;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;

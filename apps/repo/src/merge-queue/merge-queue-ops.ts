@@ -9,6 +9,7 @@
 // an entry ends in it, so it also arms the base's next deadline (check timeout, stalled step,
 // minimum wait) as a scheduled merge-queue/tick. (The gateway armed its alarm on some paths only,
 // so a build started from a check or a base move could stall unseen.)
+import type * as PushHooks from "../pushhooks/pushhooks.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";

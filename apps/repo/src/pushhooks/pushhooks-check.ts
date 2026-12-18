@@ -114,9 +114,7 @@ function hookProblem(h: unknown): string | null {
  * The hooks register() answered, checked and copied field by field (nothing else carried), or why
  * they can't be registered.
  */
-export function checkRegistered(
-  got: unknown,
-):
+export function checkRegistered(got: unknown):
   | {
       hooks: Omit<RegisteredHook, "module">[];
       permissions: ModsPermissions | null;

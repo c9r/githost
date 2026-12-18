@@ -649,6 +649,7 @@ function apply(
           old: tip ?? ZERO_OID,
           new: made.oid,
           pull: { number },
+          ...(as.carried === undefined ? {} : { carried: as.carried }),
         },
         now,
       );
@@ -1074,6 +1075,7 @@ function queueApplyLand(
     PushHooksWrite.commitSwitch(access, hooks, now, {
       write: { by: ask.enqueuer, login: null },
       pull: { number: ask.number },
+      carried: ask.enqueuedWith,
     });
   RefsOps.recordPushed(
     access,

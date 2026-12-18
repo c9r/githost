@@ -1,4 +1,5 @@
 // The merge queue's handlers: every route of MERGE_QUEUE_ROUTES, matched within its own table.
+import * as PushHooksLanding from "../pushhooks/pushhooks-landing.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";

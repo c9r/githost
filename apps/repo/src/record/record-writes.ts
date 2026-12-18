@@ -59,8 +59,7 @@ async function callerOf(
   context: Repo.Context,
   answer: Asked,
 ): Promise<{ readonly id: Repo.AccountId; readonly login: string }> {
-  if (answer.subject.kind === "mods")
-    return { id: MODS_ID, login: MODS_LOGIN };
+  if (answer.subject.kind === "mods") return { id: MODS_ID, login: MODS_LOGIN };
   const id = answer.subject.accountId;
   if (id === null)
     fail(403, "forbidden", "a write needs an account to make it");

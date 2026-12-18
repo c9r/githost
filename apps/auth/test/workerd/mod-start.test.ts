@@ -155,22 +155,25 @@ describe("a mod's start", () => {
     expect(await jobs()).toHaveLength(1);
   });
 
-  it("is refused for an agent with no role in the mod's repository, however open it is", async () => {
+  it("is refused when whoever landed the mod couldn't start the agent by hand, a site administrator included", async () => {
     await world();
     await budget(false);
-    await runInDurableObject(
-      env.TenantDomain.getByName("t" + String(ACCOUNTS.person)),
-      async (_instance, state) => {
-        await state.storage.put("no-roles", true);
-      },
+    const stranger = {
+      id: ACCOUNTS.stranger,
+      kind: "user",
+      login: "octo",
+    } as const;
+    const admin = { id: ACCOUNTS.admin, kind: "user", login: "admin" } as const;
+    await ModStartQueue.modStartOne(env, message({ lander: stranger }));
+    await ModStartQueue.modStartOne(
+      env,
+      message({ key: "r977.6", lander: admin }),
     );
-    await ModStartQueue.modStartOne(env, message());
+    const why = (login: string): string =>
+      login + ", who landed the mod, couldn't start mona/scout by hand";
     expect(await answers()).toEqual([
-      {
-        key: "r977.5",
-        session: null,
-        why: "mona/scout has no role in mona/site, and a mod starts only an agent that works there: give it access",
-      },
+      { key: "r977.5", session: null, why: why("octo") },
+      { key: "r977.6", session: null, why: why("admin") },
     ]);
     expect(await jobs()).toEqual([]);
   });

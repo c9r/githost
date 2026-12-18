@@ -1,6 +1,5 @@
 // The merge-queue aspect's tables (migrations/merge-queue). Only this module writes them.
-import * as ActsSql from "../acts/acts-sql.ts";
-import * as Acts from "../acts/acts.ts";
+import type * as PushHooks from "../pushhooks/pushhooks.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/merge-queue/0001-merge-queue.sql";

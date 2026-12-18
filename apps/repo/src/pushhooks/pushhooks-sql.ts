@@ -445,6 +445,7 @@ function putSpent(
 }
 
 export {
+  insertCheck,
   answerStart,
   insertStart,
   setStartAgent,

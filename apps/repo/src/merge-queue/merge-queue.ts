@@ -1,7 +1,7 @@
 // The merge-queue aspect's types: a base's queue of pull requests, each landing on its own group
 // (its head merged onto the group ahead of it) once that group's required checks pass. Ported from
 // the gateway's pulls/queue.ts; GitHub's merge queue is the contract (ALLGREEN grouping).
-import type * as Acts from "../acts/acts.ts";
+import type * as PushHooks from "../pushhooks/pushhooks.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";

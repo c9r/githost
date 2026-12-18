@@ -5,8 +5,8 @@
 // Before anything is queued, in the transaction that records the run and with no call (`planStart`):
 // the act was a writer's, register.ts has a landing, and the hook is under
 // STARTS_PER_HOUR here. Then `pushhooks/start`, its own message: the agent's and the repository
-// owner's logins (directory 2), and the send (1). auth checks the rest at the agent: it has a role in
-// this repository of its own, it has a budget with some left, nobody stopped it,
+// owner's logins (directory 2), and the send (1). auth checks the rest at the agent: whoever landed
+// the file could start it by hand, it has a budget with some left, nobody stopped it,
 // and it isn't running already. Its answer is recorded on the run once, however often it comes.
 //
 // A matcher may name no agent but where to find one: `start: {assignee: globs}` or `{reviewer: globs}`
@@ -32,6 +32,7 @@ import * as RecordOps from "../record/record-ops.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import { againAt, messageOf, TRIES } from "./pushhooks-events.ts";
+import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
 import type { Landing } from "./pushhooks.ts";
 
@@ -173,6 +174,8 @@ function planStart(
   const by = landing?.by ?? null;
   if (by === null)
     return refuse("githost doesn't know who landed register.ts");
+  const cannot = PushHooksLanding.cannotStart(landing?.carried ?? null);
+  if (cannot !== null) return refuse(cannot);
   const { subject } = act.cause;
   const number = /^[1-9][0-9]*$/.test(subject.id) ? Number(subject.id) : null;
   const onPull = subject.type === "pull_request" && number !== null;
@@ -394,6 +397,11 @@ async function receiveStart(
       });
     }
     const lander = logins.get(m.lander.id);
+    if (lander === undefined)
+      return refuse(
+        agent,
+        "whoever landed register.ts no longer has an account: land it again",
+      );
     await sender(context).send({
       kind: "mod-start",
       key,
@@ -405,11 +413,7 @@ async function receiveStart(
       },
       run: m.run,
       hook: m.hook,
-      lander: {
-        ...m.lander,
-        // Gone since: the mod still acts, and the id still says who landed it.
-        login: lander ?? `account ${String(m.lander.id)}`,
-      },
+      lander: { ...m.lander, login: lander },
       ...(picker === undefined ? {} : { picker }),
       goal: m.goal,
       message: m.message,
