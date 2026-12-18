@@ -182,7 +182,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     program_status: { repo: "mona/kiosk" },
     show_project: { repo: "mona/kiosk", project: "app" },
     show_open: {},
-    view_mark_seen: { binding: "none" },
+    view_mark_seen: { thing: "record:501/app", at: 1 },
     commit_files: {
       repo: "mona/kiosk",
       message: "Note",
@@ -6389,20 +6389,6 @@ describe("a connected chat's record", () => {
 });
 
 describe("the project view", () => {
-  async function viewSession(w: ReturnType<typeof fakeWorld>): Promise<string> {
-    const r = await rpc(w, {
-      token: w.accounts.connector.token,
-      method: "initialize",
-      modern: false,
-      params: {
-        protocolVersion: "2025-06-18",
-        clientInfo: { name: "x" },
-        capabilities: { "io.modelcontextprotocol/ui": {} },
-      },
-    });
-    return String(r.headers.get("mcp-session-id"));
-  }
-
   it("show_project reads the page, plan, board and marker; Mark seen moves the marker to the newest change shown", async () => {
     const w = fakeWorld({
       repo: repoAnswer,
@@ -6410,14 +6396,21 @@ describe("the project view", () => {
       inbox: answerFor,
     });
     const token = w.accounts.connector.token;
-    const id = await viewSession(w);
-    const shown = await callTool(
-      w,
-      token,
-      "show_project",
-      { repo: "mona/kiosk", project: "app" },
-      { modern: false, sessionId: id },
-    );
+    // A 2026 client: no session, and each request says it draws views.
+    const tap = (name: string, args: Readonly<Record<string, unknown>>) =>
+      callTool(w, token, name, args, {
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/clientCapabilities": {
+              "io.modelcontextprotocol/ui": {},
+            },
+          },
+        },
+      });
+    const shown = await tap("show_project", {
+      repo: "mona/kiosk",
+      project: "app",
+    });
     const out = at(shown.body, "result", "structuredContent");
     expect(at(out, "status", "opening")).toBe("Shipping the app.");
     expect(at(out, "plan", "outline")).toEqual(["First", "Second"]);
@@ -6429,32 +6422,37 @@ describe("the project view", () => {
     const marks = () =>
       w.repoCalls().filter((c) => c.path.startsWith("/marks/"));
     expect(marks().map((c) => at(c.body, "at"))).toEqual([0]);
-    const binding = String(at(out, "binding"));
-    const seen = await callTool(
-      w,
-      token,
-      "view_mark_seen",
-      { binding },
-      { modern: false, sessionId: id },
-    );
+    const mark = at(out, "mark_seen");
+    expect(mark).toEqual({
+      thing: "record:501/app",
+      at: Date.UTC(2026, 11, 4),
+    });
+    // The view passes back what it was given.
+    const seen = await tap("view_mark_seen", {
+      thing: at(mark, "thing"),
+      at: at(mark, "at"),
+    });
     expect(at(seen.body, "result", "isError")).toBeUndefined();
     expect(marks().map((c) => [c.path, at(c.body, "at")])).toEqual([
       ["/marks/record%3A501%2Fapp", 0],
       ["/marks/record%3A501%2Fapp", Date.UTC(2026, 11, 4)],
     ]);
-    // Another connection's session doesn't hold it.
-    const other = await viewSession(w);
-    const refused = await callTool(
-      w,
-      token,
-      "view_mark_seen",
-      { binding },
-      { modern: false, sessionId: other },
+    // Only a project page's marker, and never past now.
+    const other = await tap("view_mark_seen", {
+      thing: "feed",
+      at: 1,
+    });
+    expect(at(other.body, "result", "isError")).toBe(true);
+    expect(String(at(other.body, "result", "content", 0, "text"))).toContain(
+      "the one show_project gave",
     );
-    expect(at(refused.body, "result", "structuredContent", "reason")).toBe(
-      "not_yours",
-    );
-    expect(marks()).toHaveLength(2);
+    const later = Date.now() + 86_400_000;
+    await tap("view_mark_seen", {
+      thing: "record:501/app",
+      at: later,
+    });
+    const last = at(marks()[2]?.body, "at");
+    expect(typeof last === "number" && last < later).toBe(true);
     expect(
       (await refusedOf("the project view", w.repoCalls())).refused,
     ).toEqual([]);

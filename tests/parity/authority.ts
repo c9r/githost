@@ -8717,10 +8717,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:4206",
       check:
         "view_mark_seen refuses a binding not sealed by githost in the last 15 minutes or sealed for another connection's grant (tools.ts:4227-4235), and moves the mark no further than the newest change the view showed.",
-      system: "apps/mcp/src/tools/view-tools.ts:327",
-      anchor: "seenBindingOf(payload)",
-      status: "same",
-      how: "view_mark_seen acts only on a binding in the connection's own MCP session (a row, live 15 minutes, where main sealed one under AUTH_SECRET): another connection's or an expired one isn't found (not_yours). It moves the caller's own marker (the Inbox's POST /marks/:thing for the principal, S(mcp, inbox)) to the newest change show_project showed, which the binding holds, and the Inbox never moves a marker back.",
+      system: "apps/mcp/src/tools/view-tools.ts:248",
+      anchor: "if (!PROJECT_MARK.test(thing))",
+      status: "different",
+      how: "Different on purpose: nothing is sealed or kept between the view and its tap. show_project answers `mark_seen` (the project page's marker and its newest change) and the view passes it back, so a client that keeps no MCP session (2026-07-28) marks seen too. What a seal kept out is gone with it: the call moves only the caller's own marker (the Inbox's POST /marks/:thing for the principal, S(mcp, inbox)), only a project page's (`record:<repoId>/<project>`), and never past now, so a forged or replayed one can only mark the caller's own page seen early, which the page's own visit does too. The Inbox never moves a marker back.",
       owner: "plat-record",
     },
     {

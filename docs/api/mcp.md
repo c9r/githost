@@ -499,10 +499,11 @@ A client that draws views (MCP Apps) also sees these tools, each with a page:
   plan's `##` headings), its board's counts with what's in Doing and who has it (the first 5, and
   `doing_more` counts the rest), and what changed since you last looked (the newest 10, and
   `changed_more` counts the rest). Its view is `ui://githost/project`. Showing it marks nothing seen.
-- **`view_mark_seen(binding)`** is the project view's Mark seen, hidden from the model. It moves
+- **`view_mark_seen(thing, at)`** is the project view's Mark seen, hidden from the model. It moves
   your read marker for the project (the same one the project's page moves) to the newest change the
-  view showed, and no further. Its binding is sealed over the connection, the project and that
-  change, for 15 minutes; one drawn for another connection is refused with `reason: "not_yours"`.
+  view showed, and no further: `show_project` answers `mark_seen` (`{thing, at}`, null when nothing
+  has changed) and the view passes it back. It moves only your own marker, only a project page's,
+  and never past now, so it works the same for a client that keeps no session (MCP 2026-07-28).
 - **Who draws views.** The view tools are listed to a client that advertises the
   `io.modelcontextprotocol/ui` extension: a 2026 client in each request's `_meta`, a 2025 client at
   `initialize`. A 2025 client gets an `Mcp-Session-Id`, a random id under which githost keeps what it
