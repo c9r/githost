@@ -1288,29 +1288,59 @@ function selectLabelRow(
     .toArray()[0];
 }
 
-/** One page of the repository's live labels, by name. */
+/**
+ * One page of the repository's live labels, by name, or by when each was made (`created`: its id,
+ * the order it was made in), either way up. The cursor is the last name, or the last id.
+ */
 function selectLabels(
   sql: SqlStorage,
   repoId: number,
   after: string | undefined,
   limit: number,
   skip = 0,
+  order: LabelOrder = { sort: "name", direction: "asc" },
 ): Repo.Page<Issues.LabelVal> {
+  const asc = order.direction === "asc";
+  const byName = order.sort === "name";
+  const key = byName ? "l.name" : "l.label_id";
+  const from =
+    after === undefined || after === ""
+      ? ""
+      : " AND " + key + (asc ? " > ?" : " < ?");
+  const args: (string | number)[] =
+    from === "" ? [] : [byName ? after ?? "" : Number(after)];
   const rows = sql
     .exec<LabelRow>(
       "SELECT " +
         LABEL_COLUMNS +
-        " FROM labels l WHERE l.deleted_at IS NULL AND l.name > ? ORDER BY l.name LIMIT ? OFFSET ?",
-      after ?? "",
+        " FROM labels l WHERE l.deleted_at IS NULL" +
+        from +
+        " ORDER BY " +
+        key +
+        (asc ? "" : " DESC") +
+        " LIMIT ? OFFSET ?",
+      ...args,
       limit + 1,
       skip,
     )
     .toArray();
   const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
   return {
     items: page.map((row) => fromLabelRow(repoId, row)),
-    next: rows.length > limit ? (page[page.length - 1]?.name ?? null) : null,
+    next:
+      rows.length > limit && last !== undefined
+        ? byName
+          ? last.name
+          : String(last.labelId)
+        : null,
   };
+}
+
+/** The order a page of labels is read in. */
+interface LabelOrder {
+  readonly sort: "name" | "created";
+  readonly direction: "asc" | "desc";
 }
 
 function insertLabel(
@@ -3168,7 +3198,7 @@ function withMentionedPage<
   };
 }
 
-export type { MentionHeard };
+export type { LabelOrder, MentionHeard };
 export {
   KEPT_FOR_GOOD,
   selectFilePaths,

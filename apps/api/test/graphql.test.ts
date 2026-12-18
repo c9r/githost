@@ -1016,14 +1016,54 @@ describe("labels, milestones and assignees (gh issue create and edit)", () => {
     bounded(after);
   });
 
-  it("refuses an order other than by name", async () => {
+  it("answers gh label list: by when made, either way up, and by query with the count", async () => {
+    // gh 2.107's LabelList, as it sends it (--sort created --order asc is its default).
+    const LIST =
+      "fragment label on Label{color,description,name} query LabelList($owner: String!, $repo: String!, $limit: Int!, $endCursor: String, $query: String, $orderBy: LabelOrder) { repository(owner: $owner, name: $repo) { labels(first: $limit, after: $endCursor, query: $query, orderBy: $orderBy) { totalCount, nodes { ...label } pageInfo { hasNextPage endCursor } } } }";
+    const vars = (v: Record<string, unknown>) => ({
+      owner: "acceptance",
+      repo: "pin",
+      limit: 30,
+      ...v,
+    });
     const w = world();
     const r = await gql(
       w,
-      '{ repository(owner:"acceptance",name:"pin"){ labels(first:1,orderBy:{field:CREATED_AT,direction:ASC}){ nodes{ name } } } }',
+      LIST,
+      vars({ orderBy: { field: "CREATED_AT", direction: "ASC" }, query: null }),
     );
-    expect(JSON.stringify(answerOf(r).errors)).toContain("ordered by name");
-    expect(repoCalls(w)).toEqual([]);
+    expect(answerOf(r).data).toEqual({
+      repository: {
+        labels: {
+          totalCount: 1,
+          nodes: [
+            { color: LABEL.color, description: LABEL.description, name: "bug" },
+          ],
+          pageInfo: { hasNextPage: false, endCursor: expect.any(String) },
+        },
+      },
+    });
+    bounded(r);
+    const desc = await gql(
+      w,
+      LIST,
+      vars({ orderBy: { field: "NAME", direction: "DESC" } }),
+    );
+    bounded(desc);
+    const found = await gql(
+      w,
+      LIST,
+      vars({ orderBy: { field: "NAME", direction: "ASC" }, query: "bu" }),
+    );
+    expect(answerOf(found).data).toMatchObject({
+      repository: { labels: { totalCount: 1, nodes: [{ name: "bug" }] } },
+    });
+    bounded(found);
+    expect(repoCalls(w)).toEqual([
+      "GET /labels?limit=30&sort=created&direction=asc",
+      "GET /labels?limit=30&sort=name&direction=desc",
+      "GET /labels?q=bu&limit=30",
+    ]);
   });
 
   it("updates an issue in one PATCH: labels by name, assignees by account, the milestone by number", async () => {

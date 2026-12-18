@@ -61,7 +61,7 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S(
     "labelList",
     2,
-    "Repo GET /labels (a page by name), and its picker GET /labels?q= for the total when the page alone doesn't give it",
+    "Repo GET /labels (a page by name or by when made), and its picker GET /labels?q= for the total when the page alone doesn't give it, or for the labels `query` finds, with their count",
   ),
   S(
     "milestoneList",

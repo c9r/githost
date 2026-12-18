@@ -93,6 +93,7 @@ interface PullsArgs extends PageArgs {
 }
 interface LabelsArgs extends PageArgs {
   readonly orderBy: IssueOrderArgs | null | undefined;
+  readonly query: string | null | undefined;
 }
 interface MilestonesArgs extends PageArgs {
   readonly states: readonly string[] | null | undefined;
@@ -786,25 +787,50 @@ class RepositoryNode {
         new IssueNode(this.ctx, r, v.number, { value: v, names: list.names }),
     );
   }
-  /** The repository's labels, by name: a page (`labelList`), its total only when asked. */
+  /**
+   * The repository's labels (`labelList`): a page by name or by when each was made, either way up,
+   * its total only when asked; with `query`, those whose name holds it, by name, with their count
+   * (at most 100: a picker, so a page past them is refused).
+   */
   async labels(a: LabelsArgs) {
     const r = this.opened();
     const o = a.orderBy;
-    if (
-      o !== undefined &&
-      o !== null &&
-      (o.field !== "NAME" || o.direction !== "ASC")
-    )
-      throw new GqlFail(
-        "UNPROCESSABLE",
-        "labels are ordered by name, ascending, here",
-      );
+    const order = {
+      sort: o?.field === "CREATED_AT" ? ("created" as const) : ("name" as const),
+      direction: o?.direction === "DESC" ? ("desc" as const) : ("asc" as const),
+    };
     const at = cursorAfter(a.after);
     const n = wanted(a);
-    const page = await this.ctx.data.labels(r, {
-      ...(at.from === "" ? {} : { cursor: at.from }),
-      limit: Math.min(100, at.skip + Math.max(1, n)),
-    });
+    const q = given(a.query) ?? "";
+    if (q !== "") {
+      if (at.from !== "") throw badCursor(given(a.after) ?? "");
+      if (order.sort !== "name" || order.direction !== "asc")
+        throw new GqlFail(
+          "UNPROCESSABLE",
+          "labels found by query are ordered by name, ascending, here",
+        );
+      const limit = Math.min(100, at.skip + Math.max(1, n));
+      const found = await this.ctx.data.labelSearch(r, q, limit);
+      const all = found.items.map((l) => labelOf(r, l));
+      const c = sliceConnection(all, a);
+      return {
+        ...c,
+        totalCount: found.total,
+        pageInfo: {
+          ...c.pageInfo,
+          hasNextPage:
+            c.pageInfo.hasNextPage || (found.total > all.length && limit < 100),
+        },
+      };
+    }
+    const page = await this.ctx.data.labels(
+      r,
+      {
+        ...(at.from === "" ? {} : { cursor: at.from }),
+        limit: Math.min(100, at.skip + Math.max(1, n)),
+      },
+      order,
+    );
     return laterCount(
       pageConnection(page, at, n, 0, (l) => labelOf(r, l)),
       at.from === "" && page.next === null,

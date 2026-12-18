@@ -44,6 +44,12 @@ interface GraphqlRepo {
   readonly view: Repo.View;
 }
 
+/** The order a page of labels is read in (GraphQL's LabelOrder). */
+interface GraphqlLabelOrder {
+  readonly sort: "name" | "created";
+  readonly direction: "asc" | "desc";
+}
+
 /** A repository a request names: by `owner/name` (an argument, a `repo:` qualifier) or by id (a node id). */
 type GraphqlRepoAsk =
   | { readonly kind: "name"; readonly owner: string; readonly name: string }
@@ -167,6 +173,7 @@ class GraphqlData {
   private readonly forkViews = new Memo<Repo.View | null>();
   private readonly others = new Memo<GraphqlOtherRepo | null>();
   private readonly labelPages = new Memo<Repo.Page<Issues.LabelVal>>();
+  private readonly labelPicks = new Memo<Issues.Picker<Issues.LabelVal>>();
   private readonly milestonePages = new Memo<Repo.Page<Issues.MilestoneVal>>();
   private readonly totals = new Memo<number>();
   readonly deps: Deps;
@@ -290,15 +297,32 @@ class GraphqlData {
     );
   }
 
-  /** `labelList` source, its page: the repository's labels by name, from `page.cursor` (1). */
+  /**
+   * `labelList` source, its page: the repository's labels by name or by when each was made, from
+   * `page.cursor` (1).
+   */
   labels(
     r: GraphqlRepo,
     page: Repo.PageParams,
+    order: GraphqlLabelOrder,
   ): Promise<Repo.Page<Issues.LabelVal>> {
     return this.labelPages.once(
-      "labels " + r.dir.id + " " + JSON.stringify(page),
+      "labels " + r.dir.id + " " + JSON.stringify([page, order]),
       async () =>
-        await IssuesClient.listLabels(this.deps.collab, r.dir.id, page),
+        await IssuesClient.listLabels(this.deps.collab, r.dir.id, page, order),
+    );
+  }
+
+  /** `labelList` source, searched: the first `limit` labels whose name holds `q`, by name, and how many do (1). */
+  labelSearch(
+    r: GraphqlRepo,
+    q: string,
+    limit: number,
+  ): Promise<Issues.Picker<Issues.LabelVal>> {
+    return this.labelPicks.once(
+      "labels " + r.dir.id + " " + JSON.stringify([q, limit]),
+      async () =>
+        await IssuesClient.pickLabels(this.deps.collab, r.dir.id, q, limit),
     );
   }
 
@@ -870,6 +894,7 @@ function accountOf(names: Names, id: number): Account {
 
 export type {
   GqlFailType,
+  GraphqlLabelOrder,
   GraphqlOtherRepo,
   GraphqlRepo,
   GraphqlRepoAsk,
