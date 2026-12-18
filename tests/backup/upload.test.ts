@@ -1,8 +1,10 @@
 // `node --test tests/backup/upload.test.ts`: backup-upload.ts against a bucket that speaks just
-// enough of the S3 API (HEAD, GET and PUT of an object), in memory, locked as githost-backups is. The layout and index.json are
+// enough of the S3 API (HEAD, GET and PUT of an object, a PUT's sha256 checked and kept as R2 does),
+// in memory, locked as githost-backups is. The layout and index.json are
 // what a deploy's backup check reads (projects/selfhost/notebooks/restore-plan.md in the program
 // repository), so they're pinned here.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -24,6 +26,7 @@ import { Readable } from "node:stream";
 import {
   download,
   PART_BYTES,
+  readBack,
   s3Target,
   targetFromEnv,
   upload,
@@ -33,14 +36,28 @@ import {
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 
+const sha256 = (b: string | Buffer): string =>
+  createHash("sha256").update(b).digest("hex");
+
+/** A pack's key in a week: its name and its content's sha256 (backupFolder's packs hold `bytes of <name>`). */
+const packKey = (
+  host: string,
+  week: string,
+  repo: string,
+  pack: string,
+  bytes: string | Buffer = `bytes of ${pack}`,
+): string => `${host}/packs/${week}/${repo}/${pack}.${sha256(bytes)}`;
+
 /** A bucket in memory, and every request it was sent (method and key, in order). */
 async function bucket(): Promise<{
   endpoint: string;
   objects: Map<string, Buffer>;
+  checksums: Map<string, string>;
   seen: string[];
   close: () => Promise<void>;
 }> {
   const objects = new Map<string, Buffer>();
+  const checksums = new Map<string, string>();
   const seen: string[] = [];
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const parts: Buffer[] = [];
@@ -73,12 +90,29 @@ async function bucket(): Promise<{
         return;
       }
       if (req.method === "PUT") {
-        objects.set(key, Buffer.concat(parts));
+        const body = Buffer.concat(parts);
+        const stated = req.headers["x-amz-checksum-sha256"];
+        const sum = createHash("sha256").update(body).digest("base64");
+        if (typeof stated === "string" && stated !== sum) {
+          res.writeHead(400).end("<Code>BadDigest</Code>");
+          return;
+        }
+        objects.set(key, body);
+        if (typeof stated === "string") checksums.set(key, stated);
         res.writeHead(200).end();
       } else if (held === undefined) res.writeHead(404).end("<NoSuchKey/>");
-      else if (req.method === "HEAD")
-        res.writeHead(200, { "content-length": String(held.length) }).end();
-      else res.writeHead(200).end(held);
+      else if (req.method === "HEAD") {
+        const sum = checksums.get(key);
+        res
+          .writeHead(200, {
+            "content-length": String(held.length),
+            ...(sum !== undefined &&
+            req.headers["x-amz-checksum-mode"] === "ENABLED"
+              ? { "x-amz-checksum-sha256": sum }
+              : {}),
+          })
+          .end();
+      } else res.writeHead(200).end(held);
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -86,6 +120,7 @@ async function bucket(): Promise<{
   return {
     endpoint: `http://127.0.0.1:${port}`,
     objects,
+    checksums,
     seen,
     close: () =>
       new Promise<void>((r) => {
@@ -158,7 +193,9 @@ void test("a backup goes up with packs once and its index entry last, and comes 
     // The index is the last thing written: an entry means the rest is there.
     assert.equal(b.seen.at(-1), "PUT git.example.com/index.json");
     assert.ok(
-      b.objects.has("git.example.com/packs/2026-12-14/acme/web/1-a.pack"),
+      b.objects.has(
+        packKey("git.example.com", "2026-12-14", "acme/web", "1-a.pack"),
+      ),
     );
     assert.ok(
       b.objects.has(
@@ -316,8 +353,12 @@ void test("packs go in the week of the backup, so a new week sends them all agai
     assert.equal((await upload(sunday, "h", SHA, target, whole)).packsSent, 1);
     const u = await upload(monday, "h", SHA, target, whole);
     assert.deepEqual([u.packsSent, u.packsHeld], [1, 0]);
-    assert.ok(b.objects.has("h/packs/2026-12-14/acme/web/1-a.pack"));
-    assert.ok(b.objects.has("h/packs/2026-12-21/acme/web/1-a.pack"));
+    assert.ok(
+      b.objects.has(packKey("h", "2026-12-14", "acme/web", "1-a.pack")),
+    );
+    assert.ok(
+      b.objects.has(packKey("h", "2026-12-21", "acme/web", "1-a.pack")),
+    );
     // Each backup reads back its own week's copy.
     await download("h", join(root, "back"), target, whole);
     assert.deepEqual(tree(join(root, "back")), tree(monday));
@@ -425,11 +466,20 @@ void test("through BackupEgress's binding: the Container's upload and download, 
       n === "BACKUP_BUCKET_URL" ? `http://127.0.0.1:${port}/bucket` : undefined,
     );
     assert.ok(!Array.isArray(target));
+    // The first three bodies to arrive are changed on the way, as a hop changed them on 2026-12-17:
+    // none is stored, each is sent again, and the copy comes back whole.
+    store.changeNext(3);
     const up = await upload(dir, "githost.example", SHA, target, whole);
     assert.equal(up.packsSent, 2);
-    const key = `githost.example/packs/${weekOf(at)}/o/b/pack-b.pack`;
+    const key = packKey(
+      "githost.example",
+      weekOf(at),
+      "o/b",
+      "pack-b.pack",
+      bytes,
+    );
     assert.deepEqual(
-      store.seen.filter((s) => s.endsWith(key) || s.includes(`${key} `)),
+      store.seen.filter((s) => s.includes(key)),
       [
         `head ${key}`,
         `begin ${key}`,
@@ -437,8 +487,26 @@ void test("through BackupEgress's binding: the Container's upload and download, 
         `part ${key} 2`,
         `part ${key} 3`,
         `complete ${key}`,
+        // Read back whole, R2 keeping no sha256 of a write in parts, then marked as proved.
+        `head ${key}`,
+        `get ${key}.sha256`,
+        `digest ${key}`,
+        `put ${key}.sha256`,
       ],
     );
+    // The next run finds it by its marker, and reads none of it.
+    const before = store.seen.length;
+    const next = backupFolder(root, "2026-12-17T23:00:00.000Z", {
+      "o/a": "pack-a.pack",
+      "o/b": "pack-b.pack",
+    });
+    writeFileSync(
+      join(next, "o", "b", "objects", "packs", "pack-b.pack"),
+      bytes,
+    );
+    const up2 = await upload(next, "githost.example", SHA, target, whole);
+    assert.equal(up2.packsHeld, 2);
+    assert.ok(!store.seen.slice(before).some((x) => x.startsWith("digest ")));
     assert.equal(store.objects.get(key)?.equals(bytes), true);
     // index.json last, and every write kept the Container's run alive.
     assert.equal(store.seen.at(-1), "put githost.example/index.json");
@@ -450,6 +518,15 @@ void test("through BackupEgress's binding: the Container's upload and download, 
       readFileSync(
         join(back, "o", "b", "objects", "packs", "pack-b.pack"),
       ).equals(bytes),
+    );
+    // And read back as it went: PART_BYTES ranges, never the whole pack in one answer.
+    assert.deepEqual(
+      store.seen.filter((s) => s.startsWith(`get ${key} `)),
+      [
+        `get ${key} 0+${String(PART_BYTES)}`,
+        `get ${key} ${String(PART_BYTES)}+${String(PART_BYTES)}`,
+        `get ${key} ${String(2 * PART_BYTES)}+7`,
+      ],
     );
     // An S3 bucket's settings beside it change nothing: the binding is the scheduled backup's way.
     assert.ok(
@@ -463,5 +540,187 @@ void test("through BackupEgress's binding: the Container's upload and download, 
     rmSync(root, { recursive: true, force: true });
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
+  }
+});
+
+void test("a stored copy that isn't its pack is never taken as there: the pack goes under its next key, and a download gets it whole", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-upload-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    const at = "2026-12-16T10:00:00.000Z";
+    const dir = backupFolder(root, at, { "acme/web": "1-a.pack" });
+    // A copy stored damaged under the pack's own key, at its size, with no checksum kept (as the
+    // 07:27 run's S3 write of 2026-12-17 was): locked, so it can't be replaced.
+    const key = packKey("h", "2026-12-14", "acme/web", "1-a.pack");
+    const right = Buffer.from("bytes of 1-a.pack");
+    b.objects.set(
+      key,
+      Buffer.concat([right.subarray(4), right.subarray(0, 4)]),
+    );
+    const u = await upload(dir, "h", SHA, target, whole);
+    assert.deepEqual(u.damaged, [key]);
+    assert.deepEqual([u.packsSent, u.packsHeld], [1, 0]);
+    assert.equal(b.objects.get(`${key}.2`)?.equals(right), true);
+    // The next backup finds it there, under the key files.json named.
+    const next = backupFolder(root, "2026-12-17T10:00:00.000Z", {
+      "acme/web": "1-a.pack",
+    });
+    const u2 = await upload(next, "h", SHA, target, whole);
+    assert.deepEqual(
+      [u2.packsSent, u2.packsHeld, u2.damaged.length],
+      [0, 1, 1],
+    );
+    const back = join(root, "back");
+    await download("h", back, target, whole);
+    assert.deepEqual(tree(back), tree(next));
+    // Every file is listed with its sha256.
+    const list = JSON.parse(
+      b.objects
+        .get("h/backups/20261217T100000Z-0123456789ab/files.json")!
+        .toString(),
+    ) as { files: { path: string; key: string; sha256: string }[] };
+    assert.ok(list.files.every((f) => /^[0-9a-f]{64}$/.test(f.sha256)));
+    assert.equal(
+      list.files.find((f) => f.path.endsWith("1-a.pack"))?.key,
+      `${key}.2`,
+    );
+    // A file already in the folder at its size but not its bytes is fetched again, not kept.
+    const pack = join(back, "acme", "web", "objects", "packs", "1-a.pack");
+    writeFileSync(pack, Buffer.from("BYTES OF 1-A.PACK"));
+    const again = await download("h", back, target, whole);
+    assert.equal(again.fetched, 1);
+    assert.ok(readFileSync(pack).equals(right));
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test("a stored copy that differs from what was sent is a failed upload, and a download that keeps arriving changed fails", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-upload-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    const dir = backupFolder(root, "2026-12-16T10:00:00.000Z", {
+      "acme/web": "1-a.pack",
+    });
+    // A file of this backup's own folder stored before, and not this file: locked there, so the
+    // upload fails rather than name it.
+    const key =
+      "h/backups/20261216T100000Z-0123456789ab/acme/web/contents.json";
+    b.objects.set(key, Buffer.from("{]\n"));
+    await assert.rejects(
+      upload(dir, "h", SHA, target, whole),
+      /contents\.json: a stored copy that isn't this file/,
+    );
+    b.objects.delete(key);
+    await upload(dir, "h", SHA, target, whole);
+    // A pack whose stored bytes change after: every fetch of it is checked, and it fails whole.
+    const pk = packKey("h", "2026-12-14", "acme/web", "1-a.pack");
+    b.objects.set(pk, Buffer.from("BYTES OF 1-A.PACK"));
+    await assert.rejects(
+      download("h", join(root, "back"), target, whole),
+      /arrived as sha256 [0-9a-f]{64} three times/,
+    );
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test("a backup reads back from its bucket, one repository at a time, and a damaged object is named", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-readback-"));
+  const b = await bucket();
+  try {
+    const target = s3Target({
+      endpoint: b.endpoint,
+      bucket: "backups",
+      accessKeyId: "id",
+      secretAccessKey: "secret",
+    });
+    const folder = backupFolder(root, "2026-12-17T02:17:00.000Z", {
+      "acme/web": "1-a.pack",
+      "acme/api": "1-b.pack",
+    });
+    const u = await upload(folder, "git.example.com", SHA, target, whole);
+    // verify as backup.ts's does it, against what went up: the repository's files, byte for byte.
+    const scratch = join(root, "scratch");
+    const seen: string[] = [];
+    const same = async (dir: string): Promise<string[]> => {
+      const repo = relative(scratch, dir).split("\\").join("/");
+      seen.push(repo);
+      // One repository at a time: nothing of another is in the scratch folder.
+      assert.deepEqual(readdirSync(scratch), [repo.split("/")[0]!]);
+      assert.deepEqual(readdirSync(join(scratch, repo.split("/")[0]!)), [
+        repo.split("/")[1]!,
+      ]);
+      return JSON.stringify(tree(dir)) ===
+        JSON.stringify(tree(join(folder, repo)))
+        ? []
+        : ["differs from what went up"];
+    };
+    const r = await readBack(
+      "git.example.com",
+      u.entry.dir,
+      target,
+      same,
+      scratch,
+    );
+    assert.deepEqual(
+      [r.repositories, r.verified, Object.keys(r.problems)],
+      [2, 2, []],
+    );
+    assert.equal(r.files, 8);
+    assert.deepEqual(seen.sort(), ["acme/api", "acme/web"]);
+    assert.deepEqual(readdirSync(root).includes("scratch"), false);
+
+    // A pack damaged in the bucket, at its size: verify catches it, and names that repository only.
+    const key = packKey(
+      "git.example.com",
+      "2026-12-14",
+      "acme/web",
+      "1-a.pack",
+    );
+    b.objects.set(key, Buffer.from("X".repeat(b.objects.get(key)!.length)));
+    const bad = await readBack(
+      "git.example.com",
+      u.entry.dir,
+      target,
+      same,
+      scratch,
+    );
+    assert.deepEqual(
+      [bad.verified, Object.keys(bad.problems)],
+      [1, ["acme/web"]],
+    );
+    // Caught by its listed sha256 before verify is asked: the copy, not the export, is wrong.
+    assert.match(
+      bad.problems["acme/web"]![0]!,
+      /arrived as sha256 [0-9a-f]{64} three times/,
+    );
+    // One cut short: its download says so.
+    b.objects.set(key, Buffer.from("short"));
+    const cut = await readBack(
+      "git.example.com",
+      u.entry.dir,
+      target,
+      same,
+      scratch,
+    );
+    assert.match(cut.problems["acme/web"]![0]!, /5 bytes, expected/);
+  } finally {
+    await b.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });
