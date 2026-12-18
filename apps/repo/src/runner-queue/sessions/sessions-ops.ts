@@ -180,6 +180,42 @@ function resetsAt(words: string, now: number): number | undefined {
   return at > now ? at : at + 86_400_000;
 }
 
+const TURN = "its last turn failed: ";
+const API_REFUSED = "Claude's API refused the turn";
+
+/** What githostd says of a failed turn in githost's words (runner.rs failed_cause), said as it is. */
+const SAID =
+  /^its last turn failed: Claude(?:'s usage limit was reached| refused its sign-in| was busy and asked it to wait| was unavailable \(\d{3}\)|'s API refused the turn(?: \(\d{3}\))?)$/;
+
+/**
+ * Why a session's last turn failed, in githost's words from a fixed few. What its runner says may be
+ * the turn's own error text (a githostd from before runner.rs failed_cause, on a computer nobody has
+ * updated), which is part of the transcript: only the agent, its owner and its chain read that, and
+ * this reaches whoever sees the session. So it's read for which cause it is, and never passed on.
+ */
+function turnFailed(why: string): string {
+  if (SAID.test(why)) return why;
+  // Auth reads these words to wake it once it's funded (session.ts waitsOnBudget).
+  if (/budget is spent/i.test(why))
+    return (
+      TURN +
+      "this agent's budget is spent, so the call wasn't made: whoever is above it can raise it"
+    );
+  const code = /\bAPI Error: (\d{3})\b/.exec(why)?.[1];
+  if (code === undefined) return TURN + API_REFUSED;
+  const status = Number(code);
+  if (status === 401 || status === 403)
+    return TURN + "Claude refused its sign-in";
+  if (status === 429) return TURN + "Claude was busy and asked it to wait";
+  return (
+    TURN +
+    (status >= 500 ? "Claude was unavailable" : API_REFUSED) +
+    " (" +
+    code +
+    ")"
+  );
+}
+
 /** How a session reported asleep sleeps: plainly, until a limit resets, or failed. */
 function asleepAs(
   why: string | undefined,
@@ -192,10 +228,10 @@ function asleepAs(
       why:
         "failed: still on its owner's Claude usage limit after " +
         String(limitWaits) +
-        " waits in a row, so it isn't woken again until someone does" +
-        (why === undefined ? "" : " (" + why + ")"),
+        " waits in a row, so it isn't woken again until someone does",
     };
-  if (why !== undefined && limitWaits === 0) return { why: "failed: " + why };
+  if (why !== undefined && limitWaits === 0)
+    return { why: "failed: " + turnFailed(why) };
   return {
     until:
       until ??
