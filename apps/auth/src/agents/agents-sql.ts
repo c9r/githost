@@ -13,6 +13,8 @@ import migration0008 from "../../migrations/agents/0008-placeholder.sql";
 import migration0009 from "../../migrations/agents/0009-chosen.sql";
 import migration0010 from "../../migrations/agents/0010-listing.sql";
 import migration0011 from "../../migrations/agents/0011-listed-tokens.sql";
+import migration0012 from "../../migrations/agents/0012-retold.sql";
+import migration0013 from "../../migrations/agents/0013-tell-home.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -33,6 +35,8 @@ const agentsMigrations: readonly Migration[] = [
     name: "listed-tokens",
     sql: migration0011,
   },
+  { aspect: "agents", version: 12, name: "retold", sql: migration0012 },
+  { aspect: "agents", version: 13, name: "tell-home", sql: migration0013 },
 ];
 
 const OWNED_COLUMNS =
@@ -445,6 +449,49 @@ function putGeneration(
       )
       .toArray().length === 1
   );
+}
+
+/** Where asking the owner's agents to tell their home stands; undefined: nothing left to ask. */
+function selectRetell(
+  sql: SqlStorage,
+): { readonly after: number; readonly queued: boolean } | undefined {
+  const row = sql
+    .exec<{ after: number; queued: number }>(
+      "SELECT after, queued FROM AgentsRetell",
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : { after: row.after, queued: row.queued === 1 };
+}
+
+function setRetellQueued(sql: SqlStorage): void {
+  sql.exec("UPDATE AgentsRetell SET queued = 1 RETURNING id").toArray();
+}
+
+/** The page up to `after` has been asked (its successor is queued); null: the last one has. */
+function setRetellAfter(sql: SqlStorage, after: number | null): void {
+  if (after === null)
+    sql.exec("DELETE FROM AgentsRetell RETURNING id").toArray();
+  else
+    sql.exec("UPDATE AgentsRetell SET after = ? RETURNING id", after).toArray();
+}
+
+/** The next `limit` of the owner's made, live agents above `after`, by id. */
+function selectMadeAfter(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ accountId: number }>(
+      "SELECT accountId FROM OwnedAgent WHERE accountId > ? AND made = 1 AND retiredAt IS NULL " +
+        "ORDER BY accountId LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
 }
 
 /** Whether `id` is below `above`: made by it, or by one it made, and so on (MAX_CLAIMS_CHAIN up). */
@@ -894,6 +941,10 @@ function selectHeadedBy(
 }
 
 export {
+  selectMadeAfter,
+  selectRetell,
+  setRetellAfter,
+  setRetellQueued,
   selectChains,
   selectHeads,
   selectHeadedBy,

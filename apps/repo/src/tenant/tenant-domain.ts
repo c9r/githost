@@ -90,6 +90,7 @@ import * as ReviewsSql from "./reviews/reviews-sql.ts";
 import * as StatusAroundOps from "./status/status-around-ops.ts";
 import * as StatusOps from "./status/status-ops.ts";
 import * as ListingOps from "./listing/listing-ops.ts";
+import * as ListingFillOps from "./listing/listing-fill-ops.ts";
 import * as ListingSql from "./listing/listing-sql.ts";
 import * as StatusSql from "./status/status-sql.ts";
 import * as Status from "./status/status.ts";
@@ -153,6 +154,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...IssueTypesSql.migrations,
   ...StatusSql.migrations,
   ...TimelineSql.migrations,
+  ...ListingSql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -625,8 +627,10 @@ class TenantDomain extends DurableObject<Env> {
       activeStream: undefined,
       askers: new Map(),
     };
-    // Once an instance wakes: what its migrations left pending (search's backfill) is queued.
+    // Once an instance wakes: what its migrations left pending (search's backfill, and the
+    // listing's, whose first page goes in now).
     FactsOps.resume(this.context, Date.now());
+    ListingFillOps.resume(this.context);
     return this.context;
   }
 
@@ -1624,6 +1628,11 @@ class TenantDomain extends DurableObject<Env> {
     );
     if (known.length !== kinds.length)
       return contract("kinds are " + Timeline.KINDS.join(", "));
+    const what = (url.searchParams.get("what") ?? "")
+      .split(",")
+      .filter((w) => w !== "");
+    if (what.length > 8 || what.some((w) => !/^[a-z][a-z-]{0,31}$/.test(w)))
+      return contract("what is up to 8 comma-separated act kinds");
     const told = url.searchParams.get("told");
     if (told !== null && told !== "steering")
       return contract("told is steering, or not given");
@@ -1641,6 +1650,7 @@ class TenantDomain extends DurableObject<Env> {
                   : { kind: "all" },
           with: id("with"),
           kinds: known,
+          what,
           steering: told === "steering",
           before: url.searchParams.get("before"),
           limit: limitParam(url, Timeline.MAX_PAGE),

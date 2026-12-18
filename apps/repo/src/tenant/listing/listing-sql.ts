@@ -26,7 +26,8 @@ const COLUMNS =
   "stopped_why AS stoppedWhy, spent, budget, allotted, exhausted_at AS exhaustedAt, " +
   "status_id AS statusId, status_text AS statusText, status_repo AS statusRepo, " +
   "status_repo_id AS statusRepoId, status_number AS statusNumber, status_path AS statusPath, " +
-  "status_at AS statusAt, changed_at AS changedAt, ready";
+  "status_at AS statusAt, model, effort, models_allowed AS modelsAllowed, " +
+  "effort_max AS effortMax, changed_at AS changedAt, ready";
 
 type Row = {
   readonly accountId: number;
@@ -56,6 +57,10 @@ type Row = {
   readonly statusNumber: number | null;
   readonly statusPath: string | null;
   readonly statusAt: number | null;
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly modelsAllowed: string | null;
+  readonly effortMax: string | null;
   readonly changedAt: number;
   readonly ready: number;
 };
@@ -69,6 +74,15 @@ const RUN_STATES: readonly Listing.RunState[] = [
   "unheard",
   "none",
 ];
+
+/** models_allowed as setChoice wrote it. */
+function modelsOf(text: string | null): readonly string[] | null {
+  if (text === null) return null;
+  const models: unknown = JSON.parse(text);
+  return Array.isArray(models)
+    ? models.filter((m): m is string => typeof m === "string")
+    : [];
+}
 
 function fromRow(r: Row): Listing.Row {
   const state = RUN_STATES.find((s) => s === r.runState) ?? "none";
@@ -98,6 +112,12 @@ function fromRow(r: Row): Listing.Row {
             allotted: r.allotted ?? 0,
             exhaustedAt: r.exhaustedAt,
           },
+    choice: {
+      model: r.model,
+      effort: r.effort,
+      modelsAllowed: modelsOf(r.modelsAllowed),
+      effortMax: r.effortMax,
+    },
     status:
       r.statusId === null || r.statusAt === null
         ? null
@@ -394,6 +414,30 @@ function setSpend(
   );
 }
 
+/** Its chosen model and effort, and its caps (account/model): the row alone, never its order. */
+function setChoice(
+  sql: SqlStorage,
+  accountId: number,
+  choice: Listing.Choice,
+  at: number,
+): void {
+  patch(
+    sql,
+    accountId,
+    {
+      model: choice.model,
+      effort: choice.effort,
+      models_allowed:
+        choice.modelsAllowed === null
+          ? null
+          : JSON.stringify(choice.modelsAllowed),
+      effort_max: choice.effortMax,
+    },
+    () => false,
+    at,
+  );
+}
+
 /** Its newest status (null: it removed the one shown). */
 function setStatus(
   sql: SqlStorage,
@@ -417,6 +461,116 @@ function setStatus(
     () => true,
     at,
   );
+}
+
+/** Where the fill stands: agents with an id above this are still to come; null: all are in. */
+function fillAfter(sql: SqlStorage): number | null {
+  return (
+    sql
+      .exec<{ after: number | null }>("SELECT after FROM agent_listing_fill")
+      .toArray()[0]?.after ?? null
+  );
+}
+
+function setFillAfter(sql: SqlStorage, after: number | null): void {
+  sql
+    .exec("UPDATE agent_listing_fill SET after = ? RETURNING id", after)
+    .toArray();
+}
+
+/** The next `limit` agents of `ownerId`'s the directory holds above `after`, the retired left out. */
+function agentIdsAfter(
+  sql: SqlStorage,
+  ownerId: number,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ id: number }>(
+      "SELECT account_id AS id FROM accounts INDEXED BY accounts_owner WHERE owner_id = ? " +
+        "AND account_id > ? AND kind = 'Bot' AND retired_at IS NULL ORDER BY account_id LIMIT ?",
+      ownerId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.id);
+}
+
+/**
+ * A row for an agent made before this table, from what the Tenant holds of it: the directory's
+ * account (login, name, chain, revoked), reach's stop on its grant, and the newest status it said and
+ * hasn't removed. One already listed is left as it is. Its run, spend and choice come from the agent
+ * (auth's agents/retell). changed_at is 0, so it reads after anything changed since.
+ */
+function fill(sql: SqlStorage, ownerId: number, accountId: number): void {
+  const held = sql
+    .exec<{
+      login: string;
+      name: string;
+      chain: string | null;
+      revokedAt: number | null;
+      stoppedAt: number | null;
+      stoppedBy: string | null;
+    }>(
+      "SELECT a.login, a.name, a.chain, a.revoked_at AS revokedAt, g.stopped_at AS stoppedAt, " +
+        "g.stopped_by AS stoppedBy FROM accounts a " +
+        "LEFT JOIN agent_grants g ON g.account_id = a.account_id " +
+        "WHERE a.account_id = ? AND a.owner_id = ? AND a.kind = 'Bot' AND a.retired_at IS NULL",
+      accountId,
+      ownerId,
+    )
+    .toArray()[0];
+  if (held === undefined) return;
+  const chain = chainOf(held.chain);
+  const last = chain.at(-1);
+  sql
+    .exec(
+      "INSERT INTO agent_listing (account_id, login, name, path, creator_id, head_id, revoked_at, " +
+        "stopped_at, stopped_by, changed_at, ready, status_id, status_text, status_repo, " +
+        "status_repo_id, status_number, status_path, status_at) " +
+        "SELECT v.*, s.seq, s.text, s.issue_repo, s.issue_repo_id, s.issue_number, s.issue_path, s.at " +
+        "FROM (SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?) v LEFT JOIN status s ON s.seq = (" +
+        "SELECT seq FROM status WHERE agent_id = ? AND removed_at IS NULL ORDER BY seq DESC LIMIT 1) " +
+        "WHERE true ON CONFLICT (account_id) DO NOTHING RETURNING account_id",
+      accountId,
+      nameOf(held.login),
+      held.name,
+      CreatorPath.creatorPath(ownerId, chain, accountId, isAgentId),
+      chain[0] ?? null,
+      last === undefined || isAgentId(last) ? null : last,
+      held.revokedAt,
+      held.stoppedAt,
+      held.stoppedBy,
+      held.stoppedAt === null ? 0 : 1,
+      accountId,
+    )
+    .toArray();
+}
+
+/** A directory chain, creator first; none when it's missing or unreadable. */
+function chainOf(text: string | null): number[] {
+  if (text === null) return [];
+  try {
+    const chain: unknown = JSON.parse(text);
+    return Array.isArray(chain)
+      ? chain.filter((id): id is number => Number.isSafeInteger(id))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Every row's count of the agents it made, once all are in: one pass, about two reads an agent. */
+function recount(sql: SqlStorage): void {
+  sql
+    .exec(
+      "WITH made AS MATERIALIZED (SELECT creator_id AS id, count(*) AS n FROM agent_listing " +
+        "WHERE creator_id IS NOT NULL GROUP BY creator_id) " +
+        "UPDATE agent_listing SET created = made.n FROM made " +
+        "WHERE made.id = agent_listing.account_id AND created <> made.n RETURNING account_id",
+    )
+    .toArray();
 }
 
 /**
@@ -473,14 +627,20 @@ function page(
 }
 
 export {
+  agentIdsAfter,
   bumpCreated,
+  fill,
+  fillAfter,
   insert,
   listingMigrations as migrations,
   page,
+  recount,
   remove,
   select,
   selectByLogin,
   setChain,
+  setChoice,
+  setFillAfter,
   setNames,
   setRevoked,
   setRun,

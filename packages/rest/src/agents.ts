@@ -492,6 +492,13 @@ export function listedShape(
     unreachable: unreachableOf(a.run),
     machine: null,
     goal: a.goal,
+    // What was chosen for it, null where nobody chose; what runs is its session's to say.
+    model: a.choice.model,
+    effort: a.choice.effort,
+    cap:
+      a.choice.modelsAllowed === null && a.choice.effortMax === null
+        ? null
+        : { models: a.choice.modelsAllowed, effort: a.choice.effortMax },
     spend:
       b === null
         ? null

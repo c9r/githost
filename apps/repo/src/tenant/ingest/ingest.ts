@@ -239,7 +239,22 @@ interface AccountSpendEvent extends StreamEventBase {
   readonly exhaustedAt: number | null;
 }
 
+/**
+ * The model and effort chosen for an agent and the most it may choose (auth, where either changes):
+ * null where nobody chose. The listing row's copy; its own Account decides.
+ */
+interface AccountModelEvent extends StreamEventBase {
+  readonly type: "account/model";
+  /** The agent. */
+  readonly accountId: number;
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly modelsAllowed: readonly string[] | null;
+  readonly effortMax: string | null;
+}
+
 type AccountEvent =
+  | AccountModelEvent
   | AccountRunEvent
   | AccountSpendEvent
   | AccountSessionEvent

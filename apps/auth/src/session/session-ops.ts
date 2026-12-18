@@ -501,6 +501,25 @@ function recordRun(context: Account.Context, compact: Session.Compact): void {
 }
 
 /**
+ * POST /session/retell, at the agent: its owner (auth `retell`, for the owner) asks it to tell its
+ * home what the listing keeps of it, as it stands: its run and its spend, on its stream. No call here.
+ */
+function retell(access: Account.ContextAccess): void {
+  const { context } = access;
+  const { accountId, type, ownerId } = context.entity;
+  if (type !== "Bot") throw notFound();
+  requireActingFor(access, ownerId);
+  context.storage.transactionSync(() => {
+    relist(context);
+    recordRun(
+      context,
+      Session.compactOfRow(SessionSql.ensureState(context.sql, accountId)),
+    );
+    BudgetToldOps.tell(context);
+  });
+}
+
+/**
  * The owner is to hear where the agent's live session runs (its compact state changed): the listed
  * mark is set and the generation goes up, and the one session/listed message is queued if the mark
  * wasn't set. Call it in the transaction of the change. Nothing for an account that isn't an agent.
@@ -4117,6 +4136,7 @@ export {
   parseWakeCheckBody,
   putListed,
   relist,
+  retell,
   sessionHeard,
   parseRemoveBody,
   removeFolder,

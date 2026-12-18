@@ -16,8 +16,8 @@ import type { Principal } from "@githost/lib/claims";
 import * as CreatorPath from "@githost/lib/creator-path";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
+import * as ListingFillOps from "../src/tenant/listing/listing-fill-ops.ts";
 import * as ListingSql from "../src/tenant/listing/listing-sql.ts";
-import LISTING_MIGRATION from "../migrations/listing/0001-listing.sql";
 import { applyDirectory } from "./directory.ts";
 import { ACCOUNTS } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -439,7 +439,7 @@ describe("the owner's listing row", () => {
   });
 
   it("fills in the agents a Tenant already held, from its directory, grants and statuses", async () => {
-    const filled = await within((sql) => {
+    await within((sql) => {
       sql.exec(
         "INSERT OR REPLACE INTO accounts (account_id, login, kind, name, owner_id, chain) VALUES " +
           "(?, 'mona/old-bot', 'Bot', 'Old', ?, ?), (?, 'mona/kid', 'Bot', '', ?, ?)",
@@ -462,8 +462,20 @@ describe("the owner's listing row", () => {
         AGENT,
         A.person,
       );
-      sql.exec("DROP TABLE agent_listing");
-      sql.exec(LISTING_MIGRATION);
+      // As the table's migration leaves a Tenant that had agents.
+      sql.exec("DELETE FROM agent_listing");
+      ListingSql.setFillAfter(sql, 0);
+    });
+    await runInDurableObject(
+      env.TenantDomain.getByName(T),
+      (instance: TenantDomain) => {
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no Tenant");
+        ListingFillOps.resume(context);
+      },
+    );
+    const filled = await within((sql) => {
+      expect(ListingSql.fillAfter(sql)).toBeNull();
       return ListingSql.page(sql, {
         sort: "tree",
         below: null,
@@ -490,5 +502,110 @@ describe("the owner's listing row", () => {
         stop: { at: 77, by: "mona" },
       },
     ]);
+  });
+
+  it("fills more agents than its first page a page a message, and a fact for one still to come fills it first", async () => {
+    const total = ListingFillOps.FIRST_PAGE + ListingFillOps.FILL_PAGE + 20;
+    const first = 2 ** 40 + 10_000;
+    const last = first + total - 1;
+    await within((sql) => {
+      // Each made by the one before it in threes: a, a's, then the next a.
+      sql.exec(
+        "WITH RECURSIVE n (i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?) " +
+          "INSERT INTO accounts (account_id, login, kind, name, owner_id, chain) " +
+          "SELECT ? + i, 'mona/a' || i, 'Bot', '', ?, CASE i % 3 WHEN 0 THEN json_array(?) " +
+          "ELSE json_array(? + i - i % 3, ?) END FROM n",
+        total,
+        first,
+        A.person,
+        A.person,
+        first,
+        A.person,
+      );
+      sql.exec("DELETE FROM agent_listing");
+      ListingSql.setFillAfter(sql, 0);
+    });
+    const step = (run: "resume" | "step"): Promise<number> =>
+      runInDurableObject(
+        env.TenantDomain.getByName(T),
+        (instance: TenantDomain, state: DurableObjectState) => {
+          const context = instance.initContext();
+          if (context === undefined) throw new Error("no Tenant");
+          if (run === "resume") ListingFillOps.resume(context);
+          else ListingFillOps.step(context, ListingFillOps.FILL_PAGE);
+          // The queue's own drain mustn't race the steps driven here.
+          state.storage.sql.exec(
+            "DELETE FROM actor_queue WHERE type = 'listing/fill'",
+          );
+          return state.storage.sql
+            .exec<{ n: number }>("SELECT count(*) AS n FROM agent_listing")
+            .one().n;
+        },
+      );
+    expect(await step("resume")).toBe(ListingFillOps.FIRST_PAGE);
+    // The last agent's run arrives before its page does.
+    await deliver(last, [
+      {
+        type: "account/run",
+        seq: 1,
+        at: 50,
+        accountId: last,
+        state: "running",
+        since: 50,
+        session: "s9",
+        goal: null,
+      },
+    ]);
+    expect(await within((sql) => ListingSql.select(sql, last))).toMatchObject({
+      run: { state: "running", session: "s9" },
+    });
+    expect(await step("step")).toBe(
+      ListingFillOps.FIRST_PAGE + ListingFillOps.FILL_PAGE + 1,
+    );
+    expect(await step("step")).toBe(total);
+    await within((sql) => {
+      expect(ListingSql.fillAfter(sql)).toBeNull();
+      expect(ListingSql.select(sql, first)?.created).toBe(2);
+      expect(ListingSql.select(sql, first + 1)).toMatchObject({
+        created: 0,
+        creatorId: first,
+        depth: 1,
+      });
+      expect(ListingSql.select(sql, last)?.run.state).toBe("running");
+    });
+  });
+
+  it("keeps the model and effort chosen, and their caps, without moving the order", async () => {
+    await deliver(AGENT, [
+      {
+        type: "account/created",
+        seq: 1,
+        at: 10,
+        accountId: AGENT,
+        login: "mona/mona-bot",
+        kind: "Bot",
+        ownerId: A.person,
+        name: "",
+      },
+      {
+        type: "account/model",
+        seq: 2,
+        at: 11,
+        accountId: AGENT,
+        model: "claude-opus-5-5",
+        effort: "high",
+        modelsAllowed: ["claude-opus-5-5", "claude-haiku-5-5"],
+        effortMax: null,
+      },
+    ]);
+    expect(await within((sql) => ListingSql.select(sql, AGENT))).toMatchObject({
+      choice: {
+        model: "claude-opus-5-5",
+        effort: "high",
+        modelsAllowed: ["claude-opus-5-5", "claude-haiku-5-5"],
+        effortMax: null,
+      },
+      changedAt: 10,
+    });
   });
 });

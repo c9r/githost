@@ -34,6 +34,7 @@ import * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
 import * as TimelineSql from "../timeline/timeline-sql.ts";
 import type * as Listing from "../listing/listing.ts";
+import * as ListingFillOps from "../listing/listing-fill-ops.ts";
 import * as ListingSql from "../listing/listing-sql.ts";
 import * as IngestSql from "./ingest-sql.ts";
 import * as Ingest from "./ingest.ts";
@@ -216,6 +217,13 @@ const RUN_STATES: readonly Listing.RunState[] = [
 ];
 /** The longest goal a run fact carries: a repository's full name and an issue file's path. */
 const MAX_GOAL = 1024;
+/** The longest model id or effort a model fact carries, and the most models its cap names. */
+const MAX_MODEL = 128;
+const MAX_MODELS = 64;
+
+function isModelOrNull(v: unknown): v is string | null {
+  return v === null || (isStr(v) && v !== "" && v.length <= MAX_MODEL);
+}
 
 /** One event, or null when it isn't one this version knows how to apply. */
 function parseEvent(v: unknown): StreamEvent | null {
@@ -315,6 +323,30 @@ function parseEvent(v: unknown): StreamEvent | null {
             exhaustedAt: v.exhaustedAt,
           }
         : null;
+    case "account/model": {
+      const allowed = v.modelsAllowed;
+      const models = Array.isArray(allowed)
+        ? allowed.filter((m): m is string => m !== null && isModelOrNull(m))
+        : null;
+      return isInt(v.accountId) &&
+        isModelOrNull(v.model) &&
+        isModelOrNull(v.effort) &&
+        isModelOrNull(v.effortMax) &&
+        (allowed === null ||
+          (Array.isArray(allowed) &&
+            allowed.length <= MAX_MODELS &&
+            models?.length === allowed.length))
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            model: v.model,
+            effort: v.effort,
+            modelsAllowed: models,
+            effortMax: v.effortMax,
+          }
+        : null;
+    }
     case "account/plan": {
       const limits = parseLimits(v.limits);
       return isInt(v.accountId) && limits !== null
@@ -580,6 +612,7 @@ function applyEvent(
     case "account/session":
     case "account/run":
     case "account/spend":
+    case "account/model":
       if (stream.kind !== "account" || stream.id !== e.accountId) return false;
       break;
     case "repo/created":
@@ -601,6 +634,7 @@ function applyEvent(
       break;
   }
   const owner = context.entity.tenantId;
+  if (stream.kind === "account") ListingFillOps.before(context, stream.id);
   switch (e.type) {
     case "account/created":
       DirectorySql.putAccount(sql, {
@@ -645,6 +679,19 @@ function applyEvent(
           budget: e.budget,
           allotted: e.allotted,
           exhaustedAt: e.exhaustedAt,
+        },
+        e.at,
+      );
+      return true;
+    case "account/model":
+      ListingSql.setChoice(
+        sql,
+        e.accountId,
+        {
+          model: e.model,
+          effort: e.effort,
+          modelsAllowed: e.modelsAllowed,
+          effortMax: e.effortMax,
         },
         e.at,
       );
@@ -1006,6 +1053,9 @@ const STATES: ReadonlySet<StreamEvent["type"]> = new Set<StreamEvent["type"]>([
   "account/plan",
   "account/caps",
   "account/chain",
+  "account/run",
+  "account/spend",
+  "account/model",
   "repo/renamed",
   "repo/visibility",
   "repo/facts",

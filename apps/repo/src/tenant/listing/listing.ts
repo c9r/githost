@@ -36,6 +36,14 @@ interface ListingSpend {
   readonly exhaustedAt: number | null;
 }
 
+/** The model and effort chosen for it, and the most it may choose: null where nobody chose. */
+interface ListingChoice {
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly modelsAllowed: readonly string[] | null;
+  readonly effortMax: string | null;
+}
+
 /** Its newest status here: its words, the issue they name, when. */
 interface ListingStatus {
   readonly id: number;
@@ -74,6 +82,7 @@ interface ListingRow {
   readonly goal: string | null;
   readonly stop: ListingStop | null;
   readonly spend: ListingSpend | null;
+  readonly choice: ListingChoice;
   readonly status: ListingStatus | null;
   /** When its run, stop, spent budget, readiness or status last changed. */
   readonly changedAt: number;
@@ -116,6 +125,7 @@ interface ListingRows {
 
 export { MAX_PAGE };
 export type {
+  ListingChoice as Choice,
   ListingListed as Listed,
   ListingPage as Page,
   ListingQuery as Query,

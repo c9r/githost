@@ -2324,6 +2324,12 @@ async function fakeTenant(
             goal: null,
             stop: null,
             spend: null,
+            choice: {
+              model: null,
+              effort: null,
+              modelsAllowed: null,
+              effortMax: null,
+            },
             status: null,
             changedAt: 0,
             readyForYou: false,

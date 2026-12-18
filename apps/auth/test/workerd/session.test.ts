@@ -31,6 +31,7 @@ import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import * as AgentsRetellOps from "../../src/agents/agents-retell-ops.ts";
 import * as StreamOps from "../../src/stream/stream-ops.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
@@ -4218,6 +4219,55 @@ describe("the owner's list", () => {
       "starting",
       "running",
     ]);
+  });
+
+  it("has each agent it already had tell its home its run and spend, once, from the owner's next wake", async () => {
+    await world();
+    const id = await started();
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    const told = async (): Promise<unknown[]> =>
+      (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person))).flatMap(
+        (s) => {
+          const events = field(s.body, "events");
+          const list: readonly unknown[] = Array.isArray(events) ? events : [];
+          return list.filter((e) => field(e, "type") === "account/run");
+        },
+      );
+    const before = (await told()).length;
+    // As an owner migrated with agents: agents/0012 left its row.
+    const asks = await inAccount(ACCOUNTS.person, async (c) => {
+      c.sql.exec("INSERT INTO AgentsRetell (id, after) VALUES (1, 0)");
+      const queued = (): number =>
+        c.sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM actor_queue WHERE type = 'agents/retell'",
+          )
+          .one().n;
+      AgentsRetellOps.resume(c);
+      AgentsRetellOps.resume(c);
+      const once = queued();
+      await AgentsRetellOps.retell(c);
+      const left = AgentsSql.selectRetell(c.sql);
+      return { once, left };
+    });
+    expect(asks).toEqual({ once: 1, left: undefined });
+    await inAccount(AGENT, (c) => StreamOps.deliverNow(c, "test"));
+    const after = await told();
+    expect(after).toHaveLength(before + 1);
+    expect(after.at(-1)).toMatchObject({
+      accountId: AGENT,
+      state: "starting",
+      session: id,
+    });
+    // Only its owner asks.
+    const stranger = await call(
+      AGENT,
+      await serviceSeal("auth", "retell", { for: ACCOUNTS.stranger }),
+      "POST",
+      "/session/retell",
+      null,
+    );
+    expect(stranger.status).toBe(403);
   });
 
   it("hears the agent's compact state and where it runs, a stale generation changing nothing", async () => {
