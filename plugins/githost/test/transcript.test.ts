@@ -10,6 +10,8 @@ import { findLeaks } from "../../../packages/lib/src/leaked.ts";
 import { KNOWN_KEYS } from "../../../packages/lib/src/known-keys.ts";
 import {
   type Dock,
+  type Host,
+  dock,
   GITHOST_TOKEN,
   KEY_PREFIXES,
   PIECE_BYTES,
@@ -67,6 +69,16 @@ void describe("scrubbing on the machine", () => {
       once.split("\n")[0],
       "not json ghp_" + "*".repeat(43) + ".1.4242",
     );
+  });
+
+  void test("a credential lying across the engine's most for one call is still found", async () => {
+    const said = "w".repeat(99_980) + " password=" + "s".repeat(40) + " end";
+    const out = await scrub(JSON.stringify({ said }) + "\n", (text) => {
+      assert.ok(text.length <= 100_000);
+      return redact(text);
+    });
+    assert.ok(!out.includes("sss"));
+    assert.ok(out.includes("password=[REDACTED] end"));
   });
 
   void test("an unfinished last line is left as it is (the shipper never sends one)", async () => {
@@ -175,6 +187,25 @@ void describe("sending a session's transcript", () => {
     await ship.ship("n1");
     assert.equal(w.state.final, true);
     assert.equal(await ship.kept("n1"), undefined, "let go once closed");
+  });
+
+  void test("sends nothing while a data rule applies or isn't known, and what waited once it's settled", async () => {
+    const w = world({ answer: "githost" });
+    let rules: readonly string[] | undefined;
+    const $ = {
+      session: { info: async () => ({ dataRules: rules }) },
+    } as unknown as Host;
+    w.dock.heldBack = () => dock($).heldBack();
+    const ship = new Shipper(w.dock);
+    await ship.begun("n1", "0123456789abcdef0123", "/t.jsonl");
+    w.write('{"a":1}\n');
+    for (rules of [undefined, ["zdr"], ["a-later-rule"]]) {
+      await ship.ship("n1");
+      assert.equal(w.state.appends, 0, String(rules));
+    }
+    rules = [];
+    await ship.ship("n1");
+    assert.equal(w.githost(), '{"a":1}\n');
   });
 
   void test("finds where githost's copy ends when the store forgot it", async () => {

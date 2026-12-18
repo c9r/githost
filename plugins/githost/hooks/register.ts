@@ -2267,12 +2267,19 @@ async function redactAll(
   for (let i = 0; i < out.length; i++) {
     const t = out[i] ?? "";
     if (t.length > REDACT_CHARS - SEAM.length) {
-      // Too long for one call: masked in slices (a credential cut by a slice's edge is the
-      // server's to find, transcript-leaks.ts, as is any githost token here).
+      // Too long for one call: masked in slices, each cut at white space where there is any, so a
+      // credential isn't split between two of them and missed in both.
       await flush();
       let whole = "";
-      for (let at = 0; at < t.length; at += REDACT_CHARS)
-        whole += await redact(t.slice(at, at + REDACT_CHARS));
+      for (let at = 0; at < t.length;) {
+        let end = Math.min(at + REDACT_CHARS, t.length);
+        if (end < t.length) {
+          const cut = t.slice(at, end).search(/\s\S*$/);
+          if (cut > 0) end = at + cut + 1;
+        }
+        whole += await redact(t.slice(at, end));
+        at = end;
+      }
       out[i] = whole;
       continue;
     }
@@ -2483,7 +2490,7 @@ export class Shipper {
     if (await this.dock.heldBack()) {
       this.once(
         "held",
-        "githost: transcript kept on this machine: a data rule applies to this session",
+        "githost: transcript kept on this machine: a data rule applies to this session, or Claude Code doesn't know yet whether one does",
       );
       return;
     }
@@ -2689,8 +2696,10 @@ export function dock($: Host): Dock {
     },
     redact: (t) => $.session.redact(t),
     heldBack: async () => {
+      // Read at each send. Unknown (absent) counts as a rule in force, as Claude Code says to take
+      // it: what leaves this machine can't be called back, and what waits is sent later.
       const rules = (await $.session.info()).dataRules;
-      return rules !== undefined && rules.length > 0;
+      return rules === undefined || rules.length > 0;
     },
     store: {
       get: (key) => $.store.get(key),
