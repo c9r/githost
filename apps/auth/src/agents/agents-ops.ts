@@ -45,6 +45,7 @@ import * as StreamOps from "../stream/stream-ops.ts";
 import * as TreeOps from "../tree/tree-ops.ts";
 import * as TreeSql from "../tree/tree-sql.ts";
 import * as AgentsClient from "./agents-client.ts";
+import * as AgentsRetellOps from "./agents-retell-ops.ts";
 import * as DeputyOps from "./deputy-ops.ts";
 import * as CapsOps from "../caps/caps-ops.ts";
 import * as AgentsSql from "./agents-sql.ts";
@@ -2178,6 +2179,11 @@ async function listedOf(
     await membersAmong(access, context.entity.accountId, people),
   );
   const left = new Set(people.filter((id) => !members.has(id)));
+  // Those that have never told their row are asked to, on the queue (AgentsRetellOps).
+  AgentsRetellOps.askUnheard(
+    context,
+    page.map((agent) => agent.accountId),
+  );
   return page.map((agent) => {
     const head = heads.get(agent.accountId);
     const { listed } = agent;

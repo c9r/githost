@@ -323,6 +323,20 @@ const mod = {
   match: ["key", "session", "why"],
 } satisfies Fixture<Inbound.ModStartMessage, Session.ModStart>;
 
+/** Its owner's Account asks the agent to tell its listing row again (agents/retell). */
+const retell = {
+  name: "an owner asks its agent to tell its listing row again",
+  method: "POST",
+  route: "/session/retell",
+  path: "/session/retell",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "retell", for: "person" },
+  body: null,
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<null, null>;
+
 /** The agent tells its person owner it's asleep on r1 (fixtures.test.ts places r1 first). */
 const listed = {
   name: "an agent tells its owner its compact state, usage, budget and goal",
@@ -958,6 +972,7 @@ const SESSION_FIXTURES = {
   wakeCheck,
   mod,
   listed,
+  retell,
   sessionToken,
   ends,
   usage,

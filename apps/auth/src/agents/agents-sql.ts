@@ -13,6 +13,7 @@ import migration0008 from "../../migrations/agents/0008-placeholder.sql";
 import migration0009 from "../../migrations/agents/0009-chosen.sql";
 import migration0010 from "../../migrations/agents/0010-listing.sql";
 import migration0011 from "../../migrations/agents/0011-listed-tokens.sql";
+import migration0012 from "../../migrations/agents/0012-retold.sql";
 import * as Session from "../session/session.ts";
 import type * as Stop from "../stop/stop.ts";
 import * as Agents from "./agents.ts";
@@ -35,6 +36,7 @@ const agentsMigrations: readonly Migration[] = [
     name: "listed-tokens",
     sql: migration0011,
   },
+  { aspect: "agents", version: 12, name: "retold", sql: migration0012 },
 ];
 
 const OWNED_COLUMNS =
@@ -633,6 +635,30 @@ function putListing(
   return true;
 }
 
+/**
+ * Of `ids`, the owner's made agents that have never told their listing row (listedGeneration 0) and
+ * weren't asked since `before`: marked asked at `now`, and answered. One write each, none for the rest.
+ */
+function claimRetell(
+  sql: SqlStorage,
+  ids: readonly number[],
+  now: number,
+  before: number,
+): number[] {
+  if (ids.length === 0) return [];
+  return sql
+    .exec<{ accountId: number }>(
+      "UPDATE OwnedAgent SET retoldAt = ? WHERE accountId IN (SELECT value FROM json_each(?)) " +
+        "AND made = 1 AND retiredAt IS NULL AND listedGeneration = 0 " +
+        "AND (retoldAt IS NULL OR retoldAt < ?) RETURNING accountId",
+      now,
+      JSON.stringify(ids),
+      before,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
 /** Whether `id` is below `above`: made by it, or by one it made, and so on (MAX_CLAIMS_CHAIN up). */
 function isBelow(sql: SqlStorage, id: number, above: number): boolean {
   return (
@@ -1084,6 +1110,7 @@ function selectHeadedBy(
 }
 
 export {
+  claimRetell,
   selectChains,
   selectHeads,
   selectHeadedBy,

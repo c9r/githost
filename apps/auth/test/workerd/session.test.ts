@@ -31,6 +31,7 @@ import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import * as AgentsRetellOps from "../../src/agents/agents-retell-ops.ts";
 import * as Ledger from "../../src/budget/ledger.ts";
 import * as LedgerSql from "../../src/budget/ledger-sql.ts";
 import * as Money from "./money.ts";
@@ -4199,6 +4200,61 @@ describe("reading", () => {
 });
 
 describe("the owner's list", () => {
+  it("asks an agent that never told its row to tell it, once an hour, and hears it", async () => {
+    await world();
+    await started();
+    // As githost.ai after session/0012: the owner's row has never been told.
+    await inAccount(ACCOUNTS.person, (c) =>
+      c.sql
+        .exec(
+          "UPDATE OwnedAgent SET listedGeneration = 0, runState = 'none', runSince = NULL, " +
+            "runSession = NULL, retoldAt = NULL WHERE accountId = ? RETURNING accountId",
+          AGENT,
+        )
+        .toArray(),
+    );
+    const retells = (): Promise<unknown[]> =>
+      inAccount(ACCOUNTS.person, (c) =>
+        c.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM actor_queue WHERE type = 'agents/retell'",
+          )
+          .toArray()
+          .map((r): unknown => JSON.parse(r.payload)),
+      );
+    const list = async (): Promise<unknown> => {
+      const answer = await call(
+        ACCOUNTS.person,
+        await seal("person"),
+        "GET",
+        "/agents",
+        null,
+      );
+      expect(answer.status).toBe(200);
+      return field(answer.body, "agents");
+    };
+    expect(await list()).toMatchObject([{ session: { state: "none" } }]);
+    expect(await retells()).toMatchObject([{ ids: [AGENT] }]);
+    // Asked already: a second view within the hour asks nothing more.
+    await list();
+    expect(await retells()).toHaveLength(1);
+    // The ask: the agent marks itself, and its push fills the row.
+    await inAccount(ACCOUNTS.person, (c) =>
+      AgentsRetellOps.retell(c, { type: "agents/retell", ids: [AGENT] }),
+    );
+    await inAccount(AGENT, (c) => SessionOps.tellListed(c, 0));
+    expect(await list()).toMatchObject([{ session: { state: "starting" } }]);
+    // Only its owner asks.
+    const stranger = await call(
+      AGENT,
+      await serviceSeal("auth", "retell", { for: ACCOUNTS.stranger }),
+      "POST",
+      "/session/retell",
+      null,
+    );
+    expect(stranger.status).toBe(403);
+  });
+
   it("hears the agent's compact state and where it runs, a stale generation changing nothing", async () => {
     await world();
     const id = await started();

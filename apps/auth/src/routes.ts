@@ -1008,6 +1008,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "session",
+    method: "POST",
+    path: "/session/retell",
+    accepts: [service(["auth"], "retell")],
+    subrequests: 0,
+    summary:
+      "At an agent: its owner's Account asks it to tell its listing row again (agents/retell, for an agent its list shows that never told it). It marks itself; session/listed pushes on its queue. 204; 403 for anyone but its owner.",
+  },
+  {
+    aspect: "session",
     method: "PUT",
     path: "/session/listed",
     accepts: [service(["auth"], "session")],

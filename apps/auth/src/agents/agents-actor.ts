@@ -4,6 +4,7 @@ import * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as AgentsLeftOps from "./agents-left-ops.ts";
+import * as AgentsRetellOps from "./agents-retell-ops.ts";
 import * as AgentsSql from "./agents-sql.ts";
 
 /** One step of a member's leaving: a page of the organization's agents. */
@@ -22,9 +23,17 @@ interface AgentsRepathMessage {
   readonly to: string;
 }
 
-type AgentsMessage = AgentsMemberLeftMessage | AgentsRepathMessage;
+type AgentsMessage =
+  | AgentsMemberLeftMessage
+  | AgentsRepathMessage
+  | AgentsRetellOps.RetellMessage;
 
 const agentsPolicies: Queue.Policies<AgentsMessage> = {
+  "agents/retell": {
+    kind: "may-be-dropped",
+    why: "Queued by the owner's list, which makes no call itself, for the agents it shows that never told their row: losing it costs an hour, after which the next view asks again (OwnedAgent.retoldAt). One call per agent, RETELL_PAGE a message; a failed ask is logged and left to that next view.",
+    cost: AgentsRetellOps.RETELL_PAGE,
+  },
   "agents/member-left": {
     kind: "must-not-be-lost",
     why: "Queued with the leaving's row: nothing else ends the tokens a departed member made for the organization's agents. MemberLeft keeps the cursor; the receiver never throws, and queues its own successor while agents are left.",
@@ -44,6 +53,9 @@ async function receiveAgentsMessage(
   switch (message.type) {
     case "agents/member-left":
       await AgentsLeftOps.step(access.context, message.memberId);
+      return;
+    case "agents/retell":
+      await AgentsRetellOps.retell(access.context, message);
       return;
     case "agents/repath": {
       const { sql } = access.context;

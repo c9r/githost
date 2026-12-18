@@ -536,6 +536,17 @@ function recompact(context: Account.Context): void {
 }
 
 /**
+ * POST /session/retell, at the agent: its owner (auth `retell`, for the owner) asks it to tell its
+ * listing row again; it marks itself, and session/listed pushes it on its queue. No call here.
+ */
+function retell(access: Account.ContextAccess): void {
+  const { context } = access;
+  if (context.entity.type !== "Bot") throw notFound();
+  requireActingFor(access, context.entity.ownerId);
+  context.storage.transactionSync(() => relist(context));
+}
+
+/**
  * The owner is to hear the agent again (its compact state, usage or budget changed): the listed
  * mark is set and the generation goes up, and the one session/listed message is queued if the mark
  * wasn't set. Call it in the transaction of the change. Nothing for an account that isn't an agent.
@@ -4190,6 +4201,7 @@ export {
   parseWakeCheckBody,
   putListed,
   relist,
+  retell,
   sessionHeard,
   parseRemoveBody,
   removeFolder,
