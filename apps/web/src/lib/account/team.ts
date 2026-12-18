@@ -132,6 +132,8 @@ export interface Item {
   readonly additions: number | null;
   readonly deletions: number | null;
   readonly files: number | null;
+  /** A pull request's base branch, for "rebase onto"; null for an issue. */
+  readonly base: string | null;
 }
 
 /** Something ready for the viewer from an agent. */
@@ -570,6 +572,7 @@ export async function readTeam(
       additions: p?.additions ?? null,
       deletions: p?.deletions ?? null,
       files: p?.changedFiles ?? null,
+      base: p?.baseRef ?? null,
     };
   };
 
