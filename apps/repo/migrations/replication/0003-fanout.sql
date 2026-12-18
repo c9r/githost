@@ -30,7 +30,7 @@ CREATE TABLE stream_held (
 ) WITHOUT ROWID;
 
 -- What the old outbox still owed when this applied is carried over as held: each destination with
--- items past its ack is behind, and the first wake queues its retry (ReplicationOps.resumeBehind).
+-- items past its ack is behind, and its retry is queued next (replication/4, replication-sql.ts).
 -- Old seqs are each destination's own count, below any new item's (log seq x SLOTS), so the
 -- receiver takes them first. Two epochs of one destination (a transfer mid-delivery) can't both be
 -- held under one key: the older epoch's items, already for a Tenant no longer the payer, give way.

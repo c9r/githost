@@ -44,6 +44,9 @@ const replicationMigrations: readonly Migration[] = [
     name: "resume-behind",
     run: (storage: DurableObjectStorage) => {
       const sql = storage.sql;
+      // The old outbox's own deliveries: nothing receives them now, and a type without a receiver
+      // holds its lane with backoff (queue-ops.ts), which is the fan-out's and the retries' too.
+      sql.exec("DELETE FROM actor_queue WHERE type = 'replication/deliver'");
       for (const { dest } of sql
         .exec<{ dest: string }>("SELECT dest FROM stream_behind")
         .toArray())
