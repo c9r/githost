@@ -47,4 +47,6 @@ A request that succeeds logs nothing, in the gateway or the engine, except an MC
 - Prose (`README.md`, `CHANGELOG.md`) and CI files reach no suite.
 - The shared machinery (`package.json`, the lockfile, `scripts/build.ts`, `scripts/serve-system.ts`, the gate itself) reaches every suite. So does any file no rule names: a new directory costs time until it gets a rule, but never a missed failure.
 
+On githost, `.github/workflows/gate.yml` runs the gate as `--plan` cuts it into machines: on a pull request, what its change reaches; in the merge queue, typecheck, lint and format on the merged result; on main, every suite, with nobody waiting on it. A red on main lists the commits since its last green run, in the run's summary.
+
 `--all` runs every suite whatever changed, as the nightly run on main does. `--only a,b` runs the suites it names. When you add a suite or a directory, add its rule to `scripts/gate-reach.ts`. Its test, `tests/build/gate-reach.test.ts`, shows the shape.
