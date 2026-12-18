@@ -44,7 +44,7 @@ Astro.response.status = 403;
   <p>{r.body}</p>
   {existing && (
     <p>
-      <strong>Already have an account here?</strong> {via} isn't connected to it yet. Ask an administrator for a sign-in link: open it, continue with {via}, and it's connected. Or sign in the way you did before (with a token, if you were given one) and connect {via} under Settings → Sign-in methods.
+      <strong>Already have an account here?</strong> {via === "this provider" ? "This provider" : via} isn't connected to it yet. Ask an administrator for a sign-in link: open it, continue with {via}, and it's connected. Or sign in the way you did before (with a token, if you were given one) and connect {via} under Settings → Sign-in methods.
     </p>
   )}
   <p class="auth-note">No account was created, and githost kept nothing from your provider.</p>

@@ -26,6 +26,8 @@ export interface MyRepo {
   /** `owner/name`. */
   readonly name: string;
   readonly role: Tenant.Reach.Role | null;
+  /** What it says it is (Settings › About); null when it says nothing. */
+  readonly description: string | null;
   readonly defaultBranch: string | null;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -62,6 +64,10 @@ export async function myRepos(
     items: page.repos.map((r) => ({
       name: `${r.ownerLogin}/${r.name}`,
       role: r.role,
+      description:
+        r.description !== null && r.description.trim() !== ""
+          ? r.description.trim()
+          : null,
       defaultBranch: r.defaultBranch,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,

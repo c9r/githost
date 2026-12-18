@@ -20,6 +20,7 @@
 // `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
+import * as Ending from "./ending.ts";
 import { agentImagesSaid, isAgentImage } from "@githost/lib/agent-image";
 import { agentSizesSaid, isAgentSize } from "@githost/lib/agent-size";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -1578,16 +1579,13 @@ async function failPrepare(
     await tellMaker(
       access,
       agent,
-      agent.login +
-        " couldn't start" +
-        (session.cause === null
-          ? ""
-          : " (hook " +
-            session.cause.hook +
-            " in " +
-            session.cause.repo.name +
-            " asked)") +
-        (moment.detail === null ? "" : ": " + moment.detail),
+      failure(
+        agent,
+        moment,
+        session.cause === null
+          ? undefined
+          : "hook " + session.cause.hook + " in " + session.cause.repo.name,
+      ),
       "ended",
       now,
     );
@@ -3227,19 +3225,21 @@ async function tellWakeRefused(
   await tellMaker(
     access,
     agent,
-    agent.login + " couldn't be woken: " + why.replace(/^failed: /, ""),
+    failure(agent, {
+      moment: "failed",
+      why: "wake-refused",
+      until: null,
+      detail: why.replace(/^failed: /, ""),
+    }),
     "wake-refused",
     now,
   );
 }
 
-/** Asleep on a limit until `until`, as its maker reads it: a UTC minute. */
-const untilWords = (until: number): string =>
-  new Date(until).toISOString().slice(0, 16).replace("T", " ") + " UTC";
-
 /**
  * Whoever made the agent hears, once a wait begins, that it sleeps on its owner's Claude limit and
- * carries on by itself when the limit resets (1). A courtesy, as tellWakeRefused is.
+ * carries on by itself when the limit resets (1). A courtesy, as tellWakeRefused is. No moment in
+ * the words: a person reads times in their own zone, and the agent's page says when, in theirs.
  */
 async function tellWaiting(
   access: Account.ContextAccess,
@@ -3251,18 +3251,13 @@ async function tellWaiting(
     access,
     agent,
     agent.login +
-      " is waiting on its owner's Claude usage limit until " +
-      untilWords(until) +
-      ", and carries on by itself then",
+      " is waiting for its owner's Claude usage limit to reset, and carries on by itself then",
     "waiting",
     now,
     // Every agent waiting on the same reset: one line for them all.
     {
-      incident: "claude-limit:" + untilWords(until),
-      many:
-        "{n} of your agents are waiting on their owner's Claude usage limit until " +
-        untilWords(until) +
-        ", and carry on by themselves then",
+      incident: "claude-limit:" + String(until),
+      many: "{n} of your agents are waiting for their owner's Claude usage limit to reset, and carry on by themselves then",
     },
   );
 }
@@ -3428,7 +3423,7 @@ const AGENTS_PAGE = "/agents";
 async function tellMaker(
   access: RunnerAccess,
   agent: Account.BotDef,
-  title: string,
+  title: string | Line,
   kind: string,
   now: number,
   fold?: Fold,
@@ -3441,19 +3436,77 @@ async function tellMaker(
   await tellAbout(access, agent, to, title, kind, now, fold);
 }
 
+/** What tellAbout says that asks nothing of a person: it reaches them as information. */
+const INFORMATION: ReadonlySet<string> = new Set(["resumed", "waiting"]);
+
+/** A line about an agent, and the page its one act is on, when that isn't the agent's page. */
+interface Line {
+  readonly title: string;
+  readonly url: string;
+}
+
+/**
+ * What went wrong, told to whoever answers for the agent: one line in plain words, opening its one
+ * act (program#393). "scout can't use your Claude login" opens the Claude login to sign it in again;
+ * "scout ran out of budget", its fund box; a cause of githost's own, or one nobody named, "planner
+ * didn't start: githost couldn't run it just now", its start. The runner's own text never reaches
+ * the line: it stays on the agent's session.
+ */
+function failure(
+  agent: Account.BotDef,
+  moment: Moment,
+  /** Who asked for the start, when it wasn't a person: "hook triage in mona/site". */
+  asker?: string,
+): Line {
+  // Which cause it is, and what a person is told of it, are the causes table's (ending.ts).
+  const told = Ending.toldOf({ ...moment, by: null });
+  const what =
+    moment.why === "wake-refused"
+      ? "wake"
+      : moment.moment === "ended" && moment.why !== "start"
+        ? "stopped"
+        : "start";
+  const page = agentPage(agent.login);
+  const url =
+    told.act === "login"
+      ? CLAUDE_LOGIN_PAGE
+      : told.act === "fund"
+        ? page + "?tab=sessions&fund=1#fund"
+        : told.act === "billing"
+          ? "/settings/billing"
+          : page + "?tab=sessions&start=1";
+  const asked = asker === undefined ? "" : " (" + asker + " asked)";
+  if (told.words !== null)
+    return { title: agent.login + " " + told.words + asked, url };
+  const title =
+    what === "stopped"
+      ? agent.login + " stopped without being asked"
+      : agent.login +
+        (what === "start" ? " didn't start" : " didn't wake") +
+        asked +
+        ": githost couldn't run it just now";
+  return { title, url };
+}
+
+/** Where a person signs their Claude login in for their agents (settings/runners, #116's door). */
+const CLAUDE_LOGIN_PAGE = "/settings/runners#claude";
+
 /** One delivery to `to` about the agent: its maker, or the agent itself (1); a failure is logged. */
 async function tellAbout(
   access: RunnerAccess,
   agent: Account.BotDef,
   to: number,
-  title: string,
+  said: string | Line,
   kind: string,
   now: number,
   fold?: Fold,
 ): Promise<void> {
   const { context } = access;
   const toAgent = isAgentId(to);
-  const url = agentPage(agent.login);
+  const { title, url } =
+    typeof said === "string"
+      ? { title: said, url: agentPage(agent.login) }
+      : said;
   try {
     const token = await signService({
       keys: context.env.SERVICE_KEYS,
@@ -3478,7 +3531,9 @@ async function tellAbout(
                 url,
                 many: { title: fold.many, url: AGENTS_PAGE },
               },
-        reason: toAgent ? "state_change" : "account",
+        // A failure is ready for the person who answers for it; being back at work, or waiting on
+        // a limit it carries on from by itself, is only for their information (program#393).
+        reason: toAgent || INFORMATION.has(kind) ? "state_change" : "account",
         involved: null,
         actor: {
           accountId: agent.accountId,
@@ -3843,18 +3898,14 @@ async function sessionMoved(
     await tellMaker(
       access,
       context.entity,
-      context.entity.login +
-        (moment.why === "start"
-          ? " couldn't start"
-          : " stopped without being asked") +
-        (moment.detail === null ? "" : ": " + moment.detail),
+      failure(context.entity, moment),
       "ended",
       now,
       // One runner's report that ended several sessions at once: their maker hears one line.
       moment.why === "runner-lost" && body.incident !== undefined
         ? {
             incident: body.incident,
-            many: "{n} of your agents stopped at once, without being asked: their machine ended them",
+            many: "{n} of your agents stopped at once, without being asked: githost couldn't keep them running",
           }
         : undefined,
     );

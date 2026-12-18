@@ -51,6 +51,7 @@ const run: Ci.RunVal = {
   conclusion: null,
   suiteId: 2,
   cancelRequested: false,
+  canceled: null,
   approved: null,
   noSecrets: null,
   dispatch: null,

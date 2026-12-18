@@ -612,6 +612,48 @@ describe("RepoService /code", () => {
     });
   });
 
+  it("names the pull request that merged as each commit's landing", async () => {
+    const MERGE = "e".repeat(40);
+    const OTHER = "f".repeat(40);
+    const landed = (oid: string, landedIn: string) => ({
+      ...engineCommit(oid, []),
+      landedIn,
+    });
+    const calls = await repository(3178, "landed", "public", REFS, () => ({
+      ok: true,
+      value: [landed(TAGGED, MERGE), landed(MAIN, OTHER)],
+    }));
+    await runInDurableObject(stub(3178), (_o, state) => {
+      const sql = state.storage.sql;
+      sql.exec(
+        "INSERT INTO issue_numbers (number, kind, at) VALUES (7, 'pull', 1)",
+      );
+      sql.exec(
+        "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (7, 1, 't', 11, 'none', 'closed', 1, 1)",
+      );
+      sql.exec(
+        "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, merged_oid, merged_at) VALUES (7, 'fix', ?, 99, 'main', ?, ?, 1)",
+        TAGGED,
+        MAIN,
+        MERGE,
+      );
+    });
+    const out = await codeClient.read(access(stranger, serviceEngine([])), {
+      repo: { owner: "acme", name: "landed" },
+      action: "log",
+      params: { noMerges: true },
+    });
+    expect(calls.map((c) => c.params)).toEqual([
+      { start: [MAIN], limit: 50, after: null, noMerges: true },
+    ]);
+    if (!("ok" in out) || !out.ok) throw new Error("log failed");
+    // A merge a pull request merged as names it; one no pull request made names only the merge.
+    expect(out.value.map((c) => [c.landedIn, c.landedPull])).toEqual([
+      [MERGE, 7],
+      [OTHER, undefined],
+    ]);
+  });
+
   it("shows a squash's trailers as carried by the squash, and nobody else's", async () => {
     await repository(3177, "squashed", "public", REFS, () => ({
       ok: true,
@@ -923,6 +965,12 @@ describe("RepoService /code", () => {
       ok: true,
       value: { default: null, branches: [{ protected: false }] },
     });
+    // A filter sends only the branches whose name past refs/heads/ contains it, ignoring case.
+    await codeClient.read(a, {
+      repo,
+      action: "branches",
+      params: { q: " DE " },
+    });
     expect(calls.map((c) => [c.action, c.params])).toEqual([
       [
         "branches",
@@ -943,6 +991,16 @@ describe("RepoService /code", () => {
           base: null,
           default: null,
           tips: [["refs/tags/v1", TAGGED]],
+          page: 1,
+          perPage: 30,
+        },
+      ],
+      [
+        "branches",
+        {
+          base: MAIN,
+          default: "refs/heads/main",
+          tips: [["refs/heads/dev", DEV]],
           page: 1,
           perPage: 30,
         },

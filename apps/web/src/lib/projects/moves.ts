@@ -8,7 +8,12 @@
 // milestones, types and parents (`u:`, `l:`, `r:`, `m:`, `y:`, `p:`) come from the issue itself, so
 // no Project write sets them: a lane by one of those takes no drop from another lane.
 
-import type { FieldVal, ItemVal, ValueSet } from "@githost/repo/projects";
+import type {
+  FieldVal,
+  ItemVal,
+  ValueSet,
+  ViewLayout,
+} from "@githost/repo/projects";
 
 /** One field's value a form sets, by the Grid's key for it. */
 export interface KeySet {
@@ -138,22 +143,72 @@ export interface SetForm {
   readonly values: readonly RawSet[];
 }
 
-/**
- * Adding an item. Only a draft by its title for now; an issue or pull request picked by `#` or a
- * pasted URL (VIEWS.md AddItem) becomes another `what` here, made by ProjectsClient.addItem.
- */
+/** An issue or pull request named in Add item: `owner/repo#12`, or its address pasted. */
+export interface ItemRef {
+  readonly owner: string;
+  readonly repo: string;
+  readonly number: number;
+}
+
+const NAME = "[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})";
+const REF = new RegExp(`^(${NAME})/(${NAME})#([1-9]\\d{0,9})$`);
+const ADDRESS = new RegExp(
+  `^https?://[^/\\s]+/(${NAME})/(${NAME})/(?:issues|pull)/([1-9]\\d{0,9})(?:[/?#].*)?$`,
+);
+
+/** What Add item's text names: an issue or pull request (`owner/repo#12`, or its address), else undefined (a draft's title). */
+export function itemRefOf(text: string): ItemRef | undefined {
+  const m = REF.exec(text) ?? ADDRESS.exec(text);
+  if (m === null) return undefined;
+  return { owner: m[1] ?? "", repo: m[2] ?? "", number: Number(m[3]) };
+}
+
+/** Adding an item: an issue or pull request it names (itemRefOf), else a draft by its title. */
 export interface AddForm {
   readonly op: "add";
-  readonly what: { readonly draft: string };
+  readonly what: { readonly draft: string } | { readonly ref: ItemRef };
   /** Preset to the column and lane it was added in. */
   readonly values: readonly KeySet[];
   readonly field: number | undefined;
 }
 
-export type WriteForm = MoveForm | SetForm | AddForm;
+/**
+ * A new date field, as a roadmap with none offers it (GitHub's Date fields › New field): its name. The
+ * roadmap then uses it (projects-grid.ts datesGuessed), so the next step is giving an item a date.
+ */
+export interface FieldForm {
+  readonly op: "field";
+  readonly name: string;
+}
+
+/**
+ * A view's own writes (GitHub's view tabs and view menu), each through the Project's views:
+ * `view-new` a view of a layout, named "View <n>" as GitHub names one; `view-save` the address's
+ * unsaved changes into this view; `view-copy` this view, with the address's changes, as a new one by
+ * `name` (Save as a new view, Duplicate); `view-rename`; `view-delete`.
+ */
+export type ViewForm =
+  | { readonly op: "view-new"; readonly layout: ViewLayout }
+  | { readonly op: "view-save" }
+  | {
+      readonly op: "view-copy";
+      readonly name: string;
+      readonly changes: boolean;
+    }
+  | { readonly op: "view-rename"; readonly name: string }
+  | { readonly op: "view-delete" };
+
+export type WriteForm = MoveForm | SetForm | AddForm | FieldForm | ViewForm;
+
+export const isViewForm = (f: WriteForm): f is ViewForm =>
+  f.op.startsWith("view-");
 
 /** The most values one form sets: a column and a lane, or a roadmap bar's two ends. */
 const MAX_VALUES = 8;
+/** The longest view name, the Project's own (projects.ts MAX_VIEW_NAME; this file imports types only). */
+const MAX_VIEW_NAME = 256;
+/** The longest field name a form gives. */
+const MAX_FIELD_NAME = 100;
 /** GitHub's longest draft title. */
 const MAX_TITLE = 256;
 
@@ -183,6 +238,27 @@ function keySetsOf(
   return [...new Map(out.map((k) => [k.fieldId, k])).values()];
 }
 
+/** A view's write, as its form posts it. */
+function viewFormOf(
+  op: string,
+  get: (k: string) => string,
+): ViewForm | { readonly bad: string } {
+  if (op === "view-save" || op === "view-delete") return { op };
+  if (op === "view-new") {
+    const layout = get("layout");
+    return layout === "table" || layout === "board" || layout === "roadmap"
+      ? { op, layout }
+      : { bad: "a view's layout is a table, a board or a roadmap" };
+  }
+  const name = get("name").trim();
+  if (name === "") return { bad: "a view needs a name" };
+  if (name.length > MAX_VIEW_NAME)
+    return { bad: `a view's name is at most ${MAX_VIEW_NAME} characters` };
+  if (op === "view-rename") return { op, name };
+  if (op === "view-copy") return { op, name, changes: get("changes") === "1" };
+  return { bad: "the form names no write" };
+}
+
 /** A posted write, or a reason it can't be read (a form this page never draws). */
 export function writeFormOf(
   form: FormData,
@@ -198,12 +274,26 @@ export function writeFormOf(
   if (values === undefined)
     return { bad: "the form's values aren't ones this page sets" };
   const field = id(get("field"));
+  if (op.startsWith("view-")) return viewFormOf(op, get);
+  if (op === "field") {
+    const name = get("name").trim();
+    if (name === "") return { bad: "a field needs a name" };
+    if (name.length > MAX_FIELD_NAME)
+      return { bad: `a field's name is at most ${MAX_FIELD_NAME} characters` };
+    return { op, name };
+  }
   if (op === "add") {
     const title = get("title").trim();
     if (title === "") return { bad: "a draft needs a title" };
     if (title.length > MAX_TITLE)
       return { bad: `a title is at most ${MAX_TITLE} characters` };
-    return { op, what: { draft: title }, values, field };
+    const ref = itemRefOf(title);
+    return {
+      op,
+      what: ref === undefined ? { draft: title } : { ref },
+      values,
+      field,
+    };
   }
   const item = id(get("item"));
   if (item === undefined) return { bad: "the form names no item" };
@@ -263,7 +353,13 @@ export interface UndoState {
   readonly values: readonly KeySet[];
 }
 
-export type OutcomeKind = "moved" | "set" | "added" | "conflict" | "refused";
+export type OutcomeKind =
+  | "moved"
+  | "set"
+  | "added"
+  | "view"
+  | "conflict"
+  | "refused";
 
 export interface Outcome {
   readonly kind: OutcomeKind;
@@ -284,6 +380,7 @@ const KINDS: readonly OutcomeKind[] = [
   "moved",
   "set",
   "added",
+  "view",
   "conflict",
   "refused",
 ];

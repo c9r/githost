@@ -483,7 +483,7 @@ function groupGone(access: Repo.ContextAccess, ref: string, now: number): void {
       continue;
     }
     for (const runId of CiDispatchSql.selectOpenRuns(sql, d))
-      CiCancelOps.cancelRun(access, runId, now);
+      CiCancelOps.cancelRun(access, runId, now, { kind: "group" });
   }
 }
 
