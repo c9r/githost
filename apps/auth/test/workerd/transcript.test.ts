@@ -188,13 +188,17 @@ describe("appending", () => {
     expect(
       await append(0, LINE1, false, await runnerSeal("r1", "stranger")),
     ).toEqual({ refused: "no-session" });
-    const person = await call(
-      await principalSeal("person", "session"),
-      "POST",
-      "/transcripts/s1?start=0",
-      LINE1,
-    );
-    expect(person.status).toBe(403);
+    // A person, or the agent itself: a runner's session is its runner's alone (the agent appends
+    // only to its own session on a machine, machine.test.ts).
+    for (const as of ["person", "agent"] as const) {
+      const other = await call(
+        await principalSeal(as, as === "agent" ? "full" : "session"),
+        "POST",
+        "/transcripts/s1?start=0",
+        LINE1,
+      );
+      expect(other.body).toEqual({ refused: "no-session" });
+    }
     const big = await call(
       await r1(),
       "POST",
