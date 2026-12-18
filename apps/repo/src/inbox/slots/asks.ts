@@ -76,7 +76,12 @@ function next(
   };
 }
 
-const KINDS: readonly Inbox.AskKind[] = ["review", "key", "assigned", "mention"];
+const KINDS: readonly Inbox.AskKind[] = [
+  "review",
+  "key",
+  "assigned",
+  "mention",
+];
 
 const kindIn = (v: unknown): Inbox.AskKind | null =>
   KINDS.find((k) => k === v) ?? null;

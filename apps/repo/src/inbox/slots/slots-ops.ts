@@ -1346,27 +1346,28 @@ function ready(
     if (kind === null) return [];
     const alike = rows.length > READY_ALIKE;
     return rows.slice(0, READY_ALIKE).flatMap((newest) => {
-    const subject = subjectOf(parseText(newest.subject));
-    if (subject === undefined) return [];
-    const card = Asks.cardIn(newest.card);
-    const entry: Inbox.ReadyEntry = {
-      kind,
-      repoId: g.repoId,
-      subject: {
-        type: subject.type,
-        ...(subject.number === undefined ? {} : { number: subject.number }),
-        ...(subject.path === undefined ? {} : { path: subject.path }),
-        ...(subject.id === undefined ? {} : { id: subject.id }),
-      },
-      askedBy: card?.by ?? null,
-      words:
-        card === null || card.words === ""
-          ? null
-          : { text: card.words, more: card.more },
-      for: card === null || card.issue === null ? null : { issue: card.issue },
-      alike,
-    };
-    return [{ at: newest.at, entry }];
+      const subject = subjectOf(parseText(newest.subject));
+      if (subject === undefined) return [];
+      const card = Asks.cardIn(newest.card);
+      const entry: Inbox.ReadyEntry = {
+        kind,
+        repoId: g.repoId,
+        subject: {
+          type: subject.type,
+          ...(subject.number === undefined ? {} : { number: subject.number }),
+          ...(subject.path === undefined ? {} : { path: subject.path }),
+          ...(subject.id === undefined ? {} : { id: subject.id }),
+        },
+        askedBy: card?.by ?? null,
+        words:
+          card === null || card.words === ""
+            ? null
+            : { text: card.words, more: card.more },
+        for:
+          card === null || card.issue === null ? null : { issue: card.issue },
+        alike,
+      };
+      return [{ at: newest.at, entry }];
     });
   });
   return {

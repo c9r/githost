@@ -57,7 +57,11 @@ function deliverIn(
   // A retired agent keeps nothing: what was addressed to it has gone on (heir-ops.ts).
   if (context.entity.retiredAt !== null) return;
   // Only that the words of an ask changed: nothing to tell.
-  if (delivery.reason === null && !delivery.look && delivery.asked?.edited === true) {
+  if (
+    delivery.reason === null &&
+    !delivery.look &&
+    delivery.asked?.edited === true
+  ) {
     SlotsOps.reword(context, delivery);
     return;
   }

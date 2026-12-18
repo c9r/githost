@@ -37,7 +37,11 @@ import type * as RecordActor from "../record/record-actor.ts";
 import * as Record_ from "../record/record.ts";
 import { recorded } from "../repo/acting.ts";
 import type * as Repo from "../repo/repo.ts";
-import { CLOSING_REFS, closingReferences, type ClosingRef } from "./closing-refs.ts";
+import {
+  CLOSING_REFS,
+  closingReferences,
+  type ClosingRef,
+} from "./closing-refs.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as IssuesSql from "./issues-sql.ts";
 import * as IssuesXref from "./issues-xref.ts";

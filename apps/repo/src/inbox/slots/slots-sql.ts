@@ -218,18 +218,29 @@ function setAskCard(sql: SqlStorage, key: string, ask: SlotAsk): void {
 type AskGroup = { readonly ask: string; readonly repoId: number };
 
 /**
- * The kinds and repositories that have an ask, at most `limit`, each found by one seek past the one
- * before: a hundred asks of one kind in one repository cost what one does.
+ * The kinds and repositories that have an ask, at most `limit`, each found by a seek past the one
+ * before: a hundred asks of one kind in one repository cost what one does. Two plain seeks, the
+ * next repository of this kind and else the next kind, because SQLite reads `(ask, repo_id) > (?, ?)`
+ * as a range from the kind's start, through every row of the group before it.
  */
 function askGroups(sql: SqlStorage, limit: number): AskGroup[] {
   const out: AskGroup[] = [];
-  for (let at: AskGroup | undefined; out.length < limit; ) {
-    at = sql
+  for (let at: AskGroup | undefined; out.length < limit;) {
+    const after = at;
+    at =
+      after === undefined
+        ? undefined
+        : sql
+            .exec<AskGroup>(
+              "SELECT ask, repo_id AS repoId FROM slots INDEXED BY slots_ask WHERE ask = ? AND repo_id > ? ORDER BY repo_id LIMIT 1",
+              after.ask,
+              after.repoId,
+            )
+            .toArray()[0];
+    at ??= sql
       .exec<AskGroup>(
-        "SELECT ask, repo_id AS repoId FROM slots INDEXED BY slots_ask WHERE ask IS NOT NULL AND (ask, repo_id) > (?, ?) " +
-          "ORDER BY ask, repo_id LIMIT 1",
-        at?.ask ?? "",
-        at?.repoId ?? 0,
+        "SELECT ask, repo_id AS repoId FROM slots INDEXED BY slots_ask WHERE ask > ? ORDER BY ask, repo_id LIMIT 1",
+        after?.ask ?? "",
       )
       .toArray()[0];
     if (at === undefined) break;

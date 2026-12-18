@@ -642,8 +642,8 @@ function deliver(
         state: stateOf(accountId, reason),
         reach: choiceFor(event, accountId),
         asked:
-          edited ??
-          NotifyAsked.asked(sql, event, row, reason, accountId === named),
+          NotifyAsked.asked(sql, event, row, reason, accountId === named) ??
+          edited,
       },
     });
   }

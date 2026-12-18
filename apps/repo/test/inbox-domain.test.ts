@@ -2366,7 +2366,11 @@ describe("what's ready for a person (GET /ready)", () => {
       }),
     );
   /** The comment's words changed; "" once it's deleted. */
-  const reworded = (n: number, comment: number, words: string): Promise<unknown> =>
+  const reworded = (
+    n: number,
+    comment: number,
+    words: string,
+  ): Promise<unknown> =>
     deliver(
       person,
       delivery(n, {
@@ -2510,7 +2514,7 @@ describe("what's ready for a person (GET /ready)", () => {
         const counted = new Proxy(sql, {
           get: (t, k) =>
             k === "exec"
-              ? (q: string, ...args: SqlStorageValue[]) => {
+              ? (q: string, ...args: SqlStorageValue[]): unknown => {
                   const c = t.exec(q, ...args);
                   return {
                     toArray: () => {
@@ -2520,7 +2524,7 @@ describe("what's ready for a person (GET /ready)", () => {
                     },
                   };
                 }
-              : Reflect.get(t, k),
+              : (Reflect.get(t, k) as unknown),
         });
         for (const g of SlotsSql.askGroups(counted, 60))
           SlotsSql.newestAsks(counted, g, 4, null);
@@ -2571,7 +2575,12 @@ describe("a person's visits (POST /visit)", () => {
   const MIN = 60_000;
   const visit = async (minutes: number): Promise<Inbox.VisitAnswer> => {
     fake.skew += minutes * MIN;
-    return (await ok(person, "POST", "/visit", as("person"))) as Inbox.VisitAnswer;
+    return (await ok(
+      person,
+      "POST",
+      "/visit",
+      as("person"),
+    )) as Inbox.VisitAnswer;
   };
 
   it("holds still while they look around, and moves on after they've been away", async () => {
@@ -4936,9 +4945,9 @@ describe("what an agent's line says changed", () => {
       edit(access, n, 1);
       edit(access, n, 2);
     });
-    // Whoever it may have asked hears that the words changed, and that tells them nothing new.
+    // Named now, it's asked; after that it hears only that the words changed, which tells it nothing.
     expect(named.map((d) => [d.reason, d.asked?.edited])).toEqual([
-      ["mention", true],
+      ["mention", false],
       [null, true],
     ]);
   });
