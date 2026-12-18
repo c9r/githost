@@ -5168,6 +5168,52 @@ describe("a session on a person's own machine, beside the runners' (its plugin b
     ]);
   });
 
+  it("sleeps once nothing has listened for a while, and runs again when something does", async () => {
+    await world();
+    const id = await begin();
+    const heard = async (body: unknown) => {
+      const r = await call(
+        AGENT,
+        await serviceSeal("auth", "inbox/wake", { for: AGENT }),
+        "POST",
+        "/session/heard",
+        body,
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(204);
+    };
+    const t = Date.now();
+    // Said of before it began: it's about the session before.
+    await heard({ at: t - 60_000, gone: true });
+    expect(await newest()).toMatchObject({ id, state: "running" });
+    // A take after the silence wins, whichever arrives first.
+    await heard({ at: t + 2_000 });
+    await heard({ at: t + 1_000, gone: true });
+    expect(await newest()).toMatchObject({ id, state: "running" });
+    await heard({ at: t + 3_000, gone: true });
+    expect(await newest()).toMatchObject({ id, state: "asleep" });
+    await heard({ at: Date.now() + 4_000 });
+    expect(await newest()).toMatchObject({ id, state: "running" });
+    expect((await startMoments()).map((m) => field(m, "moment"))).toEqual([
+      "started",
+      "resumed",
+    ]);
+  });
+
+  it("a runner's session is its runner's to say: silence changes nothing", async () => {
+    await world();
+    const id = await started();
+    await move(moveOf(id, 1, "running"));
+    const r = await call(
+      AGENT,
+      await serviceSeal("auth", "inbox/wake", { for: AGENT }),
+      "POST",
+      "/session/heard",
+      { at: Date.now() + 1_000, gone: true },
+    );
+    expect(r.status).toBe(204);
+    expect(await newest()).toMatchObject({ id, state: "running" });
+  });
+
   it("isn't renewed from githost: it's refused in words, and goes on", async () => {
     await world();
     const id = await begin();

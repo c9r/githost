@@ -1,11 +1,13 @@
 // The wake aspect's tables (wake, wake_state). Only this module writes them.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/wake/0001-wake.sql";
+import migration0002 from "../../../migrations/wake/0002-gone.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type { MarkSpec } from "../inbox-marks.ts";
 
 const wakeMigrations: readonly Migration[] = [
   { aspect: "wake", version: 1, name: "wake", sql: migration0001 },
+  { aspect: "wake", version: 2, name: "gone", sql: migration0002 },
 ];
 
 /** wake/judge's mark. */
@@ -17,10 +19,12 @@ type WakeRow = {
   readonly tries: number;
   readonly said: string | null;
   readonly tookPending: number;
+  /** Null: auth not told it's gone since the last listen; 0: its runner said it slept. */
+  readonly goneAt: number | null;
 };
 
 const COLUMNS =
-  "took_at AS tookAt, sent_at AS sentAt, tries, said, took_pending AS tookPending";
+  "took_at AS tookAt, sent_at AS sentAt, tries, said, took_pending AS tookPending, gone_at AS goneAt";
 
 function selectWake(sql: SqlStorage): WakeRow | undefined {
   return sql
@@ -30,20 +34,22 @@ function selectWake(sql: SqlStorage): WakeRow | undefined {
 
 /**
  * The agent is listening (a channel opened): what waits is judged afresh. When a wake was said since
- * it last listened, a "took" is owed (sent by wake/judge). Whether one is.
+ * it last listened, or auth was told it's gone, a "took" is owed (sent by wake/judge). Whether one is.
  */
 function listened(sql: SqlStorage, at: number): boolean {
-  const said = selectWake(sql)?.sentAt ?? null;
+  const was = selectWake(sql);
+  const owed =
+    was !== undefined && (was.sentAt !== null || (was.goneAt ?? 0) > 0);
   sql
     .exec(
       "INSERT INTO wake (id, took_at, sent_at, tries, said, took_pending) VALUES (1, ?, NULL, 0, NULL, ?) " +
-        "ON CONFLICT (id) DO UPDATE SET took_at = excluded.took_at, sent_at = NULL, tries = 0, said = NULL, " +
+        "ON CONFLICT (id) DO UPDATE SET took_at = excluded.took_at, sent_at = NULL, tries = 0, said = NULL, gone_at = NULL, " +
         "took_pending = MAX(wake.took_pending, excluded.took_pending) RETURNING id",
       at,
-      said === null ? 0 : 1,
+      owed ? 1 : 0,
     )
     .toArray();
-  return said !== null;
+  return owed;
 }
 
 /** The last channel closed at `at`: the agent listened until then. */
@@ -55,15 +61,32 @@ function stoppedListening(sql: SqlStorage, at: number): void {
 
 /**
  * The session went to sleep: the last listen counts as `quietMs` old, and a wake already said counts
- * for nothing (it was said to a session that has only now gone).
+ * for nothing (it was said to a session that has only now gone). auth said so: it isn't told again.
  */
 function slept(sql: SqlStorage, at: number, quietMs: number): void {
   sql
     .exec(
-      "UPDATE wake SET took_at = MIN(COALESCE(took_at, ?), ?), sent_at = NULL, tries = 0, said = NULL " +
+      "UPDATE wake SET took_at = MIN(COALESCE(took_at, ?), ?), sent_at = NULL, tries = 0, said = NULL, gone_at = 0 " +
         "WHERE id = 1 RETURNING id",
       at - quietMs,
       at - quietMs,
+    )
+    .toArray();
+}
+
+/** auth is being told, at `at`, that nothing listens any more (marked first). */
+function setGone(sql: SqlStorage, at: number): void {
+  sql
+    .exec("UPDATE wake SET gone_at = ? WHERE id = 1 RETURNING id", at)
+    .toArray();
+}
+
+/** The gone marked told at `at` wasn't sent: unmarked, unless a listen since cleared it. */
+function unsayGone(sql: SqlStorage, at: number): void {
+  sql
+    .exec(
+      "UPDATE wake SET gone_at = NULL WHERE id = 1 AND gone_at = ? RETURNING id",
+      at,
     )
     .toArray();
 }
@@ -122,9 +145,11 @@ export {
   listened,
   sayWake,
   selectWake as select,
+  setGone,
   setTookPending,
   slept,
   stoppedListening,
+  unsayGone,
   unsayWake,
   wakeMigrations as migrations,
 };
