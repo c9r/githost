@@ -764,22 +764,38 @@ function agentsIn(ids: readonly number[]): Query<AgentRow[]> {
 export const JOB_ID = -1;
 /** Its name, as GitHub's: workflows and actions look for it. */
 export const JOB_LOGIN = "github-actions[bot]";
+/**
+ * Who a repository's mods write as: its own mods bot, which is no account either. The row's
+ * repository says which repository's it is. Repo alone writes it (pushhooks).
+ */
+export const MODS_ID = -2;
+/** Its name. auth reserves `githost-mods`, so no account can pass for it. */
+export const MODS_LOGIN = "githost-mods[bot]";
 
-/** What an id that isn't an owned agent's names: an account, or a CI job's token (JOB_ID), a Bot. */
+/** What an id that isn't an owned agent's names: an account, or one of githost's bots (BOTS). */
 export interface NamedAccount extends Omit<DirectoryAccount, "type"> {
   readonly type: AccountType | "Bot";
 }
 
-const jobAccount: NamedAccount = {
-  id: JOB_ID,
-  login: JOB_LOGIN,
+const botAccount = (id: number, login: string): NamedAccount => ({
+  id,
+  login,
   type: "Bot",
   createdAt: 0,
   creatorId: undefined,
   revoked: false,
   retiredAt: undefined,
   loginV: 0,
-};
+});
+
+/** The bots that are no account, by the id rows name them with: none has a directory row to read. */
+const BOTS: ReadonlyMap<number, NamedAccount> = new Map([
+  [JOB_ID, botAccount(JOB_ID, JOB_LOGIN)],
+  [MODS_ID, botAccount(MODS_ID, MODS_LOGIN)],
+]);
+
+/** Whether `id` names one of githost's bots, which is no account: a CI job's token, or a repository's mods. */
+export const isBotId = (id: number): boolean => BOTS.has(id);
 
 /** Who a page's ids name: directory accounts and owned agents. */
 export interface Named {
@@ -801,24 +817,24 @@ export async function namedByIds(
 ): Promise<Named> {
   const unique = [...new Set(ids)];
   if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
-  const people = unique.filter((id) => !isAgentId(id) && id !== JOB_ID);
+  const people = unique.filter((id) => !isAgentId(id) && !isBotId(id));
   const owned = unique.filter(isAgentId);
-  const job = jobIn(unique);
+  const bots = botsIn(unique);
   if (people.length === 0 && owned.length === 0)
-    return { accounts: new Map(job), agents: new Map() };
+    return { accounts: new Map(bots), agents: new Map() };
   const [a, g] = await batch(r, [accountsIn(people), agentsIn(owned)] as const);
   return {
     accounts: new Map([
-      ...job,
+      ...bots,
       ...a.map((x): [number, NamedAccount] => [x.id, account(x)]),
     ]),
     agents: new Map(g.map((x) => [x.id, agent(x)])),
   };
 }
 
-/** A CI job's token, if `ids` names it: it has no row to read. */
-const jobIn = (ids: readonly number[]): [number, NamedAccount][] =>
-  ids.includes(JOB_ID) ? [[JOB_ID, jobAccount]] : [];
+/** The bots `ids` names. */
+const botsIn = (ids: readonly number[]): [number, NamedAccount][] =>
+  [...BOTS].filter(([id]) => ids.includes(id));
 
 /**
  * namedByIds, and ready repositories by id (at most MAX_LOOKUP) with their owners' names, in the same
@@ -832,13 +848,13 @@ export async function namedByIdsWithRepos(
   const unique = [...new Set(ids)];
   if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
   const [a, g, found] = await batch(r, [
-    accountsIn(unique.filter((id) => !isAgentId(id) && id !== JOB_ID)),
+    accountsIn(unique.filter((id) => !isAgentId(id) && !isBotId(id))),
     agentsIn(unique.filter(isAgentId)),
     reposByIdsQuery([...new Set(repoIds)]),
   ] as const);
   return {
     accounts: new Map([
-      ...jobIn(unique),
+      ...botsIn(unique),
       ...a.map((x): [number, NamedAccount] => [x.id, account(x)]),
     ]),
     agents: new Map(g.map((x) => [x.id, agent(x)])),

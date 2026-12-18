@@ -4,6 +4,7 @@
 
 import {
   JOB_ID,
+  MODS_ID,
   MAX_LOOKUP,
   accountByLogin,
   accountsByIdsQuery,
@@ -17,7 +18,11 @@ import {
   type DirectoryRepo,
   type WriteNames,
 } from "@githost/directory/read";
-import { JOB_USER, type Account } from "@githost/github-shapes/users";
+import {
+  JOB_USER,
+  MODS_USER,
+  type Account,
+} from "@githost/github-shapes/users";
 import { candidates, loginsIn } from "./bodies.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { invalid } from "./body.ts";
@@ -104,6 +109,12 @@ function chunks<T>(xs: readonly T[]): T[][] {
   return out;
 }
 
+/** githost's bots, which are no account, as REST names them. */
+const BOT_USERS: readonly (readonly [number, Account])[] = [
+  [JOB_ID, JOB_USER],
+  [MODS_ID, MODS_USER],
+];
+
 /**
  * Repositories, accounts and owned agents by id, as one directory batch: 1 call, or 0 when
  * there's nothing to name. Each kind goes in chunks of MAX_LOOKUP within the batch, so a page's
@@ -117,7 +128,7 @@ export async function namesOf(
   const repoSet = [...new Set(repoIds)];
   const asked = new Set(accountIds);
   const accounts = new Map<number, Account>(
-    asked.delete(JOB_ID) ? [[JOB_ID, JOB_USER]] : [],
+    BOT_USERS.filter(([id]) => asked.delete(id)),
   );
   const accountSet = [...asked];
   if (repoSet.length === 0 && accountSet.length === 0)
