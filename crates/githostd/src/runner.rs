@@ -1008,8 +1008,11 @@ fn is_said(v: &serde_json::Value) -> bool {
     matches!(v["type"].as_str(), Some("assistant" | "user"))
 }
 
-/// What Claude Code said when the conversation's last turn ended in an error instead of an answer.
-/// Its process ends as after any turn, so without this the session looks asleep with its work done.
+/// Why the conversation's last turn ended in an error instead of an answer, as a cause in githost's
+/// own words. Its process ends as after any turn, so without this the session looks asleep with its
+/// work done. The record's own text is part of the transcript, which only the agent, its owner and
+/// its chain may read, while what's said here reaches its runner's report and the session's
+/// supervisors: so it's read to tell which cause, and never passed on.
 fn failed_turn(conversation: &Path) -> Option<Failed> {
     let last = last_records(conversation).into_iter().find(is_said)?;
     if last["isApiErrorMessage"] != json!(true) {
@@ -1017,8 +1020,7 @@ fn failed_turn(conversation: &Path) -> Option<Failed> {
     }
     let text = last["message"]["content"][0]["text"]
         .as_str()
-        .unwrap_or("an error");
-    let text: String = text.chars().take(200).collect();
+        .unwrap_or("");
     // A limit (429) or Claude away (5xx) passes: Claude Code gave up on it after its own tries, and
     // what comes next may well go through. Anything else the API refused it would refuse again.
     // Claude Code says a usage limit several ways (2.1.3xx: `apiError` "usage_limit_reached",
@@ -1049,11 +1051,31 @@ fn failed_turn(conversation: &Path) -> Option<Failed> {
         .or_else(|| at(&last["quotaLimits"]["resetsAt"]))
         .or_else(|| limit.then(|| (crate::util::now() + LIMIT_WAIT_SECS) * 1000))
         .filter(|_| passing);
+    let status = last["apiErrorStatus"].as_u64();
     Some(Failed {
-        text,
+        text: failed_cause(text, limit, status),
         passing,
         until,
     })
+}
+
+/// A failed turn's cause, in githost's words from a fixed few: never the record's text.
+fn failed_cause(text: &str, limit: bool, status: Option<u64>) -> String {
+    // githost's own refusal when the budget is spent (claude-ops' SPENT), which auth reads to wake
+    // the session once it's funded (session.ts waitsOnBudget).
+    if text.contains("budget is spent") {
+        return "this agent's budget is spent, so the call wasn't made: whoever is above it can raise it".into();
+    }
+    if limit {
+        return "Claude's usage limit was reached".into();
+    }
+    match status {
+        Some(401 | 403) => "Claude refused its sign-in".into(),
+        Some(429) => "Claude was busy and asked it to wait".into(),
+        Some(s) if s >= 500 => format!("Claude was unavailable ({s})"),
+        Some(s) => format!("Claude's API refused the turn ({s})"),
+        None => "Claude's API refused the turn".into(),
+    }
 }
 
 /// How long a session asleep on a usage limit that didn't say when it resets waits before githost
@@ -5460,18 +5482,36 @@ mod tests {
                 until: None,
             })
         };
-        assert_eq!(failed_turn(&p), told("API Error: 400 away", false));
+        // Said as a cause in githost's words: the record's own text is the transcript's, never passed on.
+        assert_eq!(
+            failed_turn(&p),
+            told("Claude's API refused the turn (400)", false)
+        );
         // A limit, or Claude away, passes; so does a limit said only in words.
-        for (status, text, passing) in [
-            (429, "API Error: 429 rate_limit_error", true),
-            (529, "API Error: 529 overloaded_error", true),
-            (500, "API Error: 500 api_error", true),
-            (401, "API Error: 401 authentication_error", false),
+        for (status, text, passing, cause) in [
+            (429, "API Error: 429 rate_limit_error", true, "Claude was busy and asked it to wait"),
+            (529, "API Error: 529 overloaded_error", true, "Claude was unavailable (529)"),
+            (500, "API Error: 500 api_error", true, "Claude was unavailable (500)"),
+            (401, "API Error: 401 authentication_error", false, "Claude refused its sign-in"),
         ] {
             let record = json!({"type": "assistant", "isApiErrorMessage": true,
                 "apiErrorStatus": status, "message": {"content": [{"type": "text", "text": text}]}});
             std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
-            assert_eq!(failed_turn(&p), told(text, passing), "{status}");
+            assert_eq!(failed_turn(&p), told(cause, passing), "{status}");
+        }
+        // Whatever the record says, none of it is passed on; githost's own budget refusal is told as
+        // its cause, which auth reads to wake it once funded.
+        for (text, cause) in [
+            ("API Error: 400 secret-words-from-the-run", "Claude's API refused the turn (400)"),
+            (
+                "API Error: 400 This agent's budget is spent, so the call wasn't made: whoever is above it can raise it",
+                "this agent's budget is spent, so the call wasn't made: whoever is above it can raise it",
+            ),
+        ] {
+            let record = json!({"type": "assistant", "isApiErrorMessage": true,
+                "apiErrorStatus": 400, "message": {"content": [{"type": "text", "text": text}]}});
+            std::fs::write(&p, [said, &record.to_string(), after].join("\n")).unwrap();
+            assert_eq!(failed_turn(&p), told(cause, false));
         }
         // A usage limit said only in words waits an hour, not for a message nobody may send.
         for text in [
@@ -5499,7 +5539,7 @@ mod tests {
         assert_eq!(
             failed_turn(&p),
             Some(Failed {
-                text: "You've hit your weekly limit · resets 2am (UTC)".into(),
+                text: "Claude's usage limit was reached".into(),
                 passing: true,
                 until: Some(1_797_472_800_000),
             })

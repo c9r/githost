@@ -7,6 +7,7 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/transcript/0001-initial.sql";
 import migration0002 from "../../migrations/transcript/0002-whole.sql";
 import migration0003 from "../../migrations/transcript/0003-tail.sql";
+import migration0004 from "../../migrations/transcript/0004-no-links.sql";
 import * as Transcript from "./transcript.ts";
 
 /** The transcript aspect's migrations, spread into the Domain's list. Append only. */
@@ -14,6 +15,7 @@ const transcriptMigrations: readonly Migration[] = [
   { aspect: "transcript", version: 1, name: "initial", sql: migration0001 },
   { aspect: "transcript", version: 2, name: "whole", sql: migration0002 },
   { aspect: "transcript", version: 3, name: "tail", sql: migration0003 },
+  { aspect: "transcript", version: 4, name: "no-links", sql: migration0004 },
 ];
 
 const COLUMNS =
@@ -275,8 +277,7 @@ function upsertTail(
 // ---- The whole transcript (program#390)
 
 const WHOLE_COLUMNS =
-  "accountId, session, keptFrom, upTo, objectKey, uploadId, done, etags, askedAt, readyAt, failed, " +
-  "linkHash, linkUntil";
+  "accountId, session, keptFrom, upTo, objectKey, uploadId, done, etags, askedAt, readyAt, failed";
 
 function selectWhole(
   sql: SqlStorage,
@@ -330,10 +331,7 @@ function dropWhole(sql: SqlStorage, ref: Transcript.Ref, after: number): void {
     .toArray();
 }
 
-/**
- * A new assembly of the session's whole, in place of any it had (let go after `after`); a download
- * link the old one had still opens the new one.
- */
+/** A new assembly of the session's whole, in place of any it had (let go after `after`). */
 function startWhole(
   sql: SqlStorage,
   whole: Pick<
@@ -342,40 +340,16 @@ function startWhole(
   >,
   after: number,
 ): void {
-  const was = selectWhole(sql, whole);
   dropWhole(sql, whole, after);
   sql.exec(
-    "INSERT INTO TranscriptWhole (accountId, session, keptFrom, upTo, objectKey, askedAt, " +
-      "linkHash, linkUntil) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO TranscriptWhole (accountId, session, keptFrom, upTo, objectKey, askedAt) " +
+      "VALUES (?, ?, ?, ?, ?, ?)",
     whole.accountId,
     whole.session,
     whole.keptFrom,
     whole.upTo,
     whole.objectKey,
     whole.askedAt,
-    was?.linkHash ?? null,
-    was?.linkUntil ?? null,
-  );
-}
-
-/** The whole's download link: its key's hash, open until `until`. */
-function linkWhole(
-  sql: SqlStorage,
-  ref: Transcript.Ref,
-  hash: string,
-  until: number,
-): boolean {
-  return (
-    sql
-      .exec(
-        "UPDATE TranscriptWhole SET linkHash = ?, linkUntil = ? WHERE accountId = ? AND session = ? " +
-          "RETURNING session",
-        hash,
-        until,
-        ref.accountId,
-        ref.session,
-      )
-      .toArray().length > 0
   );
 }
 
@@ -778,7 +752,6 @@ export {
   selectTail,
   upsertTail,
   clearWholeMark,
-  linkWhole,
   dropWhole,
   failWhole,
   markWhole,
