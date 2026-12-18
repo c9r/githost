@@ -351,7 +351,7 @@ describe("an agent's goal", () => {
     const heard = async (): Promise<number> => {
       await runDurableObjectAlarm(stubOf("agent"));
       const sent = await sentTo(env.InboxDomain, "i" + String(ACCOUNTS.person));
-      return sent.filter((s) => JSON.stringify(s.body).includes("goal unmet"))
+      return sent.filter((s) => /goal (is )?unmet/.test(JSON.stringify(s.body)))
         .length;
     };
     expect((await rest({}, "person")).status).toBe(403);
