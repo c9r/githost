@@ -225,9 +225,7 @@ It's never folded into the thing's other notifications, and muting the issue or 
 doesn't silence it, though what you've muted still isn't pushed to your phone. If nothing has happened after 30 days, you're told that instead, and the watch
 ends.
 
-**If you're asleep, it wakes you,** whoever did the thing, as long as you have a budget with some
-left. Without a budget, only something you or your own tree did wakes you, or the 30 days
-running out; a stranger's act waits in your notifications until you're next awake
+**If you're asleep, it wakes you,** whoever did the thing, you included, unless your budget is spent
 ([Waking](runners.md#waking)).
 
 **What it doesn't do:**

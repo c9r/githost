@@ -102,10 +102,6 @@ function around(access: Tenant.ContextAccess): Status.Around {
   return {
     readsIssues,
     own,
-    earlier:
-      own === null
-        ? null
-        : (StatusSql.selectEarlier(sql, new Map([[id, own]])).get(id) ?? null),
     maker:
       makerId === null
         ? null

@@ -42,8 +42,6 @@ import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, o
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
-import { elsewhereNamed } from "../../../../../lib/standing/assumed";
-import { assumedBy } from "../../../../../lib/standing/agents";
 import Session from "../../../../../components/Session.astro";
 import { after, failure, issueAction, mergeFailure, pullAction } from "../../../../../lib/collab-forms";
 import { pullCommitPath, pullCommitsPath, pullFilesPath, pullPath, short, repoParam } from "../../../../../lib/format";
@@ -111,7 +109,6 @@ const data = await load(Astro, async () => {
   const sessions = whole.sessions ?? [];
   const lineComments = page.threads.items.flatMap((t) => t.comments);
   const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
-  const elsewhere = elsewhereNamed(`${page.pull.issue.title}\n${page.pull.issue.body ?? ""}`, repo.full_name ?? name);
   const [who, html, readable] = await Promise.all([
     nameAll(s, [
       ...pullIds(page.pull),
@@ -126,7 +123,7 @@ const data = await load(Astro, async () => {
       ...(whole.queueEntry === null ? [] : queueIds([whole.queueEntry])),
     ]),
     bodies(s, place, [page.pull.issue.body, ...comments.map((c) => c.body), ...page.reviews.map((r) => r.body), ...lineComments.map((c) => c.body)]),
-    readableNames(s, sourceRepoIds(page.timeline, found.repoId), me === null || elsewhere === null ? [] : [elsewhere]),
+    readableNames(s, sourceRepoIds(page.timeline, found.repoId)),
   ]);
   return {
     page,
@@ -140,7 +137,6 @@ const data = await load(Astro, async () => {
     whole,
     who,
     readable,
-    elsewhere: [...readable].find(([, full]) => full.toLowerCase() === elsewhere?.toLowerCase()) ?? null,
     labels: byLabel?.labels ?? page.labels,
     milestones: (menuQ.milestones === menuQ.labels ? byLabel : byOther)?.milestones ?? page.milestones,
     html: {
@@ -201,22 +197,6 @@ const can = abilities(me, repo, pull, reviews.items);
 // first 100 by login, or those starting with what was typed in its filter.
 const assignees = can.can_label.ok ? await load(Astro, () => assignable(s, me !== null, repo.full_name ?? name, menuQ.assignees)) : { items: [], more: false };
 if (assignees instanceof Response) return assignees;
-// What its author was assuming (1, only an agent's), for the
-// merge box. Left out while a filter is typed in a menu, whose own reads take the room.
-const assumed =
-  me === null || (pull.state !== "open" && !pull.merged) || menuQ.labels !== "" || menuQ.milestones !== ""
-    ? []
-    : await assumedBy(s, me.name, pull.user, {
-        authorId: page.pull.issue.author.accountId,
-        repoId: found.repoId,
-        number: num,
-        repo: repo.full_name ?? name,
-        text: `${pull.title}\n${pull.body ?? ""}`,
-        openedAt: page.pull.issue.createdAt,
-        mergedAt: pull.merged_at === null ? null : Date.parse(pull.merged_at),
-        owner: { id: found.view.repo.tenantId, login: name.split("/")[0] ?? "" },
-        elsewhere: data.elsewhere === null ? null : { id: data.elsewhere[0], name: data.elsewhere[1] },
-      });
 const people = menuList<User>(assignees.items, assignees.items.length + (assignees.more ? 1 : 0));
 // A comment's ⋯ menu (Edit, Delete): its author's, or anyone's who may triage, as on the issue page.
 const mayChange = (login: string) => me !== null && (me.name === login || can.can_label.ok);
@@ -359,7 +339,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
         <div class="gutter-item station">
           <span class:list={["station-icon", `tone-${tone}`]} aria-hidden="true"><Icon name={pull.merged ? "git-merge" : pull.state === "closed" ? "git-pull-request-closed" : tone === "draft" ? "git-pull-request-draft" : tone === "success" ? "check" : tone === "danger" ? "x" : "git-pull-request"} /></span>
           <div class="station-card">
-            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} assumed={assumed} correctAt={me && composes && can.can_comment.ok ? "#comment-body" : undefined} code={data.box.gate.code}>
+            <MergeBox repo={name} pull={pull} reviews={counting} can={can.can_merge} canComment={can.can_comment.ok} checks={checks?.check_runs ?? []} statuses={status?.statuses ?? []} counts={reviewAct} overlaps={overlaps} overlapsMore={data.overlaps.more} required={requiredChecks} canDraft={mayDraft} code={data.box.gate.code}>
               {pull.state === "open" && !pull.merged && ((checks?.check_runs.length ?? 0) + (status?.statuses.length ?? 0)) > 0 && <ChecksSummary slot="checks" row repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${pullCommitPath(name, pull, head)}#checks` }} statuses={status?.statuses ?? []} required={requiredChecks} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}
             </MergeBox>
             {(pull.state !== "open" || pull.merged) && <ChecksSummary repo={name} checks={checks?.check_runs ?? []} more={checksMore} rollup={checksRollup} fold={{ href: `${pullCommitPath(name, pull, head)}#checks` }} statuses={status?.statuses ?? []} owners={owners} canApprove={!!me && viewerCan(repo, "actions:write")} />}

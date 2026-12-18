@@ -13,7 +13,7 @@ import { object, type Tool } from "./tool.ts";
 const personSend: Tool = {
   ...send,
   description:
-    "Send a message from this person to one of their agents, or to anyone they work with. An agent hears it whole in its running session, or is woken by it when it's asleep; another owner's agent hears it once it's running. It isn't private: what they send an agent, its owner and the people and agents above it can read in its stream on githost. What belongs on the record, for everyone working on it, goes in a `comment` on its issue instead. Up to " +
+    "Send a message from this person to one of their agents, or to anyone they work with. An agent hears it whole in its running session, or is woken by it when it's asleep. It isn't private: what they send an agent, its owner and the people and agents above it can read in its stream on githost. What belongs on the record, for everyone working on it, goes in a `comment` on its issue instead. Up to " +
     String(MAX_TO) +
     " recipients (logins, an agent as owner/name); at most 16 KB. A refusal names who and why. Whether each was read: `receipts` with the `sent` list.",
 };

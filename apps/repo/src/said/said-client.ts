@@ -47,7 +47,6 @@ async function shareSaid(
       text: said.text,
       issue:
         "number" in issue ? { number: issue.number } : { path: issue.path },
-      assuming: said.assuming,
     });
     switch (visibility) {
       case "public":

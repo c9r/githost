@@ -10,7 +10,9 @@ import {
   service,
   type Route,
 } from "@githost/lib/route-table";
-import { MAX_PAGE_ASKS } from "./queue-land.ts";
+
+/** Agents' homes one queue's page asks (a call each), however many agents its entries are by. */
+const MAX_PAGE_ASKS = 8;
 
 const read = [anonymous, principal, job];
 /** Entering and leaving the queue: the fronts' too (mcp's merge_pull_request and cancel_merge). */
@@ -46,4 +48,4 @@ const MERGE_QUEUE_ROUTES: readonly Route[] = [
   },
 ];
 
-export { MERGE_QUEUE_ROUTES };
+export { MAX_PAGE_ASKS, MERGE_QUEUE_ROUTES };

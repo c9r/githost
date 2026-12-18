@@ -25,8 +25,7 @@ subset of YAML, the keys above plus `projects: {include, exclude}` globs that na
 count. A key the config leaves out keeps its default, and an empty list (`issues: []`) turns that part
 off. A config that doesn't parse leaves everything out, and `config_error` names the line. Unknown
 keys are kept, and the old form `projects: [folder/]` is ignored with a warning in
-`config_warnings`. The same file holds githost's other settings (roles, transcripts, the hooks'
-`builtins:`), which change nothing here.
+`config_warnings`. The same file holds githost's other settings (roles, transcripts), which change nothing here.
 
 **Projects are directories.** The root is always a project (its path is `""`). Below the root, any
 directory holding a status or plan file name is a project, at any depth. A folder holding only an

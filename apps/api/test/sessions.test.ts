@@ -279,7 +279,6 @@ describe("REST v3 agent sessions", () => {
             state: "idle",
             at: "2026-12-15T00:00:00Z",
             usage: [{ model: "m", input_tokens: 7 }],
-            cost_usd: 0.25,
           },
         ],
       },

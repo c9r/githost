@@ -439,11 +439,13 @@ function next(sql: SqlStorage, repoId: number, now: number): void {
     return;
   }
   // A pack was marked after the last scan's roots were copied (a deletion during it): no scan can
-  // have cleared that mark, so one is due, on the cadence the marking itself set (noteMarked), not
-  // at once. At once, a repository force-pushed every few minutes scanned after every swap: each
-  // scan a walk of the whole history, and its swap a row per pack.
+  // have cleared that mark, so one is due, a minute on: the markings of that minute go to one scan.
+  // At once, a repository force-pushed every few minutes scanned after every swap, back to back. On
+  // the stray cadence (RECLAIM_STRAY_MS after the scan that just ended), the marks stood ten minutes,
+  // and while a pack is marked the engine builds every clone whole, which costs more than the scan
+  // (kept-removed's system test: a deletion during the first scan left its marks past 180 s).
   if (marksUnscanned(sql)) {
-    noteStray(sql, now);
+    markReclaim(sql, now + RECLAIM_COLLECT_MS);
     return;
   }
   PacksSql.clearWork(sql, ASKED);
