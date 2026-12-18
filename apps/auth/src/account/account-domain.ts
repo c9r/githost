@@ -13,7 +13,10 @@
 // writes on (initContext reassigns the entity), and its writes run in the synchronous stretch that
 // follows, so no write rests on a read from before an await.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+} from "@cloudflare/workers-types";
 import { importIssuerKeys } from "@githost/lib/claims";
 import { postPitr, postPitrRestart } from "@githost/lib/pitr";
 import { HttpError } from "@githost/lib/http-error";
@@ -147,12 +150,13 @@ class AccountDomain extends DurableObject<Env> {
   }
 
   /** The actor queue's drain: one message at a time, each within what the invocation has left. */
-  override async alarm(): Promise<void> {
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
     let left = alarmSubrequests();
     try {
       await QueueOps.drain<Account.Context, AccountActor.Message>(context, {
+        retrying: alarmInfo?.isRetry,
         entity: "account:" + context.selfName,
         receive: async (access, message) => {
           left -= AccountActor.policies[message.type].cost;

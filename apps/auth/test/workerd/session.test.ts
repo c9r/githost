@@ -1417,11 +1417,11 @@ describe("an agent revoked or retired while its session runs", () => {
         },
         { priority: Queue.PRIORITY_FOREGROUND },
       );
-      const held = QueueSql.claim(c.sql, Date.now());
+      const held = QueueSql.claim(c.sql, Date.now()).claimed;
       if (held?.type !== "billing/stripe") throw new Error("not claimed");
-      QueueSql.release(c.sql, held, {
-        heldUntil: Date.now() + 6 * HOUR_MS,
-        ran: true,
+      QueueSql.hold(c.sql, held, {
+        until: Date.now() + 6 * HOUR_MS,
+        attempts: 12,
       });
     });
     const answer = await call(
@@ -1446,7 +1446,7 @@ describe("an agent revoked or retired while its session runs", () => {
           .map((r) => [r.type, r.heldUntil !== null, r.scheduled > now]),
       ),
     ).toEqual([
-      ["billing/stripe", true, false],
+      ["billing/stripe", true, true],
       ["session/stop", false, true],
     ]);
   });
@@ -3006,15 +3006,16 @@ describe("a session asleep on its owner's Claude limit", () => {
     expect(await heard()).toHaveLength(2);
     // Heard of only once the limit had reset: it's woken in a minute, however often that's said.
     await move(moveOf(id, 6, "running"));
-    const waits = async (): Promise<number> =>
-      await runInDurableObject(
-        stubOf("agent"),
-        (_i, state) =>
-          state.storage.sql
-            .exec("SELECT 1 FROM actor_queue WHERE type = 'session/waited'")
-            .toArray().length,
+    // One wake is queued, whatever the waits: when it last comes, a later wait joining an earlier one's.
+    const wakesAt = async (): Promise<unknown[]> =>
+      await runInDurableObject(stubOf("agent"), (_i, state) =>
+        state.storage.sql
+          .exec<{ at: number }>(
+            "SELECT COALESCE(latest, scheduled) AS at FROM actor_queue WHERE type = 'session/waited'",
+          )
+          .toArray()
+          .map((r) => r.at),
       );
-    const waiting = await waits();
     const late = Date.now();
     await move(moveOf(id, 7, "asleep", { until: late - 5_000 }));
     const wait = await runInDurableObject(
@@ -3032,7 +3033,7 @@ describe("a session asleep on its owner's Claude limit", () => {
     await move(moveOf(id, 7, "asleep", { until: late - 5_000 }));
     await move(moveOf(id, 8, "asleep", { until: late - 5_000 }));
     expect(await newest()).toMatchObject({ waitsUntil: wait });
-    expect(await waits()).toBe(waiting + 1);
+    expect(await wakesAt()).toEqual([wait]);
     // A why is no wait.
     await move(moveOf(id, 9, "running"));
     await move(

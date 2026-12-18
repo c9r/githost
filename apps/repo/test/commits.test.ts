@@ -228,7 +228,7 @@ async function refused(p: Promise<unknown>): Promise<{
 const settles = (access: Repo.ContextAccess): number[] =>
   access.context.sql
     .exec<{ payload: string }>(
-      "SELECT payload FROM actor_queue WHERE type = 'packs/settle'",
+      "SELECT payload FROM actor_queue WHERE type = 'packs/settle' ORDER BY messageId",
     )
     .toArray()
     .map((r) => (JSON.parse(r.payload) as { bytes: number }).bytes);

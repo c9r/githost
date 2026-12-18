@@ -77,9 +77,8 @@ interface SessionRest {
   /** People are all it waits for. */
   readonly personOnly: boolean;
   readonly at: number;
-  /** When it asked to be woken, at the earliest, and the queued message that will; null for neither. */
+  /** When it asked to be woken, at the earliest; null: it didn't. */
   readonly wakeAt: number | null;
-  readonly wakeMessage: number | null;
 }
 
 /**

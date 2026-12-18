@@ -15,7 +15,10 @@
 //   local read; the answer is assembled from rows read before the await and the version after.
 // - Every write runs in one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
-import type { DurableObjectState } from "@cloudflare/workers-types";
+import type {
+  AlarmInvocationInfo,
+  DurableObjectState,
+} from "@cloudflare/workers-types";
 import { whileStopped } from "../while-stopped.ts";
 import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
@@ -588,11 +591,12 @@ class TenantDomain extends DurableObject<Env> {
   }
 
   /** The alarm: the actor queue's drain, one message at a time. */
-  override async alarm(): Promise<void> {
+  override async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
     try {
       await QueueOps.drain<Tenant.Context, Messages.Message>(context, {
+        retrying: alarmInfo?.isRetry,
         entity: "tenant:t" + String(context.entity.tenantId),
         ...QueueOps.drainBudget<Tenant.Context, Messages.Message>(
           ALARM_BUDGETS.TenantDomain,
@@ -667,6 +671,7 @@ class TenantDomain extends DurableObject<Env> {
     if (key === "DELETE /") {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
+      if (this.context !== undefined) QueueOps.forget(this.context);
       this.context = undefined;
       this.schema.forget();
       return noContent();

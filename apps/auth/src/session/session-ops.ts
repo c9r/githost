@@ -3964,24 +3964,23 @@ async function wakeFromQueue(
 function keepRest(
   context: Account.Context,
   live: Session.Ref,
-  rest: Omit<Session.Rest, "wakeMessage">,
+  rest: Session.Rest,
 ): void {
   const { sql } = context;
   const before = GoalSql.selectRest(sql, live);
-  const same = (of: Omit<Session.Rest, "wakeMessage">): string =>
+  const same = (of: Session.Rest): string =>
     JSON.stringify([of.as, of.on, of.personOnly, of.wakeAt]);
   if (before !== null && same(before) === same(rest)) return;
-  if (before !== null && before.wakeMessage !== null)
-    QueueSql.delete(sql, { messageId: before.wakeMessage });
-  const wakeMessage =
-    rest.wakeAt === null
-      ? null
-      : QueueSql.enqueue(
-          sql,
-          { type: "session/rested", session: live.id, wakeAt: rest.wakeAt },
-          { priority: Queue.PRIORITY_FOREGROUND, scheduled: rest.wakeAt },
-        ).messageId;
-  GoalSql.setRest(sql, live, { ...rest, wakeMessage });
+  const wake = (wakeAt: number) =>
+    ({ type: "session/rested", session: live.id, wakeAt }) as const;
+  const was = before?.wakeAt ?? null;
+  if (was !== null && was !== rest.wakeAt) QueueSql.delete(sql, wake(was));
+  if (rest.wakeAt !== null)
+    QueueSql.enqueue(sql, wake(rest.wakeAt), {
+      priority: Queue.PRIORITY_FOREGROUND,
+      scheduled: rest.wakeAt,
+    });
+  GoalSql.setRest(sql, live, rest);
 }
 
 /**
