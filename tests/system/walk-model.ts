@@ -293,6 +293,13 @@ try {
     ),
   );
   await must("PUT", `/api/v3/user/runners/${id}/allowed/${lead}`, token);
+  // A grant only narrows: the lead reaches the program, and names it in its own grants, as a collaborator.
+  await must(
+    "PUT",
+    `/api/v3/repos/${repos[0]}/collaborators/${encodeURIComponent(lead)}`,
+    token,
+    { permission: "push" },
+  );
   const start = (agent: string, more: object): object => ({
     name: "start_agent",
     args: { agent, grant: grant(), message: "go", runner: id, ...more },
