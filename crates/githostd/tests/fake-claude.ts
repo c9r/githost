@@ -99,6 +99,11 @@ type Script = {
   sh?: string[];
   /** Call each MCP server with the helper's headers, as a connection would (an initialize). */
   probeMcp?: boolean;
+  /**
+   * githost tools its first run calls as itself, with the helper's headers, in order. What each
+   * answered is the transcript's (`githost_call`), and `.githost-calls.jsonl`'s in its folder.
+   */
+  calls?: { name: string; args: Record<string, unknown> }[];
   /** A long tool call before the turn ends: working and busy, the transcript quiet, this long. */
   busyMs?: number;
   /**
@@ -576,6 +581,19 @@ async function session(id: string): Promise<void> {
       status: r.status,
       stderr: r.stderr.slice(-400),
     });
+  }
+  for (const c of row.runs === 1 ? (script.calls ?? []) : []) {
+    const g = connected.at(0);
+    const answer =
+      g === undefined
+        ? undefined
+        : await callTool(g.url, g.headers, c.name, c.args);
+    const said = { name: c.name, answer: answer ?? null };
+    line({ type: "githost_call", ...said });
+    appendFileSync(
+      join(row.cwd, ".githost-calls.jsonl"),
+      JSON.stringify(said) + "\n",
+    );
   }
   const leave = script.leave ?? [];
   const cmd = leave.at(0);
