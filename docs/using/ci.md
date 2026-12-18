@@ -504,8 +504,8 @@ unless the step sets it itself or points `GH_HOST` elsewhere. A token given insi
   `deployments`, ...) grant nothing here; no job token can reach secrets, webhooks or
   administration.
 - It can't create or change a file in `.github/workflows/`, whatever `permissions:` gives it, as on
-  GitHub, nor `.githost/register.ts`, the hooks that judge pushes, nor `.githost/config`, which
-  switches the built-in rules (policy, as a ruleset is on GitHub, takes `administration`): not with a push, a commit through the API, or a merge. Merging a branch whose workflow
+  GitHub, nor `.githost/register.ts`, the hooks that judge pushes, nor `.githost/config`, the
+  repository's own settings (as on GitHub, changing them takes `administration`): not with a push, a commit through the API, or a merge. Merging a branch whose workflow
   changes are already on the default branch is fine, and so is a new tag or branch at any commit
   that was already a branch's tip here.
 - A pull request from a fork gets it **read-only**, whatever `permissions:` asks (see [Secrets](#secrets)).

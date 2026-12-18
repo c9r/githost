@@ -2308,7 +2308,6 @@ describe("record: a hook's comment on an issue file", () => {
                   from: null,
                 },
               ],
-              builtins: { "keep-comments": null },
             },
             code: "export default () => {};",
           },

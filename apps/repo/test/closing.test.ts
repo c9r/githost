@@ -281,7 +281,6 @@ describe("closes #n", () => {
                 from: null,
               },
             ],
-            builtins: { "keep-comments": null },
           },
           code: "export default () => {};",
         },
