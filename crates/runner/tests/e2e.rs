@@ -150,6 +150,7 @@ fn status_of(v: &Value) -> JobStatus {
             .collect(),
         annotations_dropped: 0,
         outputs: v["outputs"].as_object().cloned(),
+        cause: s(&v["cause"]),
     }
 }
 
@@ -390,6 +391,7 @@ fn shared_with(fake: &Fake, data: &Path, actions_url: &str) -> Arc<Shared> {
         name: "test-runner".into(),
         kill_grace: Duration::from_millis(500),
         heartbeat: Duration::from_secs(1),
+        stuck: Duration::from_secs(20 * 60),
     });
     Arc::new(Shared { cfg, gateway: fake.url.clone(), slots: Slots::new(4), jobs: Mutex::default() })
 }
