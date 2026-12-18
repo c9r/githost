@@ -56,6 +56,13 @@ export const FUNDED_WORKING_MS = 2 * 60_000;
 export const fundedRecently = (fundedAt: number | null, now: number): boolean =>
   fundedAt !== null && now - fundedAt < FUNDED_WORKING_MS;
 
+/**
+ * Its session runs but nothing takes what's sent to it: said as a person would, once, as the state's
+ * word (lead, 2026-12-17). The page, /agents and the tree read it from here; its own last words
+ * follow it, and Renew (under More) is the act.
+ */
+export const UNHEARD = "Hasn't heard you";
+
 const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function agentState(f: AgentStateFacts): AgentState {
@@ -93,7 +100,7 @@ export function agentState(f: AgentStateFacts): AgentState {
     // taking its messages is githost failing it, said as that.
     const word =
       compact.state === "unheard"
-        ? "Not getting messages"
+        ? UNHEARD
         : compact.state === "running" || compact.state === "starting"
           ? "Working"
           : undefined;
@@ -112,9 +119,7 @@ export function agentState(f: AgentStateFacts): AgentState {
       by: null,
       why: out
         ? "Its budget is spent: it waits, its memory kept, until it's funded"
-        : compact.state === "unheard"
-          ? "githost isn't getting messages through to it. Renew it, under More, to bring it back"
-          : null,
+        : null,
       session: compact.session,
       next: out ? "fund" : "none",
     };
@@ -191,7 +196,7 @@ export function stateWords(
     case "starting":
       return { state: "running", label: "Working" };
     case "unheard":
-      return { state: "unheard", label: "Not getting messages" };
+      return { state: "unheard", label: UNHEARD };
     case "failed":
       return { state: "failed", label: "Failed" };
     case "none":

@@ -57,6 +57,10 @@ void describe("a backup report's errors", () => {
   void it("take time bounded by what's kept, however long and odd the error", () => {
     const t0 = performance.now();
     const kept = scrubError("a.".repeat(500_000) + "x://" + TOKEN);
+    // URLs with no query, and with no userinfo, back to back: each `://` once sent the patterns
+    // back over all that followed it.
+    for (const odd of ["a://".repeat(250_000), "a://b".repeat(200_000)])
+      scrubError(odd);
     assert.ok(performance.now() - t0 < 200, "scrubbed in under 200 ms");
     assert.equal(kept.length, 2000);
   });

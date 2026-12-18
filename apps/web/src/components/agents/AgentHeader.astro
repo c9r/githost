@@ -71,7 +71,11 @@ const whoHref = (l: string) => (l.includes("/") ? agentPath(l) : profilePath(l))
 // Whose it is, only where it isn't the viewer's own and nothing else on the line says so.
 const forWhom = person !== null && person !== viewer && person !== creator ? person : null;
 const limited = budget !== null && budget.budget !== null;
-const spentShare = limited && budget.budget !== null && budget.budget > 0 ? Math.min(1, (budget.spent + budget.allotted) / budget.budget) : 1;
+// Its budget holds what it spent and what it gave the agents it started: the meter draws both, and the
+// words say both, so a full meter never sits beside a small "spent".
+const share = (x: number) => (limited && budget.budget !== null && budget.budget > 0 ? Math.min(1, x / budget.budget) : 1);
+const spentShare = limited ? share(budget.spent) : 1;
+const givenShare = limited ? Math.max(0, share(budget.spent + budget.allotted) - spentShare) : 0;
 const gone = revoked || retired;
 const steer = canAct && !gone;
 // Done for now, its machine may be shut down: opening its page is reaching for it, so the page
@@ -106,12 +110,15 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
     <IdentityMark name={login} kind="Bot" size={48} class="ah-mark" />
     <div class="ah-names">
       <h1 class="ah-name">{name ?? short}{labels.map((l) => <> <Label variant={l.variant ?? "default"}>{l.text}</Label></>)}</h1>
+      {name !== null && <p class="ah-login mono">{login}</p>}
       <p class="ah-line">
         <span class="ah-state">
           {state.session !== null ? <a href={sessionPath(login, state.session)} class="ah-state-link"><StateLabel kind="session" state={state.state} label={state.label} size="sm" /></a> : <StateLabel kind="session" state={state.state} label={state.label} size="sm" />}
           {working !== null && <span>on {working.href !== null ? <a href={working.href}>{working.words}</a> : <q>{working.words}</q>}</span>}
           {state.at !== null && <span>{state.live ? "since " : ""}{state.by !== null && <>by {who(state.by)} · </>}<Time at={state.at} /></span>}
         </span>
+      </p>
+      <p class="ah-line ah-from">
         {newest !== undefined ? <span class="ah-sep"><StartedBy s={newest} viewer={viewer} short lower /></span> : creator !== null && <span class="ah-sep">started by <a href={whoHref(creator)}>{who(creator)}</a></span>}
         {forWhom !== null && <span class="ah-sep">for <a href={profilePath(forWhom)}>{forWhom}</a></span>}
         {org !== null && <span class="ah-sep">in <a href={orgPath(org)}>{org}</a></span>}
@@ -124,7 +131,8 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
     {budget !== null && (budget.spent > 0 || limited) && (
       <div class="ah-spend" id="budget">
         <p><span class="ah-usd">{usd(budget.spent)}</span>{limited && budget.budget !== null && <span class="ah-of"> of {usd(budget.budget)}</span>}</p>
-        {limited && <div class="ah-meter" aria-hidden="true"><span style={`--spent: ${spentShare}`} class:list={{ out: budget.exhausted }}></span></div>}
+        {limited && <div class="ah-meter" aria-hidden="true"><span style={`--spent: ${spentShare}`} class:list={{ out: budget.exhausted }}></span>{givenShare > 0 && <span class="given" style={`--spent: ${givenShare}`}></span>}</div>}
+        {limited && budget.allotted > 0 && <p class="ah-given">{usd(budget.allotted)} with the agents it started · {usd(Math.max(0, budget.headroom ?? 0))} left</p>}
       </div>
     )}
   </div>
@@ -187,12 +195,18 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
   .ah-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-4); align-items: start; }
   .ah-names { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
   .ah-name { margin: 0; font-size: var(--text-title); line-height: 1.2; overflow-wrap: anywhere; }
-  .ah-name :global(.label) { vertical-align: middle; font-size: var(--text-xs); }
-  .ah-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
-  .ah-state { display: inline-flex; align-items: center; gap: var(--space-2); }
+  .ah-name :global(.label) { font-size: var(--text-xs); }
+  /* People know an agent by its login: under a display name, as GitHub's profile puts it. */
+  .ah-login { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); overflow-wrap: anywhere; }
+  .ah-line { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); font-size: var(--text-sm); color: var(--fg-muted); }
+  .ah-state { display: inline-flex; align-items: baseline; gap: var(--space-2); }
   .ah-state-link { text-decoration: none; }
-  /* A middle dot between the line's facts, drawn so it never starts a wrapped line. */
-  .ah-sep::before { content: "·"; margin-right: var(--space-2); }
+  /* Who started it, for whom, where: a middle dot between the facts that never starts a line. Each
+     fact is pulled left over its dot, and the line clips what's pulled past its edge, so the first
+     fact of every line shows no dot. */
+  .ah-from { gap: var(--space-1) 1.25rem; overflow: hidden; padding: 2px; margin: -2px; }
+  .ah-sep { margin-left: -1.25rem; }
+  .ah-sep::before { content: "·"; display: inline-block; width: 1.25rem; text-align: center; }
   .ah-line a, .ah-uses a { color: var(--fg-default); }
   .ah-uses { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
   .ah-spend { text-align: right; min-width: 7rem; }
@@ -200,7 +214,9 @@ const usesLine = usesParts.length > 0 ? `${usesParts.join(", and ")}.` : null;
   .ah-usd { font-size: var(--text-lg); font-variant-numeric: tabular-nums; color: var(--fg-default); }
   .ah-of { font-size: var(--text-sm); color: var(--fg-muted); }
   /* What's gone of its budget: a quiet bar under the figure that backs up the words. */
-  .ah-meter { height: 4px; margin-top: var(--space-1); border-radius: 2px; background: var(--border-muted); overflow: hidden; }
+  .ah-meter { display: flex; height: 4px; margin-top: var(--space-1); border-radius: 2px; background: var(--border-muted); overflow: hidden; }
+  .ah-meter span.given { background: var(--fg-muted); opacity: 0.5; }
+  .ah-spend p.ah-given { font-size: var(--text-meta); color: var(--fg-muted); margin-top: var(--space-1); }
   .ah-meter span { display: block; height: 100%; width: calc(var(--spent) * 100%); background: var(--fg-accent); }
   .ah-meter span.out { background: var(--fg-attention); }
   .ah-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }

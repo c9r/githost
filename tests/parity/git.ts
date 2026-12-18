@@ -1245,7 +1245,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:115",
     check:
       "You can fork into your own account or an org you own; a site admin can fork anywhere.",
-    system: "apps/repo/src/tenant/tenant-domain.ts:1829",
+    system: "apps/repo/src/tenant/tenant-domain.ts:1833",
     anchor: 'case "GET /feed/agents":',
     status: "different",
     how: "[G-fork-5] Stricter: the Tenant's mayCreate has no site-administrator path, so a site admin can't fork into someone else's namespace (403) where main allowed it. No one gains access.",
@@ -3443,7 +3443,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1321",
     check:
       "Revoked/retired account: every credential refused on the next request, except a stopping agent's session for an hour.",
-    system: "apps/auth/src/ratelimit/ratelimit-domain.ts:105",
+    system: "apps/auth/src/ratelimit/ratelimit-domain.ts:101",
     anchor: "if (!CredentialOps.standsByHash(context, credential, Date.now()))",
     status: "different",
     how: "[G-rest-9] Stricter since api-parity-1 (6b6718728): every api request served on a cached seal is charged at the account, which first asks standsByHash (account not revoked or retired, the token or session live), so a revoked or retired account's credentials stop on the next request. Stricter: standsByHash refuses a retired or revoked agent's stopping session too, so its runner's api calls in its last hour get 401 after the first, where main served them (its push over git is unaffected).",
@@ -3876,7 +3876,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/ratelimit.ts:71",
     check:
       "Primary limit: 5000 core requests/h per account (shared by all its tokens), charged on every request in the Account DO.",
-    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:150",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:158",
     anchor: ": bucket.used + meter.cost > bucket.limit",
     status: "same",
     how: "[G-rest-46] Same since rate-charge-1 (5ef6d91fa): every authenticated api request, cached seal or not, is charged to the account's core bucket (5,000/h) in the Account Domain (POST /rate/charge).",
@@ -3888,7 +3888,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/ratelimit.ts:218",
     check:
       "Secondary limit: 80 writes/min and 500 writes/h per account, with 429 Retry-After.",
-    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:182",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:188",
     anchor: "minute.count >= perMinute",
     status: "same",
     how: "[G-rest-47] Same since rate-charge-1 (5ef6d91fa): every write is charged with WRITE_METER at the account, 80 a minute and 500 an hour, refused 429 with Retry-After.",
@@ -3912,8 +3912,8 @@ const REST: readonly Row[] = [
     kind: "rate",
     main: "apps/gateway/src/accounts/ratelimit.ts:363",
     check: "Site-admin/owner rate caps on accounts (validCaps)",
-    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:131",
-    anchor: "const caps = capsOf(sql, accountId);",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:139",
+    anchor: "const caps = capsOf(store, accountId);",
     status: "same",
     how: "[G-rest-49] Same since rate-charge-1 (5ef6d91fa): caps are validated as main's validCaps (parseCapsChange: positive integers, past the default or the secondary limit a site administrator's only) and read on every charge, cached seal or not.",
     owner: "plat-retire",

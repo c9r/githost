@@ -1147,8 +1147,17 @@ jobs:
     ["/agents", [">Agents</h1>", "Everyone here"]],
     // Every agent on the instance, for its administrator.
     ["/agents?everyone=1", ["builder", "critic"]],
-    // Its work in people's terms (journey 3): the pull request it opened, as a row of Its work.
-    ["/agents/acceptance-agents/builder", ['id="work-h"', ">Opened<"]],
+    // The pull request it opened is one of its page's pull requests (Ready for you, Going wrong or
+    // its open ones), with its size, not a bare "Opened" row of Its work, which still stands below.
+    [
+      "/agents/acceptance-agents/builder",
+      [
+        'id="work-h"',
+        'class="pull-title"',
+        "Describe the parser",
+        'class="pull-size"',
+      ],
+    ],
     ["/activity", ["builder"]],
     [
       "/acceptance/atlas",
@@ -3021,8 +3030,10 @@ jobs:
       });
       const r = await b.get("/agents/ada/ada-bot");
       expect(r.status === 200, `/agents/ada/ada-bot: ${r.status}`);
-      // Its header's line says whose it is: ada, signed in, reads "started by you", linked to her.
-      const owned = r.html.split('class="ah-line"')[1]?.split("</p>")[0] ?? "";
+      // Its header's line of who started it says whose it is: ada, signed in, reads "started by
+      // you", linked to her.
+      const owned =
+        r.html.split('class="ah-line ah-from"')[1]?.split("</p>")[0] ?? "";
       expect(
         owned.includes('href="/ada"') && owned.includes(">you<"),
         `no owner on the bot's profile: ${owned.slice(0, 200)}`,
@@ -5689,7 +5700,7 @@ jobs:
   );
 
   await check(
-    "where the work stands: what's first, what the agents say and are assuming, and what's ready for her; its pull request says it above the merge, then that it was; nobody signed out reads a word of it",
+    "the order on the Project, Standing's old address landing on it; what the agents say and are assuming on /agents and above the merge, then that it was; nobody signed out reads a word of it",
     async () => {
       const { url: surl } = await api<{ url: string }>(
         "POST",
@@ -5727,15 +5738,30 @@ jobs:
       await git(sw, "add", ".");
       await git(sw, "commit", "-qm", "File two issues");
       await git(sw, "push", "-q", sremote, "main");
-      const standing = "/acceptance/stand/standing";
-      const quiet = await until(
-        () => b.get(standing),
+      // Standing is gone: its old address lands on the order, and the Project says who put what first.
+      const board = "/acceptance/stand/projects/board";
+      await until(
+        () => b.get(board),
         (r) => r.html.includes("Harbor signs"),
         "the board read from the push",
       );
+      const old = await b.get("/acceptance/stand/standing");
       expect(
-        quiet.status === 200 && !quiet.html.includes("are assuming</h2>"),
-        `before anyone says a word: ${quiet.status}`,
+        old.status === 301 && old.location === board,
+        `the old Standing address: ${old.status} ${old.location}`,
+      );
+      const orderAt = must(
+        /fetch\("(\/_server-islands\/OrderLine\?[^"]+)"/
+          .exec((await b.get(board)).html)?.[1]
+          ?.replaceAll("&amp;", "&"),
+        "the Project's order line island",
+      );
+      const orderLine = await b.get(orderAt);
+      expect(
+        orderLine.status === 200 &&
+          orderLine.html.includes("Ferry times") &&
+          /first in the order/i.test(orderLine.html),
+        `who put what first: ${orderLine.status} ${orderLine.html.slice(0, 400)}`,
       );
 
       const says = (who: Principal, text: string, assuming: string[]) =>
@@ -5766,88 +5792,25 @@ jobs:
           body: { title: "Add the ferry times", head: "times", base: "main" },
         },
       );
-      const r = await until(
-        () => b.get(standing),
-        (x) => x.html.includes("Add the ferry times"),
-        "the pull request ready for ada",
-      );
-      const at = (t: string) => r.html.indexOf(t);
-      const order = [
-        ">What comes first<",
-        "Reading the ferry",
-        ">What the agents are assuming<",
-        "I haven't asked the harbor.",
-        ">Open questions and reviews<",
-        "Add the ferry times",
-      ].map((t) => Math.max(at(t), at(t.replaceAll("'", "&#39;"))));
-      expect(
-        order.every((n, i) => n > 0 && n > (order[i - 1] ?? 0)),
-        `the sections in their order, each with its own: ${order.join(" ")}`,
-      );
-      expect(
-        r.html.includes("The route has") && r.html.includes("Drawing the"),
-        "a teammate's agent is heard where it named an issue",
-      );
-      const v = await audit(standing, r.html);
-      expect(v.length === 0, v.join("\n    "));
 
-      // "Since you were last caught up", an island of its own: first with no marker, one line and the
-      // button; then caught up to before the pushes, its worst case, with what landed and who did.
-      const sinceIsland = (html: string) =>
-        /fetch\("(\/_server-islands\/SinceCaughtUp\?[^"]+)"/
-          .exec(html)?.[1]
-          ?.replaceAll("&amp;", "&");
-      const first = sinceIsland(r.html);
-      expect(first !== undefined, "no Since you were last caught up island");
-      const never = await b.get(first);
-      expect(
-        never.status === 200 &&
-          /I(&#39;|')m caught up<\/button>/.test(never.html),
-        `the island before she's ever caught up: ${never.status}`,
+      // Agents: guide's pull request is ready for her review, and guide's words are on its line of the
+      // team; builder, an agent of someone else's, isn't on her team. The pull request reaches /agents
+      // once it's been read (Standing's wait did this before).
+      const agents = await until(
+        () => b.get("/agents"),
+        (x) => x.html.includes(`href="/acceptance/stand/pull/${pr.number}"`),
+        "the pull request ready for ada on /agents",
       );
-      const stand = await api<{ id: number }>(
-        "GET",
-        "/api/v3/repos/acceptance/stand",
-      );
-      const caught = await b.post(`${standing}/caught-up`, {
-        at: String(Date.now() - 60 * 60 * 1000),
-        repo: String(stand.id),
-      });
-      expect(
-        caught.status === 303 && caught.location === standing,
-        `I'm caught up: ${caught.status} ${caught.location}`,
-      );
-      const again = await b.get(standing);
-      const since = await b.get(sinceIsland(again.html) ?? "");
-      expect(
-        since.status === 200 &&
-          since.html.includes("Since you were last caught up") &&
-          /landings?<\/a>/.test(since.html) &&
-          since.html.includes("guide"),
-        `what landed since, and who: ${since.status} ${since.html.slice(0, 600)}`,
-      );
-      const sv = await audit(
-        standing,
-        again.html.replace(/<\/main>/, `${since.html}</main>`),
-      );
-      expect(sv.length === 0, sv.join("\n    "));
-
-      // Agents: guide is ready for her with its words; builder, an agent of someone else's with
-      // nothing open for her, isn't in that group.
-      const agents = await b.get("/agents");
-      const readyAt = agents.html.indexOf(">With something open<");
       const readyGroup = agents.html.slice(
-        readyAt,
-        agents.html.indexOf(">Everyone else<"),
+        agents.html.indexOf('id="needs-h"'),
+        agents.html.indexOf('id="wrong-h"'),
       );
+      const teamPart = agents.html.slice(agents.html.indexOf('id="team-h"'));
       expect(
-        readyAt >= 0 &&
-          readyGroup.includes("Reading the ferry") &&
-          readyGroup.includes("asked the harbor.") &&
-          readyGroup.includes("Review requested") &&
-          readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
-          readyGroup.includes(">Ferry times</a>") &&
-          !readyGroup.includes("Drawing the"),
+        readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
+          readyGroup.includes(">Add the ferry times</a>") &&
+          teamPart.includes("Reading the ferry") &&
+          !teamPart.includes("Drawing the"),
         `guide, ready for her: ${readyGroup.slice(0, 600)}`,
       );
       const agv = await audit("/agents", agents.html);
@@ -5862,7 +5825,7 @@ jobs:
       );
       const pv = await audit(pull, open.html);
       expect(pv.length === 0, pv.join("\n    "));
-      for (const p of [standing, pull]) {
+      for (const p of [board, pull]) {
         const out = await browser().get(p);
         expect(
           !out.html.includes("asked the harbor"),
@@ -9970,10 +9933,15 @@ jobs:
         );
       }
       const agents = await b.get("/agents");
+      // On the team (AgentTreeList), running: no state word, only "working" for a screen reader (or,
+      // still coming up, "starting"); any other state is said in words.
+      const runsRow =
+        /<a class="at-name[^"]*" href="\/agents\/ada\/ada-runs"[\s\S]*?<\/p>/.exec(
+          agents.html,
+        )?.[0] ?? "";
       expect(
-        agents.html.includes(`/agents/ada/ada-runs/sessions/`) ||
-          agents.html.includes("ada/ada-runs?tab=sessions"),
-        "the Agents list doesn't show ada-runs running",
+        />working<\/span>|class="at-state"[^>]*>starting</.test(runsRow),
+        `the Agents list doesn't show ada-runs running: ${runsRow.slice(0, 300)}`,
       );
       // Fund it: the start gave it a budget of $20 (the form's spend), and funding adds to it; the
       // card and the Sessions tab say so, and the fund form is axe-clean.
@@ -10115,7 +10083,7 @@ jobs:
     },
   );
 
-  // What agents spent on a repository's issues (program #389), at its worst case: Standing's island
+  // What agents spent on a repository's issues (program #389), at its worst case: the Project's island
   // (components/standing/Spent.astro) and the issue's (IssueSpent.astro) read the Repo's rows, ask
   // auth once per owner of the agents that spent, and name the agents, so two owners' agents spend on
   // one issue: ada's own, and one of an organization she owns, so she reads both budgets. Each starts
@@ -10123,7 +10091,7 @@ jobs:
   // token, as githostd's plugin does; auth tells the issue's Repo. Its own runners and agents: the
   // check above removes its runner.
   await check(
-    "what the agents spent: two owners' agents report usage on an issue, and Standing's and the issue's islands show it",
+    "what the agents spent: two owners' agents report usage on an issue, and the Project's and the issue's islands show it",
     async () => {
       // The issue's repository is neither owner's: the Repo asks whether each agent reads there as
       // its grant stands, with no seal, and an organization's agent on its own organization's
@@ -10217,11 +10185,11 @@ jobs:
         );
       };
       // auth tells the Repo from its queue, after the report answers.
-      const spentAt = await islandOf(`/${repo}/standing`, "Spent");
+      const spentAt = await islandOf(`/${repo}/projects/board`, "Spent");
       const spent = await until(
         () => b.get(spentAt),
         (r) => r.status === 200 && shows(r.html, "$3.75"),
-        "Standing's Spent island",
+        "the Project's Spent island",
       );
       expect(
         shows(spent.html, "Reconcile the ledger") &&
@@ -11274,6 +11242,9 @@ jobs:
       await b.get(
         `/agents/tree?${new URLSearchParams({ under: "ada/ada-bot", after: "stale" }).toString()}`,
       );
+      // Every agent here, as a site administrator reads it (/agents?everyone=1 rewrites to it, and
+      // a rewrite counts as the page asked for, so it is asked for by its own path).
+      await b.get("/agents/everyone?everyone=1");
       // The agents that aren't running, at a refused cursor; a new message, its form and its send.
       await b.get("/agents/stopped?after=stale");
       await b.get("/notifications/new?to=ada/ada-bot");
