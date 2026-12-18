@@ -64,17 +64,13 @@ function withReady(entries: readonly ReadyEntry[], extra: object = {}) {
       token: "seal-repo",
       InboxDomain: {
         getByName: () => ({
-          fetch: (url: string | URL | Request, init?: RequestInit) => {
-            calls.push(
-              (init?.method ?? "GET") +
-                " " +
-                new URL(url instanceof Request ? url.url : url).pathname,
-            );
+          fetch: (url: string, init?: RequestInit) => {
+            calls.push((init?.method ?? "GET") + " " + new URL(url).pathname);
             return Promise.resolve(Response.json(answer));
           },
         }),
       },
-    } as unknown as Deps["inbox"],
+    },
   };
   return { deps, counts: w.counts, calls };
 }

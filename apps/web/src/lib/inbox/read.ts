@@ -5,13 +5,15 @@
 //
 // Bounds, in subrequests: threads 2 (the Inbox's threads, the directory batch of their names), or 4
 // for one repository's (the directory's name lookup and the Repo object's view first); thread 2;
-// read, done and mark 1; mute 2; read all 1, or 3 for one repository's; reply 2 (the directory's
+// ready 9 (the Inbox, the directory, up to seven owners' Tenants); read, done and mark 1; mute 2; read all 1, or 3 for one repository's; reply 2 (the directory's
 // name lookup, the Inbox's message).
 
 import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
+import * as TenantClient from "@githost/repo/tenant";
 import * as Notifications from "@githost/rest/notifications";
+import * as Ready from "@githost/rest/ready";
 import {
   commitPath,
   issuePath,
@@ -165,6 +167,30 @@ export async function threads(
     s.budget.spend("inbox threads");
     s.budget.spend("directory names");
     return Notifications.repoNotifications(deps, owner, name, query);
+  });
+}
+
+/**
+ * What's asked of the viewer, where they read it now, for Home (GET /api/v3/user/ready's answer).
+ * It throws when the Inbox or an owner's Tenant doesn't answer: the page says it couldn't be read.
+ */
+export function ready(s: Services): Promise<Ready.ReadyShape> {
+  return s.withSeal(async (on) => {
+    const [deps, env, token] = await Promise.all([
+      s.rest(on),
+      s.env(),
+      s.claimOn("repo", "reach", on),
+    ]);
+    s.budget.spend("inbox ready");
+    s.budget.spend("directory names");
+    return Ready.readyForYou(deps, (tenantId, body) => {
+      s.budget.spend("tenant roles");
+      return TenantClient.roles(
+        { TenantDomain: env.TenantDomain, token },
+        { tenantId },
+        body,
+      );
+    });
   });
 }
 

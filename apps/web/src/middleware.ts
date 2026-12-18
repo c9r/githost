@@ -1,7 +1,7 @@
 import { defineMiddleware } from "astro:middleware";
 import { verifiable } from "@githost/auth/credential";
 import { HttpError } from "@githost/lib/http-error";
-import { count as countUnread } from "@githost/repo/inbox";
+import { count as countUnread, visit } from "@githost/repo/inbox";
 import { BUDGET, Budget, serverTiming, timingLine } from "./lib/budget";
 import type { Env } from "./cloudflare";
 import { api } from "./lib/api";
@@ -15,6 +15,7 @@ import {
 } from "./lib/services/identity";
 import { services } from "./lib/services/request";
 import { timedEnv } from "./lib/services/timed";
+import { opensPage } from "./lib/opens-page";
 import { pendingPage } from "./lib/pending-pages";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 import { FLASH_COOKIE, cookieFor, stamped, without } from "./lib/flash";
@@ -227,6 +228,7 @@ const handle = async (
   ctx.locals.api = api(session, budget, bookmarks);
   ctx.locals.me = null;
   ctx.locals.unread = null;
+  ctx.locals.visit = null;
   const path = ctx.url.pathname;
   // Rendered by the cache-enabled `Pages` entrypoint (src/entry/worker.ts), which only the default
   // entry reaches, after charging: the default entry strips this header from whatever arrives.
@@ -384,19 +386,25 @@ const handle = async (
         admin: id.viewer.admin,
         signedIn: id.viewer.signedIn,
       };
-      // Their unread count for the header's dot. A missing or failing count only means no dot.
+      // Their unread count for the header's dot, and, when they're opening a page, their visit
+      // (when it started, and the one before), in one call. Failing, there's no dot, and the visit
+      // is unknown, which a page says rather than guess.
       budget.spend("inbox unread");
       const token = id.seal;
-      ctx.locals.unread = await budget
-        .time("InboxDomain unread", () =>
-          countUnread(
-            { InboxDomain: env.InboxDomain, token },
-            { accountId: id.viewer.accountId },
-          ),
-        )
+      const inbox = { InboxDomain: env.InboxDomain, token };
+      const ref = { accountId: id.viewer.accountId };
+      await budget
+        .time("InboxDomain unread", async () => {
+          if (!opensPage(ctx.request)) return await countUnread(inbox, ref);
+          const here = await visit(inbox, ref);
+          ctx.locals.visit = here.visit;
+          return here;
+        })
         .then(
-          (c) => c.unread,
-          () => null,
+          (c) => {
+            ctx.locals.unread = c.unread;
+          },
+          () => undefined,
         );
     }
   }

@@ -19,6 +19,11 @@ declare namespace App {
     services: import("./lib/services/request").Services;
     /** Unread notifications for the header's dot; null when unknown (platform's count isn't there). */
     unread: number | null;
+    /**
+     * When this visit started and the one before it, for a person opening a page; null for anyone
+     * else, for any other request, and when the Inbox didn't answer.
+     */
+    visit: import("@githost/repo/inbox").Visit | null;
     /** Set when a limit refused the page view (429): seconds to wait (pages/429.astro). */
     retryAfter?: number;
     /**
