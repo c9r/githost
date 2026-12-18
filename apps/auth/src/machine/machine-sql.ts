@@ -142,6 +142,26 @@ function upsertSessionMachine(
   );
 }
 
+/**
+ * The machine's answer for every session of the agent's there (a write for each whose answer
+ * changes: at most the sessions the agent keeps, once per answer).
+ */
+function setMachineAnswer(
+  sql: SqlStorage,
+  accountId: number,
+  machineId: string,
+  transcripts: Machine.Answer,
+): void {
+  sql.exec(
+    "UPDATE SessionMachine SET transcripts = ? " +
+      "WHERE accountId = ? AND machineId = ? AND transcripts <> ?",
+    transcripts,
+    accountId,
+    machineId,
+    transcripts,
+  );
+}
+
 /** Sessions let go take their machine rows. */
 function deleteSessionMachines(
   sql: SqlStorage,
@@ -164,5 +184,6 @@ export {
   selectMachine,
   selectSessionMachine,
   setAnswer,
+  setMachineAnswer,
   upsertSessionMachine,
 };

@@ -4268,13 +4268,17 @@ async function beginOnMachine(
   const begun = context.storage.transactionSync(() => {
     const live = SessionSql.selectLive(sql, accountId);
     if (live !== undefined && !Machine.onMachine(live.runner)) throw busy();
-    const keep = (session: string): void =>
+    const keep = (session: string): void => {
       MachineSql.upsertSessionMachine(sql, accountId, {
         session,
         machineId: body.machine.id,
         name: body.machine.name,
         transcripts,
       });
+      // What waited on the machine follows the answer: its earlier sessions there upload once it's
+      // githost, and stop if it's no longer.
+      MachineSql.setMachineAnswer(sql, accountId, body.machine.id, transcripts);
+    };
     if (live !== undefined && live.nativeId === body.nativeId) {
       SessionSql.move(sql, live, "running", now, {});
       keep(live.id);
@@ -4291,7 +4295,9 @@ async function beginOnMachine(
         runner,
         runnerOwnerId: agent.ownerId,
         startedBy: agent.ownerId,
-        goal: SessionSql.list(sql, accountId, null, 1)[0]?.goal ?? null,
+        // Started by its person by hand, on their machine: what it's on is theirs to say, or a
+        // supervisor's (set_goal), never an older run's carried over unasked.
+        goal: null,
         message: null,
         renews: live?.id ?? null,
         resumes: null,

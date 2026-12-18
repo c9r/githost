@@ -164,7 +164,7 @@ function machinesSession(
   return row;
 }
 
-/** May a part go now: the check, and closed a day after the session ended. */
+/** May a part go now: the check, and a runner's closed a day after its session ended. */
 function checkAt(
   session: Session.Val,
   t: Transcript.Val,
@@ -174,8 +174,11 @@ function checkAt(
 ): Session.TranscriptCheck {
   const c = Transcript.check(t, start, length);
   if (!("ok" in c)) return c;
+  // A session on a person's machine stays open until its plugin sends the last piece: what waits
+  // there for the person's answer goes up whenever they say yes (requirements §7).
   if (
     session.endedAt !== null &&
+    !Machine.onMachine(session.runner) &&
     now - session.endedAt > Transcript.OPEN_AFTER_END_MS
   )
     return { refused: "closed" };

@@ -27,3 +27,5 @@ CREATE TABLE SessionMachine (
   transcripts TEXT NOT NULL CHECK (transcripts IN ('githost', 'machine', 'unasked')),
   PRIMARY KEY (accountId, session)
 ) STRICT;
+-- A new answer for a machine reaches every session of the agent's there.
+CREATE INDEX SessionMachineOn ON SessionMachine (accountId, machineId);

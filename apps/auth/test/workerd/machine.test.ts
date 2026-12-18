@@ -157,6 +157,16 @@ describe("an agent's session on a person's own machine", () => {
       renews: first.session,
     });
 
+    // The first conversation waited on the machine, unasked: the person's yes, heard as the next one
+    // begins, opens it too, ended as it is.
+    expect(await append(first.session, 0, '{"a":1}\n')).toEqual({ refused: "not-chosen" });
+    await call(PERSON, await person(), "PUT", "/machines/" + MACHINE.id, { answer: "githost" });
+    expect(await begin("9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d")).toMatchObject({
+      session: next.session,
+      transcripts: "githost",
+    });
+    expect(await append(first.session, 0, '{"a":1}\n')).toEqual({ bytes: 8, final: false });
+
     const ended = await call(AGENT, await agent(), "POST", "/session/machine/end", {
       session: next.session,
       how: "ended",
