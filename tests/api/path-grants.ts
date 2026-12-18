@@ -243,7 +243,7 @@ export async function run(t: Helpers): Promise<void> {
     async () => {
       // The lead (an agent writing projects/geo/ only, above) makes a worker whose grant names
       // projects/geo/tiles/, a writer of its own here, and mints its token: the worker is held to
-      // its grant and to its lead's, and a grant wider than the lead's own can't be made.
+      // its grant and to its lead's.
       // The lead is a person's agent, not an acceptance agent: an acceptance agent's owner is a person
       // nobody signs in as, and only an agent's owner rotates its token (docs/api/auth.md), which a
       // lead that makes agents needs to be full-access.
@@ -332,16 +332,13 @@ export async function run(t: Helpers): Promise<void> {
           },
         },
       });
+      // Grants don't nest (#105, docs/api/accounts.md "An agent's grant"): an agent's child may be
+      // wider than the agent, bounded only by a grant a person chose, and nobody chose one here. What
+      // the worker itself may write is still its own grant, below.
       eq(
         sub.status,
-        422,
-        `a worker's child can't be wider than the worker: ${sub.text}`,
-      );
-      expect(
-        sub.text.includes(
-          "the grant exceeds this agent's own: paths: projects/geo/ (yours: projects/geo/tiles/)",
-        ),
-        `names the path: ${sub.text}`,
+        201,
+        `a worker's child may be wider than the worker: ${sub.text}`,
       );
       await ok("PUT", grantOf(worker), {
         body: { role: "write" },

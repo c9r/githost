@@ -513,24 +513,41 @@ describe("the tree below an agent", () => {
     expect(
       [field(below.body, "agents")].flat().map((g) => field(g, "mayStart")),
     ).toEqual([true]);
-    // Its maker retired and the worker not yet moved up: the worker is a root, never in neither place.
+    // Its maker retired and the worker not yet moved up: the worker keeps its place in the tree, never
+    // in neither place; its move takes it to the top, and those below it follow a page at a time.
     await within(ACCOUNTS.person, (context) =>
       context.sql.exec(
         "UPDATE OwnedAgent SET retiredAt = 1 WHERE accountId = ?",
         maker.id,
       ),
     );
-    const after = await send(
-      ACCOUNTS.person,
-      await principalSeal("person", "session"),
-      "GET",
-      "/agents?tree=1",
-    );
-    expect(
-      shape(after).agents.filter(([n]) =>
+    const top = async () =>
+      shape(
+        await send(
+          ACCOUNTS.person,
+          await principalSeal("person", "session"),
+          "GET",
+          "/agents?tree=1",
+        ),
+      ).agents.filter(([n]) =>
         ["lead", "worker", "helper"].includes(String(n)),
-      ),
-    ).toEqual([
+      );
+    expect(await top()).toEqual([
+      ["worker", 2, 1],
+      ["helper", 3, 0],
+    ]);
+    await within(ACCOUNTS.person, (context) => {
+      const marked = AgentsSql.markListed(context.sql, worker.id, {
+        revoked: false,
+        retired: false,
+        creatorId: ACCOUNTS.person,
+        at: Date.now(),
+      });
+      if (marked === undefined || marked === false || marked.repath === null)
+        throw new Error("expected a move");
+      expect(AgentsSql.repathPage(context.sql, marked.repath)).toBe(false);
+    });
+    expect(await top()).toEqual([
       ["worker", 1, 1],
       ["helper", 2, 0],
     ]);

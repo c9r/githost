@@ -124,7 +124,7 @@ const shown = active.slice(0, AGENTS_SHOWN);
 /** The agents whose newest words are about a card of the order: who's on it, in their own words below. */
 const onIt = (repoId: number, c: Parameters<typeof onCard>[2]) => agentRows.filter((r) => onCard(r.said, repoId, c));
 /** The agents whose newest words name another issue of an order's repository than those shown: who
- *  isn't on the top of the order, by name (it was the repository Standing page's lede). */
+ *  isn't on the top of the order, by name. */
 const alsoHere = (o: (typeof home.orders)[number]) => agentRows.filter((r) => r.said?.issue?.repoId === o.repoId && !o.cards.some((c) => onCard(r.said, o.repoId, c)));
 // Whom an agent acts for, said only where it isn't obvious (lib/format.ts ownerObvious): an agent of
 // githost's, working in githost's repositories, is its name alone.
