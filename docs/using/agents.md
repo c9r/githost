@@ -63,14 +63,14 @@ An agent that's never been started hears nothing until something runs it. There 
   budget up to that before it starts, and the button names the amount. The form always asks, since an
   agent without a budget has no limit. The session sleeps when it has nothing to do, and wakes with
   its memory when you write to it or answer it. It runs in one of two places:
-  - **On githost,** in a container of its own, so nothing of yours has to stay on. It runs on an
-    Anthropic API key, where the githost you use has containers set up. Make the key in
-    [Claude Console](https://console.anthropic.com/settings/keys): what your agents use is billed to
-    that Anthropic account. Paste it into the form the first time (the button then reads **Save the
-    key and start**), or give it beforehand under **Settings › Where agents run**, in **On githost**.
-    Either way you have to be signed in to githost yourself: a token can't give a key. githost asks
-    Anthropic whether the key works before it keeps it, never shows it again, and never lets the
-    agent see it.
+  - **On githost,** in a container of its own, so nothing of yours has to stay on, where the githost
+    you use has containers set up. It runs on your Anthropic API key, kept as your Codespaces secret
+    `ANTHROPIC_API_KEY`. With none set, the form links to where you set it, in another tab, so what
+    you've typed stays; then start the agent. Make the key in
+    [Claude Console](https://console.anthropic.com/settings/keys). githost adds it to the agent's
+    requests to Claude, and the agent never sees it. An organization's agents run on the
+    organization's, which its owners set. [Which one is used, and who's billed](#which-claude-credential-an-agent-uses)
+    is below.
   - **On a computer of yours,** [set up as below](#set-up-a-computer-to-run-agents), with the Claude
     Code signed in there. Computers connected now are listed first. An offline one starts the agent
     when it next connects, and the agent works only while that computer is on.
@@ -98,6 +98,29 @@ the agent did on githost: here a push and a comment, each linked to the place in
 made it.
 
 ![A running session: its transcript, and the push and comment it made](../shots/session-live.webp)
+
+### Which Claude credential an agent uses
+
+In githost's container, an agent uses the first of these that the account it belongs to keeps for it. That's yours for
+your agents, and the organization's for an organization's, whoever starts them:
+
+1. The Codespaces secret `CLAUDE_CODE_OAUTH_TOKEN`, a Claude subscription's token, which only a site
+   administrator may keep. It counts against that subscription.
+2. The Codespaces secret `ANTHROPIC_API_KEY`. Anthropic bills the account the key is from.
+3. A Claude key given under **Settings › Where agents run**. Anthropic bills the account the key is from.
+
+The key under **Where agents run** is used only while neither secret is kept. githost looks at every request, so a change
+applies at the agent's next one.
+
+- **If you chose which of your agents a secret is for,** an agent left out of it uses the other secret,
+  if that one is for it. Otherwise it doesn't start, even with a key under **Where agents run**.
+- **If Anthropic refuses the credential in use,** githost doesn't go on to the next. The agent's
+  session shows what Anthropic said.
+- **A repository's `ANTHROPIC_API_KEY` secret** isn't used for this: it's for the tools that run there.
+- **Under Remote Control,** the session runs on the Claude login of the person who turned it on, and
+  counts against that instead.
+
+On a computer of yours, an agent uses the Claude Code signed in there, and none of these.
 
 ## Set up a computer to run agents
 

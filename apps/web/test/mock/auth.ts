@@ -258,6 +258,11 @@ async function runnerRoutes(
         holder: { agentId: 2 ** 40 + 1, until: Date.now() + 5 * 60_000 },
       }),
     );
+  // The start form asks whether the agent could run in a container: no Claude credential is kept.
+  if (method === "GET" && path === "/claude")
+    return json(
+      JSON.stringify({ containers: true, credential: { state: "none" } }),
+    );
   if (method === "GET" && path === "/claude-key")
     return json(JSON.stringify({ key: null, containers: true, tokens: false }));
   if (method === "GET" && path === "/runners")

@@ -48,7 +48,7 @@ import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
 import { atLeast, exactly, withParam, type Tally } from "../../lib/paging";
 import { expiresSoon } from "../../lib/tokens";
-import { ON_GITHOST, START_ON_COOKIE, claudeKeyState, startPost, type StartOutcome } from "../../lib/account/start";
+import { ON_GITHOST, START_ON_COOKIE, claudeHere, startPost, type StartOutcome } from "../../lib/account/start";
 import { readOrg } from "../../lib/account/orgs";
 import StartForm from "../../components/sessions/StartForm.astro";
 import { STARTED_SHOWN, accountTokens, actorActivity, agentAct, agentProfile, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab, type StreamEntry, type StreamStatus } from "../../lib/account/profile";
@@ -265,12 +265,12 @@ const fundAsked = /^\d{1,9}(\.\d{1,2})?$/.exec(Astro.url.searchParams.get("amoun
 const LEDGER: Record<string, string> = { set: "Budget set", spend: "Spent", allot: "Given to", release: "Released by", fund: "Funded", return: "Returned to", returned: "Returned by" };
 // A revoked agent starts nothing, whatever the address asks.
 const sessionForm = tab === "sessions" && canAct && a?.revoked !== true ? (startRefused !== null || Astro.url.searchParams.get("start") !== null ? "start" : Astro.url.searchParams.get("goal") !== null && live !== undefined ? "goal" : null) : null;
-// The start form (StartForm): its owner's Claude key, read only when it's open (1), and for an
-// organization's agent with no key, whether the viewer is an owner who may give one.
+// The start form (StartForm): whether its owner keeps a Claude credential for it, read only when it's open (1), and for
+// an organization's agent it has none for, whether the viewer is an owner who may set one.
 const startOwner = a === null ? null : { id: a.agent.ownerId, login: a.agent.owner, org: a.agent.ownerType === "Organization", mine: a.agent.ownerType !== "Organization" && a.agent.owner === me.name };
-const startClaude = sessionForm === "start" && startOwner !== null ? await claudeKeyState(s, startOwner.id) : null;
+const startClaude = sessionForm === "start" && startOwner !== null ? await claudeHere(s, startOwner.id, a!.agent.id) : null;
 const signedIn = me.kind === "user" && me.signedIn === true;
-const mayGiveKey = startOwner === null || !signedIn || startClaude === null || !startClaude.containers || startClaude.has ? false : startOwner.org ? (await readOrg(s, startOwner.login))?.viewerRole === "owner" : startOwner.mine;
+const maySet = startOwner !== null && signedIn && (startClaude?.credential?.state === "none" || startClaude?.credential?.state === "not-chosen") && (startOwner.org ? (await readOrg(s, startOwner.login))?.viewerRole === "owner" : startOwner.mine);
 const startLeft = budget !== null && budget.budget !== null ? Math.max(0, budget.headroom ?? 0) : null;
 const startShown = startRefused !== null && !startRefused.started ? startRefused : null;
 const goalText = (g: Goal | null | undefined) => goalInput(g ?? null);
@@ -689,7 +689,7 @@ const haltRunner = live === undefined ? null : (() => {
       )}
 
       {sessionForm === "start" && startOwner !== null && (
-        <StartForm short={short} owner={startOwner} runners={runners} claude={startClaude} mayGiveKey={mayGiveKey} left={startLeft} remembered={Astro.cookies.get(START_ON_COOKIE)?.value ?? null} values={startShown?.values ?? null} refused={startShown?.refused ?? null} action={sessionsPath(name)} cancel={sessionsPath(name)} />
+        <StartForm short={short} owner={startOwner} runners={runners} claude={startClaude} maySet={maySet} left={startLeft} remembered={Astro.cookies.get(START_ON_COOKIE)?.value ?? null} values={startShown?.values ?? null} refused={startShown?.refused ?? null} action={sessionsPath(name)} cancel={sessionsPath(name)} />
       )}
       {sessionForm === "goal" && live && (
         <form method="post" action={sessionsPath(name)} class="set-sheet" aria-labelledby="goal-h">

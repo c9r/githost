@@ -634,6 +634,15 @@ void describe("server rendering", () => {
     ).text();
     assert.match(release, /Take your Claude login back from builder-1\?/);
     assert.match(release, /name="action" value="stop"/);
+    // Starting it asks for no key: with no credential kept, it says where to set the secret, in a tab of its own.
+    const start = await (
+      await get("/agents/ada/builder-1?tab=sessions&start")
+    ).text();
+    assert.match(
+      start,
+      /href="\/settings\/codespaces\/secrets\/new\?name=ANTHROPIC_API_KEY[^"]*"[^>]*target="_blank"/,
+    );
+    assert.doesNotMatch(start, /id="start-key"|name="key"/);
     // Its tokens and Revoke are under More, not a block on the overview; Revoke asks first.
     assert.doesNotMatch(page, /id="cred-h"/);
     assert.match(page, /href="\/settings\/tokens\?for=ada%2Fbuilder-1"/);

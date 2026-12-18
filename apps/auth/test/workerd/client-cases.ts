@@ -819,6 +819,14 @@ const CLAUDE_CASES: Readonly<Record<keyof typeof ClaudeF, Case>> = {
     f: ClaudeF.remove,
     call: (sent) => CALLS["DELETE /claude-key"](ClaudeF.remove, sent),
   },
+  here: {
+    f: ClaudeF.here,
+    call: (sent) => CALLS["GET /claude"](ClaudeF.here, sent),
+  },
+  hereElsewhere: {
+    f: ClaudeF.hereElsewhere,
+    call: (sent) => CALLS["GET /claude"](ClaudeF.hereElsewhere, sent),
+  },
   loginHolding: {
     f: ClaudeF.loginHolding,
     call: (sent) => CALLS["GET /claude-login"](ClaudeF.loginHolding, sent),
