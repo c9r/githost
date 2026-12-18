@@ -1161,9 +1161,16 @@ async function routeCi(
       );
     }
     case "POST /ci/runs/:id(\\d+)/cancel": {
-      await can(access, "actions:write");
+      const answer = await can(access, "actions:write");
+      // Who asked, kept with the run; a workflow's token is no one's.
+      const { accountId, ownerId, kind } = answer.subject;
       return json(
-        CiControlOps.cancel(access, Parse.numberParam(params, "id"), now),
+        CiControlOps.cancel(
+          access,
+          Parse.numberParam(params, "id"),
+          now,
+          accountId === null || kind === "job" ? null : { accountId, ownerId },
+        ),
         202,
       );
     }

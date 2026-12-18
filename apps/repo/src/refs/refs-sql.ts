@@ -153,6 +153,28 @@ function selectRefs(sql: SqlStorage, q: Refs.ListQuery): Refs.Val[] {
     .toArray();
 }
 
+/**
+ * The refs under `prefix` whose name past it contains `needle`, ignoring ASCII case, by name: one
+ * scan of the prefix's range, at most `limit`.
+ */
+function selectContaining(
+  sql: SqlStorage,
+  prefix: string,
+  needle: string,
+  limit: number,
+): Refs.Val[] {
+  return sql
+    .exec<RefRow>(
+      "SELECT name, oid, peeled FROM refs WHERE name >= ?1 AND name < ?2 AND instr(lower(substr(name, ?3)), lower(?4)) > 0 ORDER BY name LIMIT ?5",
+      prefix,
+      prefix + TOP,
+      prefix.length + 1,
+      needle,
+      limit,
+    )
+    .toArray();
+}
+
 /** Which of `names` the repository has, by name: a seek each, however many refs there are. */
 function selectNamed(sql: SqlStorage, names: readonly string[]): Refs.Val[] {
   return sql
@@ -1148,6 +1170,7 @@ export {
   hasRefs,
   hasBranches,
   selectRefs as selectMany,
+  selectContaining,
   selectNamed,
   branchesAt,
   selectTargets,

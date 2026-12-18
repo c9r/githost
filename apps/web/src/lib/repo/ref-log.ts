@@ -13,8 +13,12 @@ import { onRepo, type People } from "./collab";
 import { keptName } from "../restore";
 import type { Services } from "../services/request";
 
-/** The updates a page reads: Recent activity shows 5, the rest find the viewer's recent pushes. */
-export const LOG_LISTED = 30;
+/**
+ * The updates a page reads: Recent activity shows 5 of those that are work (lib/queueref.ts
+ * workRef), the rest find the viewer's recent pushes. 100, because in a repository agents land in,
+ * most updates are plumbing (land.ts's refs/landing/…); still one call.
+ */
+export const LOG_LISTED = 100;
 
 /** A pull request's own ref: repo's refs/reviews/<n>, or the gateway's refs/pull/<n>/head. */
 const PULL_REF = /^refs\/(?:reviews\/(\d+)|pull\/(\d+)\/head)$/;
