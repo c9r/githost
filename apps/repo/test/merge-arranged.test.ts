@@ -14,7 +14,7 @@ import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
 import type * as Path from "../src/merge-queue/merge-queue-path.ts";
 import { unwiredPath } from "../src/merge-queue/merge-queue-path.ts";
 import * as MergeQueueSql from "../src/merge-queue/merge-queue-sql.ts";
-import { MAX_PAGE_ASKS } from "../src/merge-queue/queue-land.ts";
+import { MAX_PAGE_ASKS } from "../src/merge-queue/merge-queue-routes.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import type * as Repo from "../src/repo/repo.ts";

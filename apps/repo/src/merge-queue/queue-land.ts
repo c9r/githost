@@ -1,5 +1,5 @@
-// How many entries the merge queue lands in one step and what that step's subrequests come to
-// (merge-queue-ops.ts), and how many homes its page asks (merge-arranged.ts). A module of its own, with no imports, so a test in Node can hold the step to
+// How many entries the merge queue lands in one step, and what that step's subrequests come to
+// (merge-queue-ops.ts). A module of its own, with no imports, so a test in Node can hold the step to
 // its alarm's budget (tests/system/subrequests-hold.test.ts).
 
 /**
@@ -16,5 +16,3 @@ export const MAX_LAND_TOGETHER = 5;
 export const LAND_SUBREQUESTS_PER_ENTRY = 6;
 /** The most merge-queue/land makes: its declared cost (merge-queue-actor.ts). */
 export const LAND_SUBREQUESTS = MAX_LAND_TOGETHER * LAND_SUBREQUESTS_PER_ENTRY;
-/** Agents' homes one queue's page asks (a call each), however many agents its entries are by. */
-export const MAX_PAGE_ASKS = 8;
