@@ -132,6 +132,15 @@ const ECHOED: &[&str] = &[
     "stopped",
     "launching",
     "remote_control",
+    "restored",
+    "ms",
+    "packs",
+    "files",
+    "packs_ms",
+    "clones_later",
+    "clone_bytes_later",
+    "clone_back",
+    "clones_back",
     "at",
 ];
 

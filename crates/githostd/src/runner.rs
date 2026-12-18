@@ -497,6 +497,8 @@ const LAST_SAVE: Duration = Duration::from_secs(8 * 60);
 const MAX_JOBS: usize = 16;
 
 pub struct Runner {
+    /// Clones the memory's restore left for [`Runner::restore_behind`] that aren't back yet.
+    coming: Option<crate::memory::Coming>,
     pub home: PathBuf,
     pub cfg: Config,
     pub api: Client,
@@ -1050,19 +1052,23 @@ pub fn remember(home: &Path, cfg: &Config, token: &str) -> Res<Memory> {
     // two, where one fetched again from githost waits on githost building a pack for it, which took
     // up to 14 minutes for githost/program (clones.rs). Clones saved without their objects before
     // this are still woken (wake_clones).
+    //
+    // What a turn needs comes back now, before the job is taken: the conversation, ~/.claude,
+    // githostd's record. The clones, most of a home's bytes, come back after, on a thread of their
+    // own (Runner::restore_behind), each folder appearing whole (liveness.md: a cold start's first
+    // act within 15 s typically, 60 s at worst).
     let mut memory = Memory::new(&person, not_saved(&person, home), Box::new(store));
-    let from = std::time::Instant::now();
     let found = memory
-        .restore()
+        .restore_but_clones()
         .map_err(|e| format!("putting the agent's memory back: {e}"))?;
-    eprintln!(
-        "githostd: {} ({} ms)",
-        if found {
-            "the agent's memory is back"
-        } else {
-            "a new agent: no memory yet"
-        },
-        from.elapsed().as_millis()
+    let r = &memory.restored;
+    record(
+        home,
+        json!({
+            "restored": found, "ms": r.ms as u64, "packs": r.packs, "files": r.files,
+            "bytes": r.bytes, "packs_ms": r.packs_ms as u64,
+            "clones_later": r.clones_later, "clone_bytes_later": r.clone_bytes_later,
+        }),
     );
     // One saved before these were skipped has them still.
     for p in &processes {
@@ -1338,6 +1344,7 @@ impl Runner {
             transcript_refused: Mutex::default(),
             login: Mutex::new(login),
             person: person_home(),
+            coming: memory.as_ref().map(Memory::coming),
             memory: memory.map(Mutex::new),
             behind: Mutex::default(),
         })
@@ -3163,12 +3170,34 @@ impl Runner {
     fn plan_behind(&self, s: &Session, repos: &[crate::api::Repo]) -> Res<(Behind, String)> {
         let mut note = String::new();
         let mut clones = Vec::new();
+        // Clones of this agent's the memory is still putting back: never cloned again over.
+        let coming: Vec<PathBuf> = self
+            .coming
+            .as_ref()
+            .map(|c| c.paths())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p.starts_with(&s.workdir))
+            .collect();
+        if !coming.is_empty() {
+            note += "\n\nThese are coming back from your saved folder now, in the background, so you \
+                     can begin meanwhile:";
+            for p in &coming {
+                note += &format!("\n- {}", p.display());
+            }
+            note += "\nEach folder appears only when it's complete (it's put back elsewhere and moved \
+                     into place), so one that's there is whole, with everything you left in it. \
+                     Don't clone one again meanwhile.";
+        }
         for r in repos {
             let name = repo_dir(r);
             if name.is_empty() || name.contains("..") || name.starts_with('/') {
                 return Err(format!("repository folder {name:?} isn't a plain name"));
             }
             let dest = s.workdir.join(&name);
+            if coming.contains(&dest) {
+                continue;
+            }
             if crate::clones::unfinished(&dest) {
                 record(
                     &self.home,
@@ -3254,6 +3283,49 @@ impl Runner {
             },
             note,
         ))
+    }
+
+    /// Put back the clones the memory's restore left, one after another, on a thread of their own:
+    /// the job is taken and the session launched meanwhile. Each appears whole, or not at all (a
+    /// failure keeps it saved as it was, for the next wake). Saves go on meanwhile.
+    pub fn restore_behind(self: &Arc<Self>) {
+        let Some(behind) = self.memory.as_ref().and_then(|m| {
+            m.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .behind()
+        }) else {
+            return;
+        };
+        let r = self.clone();
+        std::thread::spawn(move || {
+            let began = Instant::now();
+            let all = behind.clones();
+            let mut back = 0;
+            for rel in &all {
+                let Some((done, took)) = behind.one_timed(rel) else {
+                    continue;
+                };
+                match done {
+                    Ok(b) => {
+                        if let Some(m) = &r.memory {
+                            m.lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .clone_back(rel, b);
+                        }
+                        back += 1;
+                        record(
+                            &r.home,
+                            json!({ "clone_back": rel, "ms": took.ms as u64, "files": took.files, "bytes": took.bytes }),
+                        );
+                    }
+                    Err(e) => record(&r.home, json!({ "clone_not_back": rel, "why": e })),
+                }
+            }
+            record(
+                &r.home,
+                json!({ "clones_back": back, "of": all.len(), "ms": began.elapsed().as_millis() as u64 }),
+            );
+        });
     }
 
     /// Note what `plan_behind` left for the session, now that it's launched.
