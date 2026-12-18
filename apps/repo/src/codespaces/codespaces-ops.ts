@@ -11,6 +11,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as KeyPlace from "@githost/lib/key-place";
 import { canSeal, sealBox } from "@githost/lib/sealed-box";
+import { nameAt, secretName } from "@githost/lib/secret-names";
 import type {
   DurableObjectStorage,
   SqlStorage,
@@ -46,26 +47,26 @@ const unavailable = (message: string): never => {
   throw new HttpError({ status: 503, type: "unavailable", message });
 };
 
-/** A name as GitHub takes it: letters, digits and underscores, not a digit first nor GITHUB_; upper-cased. */
+/** A name as GitHub takes it (lib's secret-names.ts), upper-cased: how a kept secret is found, read or deleted. */
 function nameOf(raw: string): string {
-  const n = raw.toUpperCase();
-  if (!/^[A-Z_][A-Z0-9_]*$/.test(n) || n.length > 255)
-    invalid(
-      "secret names are letters, digits and underscores, not starting with a digit",
-    );
-  if (n.startsWith("GITHUB_"))
-    invalid("secret names must not start with GITHUB_");
-  // What githostd sets or reads itself in a machine: a secret of that name would replace its runner's or
-  // its tools' own settings (rev-auth).
-  if (
-    n.startsWith("GITHOST_") ||
-    n.startsWith("GITHOSTD_") ||
-    n === "CLAUDE_ENV_FILE"
-  )
-    invalid(
-      "secret names must not start with GITHOST_ or GITHOSTD_, or be CLAUDE_ENV_FILE: githost sets those in a machine itself",
-    );
-  return n;
+  const named = secretName(raw);
+  return "refused" in named ? invalid(named.refused) : named.name;
+}
+
+/**
+ * A name a value may be set under at this level: lib's one rule for a Codespaces secret, GitHub's and none a
+ * machine reads for something else. Only a PUT with a value asks it, so a secret kept under a name an earlier
+ * rule let by can still be read, changed in its selection and deleted. An account's object doesn't know a
+ * person's from an organization's, so it checks as a person's; auth, which does, refuses the login at an
+ * organization before a call arrives.
+ */
+function settableName(name: string, scope: Codespaces.Scope): void {
+  const at = nameAt(
+    name,
+    "codespaces",
+    scope.kind === "repository" ? "repository" : "user",
+  );
+  if ("refused" in at) invalid(at.refused);
 }
 
 /** This level's own use of DATA_KEYS: an account's key never opens as a repository's, nor one id's as another's. */
@@ -168,6 +169,7 @@ async function putSecret(
   const name = nameOf(rawName);
   let box: string | undefined;
   if (body.value !== undefined) {
+    settableName(name, scope);
     const clear = await clearOf(context, body.value);
     if (encoder.encode(clear).length > Codespaces.MAX_SECRET_BYTES)
       invalid(

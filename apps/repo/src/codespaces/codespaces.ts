@@ -6,6 +6,7 @@
 // only the engine opens it, as an agent's container starts. `place` ("where it may go") is githost's one
 // addition: with one, the value never goes in the environment, only through the key door toward its hosts.
 import type * as KeyPlace from "@githost/lib/key-place";
+import * as SecretNames from "@githost/lib/secret-names";
 
 /** Most secrets one level keeps (GitHub's 100). */
 const MAX_SECRETS = 100;
@@ -16,9 +17,9 @@ const MAX_SELECTED = 1000;
 
 /**
  * The login a person's Remote Control sessions hold (`.credentials.json`'s text): a user secret handed only to
- * its lease's holder through the container door, never in a start's answer or an environment.
+ * its lease's holder through the container door, never in a start's answer or an environment. lib's name.
  */
-const LOGIN_NAME = "REMOTE_CONTROL_CREDENTIALS_JSON";
+const LOGIN_NAME = SecretNames.LOGIN_NAME;
 
 /** A level's object, by GitHub's word for it: whose secrets they are. */
 type Scope =

@@ -380,6 +380,9 @@ describe("an account's codespace secrets", () => {
       "GITHOST_API",
       "GITHOSTD_DOOR_KEY",
       "claude_env_file",
+      // What a program reads for something else: lib's one rule refuses it as a value is set.
+      "LD_PRELOAD",
+      "HTTPS_PROXY",
     ])
       expect(
         (

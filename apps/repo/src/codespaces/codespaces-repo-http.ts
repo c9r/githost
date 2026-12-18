@@ -4,9 +4,8 @@
 // secret reaches every agent's machine that works in it, so an agent never sets one, nor a token made
 // without signing in.
 //
-// Two names aren't kept here: CLAUDE_CODE_OAUTH_TOKEN and REMOTE_CONTROL_CREDENTIALS_JSON hold a Claude
-// subscriber's credentials, which only a site administrator sets, at an account (auth's codespaces-ops.ts).
-// Neither is read from a repository: the runtime's credential is its owner account's, the login a person's.
+// Names are lib's one rule (secret-names.ts), asked by the keys object as a value is set: the subscription's
+// two names are never kept at a repository.
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -22,12 +21,6 @@ import type * as Codespaces from "./codespaces.ts";
 import * as CodespacesClient from "./codespaces-client.ts";
 import * as CodespacesOps from "./codespaces-ops.ts";
 import { REPO_CODESPACES_ROUTES } from "./codespaces-routes.ts";
-
-/** Names a repository doesn't keep (the header). */
-const ACCOUNT_ONLY: readonly string[] = [
-  "CLAUDE_CODE_OAUTH_TOKEN",
-  "REMOTE_CONTROL_CREDENTIALS_JSON",
-];
 
 const invalid = (message: string): never => {
   throw new HttpError({ status: 422, type: "validation", message });
@@ -140,11 +133,6 @@ async function routeCodespaces(
       return json(await CodespacesClient.get(keys, scope, name));
     case "PUT /codespaces/secrets/:name": {
       requireChosen(access);
-      if (ACCOUNT_ONLY.includes(name))
-        invalid(
-          name +
-            " holds a Claude subscriber's credentials, kept only at an account by a site administrator: /orgs/{org}/codespaces/secrets or /user/codespaces/secrets",
-        );
       const body = await readObject(request);
       const value = valueOf(body);
       const done = await CodespacesClient.put(keys, scope, name, {

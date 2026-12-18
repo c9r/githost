@@ -9,12 +9,12 @@
 //   closed: neither a value nor a stand-in. TODO(cs-1b): its stand-in in env, and its hosts on the key door.
 // - Under Remote Control, ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are left out (Remote Control won't start
 //   with either set), as auth's answer says it's on.
-// - A name programs read for something else (lib's key-names.ts) is left out, as a saved key's is.
+// - A name lib's one rule refuses (secret-names.ts) is left out, as the store refuses it as a value is set.
 // - A box that doesn't open, or one for no scope, is left out and named in the log. A list that can't be had
 //   starts the container without secrets: its programs then fail as they would without them, and nothing leaks.
 //
 // Subrequests: one, at a start.
-import { refusedName } from "@githost/lib/key-names";
+import { refusedInMachine, secretName } from "@githost/lib/secret-names";
 import { openBox } from "@githost/lib/sealed-box";
 import * as AgentGithost from "./agent-githost.ts";
 import * as AgentKeys from "./agent-keys.ts";
@@ -26,35 +26,16 @@ const NOT_UNDER_REMOTE_CONTROL: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The standard names a person sets for their tools' Claude credentials (keys-lead, codespace-secrets.md: plain
- * GitHub, real values): allowed past lib's refusal of every CLAUDE… and ANTHROPIC… name, exactly these and no
- * other, so ANTHROPIC_BASE_URL and the like still can't point the agent's calls elsewhere. githostd keeps them
- * out of Claude Code's own process and gives them to the agent's commands only (runner-cloud).
- */
-const STANDARD_NAMES: ReadonlySet<string> = new Set([
-  "ANTHROPIC_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-]);
-
-/** A variable's name as GitHub takes a secret's: letters, digits and `_`, not starting with a digit. */
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-/**
  * Why a secret's name can't be a variable in the container, or null when it can. The third layer, after the
- * store's PUT and githostd (rev-auth): a name of no variable's shape; githost's own (GITHOST_…, GITHOSTD_…, and
- * whatever agentStart sets, which is all GITHOST_…); CLAUDE_ENV_FILE, where githostd puts the agent's commands'
- * variables; a variable the key door sets for trust (agent-keys.ts TRUST_ENV), whether or not this start has
- * keys; and lib's list of what programs read for something else, but for the three standard Claude names.
- * A saved key's stand-in keeps its name too (besides, below).
+ * store's PUT and githostd (rev-auth): lib's one rule (secret-names.ts: GitHub's, and none a machine reads for
+ * something else, but the standard Claude names), and a variable the key door sets for trust (agent-keys.ts
+ * TRUST_ENV), whether or not this start has keys. A held-back secret's stand-in keeps its name too.
  */
 function refused(name: string): string | null {
-  if (!NAME.test(name)) return "not a variable's name";
-  if (name.startsWith("GITHOST_") || name.startsWith("GITHOSTD_"))
-    return "githost's own";
-  if (name === "CLAUDE_ENV_FILE") return "githostd's own";
+  const named = secretName(name);
+  if ("refused" in named || named.name !== name) return "not a variable's name";
   if (name in AgentKeys.TRUST_ENV) return "the key door's own";
-  return STANDARD_NAMES.has(name) ? null : refusedName(name);
+  return refusedInMachine(name);
 }
 
 /** What a box is sealed for: as repo's codespaces.ts boxContext (the engine depends on lib only). */
@@ -202,10 +183,4 @@ function besides(
 }
 
 export type { StartSecrets };
-export {
-  NOT_UNDER_REMOTE_CONTROL,
-  STANDARD_NAMES,
-  besides,
-  boxContext,
-  forStart,
-};
+export { NOT_UNDER_REMOTE_CONTROL, besides, boxContext, forStart };
