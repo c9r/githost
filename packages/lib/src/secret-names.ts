@@ -147,7 +147,7 @@ const MODEL_LOGIN_HEADERS: Readonly<
 /**
  * A new secret of a person's own, as access.md §5 says it starts: the model login used by all their agents and
  * held back to Anthropic's API; anything else used by none of their agents until they choose which. Whoever
- * sets it may say otherwise in the same PUT.
+ * sets it may say otherwise in the same PUT. The Remote Control login isn't chosen here at all (LOGIN_NAME).
  */
 function personDefaults(name: string): {
   readonly agents: "all" | "selected";
@@ -164,7 +164,7 @@ function personDefaults(name: string): {
           calls: knownKeyFor("api.anthropic.com")?.where.calls ?? null,
         },
       }
-    : { agents: "selected", place: null };
+    : { agents: name === LOGIN_NAME ? "all" : "selected", place: null };
 }
 
 /**

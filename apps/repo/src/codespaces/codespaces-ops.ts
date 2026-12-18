@@ -159,6 +159,19 @@ async function clearOf(
   }
 }
 
+/**
+ * The Remote Control login is handed whole to the one machine that holds its lease (codespaces-claude-ops.ts), for
+ * an agent Remote Control is on for. A choice of agents, or a place, kept on the secret would change nothing, so
+ * it's refused rather than shown as if it did.
+ */
+function chosenPerAgent(name: string): void {
+  if (name === Codespaces.LOGIN_NAME)
+    invalid(
+      name +
+        " goes to the agents Remote Control is on for, and whole: turn Remote Control on or off on each agent's page",
+    );
+}
+
 const tooManyAgents = (): never =>
   invalid(
     "a secret is selected for at most " +
@@ -187,6 +200,12 @@ async function putSecret(
     invalid(
       "only a person's own secret says which of their agents use it; an organization's and a repository's follow repository roles",
     );
+  if (
+    body.agents !== undefined ||
+    body.selectedAgents !== undefined ||
+    (body.place !== undefined && body.place !== null)
+  )
+    chosenPerAgent(name);
   if (
     body.selectedAgents !== undefined &&
     body.selectedAgents.length > Codespaces.MAX_SELECTED_AGENTS
@@ -446,6 +465,7 @@ function listSelectedAgents(
   offset: number,
 ): Codespaces.SelectedAgents {
   const name = personalSecret(context, rawName, personal);
+  if (name === Codespaces.LOGIN_NAME) return { totalCount: 0, agentIds: [] };
   return {
     totalCount: CodespacesSql.countSelectedAgents(context.sql, name),
     agentIds: CodespacesSql.selectSelectedAgents(
@@ -466,6 +486,7 @@ function setSelectedAgents(
 ): void {
   if (agentIds.length > Codespaces.MAX_SELECTED_AGENTS) tooManyAgents();
   const name = personalSecret(context, rawName, personal);
+  chosenPerAgent(name);
   context.storage.transactionSync(() => {
     CodespacesSql.setSelectedAgents(context.sql, name, agentIds);
     context.sql.exec(
@@ -482,6 +503,7 @@ function addSelectedAgent(
   agentId: number,
 ): void {
   const name = personalSecret(context, rawName, personal);
+  chosenPerAgent(name);
   context.storage.transactionSync(() => {
     if (
       CodespacesSql.countSelectedAgents(context.sql, name) >=
@@ -499,6 +521,7 @@ function removeSelectedAgent(
   agentId: number,
 ): void {
   const name = personalSecret(context, rawName, personal);
+  chosenPerAgent(name);
   CodespacesSql.removeSelectedAgent(context.sql, name, agentId);
 }
 

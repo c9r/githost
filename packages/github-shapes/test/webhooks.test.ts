@@ -227,6 +227,17 @@ void describe("delivery bodies", () => {
       { event: "status", action: null },
     ]);
     assert.deepEqual(of("webhooks.created", "webhook"), []);
+    assert.deepEqual(of("issues.label_edited", "label"), [
+      { event: "label", action: "edited" },
+    ]);
+    assert.deepEqual(of("issues.label_restored", "label"), []);
+    assert.deepEqual(of("issues.milestone_opened", "milestone"), [
+      { event: "milestone", action: "opened" },
+    ]);
+    assert.deepEqual(of("issues.milestone_restored", "milestone"), []);
+    assert.deepEqual(of("protection.created", "protection"), [
+      { event: "branch_protection_rule", action: "created" },
+    ]);
   });
 
   void it("sends nothing for what GitHub has no action for, or sends already", () => {

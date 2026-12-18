@@ -45,8 +45,10 @@ const secretOf = (r: Row): Codespaces.SecretVal => ({
   visibility: r.visibility,
   place: placeOf(r.place),
   selectedCount: r.selected_count,
-  agents: r.agents,
-  selectedAgentsCount: r.selected_agents_count,
+  // Never a choice for the Remote Control login (codespaces-ops.ts chosenPerAgent): one kept for it applies nowhere.
+  ...(r.name === Codespaces.LOGIN_NAME
+    ? { agents: "all" as const, selectedAgentsCount: 0 }
+    : { agents: r.agents, selectedAgentsCount: r.selected_agents_count }),
 });
 
 /** A stored shape was made by keyShapeOf as the value was set; none (older rows): the unknown one. */
@@ -407,7 +409,7 @@ function removeSelectedAgent(
   );
 }
 
-/** One secret's box, for the per-use asks of a secret with a place and for spend's runtime credential. */
+/** One secret's box, whoever it's for: the login, whose lease says which agent holds it. */
 function selectBox(sql: SqlStorage, name: string): string | undefined {
   const [row] = sql
     .exec<{
@@ -415,6 +417,26 @@ function selectBox(sql: SqlStorage, name: string): string | undefined {
     }>("SELECT box FROM codespaces_secrets WHERE name = ?", name)
     .toArray();
   return row?.box;
+}
+
+/** One secret's box, and whether `agentId` is among the agents it's for (an organization's is for all). */
+function selectBoxFor(
+  sql: SqlStorage,
+  name: string,
+  agentId: number,
+): { readonly box: string; readonly chosen: boolean } | undefined {
+  const [row] = sql
+    .exec<{ box: string; chosen: number }>(
+      `SELECT box, (s.agents = 'all' OR EXISTS (
+         SELECT 1 FROM codespaces_selected_agents a WHERE a.name = s.name AND a.agent_id = ?)) AS chosen
+       FROM codespaces_secrets s WHERE s.name = ?`,
+      agentId,
+      name,
+    )
+    .toArray();
+  return row === undefined
+    ? undefined
+    : { box: row.box, chosen: row.chosen === 1 };
 }
 
 interface KeyRow {
@@ -467,6 +489,7 @@ export {
   putSecret,
   removeSelected,
   selectBox,
+  selectBoxFor,
   selectForStart,
   selectKey,
   selectSecret,
