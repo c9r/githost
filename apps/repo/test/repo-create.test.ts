@@ -341,8 +341,8 @@ describe("POST /repos", () => {
       const context = d.initContext();
       return context === undefined
         ? []
-        : ReplicationOps.pending(context).map(
-            (r): unknown => JSON.parse(r.event),
+        : ReplicationOps.pending(context).map((r): unknown =>
+            JSON.parse(r.event),
           );
     });
     expect(told).toContainEqual(

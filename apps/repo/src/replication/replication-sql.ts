@@ -2,7 +2,10 @@
 // behind with what they haven't taken. A destination that answers has no row here. Every statement
 // is by key or a seq range bounded by MAX_DELIVER_EVENTS, and every write is called inside the
 // caller's transaction.
-import type { DurableObjectStorage, SqlStorage } from "@cloudflare/workers-types";
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import migration0001 from "../../migrations/replication/0001-replication.sql";
@@ -185,7 +188,10 @@ function tookThrough(sql: SqlStorage, dest: string, seq: number): boolean {
     )
     .one().n;
   if (left !== 0) {
-    sql.exec("UPDATE stream_behind SET attempt = 0 WHERE dest = ? AND attempt != 0", dest);
+    sql.exec(
+      "UPDATE stream_behind SET attempt = 0 WHERE dest = ? AND attempt != 0",
+      dest,
+    );
     return false;
   }
   sql.exec("DELETE FROM stream_behind WHERE dest = ?", dest);

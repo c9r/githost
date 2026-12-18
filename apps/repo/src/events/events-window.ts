@@ -17,7 +17,13 @@ const SEGMENT_ROWS = 1000;
 /** The segment's object key, under the repository's prefix in the packs bucket. */
 function segmentKey(repoId: number, first: number, last: number): string {
   return (
-    "r" + String(repoId) + "/events/" + String(first) + "-" + String(last) + ".jsonl"
+    "r" +
+    String(repoId) +
+    "/events/" +
+    String(first) +
+    "-" +
+    String(last) +
+    ".jsonl"
   );
 }
 
@@ -32,7 +38,9 @@ async function moveExpired(
   const { sql } = context;
   // Only what every destination has: the fan-out's cursor, in rows.
   const fannedOut =
-    Math.floor((ReplicationSql.selectFanoutDone(sql) + 1) / ReplicationOps.SLOTS) - 1;
+    Math.floor(
+      (ReplicationSql.selectFanoutDone(sql) + 1) / ReplicationOps.SLOTS,
+    ) - 1;
   const rows = EventsSql.selectExpired(
     sql,
     fannedOut,
@@ -56,7 +64,8 @@ async function moveExpired(
           JSON.stringify({
             ...r,
             payload: JSON.parse(r.payload) as unknown,
-            mentions: r.mentions === null ? null : (JSON.parse(r.mentions) as unknown),
+            mentions:
+              r.mentions === null ? null : (JSON.parse(r.mentions) as unknown),
           }),
         )
         .join("\n") + "\n",

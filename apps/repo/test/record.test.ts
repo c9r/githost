@@ -1659,14 +1659,12 @@ describe("record: whom a diff tells", () => {
     ]);
     // Carol hears Erin's comment, as on GitHub (her only `comment`); Erin doesn't hear her own.
     expect(
-      out.delivered.filter(
-        (d) => d[0] === "inbox:12" && d[1] === "comment",
-      ).length,
+      out.delivered.filter((d) => d[0] === "inbox:12" && d[1] === "comment")
+        .length,
     ).toBe(1);
     expect(
-      out.delivered.filter(
-        (d) => d[0] === "inbox:14" && d[1] === "comment",
-      ).length,
+      out.delivered.filter((d) => d[0] === "inbox:14" && d[1] === "comment")
+        .length,
     ).toBe(0);
     expect(out.delivered[0]).toEqual([
       expect.stringContaining("90"),
