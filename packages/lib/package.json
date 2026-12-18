@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./bytes": "./src/bytes.ts",
+    "./content-digest": "./src/content-digest.ts",
     "./since-last-release": "./src/since-last-release.ts",
     "./leaked": "./src/leaked.ts",
     "./sealed-box": "./src/sealed-box.ts",
