@@ -1463,10 +1463,99 @@ export function parseTurnEnd(x: unknown): TurnEnd | undefined {
 /** Nudges in a row that started no tool use, past which the agent isn't nudged again. */
 export const STALLED_AFTER = 3;
 
-/** What a turn's end is judged on: facts githost holds, and what only this machine knows. */
-export interface Ending extends TurnEnd {
+/** How far ahead a wake-up is looked for. One further off isn't waited for. */
+const WAKE_WITHIN_MIN = 8 * 24 * 60;
+
+/** A cron field's values; undefined where this doesn't read it (a name, or out of its range). */
+function cronField(
+  field: string,
+  min: number,
+  max: number,
+): ReadonlySet<number> | undefined {
+  const values = new Set<number>();
+  for (const part of field.split(",")) {
+    const m = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
+    if (m === null) return undefined;
+    const step = Number(m[3] ?? 1);
+    const from = Number(m[1] ?? min);
+    // `5/15` runs on from 5; a plain 5 is itself.
+    const to = Number(
+      m[2] ?? (m[1] === undefined || m[3] !== undefined ? max : from),
+    );
+    if (step < 1 || from < min || to > max) return undefined;
+    for (let v = from; v <= to; v += step) values.add(v);
+  }
+  return values;
+}
+
+/**
+ * When a five-field cron schedule next fires after `now`, in this computer's time, as Claude Code
+ * reads it. Undefined past WAKE_WITHIN_MIN, or where it can't be read.
+ */
+export function nextFire(schedule: string, now: number): number | undefined {
+  const f = schedule.trim().split(/\s+/);
+  if (f.length !== 5) return undefined;
+  const minute = cronField(f[0] ?? "", 0, 59);
+  const hour = cronField(f[1] ?? "", 0, 23);
+  const day = cronField(f[2] ?? "", 1, 31);
+  const month = cronField(f[3] ?? "", 1, 12);
+  const weekday = cronField(f[4] ?? "", 0, 7);
+  if (
+    minute === undefined ||
+    hour === undefined ||
+    day === undefined ||
+    month === undefined ||
+    weekday === undefined
+  )
+    return undefined;
+  const anyDay = f[2]?.startsWith("*") === true;
+  const anyWeekday = f[4]?.startsWith("*") === true;
+  const start = Math.floor(now / 60_000) + 1;
+  for (let i = 0; i < WAKE_WITHIN_MIN; i++) {
+    const at = (start + i) * 60_000;
+    const d = new Date(at);
+    const onDay = day.has(d.getDate());
+    const onWeekday =
+      weekday.has(d.getDay()) || (d.getDay() === 0 && weekday.has(7));
+    // Both named: either does, as cron has it.
+    const today =
+      anyDay || anyWeekday ? onDay && onWeekday : onDay || onWeekday;
+    if (
+      minute.has(d.getMinutes()) &&
+      hour.has(d.getHours()) &&
+      month.has(d.getMonth() + 1) &&
+      today
+    )
+      return at;
+  }
+  return undefined;
+}
+
+/**
+ * The earliest wake-up the session set itself (Claude Code's Stop event lists them), ms since the
+ * epoch. One whose time can't be told doesn't count: githost couldn't wake the session to it.
+ */
+export function wakesAt(e: unknown, now: number): number | undefined {
+  const crons: unknown = isObj(e) ? e.session_crons : undefined;
+  if (!Array.isArray(crons)) return undefined;
+  const times = crons.flatMap((c) => {
+    const schedule = isObj(c) ? str(c, "schedule") : undefined;
+    const at = schedule === undefined ? undefined : nextFire(schedule, now);
+    return at === undefined ? [] : [at];
+  });
+  return times.length === 0 ? undefined : Math.min(...times);
+}
+
+/** What only this machine knows as the session stops. */
+export interface Machine {
   /** A background task of the session is still running. */
   background: boolean;
+  /** When the session wakes itself, if it set a time. */
+  wakeAt?: number | undefined;
+}
+
+/** What a turn's end is judged on: facts githost holds, and what only this machine knows. */
+export interface Ending extends TurnEnd, Machine {
   /** The turn that just ended was this check's own nudge. */
   nudged: boolean;
   /** Nudges in a row, this one included, after which no tool was used. */
@@ -1484,7 +1573,13 @@ export type Rest = "waiting" | "idle" | "stalled";
  */
 export function continueOrRest(e: Ending): Verdict {
   if (e.goal === undefined) return "none";
-  if (e.goal.saysDone || e.waiting.length > 0 || e.background) return "waiting";
+  if (
+    e.goal.saysDone ||
+    e.waiting.length > 0 ||
+    e.background ||
+    e.wakeAt !== undefined
+  )
+    return "waiting";
   if (e.toolless >= STALLED_AFTER) return "stalled";
   return e.nudged ? "idle" : "continue";
 }
@@ -1502,20 +1597,25 @@ export function renderNudge(goal: NonNullable<TurnEnd["goal"]>): string {
 /** What a waiting agent waits on, for githost: each kind once, and whether people alone can move it. */
 function waitingOn(
   { goal, waiting }: TurnEnd,
-  background: boolean,
-): { on: string[]; person_only: boolean } {
+  { background, wakeAt }: Machine,
+): { on: string[]; person_only: boolean; wake_at?: string } {
   const says = goal?.saysDone === true;
   return {
     on: [
       ...new Set(waiting.map((w) => w.on)),
       ...(says ? ["call"] : []),
       ...(background ? ["background"] : []),
+      ...(wakeAt === undefined ? [] : ["wake"]),
     ],
     person_only:
       !says &&
       !background &&
+      wakeAt === undefined &&
       waiting.length > 0 &&
       waiting.every((w) => w.person),
+    ...(wakeAt === undefined
+      ? {}
+      : { wake_at: new Date(wakeAt).toISOString() }),
   };
 }
 
@@ -1561,7 +1661,7 @@ export class GoalCheck {
    * words that keep it going, or undefined to let it stop.
    */
   async stopping(
-    background: boolean,
+    machine: Machine,
     reopened: boolean,
   ): Promise<string | undefined> {
     // A prompt since the nudge starts over: the turn that ended wasn't the nudge's alone.
@@ -1581,7 +1681,7 @@ export class GoalCheck {
     if (end === undefined) return undefined;
     const verdict = continueOrRest({
       ...end,
-      background,
+      ...machine,
       nudged,
       toolless: this.toolless,
     });
@@ -1594,7 +1694,7 @@ export class GoalCheck {
     void this.rest({
       version: end.goal.version,
       as: verdict,
-      ...(verdict === "waiting" ? waitingOn(end, background) : {}),
+      ...(verdict === "waiting" ? waitingOn(end, machine) : {}),
     }).catch(() => undefined);
     return undefined;
   }
@@ -2380,7 +2480,7 @@ export function register(on: On): void {
       return below;
     if (!isObj(e) || e.agent_id !== undefined || refusedByBudget) return below;
     const words = await goalCheck?.stopping(
-      runsInBackground(e),
+      { background: runsInBackground(e), wakeAt: wakesAt(e, Date.now()) },
       e.stop_hook_active === true,
     );
     return words === undefined
