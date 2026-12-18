@@ -216,89 +216,128 @@ export interface ProjectsSeen {
   readonly insideOf: number | undefined;
 }
 
-/** A repository's Projects tab: open or closed, titles holding `query`, recently updated first. */
-export interface LinkedQuery {
+/** Which way a list of Projects goes: GitHub's `sort:` qualifiers (`title-asc`, `updated-desc`, …). */
+export interface ListSort {
+  readonly by: "updated" | "created" | "title";
+  readonly dir: "asc" | "desc";
+}
+
+/** GitHub's default for a list of Projects: recently updated first. */
+export const RECENTLY_UPDATED: ListSort = { by: "updated", dir: "desc" };
+
+/** Whose Projects a list holds: an owner's, or those linked to a repository. */
+export type ListScope =
+  | { readonly owner: number; readonly repo?: undefined }
+  | { readonly repo: number; readonly owner?: undefined };
+
+/** A list of Projects: open or closed, titles holding `query`, in `sort`'s order. */
+export interface ListQuery {
   /** Words the title must hold, without regard to case; "" for any. */
   readonly query: string;
   readonly closed: boolean;
+  /** Only public (`is:public`) or only private (`is:private`) ones; undefined for both. */
+  readonly visibility?: "public" | "private" | undefined;
+  /** RECENTLY_UPDATED when undefined. */
+  readonly sort?: ListSort | undefined;
   /** How many, ≤ MAX_PROJECTS_PAGE. */
   readonly first: number;
-  /** The last row of the page before (its update, then its id), or undefined for the first. */
-  readonly after: LinkedCursor | undefined;
+  /**
+   * The id of the last row of the page before, or undefined for the first. The page goes on from
+   * that row's place in the order (its sort key, then its id), read in the same query.
+   */
+  readonly after: number | undefined;
 }
 
-/** Where a page of a repository's linked Projects left off. */
-export interface LinkedCursor {
-  readonly updatedAt: number;
-  readonly id: number;
-}
-
-export interface LinkedPage {
+export interface ListPage {
   readonly projects: readonly DirectoryProject[];
   /** How many the query matches, open and closed, of those the caller may see. */
   readonly open: number;
   readonly closed: number;
-  /** The cursor of the page after this one; undefined on the last. */
-  readonly next: LinkedCursor | undefined;
+  /** The `after` of the page after this one; undefined on the last. */
+  readonly next: number | undefined;
 }
 
+const SORT_COLUMN = {
+  updated: "p.updated_at",
+  created: "p.created_at",
+  title: "p.title_lc",
+} as const;
+
 /**
- * A repository's linked Projects as its Projects tab lists them (GitHub's repository Projects:
- * recently updated first, an Open / Closed toggle with both counts, a search by title), only those
- * the caller may see: public, the caller's own, and `seen.insideOf`'s. The page and the counts in
- * one batch: one subrequest, whatever the number linked.
+ * A list of Projects as GitHub's lists have them (an organization's or a person's Projects, a
+ * repository's Projects tab): open or closed with both counts, a search by title, sorted by update,
+ * creation or title, only those the caller may see (public ones, the caller's own, and
+ * `seen.insideOf`'s). The page and the counts in one batch: one subrequest, however many there are.
  */
-export async function repoLinkedProjects(
+export async function listedProjects(
   r: Reads,
-  repoId: number,
+  scope: ListScope,
   seen: ProjectsSeen,
-  q: LinkedQuery,
-): Promise<LinkedPage> {
+  q: ListQuery,
+): Promise<ListPage> {
   const first = Math.min(Math.max(q.first, 0), MAX_PROJECTS_PAGE);
+  const sort = q.sort ?? RECENTLY_UPDATED;
+  const from =
+    scope.repo !== undefined
+      ? "project_links l JOIN projects p ON p.id = l.project_id"
+      : "projects p";
+  const visible =
+    q.visibility === "public"
+      ? " AND p.public = 1"
+      : q.visibility === "private"
+        ? " AND p.public = 0"
+        : "";
   const where =
-    "l.repo_id = ? AND p.title_lc LIKE ? ESCAPE '\\' AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?)";
+    (scope.repo !== undefined ? "l.repo_id = ?" : "p.owner_id = ?") +
+    " AND p.title_lc LIKE ? ESCAPE '\\' AND (p.public = 1 OR p.owner_id = ? OR p.owner_id = ?)" +
+    visible;
   const params = [
-    repoId,
+    scope.repo ?? scope.owner,
     like(q.query),
     seen.viewerId ?? null,
     seen.insideOf ?? null,
   ];
   const counted: Query<{ closed: number; n: number }[]> = {
     sql:
-      "SELECT p.closed AS closed, count(*) AS n FROM project_links l JOIN projects p ON p.id = l.project_id WHERE " +
+      "SELECT p.closed AS closed, count(*) AS n FROM " +
+      from +
+      " WHERE " +
       where +
       " GROUP BY p.closed",
     params,
   };
+  const col = SORT_COLUMN[sort.by];
+  const past = sort.dir === "desc" ? "<" : ">";
+  const dir = sort.dir === "desc" ? "DESC" : "ASC";
+  const after = q.after;
   const paged: Query<ProjectRow[]> = {
     sql:
       "SELECT " +
       COLUMNS +
-      " FROM project_links l JOIN projects p ON p.id = l.project_id JOIN accounts a ON a.id = p.owner_id WHERE " +
+      " FROM " +
+      from +
+      " JOIN accounts a ON a.id = p.owner_id WHERE " +
       where +
-      " AND p.closed = ? AND (? IS NULL OR p.updated_at < ? OR (p.updated_at = ? AND p.id < ?))" +
-      " ORDER BY p.updated_at DESC, p.id DESC LIMIT ?",
+      " AND p.closed = ?" +
+      (after === undefined
+        ? ""
+        : ` AND (${col} ${past} (SELECT ${col} FROM projects p WHERE p.id = ?)` +
+          ` OR (${col} = (SELECT ${col} FROM projects p WHERE p.id = ?) AND p.id ${past} ?))`) +
+      ` ORDER BY ${col} ${dir}, p.id ${dir} LIMIT ?`,
     params: [
       ...params,
       q.closed ? 1 : 0,
-      q.after?.updatedAt ?? null,
-      q.after?.updatedAt ?? 0,
-      q.after?.updatedAt ?? 0,
-      q.after?.id ?? 0,
+      ...(after === undefined ? [] : [after, after, after]),
       first + 1,
     ],
   };
   const [counts, rows] = await batch(r, [counted, paged]);
-  const shown = rows.slice(0, first).map(project);
-  const last = shown.at(-1);
+  const last = rows.slice(0, first).at(-1);
   return {
-    projects: shown,
+    projects: rows.slice(0, first).map(project),
     open: counts.find((c) => c.closed === 0)?.n ?? 0,
     closed: counts.find((c) => c.closed === 1)?.n ?? 0,
-    next:
-      rows.length > first && last !== undefined
-        ? { updatedAt: last.updatedAt, id: last.id }
-        : undefined,
+    next: rows.length > first && last !== undefined ? last.id : undefined,
   };
 }
 

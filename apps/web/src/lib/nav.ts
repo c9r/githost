@@ -17,6 +17,7 @@ import {
   orgPeoplePath,
   orgAgentsPath,
   orgSettingsPath,
+  ownerProjectsPath,
   yourOrgsPath,
   newOrgPath,
   newRepoPath,
@@ -343,7 +344,13 @@ export const PROFILE_TABS: readonly {
 ];
 
 /** An organization's tabs. */
-export type OrgTabKey = "overview" | "people" | "teams" | "agents" | "settings";
+export type OrgTabKey =
+  | "overview"
+  | "projects"
+  | "people"
+  | "teams"
+  | "agents"
+  | "settings";
 /** An org's tabs. Teams are for members only, as on GitHub (the API refuses outsiders). */
 /** An org's tabs for the viewer's role there: Teams for members, Settings for owners only. */
 export function orgTabs(
@@ -353,6 +360,12 @@ export function orgTabs(
   const all: { key: OrgTabKey; label: string; icon: IconName; href: string }[] =
     [
       { key: "overview", label: "Overview", icon: "repo", href: orgPath(org) },
+      {
+        key: "projects",
+        label: "Projects",
+        icon: "table",
+        href: ownerProjectsPath("orgs", org),
+      },
       {
         key: "people",
         label: "Members",

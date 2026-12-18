@@ -11,14 +11,12 @@
 
 import type { AstroGlobal } from "astro";
 import {
+  listedProjects,
   ownerProjects,
-  repoLinkedProjects,
   type DirectoryProject,
-  type LinkedCursor,
-  type LinkedPage,
+  type ListPage,
 } from "@githost/directory/project-reads";
 import { HttpError } from "@githost/lib/http-error";
-import type { ProjectVal } from "@githost/repo/projects";
 import * as ProjectsClient from "@githost/repo/projects-client";
 import * as RecordClient from "@githost/repo/record-client";
 import * as TenantClient from "@githost/repo/tenant";
@@ -31,57 +29,26 @@ import { repoPage, type FoundRepo } from "../repo/page";
 import { boardPath, projectsPath } from "../record";
 import type { Services } from "../services/request";
 import { onProject } from "./on-project";
-
-/** A page of the tab: GitHub's is 30. */
-export const PROJECTS_LISTED = 30;
-/** The most of the owner's Projects Link a project offers before its field narrows them. */
-export const LINKABLE_LISTED = 30;
-/** The longest search the tab reads; longer is cut. */
-const QUERY_MAX = 200;
-
-/**
- * What the search box says, GitHub's way: `is:open` or `is:closed` picks the state (open when it
- * says neither), and the rest are words the title holds.
- */
-export interface TabQuery {
-  /** The box's value as written (`is:open` when the address gives none). */
-  readonly text: string;
-  readonly closed: boolean;
-  /** The title words: the text without its `is:` qualifiers. */
-  readonly words: string;
-}
-
-const IS = /(^|\s)is:(open|closed)(?=\s|$)/gi;
-
-export function tabQuery(raw: string | null): TabQuery {
-  const text = (raw ?? "is:open").trim().slice(0, QUERY_MAX);
-  const states = [...text.matchAll(IS)].map((m) => (m[2] ?? "").toLowerCase());
-  return {
-    text,
-    closed: states.at(-1) === "closed",
-    words: text.replace(IS, " ").replace(/\s+/g, " ").trim(),
-  };
-}
-
-/** The same search in the other state: its `is:` replaced, or put first. */
-export function withState(q: TabQuery, closed: boolean): string {
-  const is = closed ? "is:closed" : "is:open";
-  return q.words === "" ? is : `${is} ${q.words}`;
-}
+import {
+  cursorOf,
+  field,
+  listHref,
+  listSearch,
+  makeProject,
+  PROJECTS_LISTED,
+  projectHref,
+  sortOf,
+  TITLE_MAX,
+  visibleTo,
+  type ListSearch,
+} from "./project-lists";
 
 /** The tab's address for a search (none for the default, `is:open`). */
-export function tabHref(repo: string, text: string): string {
-  const t = text.trim();
-  return t === "" || t === "is:open"
-    ? projectsPath(repo)
-    : `${projectsPath(repo)}?${new URLSearchParams({ query: t })}`;
-}
+export const tabHref = (repo: string, text: string): string =>
+  listHref(projectsPath(repo), text);
 
-/** A Project's page: GitHub's, under its owner's kind. */
-export const projectHref = (
-  p: Pick<DirectoryProject, "ownerType" | "ownerLogin" | "number">,
-): string =>
-  `/${p.ownerType === "Organization" ? "orgs" : "users"}/${encodeURIComponent(p.ownerLogin)}/projects/${p.number}`;
+/** The most of the owner's Projects Link a project offers before its field narrows them. */
+export const LINKABLE_LISTED = 30;
 
 /** The folder a Project is the board of, when it's in this repository: its path; else undefined. */
 export function folderHere(
@@ -96,20 +63,12 @@ export function folderHere(
   return path === "" ? undefined : path;
 }
 
-/** A page's cursor as the address carries it: `<updatedAt>.<id>`. */
-const CURSOR = /^(\d{1,15})\.(\d{1,13})$/;
-const cursorOf = (at: CursorAt): LinkedCursor | undefined => {
-  const m = CURSOR.exec(at.cursor ?? "");
-  return m === null ? undefined : { updatedAt: Number(m[1]), id: Number(m[2]) };
-};
-export const cursorText = (c: LinkedCursor): string => `${c.updatedAt}.${c.id}`;
-
 export interface RepoProjectsTab {
   readonly name: string;
   readonly found: FoundRepo;
-  readonly query: TabQuery;
+  readonly query: ListSearch;
   readonly at: CursorAt;
-  readonly page: LinkedPage;
+  readonly page: ListPage;
   /** The repository has project folders: the Folders line links their boards. */
   readonly folders: boolean;
   /** Where the folders' board is. */
@@ -128,12 +87,6 @@ export interface Refused {
   readonly text: string;
   readonly title: string;
 }
-
-/** A form's text field, trimmed and cut to `max`; "" when absent. */
-const field = (form: FormData, key: string, max: number): string => {
-  const v = form.get(key);
-  return typeof v === "string" ? v.trim().slice(0, max) : "";
-};
 
 export interface Linkable {
   /** The field's search ("" for none). */
@@ -210,30 +163,17 @@ async function created(
   found: FoundRepo,
   name: string,
 ): Promise<Response | string> {
-  const title = field(form, "title", 256);
-  if (title === "") return "Give the project a name.";
+  const title = field(form, "title", TITLE_MAX);
   const s = Astro.locals.services;
   // The directory's own name for the owner, from `owner/name` (RepoDetail's `owner` is optional).
   const full = found.detail.name;
   const owner = full.slice(0, full.indexOf("/"));
-  const e = await s.env();
-  let made: ProjectVal;
-  try {
-    made = await s.withSeal((on) => {
-      s.budget.spend("tenant create project");
-      return TenantClient.createProject(
-        { TenantDomain: e.TenantDomain, token: on ?? undefined },
-        { tenantId: found.view.repo.ownerId },
-        { title, ownerLogin: owner },
-      );
-    });
-  } catch (err) {
-    // The Tenant answers 404 to anyone outside the owner, 403 where making is refused.
-    if (err instanceof HttpError && (err.status === 403 || err.status === 404))
-      return `You can't create projects for ${owner}.`;
-    if (err instanceof HttpError && err.status < 500) return failure(err);
-    throw err;
-  }
+  const made = await makeProject(
+    s,
+    { id: found.view.repo.ownerId, login: owner },
+    title,
+  );
+  if (typeof made === "string") return made;
   try {
     await onProject(s, "project link repo", (a) =>
       ProjectsClient.linkRepo(a, made.id, found.repoId, true),
@@ -285,10 +225,10 @@ export async function repoProjectsTab(
     refused = {
       op: create ? "create" : "link",
       text: r,
-      title: create ? field(form, "title", 256) : "",
+      title: create ? field(form, "title", TITLE_MAX) : "",
     };
   }
-  const query = tabQuery(url.searchParams.get("query"));
+  const query = listSearch(url.searchParams.get("query"));
   const at = cursorAt(url);
   const linkQ = (url.searchParams.get("link_q") ?? "").trim().slice(0, 100);
   const ownerId = found.view.repo.ownerId;
@@ -297,9 +237,11 @@ export async function repoProjectsTab(
     const [page, record, owned] = await Promise.all([
       seenBy(s, ownerId).then((seen) => {
         s.budget.spend("directory repo projects");
-        return repoLinkedProjects(dir, found.repoId, seen, {
+        return listedProjects(dir, { repo: found.repoId }, seen, {
           query: query.words,
           closed: query.closed,
+          visibility: query.visibility,
+          sort: sortOf(query),
           first: PROJECTS_LISTED,
           after: cursorOf(at),
         }).then((p) => ({ p, seen }));
@@ -313,10 +255,6 @@ export async function repoProjectsTab(
   });
   if (data instanceof Response) return data;
   const { seen } = data.page;
-  const visible = (p: DirectoryProject) =>
-    p.public ||
-    p.ownerId === seen.viewerId ||
-    (seen.insideOf !== undefined && p.ownerId === seen.insideOf);
   return {
     name,
     found,
@@ -331,7 +269,7 @@ export async function repoProjectsTab(
         : {
             q: linkQ,
             projects: data.owned.projects.filter(
-              (p) => !p.closed && visible(p),
+              (p) => !p.closed && visibleTo(seen, p),
             ),
             more: data.owned.more,
           },
