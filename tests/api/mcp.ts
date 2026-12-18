@@ -96,6 +96,8 @@ const TOOLS = [
   "begin_session",
   "end_session",
   "append_transcript",
+  "turn_end",
+  "turn_rest",
   "start_agent",
   "agents",
   "agent",
