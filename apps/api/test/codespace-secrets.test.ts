@@ -262,6 +262,32 @@ describe("a held-back secret's use at the key door", () => {
     expect(w.sent.filter((s) => s.to === "keys")).toEqual([]);
   });
 
+  it("judges a shadowed level by that level's own rule, and refuses anyone else's unasked", async () => {
+    // The start put the repository's NPM_TOKEN in the machine. An id the machine writes itself gets only what
+    // already applies to this agent: the person's same-named secret is asked of the person's level, as a start
+    // asks it (the agent's own id, so a deselected agent is refused there)...
+    const w = world({ repo: "acceptance/pin" });
+    const use = (secret: string) =>
+      call(w, "POST", USE, {
+        auth: CLAIM,
+        headers: HEADERS,
+        body: { secret },
+      });
+    await use("a101:NPM_TOKEN");
+    const asked = () => w.sent.filter((s) => s.to === "keys");
+    expect(asked().map((s) => [s.name, s.path, s.body])).toEqual([
+      [
+        "a101",
+        "/codespaces/use",
+        { repoId: 501, private: false, agentId: AGENT, name: "NPM_TOKEN" },
+      ],
+    ]);
+    // ...and another repository's, another person's or another organization's is never asked for at all.
+    for (const secret of ["r502:NPM_TOKEN", "a102:NPM_TOKEN", "a2:NPM_TOKEN"])
+      expect((await use(secret)).body).toMatchObject({ may: false });
+    expect(asked()).toHaveLength(1);
+  });
+
   it("passes a level's refusal on, in its words, and refuses an id of no known form", async () => {
     const w = world({ repo: "acceptance/pin" });
     const r = await call(w, "POST", USE, {
