@@ -226,6 +226,43 @@ async function push(w: World): Promise<void> {
   await git(w.work, "push", "-q", "origin", "HEAD:refs/heads/main");
 }
 
+/** One REST call by `who` that must succeed: its JSON. */
+async function rest(
+  who: Agent,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<unknown> {
+  const res = await fetch(base + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + who.token,
+      "Content-Type": "application/json",
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  ok(res.status < 300, `${method} ${path}: ${String(res.status)} ${text}`);
+  return text === "" ? null : JSON.parse(text);
+}
+
+/** A deploy recorded as GitHub's clients record one: the deployment, its status, a page of them. */
+async function deploy(w: World): Promise<void> {
+  const at = `/api/v3/repos/${w.repo}/deployments`;
+  const made = await rest(w.writer, "POST", at, {
+    ref: "main",
+    environment: "production",
+    auto_merge: false,
+    required_contexts: [],
+  });
+  const id = Number(field(made, "id"));
+  ok(id > 0, JSON.stringify(made));
+  await rest(w.writer, "POST", `${at}/${String(id)}/statuses`, {
+    state: "success",
+  });
+  await rest(w.reader, "GET", `${at}?environment=production&per_page=5`);
+}
+
 /** A round of an agent's everyday uses: what's measured. */
 async function round(w: World): Promise<void> {
   await push(w);
@@ -249,6 +286,7 @@ async function round(w: World): Promise<void> {
   await tool(w.writer, "notifications", {});
   await tool(w.writer, "take_delivery", { wait: 0 });
   await tool(w.reader, "take_delivery", { wait: 0 });
+  await deploy(w);
 }
 
 /** Rows of `rounds` rounds, after a warm-up round whose first-use costs (a session's start) aren't held. */
