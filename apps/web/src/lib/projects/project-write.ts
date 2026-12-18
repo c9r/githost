@@ -8,7 +8,8 @@
 //   then in Undo's form: nothing is kept on the server.
 // - `op=set`: N field values in one PATCH with one `expect`, each read by its field's kind, so the
 //   Project's fields are read first.
-// - `op=add`: a draft by its title, then its column's and lane's values (a second PATCH, without
+// - `op=add`: an issue or pull request it names (`owner/repo#12`, or its address; the directory finds
+//   the repository first), else a draft by its title; then its column's and lane's values (a second PATCH, without
 //   `expect`: nobody else has seen it yet).
 // - `op=field`: a date field by its name, as a roadmap with none offers it.
 // - `op=view-*`: the view's own writes (viewWrite), through the Project's views (GitHub's
@@ -19,11 +20,12 @@
 // is now; the redirect's page draws it as it is.
 //
 // Bounds, in subrequests, beside the shell's: the directory's number (1), then one write (1); for
-// `op=set` the fields and the write (2); for `op=add` the draft and its values (2); for `op=field`
+// `op=set` the fields and the write (2); for `op=add` the draft and its values (2), or the repository, the item and its values (3); for `op=field`
 // the field (1); for a view's write at most 3 (the view, then a create and its settings, or a delete
 // and the views left). The page the redirect lands on is a request of its own.
 
 import { HttpError } from "@githost/lib/http-error";
+import { repoByName } from "@githost/directory/read";
 import * as ProjectsClient from "@githost/repo/projects-client";
 import type {
   ChangedItem,
@@ -298,9 +300,24 @@ async function add(
 ): Promise<Outcome> {
   const v = valueSets(form.values);
   if ("bad" in v) return refused(`Nothing was added: ${v.bad}.`);
-  const made = await onProject(s, "project draft add", (a) =>
-    ProjectsClient.addDraft(a, projectId, { title: form.what.draft, body: "" }),
-  );
+  const what = form.what;
+  let made: Awaited<ReturnType<typeof ProjectsClient.addDraft>>;
+  if ("ref" in what) {
+    // An issue or pull request it names: its repository from the directory, then the Project adds it
+    // (and answers 404 for one the viewer can't read).
+    const { owner, repo, number } = what.ref;
+    s.budget.spend("directory repo by name");
+    const found = await repoByName(await s.directory(), owner, repo);
+    if (found === undefined)
+      return refused(`Nothing was added: there's no repository ${owner}/${repo} you can see.`);
+    made = await onProject(s, "project item add", (a) =>
+      ProjectsClient.addItem(a, projectId, { repoId: found.id, owner: found.owner, repo: found.name, number }),
+    );
+  } else {
+    made = await onProject(s, "project draft add", (a) =>
+      ProjectsClient.addDraft(a, projectId, { title: what.draft, body: "" }),
+    );
+  }
   const title = `“${itemTitle(made.item)}”`;
   const itemId = made.item.itemId;
   if (v.sets.length === 0)
