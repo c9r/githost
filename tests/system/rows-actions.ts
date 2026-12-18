@@ -423,11 +423,166 @@ const RUNNING: readonly [string, () => Promise<unknown>][] = [
   ],
 ];
 
+// ---- a database Project, as an agent organizes one (docs/api/projects-v2.md) ----
+
+/** One GraphQL call as `token`: its data, or a throw naming its errors. */
+async function gql(token: string, query: string): Promise<unknown> {
+  const answer = await rest("POST", "/api/graphql", token, { query });
+  const errors = field(answer, "errors");
+  if (errors !== undefined)
+    throw new Error(`graphql: ${JSON.stringify(errors).slice(0, 400)}`);
+  return field(answer, "data");
+}
+
+/** What came back from each Projects action's first run, for whoever reads the walk. */
+const walked: string[] = [];
+const said = (what: string, v: unknown): unknown => {
+  walked.push(`${what}: ${JSON.stringify(v)}`);
+  return v;
+};
+
+const viewerId = String(
+  field(await gql(person, "{viewer{id}}"), "viewer", "id"),
+);
+const shopId = String(
+  field(
+    await gql(person, `{repository(owner:"${PERSON}",name:"shop"){id}}`),
+    "repository",
+    "id",
+  ),
+);
+const made = await gql(
+  person,
+  `mutation{createProjectV2(input:{ownerId:"${viewerId}",title:"Launch",repositoryId:"${shopId}"}){projectV2{id number}}}`,
+);
+const projectId = String(field(made, "createProjectV2", "projectV2", "id"));
+const projectNumber = Number(
+  field(made, "createProjectV2", "projectV2", "number"),
+);
+const fieldId = async (q: string, ...path: string[]): Promise<string> =>
+  String(field(await gql(person, q), ...path));
+const priority = await fieldId(
+  `mutation{createProjectV2Field(input:{projectId:"${projectId}",dataType:SINGLE_SELECT,name:"Priority",singleSelectOptions:[{name:"P0",color:RED,description:""},{name:"P1",color:YELLOW,description:""}]}){projectV2Field{... on ProjectV2SingleSelectField{id}}}}`,
+  "createProjectV2Field",
+  "projectV2Field",
+  "id",
+);
+const points = await fieldId(
+  `mutation{createProjectV2Field(input:{projectId:"${projectId}",dataType:NUMBER,name:"Points"}){projectV2Field{... on ProjectV2Field{id}}}}`,
+  "createProjectV2Field",
+  "projectV2Field",
+  "id",
+);
+const due = await fieldId(
+  `mutation{createProjectV2Field(input:{projectId:"${projectId}",dataType:DATE,name:"Due"}){projectV2Field{... on ProjectV2Field{id}}}}`,
+  "createProjectV2Field",
+  "projectV2Field",
+  "id",
+);
+const boardView = String(
+  field(
+    await gql(
+      person,
+      `mutation{createProjectV2View(input:{projectId:"${projectId}",name:"Board",layout:BOARD_LAYOUT}){projectV2View{id}}}`,
+    ),
+    "createProjectV2View",
+    "projectV2View",
+    "id",
+  ),
+);
+const VIEW_READ =
+  "name layout filter groupByFields(first:1){nodes{... on ProjectV2SingleSelectField{name}}} sortByFields(first:5){nodes{direction field{... on ProjectV2Field{name}}}} sliceByField{... on ProjectV2SingleSelectField{name}} fieldSums{count fields{... on ProjectV2Field{name}}} roadmap{zoom targetField{... on ProjectV2Field{name}}}";
+const projectsPath = `/api/v3/users/${PERSON}/projectsV2/${String(projectNumber)}`;
+let flip = false;
+const firstRun = new Set<string>();
+const once = (name: string, v: unknown): unknown => {
+  if (firstRun.has(name)) return v;
+  firstRun.add(name);
+  return said(name, v);
+};
+
+const PROJECTS: readonly [string, () => Promise<unknown>][] = [
+  [
+    "updateProjectV2View, a view saved whole (group, sort, slice, sums, roadmap)",
+    async () => {
+      flip = !flip;
+      return once(
+        "updateProjectV2View",
+        await gql(
+          person,
+          `mutation{updateProjectV2View(input:{viewId:"${boardView}",filter:"${flip ? "is:open" : "is:issue"}",configuration:{groupByFieldIds:["${priority}"],sortByFields:[{fieldId:"${points}",direction:DESC}],sliceByFieldId:"${priority}",fieldSums:{fieldIds:["${points}"],count:true},roadmap:{zoom:QUARTER,targetFieldId:"${due}"}}}){projectV2View{${VIEW_READ}}}}`,
+        ),
+      );
+    },
+  ],
+  [
+    "updateProjectV2ViewPosition (a view moved first)",
+    async () =>
+      once("updateProjectV2ViewPosition, then the views' order", [
+        await gql(
+          person,
+          `mutation{updateProjectV2ViewPosition(input:{projectId:"${projectId}",viewId:"${boardView}"}){projectV2View{name}}}`,
+        ),
+        await gql(
+          person,
+          `{node(id:"${projectId}"){... on ProjectV2{views(first:10){nodes{name}}}}}`,
+        ),
+      ]),
+  ],
+  [
+    "REST GET …/projectsV2/:n/views",
+    async () =>
+      once(
+        "GET views (names, group_by, slice_by)",
+        (
+          (await rest("GET", projectsPath + "/views", person)) as {
+            name: string;
+            group_by: unknown;
+            slice_by: unknown;
+          }[]
+        ).map((v) => [v.name, v.group_by, v.slice_by]),
+      ),
+  ],
+  [
+    "REST PATCH …/projectsV2/:n/views/:v (slice cleared, moved after view 1)",
+    async () =>
+      once(
+        "PATCH view 2 {slice_by: null, after: 1}",
+        field(
+          await rest("PATCH", projectsPath + "/views/2", person, {
+            slice_by: null,
+            after: 1,
+          }),
+          "slice_by",
+        ),
+      ),
+  ],
+  [
+    "repository.projectsV2 (a repository's Projects)",
+    async () =>
+      once(
+        "repository.projectsV2",
+        await gql(
+          person,
+          `{repository(owner:"${PERSON}",name:"shop"){projectsV2(first:10){totalCount nodes{number title}}}}`,
+        ),
+      ),
+  ],
+];
+
 const rows: string[] = [
   "| Action | Read | Written | What it reached (invocations per action) |",
   "|---|--:|--:|---|",
 ];
-for (const [name, act] of [...RUNNING, ...ACTIONS]) {
+// ACTIONS=projects prices only the Projects actions; any other value, the actions whose name has it.
+const ONLY = process.env.ACTIONS;
+const priced =
+  ONLY === "projects"
+    ? PROJECTS
+    : [...RUNNING, ...ACTIONS, ...PROJECTS].filter(
+        ([name]) => ONLY === undefined || name.includes(ONLY),
+      );
+for (const [name, act] of priced) {
   await act(); // warm: a first use's own costs (a cache's fill) aren't the action's
   await alarmsQuiet(BASE);
   const since = await traceNow(BASE);
@@ -453,6 +608,7 @@ for (const [name, act] of [...RUNNING, ...ACTIONS]) {
   );
 }
 console.log(rows.join("\n"));
+if (walked.length > 0) console.log("\nWhat came back:\n" + walked.join("\n"));
 rmSync(tmp, { recursive: true, force: true });
 serve.kill("SIGTERM");
 await idp.close();

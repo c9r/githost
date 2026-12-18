@@ -15,8 +15,11 @@ const CONSTRUCT = service(["repo"], "projects");
 /** An item's Repo telling it its issue changed (project-items-ops.ts). */
 const FACTS = service(["repo"], "project-facts");
 
-const READ = [anonymous, principal];
-const WRITE = [principal];
+/** mcp's Projects tools, on the caller's seal: the Project judges the principal under it. */
+const MCP = service(["mcp"], "projects");
+
+const READ = [anonymous, principal, MCP];
+const WRITE = [principal, MCP];
 
 const PROJECTS_ROUTES: readonly Route[] = [
   {
