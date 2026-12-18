@@ -5,6 +5,7 @@
 // item's caps: the author, MAX_ASSIGNEES assignees, one named account and the mentions one text
 // resolved (MAX_LOOKUP at most). The teams it mentions and the item's earlier commenters have no
 // cap: their first page is told here, and the rest a page a message (notify-actor.ts).
+import { REASONS, REASON_NAMES } from "@githost/github-shapes/notifications";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ActorRef from "../inbox/actor-ref.ts";
@@ -48,18 +49,10 @@ function mentionsOf(event: Events.Val): readonly number[] {
   return items.filter((id) => typeof id === "number");
 }
 
-const TOLD_REASONS: readonly Inbox.Reason[] = [
-  "delegated",
-  "review_requested",
-  "mention",
-  "team_mention",
-  "assign",
-  "comment",
-  "state_change",
-  "goal_closed",
-  "next",
-  "ci_activity",
-];
+/** The reasons an event's `tell` may name: github-shapes' reasons table marks them. */
+const TOLD_REASONS: readonly Inbox.Reason[] = REASON_NAMES.filter(
+  (r) => REASONS[r].told,
+);
 
 /** Whom an event tells by name: its payload's `tell`, `[{accountId, reason}]`, as far as it reads. */
 /** The most accounts one event's `tell` reaches; the rest are dropped. */

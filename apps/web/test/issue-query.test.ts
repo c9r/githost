@@ -28,6 +28,7 @@ void test("words go to the titles; nothing typed searches nothing", () => {
     repo: null,
     merged: undefined,
     draft: undefined,
+    archived: undefined,
     comments: undefined,
     updated: undefined,
     created: undefined,

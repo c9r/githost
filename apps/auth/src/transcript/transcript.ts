@@ -65,8 +65,6 @@ const WHOLE_PART = 5 << 20;
 const WHOLE_GETS = 2 * Math.ceil(WHOLE_PART / SMALL) + 1 + MERGE_AT;
 /** One assembly step's R2 calls: its range gets, the upload's create, the part's put, and complete. */
 const WHOLE_COST = WHOLE_GETS + 3;
-/** How long a whole transcript's download link opens it, from when it's made. */
-const WHOLE_LINK_MS = 10 * 60_000;
 /** A live session's whole transcript is served this long after it's assembled, though it has grown. */
 const WHOLE_FRESH_MS = 5 * 60_000;
 
@@ -124,8 +122,6 @@ type TranscriptWhole = TranscriptRef & {
   readonly askedAt: number;
   readonly readyAt: number | null;
   readonly failed: string | null;
-  readonly linkHash: string | null;
-  readonly linkUntil: number | null;
 };
 
 /** Where a whole transcript stands for its reader (the session aspect's wire type). */
@@ -197,7 +193,6 @@ export {
   wholeKey,
   WHOLE_COST,
   WHOLE_FRESH_MS,
-  WHOLE_LINK_MS,
   WHOLE_GETS,
   WHOLE_PART,
   emptyOf,

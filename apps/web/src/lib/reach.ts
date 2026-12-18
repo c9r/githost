@@ -71,7 +71,7 @@ export const asksNow = (r: Pick<ReachRead, "may_now" | "state">): boolean =>
   r.may_now && (isWorking(r.state) || r.state === "asleep");
 
 /**
- * Mentions in a draft: `@login` in prose (not in fenced or inline code, not in a quote), and only once
+ * Mentions in a draft: `@login` or an agent's `@owner/name` in prose (not in fenced or inline code, not in a quote), and only once
  * something follows the name, so a name still being typed reads nothing. Lowercased, in order, once each.
  */
 export function mentions(draft: string): string[] {
@@ -88,10 +88,12 @@ export function mentions(draft: string): string[] {
     .join("\n")
     .replace(/`[^`\n]*`/g, "");
   const out: string[] = [];
+  // `@login`, or an agent's `@owner/name` (its login: a person's or an organization's, then its
+  // name, which may hold dots, so a sentence's last one is the sentence's).
   for (const m of prose.matchAll(
-    /(?:^|[^\w@/.`-])@([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)(?=[\s.,;:!?)\]])/gim,
+    /(?:^|[^\w@/.`-])@([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\/[a-z0-9][a-z0-9._-]*)?)(?=[\s,;:!?)\]]|\.(?:\s|$))/gim,
   )) {
-    const login = m[1]!.toLowerCase();
+    const login = m[1]!.toLowerCase().replace(/[._-]+$/, "");
     if (!out.includes(login)) out.push(login);
   }
   return out;
